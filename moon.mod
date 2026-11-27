@@ -1,6 +1,6 @@
 name = "f4ah6o/duckdb"
 
-version = "0.9.0"
+version = "0.9.1"
 
 import {
   "moonbitlang/quickcheck@0.15.0",

@@ -13,6 +13,23 @@ This guide was produced by diffing the published `f4ah6o/duckdb@0.6.4`
 every symbol-level change listed below is verified against the actual
 published package.
 
+## 0.9.1: MoonBit 1.0.0-rc1+3c0520448 (moon 0.1.20261126)
+
+0.9.1 updates the package for MoonBit `1.0.0-rc1+3c0520448` (`moon 0.1.20261126`)
+and pins the compiler release version in `.tool-versions` so CI installs the
+exact release archive. The public interface is unchanged: `moon info` produces
+no `.mbti` diff from 0.9.0.
+
+- **Package config (`src/moon.pkg`).** Removed the deprecated `"is-main": false`
+  option and the unknown `link.native.stub-cc-link-flags` key (the same linker
+  flags remain in `link.native.cc-link-flags`), and imported
+  `moonbitlang/core/string`.
+- **JS vector decimal decoding.** Replaced the deprecated `BigInt::from_string`
+  with `@string.parse_bigint` wrapped in `try ... catch`.
+- **PBT tests & formatting.** Passed `inclusive=false` to `@gen.int_range`
+  calls in `src/pbt_generated_test.mbt` to preserve the previous half-open
+  range behavior, and updated formatting for `moon fmt`.
+
 ## 0.9.0: MoonBit 0.1.20261104
 
 0.9.0 ports the package to MoonBit `0.1.20261104` and pins the toolchain in
