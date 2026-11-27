@@ -41,7 +41,7 @@ fn assert_unsupported(
         feature=actual_feature,
         backend=actual_backend,
         ..
-      )
+      ),
     ) => {
       assert_eq(actual_feature, feature)
       assert_eq(actual_backend, backend)

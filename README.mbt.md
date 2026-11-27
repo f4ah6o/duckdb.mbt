@@ -94,8 +94,9 @@ job logs so failures can be attributed to a backend/version combination.
 
 The MoonBit toolchain is pinned in [`.tool-versions`](.tool-versions) and CI
 installs exactly that version, so a toolchain bump is a deliberate PR rather
-than a surprise breakage. The current pin is `0.1.20261104`; `moon check`
-passes with no warnings on `native`, `js`, `wasm`, and `wasm-gc`.
+than a surprise breakage. The current pin is `1.0.0-rc1+3c0520448`
+(`moon 0.1.20261126`); `moon check` passes with no warnings on `native`, `js`,
+`wasm`, and `wasm-gc`.
 
 To upgrade, change the pin, then run `moon check --deny-warn` for each target,
 `moon fmt`, `moon info`, and `moon test` for `native` and `js`.

@@ -1,7 +1,7 @@
 // Imports are shared by every target, but several are only reachable from
 // target-specific or test-only files (`encoding/utf8` and `math` on native,
-// `double` and `json` in js tests, `quickcheck` in the native PBT files), so
-// `unused_package` reports false positives per target.
+// `string` on js, `double` and `json` in js tests, `quickcheck` in the native
+// PBT files), so `unused_package` reports false positives per target.
 //
 // `result_error_return` asks failable APIs to use `T raise E`. This package
 // returns `Result[T, DuckDBError]` on purpose: callers match on the error as
@@ -18,15 +18,14 @@ import {
   "moonbitlang/core/int",
   "moonbitlang/core/json",
   "moonbitlang/core/math",
+  "moonbitlang/core/string",
 }
 
 options(
-  "is-main": false,
   link: {
     "native": {
       "cc-link-flags": "-L/opt/homebrew/lib -Wl,-rpath,/opt/homebrew/lib -L/usr/local/lib -Wl,-rpath,/usr/local/lib -L/usr/lib -lduckdb",
       "stub-cc-flags": "-I/opt/homebrew/include -I/usr/local/include -I/usr/include",
-      "stub-cc-link-flags": "-L/opt/homebrew/lib -Wl,-rpath,/opt/homebrew/lib -L/usr/local/lib -Wl,-rpath,/usr/local/lib -L/usr/lib -lduckdb",
     },
   },
   "native-stub": [ "duckdb_native.c" ],

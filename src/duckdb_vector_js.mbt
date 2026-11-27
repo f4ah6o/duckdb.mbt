@@ -1379,11 +1379,13 @@ fn any_json_to_value(json : Json) -> Value {
             ) =>
               Value::Decimal(
                 decimal_from_scaled_bigint(
-                  BigInt::from_string(v),
+                  @string.parse_bigint(v),
                   w.to_int(),
                   s.to_int(),
                 ),
-              )
+              ) catch {
+                _ => Value::String(json.stringify())
+              }
             _ => Value::String(json.stringify())
           }
         "hi" =>

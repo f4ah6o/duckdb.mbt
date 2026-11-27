@@ -41,7 +41,7 @@ pub(all) enum VectorData {
   List(
     child~ : Vector,
     offsets~ : FixedArray[UInt64],
-    lengths~ : FixedArray[UInt64]
+    lengths~ : FixedArray[UInt64],
   )
   Struct(fields~ : Array[String], children~ : Array[Vector])
   /// Row `i` maps `keys[offsets[i]..<offsets[i]+lengths[i]]` to
@@ -50,7 +50,7 @@ pub(all) enum VectorData {
     offsets~ : FixedArray[UInt64],
     lengths~ : FixedArray[UInt64],
     keys~ : Vector,
-    values~ : Vector
+    values~ : Vector,
   )
   /// Fallback storage for column types without a dedicated vector layout;
   /// `cells[i]` is the decoded per-row `Value` (never NULL — validity mask

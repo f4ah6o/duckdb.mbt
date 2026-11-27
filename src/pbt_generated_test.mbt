@@ -1,32 +1,38 @@
 ///|
 /// Generate array of strings for map keys/values.
 fn gen_string_array_local() -> @gen.Generator[Array[String]] {
-  @gen.int_range(0, 20).flat_map(fn(len) {
-    @gen.Generator::map(@duckdb.array_of(@gen.int_range(0, 100)), fn(arr) {
-      let strs = arr.map(fn(n) { "key_" + n.to_string() })
-      take_string_array(strs, len)
-    })
+  @gen.int_range(0, 20, inclusive=false).flat_map(fn(len) {
+    @gen.Generator::map(
+      @duckdb.array_of(@gen.int_range(0, 100, inclusive=false)),
+      fn(arr) {
+        let strs = arr.map(fn(n) { "key_" + n.to_string() })
+        take_string_array(strs, len)
+      },
+    )
   })
 }
 
 ///|
 /// Generate pair of arrays for map_from_arrays.
 fn gen_map_arrays_local() -> @gen.Generator[(Array[String], Array[String])] {
-  @gen.int_range(0, 10).flat_map(fn(len) {
-    @duckdb.array_of(@gen.int_range(0, 100)).flat_map(fn(keys_arr) {
-      @gen.Generator::map(@duckdb.array_of(@gen.int_range(0, 100)), fn(
-        vals_arr,
-      ) {
-        let keys_full = keys_arr.map(fn(n) { "key_" + n.to_string() })
-        let values_full = vals_arr.map(fn(n) { "val_" + n.to_string() })
-        let min_len = Int32::min(
-          len,
-          Int32::min(keys_full.length(), values_full.length()),
-        )
-        let keys = take_string_array(keys_full, min_len)
-        let values = take_string_array(values_full, min_len)
-        (keys, values)
-      })
+  @gen.int_range(0, 10, inclusive=false).flat_map(fn(len) {
+    @duckdb.array_of(@gen.int_range(0, 100, inclusive=false)).flat_map(fn(
+      keys_arr,
+    ) {
+      @gen.Generator::map(
+        @duckdb.array_of(@gen.int_range(0, 100, inclusive=false)),
+        fn(vals_arr) {
+          let keys_full = keys_arr.map(fn(n) { "key_" + n.to_string() })
+          let values_full = vals_arr.map(fn(n) { "val_" + n.to_string() })
+          let min_len = Int32::min(
+            len,
+            Int32::min(keys_full.length(), values_full.length()),
+          )
+          let keys = take_string_array(keys_full, min_len)
+          let values = take_string_array(values_full, min_len)
+          (keys, values)
+        },
+      )
     })
   })
 }
@@ -172,10 +178,10 @@ fn pow10_int(exp : Int32) -> Int32 {
 
 ///|
 fn gen_valid_date() -> @gen.Generator[(Int32, Int32, Int32)] {
-  @gen.int_range(1970, 2100).flat_map(fn(year) {
-    @gen.int_range(1, 12).flat_map(fn(month) {
+  @gen.int_range(1970, 2100, inclusive=false).flat_map(fn(year) {
+    @gen.int_range(1, 12, inclusive=false).flat_map(fn(month) {
       let max_day = @duckdb.days_in_month(year, month)
-      @gen.Generator::map(@gen.int_range(1, max_day), fn(day) {
+      @gen.Generator::map(@gen.int_range(1, max_day, inclusive=false), fn(day) {
         (year, month, day)
       })
     })
@@ -211,9 +217,9 @@ fn gen_valid_timestamp_parts() -> @gen.Generator[
 ] {
   gen_valid_date().flat_map(fn(date) {
     let (year, month, day) = date
-    @gen.int_range(0, 23).flat_map(fn(hour) {
-      @gen.int_range(0, 59).flat_map(fn(minute) {
-        @gen.Generator::map(@gen.int_range(0, 59), fn(second) {
+    @gen.int_range(0, 23, inclusive=false).flat_map(fn(hour) {
+      @gen.int_range(0, 59, inclusive=false).flat_map(fn(minute) {
+        @gen.Generator::map(@gen.int_range(0, 59, inclusive=false), fn(second) {
           (year, month, day, hour, minute, second)
         })
       })
@@ -253,13 +259,13 @@ test "prop_timestamp_roundtrip_valid_ymd_hms" {
 
 ///|
 fn gen_decimal_parts() -> @gen.Generator[(Int32, Int32, Int32)] {
-  @gen.int_range(0, 6).flat_map(fn(scale) {
+  @gen.int_range(0, 6, inclusive=false).flat_map(fn(scale) {
     let max_frac = if scale == 0 { 0 } else { pow10_int(scale) - 1 }
-    @gen.int_range(-1000, 1000).flat_map(fn(whole) {
+    @gen.int_range(-1000, 1000, inclusive=false).flat_map(fn(whole) {
       let frac_gen = if max_frac == 0 {
         @gen.pure(0)
       } else {
-        @gen.int_range(0, max_frac)
+        @gen.int_range(0, max_frac, inclusive=false)
       }
       @gen.Generator::map(frac_gen, fn(frac) { (whole, frac, scale) })
     })
@@ -299,7 +305,7 @@ test "prop_decimal_parts_roundtrip" {
 ///|
 /// Unit-scale property: interval_from_seconds(n) yields n * 1_000_000 micros.
 test "prop_interval_from_seconds_scales_to_micros" {
-  let gen = @gen.int_range(-1000000, 1000000)
+  let gen = @gen.int_range(-1000000, 1000000, inclusive=false)
   let config = @duckdb.CheckConfig::new(200, 20, 810001, 20)
   @duckdb.assert_check(
     "interval_from_seconds * 1_000_000 == interval_to_micros",
@@ -321,7 +327,7 @@ test "prop_interval_from_seconds_scales_to_micros" {
 ///|
 /// Unit-scale property: interval_from_minutes(n) yields n * 60 * 1_000_000 micros.
 test "prop_interval_from_minutes_scales_to_micros" {
-  let gen = @gen.int_range(-100000, 100000)
+  let gen = @gen.int_range(-100000, 100000, inclusive=false)
   let config = @duckdb.CheckConfig::new(200, 20, 810002, 20)
   @duckdb.assert_check(
     "interval_from_minutes * 60_000_000 == interval_to_micros",
@@ -343,7 +349,7 @@ test "prop_interval_from_minutes_scales_to_micros" {
 ///|
 /// Unit-scale property: interval_from_hours(n) yields n * 3600 * 1_000_000 micros.
 test "prop_interval_from_hours_scales_to_micros" {
-  let gen = @gen.int_range(-10000, 10000)
+  let gen = @gen.int_range(-10000, 10000, inclusive=false)
   let config = @duckdb.CheckConfig::new(200, 20, 810003, 20)
   @duckdb.assert_check(
     "interval_from_hours * 3_600_000_000 == interval_to_micros",
@@ -365,7 +371,7 @@ test "prop_interval_from_hours_scales_to_micros" {
 ///|
 /// Unit-scale property: interval_from_days(n) yields n * 86400 * 1_000_000 micros.
 test "prop_interval_from_days_scales_to_micros" {
-  let gen = @gen.int_range(-10000, 10000)
+  let gen = @gen.int_range(-10000, 10000, inclusive=false)
   let config = @duckdb.CheckConfig::new(200, 20, 810004, 20)
   @duckdb.assert_check(
     "interval_from_days * 86_400_000_000 == interval_to_micros",
@@ -387,7 +393,7 @@ test "prop_interval_from_days_scales_to_micros" {
 ///|
 /// Invariant: months do not contribute to interval_to_micros.
 test "prop_interval_from_months_micros_zero" {
-  let gen = @gen.int_range(-100000, 100000)
+  let gen = @gen.int_range(-100000, 100000, inclusive=false)
   let config = @duckdb.CheckConfig::new(200, 20, 810005, 20)
   @duckdb.assert_check(
     "interval_from_months carries no micros",
@@ -407,9 +413,11 @@ test "prop_interval_from_months_micros_zero" {
 
 ///|
 fn gen_interval_parts() -> @gen.Generator[(Int32, Int32, Int64)] {
-  @gen.int_range(-100000, 100000).flat_map(fn(months) {
-    @gen.int_range(-10000, 10000).flat_map(fn(days) {
-      @gen.Generator::map(@gen.int_range(-1000000, 1000000), fn(micros_int) {
+  @gen.int_range(-100000, 100000, inclusive=false).flat_map(fn(months) {
+    @gen.int_range(-10000, 10000, inclusive=false).flat_map(fn(days) {
+      @gen.Generator::map(@gen.int_range(-1000000, 1000000, inclusive=false), fn(
+        micros_int,
+      ) {
         (months, days, micros_int.to_int64())
       })
     })
@@ -613,9 +621,10 @@ test "prop_struct_from_arrays_matches_from_pairs" {
 /// is_special_float_string returns true for each known special marker.
 test "prop_is_special_float_string_accepts_known" {
   let specials = ["nan", "NaN", "inf", "Infinity", "-inf", "-Infinity"]
-  let gen = @gen.Generator::map(@gen.int_range(0, specials.length()), fn(i) {
-    specials[i]
-  })
+  let gen = @gen.Generator::map(
+    @gen.int_range(0, specials.length(), inclusive=false),
+    fn(i) { specials[i] },
+  )
   let config = @duckdb.CheckConfig::new(200, 20, 810012, 20)
   @duckdb.assert_check(
     "is_special_float_string(known) == true",
@@ -634,9 +643,10 @@ test "prop_is_special_float_string_accepts_known" {
 ///|
 /// is_special_float_string rejects ordinary integer-looking strings.
 test "prop_is_special_float_string_rejects_integers" {
-  let gen = @gen.Generator::map(@gen.int_range(-100000, 100000), fn(n) {
-    n.to_string()
-  })
+  let gen = @gen.Generator::map(
+    @gen.int_range(-100000, 100000, inclusive=false),
+    fn(n) { n.to_string() },
+  )
   let config = @duckdb.CheckConfig::new(200, 20, 810013, 20)
   @duckdb.assert_check(
     "is_special_float_string rejects integer strings",
