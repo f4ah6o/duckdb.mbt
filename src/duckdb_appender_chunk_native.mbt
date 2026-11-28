@@ -19,46 +19,37 @@
 // ----------------------------------------------------------------------------
 
 ///|
-/// Create a `duckdb_mb_data_chunk` with `ncols` columns from DuckDB type ids;
-/// `aux[i]` carries `(width << 16) | scale` for DECIMAL columns.
-#borrow(type_ids, aux)
-extern "C" fn native_create_data_chunk_typed(
+/// Prepare (creating or resetting) a cached `duckdb_data_chunk` on `append`
+/// with `ncols` columns from DuckDB type ids; `aux[i]` carries
+/// `(width << 16) | scale` for DECIMAL columns.
+#borrow(append, type_ids, aux)
+extern "C" fn native_appender_prepare_chunk(
+  append : Appender,
   type_ids : FixedArray[Int32],
   aux : FixedArray[Int32],
   ncols : Int32,
-) -> NativeDataChunk = "duckdb_mb_create_data_chunk_typed"
+) -> Bool = "duckdb_mb_appender_prepare_chunk"
 
 ///|
 /// Row capacity of vectors inside a created data chunk.
 extern "C" fn native_vector_size() -> Int32 = "duckdb_mb_vector_size"
 
 ///|
-#borrow(chunk)
-extern "C" fn native_destroy_data_chunk(chunk : NativeDataChunk) = "duckdb_mb_destroy_data_chunk"
-
-///|
-/// Borrowed vector handle for column `col` of a created chunk (valid only
-/// while the chunk is alive).
-#borrow(chunk)
-extern "C" fn native_data_chunk_get_vector(
-  chunk : NativeDataChunk,
-  col : Int32,
-) -> NativeVector = "duckdb_mb_data_chunk_get_vector"
-
-///|
-#borrow(chunk)
-extern "C" fn native_data_chunk_set_size(chunk : NativeDataChunk, size : Int64) = "duckdb_mb_data_chunk_set_size"
-
-///|
-#borrow(chunk)
-extern "C" fn native_is_null_data_chunk(chunk : NativeDataChunk) -> Bool = "duckdb_mb_is_null_data_chunk"
-
-///|
-#borrow(append, chunk)
-extern "C" fn native_appender_append_data_chunk(
+/// Borrowed vector handle for column `col` of `append`'s cached data chunk.
+#borrow(append)
+extern "C" fn native_appender_chunk_vector(
   append : Appender,
-  chunk : NativeDataChunk,
-) -> Bool = "duckdb_mb_append_data_chunk"
+  col : Int32,
+) -> NativeVector = "duckdb_mb_appender_chunk_vector"
+
+///|
+/// Set `rows` on `append`'s cached data chunk and append it via
+/// `duckdb_append_data_chunk`.
+#borrow(append)
+extern "C" fn native_appender_commit_chunk(
+  append : Appender,
+  rows : Int32,
+) -> Bool = "duckdb_mb_appender_commit_chunk"
 
 // ----------------------------------------------------------------------------
 // Vector writer FFI declarations
@@ -68,11 +59,12 @@ extern "C" fn native_appender_append_data_chunk(
 // vector buffer, so a caller can feed it a slice of a larger payload array.
 
 ///|
-/// Write 1=valid/0=null flags into the vector's validity mask.
+/// Write `FixedArray[Bool]` (true=valid/false=null) flags into the vector's
+/// validity mask.
 #borrow(vector, flags)
 extern "C" fn native_vector_write_validity(
   vector : NativeVector,
-  flags : FixedArray[Int32],
+  flags : FixedArray[Bool],
   offset : Int32,
   rows : Int32,
 ) -> Bool = "duckdb_mb_vector_write_validity"
@@ -81,7 +73,7 @@ extern "C" fn native_vector_write_validity(
 #borrow(vector, flags)
 extern "C" fn native_vector_write_bool(
   vector : NativeVector,
-  flags : FixedArray[Int32],
+  flags : FixedArray[Bool],
   offset : Int32,
   rows : Int32,
 ) -> Bool = "duckdb_mb_vector_write_bool"
@@ -139,7 +131,17 @@ extern "C" fn native_vector_write_f64(
 ) -> Bool = "duckdb_mb_vector_write_f64"
 
 ///|
-/// VARCHAR/BLOB payload (ref array of utf8/raw byte strings, assigned via
+/// Assign one MoonBit UTF-16 String directly into a VARCHAR vector at `row`
+/// (zero intermediate `Bytes` or `FixedArray[String]` allocation).
+#borrow(vector, value)
+extern "C" fn native_vector_write_utf16_string_at(
+  vector : NativeVector,
+  row : Int32,
+  value : String,
+) -> Bool = "duckdb_mb_vector_write_utf16_string_at"
+
+///|
+/// BLOB payload (ref array of raw byte strings, assigned via
 /// `duckdb_vector_assign_string_element_len`).
 #borrow(vector, values)
 extern "C" fn native_vector_write_strings(
@@ -190,23 +192,6 @@ extern "C" fn native_vector_write_interval(
 // ----------------------------------------------------------------------------
 
 ///|
-/// 1=valid/0=null flags for the `rows`-element slice at `offset`, for the C
-/// validity writer.
-fn native_validity_flags(
-  vector : Vector,
-  offset : Int32,
-  rows : Int32,
-) -> FixedArray[Int32] {
-  FixedArray::makei(rows, fn(i) {
-    if vector.validity[offset + i] {
-      1
-    } else {
-      0
-    }
-  })
-}
-
-///|
 /// Copy the `rows`-element slice at `offset` of one `Vector`'s validity mask
 /// and payload into the borrowed `duckdb_vector` `target`. `type_id` is the
 /// column's DuckDB type id from `append_chunk_specs`.
@@ -220,22 +205,11 @@ fn write_column_native(
   let write_error = fn() {
     append_error("append_chunk: failed to write column data")
   }
-  if !native_vector_write_validity(
-      target,
-      native_validity_flags(vector, offset, rows),
-      0,
-      rows,
-    ) {
+  if !native_vector_write_validity(target, vector.validity, offset, rows) {
     return Err(write_error())
   }
   let ok = match vector.data {
-    Bool(values) =>
-      native_vector_write_bool(
-        target,
-        FixedArray::makei(rows, fn(i) { if values[offset + i] { 1 } else { 0 } }),
-        0,
-        rows,
-      )
+    Bool(values) => native_vector_write_bool(target, values, offset, rows)
     Int32(values) =>
       native_vector_write_i32(target, type_id, values, offset, rows)
     Int64(values) =>
@@ -243,15 +217,18 @@ fn write_column_native(
     UInt64(values) => native_vector_write_u64(target, values, offset, rows)
     Float(values) => native_vector_write_f32(target, values, offset, rows)
     Double(values) => native_vector_write_f64(target, values, offset, rows)
-    Varchar(values) =>
-      native_vector_write_strings(
-        target,
-        FixedArray::makei(rows, fn(i) {
-          @encoding/utf8.encode(values[offset + i])
-        }),
-        0,
-        rows,
-      )
+    Varchar(values) => {
+      let mut all_ok = true
+      for i in 0..<rows {
+        if vector.validity[offset + i] {
+          if !native_vector_write_utf16_string_at(target, i, values[offset + i]) {
+            all_ok = false
+            break
+          }
+        }
+      }
+      all_ok
+    }
     Blob(values) =>
       native_vector_write_strings(
         target,
@@ -327,14 +304,13 @@ pub fn Appender::append_chunk(
     } else {
       capacity
     }
-    let data_chunk = native_create_data_chunk_typed(type_ids, aux, ncols)
-    if native_is_null_data_chunk(data_chunk) {
+    if !native_appender_prepare_chunk(self, type_ids, aux, ncols) {
       return Err(
         append_error(last_error("append_chunk: failed to create data chunk")),
       )
     }
     for col = 0; col < ncols; col = col + 1 {
-      let target = native_data_chunk_get_vector(data_chunk, col)
+      let target = native_appender_chunk_vector(self, col)
       match
         write_column_native(
           chunk.vectors[col],
@@ -343,19 +319,13 @@ pub fn Appender::append_chunk(
           offset,
           slice_rows,
         ) {
-        Err(err) => {
-          native_destroy_data_chunk(data_chunk)
-          return Err(err)
-        }
+        Err(err) => return Err(err)
         Ok(_) => ()
       }
     } nobreak {
       ()
     }
-    native_data_chunk_set_size(data_chunk, slice_rows.to_int64())
-    let ok = native_appender_append_data_chunk(self, data_chunk)
-    native_destroy_data_chunk(data_chunk)
-    if !ok {
+    if !native_appender_commit_chunk(self, slice_rows) {
       return Err(native_typed_error(append_error, "append_chunk failed"))
     }
   } nobreak {

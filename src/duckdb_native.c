@@ -79,6 +79,294 @@ static moonbit_bytes_t duckdb_mb_make_bytes(const char *data, size_t len) {
   return bytes;
 }
 
+// Fast 2-digit decimal lookup table for integer-to-string conversion.
+static const char duckdb_mb_digits2[201] =
+    "0001020304050607080910111213141516171819"
+    "2021222324252627282930313233343536373839"
+    "4041424344454647484950515253545556575859"
+    "6061626364656667686970717273747576777879"
+    "8081828384858687888990919293949596979899";
+
+static moonbit_string_t duckdb_mb_uint64_to_string(uint64_t val) {
+  uint16_t buf[24];
+  int32_t pos = 24;
+  while (val >= 100) {
+    uint32_t idx = (uint32_t)((val % 100) * 2);
+    val /= 100;
+    buf[--pos] = (uint16_t)(uint8_t)duckdb_mb_digits2[idx + 1];
+    buf[--pos] = (uint16_t)(uint8_t)duckdb_mb_digits2[idx];
+  }
+  if (val >= 10) {
+    uint32_t idx = (uint32_t)(val * 2);
+    buf[--pos] = (uint16_t)(uint8_t)duckdb_mb_digits2[idx + 1];
+    buf[--pos] = (uint16_t)(uint8_t)duckdb_mb_digits2[idx];
+  } else {
+    buf[--pos] = (uint16_t)('0' + (uint32_t)val);
+  }
+  int32_t len = 24 - pos;
+  moonbit_string_t out = moonbit_make_string_raw(len);
+  memcpy(out, buf + pos, (size_t)len * sizeof(uint16_t));
+  return out;
+}
+
+static moonbit_string_t duckdb_mb_int64_to_string(int64_t val) {
+  uint16_t buf[24];
+  int32_t pos = 24;
+  bool neg = val < 0;
+  uint64_t uval = neg ? (uint64_t)(-(val + 1)) + 1ULL : (uint64_t)val;
+  while (uval >= 100) {
+    uint32_t idx = (uint32_t)((uval % 100) * 2);
+    uval /= 100;
+    buf[--pos] = (uint16_t)(uint8_t)duckdb_mb_digits2[idx + 1];
+    buf[--pos] = (uint16_t)(uint8_t)duckdb_mb_digits2[idx];
+  }
+  if (uval >= 10) {
+    uint32_t idx = (uint32_t)(uval * 2);
+    buf[--pos] = (uint16_t)(uint8_t)duckdb_mb_digits2[idx + 1];
+    buf[--pos] = (uint16_t)(uint8_t)duckdb_mb_digits2[idx];
+  } else {
+    buf[--pos] = (uint16_t)('0' + (uint32_t)uval);
+  }
+  if (neg) {
+    buf[--pos] = (uint16_t)'-';
+  }
+  int32_t len = 24 - pos;
+  moonbit_string_t out = moonbit_make_string_raw(len);
+  memcpy(out, buf + pos, (size_t)len * sizeof(uint16_t));
+  return out;
+}
+
+// Format an exact integral double's int64 value with trailing ".0" in one
+// allocation (used by the compat DOUBLE string path).
+moonbit_string_t duckdb_mb_int64_dot0_to_string(int64_t val) {
+  uint16_t buf[28];
+  int32_t pos = 28;
+  buf[--pos] = (uint16_t)'0';
+  buf[--pos] = (uint16_t)'.';
+  bool neg = val < 0;
+  uint64_t uval = neg ? (uint64_t)(-(val + 1)) + 1ULL : (uint64_t)val;
+  while (uval >= 100) {
+    uint32_t idx = (uint32_t)((uval % 100) * 2);
+    uval /= 100;
+    buf[--pos] = (uint16_t)(uint8_t)duckdb_mb_digits2[idx + 1];
+    buf[--pos] = (uint16_t)(uint8_t)duckdb_mb_digits2[idx];
+  }
+  if (uval >= 10) {
+    uint32_t idx = (uint32_t)(uval * 2);
+    buf[--pos] = (uint16_t)(uint8_t)duckdb_mb_digits2[idx + 1];
+    buf[--pos] = (uint16_t)(uint8_t)duckdb_mb_digits2[idx];
+  } else {
+    buf[--pos] = (uint16_t)('0' + (uint32_t)uval);
+  }
+  if (neg) {
+    buf[--pos] = (uint16_t)'-';
+  }
+  int32_t len = 28 - pos;
+  moonbit_string_t out = moonbit_make_string_raw(len);
+  memcpy(out, buf + pos, (size_t)len * sizeof(uint16_t));
+  return out;
+}
+
+static moonbit_string_t duckdb_mb_bool_to_string(bool val) {
+  if (val) {
+    moonbit_string_t out = moonbit_make_string_raw(4);
+    out[0] = 't';
+    out[1] = 'r';
+    out[2] = 'u';
+    out[3] = 'e';
+    return out;
+  } else {
+    moonbit_string_t out = moonbit_make_string_raw(5);
+    out[0] = 'f';
+    out[1] = 'a';
+    out[2] = 'l';
+    out[3] = 's';
+    out[4] = 'e';
+    return out;
+  }
+}
+
+// Decode one UTF-8 sequence starting at src[i] (len bytes total).
+// Writes the decoded scalar value (or 0xFFFD on ill-formed input per WHATWG
+// maximal-subpart rules) to *cp_out and returns the number of bytes consumed.
+static size_t duckdb_mb_utf8_next(const uint8_t *src, size_t len, size_t i,
+                                  uint32_t *cp_out) {
+  uint8_t b0 = src[i];
+  if (b0 < 0x80) {
+    *cp_out = b0;
+    return 1;
+  }
+  if (b0 >= 0xC2 && b0 <= 0xDF) {
+    if (i + 1 < len && (src[i + 1] & 0xC0) == 0x80) {
+      *cp_out = ((uint32_t)(b0 & 0x1F) << 6) | (uint32_t)(src[i + 1] & 0x3F);
+      return 2;
+    }
+    *cp_out = 0xFFFD;
+    return 1;
+  }
+  if (b0 >= 0xE0 && b0 <= 0xEF) {
+    uint8_t lo = (b0 == 0xE0) ? 0xA0 : 0x80;
+    uint8_t hi = (b0 == 0xED) ? 0x9F : 0xBF;
+    if (i + 1 < len && src[i + 1] >= lo && src[i + 1] <= hi) {
+      if (i + 2 < len && (src[i + 2] & 0xC0) == 0x80) {
+        *cp_out = ((uint32_t)(b0 & 0x0F) << 12) |
+                  ((uint32_t)(src[i + 1] & 0x3F) << 6) |
+                  (uint32_t)(src[i + 2] & 0x3F);
+        return 3;
+      }
+      *cp_out = 0xFFFD;
+      return 2;
+    }
+    *cp_out = 0xFFFD;
+    return 1;
+  }
+  if (b0 >= 0xF0 && b0 <= 0xF4) {
+    uint8_t lo = (b0 == 0xF0) ? 0x90 : 0x80;
+    uint8_t hi = (b0 == 0xF4) ? 0x8F : 0xBF;
+    if (i + 1 < len && src[i + 1] >= lo && src[i + 1] <= hi) {
+      if (i + 2 < len && (src[i + 2] & 0xC0) == 0x80) {
+        if (i + 3 < len && (src[i + 3] & 0xC0) == 0x80) {
+          *cp_out = ((uint32_t)(b0 & 0x07) << 18) |
+                    ((uint32_t)(src[i + 1] & 0x3F) << 12) |
+                    ((uint32_t)(src[i + 2] & 0x3F) << 6) |
+                    (uint32_t)(src[i + 3] & 0x3F);
+          return 4;
+        }
+        *cp_out = 0xFFFD;
+        return 3;
+      }
+      *cp_out = 0xFFFD;
+      return 2;
+    }
+    *cp_out = 0xFFFD;
+    return 1;
+  }
+  *cp_out = 0xFFFD;
+  return 1;
+}
+
+// Convert UTF-8 bytes directly into a MoonBit UTF-16 String (lossy, matching
+// @encoding/utf8.decode_lossy). Fast-paths pure ASCII without UTF-8 decoding.
+static moonbit_string_t duckdb_mb_utf8_to_string(const char *data, size_t len) {
+  if (len == 0 || !data) {
+    return moonbit_make_string_raw(0);
+  }
+  const uint8_t *src = (const uint8_t *)data;
+  uint8_t acc = 0;
+  for (size_t i = 0; i < len; i++) {
+    acc |= src[i];
+  }
+  if ((acc & 0x80) == 0) {
+    moonbit_string_t out = moonbit_make_string_raw((int32_t)len);
+    for (size_t i = 0; i < len; i++) {
+      out[i] = (uint16_t)src[i];
+    }
+    return out;
+  }
+  size_t u16_len = 0;
+  for (size_t i = 0; i < len;) {
+    uint32_t cp;
+    i += duckdb_mb_utf8_next(src, len, i, &cp);
+    u16_len += (cp > 0xFFFF) ? 2 : 1;
+  }
+  moonbit_string_t out = moonbit_make_string_raw((int32_t)u16_len);
+  size_t pos = 0;
+  for (size_t i = 0; i < len;) {
+    uint32_t cp;
+    i += duckdb_mb_utf8_next(src, len, i, &cp);
+    if (cp <= 0xFFFF) {
+      out[pos++] = (uint16_t)cp;
+    } else {
+      cp -= 0x10000;
+      out[pos++] = (uint16_t)(0xD800 + (cp >> 10));
+      out[pos++] = (uint16_t)(0xDC00 + (cp & 0x3FF));
+    }
+  }
+  return out;
+}
+
+// Encode a MoonBit UTF-16 String into UTF-8 using a caller-provided stack
+// buffer when it fits, growing a reusable heap buffer only for long strings.
+// Matches @encoding/utf8.encode (lone surrogates become U+FFFD).
+// Returns pointer to the UTF-8 data (not NUL-terminated), or NULL on OOM.
+static const char *duckdb_mb_utf16_to_utf8(moonbit_string_t str,
+                                           char *stack_buf,
+                                           size_t stack_cap,
+                                           char **heap_buf,
+                                           size_t *heap_cap,
+                                           size_t *out_len) {
+  int32_t u16_len = str ? Moonbit_array_length(str) : 0;
+  if (u16_len <= 0) {
+    *out_len = 0;
+    return "";
+  }
+  // Fast ASCII path directly into stack_buf when length fits.
+  if ((size_t)u16_len <= stack_cap) {
+    int32_t i = 0;
+    for (; i < u16_len; i++) {
+      uint16_t c = str[i];
+      if (c >= 0x80) {
+        break;
+      }
+      stack_buf[i] = (char)c;
+    }
+    if (i == u16_len) {
+      *out_len = (size_t)u16_len;
+      return stack_buf;
+    }
+  }
+  // Worst-case UTF-8 expansion from UTF-16 is 3 bytes per code unit.
+  size_t max_bytes = (size_t)u16_len * 3;
+  char *dst;
+  if (max_bytes <= stack_cap) {
+    dst = stack_buf;
+  } else {
+    if (*heap_cap < max_bytes) {
+      char *grown = (char *)realloc(*heap_buf, max_bytes);
+      if (!grown) {
+        *out_len = 0;
+        return NULL;
+      }
+      *heap_buf = grown;
+      *heap_cap = max_bytes;
+    }
+    dst = *heap_buf;
+  }
+  size_t pos = 0;
+  for (int32_t i = 0; i < u16_len; i++) {
+    uint32_t c = str[i];
+    if (c < 0x80) {
+      dst[pos++] = (char)c;
+    } else if (c < 0x800) {
+      dst[pos++] = (char)(0xC0 | (c >> 6));
+      dst[pos++] = (char)(0x80 | (c & 0x3F));
+    } else if (c >= 0xD800 && c <= 0xDBFF) {
+      if (i + 1 < u16_len && str[i + 1] >= 0xDC00 && str[i + 1] <= 0xDFFF) {
+        uint32_t cp =
+            0x10000 + (((c - 0xD800) << 10) | (uint32_t)(str[++i] - 0xDC00));
+        dst[pos++] = (char)(0xF0 | (cp >> 18));
+        dst[pos++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        dst[pos++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        dst[pos++] = (char)(0x80 | (cp & 0x3F));
+      } else {
+        dst[pos++] = (char)0xEF;
+        dst[pos++] = (char)0xBF;
+        dst[pos++] = (char)0xBD;
+      }
+    } else if (c >= 0xDC00 && c <= 0xDFFF) {
+      dst[pos++] = (char)0xEF;
+      dst[pos++] = (char)0xBF;
+      dst[pos++] = (char)0xBD;
+    } else {
+      dst[pos++] = (char)(0xE0 | (c >> 12));
+      dst[pos++] = (char)(0x80 | ((c >> 6) & 0x3F));
+      dst[pos++] = (char)(0x80 | (c & 0x3F));
+    }
+  }
+  *out_len = pos;
+  return dst;
+}
+
 static char *duckdb_mb_bytes_to_cstr(moonbit_bytes_t bytes) {
   if (!bytes) {
     return NULL;
@@ -383,17 +671,18 @@ typedef struct {
 } duckdb_mb_stream;
 
 // A fetched data chunk plus the column type ids of the result it came from.
-// `column_types` is owned by the chunk (a copy made at fetch time), so the
-// chunk stays usable standalone regardless of where it was fetched from.
+// Small schemas (<= 16 columns) store column_types inline to avoid an extra
+// malloc/free per chunk.
+#define DUCKDB_MB_INLINE_COLS 16
 typedef struct {
   duckdb_data_chunk chunk;
   duckdb_type *column_types;
   int32_t column_count;
+  duckdb_type inline_types[DUCKDB_MB_INLINE_COLS];
 } duckdb_mb_chunk;
 
-static duckdb_mb_chunk *duckdb_mb_chunk_wrap(duckdb_data_chunk chunk,
-                                             const duckdb_type *column_types,
-                                             int32_t column_count) {
+static duckdb_mb_chunk *duckdb_mb_chunk_alloc(duckdb_data_chunk chunk,
+                                              int32_t column_count) {
   duckdb_mb_chunk *mb_chunk = (duckdb_mb_chunk *)malloc(sizeof(duckdb_mb_chunk));
   if (!mb_chunk) {
     duckdb_mb_set_error("failed to allocate chunk handle");
@@ -404,14 +693,30 @@ static duckdb_mb_chunk *duckdb_mb_chunk_wrap(duckdb_data_chunk chunk,
   mb_chunk->column_types = NULL;
   mb_chunk->column_count = column_count;
   if (column_count > 0) {
-    mb_chunk->column_types =
-        (duckdb_type *)malloc(sizeof(duckdb_type) * (size_t)column_count);
-    if (!mb_chunk->column_types) {
-      duckdb_mb_set_error("failed to allocate chunk column types");
-      duckdb_destroy_data_chunk(&chunk);
-      free(mb_chunk);
-      return NULL;
+    if (column_count <= DUCKDB_MB_INLINE_COLS) {
+      mb_chunk->column_types = mb_chunk->inline_types;
+    } else {
+      mb_chunk->column_types =
+          (duckdb_type *)malloc(sizeof(duckdb_type) * (size_t)column_count);
+      if (!mb_chunk->column_types) {
+        duckdb_mb_set_error("failed to allocate chunk column types");
+        duckdb_destroy_data_chunk(&chunk);
+        free(mb_chunk);
+        return NULL;
+      }
     }
+  }
+  return mb_chunk;
+}
+
+static duckdb_mb_chunk *duckdb_mb_chunk_wrap(duckdb_data_chunk chunk,
+                                             const duckdb_type *column_types,
+                                             int32_t column_count) {
+  duckdb_mb_chunk *mb_chunk = duckdb_mb_chunk_alloc(chunk, column_count);
+  if (!mb_chunk) {
+    return NULL;
+  }
+  if (column_count > 0) {
     memcpy(mb_chunk->column_types, column_types,
            sizeof(duckdb_type) * (size_t)column_count);
   }
@@ -471,6 +776,21 @@ static moonbit_bytes_t duckdb_mb_value_to_bytes(duckdb_value value) {
   moonbit_bytes_t bytes = duckdb_mb_make_bytes(str, len);
   duckdb_free(str);
   return bytes;
+}
+
+static moonbit_string_t duckdb_mb_value_to_string(duckdb_value value) {
+  if (!value) {
+    return moonbit_make_string_raw(0);
+  }
+  char *str = duckdb_get_varchar(value);
+  duckdb_destroy_value(&value);
+  if (!str) {
+    return moonbit_make_string_raw(0);
+  }
+  size_t len = strlen(str);
+  moonbit_string_t out = duckdb_mb_utf8_to_string(str, len);
+  duckdb_free(str);
+  return out;
 }
 
 static void duckdb_mb_stream_finalize(void *self) {
@@ -678,22 +998,13 @@ duckdb_mb_chunk *duckdb_mb_result_fetch_chunk(duckdb_result *result) {
     return NULL;
   }
   int32_t column_count = (int32_t)duckdb_column_count(result);
-  duckdb_type *column_types = NULL;
-  if (column_count > 0) {
-    column_types =
-        (duckdb_type *)malloc(sizeof(duckdb_type) * (size_t)column_count);
-    if (!column_types) {
-      duckdb_mb_set_error("failed to allocate column types");
-      duckdb_destroy_data_chunk(&chunk);
-      return NULL;
-    }
-    for (int32_t col = 0; col < column_count; col++) {
-      column_types[col] = duckdb_column_type(result, (idx_t)col);
-    }
+  duckdb_mb_chunk *mb_chunk = duckdb_mb_chunk_alloc(chunk, column_count);
+  if (!mb_chunk) {
+    return NULL;
   }
-  duckdb_mb_chunk *mb_chunk =
-      duckdb_mb_chunk_wrap(chunk, column_types, column_count);
-  free(column_types);
+  for (int32_t col = 0; col < column_count; col++) {
+    mb_chunk->column_types[col] = duckdb_column_type(result, (idx_t)col);
+  }
   return mb_chunk;
 }
 
@@ -704,7 +1015,9 @@ void duckdb_mb_chunk_destroy(duckdb_mb_chunk *chunk) {
   if (chunk->chunk) {
     duckdb_destroy_data_chunk(&chunk->chunk);
   }
-  free(chunk->column_types);
+  if (chunk->column_types && chunk->column_types != chunk->inline_types) {
+    free(chunk->column_types);
+  }
   free(chunk);
 }
 
@@ -1201,19 +1514,24 @@ int32_t duckdb_mb_bind_double(duckdb_mb_statement *mb_stmt, int32_t index,
 }
 
 int32_t duckdb_mb_bind_varchar(duckdb_mb_statement *mb_stmt, int32_t index,
-                               moonbit_bytes_t value) {
+                               moonbit_string_t value) {
   if (!mb_stmt || !mb_stmt->stmt) {
     duckdb_mb_set_error("statement is null");
     return 0;
   }
-  char *val_c = duckdb_mb_bytes_to_cstr(value);
-  if (!val_c) {
+  char stack_buf[256];
+  char *heap_buf = NULL;
+  size_t heap_cap = 0;
+  size_t utf8_len = 0;
+  const char *val_utf8 = duckdb_mb_utf16_to_utf8(
+      value, stack_buf, sizeof(stack_buf), &heap_buf, &heap_cap, &utf8_len);
+  if (!val_utf8) {
     duckdb_mb_set_error("failed to allocate varchar buffer");
     return 0;
   }
-  duckdb_state state =
-      duckdb_bind_varchar(mb_stmt->stmt, (idx_t)index, val_c);
-  free(val_c);
+  duckdb_state state = duckdb_bind_varchar_length(
+      mb_stmt->stmt, (idx_t)index, val_utf8, (idx_t)utf8_len);
+  free(heap_buf);
 
   if (state != DuckDBSuccess) {
     return duckdb_mb_stmt_fail(mb_stmt);
@@ -1297,11 +1615,35 @@ typedef struct {
   duckdb_connection conn;
   char error[256];
   int row_in_progress;
+  // Reusable chunk cached across `append_chunk` calls with matching schema.
+  duckdb_data_chunk cached_chunk;
+  int32_t *cached_type_ids;
+  int32_t *cached_aux;
+  int32_t cached_ncols;
 } duckdb_mb_appender;
+
+static void duckdb_mb_appender_clear_chunk_cache(duckdb_mb_appender *mb_append) {
+  if (!mb_append) {
+    return;
+  }
+  if (mb_append->cached_chunk) {
+    duckdb_destroy_data_chunk(&mb_append->cached_chunk);
+    mb_append->cached_chunk = NULL;
+  }
+  free(mb_append->cached_type_ids);
+  mb_append->cached_type_ids = NULL;
+  free(mb_append->cached_aux);
+  mb_append->cached_aux = NULL;
+  mb_append->cached_ncols = 0;
+}
 
 static void duckdb_mb_appender_finalize(void *self) {
   duckdb_mb_appender *mb_append = (duckdb_mb_appender *)self;
-  if (mb_append && mb_append->appender) {
+  if (!mb_append) {
+    return;
+  }
+  duckdb_mb_appender_clear_chunk_cache(mb_append);
+  if (mb_append->appender) {
     duckdb_appender_destroy(&mb_append->appender);
   }
 }
@@ -1343,6 +1685,10 @@ duckdb_mb_appender *duckdb_mb_appender_create(duckdb_mb_connection *handle,
     return NULL;
   }
   mb_append->appender = NULL;
+  mb_append->cached_chunk = NULL;
+  mb_append->cached_type_ids = NULL;
+  mb_append->cached_aux = NULL;
+  mb_append->cached_ncols = 0;
 
   if (!handle || !handle->conn) {
     duckdb_mb_set_error("connection is null");
@@ -1389,6 +1735,7 @@ int32_t duckdb_mb_appender_destroy(duckdb_mb_appender *mb_append) {
   if (!mb_append || !mb_append->appender) {
     return 0;
   }
+  duckdb_mb_appender_clear_chunk_cache(mb_append);
   duckdb_appender_destroy(&mb_append->appender);
   return 1;
 }
@@ -1442,19 +1789,26 @@ int32_t duckdb_mb_append_double(duckdb_mb_appender *mb_append, double value) {
   return 1;
 }
 
-int32_t duckdb_mb_append_varchar(duckdb_mb_appender *mb_append, moonbit_bytes_t value) {
+int32_t duckdb_mb_append_varchar(duckdb_mb_appender *mb_append,
+                                 moonbit_string_t value) {
   if (!mb_append || !mb_append->appender) {
     duckdb_mb_set_error("appender is null");
     return 0;
   }
-  char *val_c = duckdb_mb_bytes_to_cstr(value);
-  if (!val_c) {
+  char stack_buf[256];
+  char *heap_buf = NULL;
+  size_t heap_cap = 0;
+  size_t utf8_len = 0;
+  const char *val_utf8 = duckdb_mb_utf16_to_utf8(
+      value, stack_buf, sizeof(stack_buf), &heap_buf, &heap_cap, &utf8_len);
+  if (!val_utf8) {
     duckdb_mb_set_error("failed to allocate varchar buffer");
     return 0;
   }
 
-  duckdb_state state = duckdb_append_varchar(mb_append->appender, val_c);
-  free(val_c);
+  duckdb_state state = duckdb_append_varchar_length(
+      mb_append->appender, val_utf8, (idx_t)utf8_len);
+  free(heap_buf);
 
   if (state != DuckDBSuccess) {
     return duckdb_mb_appender_fail(mb_append);
@@ -2406,37 +2760,85 @@ duckdb_type duckdb_mb_chunk_column_type(duckdb_mb_chunk *chunk, int32_t col) {
   return chunk->column_types[col];
 }
 
-// 0/1 validity flags for `rows` rows of `vector` (1 = valid). Returns NULL on
-// invalid input; an all-valid column yields all ones.
-int32_t *duckdb_mb_vector_validity_flags(duckdb_vector vector, int32_t rows) {
-  if (!vector || rows < 0) {
-    return NULL;
+// O(1) check whether a vector has an allocated validity bitmap (may have NULLs).
+int32_t duckdb_mb_vector_has_validity(duckdb_vector vector) {
+  if (!vector) {
+    return 0;
   }
-  int32_t *flags = moonbit_make_int32_array_raw(rows);
-  if (!flags) {
-    return NULL;
-  }
-  uint64_t *validity = duckdb_vector_get_validity(vector);
-  for (int32_t row = 0; row < rows; row++) {
-    flags[row] =
-        (!validity || duckdb_validity_row_is_valid(validity, (idx_t)row)) ? 1
-                                                                        : 0;
-  }
-  return flags;
+  return duckdb_vector_get_validity(vector) != NULL ? 1 : 0;
 }
 
-// BOOLEAN column -> int32 flags.
-int32_t *duckdb_mb_vector_bool(duckdb_vector vector, int32_t rows) {
-  if (!vector || rows < 0) {
+// Bool validity mask (`FixedArray[Bool]` = uint8_t[rows], 1 = valid, 0 = null).
+// Fast-paths all-valid vectors (validity == NULL) with a single memset, and
+// unpacks 64-bit validity words directly when NULLs are present.
+uint8_t *duckdb_mb_vector_validity(duckdb_vector vector, int32_t rows) {
+  if (!vector || rows <= 0) {
+    return moonbit_make_bytes_raw(0);
+  }
+  uint64_t *validity = duckdb_vector_get_validity(vector);
+  if (!validity) {
+    return moonbit_make_bytes(rows, 1);
+  }
+  uint8_t *out = moonbit_make_bytes_raw(rows);
+  if (!out) {
     return NULL;
   }
-  bool *data = (bool *)duckdb_vector_get_data(vector);
-  int32_t *out = moonbit_make_int32_array_raw(rows);
+  int32_t row = 0;
+  int32_t full_words = rows >> 6;
+  for (int32_t w = 0; w < full_words; w++) {
+    uint64_t word = validity[w];
+    if (word == UINT64_MAX) {
+      memset(out + row, 1, 64);
+    } else if (word == 0) {
+      memset(out + row, 0, 64);
+    } else {
+      for (int32_t b = 0; b < 64; b++) {
+        out[row + b] = (uint8_t)((word >> b) & 1ULL);
+      }
+    }
+    row += 64;
+  }
+  if (row < rows) {
+    uint64_t word = validity[full_words];
+    int32_t rem = rows - row;
+    if (word == UINT64_MAX) {
+      memset(out + row, 1, (size_t)rem);
+    } else if (word == 0) {
+      memset(out + row, 0, (size_t)rem);
+    } else {
+      for (int32_t b = 0; b < rem; b++) {
+        out[row + b] = (uint8_t)((word >> b) & 1ULL);
+      }
+    }
+  }
+  return out;
+}
+
+// BOOLEAN column -> `FixedArray[Bool]` (uint8_t[rows], 0 or 1).
+// Checks validity before reading payload bytes so DuckDB 2.0 garbage in NULL
+// slots is never inspected.
+uint8_t *duckdb_mb_vector_bool(duckdb_vector vector, int32_t rows) {
+  if (!vector || rows <= 0) {
+    return moonbit_make_bytes_raw(0);
+  }
+  const uint8_t *data = (const uint8_t *)duckdb_vector_get_data(vector);
+  uint8_t *out = moonbit_make_bytes_raw(rows);
   if (!data || !out) {
     return NULL;
   }
-  for (int32_t row = 0; row < rows; row++) {
-    out[row] = data[row] ? 1 : 0;
+  uint64_t *validity = duckdb_vector_get_validity(vector);
+  if (!validity) {
+    for (int32_t row = 0; row < rows; row++) {
+      out[row] = data[row] ? 1 : 0;
+    }
+  } else {
+    for (int32_t row = 0; row < rows; row++) {
+      if ((validity[row >> 6] >> (row & 63)) & 1ULL) {
+        out[row] = data[row] ? 1 : 0;
+      } else {
+        out[row] = 0;
+      }
+    }
   }
   return out;
 }
@@ -2572,8 +2974,8 @@ double *duckdb_mb_vector_f64(duckdb_vector vector, int32_t rows) {
   return out;
 }
 
-// VARCHAR/ENUM column -> ref array of utf8 byte strings (MoonBit decodes
-// with the same lossy-utf8 path as the legacy row API).
+// VARCHAR/ENUM column -> ref array of MoonBit UTF-16 Strings (directly decoded
+// with the same lossy-UTF8 semantics as @encoding/utf8.decode_lossy).
 void **duckdb_mb_vector_strings(duckdb_vector vector,
                                 duckdb_type type,
                                 int32_t rows) {
@@ -2585,20 +2987,20 @@ void **duckdb_mb_vector_strings(duckdb_vector vector,
   if (!data || !out) {
     return NULL;
   }
-  duckdb_logical_type ltype = NULL;
-  if (type == DUCKDB_TYPE_ENUM) {
-    ltype = duckdb_vector_get_column_type(vector);
-  }
   uint64_t *validity = duckdb_vector_get_validity(vector);
-  for (int32_t row = 0; row < rows; row++) {
-    // Null rows carry an unspecified payload; never parse it as a string or
-    // dictionary index. The caller reads validity separately.
-    if (validity && !duckdb_validity_row_is_valid(validity, (idx_t)row)) {
-      out[row] = moonbit_make_bytes_raw(0);
-      continue;
+  if (type == DUCKDB_TYPE_ENUM) {
+    duckdb_logical_type ltype = duckdb_vector_get_column_type(vector);
+    uint32_t dict_size = ltype ? duckdb_enum_dictionary_size(ltype) : 0;
+    moonbit_string_t cache[256];
+    bool use_cache = ltype != NULL && dict_size > 0 && dict_size <= 256;
+    if (use_cache) {
+      memset(cache, 0, sizeof(moonbit_string_t) * dict_size);
     }
-    if (type == DUCKDB_TYPE_ENUM) {
-      uint32_t dict_size = ltype ? duckdb_enum_dictionary_size(ltype) : 0;
+    for (int32_t row = 0; row < rows; row++) {
+      if (validity && !((validity[row >> 6] >> (row & 63)) & 1ULL)) {
+        out[row] = moonbit_make_string_raw(0);
+        continue;
+      }
       uint32_t index;
       if (dict_size <= 256) {
         index = ((uint8_t *)data)[row];
@@ -2607,22 +3009,60 @@ void **duckdb_mb_vector_strings(duckdb_vector vector,
       } else {
         index = ((uint32_t *)data)[row];
       }
-      char *member =
-          ltype ? duckdb_enum_dictionary_value(ltype, (idx_t)index) : NULL;
-      out[row] = member ? duckdb_mb_make_bytes(member, strlen(member))
-                        : moonbit_make_bytes_raw(0);
-      if (member) {
-        duckdb_free(member);
+      if (use_cache && index < dict_size) {
+        if (!cache[index]) {
+          char *member = duckdb_enum_dictionary_value(ltype, (idx_t)index);
+          cache[index] = member ? duckdb_mb_utf8_to_string(member, strlen(member))
+                                : moonbit_make_string_raw(0);
+          if (member) {
+            duckdb_free(member);
+          }
+        }
+        moonbit_incref(cache[index]);
+        out[row] = cache[index];
+      } else {
+        char *member =
+            ltype ? duckdb_enum_dictionary_value(ltype, (idx_t)index) : NULL;
+        out[row] = member ? duckdb_mb_utf8_to_string(member, strlen(member))
+                          : moonbit_make_string_raw(0);
+        if (member) {
+          duckdb_free(member);
+        }
+      }
+    }
+    if (use_cache) {
+      for (uint32_t i = 0; i < dict_size; i++) {
+        if (cache[i]) {
+          moonbit_decref(cache[i]);
+        }
+      }
+    }
+    if (ltype) {
+      duckdb_destroy_logical_type(&ltype);
+    }
+  } else {
+    duckdb_string_t *strings = (duckdb_string_t *)data;
+    if (!validity) {
+      for (int32_t row = 0; row < rows; row++) {
+        duckdb_string_t str = strings[row];
+        const char *ptr = duckdb_string_t_data(&str);
+        uint32_t len = duckdb_string_t_length(str);
+        out[row] = ptr ? duckdb_mb_utf8_to_string(ptr, (size_t)len)
+                       : moonbit_make_string_raw(0);
       }
     } else {
-      duckdb_string_t str = ((duckdb_string_t *)data)[row];
-      const char *ptr = duckdb_string_t_data(&str);
-      idx_t len = duckdb_string_t_length(str);
-      out[row] = ptr ? duckdb_mb_make_bytes(ptr, len) : moonbit_make_bytes_raw(0);
+      for (int32_t row = 0; row < rows; row++) {
+        if (!((validity[row >> 6] >> (row & 63)) & 1ULL)) {
+          out[row] = moonbit_make_string_raw(0);
+          continue;
+        }
+        duckdb_string_t str = strings[row];
+        const char *ptr = duckdb_string_t_data(&str);
+        uint32_t len = duckdb_string_t_length(str);
+        out[row] = ptr ? duckdb_mb_utf8_to_string(ptr, (size_t)len)
+                       : moonbit_make_string_raw(0);
+      }
     }
-  }
-  if (ltype) {
-    duckdb_destroy_logical_type(&ltype);
   }
   return out;
 }
@@ -2663,13 +3103,15 @@ int64_t *duckdb_mb_vector_i128_lo(duckdb_vector vector,
   if (!data || !out) {
     return NULL;
   }
-  for (int32_t row = 0; row < rows; row++) {
-    if (type == DUCKDB_TYPE_UHUGEINT) {
-      out[row] = (int64_t)((duckdb_uhugeint *)data)[row].lower;
-    } else if (type == DUCKDB_TYPE_UUID) {
-      out[row] = (int64_t)((duckdb_uhugeint *)data)[row].lower;
-    } else {
-      out[row] = (int64_t)((duckdb_hugeint *)data)[row].lower;
+  if (type == DUCKDB_TYPE_UHUGEINT || type == DUCKDB_TYPE_UUID) {
+    duckdb_uhugeint *src = (duckdb_uhugeint *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      out[row] = (int64_t)src[row].lower;
+    }
+  } else {
+    duckdb_hugeint *src = (duckdb_hugeint *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      out[row] = (int64_t)src[row].lower;
     }
   }
   return out;
@@ -2678,8 +3120,8 @@ int64_t *duckdb_mb_vector_i128_lo(duckdb_vector vector,
 // HUGEINT/UHUGEINT/UUID 128-bit columns: upper halves. UUID upper bits are
 // converted back to uhugeint space (duckdb_uhugeint) by flipping the sign bit.
 int64_t *duckdb_mb_vector_i128_hi(duckdb_vector vector,
-                                duckdb_type type,
-                                int32_t rows) {
+                                  duckdb_type type,
+                                  int32_t rows) {
   if (!vector || rows < 0) {
     return NULL;
   }
@@ -2688,15 +3130,21 @@ int64_t *duckdb_mb_vector_i128_hi(duckdb_vector vector,
   if (!data || !out) {
     return NULL;
   }
-  for (int32_t row = 0; row < rows; row++) {
-    if (type == DUCKDB_TYPE_UHUGEINT) {
-      out[row] = (int64_t)((duckdb_uhugeint *)data)[row].upper;
-    } else if (type == DUCKDB_TYPE_UUID) {
-      // Stored as hugeint with the sign bit flipped.
-      out[row] = (int64_t)(((duckdb_uhugeint *)data)[row].upper ^
-                           0x8000000000000000ULL);
-    } else {
-      out[row] = ((duckdb_hugeint *)data)[row].upper;
+  if (type == DUCKDB_TYPE_UHUGEINT) {
+    duckdb_uhugeint *src = (duckdb_uhugeint *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      out[row] = (int64_t)src[row].upper;
+    }
+  } else if (type == DUCKDB_TYPE_UUID) {
+    // Stored as hugeint with the sign bit flipped.
+    duckdb_uhugeint *src = (duckdb_uhugeint *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      out[row] = (int64_t)(src[row].upper ^ 0x8000000000000000ULL);
+    }
+  } else {
+    duckdb_hugeint *src = (duckdb_hugeint *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      out[row] = src[row].upper;
     }
   }
   return out;
@@ -2732,21 +3180,31 @@ int64_t *duckdb_mb_vector_decimal_lo(duckdb_vector vector, int32_t rows) {
   duckdb_logical_type ltype = duckdb_vector_get_column_type(vector);
   duckdb_type internal =
       ltype ? duckdb_decimal_internal_type(ltype) : DUCKDB_TYPE_HUGEINT;
-  for (int32_t row = 0; row < rows; row++) {
-    switch (internal) {
-    case DUCKDB_TYPE_SMALLINT:
-      out[row] = (int64_t)(uint64_t)(int64_t)((int16_t *)data)[row];
-      break;
-    case DUCKDB_TYPE_INTEGER:
-      out[row] = (int64_t)(uint64_t)(int64_t)((int32_t *)data)[row];
-      break;
-    case DUCKDB_TYPE_BIGINT:
-      out[row] = (int64_t)(uint64_t)((int64_t *)data)[row];
-      break;
-    default:
-      out[row] = (int64_t)((duckdb_hugeint *)data)[row].lower;
-      break;
+  switch (internal) {
+  case DUCKDB_TYPE_SMALLINT: {
+    int16_t *src = (int16_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      out[row] = (int64_t)src[row];
     }
+    break;
+  }
+  case DUCKDB_TYPE_INTEGER: {
+    int32_t *src = (int32_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      out[row] = (int64_t)src[row];
+    }
+    break;
+  }
+  case DUCKDB_TYPE_BIGINT:
+    memcpy(out, data, sizeof(int64_t) * (size_t)rows);
+    break;
+  default: {
+    duckdb_hugeint *src = (duckdb_hugeint *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      out[row] = (int64_t)src[row].lower;
+    }
+    break;
+  }
   }
   if (ltype) {
     duckdb_destroy_logical_type(&ltype);
@@ -2767,21 +3225,35 @@ int64_t *duckdb_mb_vector_decimal_hi(duckdb_vector vector, int32_t rows) {
   duckdb_logical_type ltype = duckdb_vector_get_column_type(vector);
   duckdb_type internal =
       ltype ? duckdb_decimal_internal_type(ltype) : DUCKDB_TYPE_HUGEINT;
-  for (int32_t row = 0; row < rows; row++) {
-    switch (internal) {
-    case DUCKDB_TYPE_SMALLINT:
-      out[row] = ((int64_t)((int16_t *)data)[row]) >> 63;
-      break;
-    case DUCKDB_TYPE_INTEGER:
-      out[row] = ((int64_t)((int32_t *)data)[row]) >> 63;
-      break;
-    case DUCKDB_TYPE_BIGINT:
-      out[row] = ((int64_t *)data)[row] >> 63;
-      break;
-    default:
-      out[row] = ((duckdb_hugeint *)data)[row].upper;
-      break;
+  switch (internal) {
+  case DUCKDB_TYPE_SMALLINT: {
+    int16_t *src = (int16_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      out[row] = ((int64_t)src[row]) >> 63;
     }
+    break;
+  }
+  case DUCKDB_TYPE_INTEGER: {
+    int32_t *src = (int32_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      out[row] = ((int64_t)src[row]) >> 63;
+    }
+    break;
+  }
+  case DUCKDB_TYPE_BIGINT: {
+    int64_t *src = (int64_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      out[row] = src[row] >> 63;
+    }
+    break;
+  }
+  default: {
+    duckdb_hugeint *src = (duckdb_hugeint *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      out[row] = src[row].upper;
+    }
+    break;
+  }
   }
   if (ltype) {
     duckdb_destroy_logical_type(&ltype);
@@ -3022,29 +3494,200 @@ moonbit_bytes_t duckdb_mb_vector_cell_string(duckdb_vector vector,
   return duckdb_mb_cell_to_bytes(vector, type, (idx_t)row);
 }
 
-// Whole column rendered as per-cell utf8 strings, reusing
-// `duckdb_mb_cell_to_bytes`. Used by the compat row API so the legacy string
-// output flows through the canonical chunk path.
+// Whole column rendered directly as MoonBit UTF-16 Strings (`FixedArray[String]`).
+// Hoists vector metadata and type dispatch outside the row loop and formats
+// integers, booleans, VARCHAR, and ENUM directly without per-cell duckdb_value
+// heap allocations or intermediate UTF-8 Bytes copies.
 void **duckdb_mb_chunk_col_strings(duckdb_mb_chunk *chunk, int32_t col) {
   if (!chunk || !chunk->chunk || col < 0 || col >= chunk->column_count) {
     return NULL;
   }
   int32_t rows = (int32_t)duckdb_data_chunk_get_size(chunk->chunk);
-  void **out = moonbit_make_ref_array_raw(rows);
-  if (!out) {
-    return NULL;
-  }
   duckdb_vector vector =
       duckdb_data_chunk_get_vector(chunk->chunk, (idx_t)col);
   duckdb_type type =
       chunk->column_types ? chunk->column_types[col] : DUCKDB_TYPE_INVALID;
-  uint64_t *validity = duckdb_vector_get_validity(vector);
-  for (int32_t row = 0; row < rows; row++) {
-    if (validity && !duckdb_validity_row_is_valid(validity, (idx_t)row)) {
-      out[row] = moonbit_make_bytes_raw(0);
-      continue;
+  if (type == DUCKDB_TYPE_VARCHAR || type == DUCKDB_TYPE_ENUM) {
+    return duckdb_mb_vector_strings(vector, type, rows);
+  }
+  void **out = moonbit_make_ref_array_raw(rows);
+  if (!out) {
+    return NULL;
+  }
+  void *data = duckdb_vector_get_data(vector);
+  if (!data) {
+    for (int32_t row = 0; row < rows; row++) {
+      out[row] = moonbit_make_string_raw(0);
     }
-    out[row] = duckdb_mb_cell_to_bytes(vector, type, (idx_t)row);
+    return out;
+  }
+  uint64_t *validity = duckdb_vector_get_validity(vector);
+  switch (type) {
+  case DUCKDB_TYPE_BOOLEAN: {
+    const uint8_t *src = (const uint8_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      if (validity && !((validity[row >> 6] >> (row & 63)) & 1ULL)) {
+        out[row] = moonbit_make_string_raw(0);
+      } else {
+        out[row] = duckdb_mb_bool_to_string(src[row] != 0);
+      }
+    }
+    break;
+  }
+  case DUCKDB_TYPE_TINYINT: {
+    const int8_t *src = (const int8_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      if (validity && !((validity[row >> 6] >> (row & 63)) & 1ULL)) {
+        out[row] = moonbit_make_string_raw(0);
+      } else {
+        out[row] = duckdb_mb_int64_to_string((int64_t)src[row]);
+      }
+    }
+    break;
+  }
+  case DUCKDB_TYPE_SMALLINT: {
+    const int16_t *src = (const int16_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      if (validity && !((validity[row >> 6] >> (row & 63)) & 1ULL)) {
+        out[row] = moonbit_make_string_raw(0);
+      } else {
+        out[row] = duckdb_mb_int64_to_string((int64_t)src[row]);
+      }
+    }
+    break;
+  }
+  case DUCKDB_TYPE_INTEGER: {
+    const int32_t *src = (const int32_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      if (validity && !((validity[row >> 6] >> (row & 63)) & 1ULL)) {
+        out[row] = moonbit_make_string_raw(0);
+      } else {
+        out[row] = duckdb_mb_int64_to_string((int64_t)src[row]);
+      }
+    }
+    break;
+  }
+  case DUCKDB_TYPE_BIGINT: {
+    const int64_t *src = (const int64_t *)data;
+    if (!validity) {
+      for (int32_t row = 0; row < rows; row++) {
+        out[row] = duckdb_mb_int64_to_string(src[row]);
+      }
+    } else {
+      for (int32_t row = 0; row < rows; row++) {
+        if (!((validity[row >> 6] >> (row & 63)) & 1ULL)) {
+          out[row] = moonbit_make_string_raw(0);
+        } else {
+          out[row] = duckdb_mb_int64_to_string(src[row]);
+        }
+      }
+    }
+    break;
+  }
+  case DUCKDB_TYPE_UTINYINT: {
+    const uint8_t *src = (const uint8_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      if (validity && !((validity[row >> 6] >> (row & 63)) & 1ULL)) {
+        out[row] = moonbit_make_string_raw(0);
+      } else {
+        out[row] = duckdb_mb_uint64_to_string((uint64_t)src[row]);
+      }
+    }
+    break;
+  }
+  case DUCKDB_TYPE_USMALLINT: {
+    const uint16_t *src = (const uint16_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      if (validity && !((validity[row >> 6] >> (row & 63)) & 1ULL)) {
+        out[row] = moonbit_make_string_raw(0);
+      } else {
+        out[row] = duckdb_mb_uint64_to_string((uint64_t)src[row]);
+      }
+    }
+    break;
+  }
+  case DUCKDB_TYPE_UINTEGER: {
+    const uint32_t *src = (const uint32_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      if (validity && !((validity[row >> 6] >> (row & 63)) & 1ULL)) {
+        out[row] = moonbit_make_string_raw(0);
+      } else {
+        out[row] = duckdb_mb_uint64_to_string((uint64_t)src[row]);
+      }
+    }
+    break;
+  }
+  case DUCKDB_TYPE_UBIGINT: {
+    const uint64_t *src = (const uint64_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      if (validity && !((validity[row >> 6] >> (row & 63)) & 1ULL)) {
+        out[row] = moonbit_make_string_raw(0);
+      } else {
+        out[row] = duckdb_mb_uint64_to_string(src[row]);
+      }
+    }
+    break;
+  }
+  case DUCKDB_TYPE_DECIMAL: {
+    duckdb_logical_type ltype = duckdb_vector_get_column_type(vector);
+    if (!ltype) {
+      for (int32_t row = 0; row < rows; row++) {
+        out[row] = moonbit_make_string_raw(0);
+      }
+      break;
+    }
+    uint8_t width = duckdb_decimal_width(ltype);
+    uint8_t scale = duckdb_decimal_scale(ltype);
+    duckdb_type internal = duckdb_decimal_internal_type(ltype);
+    duckdb_destroy_logical_type(&ltype);
+    for (int32_t row = 0; row < rows; row++) {
+      if (validity && !((validity[row >> 6] >> (row & 63)) & 1ULL)) {
+        out[row] = moonbit_make_string_raw(0);
+        continue;
+      }
+      duckdb_decimal dec;
+      dec.width = width;
+      dec.scale = scale;
+      switch (internal) {
+      case DUCKDB_TYPE_SMALLINT: {
+        int64_t v = (int64_t)((int16_t *)data)[row];
+        dec.value.lower = (uint64_t)v;
+        dec.value.upper = v >> 63;
+        break;
+      }
+      case DUCKDB_TYPE_INTEGER: {
+        int64_t v = (int64_t)((int32_t *)data)[row];
+        dec.value.lower = (uint64_t)v;
+        dec.value.upper = v >> 63;
+        break;
+      }
+      case DUCKDB_TYPE_BIGINT: {
+        int64_t v = ((int64_t *)data)[row];
+        dec.value.lower = (uint64_t)v;
+        dec.value.upper = v >> 63;
+        break;
+      }
+      default:
+        dec.value = ((duckdb_hugeint *)data)[row];
+        break;
+      }
+      out[row] = duckdb_mb_value_to_string(duckdb_create_decimal(dec));
+    }
+    break;
+  }
+  default: {
+    for (int32_t row = 0; row < rows; row++) {
+      if (validity && !((validity[row >> 6] >> (row & 63)) & 1ULL)) {
+        out[row] = moonbit_make_string_raw(0);
+        continue;
+      }
+      moonbit_bytes_t b = duckdb_mb_cell_to_bytes(vector, type, (idx_t)row);
+      int32_t len = b ? Moonbit_array_length(b) : 0;
+      out[row] = duckdb_mb_utf8_to_string((const char *)b, (size_t)len);
+      moonbit_decref(b);
+    }
+    break;
+  }
   }
   return out;
 }
@@ -3058,9 +3701,7 @@ void **duckdb_mb_chunk_col_strings(duckdb_mb_chunk *chunk, int32_t col) {
 // chunk instead of one per cell. The layouts mirror the canonical readers
 // (`duckdb_mb_vector_*` above) so appended chunks round-trip exactly.
 
-// Create a data chunk from DuckDB type ids. `aux[i]` packs
-// `(width << 16) | scale` for DECIMAL columns and is ignored otherwise.
-duckdb_mb_data_chunk *duckdb_mb_create_data_chunk_typed(
+static duckdb_data_chunk duckdb_mb_create_raw_data_chunk_typed(
     const int32_t *type_ids,
     const int32_t *aux,
     int32_t column_count) {
@@ -3078,7 +3719,7 @@ duckdb_mb_data_chunk *duckdb_mb_create_data_chunk_typed(
     if (type_ids[col] == DUCKDB_TYPE_DECIMAL) {
       int32_t meta = aux[col];
       types[col] = duckdb_create_decimal_type((uint8_t)(meta >> 16),
-                                            (uint8_t)(meta & 0xffff));
+                                              (uint8_t)(meta & 0xffff));
     } else {
       types[col] = duckdb_create_logical_type((duckdb_type)type_ids[col]);
     }
@@ -3101,15 +3742,95 @@ duckdb_mb_data_chunk *duckdb_mb_create_data_chunk_typed(
     duckdb_mb_set_error("duckdb_create_data_chunk failed");
     return NULL;
   }
-  duckdb_mb_data_chunk *mb_chunk =
-      (duckdb_mb_data_chunk *)malloc(sizeof(duckdb_mb_data_chunk));
-  if (!mb_chunk) {
+  return chunk;
+}
+
+// Acquire (and reset) a cached `duckdb_data_chunk` on `mb_append` matching the
+// given `(type_ids, aux, ncols)` schema. Reusing the chunk across consecutive
+// `append_chunk` calls avoids recreating logical types and vector buffers.
+int32_t duckdb_mb_appender_prepare_chunk(duckdb_mb_appender *mb_append,
+                                         const int32_t *type_ids,
+                                         const int32_t *aux,
+                                         int32_t column_count) {
+  if (!mb_append || !mb_append->appender) {
+    duckdb_mb_set_error("appender is null");
+    return 0;
+  }
+  if (!type_ids || !aux || column_count <= 0) {
+    duckdb_mb_set_error("invalid data chunk spec");
+    return 0;
+  }
+  if (mb_append->cached_chunk &&
+      mb_append->cached_ncols == column_count &&
+      memcmp(mb_append->cached_type_ids, type_ids,
+             sizeof(int32_t) * (size_t)column_count) == 0 &&
+      memcmp(mb_append->cached_aux, aux,
+             sizeof(int32_t) * (size_t)column_count) == 0) {
+    duckdb_data_chunk_reset(mb_append->cached_chunk);
+    return 1;
+  }
+  duckdb_mb_appender_clear_chunk_cache(mb_append);
+  duckdb_data_chunk chunk =
+      duckdb_mb_create_raw_data_chunk_typed(type_ids, aux, column_count);
+  if (!chunk) {
+    return 0;
+  }
+  int32_t *saved_types =
+      (int32_t *)malloc(sizeof(int32_t) * (size_t)column_count);
+  int32_t *saved_aux =
+      (int32_t *)malloc(sizeof(int32_t) * (size_t)column_count);
+  if (!saved_types || !saved_aux) {
+    free(saved_types);
+    free(saved_aux);
     duckdb_destroy_data_chunk(&chunk);
-    duckdb_mb_set_error("failed to allocate data chunk handle");
+    duckdb_mb_set_error("failed to allocate chunk schema cache");
+    return 0;
+  }
+  memcpy(saved_types, type_ids, sizeof(int32_t) * (size_t)column_count);
+  memcpy(saved_aux, aux, sizeof(int32_t) * (size_t)column_count);
+  mb_append->cached_chunk = chunk;
+  mb_append->cached_type_ids = saved_types;
+  mb_append->cached_aux = saved_aux;
+  mb_append->cached_ncols = column_count;
+  return 1;
+}
+
+duckdb_vector duckdb_mb_appender_chunk_vector(duckdb_mb_appender *mb_append,
+                                              int32_t col_idx) {
+  if (!mb_append || !mb_append->cached_chunk || col_idx < 0 ||
+      col_idx >= mb_append->cached_ncols) {
     return NULL;
   }
-  mb_chunk->chunk = chunk;
-  return mb_chunk;
+  return duckdb_data_chunk_get_vector(mb_append->cached_chunk, (idx_t)col_idx);
+}
+
+int32_t duckdb_mb_appender_commit_chunk(duckdb_mb_appender *mb_append,
+                                        int32_t rows) {
+  if (!mb_append || !mb_append->appender) {
+    duckdb_mb_set_error("appender is null");
+    return 0;
+  }
+  if (!mb_append->cached_chunk) {
+    duckdb_mb_set_error("data_chunk is null");
+    return 0;
+  }
+  if (mb_append->row_in_progress) {
+    // duckdb_append_data_chunk silently drops the chunk when a row is open;
+    // fail loudly instead.
+    strncpy(mb_append->error,
+            "cannot append data chunk while a row is in progress",
+            sizeof(mb_append->error) - 1);
+    mb_append->error[sizeof(mb_append->error) - 1] = '\0';
+    duckdb_mb_set_error(mb_append->error);
+    return 0;
+  }
+  duckdb_data_chunk_set_size(mb_append->cached_chunk, (idx_t)rows);
+  duckdb_state state =
+      duckdb_append_data_chunk(mb_append->appender, mb_append->cached_chunk);
+  if (state != DuckDBSuccess) {
+    return duckdb_mb_appender_fail(mb_append);
+  }
+  return 1;
 }
 
 // Row capacity of vectors inside a `duckdb_create_data_chunk` chunk; the
@@ -3118,35 +3839,61 @@ int32_t duckdb_mb_vector_size(void) {
   return (int32_t)duckdb_vector_size();
 }
 
-// 1=valid/0=null flags -> validity mask.
+// `FixedArray[Bool]` (uint8_t 1=valid/0=null) -> validity mask.
+// Fast-paths all-valid columns without allocating a DuckDB validity bitmap,
+// and packs 64 rows per uint64_t word when NULLs are present.
 int32_t duckdb_mb_vector_write_validity(duckdb_vector vector,
-                                        const int32_t *flags,
+                                        const uint8_t *flags,
                                         int32_t offset,
                                         int32_t rows) {
   if (!vector || !flags || offset < 0 || rows < 0) {
     return 0;
   }
-  duckdb_vector_ensure_validity_writable(vector);
-  uint64_t *validity = duckdb_vector_get_validity(vector);
-  if (!validity) {
-    // No mask means all rows are valid; only succeed if nothing to clear.
-    for (int32_t row = 0; row < rows; row++) {
-      if (!flags[offset + row]) {
-        return 0;
-      }
+  if (rows == 0) {
+    return 1;
+  }
+  const uint8_t *src = flags + offset;
+  if (memchr(src, 0, (size_t)rows) == NULL) {
+    uint64_t *validity = duckdb_vector_get_validity(vector);
+    if (validity) {
+      size_t words = ((size_t)rows + 63) >> 6;
+      memset(validity, 0xFF, words * sizeof(uint64_t));
     }
     return 1;
   }
-  for (int32_t row = 0; row < rows; row++) {
-    duckdb_validity_set_row_validity(validity, (idx_t)row,
-                                     flags[offset + row] != 0);
+  duckdb_vector_ensure_validity_writable(vector);
+  uint64_t *validity = duckdb_vector_get_validity(vector);
+  if (!validity) {
+    return 0;
+  }
+  int32_t full_words = rows >> 6;
+  int32_t row = 0;
+  for (int32_t w = 0; w < full_words; w++) {
+    uint64_t word = 0;
+    for (int32_t b = 0; b < 64; b++) {
+      if (src[row + b]) {
+        word |= (1ULL << b);
+      }
+    }
+    validity[w] = word;
+    row += 64;
+  }
+  if (row < rows) {
+    uint64_t word = UINT64_MAX;
+    int32_t rem = rows - row;
+    for (int32_t b = 0; b < rem; b++) {
+      if (!src[row + b]) {
+        word &= ~(1ULL << b);
+      }
+    }
+    validity[full_words] = word;
   }
   return 1;
 }
 
-// int32 0/1 flags -> BOOLEAN column.
+// `FixedArray[Bool]` (uint8_t 0/1) -> BOOLEAN column.
 int32_t duckdb_mb_vector_write_bool(duckdb_vector vector,
-                                    const int32_t *flags,
+                                    const uint8_t *flags,
                                     int32_t offset,
                                     int32_t rows) {
   if (!vector || !flags || offset < 0 || rows < 0) {
@@ -3156,8 +3903,9 @@ int32_t duckdb_mb_vector_write_bool(duckdb_vector vector,
   if (!data) {
     return 0;
   }
+  const uint8_t *src = flags + offset;
   for (int32_t row = 0; row < rows; row++) {
-    data[row] = flags[offset + row] ? true : false;
+    data[row] = src[row] ? true : false;
   }
   return 1;
 }
@@ -3297,7 +4045,30 @@ int32_t duckdb_mb_vector_write_f64(duckdb_vector vector,
   return 1;
 }
 
-// Ref array of byte strings -> VARCHAR/BLOB column via
+// Assign a single MoonBit UTF-16 String into a VARCHAR vector at `row` using
+// a stack buffer (no intermediate MoonBit Bytes or FixedArray copy).
+int32_t duckdb_mb_vector_write_utf16_string_at(duckdb_vector vector,
+                                               int32_t row,
+                                               moonbit_string_t value) {
+  if (!vector || row < 0) {
+    return 0;
+  }
+  char stack_buf[256];
+  char *heap_buf = NULL;
+  size_t heap_cap = 0;
+  size_t utf8_len = 0;
+  const char *utf8 = duckdb_mb_utf16_to_utf8(
+      value, stack_buf, sizeof(stack_buf), &heap_buf, &heap_cap, &utf8_len);
+  if (!utf8) {
+    return 0;
+  }
+  duckdb_vector_assign_string_element_len(vector, (idx_t)row, utf8,
+                                          (idx_t)utf8_len);
+  free(heap_buf);
+  return 1;
+}
+
+// Ref array of byte strings -> BLOB column via
 // `duckdb_vector_assign_string_element_len`.
 int32_t duckdb_mb_vector_write_strings(duckdb_vector vector,
                                        moonbit_bytes_t *values,
@@ -3332,17 +4103,23 @@ int32_t duckdb_mb_vector_write_i128(duckdb_vector vector,
   if (!data) {
     return 0;
   }
-  for (int32_t row = 0; row < rows; row++) {
-    if (type == DUCKDB_TYPE_UHUGEINT) {
-      ((duckdb_uhugeint *)data)[row].lower = (uint64_t)lower[offset + row];
-      ((duckdb_uhugeint *)data)[row].upper = (uint64_t)upper[offset + row];
-    } else if (type == DUCKDB_TYPE_UUID) {
-      ((duckdb_uhugeint *)data)[row].lower = (uint64_t)lower[offset + row];
-      ((duckdb_uhugeint *)data)[row].upper =
-          (uint64_t)upper[offset + row] ^ 0x8000000000000000ULL;
-    } else {
-      ((duckdb_hugeint *)data)[row].lower = (uint64_t)lower[offset + row];
-      ((duckdb_hugeint *)data)[row].upper = upper[offset + row];
+  if (type == DUCKDB_TYPE_UHUGEINT) {
+    duckdb_uhugeint *dst = (duckdb_uhugeint *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      dst[row].lower = (uint64_t)lower[offset + row];
+      dst[row].upper = (uint64_t)upper[offset + row];
+    }
+  } else if (type == DUCKDB_TYPE_UUID) {
+    duckdb_uhugeint *dst = (duckdb_uhugeint *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      dst[row].lower = (uint64_t)lower[offset + row];
+      dst[row].upper = (uint64_t)upper[offset + row] ^ 0x8000000000000000ULL;
+    }
+  } else {
+    duckdb_hugeint *dst = (duckdb_hugeint *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      dst[row].lower = (uint64_t)lower[offset + row];
+      dst[row].upper = upper[offset + row];
     }
   }
   return 1;
@@ -3365,22 +4142,32 @@ int32_t duckdb_mb_vector_write_decimal(duckdb_vector vector,
   duckdb_logical_type ltype = duckdb_vector_get_column_type(vector);
   duckdb_type internal =
       ltype ? duckdb_decimal_internal_type(ltype) : DUCKDB_TYPE_HUGEINT;
-  for (int32_t row = 0; row < rows; row++) {
-    switch (internal) {
-    case DUCKDB_TYPE_SMALLINT:
-      ((int16_t *)data)[row] = (int16_t)lower[offset + row];
-      break;
-    case DUCKDB_TYPE_INTEGER:
-      ((int32_t *)data)[row] = (int32_t)lower[offset + row];
-      break;
-    case DUCKDB_TYPE_BIGINT:
-      ((int64_t *)data)[row] = lower[offset + row];
-      break;
-    default:
-      ((duckdb_hugeint *)data)[row].lower = (uint64_t)lower[offset + row];
-      ((duckdb_hugeint *)data)[row].upper = upper[offset + row];
-      break;
+  switch (internal) {
+  case DUCKDB_TYPE_SMALLINT: {
+    int16_t *dst = (int16_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      dst[row] = (int16_t)lower[offset + row];
     }
+    break;
+  }
+  case DUCKDB_TYPE_INTEGER: {
+    int32_t *dst = (int32_t *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      dst[row] = (int32_t)lower[offset + row];
+    }
+    break;
+  }
+  case DUCKDB_TYPE_BIGINT:
+    memcpy(data, lower + offset, sizeof(int64_t) * (size_t)rows);
+    break;
+  default: {
+    duckdb_hugeint *dst = (duckdb_hugeint *)data;
+    for (int32_t row = 0; row < rows; row++) {
+      dst[row].lower = (uint64_t)lower[offset + row];
+      dst[row].upper = upper[offset + row];
+    }
+    break;
+  }
   }
   if (ltype) {
     duckdb_destroy_logical_type(&ltype);

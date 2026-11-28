@@ -77,7 +77,7 @@ extern "C" fn native_appender_append_double(
 #borrow(append, val)
 extern "C" fn native_appender_append_varchar(
   append : Appender,
-  val : Bytes,
+  val : String,
 ) -> Bool = "duckdb_mb_append_varchar"
 
 ///|
@@ -543,14 +543,8 @@ pub fn Connection::query(
       if native_is_null_chunk(chunk) {
         break
       }
-      let (chunk_rows, chunk_nulls) = native_chunk_string_rows(chunk)
+      append_chunk_string_rows(chunk, rows, nulls)
       native_chunk_destroy(chunk)
-      for row in chunk_rows {
-        rows.push(row)
-      }
-      for row_nulls in chunk_nulls {
-        nulls.push(row_nulls)
-      }
     } nobreak {
       ()
     }
@@ -738,7 +732,7 @@ extern "C" fn native_bind_double(
 extern "C" fn native_bind_varchar(
   stmt : PreparedStatement,
   index : Int32,
-  val : Bytes,
+  val : String,
 ) -> Bool = "duckdb_mb_bind_varchar"
 
 ///|
@@ -834,7 +828,7 @@ pub fn PreparedStatement::bind_varchar(
   index : Int32,
   value : String,
 ) -> Result[Unit, DuckDBError] {
-  if native_bind_varchar(self, index, @encoding/utf8.encode(value)) {
+  if native_bind_varchar(self, index, value) {
     Ok(())
   } else {
     Err(native_typed_error(bind_error, "bind_varchar failed"))
@@ -905,14 +899,8 @@ pub fn PreparedStatement::execute(
       if native_is_null_chunk(chunk) {
         break
       }
-      let (chunk_rows, chunk_nulls) = native_chunk_string_rows(chunk)
+      append_chunk_string_rows(chunk, rows, nulls)
       native_chunk_destroy(chunk)
-      for row in chunk_rows {
-        rows.push(row)
-      }
-      for row_nulls in chunk_nulls {
-        nulls.push(row_nulls)
-      }
     } nobreak {
       ()
     }
@@ -1019,7 +1007,7 @@ pub fn Appender::append_varchar(
   self : Appender,
   value : String,
 ) -> Result[Unit, DuckDBError] {
-  if native_appender_append_varchar(self, @encoding/utf8.encode(value)) {
+  if native_appender_append_varchar(self, value) {
     Ok(())
   } else {
     Err(native_typed_error(append_error, "append_varchar failed"))

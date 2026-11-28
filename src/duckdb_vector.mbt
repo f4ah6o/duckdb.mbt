@@ -85,8 +85,12 @@ pub(all) struct VectorChunk {
 pub fn chunks_to_query_result(chunks : Array[VectorChunk]) -> QueryResult {
   let columns : Array[String] = []
   let column_types : Array[ColumnType] = []
-  let rows : Array[Array[String]] = []
-  let nulls : Array[Array[Bool]] = []
+  let mut total_rows = 0
+  for chunk in chunks {
+    total_rows = total_rows + chunk.row_count()
+  }
+  let rows : Array[Array[String]] = Array(capacity=total_rows)
+  let nulls : Array[Array[Bool]] = Array(capacity=total_rows)
   for chunk in chunks {
     if columns.length() == 0 {
       for name in chunk.columns {
@@ -96,17 +100,21 @@ pub fn chunks_to_query_result(chunks : Array[VectorChunk]) -> QueryResult {
         column_types.push(vector.logical_type)
       }
     }
-    for row = 0; row < chunk.row_count(); row = row + 1 {
-      let row_values : Array[String] = []
-      let row_nulls : Array[Bool] = []
-      for col = 0; col < chunk.column_count(); col = col + 1 {
+    let row_count = chunk.row_count()
+    let col_count = chunk.column_count()
+    for row = 0; row < row_count; row = row + 1 {
+      let r = row
+      let row_values = Array::makei(col_count, fn(col) {
         let vector = chunk.vectors[col]
-        let is_null = !vector.validity[row]
-        row_nulls.push(is_null)
-        row_values.push(if is_null { "" } else { vector.string_at(row) })
-      } nobreak {
-        ()
-      }
+        if vector.validity[r] {
+          vector.string_at(r)
+        } else {
+          ""
+        }
+      })
+      let row_nulls = Array::makei(col_count, fn(col) {
+        !chunk.vectors[col].validity[r]
+      })
       rows.push(row_values)
       nulls.push(row_nulls)
     } nobreak {
@@ -219,46 +227,37 @@ pub fn VectorChunk::to_query_result(self : VectorChunk) -> QueryResult {
 /// Materialize this chunk as the string-based `DataChunk` compatibility
 /// facade used by `ResultStream::next`.
 pub fn VectorChunk::to_data_chunk(self : VectorChunk) -> DataChunk {
-  let rows : Array[Array[String]] = []
-  let nulls : Array[Array[Bool]] = []
-  for row = 0; row < self.row_count(); row = row + 1 {
-    let row_values : Array[String] = []
-    let row_nulls : Array[Bool] = []
-    for col = 0; col < self.column_count(); col = col + 1 {
+  let row_count = self.row_count()
+  let col_count = self.column_count()
+  let rows = Array::makei(row_count, fn(row) {
+    Array::makei(col_count, fn(col) {
       let vector = self.vectors[col]
-      let is_null = !vector.validity[row]
-      row_nulls.push(is_null)
-      row_values.push(if is_null { "" } else { vector.string_at(row) })
-    } nobreak {
-      ()
-    }
-    rows.push(row_values)
-    nulls.push(row_nulls)
-  } nobreak {
-    ()
-  }
+      if vector.validity[row] {
+        vector.string_at(row)
+      } else {
+        ""
+      }
+    })
+  })
+  let nulls = Array::makei(row_count, fn(row) {
+    Array::makei(col_count, fn(col) { !self.vectors[col].validity[row] })
+  })
   { columns: self.columns, rows, nulls, }
 }
 
 ///|
 /// Convert directly to `TypedQueryResult` without a string round-trip.
 pub fn VectorChunk::to_typed(self : VectorChunk) -> TypedQueryResult {
-  let data : Array[Array[Value]] = []
-  for vector in self.vectors {
-    let column : Array[Value] = []
-    for row = 0; row < vector.len(); row = row + 1 {
+  let data = Array::makei(self.vectors.length(), fn(col) {
+    let vector = self.vectors[col]
+    Array::makei(vector.len(), fn(row) {
       if vector.validity[row] {
-        column.push(vector.value_at(row))
+        vector.value_at(row)
       } else {
-        column.push(Value::Null)
+        Value::Null
       }
-    } nobreak {
-      ()
-    }
-    data.push(column)
-  } nobreak {
-    ()
-  }
+    })
+  })
   { columns: self.columns, data, }
 }
 

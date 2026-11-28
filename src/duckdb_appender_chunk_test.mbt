@@ -594,3 +594,88 @@ test "native append_chunk empty chunk is a no-op error" {
       }
   }
 }
+
+///|
+/// Verify cached DataChunk reuse resets validity across alternating nullable
+/// and all-valid chunks, and handles multibyte/long UTF-16 strings directly.
+test "native append_chunk cached chunk reuse with alternating NULLs and UTF-8 strings" {
+  let long_str = String::make(600, 'x')
+  let chunk_with_nulls : @duckdb.VectorChunk = {
+    columns: ["id", "flag", "name"],
+    vectors: [
+      @duckdb.Vector::{
+        logical_type: @duckdb.ColumnType::Integer,
+        data: @duckdb.VectorData::Int32(FixedArray::from_array([1, 2, 3])),
+        validity: FixedArray::from_array([true, false, true]),
+      },
+      @duckdb.Vector::{
+        logical_type: @duckdb.ColumnType::Boolean,
+        data: @duckdb.VectorData::Bool(
+          FixedArray::from_array([true, false, false]),
+        ),
+        validity: FixedArray::from_array([true, false, true]),
+      },
+      @duckdb.Vector::{
+        logical_type: @duckdb.ColumnType::Varchar,
+        data: @duckdb.VectorData::Varchar(["日本語", "ignored", "🦆🚀"]),
+        validity: FixedArray::from_array([true, false, true]),
+      },
+    ],
+  }
+  let chunk_all_valid : @duckdb.VectorChunk = {
+    columns: ["id", "flag", "name"],
+    vectors: [
+      int_vector([4, 5]),
+      @duckdb.Vector::all_valid(
+        @duckdb.ColumnType::Boolean,
+        @duckdb.VectorData::Bool(FixedArray::from_array([false, true])),
+      ),
+      varchar_vector([long_str, "café"]),
+    ],
+  }
+  fn append_both(app : @duckdb.Appender) -> Result[Unit, @duckdb.DuckDBError] {
+    match app.append_chunk(chunk_with_nulls) {
+      Ok(_) =>
+        match app.append_chunk(chunk_all_valid) {
+          Ok(_) =>
+            // Also exercise row-wise UTF-16 -> UTF-8 append_varchar for long + emoji text.
+            match app.begin_row() {
+              Ok(_) =>
+                match app.append_int(6) {
+                  Ok(_) =>
+                    match app.append_bool(true) {
+                      Ok(_) =>
+                        match app.append_varchar("🦆" + long_str) {
+                          Ok(_) => app.end_row()
+                          Err(e) => Err(e)
+                        }
+                      Err(e) => Err(e)
+                    }
+                  Err(e) => Err(e)
+                }
+              Err(e) => Err(e)
+            }
+          Err(e) => Err(e)
+        }
+      Err(e) => Err(e)
+    }
+  }
+
+  match
+    run_native_chunk_append(
+      "CREATE TABLE test_table (id INTEGER, flag BOOLEAN, name VARCHAR)", append_both,
+      "SELECT id, flag, name FROM test_table ORDER BY COALESCE(id, 2)",
+    ) {
+    Ok(qr) => {
+      assert_eq(qr.row_count(), 6)
+      assert_eq(qr.rows[0], ["1", "true", "日本語"])
+      assert_eq(qr.nulls[1], [true, true, true])
+      assert_eq(qr.rows[2], ["3", "false", "🦆🚀"])
+      assert_eq(qr.nulls[3], [false, false, false])
+      assert_eq(qr.rows[3], ["4", "false", long_str])
+      assert_eq(qr.rows[4], ["5", "true", "café"])
+      assert_eq(qr.rows[5], ["6", "true", "🦆" + long_str])
+    }
+    Err(err) => fail("cached chunk reuse test failed: \{err}")
+  }
+}
