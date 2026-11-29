@@ -115,8 +115,8 @@ test "duckdb 2.0: TIMESTAMPTZ_NS renders engine text" {
           }
       }
       match column_type_ref.val {
-        Some(Unknown(id)) => assert_eq(id, 42)
-        Some(_) => fail("expected ColumnType::Unknown(42)")
+        Some(TimestampTzNs) => ()
+        Some(_) => fail("expected ColumnType::TimestampTzNs")
         None => fail("column type was not observed")
       }
     }
@@ -341,4 +341,10 @@ test "storage_compatibility_version round-trips a database file" {
       }
     }
   }
+}
+
+///|
+test "column_type id 42 maps round-trip to TimestampTzNs" {
+  assert_true(column_type_from_id(42) == ColumnType::TimestampTzNs)
+  assert_eq(column_type_to_id(ColumnType::TimestampTzNs), 42)
 }

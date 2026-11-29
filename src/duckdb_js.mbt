@@ -388,7 +388,7 @@ extern "js" fn js_bind_int(
 extern "js" fn js_bind_bigint(
   stmt : PreparedStatement,
   index : Int32,
-  value : Int32,
+  value : Int64,
 ) -> Result[Unit, String] =
   #|(stmt, index, value) => {
   #|    if (stmt && stmt.closed) return { ok: false, error: "ERR_CLOSED:statement" };
@@ -840,7 +840,7 @@ extern "js" fn js_appender_append_int(
 ///|
 extern "js" fn js_appender_append_bigint(
   appender : Appender,
-  value : Int32,
+  value : Int64,
 ) -> Result[Unit, String] =
   #|(appender, value) => {
   #|    if (appender && appender.closed) return { ok: false, error: "ERR_CLOSED:appender" };
@@ -1216,7 +1216,7 @@ pub fn PreparedStatement::bind_int(
 pub fn PreparedStatement::bind_bigint(
   self : PreparedStatement,
   index : Int32,
-  value : Int32,
+  value : Int64,
 ) -> Result[Unit, DuckDBError] {
   match js_bind_bigint(self, index, value) {
     Ok(_) => Ok(())
@@ -1663,7 +1663,7 @@ pub fn Appender::append_int(
 ///|
 pub fn Appender::append_bigint(
   self : Appender,
-  value : Int32,
+  value : Int64,
 ) -> Result[Unit, DuckDBError] {
   match js_appender_append_bigint(self, value) {
     Ok(_) => Ok(())

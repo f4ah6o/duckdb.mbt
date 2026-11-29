@@ -14,22 +14,6 @@ pub type Appender
 pub type ResultStream
 
 ///|
-/// A borrowed DuckDB logical type handle (native backend only).
-#external
-pub type NativeLogicalType
-
-///|
-/// A borrowed DuckDB vector handle (native backend only). Only valid while
-/// the chunk it was taken from is alive; the canonical, owned column
-/// representation is `Vector`.
-#external
-pub type NativeVector
-
-///|
-#external
-pub type NativeDataChunk
-
-///|
 /// JS backend selection for `connect`.
 pub(all) enum JsBackend {
   Auto
@@ -374,6 +358,7 @@ pub(all) enum ColumnType {
   StringLiteral
   IntegerLiteral
   TimeNs
+  TimestampTzNs
   Unknown(Int32)
 }
 

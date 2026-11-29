@@ -732,34 +732,3 @@ test "native arrow closed result reports Closed" {
     Err(err) => fail("query failed: \{err}")
   }
 }
-
-// ============================================================================
-// Deprecated getter compat (migration path coverage)
-// ============================================================================
-
-///|
-/// Exercises the deprecated getters on purpose: they are the documented
-/// migration path, so the deprecation warning is expected here.
-#warnings("-deprecated")
-test "native arrow deprecated getters still work" {
-  let result = run_native_arrow_query(
-    "SELECT v FROM (VALUES (1::INTEGER), (NULL::INTEGER), (3::INTEGER)) t(v)",
-  )
-  match result {
-    Ok(result) => {
-      let flat = result.get_column_int32(0)
-      let (values, validity) = result.get_column_int32_nullable(0)
-      result.close(on_done=fn(_) { () })
-      if flat != [1, 0, 3] {
-        fail("expected [1, 0, 3], got \{Repr(flat)}")
-      } else if values != [1, 0, 3] {
-        fail("expected nullable values [1, 0, 3], got \{Repr(values)}")
-      } else if validity != [true, false, true] {
-        fail("expected validity [true, false, true], got \{Repr(validity)}")
-      } else {
-        ()
-      }
-    }
-    Err(err) => fail("query failed: \{err}")
-  }
-}

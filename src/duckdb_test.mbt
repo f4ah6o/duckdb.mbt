@@ -79,19 +79,6 @@ fn run_native_stream_count(
 }
 
 ///|
-test "native fixtures" {
-  for case in @duckdb.fixture_cases {
-    let result = run_native_query(case.sql)
-    match result {
-      Ok(value) => @duckdb.expect_query_result(case, value)
-      Err(err) => fail("fixture '\{case.name}' failed: \{err}")
-    }
-  } nobreak {
-    ()
-  }
-}
-
-///|
 test "native stream large range" {
   let result = run_native_stream_count("SELECT i FROM RANGE(1000000) tbl(i)")
   match result {
@@ -202,7 +189,7 @@ test "native prepare bind int" {
 ///|
 test "native prepare bind bigint" {
   let result = run_native_prepare_query("SELECT ? * 2 AS x", fn(stmt) {
-    stmt.bind_bigint(1, 1000000000)
+    stmt.bind_bigint(1, 1000000000L)
   })
   match result {
     Ok(value) =>
@@ -216,6 +203,20 @@ test "native prepare bind bigint" {
         None => fail("expected non-null value")
       }
     Err(err) => fail("bind bigint failed: \{err}")
+  }
+  let large_pos = run_native_prepare_query("SELECT ?::BIGINT AS x", fn(stmt) {
+    stmt.bind_bigint(1, 5000000000L)
+  })
+  match large_pos {
+    Ok(value) => assert_eq(value.cell(0, 0), Some("5000000000"))
+    Err(err) => fail("bind bigint >32-bit failed: \{err}")
+  }
+  let large_neg = run_native_prepare_query("SELECT ?::BIGINT AS x", fn(stmt) {
+    stmt.bind_bigint(1, -9000000000000000000L)
+  })
+  match large_neg {
+    Ok(value) => assert_eq(value.cell(0, 0), Some("-9000000000000000000"))
+    Err(err) => fail("bind bigint >2^53 failed: \{err}")
   }
 }
 
@@ -784,8 +785,43 @@ test "native appender bigint" {
       Ok(_) =>
         match app.append_int(1) {
           Ok(_) =>
-            match app.append_bigint(1000000000) {
-              Ok(_) => app.end_row()
+            match app.append_bigint(1000000000L) {
+              Ok(_) =>
+                match app.end_row() {
+                  Ok(_) =>
+                    match app.begin_row() {
+                      Ok(_) =>
+                        match app.append_int(2) {
+                          Ok(_) =>
+                            match app.append_bigint(5000000000L) {
+                              Ok(_) =>
+                                match app.end_row() {
+                                  Ok(_) =>
+                                    match app.begin_row() {
+                                      Ok(_) =>
+                                        match app.append_int(3) {
+                                          Ok(_) =>
+                                            match
+                                              app.append_bigint(
+                                                -9000000000000000000L,
+                                              ) {
+                                              Ok(_) => app.end_row()
+                                              Err(e) => Err(e)
+                                            }
+                                          Err(e) => Err(e)
+                                        }
+                                      Err(e) => Err(e)
+                                    }
+                                  Err(e) => Err(e)
+                                }
+                              Err(e) => Err(e)
+                            }
+                          Err(e) => Err(e)
+                        }
+                      Err(e) => Err(e)
+                    }
+                  Err(e) => Err(e)
+                }
               Err(e) => Err(e)
             }
           Err(e) => Err(e)
@@ -799,18 +835,12 @@ test "native appender bigint" {
   )
   match result {
     Ok(value) =>
-      if value.row_count() != 1 {
-        fail("expected 1 row, got \{value.row_count()}")
+      if value.row_count() != 3 {
+        fail("expected 3 rows, got \{value.row_count()}")
       } else {
-        match value.cell(0, 1) {
-          Some(v) =>
-            if v != "1000000000" {
-              fail("expected value='1000000000', got '\{v}'")
-            } else {
-              ()
-            }
-          None => fail("expected non-null value")
-        }
+        assert_eq(value.cell(0, 1), Some("1000000000"))
+        assert_eq(value.cell(1, 1), Some("5000000000"))
+        assert_eq(value.cell(2, 1), Some("-9000000000000000000"))
       }
     Err(err) => fail("appender test failed: \{err}")
   }

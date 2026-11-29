@@ -104,6 +104,7 @@ pub fn column_type_to_id(column_type : ColumnType) -> Int32 {
     StringLiteral => 37
     IntegerLiteral => 38
     TimeNs => 39
+    TimestampTzNs => 42
     Unknown(id) => id
   }
 }
@@ -152,6 +153,7 @@ fn column_type_name(column_type : ColumnType) -> String {
     StringLiteral => "STRING_LITERAL"
     IntegerLiteral => "INTEGER_LITERAL"
     TimeNs => "TIME_NS"
+    TimestampTzNs => "TIMESTAMP_TZ_NS"
     Unknown(id) => "UNKNOWN(\{id})"
   }
 }
@@ -240,6 +242,7 @@ fn column_write_spec(
     | ColumnType::SqlNull
     | ColumnType::StringLiteral
     | ColumnType::IntegerLiteral
+    | ColumnType::TimestampTzNs
     | ColumnType::Unknown(_) => return Err(unsupported())
     _ => ()
   }

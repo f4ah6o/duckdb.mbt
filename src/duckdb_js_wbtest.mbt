@@ -547,7 +547,7 @@ extern "js" fn js_run_prepare_query_ffi(
   #|    "    const type = bindTypes[i];",
   #|    "    let result;",
   #|    "    if (type === 'int') result = js_bind_int(stmt, idx, Number(value));",
-  #|    "    else if (type === 'bigint') result = js_bind_bigint(stmt, idx, Number(value));",
+  #|    "    else if (type === 'bigint') result = js_bind_bigint(stmt, idx, BigInt(value));",
   #|    "    else if (type === 'double') result = js_bind_double(stmt, idx, Number(value));",
   #|    "    else if (type === 'varchar') result = js_bind_varchar(stmt, idx, value);",
   #|    "    else if (type === 'bool') result = js_bind_bool(stmt, idx, value === 'true');",
@@ -2147,5 +2147,134 @@ test "js wrapper closed-handle guards" {
         _ => fail("unexpected ok field: \{payload}")
       }
     _ => fail("unexpected runner output: \{payload}")
+  }
+}
+
+///|
+extern "js" fn js_run_node_bigint64_appender_test() -> String =
+  #|() => {
+  #|  const { execFileSync } = require("child_process");
+  #|  const script = [
+  #|    "const fs = require('fs');",
+  #|    "const path = require('path');",
+  #|    "const toError = (err) => err && err.message ? err.message : String(err);",
+  #|    "const extract = (file, name) => {",
+  #|    "  const source = fs.readFileSync(path.join(process.cwd(), file), 'utf8');",
+  #|    "  const pattern = 'extern \"js\" fn ' + name + '[\\\\s\\\\S]*?=\\\\n((?:\\\\s*#\\\\|.*\\\\n)+)';",
+  #|    "  const match = source.match(new RegExp(pattern));",
+  #|    "  if (!match) throw new Error('missing js ffi: ' + name + ' in ' + file);",
+  #|    "  return match[1]",
+  #|    "    .split(/\\r?\\n/)",
+  #|    "    .filter((line) => line.trim().startsWith('#|'))",
+  #|    "    .map((line) => line.replace(/^\\s*#\\|\\s?/, ''))",
+  #|    "    .join('\\n');",
+  #|    "};",
+  #|    "const js_connect = eval(extract('src/duckdb_js.mbt', 'js_connect'));",
+  #|    "const js_create_appender = eval(extract('src/duckdb_js.mbt', 'js_create_appender'));",
+  #|    "const js_appender_begin_row = eval(extract('src/duckdb_js.mbt', 'js_appender_begin_row'));",
+  #|    "const js_appender_append_int = eval(extract('src/duckdb_js.mbt', 'js_appender_append_int'));",
+  #|    "const js_appender_append_bigint = eval(extract('src/duckdb_js.mbt', 'js_appender_append_bigint'));",
+  #|    "const js_appender_end_row = eval(extract('src/duckdb_js.mbt', 'js_appender_end_row'));",
+  #|    "const js_appender_flush = eval(extract('src/duckdb_js.mbt', 'js_appender_flush'));",
+  #|    "const js_appender_close = eval(extract('src/duckdb_js.mbt', 'js_appender_close'));",
+  #|    "const js_query_stream = eval(extract('src/duckdb_js.mbt', 'js_query_stream'));",
+  #|    "const js_stream_close = eval(extract('src/duckdb_js.mbt', 'js_stream_close'));",
+  #|    "const js_close = eval(extract('src/duckdb_js.mbt', 'js_close'));",
+  #|    "const js_stream_next_vectors_ffi = eval(extract('src/duckdb_vector_js.mbt', 'js_stream_next_vectors_ffi'));",
+  #|    "const stringify = (v) => JSON.stringify(v, (k, x) => {",
+  #|    "  if (typeof x === 'bigint') return x.toString();",
+  #|    "  if (x instanceof Uint8Array) return Array.from(x);",
+  #|    "  return x;",
+  #|    "});",
+  #|    "const nextVectors = (stream) => new Promise((resolve, reject) => {",
+  #|    "  js_stream_next_vectors_ffi(stream,",
+  #|    "    (columns, typeIds, kinds, metas, offsets, slotRows, flags, shapes, shapeOffsets, names, nameOffsets, rowCount, i32, i64, f64, str, bytes) => {",
+  #|    "      resolve({ columns, typeIds, kinds, metas, offsets, slotRows, flags, shapes, shapeOffsets, names, nameOffsets, rowCount, i32, i64, f64, str, bytes: bytes.map((b) => Array.from(b)) });",
+  #|    "    }, reject);",
+  #|    "});",
+  #|    "const run = async () => {",
+  #|    "  const conn = await new Promise((res, rej) => js_connect(':memory:', 1, res, rej));",
+  #|    "  try {",
+  #|    "    const s0 = await new Promise((res, rej) => js_query_stream(conn, 'CREATE TABLE t_i64 (id INTEGER, v BIGINT)', res, rej));",
+  #|    "    await new Promise((res, rej) => js_stream_close(s0, res, rej));",
+  #|    "    const app = await new Promise((res, rej) => js_create_appender(conn, 't_i64', res, rej));",
+  #|    "    for (const [id, val] of [[1, 5000000000n], [2, -9000000000000000000n]]) {",
+  #|    "      for (const r of [js_appender_begin_row(app), js_appender_append_int(app, id), js_appender_append_bigint(app, val), js_appender_end_row(app)]) {",
+  #|    "        if (!r.ok) throw new Error(r.error);",
+  #|    "      }",
+  #|    "    }",
+  #|    "    const fl = js_appender_flush(app);",
+  #|    "    if (!fl.ok) throw new Error(fl.error);",
+  #|    "    await new Promise((res, rej) => js_appender_close(app, res, rej));",
+  #|    "    const s1 = await new Promise((res, rej) => js_query_stream(conn, 'SELECT v FROM t_i64 ORDER BY id', res, rej));",
+  #|    "    const chunks = [];",
+  #|    "    for (;;) {",
+  #|    "      const c = await nextVectors(s1);",
+  #|    "      if (c.rowCount <= 0 || c.columns.length === 0) break;",
+  #|    "      chunks.push(c);",
+  #|    "    }",
+  #|    "    await new Promise((res, rej) => js_stream_close(s1, res, rej));",
+  #|    "    return chunks;",
+  #|    "  } finally {",
+  #|    "    await new Promise((res, rej) => js_close(conn, res, rej));",
+  #|    "  }",
+  #|    "};",
+  #|    "run()",
+  #|    "  .then((chunks) => console.log(stringify({ ok: true, chunks })))",
+  #|    "  .catch((err) => console.log(stringify({ ok: false, error: toError(err) })));"
+  #|  ].join("\n");
+  #|  try {
+  #|    const output = execFileSync(process.execPath, ["-e", script], {
+  #|      encoding: "utf8",
+  #|      stdio: ["ignore", "pipe", "pipe"],
+  #|    });
+  #|    const lines = output.split(/\r?\n/).filter((line) => line.trim().length > 0);
+  #|    return lines.length ? lines[lines.length - 1] : "";
+  #|  } catch (err) {
+  #|    const message = err && err.stderr
+  #|      ? err.stderr.toString()
+  #|      : (err && err.message ? err.message : String(err));
+  #|    return JSON.stringify({ ok: false, error: message });
+  #|  }
+  #|}
+
+///|
+test "js node bind and append bigint preserve full Int64 precision" {
+  let pos = run_js_prepare_query(JsBackend::Node, "SELECT ?::BIGINT AS x", [
+    ("5000000000", "bigint"),
+  ])
+  match pos {
+    Ok((_, rows, _)) => assert_eq(rows[0][0], "5000000000")
+    Err(message) =>
+      if message.contains("@duckdb/node-api") {
+        ()
+      } else {
+        fail("node bind bigint >32-bit failed: \{message}")
+      }
+  }
+  let neg = run_js_prepare_query(JsBackend::Node, "SELECT ?::BIGINT AS x", [
+    ("-9000000000000000000", "bigint"),
+  ])
+  match neg {
+    Ok((_, rows, _)) => assert_eq(rows[0][0], "-9000000000000000000")
+    Err(message) =>
+      if message.contains("@duckdb/node-api") {
+        ()
+      } else {
+        fail("node bind bigint >2^53 failed: \{message}")
+      }
+  }
+  let payload = js_run_node_bigint64_appender_test()
+  match decode_chunked_result(payload) {
+    Ok((_, rows, _)) => {
+      assert_eq(rows[0][0], "5000000000")
+      assert_eq(rows[1][0], "-9000000000000000000")
+    }
+    Err(message) =>
+      if message.contains("@duckdb/node-api") {
+        ()
+      } else {
+        fail("node appender bigint >2^53 failed: \{message}")
+      }
   }
 }
