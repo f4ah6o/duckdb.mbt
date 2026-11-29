@@ -252,7 +252,12 @@ fn classify_duckdb_error(
   }
   match duckdb_error_type_from_message(message) {
     Some(error_type) => DuckDB(error_type~, message~)
-    None => fallback(message)
+    None =>
+      if message.contains("connection has an open result") {
+        DuckDB(error_type="resource_in_use", message~)
+      } else {
+        fallback(message)
+      }
   }
 }
 

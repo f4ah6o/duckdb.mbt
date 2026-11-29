@@ -227,6 +227,9 @@ extern "js" fn js_stream_next_vectors_ffi(
   #|        return { "$kind": "str", "v": String(v) };
   #|      }
   #|      if ("nanos" in v) { // DuckDBTimestampNsValue — keep raw nanos
+  #|        if (v.constructor && v.constructor.name === "DuckDBTimestampTZNanosecondsValue") {
+  #|          return { "$kind": "str", "v": String(v) };
+  #|        }
   #|        return { "$kind": "tsns", "nanos": String(BigInt(v.nanos)) };
   #|      }
   #|      if ("millis" in v) {
@@ -377,6 +380,10 @@ extern "js" fn js_stream_next_vectors_ffi(
   #|        i64.push(v && v.micros !== undefined ? BigInt(v.micros) : 0n);
   #|        break;
   #|      default:
+  #|        if (!isNull && tid === 42) {
+  #|          str.push(JSON.stringify({ "$kind": "str", "v": String(v) }));
+  #|          break;
+  #|        }
   #|        str.push(isNull ? "" : JSON.stringify(enc(v)));
   #|        break;
   #|    }

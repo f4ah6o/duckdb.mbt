@@ -183,3 +183,15 @@ test "decimal Value::to_string renders full 128-bit" {
   let d2 = decimal_from_hugeint((-50L).reinterpret_as_uint64(), -1L, 10, 2)
   inspect(Value::Decimal(d2).to_string(), content="-0.50")
 }
+
+///|
+test "error classification: node 2.0 open-stream appender failure maps to resource_in_use" {
+  let msg = "Failed to append: connection has an open result; drain or destroy it before starting a new query"
+  match append_error(msg) {
+    DuckDB(error_type~, message~) => {
+      inspect(error_type, content="resource_in_use")
+      assert_eq(message, msg)
+    }
+    err => fail("expected DuckDB variant, got \{err.message()}")
+  }
+}

@@ -23,7 +23,7 @@ This is a [MoonBit](https://docs.moonbitlang.com) project.
 
 ## DuckDB version-specific code
 
-The native shim supports libduckdb 1.5.6 and 2.0.0 from one source file.
+The native shim supports libduckdb 1.5.6 and 2.0.1 from one source file.
 
 - Detect 2.0 with `__has_include("duckdb_v2.h")` (`DUCKDB_MB_HAS_DUCKDB2`).
   Do not use `DUCKDB_API_VERSION_AT_LEAST`: the classic API version stays

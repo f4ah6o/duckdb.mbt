@@ -85,8 +85,8 @@ job logs so failures can be attributed to a backend/version combination.
 
 | Backend | Command | Runner | DuckDB under test |
 |---------|---------|--------|-------------------|
-| Native | `moon check --target native` + `moon test --target native` | `macos-latest`, `ubuntu-latest` | libduckdb `1.5.6`, `2.0.0` |
-| JS (Node) | `moon check --target js` + `moon test --target js` | `ubuntu-latest`, Node 24 | `@duckdb/node-api` `1.4.3-r.3` (minimum), `1.5.6-r.2` (pinned) |
+| Native | `moon check --target native` + `moon test --target native` | `macos-latest`, `ubuntu-latest` | libduckdb `1.5.6`, `2.0.1` |
+| JS (Node) | `moon check --target js` + `moon test --target js` | `ubuntu-latest`, Node 24 | `@duckdb/node-api` `1.5.6-r.2` (minimum), `2.0.1-r.1` (pinned) |
 | JS (WASM) | `pnpm test:wasm-browser` (Playwright Chromium) | `ubuntu-latest` | `@duckdb/duckdb-wasm` `1.33.1-dev18.0` (minimum), `1.33.1-dev115.0` (pinned) |
 
 ### MoonBit toolchain
@@ -129,20 +129,21 @@ All DuckDB versions — `libduckdb`, `@duckdb/node-api`, and
   `BackendCapabilities` table in `src/duckdb_capabilities.mbt`, regenerate the
   Advanced Types table with `scripts/support_matrix.sh`, and update the
   expected-unsupported set in `scripts/wasm_browser_smoke.mjs` in the same PR.
-- A DuckDB 2.0 lane runs on the native backend. The install step uses
+- A DuckDB 2.0 lane runs on both the native (`libduckdb` `2.0.1`) and Node
+  (`@duckdb/node-api` `2.0.1-r.1`) backends. The native install step uses
   `scripts/install_libduckdb.sh <version> <prefix>`, which picks the release
   asset layout from the version: `libduckdb-<platform>.zip` before 2.0 and
   `duckdb-shared-libs-<platform>.tar.gz` from 2.0 on. The 2.0 archive also
   ships `duckdb_v2.h`, which the native shim uses to detect the 2.0 headers.
-  The JS backends stay on 1.x until the 2.0 `@duckdb/node-api` and
-  `@duckdb/duckdb-wasm` releases are published.
+  The Browser WASM backend stays on 1.x until a stable 2.0 `@duckdb/duckdb-wasm`
+  release is published on npm.
 
 ## DuckDB 2.0
 
-The native backend is tested against libduckdb 1.5.6 and 2.0.0. DuckDB 1.4 is
-no longer supported: it reaches end of life on 2026-11-17, and this release
-drops it early in favor of the 1.5 and 2.0 LTS lines. 2.0 changed
-engine behavior that callers can observe:
+The native backend is tested against libduckdb 1.5.6 and 2.0.1, and the Node
+backend is tested against `@duckdb/node-api` 1.5.6-r.2 and 2.0.1-r.1. DuckDB 1.4
+reached end of life on 2026-11-17 and is no longer supported in favor of the
+1.5 and 2.0 LTS lines. 2.0 changed engine behavior that callers can observe:
 
 - **Storage format.** Databases created by 2.0 use storage version 69 and
   cannot be opened by 1.x. To keep a file readable by older engines, set the
@@ -192,12 +193,12 @@ Homebrew may lag behind the latest release. To test a specific version, run
 the script against the Homebrew prefix:
 
 ```bash
-sudo scripts/install_libduckdb.sh 2.0.0 "$(brew --prefix)"
+sudo scripts/install_libduckdb.sh 2.0.1 "$(brew --prefix)"
 ```
 
 **Ubuntu/Debian:**
 ```bash
-sudo scripts/install_libduckdb.sh 2.0.0 /usr/local
+sudo scripts/install_libduckdb.sh 2.0.1 /usr/local
 ```
 
 Manual equivalent for 2.0 and later (the archive name changed from the 1.x
@@ -205,7 +206,7 @@ Manual equivalent for 2.0 and later (the archive name changed from the 1.x
 
 ```bash
 curl -fsSL -o /tmp/libduckdb.tar.gz \
-  https://github.com/duckdb/duckdb/releases/download/v2.0.0/duckdb-shared-libs-linux-amd64.tar.gz
+  https://github.com/duckdb/duckdb/releases/download/v2.0.1/duckdb-shared-libs-linux-amd64.tar.gz
 mkdir -p /tmp/libduckdb
 tar -xzf /tmp/libduckdb.tar.gz -C /tmp/libduckdb
 sudo cp /tmp/libduckdb/*.h /usr/local/include/
