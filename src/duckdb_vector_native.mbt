@@ -26,11 +26,18 @@ extern "C" fn native_chunk_column_type(
 ///|
 
 ///|
+#borrow(vector)
+extern "C" fn native_vector_has_validity(vector : NativeVector) -> Bool = "duckdb_mb_vector_has_validity"
+
+///|
+extern "C" fn native_int64_dot0_string(val : Int64) -> String = "duckdb_mb_int64_dot0_to_string"
+
+///|
 #borrow(vector, rows)
-extern "C" fn native_vector_validity_flags(
+extern "C" fn native_vector_validity(
   vector : NativeVector,
   rows : Int32,
-) -> FixedArray[Int32] = "duckdb_mb_vector_validity_flags"
+) -> FixedArray[Bool] = "duckdb_mb_vector_validity"
 
 ///|
 
@@ -39,7 +46,7 @@ extern "C" fn native_vector_validity_flags(
 extern "C" fn native_vector_bool(
   vector : NativeVector,
   rows : Int32,
-) -> FixedArray[Int32] = "duckdb_mb_vector_bool"
+) -> FixedArray[Bool] = "duckdb_mb_vector_bool"
 
 ///|
 
@@ -96,7 +103,7 @@ extern "C" fn native_vector_strings(
   vector : NativeVector,
   type_id : Int32,
   rows : Int32,
-) -> FixedArray[Bytes] = "duckdb_mb_vector_strings"
+) -> FixedArray[String] = "duckdb_mb_vector_strings"
 
 ///|
 
@@ -272,7 +279,7 @@ extern "C" fn native_result_fetch_chunk(result : NativeResult) -> NativeChunk = 
 extern "C" fn native_chunk_col_strings(
   chunk : NativeChunk,
   col : Int32,
-) -> FixedArray[Bytes] = "duckdb_mb_chunk_col_strings"
+) -> FixedArray[String] = "duckdb_mb_chunk_col_strings"
 
 ///|
 
@@ -296,10 +303,7 @@ fn vector_from_native(
   type_id : Int32,
   rows : Int32,
 ) -> Vector {
-  let validity = validity_from_flags(
-    native_vector_validity_flags(vector, rows),
-    rows,
-  )
+  let validity = native_vector_validity(vector, rows)
   let logical_type = column_type_from_id(type_id)
   let data = vector_data_from_native(vector, type_id, rows)
   { logical_type, data, validity, }
@@ -312,12 +316,7 @@ fn vector_data_from_native(
   rows : Int32,
 ) -> VectorData {
   match type_id {
-    1 =>
-      VectorData::Bool(
-        FixedArray::makei(rows, fn(i) {
-          native_vector_bool(vector, rows)[i] == 1
-        }),
-      )
+    1 => VectorData::Bool(native_vector_bool(vector, rows))
     2 | 3 | 4 | 6 | 7 | 13 =>
       // TINYINT/SMALLINT/INTEGER/UTINYINT/USMALLINT/DATE
       VectorData::Int32(native_vector_i32(vector, type_id, rows))
@@ -330,7 +329,7 @@ fn vector_data_from_native(
     17 | 23 => {
       // VARCHAR / ENUM
       let raw = native_vector_strings(vector, type_id, rows)
-      VectorData::Varchar(Array::makei(rows, fn(i) { bytes_to_string(raw[i]) }))
+      VectorData::Varchar(Array::makei(rows, fn(i) { raw[i] }))
     }
     18 => {
       // BLOB
@@ -479,16 +478,13 @@ fn vector_chunk_from_native_with_names(
 ) -> VectorChunk {
   let column_count = native_chunk_column_count(native_chunk)
   let rows = native_chunk_row_count(native_chunk)
-  let vectors : Array[Vector] = []
-  for col in 0..<column_count {
-    vectors.push(
-      vector_from_native(
-        native_chunk_vector(native_chunk, col),
-        native_chunk_column_type(native_chunk, col),
-        rows,
-      ),
+  let vectors = Array::makei(column_count, fn(col) {
+    vector_from_native(
+      native_chunk_vector(native_chunk, col),
+      native_chunk_column_type(native_chunk, col),
+      rows,
     )
-  }
+  })
   { columns, vectors, }
 }
 
@@ -600,50 +596,124 @@ pub fn ResultStream::next_chunk(
 // ============================================================================
 
 ///|
+/// Format a finite or special `Double` cell to match DuckDB's `CAST(d AS VARCHAR)`.
+/// Fast-paths zero, NaN/Inf, exact integers < 2^53 (single C allocation), and
+/// fixed-point Ryu values in [1e-4, 1e16), falling back to DuckDB for extreme
+/// scientific exponents.
+fn format_native_double_cell(
+  vector : NativeVector,
+  d : Double,
+  row : Int32,
+) -> String {
+  if d == 0.0 {
+    if d.reinterpret_as_uint64() == 0x8000000000000000UL {
+      "-0.0"
+    } else {
+      "0.0"
+    }
+  } else if d.is_nan() {
+    "nan"
+  } else if d.is_inf() {
+    if d < 0.0 {
+      "-inf"
+    } else {
+      "inf"
+    }
+  } else {
+    let abs_d = if d < 0.0 { -d } else { d }
+    if abs_d >= 0.0001 && abs_d < 1.0e16 {
+      if abs_d < 9007199254740992.0 && d.trunc() == d {
+        native_int64_dot0_string(d.to_int64())
+      } else {
+        let s = d.to_string()
+        if s.contains(".") {
+          s
+        } else {
+          s + ".0"
+        }
+      }
+    } else {
+      bytes_to_string(native_vector_cell_string(vector, 11, row))
+    }
+  }
+}
+
+///|
+/// Append one fetched chunk's row-major string cells + null flags directly into
+/// `rows` and `nulls`, avoiding intermediate per-chunk outer arrays and skipping
+/// validity mask extraction for all-valid columns.
+fn append_chunk_string_rows(
+  chunk : NativeChunk,
+  rows : Array[Array[String]],
+  nulls : Array[Array[Bool]],
+) -> Unit {
+  let row_count = native_chunk_row_count(chunk)
+  let column_count = native_chunk_column_count(chunk)
+  let mut any_nullable = false
+  let column_validity : Array[FixedArray[Bool]?] = Array::makei(column_count, fn(
+    col,
+  ) {
+    let vector = native_chunk_vector(chunk, col)
+    if native_vector_has_validity(vector) {
+      any_nullable = true
+      Some(native_vector_validity(vector, row_count))
+    } else {
+      None
+    }
+  })
+  let column_cells = Array::makei(column_count, fn(col) {
+    let col_type = native_chunk_column_type(chunk, col)
+    if col_type == 11 {
+      let vector = native_chunk_vector(chunk, col)
+      let doubles = native_vector_f64(vector, row_count)
+      match column_validity[col] {
+        Some(validity) =>
+          FixedArray::makei(row_count, fn(row) {
+            if validity[row] {
+              format_native_double_cell(vector, doubles[row], row)
+            } else {
+              ""
+            }
+          })
+        None =>
+          FixedArray::makei(row_count, fn(row) {
+            format_native_double_cell(vector, doubles[row], row)
+          })
+      }
+    } else {
+      native_chunk_col_strings(chunk, col)
+    }
+  })
+  if !any_nullable {
+    for row in 0..<row_count {
+      rows.push(Array::makei(column_count, fn(col) { column_cells[col][row] }))
+      nulls.push(Array::make(column_count, false))
+    }
+  } else {
+    for row in 0..<row_count {
+      rows.push(Array::makei(column_count, fn(col) { column_cells[col][row] }))
+      nulls.push(
+        Array::makei(column_count, fn(col) {
+          match column_validity[col] {
+            Some(validity) => !validity[row]
+            None => false
+          }
+        }),
+      )
+    }
+  }
+}
+
+///|
 /// Materialize one fetched chunk as row-major string cells + null flags via
-/// the per-column `duckdb_mb_chunk_col_strings` reader. This is the same
-/// canonical chunk the typed path decodes; only the rendering differs.
+/// the per-column direct UTF-16 readers. This is the same canonical chunk the
+/// typed path decodes; only the rendering differs.
 fn native_chunk_string_rows(
   chunk : NativeChunk,
 ) -> (Array[Array[String]], Array[Array[Bool]]) {
   let row_count = native_chunk_row_count(chunk)
-  let column_count = native_chunk_column_count(chunk)
-  let column_cells : Array[FixedArray[Bytes]] = []
-  let column_validity : Array[FixedArray[Int32]] = []
-  for col in 0..<column_count {
-    column_cells.push(native_chunk_col_strings(chunk, col))
-    column_validity.push(
-      native_vector_validity_flags(native_chunk_vector(chunk, col), row_count),
-    )
-  }
-  let rows : Array[Array[String]] = []
-  let nulls : Array[Array[Bool]] = []
-  for row in 0..<row_count {
-    let row_values : Array[String] = []
-    let row_nulls : Array[Bool] = []
-    for col in 0..<column_count {
-      let is_null = column_validity[col][row] == 0
-      row_nulls.push(is_null)
-      row_values.push(
-        if is_null {
-          ""
-        } else {
-          bytes_to_string(column_cells[col][row])
-        },
-      )
-    }
-    rows.push(row_values)
-    nulls.push(row_nulls)
-  }
+  let rows : Array[Array[String]] = Array(capacity=row_count)
+  let nulls : Array[Array[Bool]] = Array(capacity=row_count)
+  append_chunk_string_rows(chunk, rows, nulls)
   (rows, nulls)
-}
-
-///|
-/// Build a `FixedArray[Bool]` validity mask from `0`/`1` flags produced by a
-/// backend reader (`1` = valid). `flags` must have `rows` elements.
-fn validity_from_flags(
-  flags : FixedArray[Int32],
-  rows : Int32,
-) -> FixedArray[Bool] {
-  FixedArray::makei(rows, fn(i) { i < flags.length() && flags[i] == 1 })
 }

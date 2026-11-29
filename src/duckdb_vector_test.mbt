@@ -846,3 +846,109 @@ test "query compat path renders NULL cells across types" {
     Err(err) => fail(err)
   }
 }
+
+///|
+/// Regression test for the vectorized BOOLEAN + 64-bit word validity fast path
+/// across multiple chunks (> 2048 rows) with NULLs.
+test "query_chunks multi-chunk boolean and validity masks" {
+  let sql = "SELECT (i % 2 = 0) AS b, CASE WHEN i % 7 = 0 THEN NULL ELSE (i % 3 = 0) END AS nb FROM range(2600) t(i)"
+  match run_query_chunks(sql) {
+    Ok(chunks) => {
+      let mut total = 0
+      let mut idx = 0
+      for chunk in chunks {
+        let rows = chunk.row_count()
+        total = total + rows
+        let b_vec = chunk.column(0).unwrap()
+        let nb_vec = chunk.column(1).unwrap()
+        let bs = b_vec.bools().unwrap()
+        let nbs = nb_vec.bools().unwrap()
+        for r in 0..<rows {
+          assert_eq(b_vec.is_null(r), false)
+          assert_eq(bs[r], idx % 2 == 0)
+          if idx % 7 == 0 {
+            assert_eq(nb_vec.is_null(r), true)
+          } else {
+            assert_eq(nb_vec.is_null(r), false)
+            assert_eq(nbs[r], idx % 3 == 0)
+          }
+          idx = idx + 1
+        }
+      }
+      inspect(total, content="2600")
+    }
+    Err(err) => fail(err)
+  }
+}
+
+///|
+/// Verify direct C UTF-8 -> UTF-16 conversion handles ASCII, 2/3/4-byte UTF-8
+/// (including surrogate pairs), and long strings in both query_chunks and query.
+test "direct UTF-16 string decoding covers ASCII, multibyte, emoji, and long strings" {
+  let long_s = String::make(700, 'a')
+  let sql = "SELECT 'ascii' AS a, 'café' AS b, '日本語' AS c, '🦆🚀' AS d, repeat('a', 700) AS e, NULL::VARCHAR AS f"
+  match (run_query_chunks(sql), run_query_result(sql)) {
+    (Ok(chunks), Ok(qr)) => {
+      let chunk = first_chunk(chunks)
+      assert_eq(chunk.column(0).unwrap().strings().unwrap()[0], "ascii")
+      assert_eq(chunk.column(1).unwrap().strings().unwrap()[0], "café")
+      assert_eq(chunk.column(2).unwrap().strings().unwrap()[0], "日本語")
+      assert_eq(chunk.column(3).unwrap().strings().unwrap()[0], "🦆🚀")
+      assert_eq(chunk.column(4).unwrap().strings().unwrap()[0], long_s)
+      assert_eq(chunk.column(5).unwrap().is_null(0), true)
+      assert_eq(qr.rows[0], [
+        "ascii", "café", "日本語", "🦆🚀", long_s, "",
+      ])
+      assert_eq(qr.nulls[0], [false, false, false, false, false, true])
+    }
+    (Err(err), _) | (_, Err(err)) => fail(err)
+  }
+}
+
+///|
+/// Verify compat DOUBLE and integer boundary rendering matches DuckDB CAST(... AS VARCHAR).
+test "query compat renders DOUBLE edge cases and integer boundaries accurately" {
+  let sql =
+    #|SELECT
+    #|  0.0::DOUBLE AS z,
+    #|  '-0.0'::DOUBLE AS nz,
+    #|  'nan'::DOUBLE AS nan_v,
+    #|  'inf'::DOUBLE AS inf_v,
+    #|  '-inf'::DOUBLE AS ninf_v,
+    #|  (-123.0)::DOUBLE AS neg_int,
+    #|  1.5::DOUBLE AS half,
+    #|  0.0001::DOUBLE AS small_fixed,
+    #|  1e-5::DOUBLE AS small_sci,
+    #|  1e15::DOUBLE AS big_fixed,
+    #|  1e16::DOUBLE AS big_sci,
+    #|  (-9223372036854775808)::BIGINT AS i64_min,
+    #|  9223372036854775807::BIGINT AS i64_max,
+    #|  18446744073709551615::UBIGINT AS u64_max
+  match run_query_result(sql) {
+    Ok(qr) =>
+      debug_inspect(
+        qr.rows,
+        content=(
+          #|[
+          #|  [
+          #|    "0.0",
+          #|    "-0.0",
+          #|    "nan",
+          #|    "inf",
+          #|    "-inf",
+          #|    "-123.0",
+          #|    "1.5",
+          #|    "0.0001",
+          #|    "1e-05",
+          #|    "1000000000000000.0",
+          #|    "1e+16",
+          #|    "-9223372036854775808",
+          #|    "9223372036854775807",
+          #|    "18446744073709551615",
+          #|  ],
+          #|]
+        ),
+      )
+    Err(err) => fail(err)
+  }
+}
