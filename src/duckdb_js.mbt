@@ -207,6 +207,8 @@ extern "js" fn js_close(
   #|      }
   #|      if (conn.instance && typeof conn.instance.close === "function") {
   #|        await conn.instance.close();
+  #|      } else if (conn.instance && typeof conn.instance.closeSync === "function") {
+  #|        conn.instance.closeSync();
   #|      }
   #|    conn.closed = true;
   #|      on_ok();

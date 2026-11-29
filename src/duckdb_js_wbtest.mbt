@@ -2278,3 +2278,311 @@ test "js node bind and append bigint preserve full Int64 precision" {
       }
   }
 }
+
+///|
+extern "js" fn js_run_node_duckdb2_test(mode : Int32) -> String =
+  #|(mode) => {
+  #|  const { execFileSync } = require("child_process");
+  #|  const script = [
+  #|    "const mode = " + mode + ";",
+  #|    "const fs = require('fs');",
+  #|    "const os = require('os');",
+  #|    "const path = require('path');",
+  #|    "const toError = (err) => err && err.message ? err.message : String(err);",
+  #|    "const extract = (file, name) => {",
+  #|    "  const source = fs.readFileSync(path.join(process.cwd(), file), 'utf8');",
+  #|    "  const pattern = 'extern \"js\" fn ' + name + '[\\\\s\\\\S]*?=\\\\n((?:\\\\s*#\\\\|.*\\\\n)+)';",
+  #|    "  const match = source.match(new RegExp(pattern));",
+  #|    "  if (!match) throw new Error('missing js ffi: ' + name + ' in ' + file);",
+  #|    "  return match[1]",
+  #|    "    .split(/\\r?\\n/)",
+  #|    "    .filter((line) => line.trim().startsWith('#|'))",
+  #|    "    .map((line) => line.replace(/^\\s*#\\|\\s?/, ''))",
+  #|    "    .join('\\n');",
+  #|    "};",
+  #|    "const js_connect = eval(extract('src/duckdb_js.mbt', 'js_connect'));",
+  #|    "const js_config_create = eval(extract('src/duckdb_js.mbt', 'js_config_create'));",
+  #|    "const js_config_set = eval(extract('src/duckdb_js.mbt', 'js_config_set'));",
+  #|    "const js_connect_with_config = eval(extract('src/duckdb_js.mbt', 'js_connect_with_config'));",
+  #|    "const js_query_stream = eval(extract('src/duckdb_js.mbt', 'js_query_stream'));",
+  #|    "const js_stream_close = eval(extract('src/duckdb_js.mbt', 'js_stream_close'));",
+  #|    "const js_create_appender = eval(extract('src/duckdb_js.mbt', 'js_create_appender'));",
+  #|    "const js_appender_begin_row = eval(extract('src/duckdb_js.mbt', 'js_appender_begin_row'));",
+  #|    "const js_appender_append_int = eval(extract('src/duckdb_js.mbt', 'js_appender_append_int'));",
+  #|    "const js_appender_end_row = eval(extract('src/duckdb_js.mbt', 'js_appender_end_row'));",
+  #|    "const js_appender_flush = eval(extract('src/duckdb_js.mbt', 'js_appender_flush'));",
+  #|    "const js_appender_close = eval(extract('src/duckdb_js.mbt', 'js_appender_close'));",
+  #|    "const js_close = eval(extract('src/duckdb_js.mbt', 'js_close'));",
+  #|    "const js_stream_next_vectors_ffi = eval(extract('src/duckdb_vector_js.mbt', 'js_stream_next_vectors_ffi'));",
+  #|    "const stringify = (v) => JSON.stringify(v, (k, x) => {",
+  #|    "  if (typeof x === 'bigint') return x.toString();",
+  #|    "  if (x instanceof Uint8Array) return Array.from(x);",
+  #|    "  return x;",
+  #|    "});",
+  #|    "const nextVectors = (stream) => new Promise((resolve, reject) => {",
+  #|    "  js_stream_next_vectors_ffi(stream,",
+  #|    "    (columns, typeIds, kinds, metas, offsets, slotRows, flags, shapes, shapeOffsets, names, nameOffsets, rowCount, i32, i64, f64, str, bytes) => {",
+  #|    "      resolve({ columns, typeIds, kinds, metas, offsets, slotRows, flags, shapes, shapeOffsets, names, nameOffsets, rowCount, i32, i64, f64: f64.map((x) => Number.isNaN(x) ? 'NaN' : x === Infinity ? 'Inf' : x === -Infinity ? '-Inf' : x), str, bytes: bytes.map((b) => Array.from(b)) });",
+  #|    "    }, reject);",
+  #|    "});",
+  #|    "const drainChunks = async (stream) => {",
+  #|    "  const chunks = [];",
+  #|    "  for (;;) {",
+  #|    "    const chunk = await nextVectors(stream);",
+  #|    "    if (chunk.rowCount <= 0 || chunk.columns.length === 0) break;",
+  #|    "    chunks.push(chunk);",
+  #|    "  }",
+  #|    "  return chunks;",
+  #|    "};",
+  #|    "const queryChunks = async (conn, sql) => {",
+  #|    "  const stream = await new Promise((res, rej) => js_query_stream(conn, sql, res, rej));",
+  #|    "  try { return await drainChunks(stream); }",
+  #|    "  finally { await new Promise((res, rej) => js_stream_close(stream, res, rej)); }",
+  #|    "};",
+  #|    "const run = async () => {",
+  #|    "  const conn = await new Promise((res, rej) => js_connect(':memory:', 1, res, rej));",
+  #|    "  let version = '';",
+  #|    "  try {",
+  #|    "    const vChunks = await queryChunks(conn, 'SELECT version() AS v');",
+  #|    "    version = (vChunks[0] && vChunks[0].str && vChunks[0].str[0]) || '';",
+  #|    "    if (mode === 0) {",
+  #|    "      try {",
+  #|    "        const chunks = await queryChunks(conn, \"SELECT CAST('2024-06-03 12:34:56.123456789+00' AS TIMESTAMPTZ_NS) AS v\");",
+  #|    "        return { ok: true, version, queryError: '', chunks };",
+  #|    "      } catch (e) {",
+  #|    "        return { ok: true, version, queryError: toError(e), chunks: [] };",
+  #|    "      }",
+  #|    "    }",
+  #|    "    if (mode === 1) {",
+  #|    "      await queryChunks(conn, 'CREATE OR REPLACE TABLE t(i INTEGER)');",
+  #|    "      const stream = await new Promise((res, rej) => js_query_stream(conn, 'SELECT i FROM RANGE(100000) tbl(i)', res, rej));",
+  #|    "      await nextVectors(stream);",
+  #|    "      const appender = await new Promise((res, rej) => js_create_appender(conn, 't', res, rej));",
+  #|    "      const b = js_appender_begin_row(appender);",
+  #|    "      if (!b.ok) throw new Error(b.error);",
+  #|    "      const ai = js_appender_append_int(appender, 1);",
+  #|    "      if (!ai.ok) throw new Error(ai.error);",
+  #|    "      const er = js_appender_end_row(appender);",
+  #|    "      if (!er.ok) throw new Error(er.error);",
+  #|    "      const fl = js_appender_flush(appender);",
+  #|    "      await new Promise((res, rej) => js_appender_close(appender, res, rej));",
+  #|    "      await new Promise((res, rej) => js_stream_close(stream, res, rej));",
+  #|    "      return { ok: true, version, flushOk: !!fl.ok, flushError: fl.error || '' };",
+  #|    "    }",
+  #|    "  } finally {",
+  #|    "    await new Promise((res, rej) => js_close(conn, res, rej));",
+  #|    "  }",
+  #|    "  if (mode === 2) {",
+  #|    "    const dbPath = path.join(os.tmpdir(), 'duckdb_mbt_js_storage_' + version + '_' + process.pid + '.db');",
+  #|    "    const cleanup = () => {",
+  #|    "      for (const p of [dbPath, dbPath + '.wal']) { try { fs.unlinkSync(p); } catch {} }",
+  #|    "    };",
+  #|    "    cleanup();",
+  #|    "    try {",
+  #|    "      const cfg = js_config_create();",
+  #|    "      const setRes = js_config_set(cfg, 'storage_compatibility_version', 'v1.5.6');",
+  #|    "      if (!setRes.ok) return { ok: true, version, configSkipped: true, chunks: [] };",
+  #|    "      const writer = await new Promise((res, rej) => js_connect_with_config(dbPath, cfg, 1, res, rej));",
+  #|    "      try {",
+  #|    "        await queryChunks(writer, 'DROP TABLE IF EXISTS t; CREATE TABLE t(x INTEGER); INSERT INTO t VALUES (7)');",
+  #|    "      } finally {",
+  #|    "        await new Promise((res, rej) => js_close(writer, res, rej));",
+  #|    "      }",
+  #|    "      const reader = await new Promise((res, rej) => js_connect(dbPath, 1, res, rej));",
+  #|    "      try {",
+  #|    "        const chunks = await queryChunks(reader, 'SELECT x FROM t');",
+  #|    "        return { ok: true, version, configSkipped: false, chunks };",
+  #|    "      } finally {",
+  #|    "        await new Promise((res, rej) => js_close(reader, res, rej));",
+  #|    "      }",
+  #|    "    } finally {",
+  #|    "      cleanup();",
+  #|    "    }",
+  #|    "  }",
+  #|    "  throw new Error('unknown mode');",
+  #|    "};",
+  #|    "run()",
+  #|    "  .then((res) => { console.log(stringify(res)); })",
+  #|    "  .catch((err) => { console.log(stringify({ ok: false, error: toError(err) })); });"
+  #|  ].join("\n");
+  #|  try {
+  #|    const output = execFileSync(process.execPath, ["-e", script], {
+  #|      encoding: "utf8",
+  #|      env: { ...process.env, TZ: "UTC" },
+  #|      stdio: ["ignore", "pipe", "pipe"],
+  #|    });
+  #|    const lines = output.split(/\r?\n/).filter((line) => line.trim().length > 0);
+  #|    return lines.length ? lines[lines.length - 1] : "";
+  #|  } catch (err) {
+  #|    const message = err && err.stderr
+  #|      ? err.stderr.toString()
+  #|      : (err && err.message ? err.message : String(err));
+  #|    return JSON.stringify({ ok: false, error: message });
+  #|  }
+  #|}
+
+///|
+test "js node duckdb 2.0: TIMESTAMPTZ_NS renders engine text and streams" {
+  let payload = js_run_node_duckdb2_test(0)
+  if payload is "" {
+    fail("no output from js node duckdb2 runner")
+  }
+  let json = @json.parse(payload) catch {
+    err => fail("invalid runner output: \{err} (\{payload})")
+  }
+  match json {
+    Json::Object(obj) =>
+      match obj.get("ok") {
+        Some(Json::False) => {
+          let message = match obj.get("error") {
+            Some(Json::String(m)) => m
+            _ => payload
+          }
+          if message.contains("@duckdb/node-api") {
+            ()
+          } else {
+            fail("node duckdb2 TIMESTAMPTZ_NS test failed: \{message}")
+          }
+        }
+        Some(Json::True) => {
+          let version = match obj.get("version") {
+            Some(Json::String(v)) => v
+            _ => ""
+          }
+          let query_error = match obj.get("queryError") {
+            Some(Json::String(e)) => e
+            _ => ""
+          }
+          if !version.has_prefix("v") {
+            fail("unexpected engine version: \{version}")
+          } else if version.has_prefix("v2.") {
+            if query_error != "" {
+              fail("DuckDB 2.0 Node rejected TIMESTAMPTZ_NS: \{query_error}")
+            }
+            match parse_chunks_json(payload) {
+              Ok(chunks) => {
+                let result = chunks_to_query_result(chunks)
+                assert_eq(
+                  result.cell(0, 0),
+                  Some("2024-06-03 12:34:56.123456789+00"),
+                )
+                match result.column_types[0] {
+                  ColumnType::TimestampTzNs => ()
+                  _ => fail("expected ColumnType::TimestampTzNs")
+                }
+                assert_eq(
+                  chunks[0].to_data_chunk().cell(0, 0),
+                  Some("2024-06-03 12:34:56.123456789+00"),
+                )
+              }
+              Err(err) => fail("decode TIMESTAMPTZ_NS chunks failed: \{err}")
+            }
+          } else if query_error == "" {
+            fail("DuckDB 1.x Node unexpectedly accepted TIMESTAMPTZ_NS")
+          }
+        }
+        _ => fail("unexpected ok field: \{payload}")
+      }
+    _ => fail("unexpected runner output: \{payload}")
+  }
+}
+
+///|
+test "js node duckdb 2.0: appender flush needs a drained stream" {
+  let payload = js_run_node_duckdb2_test(1)
+  if payload is "" {
+    fail("no output from js node duckdb2 runner")
+  }
+  let json = @json.parse(payload) catch {
+    err => fail("invalid runner output: \{err} (\{payload})")
+  }
+  match json {
+    Json::Object(obj) =>
+      match obj.get("ok") {
+        Some(Json::False) => {
+          let message = match obj.get("error") {
+            Some(Json::String(m)) => m
+            _ => payload
+          }
+          if message.contains("@duckdb/node-api") {
+            ()
+          } else {
+            fail("node duckdb2 appender flush test failed: \{message}")
+          }
+        }
+        Some(Json::True) => {
+          let version = match obj.get("version") {
+            Some(Json::String(v)) => v
+            _ => ""
+          }
+          let flush_ok = match obj.get("flushOk") {
+            Some(Json::True) => true
+            _ => false
+          }
+          let flush_error = match obj.get("flushError") {
+            Some(Json::String(e)) => e
+            _ => ""
+          }
+          if version.has_prefix("v2.") {
+            if flush_ok {
+              fail("Node 2.0 accepted appender flush while stream was open")
+            }
+            match append_error(flush_error) {
+              DuckDB(error_type~, ..) =>
+                assert_eq(error_type, "resource_in_use")
+              err =>
+                fail("expected DuckDB(resource_in_use), got \{err.message()}")
+            }
+          } else if !flush_ok {
+            fail("Node 1.x flush failed unexpectedly: \{flush_error}")
+          }
+        }
+        _ => fail("unexpected ok field: \{payload}")
+      }
+    _ => fail("unexpected runner output: \{payload}")
+  }
+}
+
+///|
+test "js node storage_compatibility_version round-trips a database file" {
+  let payload = js_run_node_duckdb2_test(2)
+  if payload is "" {
+    fail("no output from js node duckdb2 runner")
+  }
+  let json = @json.parse(payload) catch {
+    err => fail("invalid runner output: \{err} (\{payload})")
+  }
+  match json {
+    Json::Object(obj) =>
+      match obj.get("ok") {
+        Some(Json::False) => {
+          let message = match obj.get("error") {
+            Some(Json::String(m)) => m
+            _ => payload
+          }
+          if message.contains("@duckdb/node-api") {
+            ()
+          } else {
+            fail("node storage compatibility test failed: \{message}")
+          }
+        }
+        Some(Json::True) => {
+          let skipped = match obj.get("configSkipped") {
+            Some(Json::True) => true
+            _ => false
+          }
+          if !skipped {
+            match parse_chunks_json(payload) {
+              Ok(chunks) => {
+                let result = chunks_to_query_result(chunks)
+                assert_eq(result.cell(0, 0), Some("7"))
+              }
+              Err(err) => fail("decode reopened db chunks failed: \{err}")
+            }
+          }
+        }
+        _ => fail("unexpected ok field: \{payload}")
+      }
+    _ => fail("unexpected runner output: \{payload}")
+  }
+}
