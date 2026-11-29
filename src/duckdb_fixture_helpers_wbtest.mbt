@@ -1,5 +1,5 @@
 ///|
-pub struct FixtureCase {
+struct FixtureCase {
   name : String
   sql : String
   columns : Array[String]
@@ -122,7 +122,7 @@ fn expect_bool_matrix(
 }
 
 ///|
-pub fn expect_fixture_case(
+fn expect_fixture_case(
   case : FixtureCase,
   columns : Array[String],
   rows : Array[Array[String]],
@@ -131,12 +131,4 @@ pub fn expect_fixture_case(
   expect_string_array(case.name, "columns", columns, case.columns)
   expect_string_matrix(case.name, "rows", rows, case.rows)
   expect_bool_matrix(case.name, "nulls", nulls, case.nulls)
-}
-
-///|
-pub fn expect_query_result(
-  case : FixtureCase,
-  result : QueryResult,
-) -> Unit raise {
-  expect_fixture_case(case, result.columns, result.rows, result.nulls)
 }

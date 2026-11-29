@@ -15,6 +15,8 @@ pub fn column_type_to_id(ColumnType) -> Int32
 
 pub fn connect(on_ready~ : (Result[Connection, DuckDBError]) -> Unit, path? : String, backend? : JsBackend) -> Unit
 
+pub fn connect_with_config(on_ready~ : (Result[Connection, DuckDBError]) -> Unit, Config?, path? : String, backend? : JsBackend) -> Unit
+
 pub fn date_from_ymd(Int32, Int32, Int32) -> Int32
 
 pub fn date_to_days(Int32, Int32, Int32) -> Int32
@@ -34,15 +36,6 @@ pub fn decimal_from_parts(Int64, Int64, Int32) -> Decimal
 pub fn decimal_to_double(Decimal) -> Double
 
 pub fn decimal_to_parts(Decimal) -> (@bigint.BigInt, @bigint.BigInt)
-
-#deprecated
-pub fn duckdb_message_error(String) -> DuckDBError
-
-pub fn expect_fixture_case(FixtureCase, Array[String], Array[Array[String]], Array[Array[Bool]]) -> Unit raise
-
-pub fn expect_query_result(FixtureCase, QueryResult) -> Unit raise
-
-pub let fixture_cases : Array[FixtureCase]
 
 pub fn int_pow10(Int32) -> Int64
 
@@ -124,12 +117,10 @@ pub suberror DuckDBError {
 }
 pub fn DuckDBError::error_type(Self) -> String?
 pub fn DuckDBError::message(Self) -> String
-#deprecated
-pub fn DuckDBError::to_message(Self) -> String
 
 // Types and methods
 pub type Appender
-pub fn Appender::append_bigint(Self, Int32) -> Result[Unit, DuckDBError]
+pub fn Appender::append_bigint(Self, Int64) -> Result[Unit, DuckDBError]
 pub fn Appender::append_blob(Self, Bytes) -> Result[Unit, DuckDBError]
 pub fn Appender::append_bool(Self, Bool) -> Result[Unit, DuckDBError]
 pub fn Appender::append_chunk(Self, VectorChunk) -> Result[Unit, DuckDBError]
@@ -144,6 +135,7 @@ pub fn Appender::append_varchar(Self, String) -> Result[Unit, DuckDBError]
 pub fn Appender::backend(Self) -> Backend
 pub fn Appender::begin_row(Self) -> Result[Unit, DuckDBError]
 pub fn Appender::capabilities(Self) -> BackendCapabilities
+pub fn Appender::close(Self, on_done~ : (Result[Unit, DuckDBError]) -> Unit) -> Unit
 pub fn Appender::end_row(Self) -> Result[Unit, DuckDBError]
 pub fn Appender::flush(Self) -> Result[Unit, DuckDBError]
 
@@ -160,26 +152,6 @@ pub struct ArrowResult {
 }
 pub fn ArrowResult::close(Self, on_done~ : (Result[Unit, DuckDBError]) -> Unit) -> Unit
 pub fn ArrowResult::column_count(Self) -> Int32
-#deprecated
-pub fn ArrowResult::get_column_bool(Self, Int32) -> Array[Bool]
-#deprecated
-pub fn ArrowResult::get_column_bool_nullable(Self, Int32) -> (Array[Bool], Array[Bool])
-#deprecated
-pub fn ArrowResult::get_column_double(Self, Int32) -> Array[Double]
-#deprecated
-pub fn ArrowResult::get_column_double_nullable(Self, Int32) -> (Array[Double], Array[Bool])
-#deprecated
-pub fn ArrowResult::get_column_int32(Self, Int32) -> Array[Int32]
-#deprecated
-pub fn ArrowResult::get_column_int32_nullable(Self, Int32) -> (Array[Int32], Array[Bool])
-#deprecated
-pub fn ArrowResult::get_column_int64(Self, Int32) -> Array[Int64]
-#deprecated
-pub fn ArrowResult::get_column_int64_nullable(Self, Int32) -> (Array[Int64], Array[Bool])
-#deprecated
-pub fn ArrowResult::get_column_string(Self, Int32) -> Array[String]
-#deprecated
-pub fn ArrowResult::get_column_string_nullable(Self, Int32) -> (Array[String], Array[Bool])
 pub fn ArrowResult::get_schema(Self) -> Result[ArrowSchemaInfo, DuckDBError]
 pub fn ArrowResult::row_count(Self) -> Int32
 pub fn ArrowResult::to_chunks(Self) -> Result[Array[VectorChunk], DuckDBError]
@@ -309,41 +281,29 @@ pub(all) enum ColumnType {
   StringLiteral
   IntegerLiteral
   TimeNs
+  TimestampTzNs
   Unknown(Int32)
 }
 pub fn ColumnType::equal(Self, Self) -> Bool
 pub fn ColumnType::not_equal(Self, Self) -> Bool
 
 pub type Config
+pub fn Config::create() -> Self
 pub fn Config::set(Self, String, String) -> Result[Unit, DuckDBError]
 
 pub type Connection
 pub fn Connection::attach(Self, String, db_alias? : String, options? : String, on_done~ : (Result[Unit, DuckDBError]) -> Unit) -> Unit
-#deprecated
-pub fn Connection::attach_quack(Self, String, String, token? : String, disable_ssl? : Bool, on_done~ : (Result[Unit, DuckDBError]) -> Unit) -> Unit
 pub fn Connection::backend(Self) -> Backend
 pub fn Connection::capabilities(Self) -> BackendCapabilities
 pub fn Connection::close(Self, on_done~ : (Result[Unit, DuckDBError]) -> Unit) -> Unit
 pub fn Connection::create_appender(Self, String, String, on_done~ : (Result[Appender, DuckDBError]) -> Unit) -> Unit
-#deprecated
-pub fn Connection::create_quack_secret(Self, String, scope? : String, on_done~ : (Result[Unit, DuckDBError]) -> Unit) -> Unit
 pub fn Connection::install_extension(Self, String, repository? : String, force? : Bool, on_done~ : (Result[Unit, DuckDBError]) -> Unit) -> Unit
-#deprecated
-pub fn Connection::install_quack(Self, on_done~ : (Result[Unit, DuckDBError]) -> Unit) -> Unit
 pub fn Connection::load_extension(Self, String, on_done~ : (Result[Unit, DuckDBError]) -> Unit) -> Unit
-#deprecated
-pub fn Connection::load_quack(Self, on_done~ : (Result[Unit, DuckDBError]) -> Unit) -> Unit
 pub fn Connection::prepare(Self, String, on_done~ : (Result[PreparedStatement, DuckDBError]) -> Unit) -> Unit
-#deprecated
-pub fn Connection::quack_query(Self, String, String, token? : String, disable_ssl? : Bool, on_done~ : (Result[QueryResult, DuckDBError]) -> Unit) -> Unit
 pub fn Connection::query(Self, String, on_done~ : (Result[QueryResult, DuckDBError]) -> Unit) -> Unit
 pub fn Connection::query_arrow(Self, String, on_done~ : (Result[ArrowResult, DuckDBError]) -> Unit) -> Unit
 pub fn Connection::query_chunks(Self, String, on_done~ : (Result[Array[VectorChunk], DuckDBError]) -> Unit) -> Unit
 pub fn Connection::query_stream(Self, String, on_done~ : (Result[ResultStream, DuckDBError]) -> Unit) -> Unit
-#deprecated
-pub fn Connection::start_quack_server(Self, String, token? : String, allow_other_hostname? : Bool, on_done~ : (Result[QueryResult, DuckDBError]) -> Unit) -> Unit
-#deprecated
-pub fn Connection::stop_quack_server(Self, String, on_done~ : (Result[Unit, DuckDBError]) -> Unit) -> Unit
 
 pub struct DataChunk {
   columns : Array[String]
@@ -359,14 +319,6 @@ pub struct Decimal {
   scale : Int32
   lower : UInt64
   upper : Int64
-}
-
-pub struct FixtureCase {
-  name : String
-  sql : String
-  columns : Array[String]
-  rows : Array[Array[String]]
-  nulls : Array[Array[Bool]]
 }
 
 pub struct Interval {
@@ -390,18 +342,9 @@ pub struct Map {
   values : Array[String]
 }
 
-#external
-pub type NativeDataChunk
-
-#external
-pub type NativeLogicalType
-
-#external
-pub type NativeVector
-
 pub type PreparedStatement
 pub fn PreparedStatement::backend(Self) -> Backend
-pub fn PreparedStatement::bind_bigint(Self, Int32, Int32) -> Result[Unit, DuckDBError]
+pub fn PreparedStatement::bind_bigint(Self, Int32, Int64) -> Result[Unit, DuckDBError]
 pub fn PreparedStatement::bind_blob(Self, Int32, Bytes) -> Result[Unit, DuckDBError]
 pub fn PreparedStatement::bind_bool(Self, Int32, Bool) -> Result[Unit, DuckDBError]
 pub fn PreparedStatement::bind_date(Self, Int32, Int32) -> Result[Unit, DuckDBError]

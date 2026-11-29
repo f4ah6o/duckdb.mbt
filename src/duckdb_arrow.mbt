@@ -125,7 +125,8 @@ fn arrow_field_type_id(logical_type : ColumnType) -> String {
     | ColumnType::TimestampS
     | ColumnType::TimestampMs
     | ColumnType::TimestampNs
-    | ColumnType::TimestampTz => "timestamp"
+    | ColumnType::TimestampTz
+    | ColumnType::TimestampTzNs => "timestamp"
     ColumnType::Interval => "interval"
     ColumnType::Decimal => "decimal"
     ColumnType::HugeInt | ColumnType::UHugeInt => "hugeint"

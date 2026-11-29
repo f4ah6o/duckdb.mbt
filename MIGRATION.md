@@ -1,3 +1,39 @@
+# Migration Guide
+
+## Upcoming 1.0.0: pre-1.0 API cleanup
+
+This release cleans up the public `f4ah6o/duckdb` interface ahead of 1.0:
+
+- **64-bit `bigint` bindings.** `PreparedStatement::bind_bigint` and
+  `Appender::append_bigint` now take `Int64` instead of `Int32` on every
+  target (`src/duckdb_native.mbt`, `src/duckdb_js.mbt`,
+  `src/duckdb_unsupported.mbt`). Update integer literals passed to these
+  methods to `Int64` (for example `1000000000L` or `n.to_int64()`).
+- **Removed 0.7.0 `#deprecated` shims.** The transitional wrappers in
+  `src/deprecated.mbt` have been removed:
+  - `DuckDBError::to_message` / `duckdb_message_error` → `err.message()` and
+    structured `DuckDBError` variants
+  - `Connection::install_quack` / `load_quack` / `start_quack_server` /
+    `stop_quack_server` / `quack_query` / `create_quack_secret` /
+    `attach_quack` → `f4ah6o/duckdb/quack` functions (or generic
+    `Connection::install_extension` / `load_extension` / `attach`)
+  - `ArrowResult::get_column_*` and `get_column_*_nullable` →
+    `ArrowResult::to_chunks` + `Vector` accessors
+- **`ColumnType::TimestampTzNs`.** DuckDB 2.0's `TIMESTAMPTZ_NS` (type id 42)
+  now maps to `ColumnType::TimestampTzNs` instead of
+  `ColumnType::Unknown(42)`.
+- **Hidden test fixtures & native FFI handles.** `FixtureCase`,
+  `fixture_cases`, `expect_fixture_case`, `expect_query_result`,
+  `NativeLogicalType`, `NativeVector`, and `NativeDataChunk` are no longer
+  part of the public interface (`src/pkg.generated.mbti`).
+- **Cross-target `.mbti` parity.** `Config::create`, `connect_with_config`,
+  and `Appender::close` now have stub definitions on `wasm`/`wasm-gc`
+  (`src/duckdb_unsupported.mbt`) and appear in `src/pkg.generated.mbti`. Note
+  that `connect_with_config` takes `config : Config?` positionally (the README
+  example was updated from `config=Some(config)` to `Some(config)`).
+
+---
+
 # Migration Guide: 0.6.4 → 0.7.0
 
 `f4ah6o/duckdb` 0.7.0 ships the breaking interface changes that landed on

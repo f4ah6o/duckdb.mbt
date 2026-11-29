@@ -47,6 +47,7 @@ pub fn column_type_from_id(id : Int32) -> ColumnType {
     37 => ColumnType::StringLiteral
     38 => ColumnType::IntegerLiteral
     39 => ColumnType::TimeNs
+    42 => ColumnType::TimestampTzNs
     _ => ColumnType::Unknown(id)
   }
 }
@@ -120,7 +121,8 @@ fn parse_value_with_type(s : String, column_type : ColumnType) -> Value {
     ColumnType::Varchar
     | ColumnType::Enum
     | ColumnType::Uuid
-    | ColumnType::StringLiteral => Value::String(s)
+    | ColumnType::StringLiteral
+    | ColumnType::TimestampTzNs => Value::String(s)
     ColumnType::Decimal
     | ColumnType::HugeInt
     | ColumnType::UHugeInt

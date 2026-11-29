@@ -66,8 +66,7 @@ Basic support is available on all targets:
 - Arrow query result type
 - Schema extraction
 - Columnar access via canonical typed vectors (`ArrowResult::to_chunks` +
-  `Vector` accessors); the legacy `get_column_*` getters still work as
-  deprecated forwarders — see [MIGRATION.md](MIGRATION.md)
+  `Vector` accessors)
 - Supported types: BOOLEAN, INTEGER, VARCHAR, DOUBLE, BIGINT (plus wider
   `ColumnType` coverage through the typed vectors)
 
@@ -156,9 +155,9 @@ engine behavior that callers can observe:
   ```
 
 - **`TIMESTAMPTZ_NS`.** The new nanosecond timestamp-with-time-zone type is
-  reported as `ColumnType::Unknown(42)` and its cells carry DuckDB's text
-  (`2024-06-03 12:34:56.123456789+00`), in materialized and streaming results
-  alike. There is no typed accessor yet.
+  reported as `ColumnType::TimestampTzNs` (type id 42) and its cells carry
+  DuckDB's text (`2024-06-03 12:34:56.123456789+00`), in materialized and
+  streaming results alike. There is no typed accessor yet.
 - **Streams and appenders.** An unfinished `ResultStream` keeps the connection
   busy: `Appender::flush` fails with `resource_in_use` until the stream is
   drained or closed. Drain streams before appending on the same connection.
@@ -312,11 +311,6 @@ Quack was experimental in DuckDB 1.5.x and is distributed from DuckDB's
 protocol, but the helper functions (and the extension's SQL surface) can still
 change between releases; the native suite only pins the generated SQL, so run
 the calls against your target engine version before depending on them.
-
-The older `Connection::install_quack` / `load_quack` / `start_quack_server` /
-`stop_quack_server` / `quack_query` / `create_quack_secret` / `attach_quack`
-methods remain as deprecated facades during the transition — new code should
-import the `quack` package instead.
 
 ```mbt nocheck
 connect(on_ready=fn(result) {
@@ -591,7 +585,7 @@ match config.set("memory_limit", "1GB") {
 
 connect_with_config(
   on_ready=fn (result) { /* ... */ },
-  config=Some(config),
+  Some(config),
   path=":memory:",
 )
 ```
@@ -618,3 +612,31 @@ match stmt.bind_int(1, 42) {
   Err(e) => println("bind failed: \{e}")
 }
 ```
+
+## Public API Guarantees
+
+- **Ownership & lifetime.** `Connection`, `PreparedStatement`, `ResultStream`,
+  `Appender`, and `ArrowResult` manage their underlying engine handles. Calling
+  `close` is idempotent-safe in the sense that a second `close` or any operation
+  after `close` fails cleanly with `DuckDBError::Closed(resource~)` rather than
+  touching freed handles. Materialized results (`QueryResult`, `DataChunk`,
+  `VectorChunk`, `Vector`) are fully owned in MoonBit memory after delivery.
+  On DuckDB 2.0, an unfinished `ResultStream` keeps its connection busy: drain
+  or close the stream before flushing an `Appender` on the same connection.
+- **Error contract.** Failable operations report `Result[T, DuckDBError]` (and
+  deliver `Result` to callbacks) instead of raising opaque exceptions. Callers
+  can match on structured variants (`Query`, `Prepare`, `Bind`, `Append`,
+  `Unsupported`, `Closed`, `InvalidArgument`, `Backend`, `DuckDB`), inspect
+  `err.error_type()` for normalized engine error categories, and read the full
+  diagnostic text via `err.message()`.
+- **Capability contract.** `conn.backend()` and `conn.capabilities()` (plus the
+  corresponding helpers on `PreparedStatement` and `Appender`) expose the
+  runtime `BackendCapabilities` table. Capability-gated operations validate
+  support before crossing the FFI boundary and return
+  `DuckDBError::Unsupported(feature~, backend~, message~)` when unavailable.
+- **Supported targets & versions.** Supported targets are Native (`libduckdb`),
+  JS Node (`@duckdb/node-api`), and JS Browser WASM (`@duckdb/duckdb-wasm`).
+  MoonBit `wasm` and `wasm-gc` targets compile only stub implementations that
+  return `DuckDBError::Unsupported` (and `Config::create` aborts because a
+  stub `Config` cannot be constructed). See [CI Coverage](#ci-coverage) above
+  for the exact pinned engine versions tested in CI.

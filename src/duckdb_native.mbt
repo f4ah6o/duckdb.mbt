@@ -7,6 +7,13 @@ priv type NativeResult
 priv type NativeChunk
 
 ///|
+/// A borrowed DuckDB vector handle (native backend only). Only valid while
+/// the chunk it was taken from is alive; the canonical, owned column
+/// representation is `Vector`.
+#external
+priv type NativeVector
+
+///|
 #borrow(path)
 extern "C" fn native_connect(path : Bytes) -> Connection = "duckdb_mb_connect"
 
@@ -60,10 +67,10 @@ extern "C" fn native_appender_append_int(
 ) -> Bool = "duckdb_mb_append_int"
 
 ///|
-#borrow(append, value)
+#borrow(append)
 extern "C" fn native_appender_append_bigint(
   append : Appender,
-  value : Int32,
+  value : Int64,
 ) -> Bool = "duckdb_mb_append_bigint"
 
 ///|
@@ -716,7 +723,7 @@ extern "C" fn native_bind_int(
 extern "C" fn native_bind_bigint(
   stmt : PreparedStatement,
   index : Int32,
-  value : Int32,
+  value : Int64,
 ) -> Bool = "duckdb_mb_bind_bigint"
 
 ///|
@@ -800,7 +807,7 @@ pub fn PreparedStatement::bind_int(
 pub fn PreparedStatement::bind_bigint(
   self : PreparedStatement,
   index : Int32,
-  value : Int32,
+  value : Int64,
 ) -> Result[Unit, DuckDBError] {
   if native_bind_bigint(self, index, value) {
     Ok(())
@@ -981,7 +988,7 @@ pub fn Appender::append_int(
 ///|
 pub fn Appender::append_bigint(
   self : Appender,
-  value : Int32,
+  value : Int64,
 ) -> Result[Unit, DuckDBError] {
   if native_appender_append_bigint(self, value) {
     Ok(())

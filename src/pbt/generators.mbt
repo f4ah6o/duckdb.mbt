@@ -176,6 +176,7 @@ pub fn gen_column_type() -> @gen.Generator[ColumnType] {
     @gen.pure(ColumnType::Bit),
     @gen.pure(ColumnType::TimeTz),
     @gen.pure(ColumnType::TimestampTz),
+    @gen.pure(ColumnType::TimestampTzNs),
     @gen.Generator::map(@gen.int_range(-100, 1000), fn(n) {
       ColumnType::Unknown(n)
     }),
