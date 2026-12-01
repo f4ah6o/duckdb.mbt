@@ -1,0 +1,106 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "f4ah6o/duckdb/engine"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub let engine_default_vector_size : Int32
+
+// Errors
+
+// Types and methods
+pub(all) struct Chunk {
+  types : Array[LogicalType]
+  columns : Array[Column]
+  row_count : Int32
+}
+pub fn Chunk::empty() -> Self
+pub fn Chunk::make(Array[LogicalType], Array[Column]) -> Result[Self, String]
+pub fn Chunk::reslice(Self, Int32) -> Array[Self]
+pub fn Chunk::value_at(Self, Int32, Int32) -> Scalar
+
+pub(all) struct Column {
+  logical_type : LogicalType
+  kind : ColumnKind
+  validity : ValidityBitmap
+}
+pub fn Column::from_data(LogicalType, ColumnData) -> Self
+pub fn Column::from_data_with_validity(LogicalType, ColumnData, ValidityBitmap) -> Self
+pub fn Column::nulls(LogicalType, Int32) -> Self
+pub fn Column::row_count(Self) -> Int32
+pub fn Column::slice(Self, Int32, Int32) -> Self
+pub fn Column::value_at(Self, Int32) -> Scalar
+
+pub(all) enum ColumnData {
+  Bool(FixedArray[Bool])
+  Int32(FixedArray[Int32])
+  Int64(FixedArray[Int64])
+  Float(FixedArray[Float])
+  Double(FixedArray[Double])
+  Varchar(Array[String])
+  Blob(Array[Bytes])
+}
+
+pub(all) enum ColumnKind {
+  Flat(ColumnData)
+}
+pub fn ColumnKind::row_count(Self) -> Int32
+
+pub(all) struct EngineConfig {
+  vector_size : Int32
+}
+pub fn EngineConfig::default() -> Self
+pub fn EngineConfig::validate(Self) -> Result[Unit, String]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum LogicalType {
+  Boolean
+  TinyInt
+  SmallInt
+  Integer
+  BigInt
+  Float
+  Double
+  Varchar
+  Blob
+  Date
+  Timestamp
+  Null
+  Unknown
+}
+pub fn LogicalType::is_integer(Self) -> Bool
+pub fn LogicalType::is_numeric(Self) -> Bool
+pub fn LogicalType::numeric_rank(Self) -> Int32
+pub fn LogicalType::sql_name(Self) -> String
+
+pub(all) enum Scalar {
+  Null
+  Bool(Bool)
+  Int(Int64)
+  Float(Float)
+  Double(Double)
+  String(String)
+  Blob(Bytes)
+  Date(Int32)
+  Timestamp(Int64)
+}
+pub fn Scalar::is_null(Self) -> Bool
+pub fn Scalar::to_canonical_string(Self) -> String
+
+pub(all) struct ValidityBitmap {
+  words : FixedArray[UInt64]
+  length : Int32
+}
+pub fn ValidityBitmap::all_rows_valid(Self) -> Bool
+pub fn ValidityBitmap::all_valid(Int32) -> Self
+pub fn ValidityBitmap::count_nulls(Self) -> Int32
+pub fn ValidityBitmap::is_valid(Self, Int32) -> Bool
+pub fn ValidityBitmap::new(Int32, Bool) -> Self
+pub fn ValidityBitmap::set(Self, Int32, Bool) -> Unit
+pub fn ValidityBitmap::set_all(Self, Bool) -> Unit
+
+// Type aliases
+
+// Traits
