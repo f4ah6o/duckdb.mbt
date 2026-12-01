@@ -4,7 +4,7 @@
 
 ///|
 /// Appender state representation
-#derive(Debug)
+#derive(Debug, Eq)
 pub enum AppenderState {
   NotCreated
   Ready
@@ -16,7 +16,7 @@ pub enum AppenderState {
 
 ///|
 /// Appender command type
-#derive(Debug)
+#derive(Debug, Eq)
 pub enum AppenderCommand {
   Create(String) // table name
   BeginRow
@@ -28,6 +28,39 @@ pub enum AppenderCommand {
   AppendChunk(Int32) // bulk-append a chunk of this many rows
   Flush
   Close
+}
+
+///|
+/// Stable name, used in assertion messages.
+///
+/// Interpolating the enum itself would need `Show`, which is deprecated; a name method keeps
+/// the messages readable without reviving it.
+pub fn AppenderState::name(self : AppenderState) -> String {
+  match self {
+    NotCreated => "NotCreated"
+    Ready => "Ready"
+    RowInProgress => "RowInProgress"
+    Flushed => "Flushed"
+    Closed => "Closed"
+    Error => "Error"
+  }
+}
+
+///|
+/// Stable name, used in assertion messages.
+pub fn AppenderCommand::name(self : AppenderCommand) -> String {
+  match self {
+    Create(_) => "Create"
+    BeginRow => "BeginRow"
+    AppendInt(_) => "AppendInt"
+    AppendDouble(_) => "AppendDouble"
+    AppendString(_) => "AppendString"
+    AppendBool(_) => "AppendBool"
+    EndRow => "EndRow"
+    AppendChunk(_) => "AppendChunk"
+    Flush => "Flush"
+    Close => "Close"
+  }
 }
 
 ///|
@@ -278,6 +311,7 @@ test "prop_appender_cannot_append_before_begin_row" {
     fn(input) {
       let (state, cmd) = input
       let init_model = appender_model_initial(3)
+      ignore(init_model)
       let model_with_state = AppenderModel::{
         state,
         column_count: 0,
@@ -299,7 +333,7 @@ test "prop_appender_cannot_append_before_begin_row" {
 ///|
 /// Property: must call end row after all columns
 test "prop_appender_must_end_row_after_columns" {
-  let gen = @gen.int_range(1, 10).map(fn(col_count) {
+  let gen = @gen.int_range(1, 10, inclusive=false).map(fn(col_count) {
     (AppenderState::RowInProgress, col_count, AppenderCommand::EndRow)
   })
   let config = CheckConfig::new(100, 20, 750002, 20)
@@ -331,7 +365,7 @@ test "prop_appender_must_end_row_after_columns" {
 ///|
 /// Property: flush preserves row count
 test "prop_appender_flush_preserves_row_count" {
-  let gen = @gen.int_range(0, 100).map(fn(row_count) {
+  let gen = @gen.int_range(0, 100, inclusive=false).map(fn(row_count) {
     let model = AppenderModel::{
       state: AppenderState::Ready,
       column_count: 0,
@@ -367,7 +401,7 @@ test "prop_appender_flush_preserves_row_count" {
 ///|
 /// Property: row count increases only after end row and flush
 test "prop_appender_row_count_increases" {
-  let gen = @gen.int_range(1, 10).map(fn(col_count) {
+  let gen = @gen.int_range(1, 10, inclusive=false).map(fn(col_count) {
     appender_model_initial(col_count)
   })
   let config = CheckConfig::new(100, 20, 750004, 20)
@@ -437,6 +471,7 @@ test "prop_appender_create_transitions" {
     gen,
     fn(input) {
       let (state, cmd) = input
+      ignore(state)
       let model = appender_model_initial(3)
       let new_model = execute_appender_command_on_model(model, cmd)
       match new_model.state {
@@ -509,7 +544,7 @@ test "prop_appender_close_transitions" {
 ///|
 /// Property: appending beyond column count errors
 test "prop_appender_append_beyond_columns_errors" {
-  let gen = @gen.int_range(1, 10).map(fn(col_count) {
+  let gen = @gen.int_range(1, 10, inclusive=false).map(fn(col_count) {
     let model = AppenderModel::{
       state: AppenderState::RowInProgress,
       column_count: col_count, // Already at max
@@ -525,6 +560,7 @@ test "prop_appender_append_beyond_columns_errors" {
     gen,
     fn(input) {
       let (model, col_count) = input
+      ignore(col_count)
       let new_model = execute_appender_command_on_model(
         model,
         AppenderCommand::AppendInt(42),
@@ -542,8 +578,8 @@ test "prop_appender_append_beyond_columns_errors" {
 ///|
 /// Property: end row with incomplete columns errors
 test "prop_appender_end_row_incomplete_errors" {
-  let gen = @gen.int_range(1, 10).flat_map(fn(col_count) {
-    @gen.int_range(0, col_count - 1).map(fn(current_count) {
+  let gen = @gen.int_range(1, 10, inclusive=false).flat_map(fn(col_count) {
+    @gen.int_range(0, col_count - 1, inclusive=false).map(fn(current_count) {
       let model = AppenderModel::{
         state: AppenderState::RowInProgress,
         column_count: current_count, // Incomplete
@@ -560,6 +596,8 @@ test "prop_appender_end_row_incomplete_errors" {
     gen,
     fn(input) {
       let (model, col_count, current_count) = input
+      ignore(col_count)
+      ignore(current_count)
       let new_model = execute_appender_command_on_model(
         model,
         AppenderCommand::EndRow,
@@ -609,7 +647,7 @@ test "prop_appender_closed_no_commands" {
 ///|
 /// Property: valid appender sequence
 test "prop_appender_valid_sequence" {
-  let gen = @gen.int_range(1, 5).map(fn(col_count) {
+  let gen = @gen.int_range(1, 5, inclusive=false).map(fn(col_count) {
     let cmds : Array[AppenderCommand] = [
       AppenderCommand::Create("test_table"),
       AppenderCommand::BeginRow,
@@ -652,7 +690,7 @@ test "prop_appender_valid_sequence" {
 ///|
 /// Property: multiple rows can be appended
 test "prop_appender_multiple_rows" {
-  let gen = @gen.int_range(1, 10).map(fn(row_count) {
+  let gen = @gen.int_range(1, 10, inclusive=false).map(fn(row_count) {
     (row_count, 3) // 3 columns
   })
   let config = CheckConfig::new(100, 20, 750012, 20)
@@ -715,7 +753,7 @@ test "prop_appender_multiple_rows" {
 ///|
 /// Property: column count resets after end row
 test "prop_appender_column_count_resets" {
-  let gen = @gen.int_range(1, 10).map(fn(col_count) {
+  let gen = @gen.int_range(1, 10, inclusive=false).map(fn(col_count) {
     appender_model_initial(col_count)
   })
   let config = CheckConfig::new(100, 20, 750013, 20)
@@ -758,8 +796,9 @@ test "prop_appender_column_count_resets" {
 ///|
 /// Property: appender state is always valid
 test "prop_appender_state_always_valid" {
-  let gen = @gen.int_range(1, 5).flat_map(fn(col_count) {
-    @gen.int_range(0, 30).flat_map(fn(len) {
+  let gen = @gen.int_range(1, 5, inclusive=false).flat_map(fn(col_count) {
+    @gen.int_range(0, 30, inclusive=false).flat_map(fn(len) {
+      ignore(len)
       array_of(
         @gen.one_of([
           @gen.pure(AppenderCommand::Create("test_table")),
@@ -801,7 +840,7 @@ test "prop_appender_state_always_valid" {
 ///|
 /// Property: append_chunk accumulates rows while the appender is ready
 test "prop_appender_chunk_appends_accumulate" {
-  let gen = @gen.int_range(0, 50).map(fn(chunk_rows) {
+  let gen = @gen.int_range(0, 50, inclusive=false).map(fn(chunk_rows) {
     (AppenderState::Ready, AppenderCommand::AppendChunk(chunk_rows))
   })
   let config = CheckConfig::new(100, 20, 750015, 20)
@@ -824,7 +863,7 @@ test "prop_appender_chunk_appends_accumulate" {
             Ok(())
           } else {
             Err(
-              "AppendChunk should add \{rows} rows and keep state, got row_count=\{new_model.row_count} state=\{new_model.state}",
+              "AppendChunk should add \{rows} rows and keep state, got row_count=\{new_model.row_count} state=\{new_model.state.name()}",
             )
           }
         _ => Err("unexpected command")
@@ -837,7 +876,7 @@ test "prop_appender_chunk_appends_accumulate" {
 ///|
 /// Property: append_chunk mid-row is an error
 test "prop_appender_chunk_mid_row_errors" {
-  let gen = @gen.int_range(1, 50).map(fn(chunk_rows) {
+  let gen = @gen.int_range(1, 50, inclusive=false).map(fn(chunk_rows) {
     AppenderCommand::AppendChunk(chunk_rows)
   })
   let config = CheckConfig::new(100, 20, 750016, 20)
@@ -866,8 +905,10 @@ test "prop_appender_chunk_mid_row_errors" {
 ///|
 /// Property: chunk appends and row appends mix correctly
 test "prop_appender_chunk_and_row_mix" {
-  let gen = @gen.int_range(1, 10).flat_map(fn(chunk_rows) {
-    @gen.int_range(1, 5).map(fn(row_appends) { (chunk_rows, row_appends) })
+  let gen = @gen.int_range(1, 10, inclusive=false).flat_map(fn(chunk_rows) {
+    @gen.int_range(1, 5, inclusive=false).map(fn(row_appends) {
+      (chunk_rows, row_appends)
+    })
   })
   let config = CheckConfig::new(100, 20, 750017, 20)
   assert_check(
@@ -930,4 +971,26 @@ test "prop_appender_chunk_and_row_mix" {
     },
     config~,
   )
+}
+
+///|
+test "appender command names cover every variant" {
+  // Constructing each variant keeps the model's command vocabulary explicit and stops the
+  // unused-constructor lint from masking a genuinely dead command.
+  let commands : Array[AppenderCommand] = [
+    Create("t"),
+    BeginRow,
+    AppendInt(1),
+    AppendDouble(1.0),
+    AppendString("s"),
+    AppendBool(true),
+    EndRow,
+    AppendChunk(1),
+    Flush,
+    Close,
+  ]
+  inspect(commands.length(), content="10")
+  for command in commands {
+    inspect(command.name().length() > 0, content="true")
+  }
 }

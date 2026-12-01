@@ -63,3 +63,9 @@ closures that may raise but lack a `raise` annotation, and 3 command variants
 
 The two entries in `src/moon.pkg` stay at their provisional exclusion until all of the above
 is done in one reviewed change.
+
+## Status: done
+
+Both files are enabled on native and wasm-gc. 32 state-machine tests now execute
+(wasm-gc 87 -> 119, native 261 -> 293). moon check --deny-warn is clean on js, wasm-gc,
+wasm, and native.

@@ -27,7 +27,10 @@ test "error classification: closed handle sentinel" {
   match backend_error("js", "ERR_CLOSED:connection") {
     Closed(resource~) => {
       inspect(resource, content="connection")
-      inspect(DuckDBError::Closed(resource~).message(), content="connection is closed")
+      inspect(
+        DuckDBError::Closed(resource~).message(),
+        content="connection is closed",
+      )
     }
     err => fail("expected Closed variant, got \{err.message()}")
   }

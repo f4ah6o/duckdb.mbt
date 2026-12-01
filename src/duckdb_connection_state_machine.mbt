@@ -4,7 +4,7 @@
 
 ///|
 /// Connection state representation
-#derive(Debug)
+#derive(Debug, Eq)
 pub enum ConnectionState {
   NotConnected
   Connected
@@ -15,13 +15,37 @@ pub enum ConnectionState {
 
 ///|
 /// Connection command type
-#derive(Debug)
+#derive(Debug, Eq)
 pub enum ConnectionCommand {
   Connect
   Query(String)
   Close
   Prepare(String)
   Execute
+}
+
+///|
+/// Stable name, used in assertion messages.
+pub fn ConnectionState::name(self : ConnectionState) -> String {
+  match self {
+    NotConnected => "NotConnected"
+    Connected => "Connected"
+    QueryInProgress => "QueryInProgress"
+    Closed => "Closed"
+    Error => "Error"
+  }
+}
+
+///|
+/// Stable name, used in assertion messages.
+pub fn ConnectionCommand::name(self : ConnectionCommand) -> String {
+  match self {
+    Connect => "Connect"
+    Query(_) => "Query"
+    Close => "Close"
+    Prepare(_) => "Prepare"
+    Execute => "Execute"
+  }
 }
 
 ///|
@@ -191,7 +215,7 @@ test "prop_connection_cannot_close_when_not_connected" {
 ///|
 /// Property: query count increases after successful query
 test "prop_connection_query_count_increases" {
-  let gen = @gen.int_range(0, 100).map(fn(initial_count) {
+  let gen = @gen.int_range(0, 100, inclusive=false).map(fn(initial_count) {
     (
       ConnectionState::Connected,
       initial_count,
@@ -423,7 +447,7 @@ test "prop_connection_invalid_transitions" {
             Ok(())
           } else {
             Err(
-              "Invalid transition from \{state} with \{cmd} should be handled",
+              "Invalid transition from \{state.name()} with \{cmd.name()} should be handled",
             )
           }
       }
@@ -435,16 +459,17 @@ test "prop_connection_invalid_transitions" {
 ///|
 /// Property: state machine invariants
 test "prop_connection_state_invariants" {
-  let gen = @gen.int_range(0, 20).flat_map(fn(len) {
+  let gen = @gen.int_range(0, 20, inclusive=false).flat_map(fn(len) {
+    ignore(len)
     array_of(
       @gen.one_of([
-        @gen.Generator::map(@gen.int_range(0, 100), fn(n) {
+        @gen.Generator::map(@gen.int_range(0, 100, inclusive=false), fn(n) {
           ConnectionCommand::Query("SELECT " + n.to_string())
         }),
         @gen.pure(ConnectionCommand::Connect),
         @gen.pure(ConnectionCommand::Close),
         @gen.pure(ConnectionCommand::Execute),
-        @gen.Generator::map(@gen.int_range(0, 100), fn(n) {
+        @gen.Generator::map(@gen.int_range(0, 100, inclusive=false), fn(n) {
           ConnectionCommand::Prepare("SELECT " + n.to_string())
         }),
       ]),
@@ -488,12 +513,13 @@ test "prop_connection_state_invariants" {
 ///|
 /// Property: connection state is always valid
 test "prop_connection_state_always_valid" {
-  let gen = @gen.int_range(0, 30).flat_map(fn(len) {
+  let gen = @gen.int_range(0, 30, inclusive=false).flat_map(fn(len) {
+    ignore(len)
     array_of(
       @gen.one_of([
         @gen.pure(ConnectionCommand::Connect),
         @gen.pure(ConnectionCommand::Close),
-        @gen.Generator::map(@gen.int_range(0, 100), fn(n) {
+        @gen.Generator::map(@gen.int_range(0, 100, inclusive=false), fn(n) {
           ConnectionCommand::Query("SELECT " + n.to_string())
         }),
         @gen.pure(ConnectionCommand::Execute),
@@ -527,10 +553,11 @@ test "prop_connection_state_always_valid" {
 ///|
 /// Property: query count never decreases
 test "prop_connection_query_count_never_decreases" {
-  let gen = @gen.int_range(0, 20).flat_map(fn(len) {
+  let gen = @gen.int_range(0, 20, inclusive=false).flat_map(fn(len) {
+    ignore(len)
     array_of(
       @gen.one_of([
-        @gen.Generator::map(@gen.int_range(0, 100), fn(n) {
+        @gen.Generator::map(@gen.int_range(0, 100, inclusive=false), fn(n) {
           ConnectionCommand::Query("SELECT " + n.to_string())
         }),
         @gen.pure(ConnectionCommand::Connect),
