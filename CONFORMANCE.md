@@ -105,17 +105,22 @@ absorbed silently.
 
 ### Declared coverage loss
 
-Required checks are the ten jobs that gate `main`. Two cells deliberately do **not** gate, and
-the gap they leave is stated here rather than implied:
+Required checks are the twelve jobs that gate `main`. One cell deliberately does **not** gate,
+and the gap it leaves is stated here rather than implied:
 
 | Cell | Status | What is lost |
 |---|---|---|
 | `macos-latest` | runs, advisory | macOS is not verified before merge. macOS has been observed queued for 45+ minutes with no runner while every other job finished; a required check that never reports blocks every merge without testing anything. Linux x86_64 is fully gated on both DuckDB versions, so the uncovered axis is the OS/darwin libduckdb build, not the DuckDB version. |
-| `browser-wasm/*` | runs, advisory | Real-browser execution is not verified before merge. It failed repeatedly for infrastructure reasons (`playwright install --with-deps` could not reach Ubuntu mirrors). |
 
-Both must be promoted deliberately once they have a long green history. Promotion is a
-protection change, not a code change, and the loss above must be removed from this table in the
-same commit that makes them required.
+**Promoted, not assumed:** `browser-wasm/*` is now required. It had failed twice on
+`playwright install --with-deps` reaching Ubuntu's mirrors; the job now retries with backoff and
+falls back to a browser-only install, and both lanes then passed on four consecutive runs. The
+promotion criterion was those four green runs plus the mitigation, and the rollback condition is
+the same failure returning: a mirror outage is not a reason to weaken a test, but it is a reason
+to make the job advisory again rather than block every merge on it.
+
+Promotion is a protection change, not a code change, so this table is updated in the same commit
+that makes the check required.
 
 
 Suite totals live in `SUITE-STATUS.md` and are explicitly **not** a gate: the native row
