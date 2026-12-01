@@ -1,0 +1,116 @@
+///|
+/// Unary operators.
+#derive(Eq, Debug)
+pub(all) enum UnaryOp {
+  /// Numeric negation.
+  Negate
+  /// Unary plus: a no-op that keeps the operand's type.
+  Plus
+  /// SQL NOT.
+  Not
+}
+
+///|
+/// Binary operators.
+#derive(Eq, Debug)
+pub(all) enum BinaryOp {
+  /// `+`
+  Add
+  /// `-`
+  Subtract
+  /// `*`
+  Multiply
+  /// `/`
+  Divide
+  /// `%`
+  Modulo
+  /// `=`
+  Eq
+  /// `<>` / `!=`
+  NotEq
+  /// `<`
+  Lt
+  /// `<=`
+  LtEq
+  /// `>`
+  Gt
+  /// `>=`
+  GtEq
+  /// SQL AND (three-valued).
+  And
+  /// SQL OR (three-valued).
+  Or
+}
+
+///|
+/// A parsed expression, before types are known.
+pub(all) enum Expr {
+  /// A literal. `Null` carries `LogicalType::Null`.
+  Literal(value~ : Scalar, logical_type~ : LogicalType)
+  /// A column reference with an optional table qualifier.
+  Column(name~ : String, qualifier~ : String?)
+  /// Unary application.
+  Unary(op~ : UnaryOp, operand~ : Expr)
+  /// Binary application.
+  Binary(op~ : BinaryOp, left~ : Expr, right~ : Expr)
+  /// `CAST(expr AS type)` and `expr::type`.
+  Cast(expr~ : Expr, target~ : LogicalType)
+  /// `expr IS NULL` / `expr IS NOT NULL`.
+  IsNull(expr~ : Expr, negated~ : Bool)
+}
+
+///|
+/// One entry in a SELECT list.
+pub(all) enum SelectItem {
+  /// `*`: every column of the source.
+  Star
+  /// An expression with an optional output alias.
+  Item(expr~ : Expr, as_name~ : String?)
+}
+
+///|
+/// A FROM source.
+pub(all) enum FromSource {
+  /// A named table with an optional alias.
+  TableRef(name~ : String, as_name~ : String?)
+  /// An inline VALUES list with an optional alias and optional column names.
+  ValuesRef(
+    rows~ : Array[Array[Expr]],
+    as_name~ : String?,
+    column_names~ : Array[String],
+  )
+}
+
+///|
+/// A SELECT statement.
+pub(all) struct SelectStmt {
+  /// `DISTINCT` requested. P1 reports this as not supported rather than ignoring it.
+  distinct : Bool
+  /// Projection list.
+  items : Array[SelectItem]
+  /// Optional FROM source; `SELECT 1` has none.
+  from : FromSource?
+  /// Optional WHERE predicate.
+  where_ : Expr?
+  /// Optional LIMIT expression (must evaluate to a non-negative integer).
+  limit : Expr?
+  /// Optional OFFSET expression.
+  offset : Expr?
+}
+
+///|
+/// A parsed statement.
+pub(all) enum Statement {
+  /// SELECT.
+  Select(SelectStmt)
+  /// CREATE TABLE.
+  CreateTable(
+    name~ : String,
+    columns~ : Array[(String, LogicalType)],
+    if_not_exists~ : Bool,
+  )
+  /// DROP TABLE.
+  DropTable(name~ : String, if_exists~ : Bool)
+  /// INSERT INTO ... VALUES ....
+  Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
+}

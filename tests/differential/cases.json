@@ -1,0 +1,118 @@
+{
+  "oracle": "duckdb 2.0.0 CLI",
+  "note": "P1 subset. Recorded observations live in recorded/. The automated comparator is issue 0003; until it lands these cases are verified by engine unit tests that were checked against this recording.",
+  "cases": [
+    {
+      "name": "select_literal",
+      "sql": "select 1 as a, 2 + 3 * 4 as b, 10 / 4 as c",
+      "policy": {
+        "ordering": "ordered",
+        "floats": "canonical"
+      }
+    },
+    {
+      "name": "values_where",
+      "sql": "select id, label from (values (1, 'a'), (2, NULL), (3, 'c')) as t(id, label) where id >= 2",
+      "policy": {
+        "ordering": "ordered",
+        "floats": "canonical"
+      }
+    },
+    {
+      "name": "null_and_false",
+      "sql": "select null and false as a",
+      "policy": {
+        "ordering": "ordered",
+        "floats": "canonical"
+      }
+    },
+    {
+      "name": "null_and_true",
+      "sql": "select null and true as a",
+      "policy": {
+        "ordering": "ordered",
+        "floats": "canonical"
+      }
+    },
+    {
+      "name": "null_eq_null",
+      "sql": "select null = null as a",
+      "policy": {
+        "ordering": "ordered",
+        "floats": "canonical"
+      }
+    },
+    {
+      "name": "null_is_null",
+      "sql": "select null is null as a",
+      "policy": {
+        "ordering": "ordered",
+        "floats": "canonical"
+      }
+    },
+    {
+      "name": "true_or_null",
+      "sql": "select true or null as a",
+      "policy": {
+        "ordering": "ordered",
+        "floats": "canonical"
+      }
+    },
+    {
+      "name": "cast_varchar_bigint",
+      "sql": "select cast('42' as bigint) as a",
+      "policy": {
+        "ordering": "ordered",
+        "floats": "canonical"
+      }
+    },
+    {
+      "name": "cast_double_integer",
+      "sql": "select cast(2.9 as integer) as a",
+      "policy": {
+        "ordering": "ordered",
+        "floats": "canonical"
+      }
+    },
+    {
+      "name": "mixed_numeric_literals",
+      "sql": "select 1 as a, 2.5 as b, 'x' as c",
+      "policy": {
+        "ordering": "ordered",
+        "floats": "canonical"
+      }
+    },
+    {
+      "name": "compare_int_double",
+      "sql": "select 1 < 2.5 as a",
+      "policy": {
+        "ordering": "ordered",
+        "floats": "canonical"
+      }
+    },
+    {
+      "name": "division_by_zero",
+      "sql": "select 1 / 0 as a",
+      "policy": {
+        "ordering": "ordered",
+        "floats": "canonical"
+      }
+    },
+    {
+      "name": "limit_two",
+      "sql": "select * from (values (1), (2), (3), (4)) as t(x) limit 2",
+      "policy": {
+        "ordering": "ordered",
+        "floats": "canonical"
+      }
+    },
+    {
+      "name": "limit_offset",
+      "sql": "select * from (values (1), (2), (3), (4)) as t(x) limit 2 offset 1",
+      "policy": {
+        "ordering": "ordered",
+        "floats": "canonical"
+      }
+    }
+  ]
+}

@@ -3,14 +3,66 @@ package "f4ah6o/duckdb/engine"
 
 import {
   "moonbitlang/core/debug",
+  "moonbitlang/core/ref",
 }
 
 // Values
+pub fn binary_result_type(BinaryOp, LogicalType, LogicalType) -> LogicalType raise EngineError
+
+pub fn cast_scalar(Scalar, LogicalType, LogicalType) -> Scalar raise EngineError
+
+pub fn column_from_scalars(LogicalType, Array[Scalar]) -> Column
+
 pub let engine_default_vector_size : Int32
 
+pub fn eval_binary_scalar(BinaryOp, Scalar, Scalar, LogicalType) -> Scalar raise EngineError
+
+pub fn eval_expr(Relation, Expr) -> Column raise EngineError
+
+pub fn infer_expr_type(Relation, Expr) -> LogicalType raise EngineError
+
+pub fn logical_type_from_keyword(String) -> LogicalType?
+
+pub fn logical_type_is_supported(LogicalType) -> Bool
+
+pub fn parse_numeric_literal(String) -> Result[(Scalar, LogicalType), EngineError]
+
+pub fn parse_sql(String) -> Result[Statement, EngineError]
+
+pub fn tokenize(String) -> Result[Array[Token], EngineError]
+
 // Errors
+pub suberror EngineError {
+  Parse(message~ : String, offset~ : Int32)
+  Binder(message~ : String)
+  Catalog(message~ : String)
+  Conversion(message~ : String)
+  InvalidInput(message~ : String)
+  NotSupported(feature~ : String, detail~ : String)
+  Internal(message~ : String)
+}
+pub fn EngineError::category(Self) -> ErrorCategory
+pub fn EngineError::message(Self) -> String
+pub fn EngineError::parse_at(String, Int32) -> Self
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum BinaryOp {
+  Add
+  Subtract
+  Multiply
+  Divide
+  Modulo
+  Eq
+  NotEq
+  Lt
+  LtEq
+  Gt
+  GtEq
+  And
+  Or
+}
+
 pub(all) struct Chunk {
   types : Array[LogicalType]
   columns : Array[Column]
@@ -48,11 +100,42 @@ pub(all) enum ColumnKind {
 }
 pub fn ColumnKind::row_count(Self) -> Int32
 
+pub(all) struct Database {
+  tables : Array[Table]
+}
+pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
+pub fn Database::find_table(Self, String) -> Table?
+pub fn Database::new() -> Self
+
 pub(all) struct EngineConfig {
   vector_size : Int32
 }
 pub fn EngineConfig::default() -> Self
 pub fn EngineConfig::validate(Self) -> Result[Unit, String]
+
+pub(all) enum ErrorCategory {
+  Parser
+  Binder
+  Catalog
+  Conversion
+  InvalidInput
+  NotSupported
+  Internal
+}
+
+pub(all) enum Expr {
+  Literal(value~ : Scalar, logical_type~ : LogicalType)
+  Column(name~ : String, qualifier~ : String?)
+  Unary(op~ : UnaryOp, operand~ : Expr)
+  Binary(op~ : BinaryOp, left~ : Expr, right~ : Expr)
+  Cast(expr~ : Expr, target~ : LogicalType)
+  IsNull(expr~ : Expr, negated~ : Bool)
+}
+
+pub(all) enum FromSource {
+  TableRef(name~ : String, as_name~ : String?)
+  ValuesRef(rows~ : Array[Array[Expr]], as_name~ : String?, column_names~ : Array[String])
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum LogicalType {
@@ -75,6 +158,28 @@ pub fn LogicalType::is_numeric(Self) -> Bool
 pub fn LogicalType::numeric_rank(Self) -> Int32
 pub fn LogicalType::sql_name(Self) -> String
 
+pub(all) struct Parser {
+  tokens : Array[Token]
+  pos : @ref.Ref[Int32]
+  err : @ref.Ref[EngineError?]
+}
+
+pub(all) struct QueryOutput {
+  names : Array[String]
+  types : Array[LogicalType]
+  chunks : Array[Chunk]
+}
+pub fn QueryOutput::empty() -> Self
+
+pub(all) struct Relation {
+  names : Array[String]
+  types : Array[LogicalType]
+  data : Array[Array[Scalar]]
+  row_count : Int32
+}
+pub fn Relation::empty() -> Self
+pub fn Relation::unit(Int32) -> Self
+
 pub(all) enum Scalar {
   Null
   Bool(Bool)
@@ -88,6 +193,71 @@ pub(all) enum Scalar {
 }
 pub fn Scalar::is_null(Self) -> Bool
 pub fn Scalar::to_canonical_string(Self) -> String
+
+pub(all) enum SelectItem {
+  Star
+  Item(expr~ : Expr, as_name~ : String?)
+}
+
+pub(all) struct SelectStmt {
+  distinct : Bool
+  items : Array[SelectItem]
+  from : FromSource?
+  where_ : Expr?
+  limit : Expr?
+  offset : Expr?
+}
+
+pub(all) enum Statement {
+  Select(SelectStmt)
+  CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], if_not_exists~ : Bool)
+  DropTable(name~ : String, if_exists~ : Bool)
+  Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
+}
+
+pub(all) struct Table {
+  name : String
+  columns : Array[String]
+  types : Array[LogicalType]
+  rows : Array[Array[Scalar]]
+}
+
+pub(all) struct Token {
+  kind : TokenKind
+  offset : Int32
+}
+
+#derive(Eq)
+pub(all) enum TokenKind {
+  Ident(String)
+  Number(String)
+  String(String)
+  Comma
+  LParen
+  RParen
+  Dot
+  Star
+  Plus
+  Minus
+  Slash
+  Percent
+  Eq
+  NotEq
+  Lt
+  LtEq
+  Gt
+  GtEq
+  Cast
+  Semicolon
+  Eof
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum UnaryOp {
+  Negate
+  Plus
+  Not
+}
 
 pub(all) struct ValidityBitmap {
   words : FixedArray[UInt64]

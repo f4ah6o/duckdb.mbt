@@ -12,6 +12,45 @@
     "command": "string",
     "issue": "string"
   },
-  "entries": [],
-  "note": "Entries are excluded from the PASS numerator and remain visible in the dashboard."
+  "entries": [
+    {
+      "id": "decimal-literal-typed-as-double",
+      "classification": "UNSUPPORTED",
+      "seed": 0,
+      "schemaSql": [],
+      "sql": "select 1.5 as b",
+      "expected": {
+        "columnType": "DECIMAL(2,1)",
+        "value": 1.5
+      },
+      "actual": {
+        "columnType": "DOUBLE",
+        "value": 1.5
+      },
+      "oracleVersion": "duckdb 2.0.0 (CLI)",
+      "target": "all",
+      "command": "python3 scripts/record_oracle_cli.py && moon test --target js src/engine",
+      "issue": "0011-binder-and-executor",
+      "note": "Value agrees; the schema type does not. A decimal literal is typed DOUBLE until DECIMAL lands in P3. Recorded rather than hidden because the comparator compares column types."
+    },
+    {
+      "id": "non-finite-double-canonical-text",
+      "classification": "COMPARATOR_BUG",
+      "seed": 0,
+      "schemaSql": [],
+      "sql": "select 1 / 0 as a",
+      "expected": {
+        "canonicalText": "inf (duckdb -json) / Infinity (engine to_canonical_string)"
+      },
+      "actual": {
+        "canonicalText": "Infinity"
+      },
+      "oracleVersion": "duckdb 2.0.0 (CLI)",
+      "target": "all",
+      "command": "duckdb -json -c 'select 1 / 0 as a'; moon test --target js src/engine",
+      "issue": "0003-differential-harness",
+      "note": "The values are identical; only the text rendering differs between engines. The comparator must normalize non-finite doubles instead of comparing rendered text."
+    }
+  ],
+  "note": "Entries are excluded from the PASS numerator and remain visible in the dashboard. Every entry must carry enough context to reproduce it."
 }

@@ -1,0 +1,485 @@
+///|
+/// A stored table: declared column names and types plus materialized rows.
+pub(all) struct Table {
+  name : String
+  columns : Array[String]
+  types : Array[LogicalType]
+  rows : Array[Array[Scalar]]
+}
+
+///|
+/// An in-memory catalog plus the statement executor.
+///
+/// P1 keeps everything in memory and has no transactions; `Unsupported` is returned for
+/// anything the engine cannot honour rather than silently ignoring it.
+pub(all) struct Database {
+  tables : Array[Table]
+}
+
+///|
+/// One query result: schema plus chunked rows.
+pub(all) struct QueryOutput {
+  names : Array[String]
+  types : Array[LogicalType]
+  chunks : Array[Chunk]
+}
+
+///|
+pub fn Database::new() -> Database {
+  { tables: [], }
+}
+
+///|
+/// Case-insensitive table lookup.
+pub fn Database::find_table(self : Database, name : String) -> Table? {
+  let target = name.to_lower()
+  for i = 0; i < self.tables.length(); i = i + 1 {
+    if self.tables[i].name.to_lower() == target {
+      return Some(self.tables[i])
+    }
+  }
+  None
+}
+
+///|
+/// Execute one SQL statement.
+///
+/// This is the only place a `raise` is converted to a `Result`: callers inside the
+/// engine propagate, and callers outside match on the structured error.
+pub fn Database::execute(
+  self : Database,
+  sql : String,
+) -> Result[QueryOutput, EngineError] {
+  match parse_sql(sql) {
+    Err(error) => Err(error)
+    Ok(statement) =>
+      Ok(execute_statement(self, statement)) catch {
+        error => Err(error)
+      }
+  }
+}
+
+///|
+fn execute_statement(
+  db : Database,
+  statement : Statement,
+) -> QueryOutput raise EngineError {
+  match statement {
+    Select(stmt) => execute_select(db, stmt)
+    CreateTable(name~, columns~, if_not_exists~) => {
+      match db.find_table(name) {
+        Some(_) =>
+          if !if_not_exists {
+            raise EngineError::Catalog(
+              message="table '" + name + "' already exists",
+            )
+          }
+        None => {
+          let names : Array[String] = []
+          let types : Array[LogicalType] = []
+          for column in columns {
+            let (column_name, column_type) = column
+            if !logical_type_is_supported(column_type) {
+              raise EngineError::NotSupported(
+                feature="column type " + column_type.sql_name(),
+                detail="temporal columns are scheduled for P3",
+              )
+            }
+            names.push(column_name)
+            types.push(column_type)
+          }
+          db.tables.push({ name, columns: names, types, rows: [], })
+        }
+      }
+      QueryOutput::empty()
+    }
+    DropTable(name~, if_exists~) => {
+      let mut found = false
+      let kept : Array[Table] = []
+      for table in db.tables {
+        if table.name.to_lower() == name.to_lower() {
+          found = true
+        } else {
+          kept.push(table)
+        }
+      }
+      if !found && !if_exists {
+        raise EngineError::Catalog(
+          message="table '" + name + "' does not exist",
+        )
+      }
+      db.tables.clear()
+      for table in kept {
+        db.tables.push(table)
+      }
+      QueryOutput::empty()
+    }
+    Insert(table~, columns~, rows~) => {
+      let target = match db.find_table(table) {
+        Some(t) => t
+        None =>
+          raise EngineError::Catalog(
+            message="table '" + table + "' does not exist",
+          )
+      }
+      for row in rows {
+        if row.length() !=
+          (if columns.length() == 0 {
+            target.columns.length()
+          } else {
+            columns.length()
+          }) {
+          raise EngineError::Binder(
+            message="INSERT has " +
+              row.length().to_string() +
+              " values but the table expects " +
+              (if columns.length() == 0 {
+                target.columns.length()
+              } else {
+                columns.length()
+              }).to_string(),
+          )
+        }
+        let unit = Relation::unit(1)
+        let stored : Array[Scalar] = Array::make(
+          target.columns.length(),
+          Scalar::Null,
+        )
+        for i = 0; i < row.length(); i = i + 1 {
+          let target_index = if columns.length() == 0 {
+            i
+          } else {
+            match find_name(target.columns, columns[i]) {
+              Some(index) => index
+              None =>
+                raise EngineError::Binder(
+                  message="column '" +
+                    columns[i] +
+                    "' does not exist in table '" +
+                    table +
+                    "'",
+                )
+            }
+          }
+          let value_column = eval_expr(unit, row[i])
+          stored[target_index] = cast_scalar(
+            value_column.value_at(0),
+            value_column.logical_type,
+            target.types[target_index],
+          )
+        }
+        target.rows.push(stored)
+      }
+      QueryOutput::empty()
+    }
+  }
+}
+
+///|
+/// A result set with no rows and no columns, for statements that do not return rows.
+pub fn QueryOutput::empty() -> QueryOutput {
+  { names: [], types: [], chunks: [], }
+}
+
+///|
+/// Case-insensitive index lookup in a name list.
+fn find_name(names : Array[String], name : String) -> Int32? {
+  let target = name.to_lower()
+  for i = 0; i < names.length(); i = i + 1 {
+    if names[i].to_lower() == target {
+      return Some(i)
+    }
+  }
+  None
+}
+
+///|
+/// Run a SELECT.
+fn execute_select(
+  db : Database,
+  stmt : SelectStmt,
+) -> QueryOutput raise EngineError {
+  if stmt.distinct {
+    raise EngineError::NotSupported(
+      feature="SELECT DISTINCT",
+      detail="set-semantics operators are scheduled for P2",
+    )
+  }
+  let source = build_source(db, stmt.from)
+  let filtered = match stmt.where_ {
+    Some(predicate) => apply_filter(source, predicate)
+    None => source
+  }
+  let projected = project(filtered, stmt.items)
+  let limited = apply_limit(projected, stmt.limit, stmt.offset)
+  {
+    names: limited.names,
+    types: limited.types,
+    chunks: relation_to_chunks(limited, engine_default_vector_size),
+  }
+}
+
+///|
+/// Materialize the FROM clause.
+fn build_source(
+  db : Database,
+  from : FromSource?,
+) -> Relation raise EngineError {
+  match from {
+    None => Relation::unit(1)
+    Some(TableRef(name~, ..)) =>
+      match db.find_table(name) {
+        Some(table) =>
+          {
+            names: table.columns,
+            types: table.types,
+            data: transpose_rows(table.rows, table.columns.length()),
+            row_count: table.rows.length(),
+          }
+        None =>
+          raise EngineError::Catalog(
+            message="table '" + name + "' does not exist",
+          )
+      }
+    Some(ValuesRef(rows~, column_names~, ..)) => eval_values(rows, column_names)
+  }
+}
+
+///|
+/// Transpose row-major storage into column-major scalar arrays.
+fn transpose_rows(
+  rows : Array[Array[Scalar]],
+  width : Int32,
+) -> Array[Array[Scalar]] {
+  // `Array::make(n, [])` would give every entry the *same* array; build one per column.
+  let columns : Array[Array[Scalar]] = Array::makei(width, fn(_) { [] })
+  for row in rows {
+    for c = 0; c < width; c = c + 1 {
+      columns[c].push(row[c])
+    }
+  }
+  columns
+}
+
+///|
+/// Evaluate an inline VALUES relation and unify each column's type across rows.
+fn eval_values(
+  rows : Array[Array[Expr]],
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  if rows.length() == 0 {
+    return Relation::empty()
+  }
+  let width = rows[0].length()
+  let unit = Relation::unit(1)
+  let cell_types : Array[Array[LogicalType]] = Array::makei(width, fn(_) { [] })
+  let cell_values : Array[Array[Scalar]] = Array::makei(width, fn(_) { [] })
+  for row in rows {
+    if row.length() != width {
+      raise EngineError::Binder(
+        message="VALUES rows must all have the same number of columns",
+      )
+    }
+    for c = 0; c < width; c = c + 1 {
+      let column = eval_expr(unit, row[c])
+      cell_types[c].push(column.logical_type)
+      cell_values[c].push(column.value_at(0))
+    }
+  }
+  let types : Array[LogicalType] = []
+  let data : Array[Array[Scalar]] = []
+  for c = 0; c < width; c = c + 1 {
+    let unified = unify_types(cell_types[c])
+    let casted : Array[Scalar] = []
+    for i = 0; i < cell_values[c].length(); i = i + 1 {
+      casted.push(cast_scalar(cell_values[c][i], cell_types[c][i], unified))
+    }
+    types.push(unified)
+    data.push(casted)
+  }
+  let names = if column_names.length() == width {
+    column_names
+  } else {
+    Array::makei(width, fn(i) { "column" + (i + 1).to_string() })
+  }
+  { names, types, data, row_count: rows.length(), }
+}
+
+///|
+/// Unify a column's per-row literal types, the way DuckDB widens a VALUES column.
+fn unify_types(types : Array[LogicalType]) -> LogicalType raise EngineError {
+  let mut unified : LogicalType = LogicalType::Null
+  for t in types {
+    if t == LogicalType::Null {
+      continue
+    }
+    if unified == LogicalType::Null {
+      unified = t
+    } else if unified == t {
+      continue
+    } else if unified.is_numeric() && t.is_numeric() {
+      unified = promote_numeric(unified, t)
+    } else {
+      raise EngineError::Binder(
+        message="VALUES column mixes " +
+          unified.sql_name() +
+          " with " +
+          t.sql_name(),
+      )
+    }
+  }
+  unified
+}
+
+///|
+/// Apply WHERE, keeping rows whose predicate is exactly TRUE.
+fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError {
+  let mask = eval_expr(rel, predicate)
+  if mask.logical_type != Boolean {
+    raise EngineError::Binder(message="WHERE condition must be BOOLEAN")
+  }
+  let keep : Array[Int32] = []
+  for i = 0; i < rel.row_count; i = i + 1 {
+    match mask.value_at(i) {
+      Bool(true) => keep.push(i)
+      _ => ()
+    }
+  }
+  let data : Array[Array[Scalar]] = []
+  for c = 0; c < rel.data.length(); c = c + 1 {
+    let column : Array[Scalar] = []
+    for i in keep {
+      column.push(rel.data[c][i])
+    }
+    data.push(column)
+  }
+  { names: rel.names, types: rel.types, data, row_count: keep.length(), }
+}
+
+///|
+/// Apply the projection list. `*` expands to every source column in order.
+fn project(
+  rel : Relation,
+  items : Array[SelectItem],
+) -> Relation raise EngineError {
+  let names : Array[String] = []
+  let types : Array[LogicalType] = []
+  let data : Array[Array[Scalar]] = []
+  let mut position = 0
+  for item in items {
+    match item {
+      Star =>
+        for c = 0; c < rel.names.length(); c = c + 1 {
+          names.push(rel.names[c])
+          types.push(rel.types[c])
+          data.push(rel.data[c])
+        }
+      Item(expr~, as_name~) => {
+        let column = eval_expr(rel, expr)
+        let name = match as_name {
+          Some(value) => value
+          None => default_output_name(expr, position)
+        }
+        names.push(name)
+        types.push(column.logical_type)
+        data.push(Array::makei(rel.row_count, fn(i) { column.value_at(i) }))
+      }
+    }
+    position = position + 1
+  }
+  { names, types, data, row_count: rel.row_count, }
+}
+
+///|
+/// The name DuckDB would give an unaliased projection item, for the cases the engine
+/// can reproduce deterministically. Aliasing is always safe; this only removes noise
+/// from simple queries.
+fn default_output_name(expr : Expr, position : Int32) -> String {
+  match expr {
+    Column(name~, ..) => name
+    Literal(value~, ..) => value.to_canonical_string()
+    _ => "column" + (position + 1).to_string()
+  }
+}
+
+///|
+/// Apply OFFSET then LIMIT.
+fn apply_limit(
+  rel : Relation,
+  limit : Expr?,
+  offset : Expr?,
+) -> Relation raise EngineError {
+  let skip = match offset {
+    Some(expr) => const_int(expr, "OFFSET")
+    None => 0
+  }
+  let take = match limit {
+    Some(expr) => const_int(expr, "LIMIT")
+    None => rel.row_count
+  }
+  let start = if skip > rel.row_count { rel.row_count } else { skip }
+  let available = rel.row_count - start
+  let count = if take > available { available } else { take }
+  let data : Array[Array[Scalar]] = []
+  for c = 0; c < rel.data.length(); c = c + 1 {
+    let column : Array[Scalar] = []
+    for i = 0; i < count; i = i + 1 {
+      column.push(rel.data[c][start + i])
+    }
+    data.push(column)
+  }
+  { names: rel.names, types: rel.types, data, row_count: count, }
+}
+
+///|
+/// Evaluate a LIMIT/OFFSET argument, which must be a non-negative integer constant.
+fn const_int(expr : Expr, clause : String) -> Int32 raise EngineError {
+  let column = eval_expr(Relation::unit(1), expr)
+  match column.value_at(0) {
+    Int(i) =>
+      if i < 0L {
+        raise EngineError::InvalidInput(
+          message=clause + " must not be negative",
+        )
+      } else {
+        i.to_int()
+      }
+    Null =>
+      raise EngineError::InvalidInput(message=clause + " must not be NULL")
+    _ => raise EngineError::Binder(message=clause + " must be an integer")
+  }
+}
+
+///|
+/// Convert a relation into fixed-size chunks.
+fn relation_to_chunks(
+  rel : Relation,
+  vector_size : Int32,
+) -> Array[Chunk] raise EngineError {
+  let chunks : Array[Chunk] = []
+  if rel.row_count == 0 || rel.types.length() == 0 {
+    return chunks
+  }
+  let mut start = 0
+  while start < rel.row_count {
+    let length = if start + vector_size > rel.row_count {
+      rel.row_count - start
+    } else {
+      vector_size
+    }
+    let columns : Array[Column] = []
+    for c = 0; c < rel.types.length(); c = c + 1 {
+      let values : Array[Scalar] = []
+      for i = 0; i < length; i = i + 1 {
+        values.push(rel.data[c][start + i])
+      }
+      columns.push(column_from_scalars(rel.types[c], values))
+    }
+    match Chunk::make(rel.types, columns) {
+      Ok(chunk) => chunks.push(chunk)
+      Err(message) => raise EngineError::Internal(message~)
+    }
+    start = start + length
+  }
+  chunks
+}

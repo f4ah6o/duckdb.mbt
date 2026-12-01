@@ -1,0 +1,262 @@
+///|
+/// Token kinds produced by the SQL lexer.
+///
+/// Keywords are lexed as `Ident` and matched case-insensitively by the parser. That
+/// keeps the lexer free of a keyword table that would otherwise have to be kept in
+/// sync with the parser, and it keeps column names that happen to be unquoted words
+/// lexable without special cases.
+#derive(Eq)
+pub(all) enum TokenKind {
+  /// An identifier or keyword.
+  Ident(String)
+  /// An integer or decimal numeric literal, kept as text until typed.
+  Number(String)
+  /// A quoted string literal with escapes already resolved.
+  String(String)
+  /// `,`
+  Comma
+  /// `(`
+  LParen
+  /// `)`
+  RParen
+  /// `.`
+  Dot
+  /// `*`
+  Star
+  /// `+`
+  Plus
+  /// `-`
+  Minus
+  /// `/`
+  Slash
+  /// `%`
+  Percent
+  /// `=`
+  Eq
+  /// `<>` or `!=`
+  NotEq
+  /// `<`
+  Lt
+  /// `<=`
+  LtEq
+  /// `>`
+  Gt
+  /// `>=`
+  GtEq
+  /// `::`
+  Cast
+  /// `;`
+  Semicolon
+  /// End of input.
+  Eof
+}
+
+///|
+/// A token plus the offset it started at, so parse errors can point at the source.
+pub(all) struct Token {
+  kind : TokenKind
+  offset : Int32
+}
+
+///|
+/// Lex `input` into tokens. Returns a positioned error message on malformed input.
+pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
+  let chars : Array[Char] = []
+  for c in input {
+    chars.push(c)
+  }
+  let tokens : Array[Token] = []
+  let n = chars.length()
+  let mut i = 0
+  while i < n {
+    let c = chars[i]
+    if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+      i = i + 1
+    } else if c == '-' && i + 1 < n && chars[i + 1] == '-' {
+      // Line comment.
+      while i < n && chars[i] != '\n' {
+        i = i + 1
+      }
+    } else if c == '/' && i + 1 < n && chars[i + 1] == '*' {
+      let start = i
+      i = i + 2
+      let mut closed = false
+      while i < n && !closed {
+        if chars[i] == '*' && i + 1 < n && chars[i + 1] == '/' {
+          i = i + 2
+          closed = true
+        } else {
+          i = i + 1
+        }
+      }
+      if !closed {
+        return Err(EngineError::parse_at("unterminated block comment", start))
+      }
+    } else if c.is_ascii_alphabetic() || c == '_' {
+      let start = i
+      while i < n &&
+            (
+              chars[i].is_ascii_alphabetic() ||
+              chars[i].is_ascii_digit() ||
+              chars[i] == '_'
+            ) {
+        i = i + 1
+      }
+      tokens.push({ kind: Ident(slice_chars(chars, start, i)), offset: start, })
+    } else if c.is_ascii_digit() {
+      let start = i
+      while i < n && chars[i].is_ascii_digit() {
+        i = i + 1
+      }
+      // A decimal point followed by a digit belongs to the literal; a bare trailing
+      // dot is punctuation (qualified names never start with a digit, so this is
+      // unambiguous).
+      if i + 1 < n && chars[i] == '.' && chars[i + 1].is_ascii_digit() {
+        i = i + 1
+        while i < n && chars[i].is_ascii_digit() {
+          i = i + 1
+        }
+      }
+      // Exponent form: 1e10, 1.5E-3.
+      if i < n && (chars[i] == 'e' || chars[i] == 'E') {
+        let probe = if i + 1 < n && (chars[i + 1] == '+' || chars[i + 1] == '-') {
+          i + 2
+        } else {
+          i + 1
+        }
+        if probe < n && chars[probe].is_ascii_digit() {
+          i = probe
+          while i < n && chars[i].is_ascii_digit() {
+            i = i + 1
+          }
+        }
+      }
+      tokens.push({ kind: Number(slice_chars(chars, start, i)), offset: start, })
+    } else if c == '\'' {
+      let start = i
+      i = i + 1
+      let sb = StringBuilder()
+      let mut closed = false
+      while i < n && !closed {
+        let ch = chars[i]
+        if ch == '\'' {
+          if i + 1 < n && chars[i + 1] == '\'' {
+            sb.write_char('\'')
+            i = i + 2
+          } else {
+            i = i + 1
+            closed = true
+          }
+        } else {
+          sb.write_char(ch)
+          i = i + 1
+        }
+      }
+      if !closed {
+        return Err(EngineError::parse_at("unterminated string literal", start))
+      }
+      tokens.push({ kind: String(sb.to_string()), offset: start, })
+    } else {
+      let start = i
+      let kind = match c {
+        ',' => {
+          i = i + 1
+          Comma
+        }
+        '(' => {
+          i = i + 1
+          LParen
+        }
+        ')' => {
+          i = i + 1
+          RParen
+        }
+        '.' => {
+          i = i + 1
+          Dot
+        }
+        '*' => {
+          i = i + 1
+          Star
+        }
+        '+' => {
+          i = i + 1
+          Plus
+        }
+        '-' => {
+          i = i + 1
+          Minus
+        }
+        '/' => {
+          i = i + 1
+          Slash
+        }
+        '%' => {
+          i = i + 1
+          Percent
+        }
+        ';' => {
+          i = i + 1
+          Semicolon
+        }
+        '=' => {
+          i = i + 1
+          Eq
+        }
+        '<' =>
+          if i + 1 < n && chars[i + 1] == '=' {
+            i = i + 2
+            LtEq
+          } else if i + 1 < n && chars[i + 1] == '>' {
+            i = i + 2
+            NotEq
+          } else {
+            i = i + 1
+            Lt
+          }
+        '>' =>
+          if i + 1 < n && chars[i + 1] == '=' {
+            i = i + 2
+            GtEq
+          } else {
+            i = i + 1
+            Gt
+          }
+        '!' =>
+          if i + 1 < n && chars[i + 1] == '=' {
+            i = i + 2
+            NotEq
+          } else {
+            return Err(EngineError::parse_at("unexpected character '!'", start))
+          }
+        ':' =>
+          if i + 1 < n && chars[i + 1] == ':' {
+            i = i + 2
+            Cast
+          } else {
+            return Err(EngineError::parse_at("unexpected character ':'", start))
+          }
+        _ =>
+          return Err(
+            EngineError::parse_at(
+              "unexpected character '" + c.to_string() + "'",
+              start,
+            ),
+          )
+      }
+      tokens.push({ kind, offset: start, })
+    }
+  }
+  tokens.push({ kind: Eof, offset: n, })
+  Ok(tokens)
+}
+
+///|
+/// Copy `chars[start ..< end]` into a string.
+fn slice_chars(chars : Array[Char], start : Int32, end : Int32) -> String {
+  let sb = StringBuilder()
+  for i = start; i < end; i = i + 1 {
+    sb.write_char(chars[i])
+  }
+  sb.to_string()
+}
