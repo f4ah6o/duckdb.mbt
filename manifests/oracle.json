@@ -1,21 +1,28 @@
 {
-  "primary": {
+  "primaryLane": {
     "engine": "duckdb",
     "version": "2.0.1",
-    "lane": "supported",
     "invocation": "native C API via src/duckdb_native.c",
-    "role": "semantic oracle"
+    "role": "live semantic oracle, exercised by the native CI matrix",
+    "where": "src/differential_oracle"
+  },
+  "snapshotOracle": {
+    "engine": "duckdb",
+    "version": "2.0.0",
+    "invocation": "duckdb CLI (scripts/record_oracle_cli.py)",
+    "role": "produced the committed recordings under tests/differential/recorded/",
+    "note": "Same major line as the live lane. The recordings are a snapshot; the native run is authoritative. scripts/check_oracle_pins.mjs fails when this drifts from the recording's own header."
+  },
+  "supportedLane": {
+    "version": "1.5.6",
+    "role": "compatibility lane; differences are classified VERSION_DIFFERENCE, never absorbed"
   },
   "secondary": {
     "engine": "duckdb-wasm",
     "version": "1.33.1-dev115.0",
     "role": "browser compatibility oracle and performance baseline"
   },
-  "supportedLane": {
-    "version": "1.5.6",
-    "role": "compatibility lane, recorded on demand"
-  },
-  "policy": "Never use an unpinned latest oracle. Re-recording is an explicit command.",
+  "policy": "Never use an unpinned latest oracle. Re-recording is an explicit command and a reviewed compatibility migration.",
   "environment": {
     "locale": "C",
     "timezone": "UTC",

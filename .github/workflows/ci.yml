@@ -195,7 +195,23 @@ jobs:
         run: pnpm add "@duckdb/duckdb-wasm@${{ matrix.duckdb_wasm }}"
 
       - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        shell: bash
+        run: |
+          set -euo pipefail
+          # `--with-deps` shells out to apt-get, which intermittently cannot reach Ubuntu's
+          # mirrors and then fails the whole job with exit code 100 (observed twice). That is
+          # an infrastructure flake, so retry it, then fall back to the browser-only download:
+          # the hosted runner image already carries the shared libraries Chromium needs.
+          for attempt in 1 2 3; do
+            if pnpm exec playwright install --with-deps chromium; then
+              exit 0
+            fi
+            delay=$((attempt * 20))
+            echo "playwright --with-deps attempt ${attempt} failed; retrying in ${delay}s"
+            sleep "$delay"
+          done
+          echo "::warning::falling back to browser-only install; system dependencies may be incomplete"
+          pnpm exec playwright install chromium
 
       - name: Browser WASM smoke
         run: pnpm test:wasm-browser
@@ -218,6 +234,11 @@ jobs:
 
       - name: Check @duckdb pins match newest matrix entries
         run: node scripts/check_duckdb_pins.mjs
+
+      - name: Check the recorded oracle matches manifests/oracle.json
+        # A recording is evidence only if its provenance is stated. This fails when the
+        # snapshot lane drifts from the manifest that describes it.
+        run: node scripts/check_oracle_pins.mjs
 
   targets:
     # wasm-gc and wasm previously had no job at all, so `moon test` reported zero tests
@@ -341,8 +362,17 @@ jobs:
       - name: Update Moon registry
         run: moon update
 
+      - name: Install libduckdb (the native suite in the dashboard links it)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The dashboard reports whole-module suite totals, and the bindings' native tests
+          # link libduckdb. The differential core itself still needs no DuckDB -- that is
+          # asserted separately by the engine-isolation job.
+          sudo scripts/install_libduckdb.sh 2.0.1 /usr/local
+
       - name: Regenerate the conformance dashboard
-        run: scripts/conformance.sh
+        run: node scripts/conformance.mjs
 
       - name: Fail when CONFORMANCE.md drifted from the corpus run
         run: git diff --exit-code CONFORMANCE.md
