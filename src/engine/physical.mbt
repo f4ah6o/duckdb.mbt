@@ -8,7 +8,7 @@
 /// ran rather than restating the query.
 pub(all) enum PhysicalPlan {
   /// Read a materialised source.
-  PhysicalScan(Relation)
+  PhysicalScan(PlanSource)
   /// Evaluate a predicate and gather the surviving rows.
   PhysicalFilter(PhysicalPlan, BoundExpr)
   /// Evaluate the select list.
@@ -43,11 +43,11 @@ pub fn compile_physical(plan : LogicalPlan) -> PhysicalPlan raise EngineError {
 
 ///|
 /// Executing a physical plan is the only place that touches data.
-pub fn execute_physical(plan : PhysicalPlan) -> Relation raise EngineError {
+fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
   match plan {
-    PhysicalScan(source) => source
+    PhysicalScan(source) => materialise_source(source, 2147483647)
     PhysicalFilter(input, predicate) => {
-      let rel = execute_physical(input)
+      let rel = execute_physical_full(input)
       let mask = eval_bound(rel, predicate)
       let keep = keep_true_rows(mask)
       {
@@ -116,9 +116,9 @@ pub fn PhysicalPlan::describe(self : PhysicalPlan) -> String {
   match self {
     PhysicalScan(source) =>
       "Scan(" +
-      source.row_count.to_string() +
+      source.row_count().to_string() +
       " rows, " +
-      source.names.length().to_string() +
+      source.names().length().to_string() +
       " cols)"
     PhysicalFilter(input, _) => "Filter(" + input.describe() + ")"
     PhysicalProject(input, items) =>
@@ -142,4 +142,82 @@ pub fn PhysicalPlan::describe(self : PhysicalPlan) -> String {
       input.describe() +
       ")"
   }
+}
+
+///|
+/// Execute a physical plan knowing that at most `budget` rows will be used.
+///
+/// Without this the scan materialises the whole table and a LIMIT above it saves nothing --
+/// which is what three earlier attempts measured. The bound is threaded through the operators
+/// that can honour it; a filter or a blocking operator needs its whole input and runs
+/// unrestricted, which is a decision rather than an oversight.
+pub fn execute_physical_bounded(
+  plan : PhysicalPlan,
+  budget : Int32,
+) -> Relation raise EngineError {
+  if budget <= 0 {
+    return execute_physical_empty(plan)
+  }
+  match plan {
+    PhysicalLimit(input, limit, offset) => {
+      let wanted = if limit > 2147483647 - offset {
+        2147483647
+      } else {
+        limit + offset
+      }
+      let rel = execute_physical_bounded(input, wanted)
+      let start = if offset > rel.row_count { rel.row_count } else { offset }
+      let available = rel.row_count - start
+      let count = if limit > available { available } else { limit }
+      {
+        names: rel.names,
+        types: rel.types,
+        columns: rel.columns.map(fn(column) { column.slice(start, count) }),
+        row_count: count,
+      }
+    }
+    PhysicalProject(input, items) => {
+      let rel = execute_physical_bounded(input, budget)
+      let columns : Array[Column] = []
+      let names : Array[String] = []
+      let types : Array[LogicalType] = []
+      for item in items {
+        let column = eval_bound(rel, item.bound)
+        names.push(item.name)
+        types.push(column.logical_type)
+        columns.push(column)
+      }
+      { names, types, columns, row_count: rel.row_count, }
+    }
+    PhysicalScan(source) => materialise_source(source, budget)
+    _ => execute_physical_full(plan)
+  }
+}
+
+///|
+/// The plan's schema with no rows, without reading any input.
+fn execute_physical_empty(plan : PhysicalPlan) -> Relation raise EngineError {
+  match plan {
+    PhysicalLimit(input, _, _) => execute_physical_empty(input)
+    PhysicalProject(input, items) => {
+      ignore(execute_physical_empty(input))
+      {
+        names: items.map(fn(item) { item.name }),
+        types: items.map(fn(item) { item.bound.bound_type() }),
+        columns: items.map(fn(item) {
+          Column::nulls(item.bound.bound_type(), 0)
+        }),
+        row_count: 0,
+      }
+    }
+    PhysicalFilter(input, _) => execute_physical_empty(input)
+    PhysicalScan(source) => materialise_source(source, 0)
+    _ => execute_physical_full(plan)
+  }
+}
+
+///|
+/// Execute a plan with no restriction on how much input it needs.
+pub fn execute_physical(plan : PhysicalPlan) -> Relation raise EngineError {
+  execute_physical_bounded(plan, 2147483647)
 }

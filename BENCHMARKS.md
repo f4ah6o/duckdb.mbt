@@ -223,4 +223,32 @@ because producing the mask was already cheap — the waste was entirely in readi
 
 `NULL` is still not `TRUE`: a row survives `WHERE` only when its predicate is exactly true and
 valid, which the typed loop checks explicitly rather than relying on a default.
+## After making the scan table-backed
+
+The scan used to hold a relation that `build_source` had already transposed in full. It now holds
+the table and materialises only the rows the plan asks for.
+
+| `select a from t limit 10` | Before | After |
+|---|---|---|
+| 1 000 rows | 160 µs | **18 µs** |
+| 10 000 rows | 630 µs | **8.6 µs** |
+| 100 000 rows | 4 300 µs | **7.7 µs** |
+
+560x at 100 000 rows, and more importantly the cost is now **flat in table size** rather than
+linear. That is what a LIMIT is supposed to mean.
+
+### Three failed attempts, one root cause
+
+| Attempt | Round | Result |
+|---|---|---|
+| LIMIT pushdown rule | 28 | no change |
+| Optimizer with off-switch | 28 | no change |
+| Bounded execution | 30 | no change |
+| **Table-backed scan** | 31 | **560x** |
+
+Every earlier attempt threaded a bound that arrived after the cost was already paid: the
+materialisation happened in `plan_select`, before a physical plan existed. Only moving the table
+into the plan made the bound matter. Two of those three attempts were kept as groundwork and are
+now load-bearing; the optimizer's rule still has no measurable effect of its own, because this
+change subsumes it.
 

@@ -12,6 +12,8 @@ pub fn binary_result_type(BinaryOp, LogicalType, LogicalType) -> LogicalType rai
 
 pub fn bind_expr(Schema, Expr) -> BoundExpr raise EngineError
 
+pub fn build_plan_source(Database, FromSource?) -> PlanSource raise EngineError
+
 pub fn cast_scalar(Scalar, LogicalType, LogicalType) -> Scalar raise EngineError
 
 pub fn column_from_scalars(LogicalType, Array[Scalar]) -> Column
@@ -32,6 +34,8 @@ pub fn execute_aggregate(Relation, Array[SelectItem], Array[Expr]) -> Relation r
 
 pub fn execute_physical(PhysicalPlan) -> Relation raise EngineError
 
+pub fn execute_physical_bounded(PhysicalPlan, Int32) -> Relation raise EngineError
+
 pub fn execute_plan(LogicalPlan) -> Relation raise EngineError
 
 pub fn infer_expr_type(Relation, Expr) -> LogicalType raise EngineError
@@ -39,6 +43,8 @@ pub fn infer_expr_type(Relation, Expr) -> LogicalType raise EngineError
 pub fn logical_type_from_keyword(String) -> LogicalType?
 
 pub fn logical_type_is_supported(LogicalType) -> Bool
+
+pub fn materialise_source(PlanSource, Int32) -> Relation
 
 pub fn parse_numeric_literal(String) -> Result[(Scalar, LogicalType), EngineError]
 
@@ -204,7 +210,7 @@ pub(all) enum FromSource {
 }
 
 pub(all) enum LogicalPlan {
-  PScan(Relation)
+  PScan(PlanSource)
   PFilter(LogicalPlan, BoundExpr)
   PProject(LogicalPlan, Array[PlanItem])
   PAggregate(LogicalPlan, Array[SelectItem], Array[Expr])
@@ -249,7 +255,7 @@ pub(all) struct Parser {
 }
 
 pub(all) enum PhysicalPlan {
-  PhysicalScan(Relation)
+  PhysicalScan(PlanSource)
   PhysicalFilter(PhysicalPlan, BoundExpr)
   PhysicalProject(PhysicalPlan, Array[PlanItem])
   PhysicalHashAggregate(PhysicalPlan, Array[SelectItem], Array[Expr])
@@ -268,6 +274,14 @@ pub(all) struct PlanSortKey {
   descending : Bool
   nulls_first : Bool
 }
+
+pub(all) enum PlanSource {
+  SourceTable(Table)
+  SourceRelation(Relation)
+}
+pub fn PlanSource::names(Self) -> Array[String]
+pub fn PlanSource::row_count(Self) -> Int32
+pub fn PlanSource::types(Self) -> Array[LogicalType]
 
 pub(all) struct QueryOutput {
   names : Array[String]
