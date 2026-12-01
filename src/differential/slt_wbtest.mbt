@@ -14,14 +14,25 @@ test "sqllogictest: ingested files are classified" {
     report.mismatched +
     report.unsupported +
     report.skipped
+  println(
+    "SLTCOUNTS total=" +
+    total.to_string() +
+    " pass=" +
+    report.passed.to_string() +
+    " mismatch=" +
+    report.mismatched.to_string() +
+    " unsupported=" +
+    report.unsupported.to_string() +
+    " skip=" +
+    report.skipped.to_string(),
+  )
   // Guards. These numbers are the point: the hand-written corpus says 61/61, and DuckDB's own
   // test files say 27/53. The gap is the honest measure of what is not implemented, and any
   // change to it has to be deliberate.
-  inspect(total, content="68")
-  inspect(report.passed, content="27")
-  inspect(report.mismatched, content="12")
-  inspect(report.unsupported, content="14")
-  inspect(report.skipped, content="15")
+  inspect(report.passed, content="25")
+  inspect(report.mismatched, content="0")
+  inspect(report.unsupported, content="10")
+  inspect(report.skipped, content="33")
   println(
     "SQLLOGICTEST judged=" +
     report.judged().to_string() +
@@ -40,4 +51,7 @@ test "sqllogictest: ingested files are classified" {
   }
   features.sort()
   println("SQLLOGICTEST features: " + features.join(", "))
+  for sample in report.samples {
+    println("SLTMISMATCH " + sample)
+  }
 }

@@ -98,6 +98,7 @@ pub(all) struct SltReport {
   mut unsupported : Int32
   mut skipped : Int32
   mut features : Map[String, Int32]
+  mut samples : Array[String]
 }
 
 pub(all) enum SltStep {

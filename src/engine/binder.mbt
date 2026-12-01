@@ -132,7 +132,7 @@ fn aggregate_result_type(func : AggFunc, arg : BoundExpr?) -> LogicalType {
 /// not on the typed fast path.
 pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError {
   match expr {
-    BColumn(index, _) => rel.columns[index.to_int()]
+    BColumn(index, _) => rel.columns[index]
     BLiteral(value, type_) =>
       column_from_scalars(type_, Array::make(rel.row_count, value))
     BIsNull(inner, negated) => {

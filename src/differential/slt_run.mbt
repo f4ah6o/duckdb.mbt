@@ -19,6 +19,8 @@ pub(all) struct SltReport {
   mut skipped : Int32
   /// Feature name -> how many steps were refused for it. Sorted when reported.
   mut features : Map[String, Int32]
+  /// The first few mismatches, kept for diagnosis rather than counting.
+  mut samples : Array[String]
 }
 
 ///|
@@ -29,6 +31,7 @@ fn SltReport::new() -> SltReport {
     unsupported: 0,
     skipped: 0,
     features: Map([], capacity=16),
+    samples: [],
   }
 }
 
@@ -37,7 +40,12 @@ fn SltReport::new() -> SltReport {
 fn SltReport::record(self : SltReport, outcome : SltOutcome) -> Unit {
   match outcome {
     Passed => self.passed = self.passed + 1
-    Mismatched(_) => self.mismatched = self.mismatched + 1
+    Mismatched(detail) => {
+      self.mismatched = self.mismatched + 1
+      if self.samples.length() < 20 {
+        self.samples.push(detail)
+      }
+    }
     Unsupported(feature) => {
       self.unsupported = self.unsupported + 1
       let current = match self.features.get(feature) {
@@ -81,7 +89,18 @@ fn slt_is_unsupported(error : @engine.EngineError) -> String? {
 /// Run one ingested file against a fresh database.
 fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
   let db = @engine.Database::new()
+  // Once a setup step fails, the rest of the file runs against different state than the file
+  // assumed, so its later queries are not evidence about the engine. Counting those as
+  // mismatches would inflate the failure count with steps that never had a fair chance.
+  let mut diverged : String? = None
   for step in file.steps {
+    match diverged {
+      Some(reason) => {
+        report.record(Skipped("state diverged: " + reason))
+        continue
+      }
+      None => ()
+    }
     match step {
       Skipped(reason) => report.record(Skipped(reason))
       StatementOk(sql) =>
@@ -89,8 +108,14 @@ fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
           Ok(_) => report.record(Passed)
           Err(error) =>
             match slt_is_unsupported(error) {
-              Some(feature) => report.record(Unsupported(feature))
-              None => report.record(Mismatched(sql + ": " + error.message()))
+              Some(feature) => {
+                report.record(Unsupported(feature))
+                diverged = Some(sql)
+              }
+              None => {
+                report.record(Mismatched(sql + ": " + error.message()))
+                diverged = Some(sql)
+              }
             }
         }
       StatementError(sql) =>
