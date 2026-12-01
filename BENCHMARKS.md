@@ -144,3 +144,19 @@ The pull-based path covers `SELECT ... FROM t [WHERE ...] [LIMIT n]`. `ORDER BY`
 silently falling back — a blocking operator is blocking, and pretending otherwise would make
 the measurement lie. Those operators still go through the materialising path.
 
+## After hashing the group table
+
+`build_groups` compared every row against every existing group — O(rows x groups) — and built a
+string key per row on the way. It now looks the key up in a hash map.
+
+| `GROUP BY b` (97 groups) | Before | After | Change |
+|---|---|---|---|
+| 100 000 rows, native | 49 136 µs | 9 788 µs | **5.0x faster** |
+| 10 000 rows, native | 7 504 µs | 1 621 µs | **4.6x faster** |
+| 1 000 rows, native | 1 330 µs | 446 µs | 3.0x faster |
+| 100 000 rows, js | 56 213 µs | 15 580 µs | **3.6x faster** |
+
+The remaining cost is the `Scalar` per cell that aggregation still builds; removing the
+quadratic scan was the cheaper half and it was worth more than expected, because the scan also
+re-rendered the row's key on every comparison.
+

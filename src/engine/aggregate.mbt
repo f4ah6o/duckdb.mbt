@@ -15,7 +15,6 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
 ///|
 /// A group under construction: its key, a representative row, and its member rows.
 priv struct GroupState {
-  key : String
   first_row : Int32
   rows : Array[Int32]
 }
@@ -151,23 +150,27 @@ fn eval_aggregate(
 /// Group rows by the GROUP BY keys. NULL keys group together, as in SQL.
 fn build_groups(rel : Relation, keys : Array[Column]) -> Array[GroupState] {
   let groups : Array[GroupState] = []
+  // Hash lookup instead of a linear scan: the previous version compared every row against every
+  // existing group, which is O(rows x groups) and was the entire cost of GROUP BY.
+  let index : Map[String, Int32] = Map([], capacity=64)
   for row = 0; row < rel.row_count; row = row + 1 {
-    let parts : Array[String] = []
-    for key in keys {
-      parts.push(key.value_at(row).to_canonical_string())
-    }
-    let combined = parts.join("|")
-    let mut found = -1
-    for i = 0; i < groups.length(); i = i + 1 {
-      if groups[i].key == combined {
-        found = i
-        break
-      }
-    }
-    if found < 0 {
-      groups.push({ key: combined, first_row: row, rows: [row], })
+    let combined = if keys.length() == 1 {
+      // Single-column keys are the common case and the one the benchmark measures; render the
+      // one value directly rather than building an array and joining it.
+      keys[0].value_at(row).to_canonical_string()
     } else {
-      groups[found].rows.push(row)
+      let parts : Array[String] = []
+      for key in keys {
+        parts.push(key.value_at(row).to_canonical_string())
+      }
+      parts.join("|")
+    }
+    match index.get(combined) {
+      Some(found) => groups[found].rows.push(row)
+      None => {
+        index.set(combined, groups.length())
+        groups.push({ first_row: row, rows: [row], })
+      }
     }
   }
   groups
@@ -212,7 +215,7 @@ pub fn execute_aggregate(
     for row = 0; row < rel.row_count; row = row + 1 {
       rows.push(row)
     }
-    [{ key: "", first_row: 0, rows, }]
+    [{ first_row: 0, rows, }]
   } else {
     build_groups(rel, keys)
   }
