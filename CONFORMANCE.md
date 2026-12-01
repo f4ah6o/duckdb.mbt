@@ -59,13 +59,14 @@ Whole-module run (engine, differential, and the bindings' own suites):
 | Target | Tests | Result |
 |---|---|---|
 | js | 191 | 191 passed |
-| wasm-gc | 87 | 87 passed |
+| wasm-gc | 119 | 119 passed |
 | wasm | 87 | 87 passed |
-| native | 261 | 257 passed, 4 pre-existing environment failures |
+| native | 293 | 289 passed, 4 pre-existing environment failures |
 
-The PBT suite in `src/duckdb_pbt_wbtest.mbt` had never executed on any target; it now runs
-59 property tests on all four. That is 236 tests that previously did not run at all
-(59 x 4).
+Two suites had never executed on any target because of an unsatisfiable `["and", ...]`
+target gate: the 59 property tests in `src/duckdb_pbt_wbtest.mbt`, and the 32 state-machine
+tests. The PBT suite now runs on all four targets; the state machines run on native and
+wasm-gc. That is 300 tests that previously did not run at all.
 
 ## Feature status
 
