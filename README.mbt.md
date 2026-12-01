@@ -85,7 +85,7 @@ job logs so failures can be attributed to a backend/version combination.
 
 | Backend | Command | Runner | DuckDB under test |
 |---------|---------|--------|-------------------|
-| Native | `moon check --target native` + `moon test --target native` | `macos-latest`, `ubuntu-latest` | libduckdb `1.5.6`, `2.0.1` |
+| Native | `moon check --target native` + `moon test --target native` | `macos-latest` (2.0.1 only), `ubuntu-latest` | libduckdb `1.5.6`, `2.0.1` |
 | JS (Node) | `moon check --target js` + `moon test --target js` | `ubuntu-latest`, Node 24 | `@duckdb/node-api` `1.5.6-r.2` (minimum), `2.0.1-r.1` (pinned) |
 | JS (WASM) | `pnpm test:wasm-browser` (Playwright Chromium) | `ubuntu-latest` | `@duckdb/duckdb-wasm` `1.33.1-dev18.0` (minimum), `1.33.1-dev115.0` (pinned) |
 
