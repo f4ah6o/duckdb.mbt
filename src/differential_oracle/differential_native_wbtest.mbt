@@ -57,9 +57,9 @@ test "differential: P1 corpus matches native DuckDB" {
     }
   }
   // Guards: a corpus that verifies nothing must not look like success.
-  inspect(expected_total, content="19")
-  inspect(matched + unsupported + version_differences, content="19")
+  inspect(expected_total, content="27")
+  inspect(matched + unsupported + version_differences, content="27")
   inspect(unsupported, content="1")
   inspect(version_differences, content=if primary_lane { "0" } else { "1" })
-  inspect(matched, content=if primary_lane { "18" } else { "17" })
+  inspect(matched, content=if primary_lane { "26" } else { "25" })
 }

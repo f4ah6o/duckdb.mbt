@@ -167,5 +167,67 @@ pub fn recorded_cases() -> Array[RecordedCase] {
       error: None,
       unsupported: None,
     },
+    {
+      id: "unary_minus",
+      names: ["a", "b"],
+      rows: [[@engine.Scalar::Int(-5L), @engine.Scalar::Double(-2.5)]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "modulo_positive",
+      names: ["a", "b"],
+      rows: [[@engine.Scalar::Int(1L), @engine.Scalar::Int(-1L)]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "integer_division_parts",
+      names: ["a", "b"],
+      rows: [[@engine.Scalar::Double(2.5), @engine.Scalar::Int(2L)]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "cast_bool_to_int",
+      names: ["a", "b"],
+      rows: [[@engine.Scalar::Int(1L), @engine.Scalar::Int(0L)]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "not_and_is_null",
+      names: ["a", "b"],
+      rows: [[@engine.Scalar::Bool(false), @engine.Scalar::Null]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "string_ordering",
+      names: ["a", "b", "c"],
+      rows: [
+        [
+          @engine.Scalar::Bool(true),
+          @engine.Scalar::Bool(false),
+          @engine.Scalar::Bool(true),
+        ],
+      ],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "where_not_equal",
+      names: ["id"],
+      rows: [[@engine.Scalar::Int(1L)], [@engine.Scalar::Int(3L)]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "mixed_type_comparison",
+      names: ["a", "b"],
+      rows: [[@engine.Scalar::Bool(true), @engine.Scalar::Bool(true)]],
+      error: None,
+      unsupported: None,
+    },
   ]
 }

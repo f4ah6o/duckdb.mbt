@@ -71,6 +71,20 @@ pub fn p1_corpus() -> Array[DiffCase] {
       ordering: Ordered,
       version_dependent: false,
     },
+    case_of("unary_minus", "select -5 as a, -cast(2.5 as double) as b"),
+    case_of("modulo_positive", "select 7 % 3 as a, -7 % 3 as b"),
+    case_of("integer_division_parts", "select 10 / 4 as a, 10 % 4 as b"),
+    case_of(
+      "cast_bool_to_int", "select cast(true as integer) as a, cast(false as integer) as b",
+    ),
+    case_of("not_and_is_null", "select not true as a, not null as b"),
+    case_of(
+      "string_ordering", "select 'a' < 'b' as a, 'b' < 'a' as b, 'a' = 'a' as c",
+    ),
+    case_of(
+      "where_not_equal", "select id from (values (1), (2), (3)) as t(id) where id <> 2",
+    ),
+    case_of("mixed_type_comparison", "select 1 = 1.0 as a, 1 < 1.5 as b"),
     // DuckDB types the 2.5 literal as DECIMAL(2,1). The comparator cannot represent a
     // DECIMAL exactly, so this case must be UNSUPPORTED, never a pass.
     case_of("decimal_literal_column", "select 2.5 as b"),
