@@ -557,6 +557,24 @@
           "hi": 3
         }
       ]
+    },
+    {
+      "name": "state_after_rejected_insert",
+      "sql": "select count(*) as n from t",
+      "rows": [
+        {
+          "n": 1
+        }
+      ]
+    },
+    {
+      "name": "insert_still_works_after_error",
+      "sql": "select count(*) as n from t",
+      "rows": [
+        {
+          "n": 2
+        }
+      ]
     }
   ]
 }
