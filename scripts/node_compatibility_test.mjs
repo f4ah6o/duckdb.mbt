@@ -14,7 +14,7 @@ for (const [file, names] of [
   ['duckdb_vector_js', ['js_stream_next_vectors_ffi']],
   ['duckdb_arrow_js', ['js_query_arrow', 'js_arrow_to_stream', 'js_arrow_columns', 'js_arrow_type_ids', 'js_arrow_close_handle']],
 ]) for (const name of names) ffi[name] = extract(file, name);
-const conn = await new Promise((ok, err) => ffi.js_connect(':memory:', 1, ok, err));
+const conn = await new Promise((ok, err) => ffi.js_connect(':memory:', 1, '', ok, err));
 try {
   const checks = await compatibilityCases(ffi, conn);
   console.log('Node compatibility PASS: ' + checks.join(', '));
