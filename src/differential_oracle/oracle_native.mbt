@@ -187,14 +187,11 @@ pub fn observe_duckdb(
   @duckdb.connect(on_ready=fn(ready) {
     match ready {
       Ok(conn) => {
+        // Setup is state establishment, not an assertion: a statement may be *meant* to fail
+        // (a rejected insert must leave the table unchanged). The observation is the final
+        // query, so a divergence in the resulting state still shows up as a mismatch.
         for statement in setup {
-          conn.query(statement, on_done=fn(done) {
-            match done {
-              Ok(_) => ()
-              Err(error) =>
-                error_ref.val = Some("setup failed: " + error.message())
-            }
-          })
+          conn.query(statement, on_done=fn(_) { () })
         }
         conn.query_chunks(query, on_done=fn(done) {
           match done {

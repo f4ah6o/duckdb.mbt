@@ -6,3 +6,7 @@ target
 .moonagent/
 node_modules/
 .env
+
+# Build and pnpm caches that must never be committed
+.pnpm-store/
+.tmp-sw/

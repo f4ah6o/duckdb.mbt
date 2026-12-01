@@ -56,22 +56,10 @@ pub fn evaluate_recorded_corpus() -> CorpusCounts {
     }
     let expected = recorded_for(recorded, case.id).unwrap()
     let db = @engine.Database::new()
-    let mut setup_failed = false
+    // Setup is state establishment, not an assertion: some cases deliberately include a
+    // statement that must fail (a rejected insert has to leave the table unchanged).
     for statement in case.setup {
-      match db.execute(statement) {
-        Ok(_) => ()
-        Err(error) => {
-          failed = failed + 1
-          mismatches.push((case.id, "setup failed: " + error.message()))
-          setup_failed = true
-        }
-      }
-      if setup_failed {
-        break
-      }
-    }
-    if setup_failed {
-      continue
+      ignore(db.execute(statement))
     }
     let candidate = observation_from_engine_result(db.execute(case.query))
     let oracle : Observation = {

@@ -26,12 +26,10 @@ test "differential: P1 corpus matches native DuckDB" {
         }
     }
     let db = @engine.Database::new()
+    // Setup is state establishment, not an assertion: some cases deliberately include a
+    // statement that must fail (a rejected insert has to leave the table unchanged).
     for statement in case.setup {
-      match db.execute(statement) {
-        Ok(_) => ()
-        Err(error) =>
-          fail("case '" + case.id + "': setup failed: " + error.message())
-      }
+      ignore(db.execute(statement))
     }
     // A failure is an observation too: the comparator then checks that both engines
     // classify it the same way, instead of this test pretending the engine succeeded.
@@ -57,9 +55,9 @@ test "differential: P1 corpus matches native DuckDB" {
     }
   }
   // Guards: a corpus that verifies nothing must not look like success.
-  inspect(expected_total, content="53")
-  inspect(matched + unsupported + version_differences, content="53")
+  inspect(expected_total, content="55")
+  inspect(matched + unsupported + version_differences, content="55")
   inspect(unsupported, content="2")
   inspect(version_differences, content=if primary_lane { "0" } else { "1" })
-  inspect(matched, content=if primary_lane { "51" } else { "50" })
+  inspect(matched, content=if primary_lane { "53" } else { "52" })
 }

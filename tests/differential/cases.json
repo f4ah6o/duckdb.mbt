@@ -537,6 +537,35 @@
         "compareTypes": false,
         "compareNames": false
       }
+    },
+    {
+      "name": "state_after_rejected_insert",
+      "sql": "select count(*) as n from t",
+      "setup": [
+        "create table t (a integer)",
+        "insert into t values (1)",
+        "insert into t values ('boom')"
+      ],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "insert_still_works_after_error",
+      "sql": "select count(*) as n from t",
+      "setup": [
+        "create table t (a integer)",
+        "insert into t values (1)",
+        "insert into t values ('boom')",
+        "insert into t values (2)"
+      ],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
     }
   ]
 }
