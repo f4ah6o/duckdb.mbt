@@ -19,6 +19,10 @@ pub(all) enum ColumnData {
   Varchar(Array[String])
   /// BLOB.
   Blob(Array[Bytes])
+  /// HUGEINT, exact.
+  HugeInt(Array[@big.BigInt])
+  /// DECIMAL, exact unscaled integers; the scale lives in the column's logical type.
+  Decimal(Array[@big.BigInt])
 }
 
 ///|
@@ -62,6 +66,10 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
     Double => ColumnData::Double(FixedArray::make(length, 0.0))
     Varchar => ColumnData::Varchar(Array::make(length, ""))
     Blob => ColumnData::Blob(Array::make(length, Bytes::make(length, b'\x00')))
+    HugeInt =>
+      ColumnData::HugeInt(Array::make(length, @big.BigInt::from_int64(0L)))
+    Decimal(_, _) =>
+      ColumnData::Decimal(Array::make(length, @big.BigInt::from_int64(0L)))
     Null => ColumnData::Bool(FixedArray::make(length, false))
     Unknown => ColumnData::Bool(FixedArray::make(length, false))
   }
@@ -86,6 +94,8 @@ pub fn Column::from_data(
     Double(a) => a.length()
     Varchar(a) => a.length()
     Blob(a) => a.length()
+    HugeInt(a) => a.length()
+    Decimal(a) => a.length()
   }
   {
     logical_type,
@@ -117,6 +127,8 @@ pub fn ColumnKind::row_count(self : ColumnKind) -> Int32 {
         Double(a) => a.length()
         Varchar(a) => a.length()
         Blob(a) => a.length()
+        HugeInt(a) => a.length()
+        Decimal(a) => a.length()
       }
   }
 }
@@ -147,6 +159,12 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
           }
         Float(a) => Scalar::Float(a[row])
         Double(a) => Scalar::Double(a[row])
+        HugeInt(a) => Scalar::HugeInt(a[row])
+        Decimal(a) =>
+          match self.logical_type {
+            Decimal(_, scale) => Scalar::Decimal(a[row], scale)
+            _ => Scalar::Null
+          }
         Varchar(a) => Scalar::String(a[row])
         Blob(a) => Scalar::Blob(a[row])
       }
@@ -181,6 +199,10 @@ pub fn Column::slice(self : Column, start : Int32, length : Int32) -> Column {
           ColumnData::Varchar(Array::makei(length, fn(i) { a[start + i] }))
         Blob(a) =>
           ColumnData::Blob(Array::makei(length, fn(i) { a[start + i] }))
+        HugeInt(a) =>
+          ColumnData::HugeInt(Array::makei(length, fn(i) { a[start + i] }))
+        Decimal(a) =>
+          ColumnData::Decimal(Array::makei(length, fn(i) { a[start + i] }))
       }
   }
   { logical_type: self.logical_type, kind: ColumnKind::Flat(data), validity, }

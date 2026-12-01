@@ -2,6 +2,7 @@
 package "f4ah6o/duckdb/engine"
 
 import {
+  "moonbitlang/core/bigint",
   "moonbitlang/core/debug",
   "moonbitlang/core/ref",
 }
@@ -106,6 +107,8 @@ pub(all) enum ColumnData {
   Double(FixedArray[Double])
   Varchar(Array[String])
   Blob(Array[Bytes])
+  HugeInt(Array[@bigint.BigInt])
+  Decimal(Array[@bigint.BigInt])
 }
 
 pub(all) enum ColumnKind {
@@ -162,6 +165,8 @@ pub(all) enum LogicalType {
   SmallInt
   Integer
   BigInt
+  HugeInt
+  Decimal(Int32, Int32)
   Float
   Double
   Varchar
@@ -214,6 +219,8 @@ pub(all) enum Scalar {
   Blob(Bytes)
   Date(Int32)
   Timestamp(Int64)
+  HugeInt(@bigint.BigInt)
+  Decimal(@bigint.BigInt, Int32)
 }
 pub fn Scalar::is_null(Self) -> Bool
 pub fn Scalar::to_canonical_string(Self) -> String

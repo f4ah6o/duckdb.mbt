@@ -13,4 +13,8 @@ warnings = "-result_error_return"
 
 import {
   "moonbitlang/core/string" @str,
+  // Exact 128-bit integers for HUGEINT and unscaled DECIMAL storage. A pure MoonBit core
+  // library: no DuckDB. Routing either type through Double would lose precision, which is
+  // precisely what P0 item 2 forbids.
+  "moonbitlang/core/bigint" @big,
 }

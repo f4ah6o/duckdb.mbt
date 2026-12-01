@@ -118,6 +118,25 @@ pub fn column_from_scalars(
           }
         }),
       )
+    HugeInt =>
+      ColumnData::HugeInt(
+        Array::makei(n, fn(i) {
+          match values[i] {
+            HugeInt(h) => h
+            Int(v) => @big.BigInt::from_int64(v)
+            _ => @big.BigInt::from_int64(0L)
+          }
+        }),
+      )
+    Decimal(_, _) =>
+      ColumnData::Decimal(
+        Array::makei(n, fn(i) {
+          match values[i] {
+            Decimal(u, _) => u
+            _ => @big.BigInt::from_int64(0L)
+          }
+        }),
+      )
     Null | Unknown => ColumnData::Bool(FixedArray::make(n, false))
   }
   Column::from_data_with_validity(logical_type, data, validity)

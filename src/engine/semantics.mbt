@@ -224,6 +224,16 @@ pub fn cast_scalar(
       TinyInt | SmallInt | Integer | BigInt => cast_to_int(value)
       Float => cast_to_float(value)
       Double => cast_to_double(value)
+      HugeInt =>
+        raise EngineError::NotSupported(
+          feature="CAST to HUGEINT",
+          detail="arrives with the exact integer work in P0 item 2",
+        )
+      Decimal(_, _) =>
+        raise EngineError::NotSupported(
+          feature="CAST to DECIMAL",
+          detail="arrives with the exact decimal work in P0 item 2",
+        )
       Varchar => cast_to_varchar(value)
       Blob =>
         match value {

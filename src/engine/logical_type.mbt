@@ -16,6 +16,11 @@ pub(all) enum LogicalType {
   Integer
   /// SQL BIGINT (64-bit signed).
   BigInt
+  /// SQL HUGEINT (128-bit signed).
+  HugeInt
+  /// SQL DECIMAL: an exact fixed-point number with `width` total digits and `scale`
+  /// fractional digits, stored as an unscaled integer.
+  Decimal(Int32, Int32)
   /// SQL FLOAT (32-bit IEEE-754).
   Float
   /// SQL DOUBLE (64-bit IEEE-754).
@@ -43,6 +48,9 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
     SmallInt => "SMALLINT"
     Integer => "INTEGER"
     BigInt => "BIGINT"
+    HugeInt => "HUGEINT"
+    Decimal(width, scale) =>
+      "DECIMAL(" + width.to_string() + "," + scale.to_string() + ")"
     Float => "FLOAT"
     Double => "DOUBLE"
     Varchar => "VARCHAR"
