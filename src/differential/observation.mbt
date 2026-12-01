@@ -51,7 +51,7 @@ pub(all) struct ComparisonPolicy {
 /// deviations live there (DECIMAL literal typing, and unaliased expression naming).
 /// They are recorded in manifests/known-mismatches.json rather than silenced.
 pub fn ComparisonPolicy::default() -> ComparisonPolicy {
-  { ordering: Ordered, compare_types: false, compare_names: false, }
+  { ordering: Ordered, compare_types: true, compare_names: true, }
 }
 
 ///|

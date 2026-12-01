@@ -85,7 +85,7 @@ pub fn observation_of_chunks(
   chunks : Array[@duckdb.VectorChunk],
 ) -> Result[@differential.Observation, String] {
   if chunks.length() == 0 {
-    return Ok({ names: [], types: [], rows: [], error: None, })
+    return Ok({ names: [], types: [], type_names: [], rows: [], error: None, })
   }
   let first = chunks[0]
   let names = first.columns
@@ -118,7 +118,15 @@ pub fn observation_of_chunks(
       rows.push(cells)
     }
   }
-  Ok({ names, types, rows, error: None, })
+  // The type identity comes from DuckDB's own vector metadata, through logical_type_of, so a
+  // wrong mapping shows up as a mismatch rather than being defined to agree.
+  Ok({
+    names,
+    types,
+    type_names: types.map(fn(t) { t.sql_name() }),
+    rows,
+    error: None,
+  })
 }
 
 ///|
@@ -211,7 +219,13 @@ pub fn observe_duckdb(
     Some(message) =>
       match category_ref.val {
         Some(category) =>
-          Ok({ names: [], types: [], rows: [], error: Some(category), })
+          Ok({
+            names: [],
+            types: [],
+            type_names: [],
+            rows: [],
+            error: Some(category),
+          })
         None => Err(message)
       }
     None =>

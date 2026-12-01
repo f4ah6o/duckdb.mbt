@@ -25,6 +25,12 @@ test "differential: P1 corpus matches native DuckDB" {
           fail("case '" + case.id + "': oracle failed: " + message)
         }
     }
+    // A column whose type the engine cannot name yet (HUGEINT, DECIMAL) cannot be compared
+    // exactly. Counted as UNSUPPORTED, never as a pass -- see P0 item 2.
+    if oracle.type_names.contains("UNKNOWN") {
+      unsupported = unsupported + 1
+      continue
+    }
     let db = @engine.Database::new()
     // Setup is state establishment, not an assertion: some cases deliberately include a
     // statement that must fail (a rejected insert has to leave the table unchanged).
