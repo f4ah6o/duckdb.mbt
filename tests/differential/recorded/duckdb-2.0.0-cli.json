@@ -177,7 +177,12 @@
     {
       "name": "table_create_insert_select",
       "sql": "select id, name from t where id > 1",
-      "error": "Catalog Error: Table with name t does not exist!"
+      "rows": [
+        {
+          "id": 2,
+          "name": "two"
+        }
+      ]
     }
   ]
 }

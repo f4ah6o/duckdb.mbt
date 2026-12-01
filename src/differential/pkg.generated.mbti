@@ -12,6 +12,10 @@ pub fn observation_from_engine(@engine.QueryOutput) -> Observation
 
 pub fn observation_from_engine_result(Result[@engine.QueryOutput, @engine.EngineError]) -> Observation
 
+pub fn p1_corpus() -> Array[DiffCase]
+
+pub fn recorded_cases() -> Array[RecordedCase]
+
 // Errors
 
 // Types and methods
@@ -21,6 +25,13 @@ pub(all) struct ComparisonPolicy {
   compare_names : Bool
 }
 pub fn ComparisonPolicy::default() -> Self
+
+pub(all) struct DiffCase {
+  id : String
+  setup : Array[String]
+  query : String
+  ordering : Ordering
+}
 
 pub(all) struct Mismatch {
   reason : String
@@ -41,6 +52,14 @@ pub(all) struct Observation {
 pub(all) enum Ordering {
   Ordered
   Unordered
+}
+
+pub(all) struct RecordedCase {
+  id : String
+  names : Array[String]
+  rows : Array[Array[@engine.Scalar]]
+  error : @engine.ErrorCategory?
+  unsupported : String?
 }
 
 pub(all) enum Verdict {

@@ -1,7 +1,7 @@
 {
   "oracle": "duckdb (pinned; see manifests/oracle.json)",
   "corpusVersion": 1,
-  "note": "The executable copy of this corpus is src/differential/differential_native_wbtest.mbt; issue 0004 makes both read one generated artifact. Cases with setup are executed after their setup statements on the same connection.",
+  "note": "The executable copy of this corpus is src/differential/differential_native_wbtest.mbt; issue 0004 makes both read one generated artifact. Cases with setup are executed after their setup statements on the same connection. Cases with `unsupportedReason` are counted UNSUPPORTED by the recorded-snapshot test and never compared.",
   "cases": [
     {
       "name": "select_literal",
@@ -141,7 +141,8 @@
         "ordering": "ordered",
         "compareTypes": false,
         "compareNames": false
-      }
+      },
+      "unsupportedReason": "DECIMAL column type is not representable exactly by the comparator (P3)"
     },
     {
       "name": "division_by_zero",

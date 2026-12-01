@@ -37,8 +37,11 @@ def main() -> None:
     payload = json.loads(CASES.read_text(encoding="utf-8"))
     recorded = []
     for case in payload["cases"]:
+        # Setup statements must run on the same connection first, otherwise a case that
+        # queries a created table would record a catalog error instead of its answer.
+        script = ";\n".join(list(case.get("setup", [])) + [case["sql"]])
         proc = subprocess.run(
-            ["duckdb", "-json", "-c", case["sql"]],
+            ["duckdb", "-json", "-c", script],
             capture_output=True,
             text=True,
         )
