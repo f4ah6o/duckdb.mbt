@@ -77,6 +77,23 @@ fn main {
     measure(db, "aggregate", rows, "select b, count(*) as n from t group by b")
     measure(db, "limit_10", rows, "select a from t limit 10")
   }
+  // Time to first chunk: impossible to measure before the pull-based path existed, because
+  // every result was materialised in full before the first row was returned.
+  let streaming_db = @engine.Database::new()
+  load_rows(streaming_db, 100000)
+  match streaming_db.stream("select a from t limit 10") {
+    Ok(stream) => {
+      let start = @bench.monotonic_clock_start()
+      match stream.next_chunk() {
+        Some(_) => ()
+        None => ()
+      }
+      let elapsed = @bench.monotonic_clock_end(start)
+      println("BENCH time_to_first_chunk rows=100000 us=" + elapsed.to_string())
+    }
+    Err(error) =>
+      println("BENCH stream_refused rows=100000 us=0 err=" + error.message())
+  }
   let sort_scales : Array[Int32] = [500, 1000, 2000, 4000, 8000, 16000, 32000]
   for rows in sort_scales {
     let db = @engine.Database::new()

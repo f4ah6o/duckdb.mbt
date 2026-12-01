@@ -87,6 +87,18 @@ pub fn Chunk::make(Array[LogicalType], Array[Column]) -> Result[Self, String]
 pub fn Chunk::reslice(Self, Int32) -> Array[Self]
 pub fn Chunk::value_at(Self, Int32, Int32) -> Scalar
 
+pub(all) struct ChunkStream {
+  db : Database
+  table : String
+  items : Array[SelectItem]
+  predicate : Expr?
+  limit : Int32
+  mut cursor : Int32
+  mut emitted : Int32
+  mut finished : Bool
+}
+pub fn ChunkStream::next_chunk(Self) -> Chunk? raise EngineError
+
 pub(all) struct Column {
   logical_type : LogicalType
   kind : ColumnKind
@@ -124,6 +136,7 @@ pub(all) struct Database {
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::find_table(Self, String) -> Table?
 pub fn Database::new() -> Self
+pub fn Database::stream(Self, String) -> Result[ChunkStream, EngineError]
 pub fn Database::with_vector_size(Int32) -> Self
 
 pub(all) struct EngineConfig {

@@ -122,3 +122,25 @@ Three cases were added to the corpus and recorded from DuckDB rather than reason
 - `order_by_composite_keys` — `ORDER BY a DESC, b` mixes direction across keys
 - `order_by_nulls_first` — explicit `NULLS FIRST` overrides the default
 
+## After pull-based execution (item 9, first slice)
+
+`Database::stream(sql)` returns a `ChunkStream` with `next_chunk()`. The scan advances a cursor
+over one vector of source rows at a time; `LIMIT` is applied **before** projection, so rows that
+will not be returned are never projected.
+
+| 100 000 rows, `LIMIT 10` | Time |
+|---|---|
+| materialising path (`execute`) | 4 350 µs |
+| pull-based, time to first chunk | **1 151 µs** |
+
+Time to first chunk is now a measurable quantity, which it was not before: the engine returned
+nothing until every row had been processed. It is bounded by the vector size, not by the table
+size, so it does not grow with the data.
+
+### What is still materialised
+
+The pull-based path covers `SELECT ... FROM t [WHERE ...] [LIMIT n]`. `ORDER BY`, `GROUP BY`,
+`DISTINCT`, `OFFSET` and `VALUES` are **refused explicitly** by `Database::stream` rather than
+silently falling back — a blocking operator is blocking, and pretending otherwise would make
+the measurement lie. Those operators still go through the materialising path.
+
