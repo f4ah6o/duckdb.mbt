@@ -144,3 +144,65 @@ The pull-based path covers `SELECT ... FROM t [WHERE ...] [LIMIT n]`. `ORDER BY`
 silently falling back — a blocking operator is blocking, and pretending otherwise would make
 the measurement lie. Those operators still go through the materialising path.
 
+## After hashing the group table
+
+`build_groups` compared every row against every existing group — O(rows x groups) — and built a
+string key per row on the way. It now looks the key up in a hash map.
+
+| `GROUP BY b` (97 groups) | Before | After | Change |
+|---|---|---|---|
+| 100 000 rows, native | 49 136 µs | 9 788 µs | **5.0x faster** |
+| 10 000 rows, native | 7 504 µs | 1 621 µs | **4.6x faster** |
+| 1 000 rows, native | 1 330 µs | 446 µs | 3.0x faster |
+| 100 000 rows, js | 56 213 µs | 15 580 µs | **3.6x faster** |
+
+The remaining cost is the `Scalar` per cell that aggregation still builds; removing the
+quadratic scan was the cheaper half and it was worth more than expected, because the scan also
+re-rendered the row's key on every comparison.
+
+## After removing the per-row Scalar from SUM
+
+A new benchmark case was added first, because `count(*)` has no argument and therefore could
+not show the cost of evaluating one per group:
+
+```
+select b, sum(a) as s from t group by b
+```
+
+| `GROUP BY b`, `SUM(a)` | Time |
+|---|---|
+| 100 000 rows, before | 13 850 µs |
+| 100 000 rows, `BigInt` accumulator | 13 084 µs |
+| 100 000 rows, `Int64` accumulator | **9 995 µs** |
+| `count(*)`, same shape | 9 864 µs |
+
+`SUM` is now level with `count(*)`: the per-row `Scalar` is gone and the two aggregates pay the
+same cost, which is group building rather than accumulation.
+
+### Two things that did not work
+
+- **Hoisting the argument out of the group loop** (it was re-evaluated per group) moved the
+  benchmark by 3%. For a plain column reference the evaluation was already just an array lookup,
+  so the fix was correct and nearly pointless — which is only visible because it was measured.
+- **Accumulating into `BigInt`** per row was *slower* than the `Scalar` it replaced: a `BigInt`
+  add allocates. The accumulator is `Int64` with an overflow check that falls back to `BigInt`,
+  so the common case allocates nothing and the result stays exact.
+
+## Aggregates after unboxing AVG, MIN and MAX
+
+| 100 000 rows, `GROUP BY b` | Time |
+|---|---|
+| `count(*)` | 9 864 µs |
+| `sum(a)` | 10 056 µs |
+| `avg(a)` | 10 028 µs |
+| `min(a)` | 10 041 µs |
+
+All four now cost the same, which is the evidence that the per-row `Scalar` is gone: what remains
+is group building and slicing, not accumulation. `AVG`, `MIN` and `MAX` read typed columns directly
+and consult the validity bitmap instead of materialising a value per row.
+
+**What is not claimed:** there is no before/after number for `AVG` and `MIN`, because no benchmark
+case exercised them before this change. The equal-cost result shows the boxing is gone; it does
+not quantify what it used to cost, and inventing that figure from the generic code path would be
+a guess.
+

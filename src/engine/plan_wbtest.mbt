@@ -65,3 +65,50 @@ test "plan: agrees with the reference path" {
     inspect(render(planned), content=render(reference))
   }
 }
+
+///|
+/// The physical plan names the algorithm, which is what makes the split visible.
+test "physical: lowering names the algorithm" {
+  let db = plan_fixture()
+  let statement = match
+    parse_sql("select a from t where a > 1 order by a limit 2") {
+    Ok(value) => value
+    Err(_) => fail("parse failed")
+  }
+  match statement {
+    Select(stmt) => {
+      let logical = plan_select(db, stmt) catch { _ => fail("plan failed") }
+      let physical = compile_physical(logical) catch {
+        _ => fail("lowering failed")
+      }
+      inspect(
+        physical.describe(),
+        content="Limit(2, 0, MergeSort(1, Project(1, Filter(Scan(4 rows, 2 cols)))))",
+      )
+    }
+    _ => fail("not a select")
+  }
+}
+
+///|
+/// Aggregation lowers to a hash aggregate specifically.
+test "physical: aggregation lowers to a hash aggregate" {
+  let db = plan_fixture()
+  let statement = match parse_sql("select b, count(*) as n from t group by b") {
+    Ok(value) => value
+    Err(_) => fail("parse failed")
+  }
+  match statement {
+    Select(stmt) => {
+      let logical = plan_select(db, stmt) catch { _ => fail("plan failed") }
+      let physical = compile_physical(logical) catch {
+        _ => fail("lowering failed")
+      }
+      inspect(
+        physical.describe(),
+        content="Limit(2147483647, 0, HashAggregate(2 items, 1 groups, Scan(4 rows, 2 cols)))",
+      )
+    }
+    _ => fail("not a select")
+  }
+}
