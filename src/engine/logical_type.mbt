@@ -67,7 +67,14 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
 /// numeric promotion apply.
 pub fn LogicalType::is_numeric(self : LogicalType) -> Bool {
   match self {
-    TinyInt | SmallInt | Integer | BigInt | Float | Double => true
+    TinyInt
+    | SmallInt
+    | Integer
+    | BigInt
+    | HugeInt
+    | Float
+    | Double
+    | Decimal(_, _) => true
     _ => false
   }
 }
@@ -77,7 +84,7 @@ pub fn LogicalType::is_numeric(self : LogicalType) -> Bool {
 /// promotion rules and by integer division.
 pub fn LogicalType::is_integer(self : LogicalType) -> Bool {
   match self {
-    TinyInt | SmallInt | Integer | BigInt => true
+    TinyInt | SmallInt | Integer | BigInt | HugeInt => true
     _ => false
   }
 }

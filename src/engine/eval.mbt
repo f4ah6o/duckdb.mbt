@@ -110,6 +110,9 @@ fn eval_unary_scalar(op : UnaryOp, value : Scalar) -> Scalar raise EngineError {
           }
         Float(f) => Float(-f)
         Double(d) => Double(-d)
+        // Exact negation: 128-bit or fixed-point values are not routed through Double.
+        HugeInt(v) => HugeInt(v.neg())
+        Decimal(unscaled, scale) => Decimal(unscaled.neg(), scale)
         Null => Null
         _ =>
           raise EngineError::Binder(message="cannot negate a non-numeric value")

@@ -141,8 +141,7 @@
         "ordering": "ordered",
         "compareTypes": false,
         "compareNames": false
-      },
-      "unsupportedReason": "DECIMAL column type is not representable exactly by the comparator (P3)"
+      }
     },
     {
       "name": "division_by_zero",

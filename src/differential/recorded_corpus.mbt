@@ -140,13 +140,11 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     },
     {
       id: "decimal_literal_column",
-      names: [],
-      types: [],
-      rows: [],
+      names: ["b"],
+      types: ["DECIMAL(2,1)"],
+      rows: [[@engine.Scalar::decimal_of_text("25", 1)]],
       error: None,
-      unsupported: Some(
-        "DECIMAL column type is not representable exactly by the comparator (P3)",
-      ),
+      unsupported: None,
     },
     {
       id: "division_by_zero",
