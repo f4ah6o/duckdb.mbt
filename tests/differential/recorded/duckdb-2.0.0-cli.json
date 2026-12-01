@@ -481,6 +481,80 @@
           "a": null
         }
       ]
+    },
+    {
+      "name": "agg_count_star",
+      "sql": "select count(*) as n from (values (1), (2), (3)) as t(x)",
+      "rows": [
+        {
+          "n": 3
+        }
+      ]
+    },
+    {
+      "name": "agg_count_expr_null",
+      "sql": "select count(x) as n from (values (1), (null), (2)) as t(x)",
+      "rows": [
+        {
+          "n": 2
+        }
+      ]
+    },
+    {
+      "name": "agg_sum_null",
+      "sql": "select sum(x) as s from (values (1), (null), (2)) as t(x)",
+      "rows": [
+        {
+          "s": "3"
+        }
+      ]
+    },
+    {
+      "name": "agg_sum_empty",
+      "sql": "select sum(x) as s from (values (1)) as t(x) where x > 5",
+      "rows": [
+        {
+          "s": null
+        }
+      ]
+    },
+    {
+      "name": "agg_group_count",
+      "sql": "select x, count(*) as n from (values (1), (1), (2)) as t(x) group by x order by x",
+      "rows": [
+        {
+          "x": 1,
+          "n": 2
+        },
+        {
+          "x": 2,
+          "n": 1
+        }
+      ]
+    },
+    {
+      "name": "agg_group_null_key",
+      "sql": "select x, count(*) as n from (values (1), (null), (null)) as t(x) group by x order by x",
+      "rows": [
+        {
+          "x": 1,
+          "n": 1
+        },
+        {
+          "x": null,
+          "n": 2
+        }
+      ]
+    },
+    {
+      "name": "agg_min_max",
+      "sql": "select min(x) as lo, max(x) as hi from (values (3), (1), (2)) as t(x)",
+      "rows": [
+        {
+          "lo": 1,
+          "hi": 3
+        }
+      ]
     }
   ]
 }

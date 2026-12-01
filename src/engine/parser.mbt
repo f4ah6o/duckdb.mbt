@@ -195,6 +195,7 @@ fn parse_statement(p : Parser) -> Statement {
       from: Some(ValuesRef(rows~, as_name=None, column_names=[])),
       where_: None,
       order_by: [],
+      group_by: [],
       limit: None,
       offset: None,
     })
@@ -217,6 +218,7 @@ fn parse_statement(p : Parser) -> Statement {
       from: None,
       where_: None,
       order_by: [],
+      group_by: [],
       limit: None,
       offset: None,
     })
@@ -234,6 +236,12 @@ fn parse_select(p : Parser) -> SelectStmt {
   }
   let from = if p.eat_keyword("from") { Some(parse_from(p)) } else { None }
   let where_ = if p.eat_keyword("where") { Some(parse_expr(p)) } else { None }
+  let group_by = if p.eat_keyword("group") {
+    p.expect_keyword("by")
+    parse_expr_list(p)
+  } else {
+    []
+  }
   let order_by = if p.eat_keyword("order") {
     p.expect_keyword("by")
     parse_order_by(p)
@@ -242,7 +250,7 @@ fn parse_select(p : Parser) -> SelectStmt {
   }
   let limit = if p.eat_keyword("limit") { Some(parse_expr(p)) } else { None }
   let offset = if p.eat_keyword("offset") { Some(parse_expr(p)) } else { None }
-  { distinct, items, from, where_, order_by, limit, offset, }
+  { distinct, items, from, where_, order_by, group_by, limit, offset, }
 }
 
 ///|
@@ -720,6 +728,13 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       Literal(value=Scalar::Null, logical_type=LogicalType::Null)
     }
     _ => {
+      match aggregate_from_keyword(lower) {
+        Some(func) => {
+          ignore(p.bump())
+          return parse_aggregate(p, func)
+        }
+        None => ()
+      }
       // A bare clause keyword is not a column reference. Reporting it here keeps
       // `select from` a parser error like DuckDB's, instead of a later catalog error
       // about a column literally named "from".
@@ -860,4 +875,48 @@ fn desugar_in(p : Parser, left : Expr, negated : Bool) -> Expr {
   } else {
     combined
   }
+}
+
+///|
+/// Parse a comma-separated expression list.
+fn parse_expr_list(p : Parser) -> Array[Expr] {
+  let items : Array[Expr] = []
+  items.push(parse_expr(p))
+  while !p.failed() && p.eat_kind(Comma) {
+    items.push(parse_expr(p))
+  }
+  items
+}
+
+///|
+/// Aggregate function names recognised by the parser.
+fn aggregate_from_keyword(word : String) -> AggFunc? {
+  match word {
+    "count" => Some(AggFunc::Count)
+    "sum" => Some(AggFunc::Sum)
+    "min" => Some(AggFunc::Min)
+    "max" => Some(AggFunc::Max)
+    "avg" => Some(AggFunc::Avg)
+    _ => None
+  }
+}
+
+///|
+/// Parse `func([DISTINCT] expr|*)`.
+fn parse_aggregate(p : Parser, func : AggFunc) -> Expr {
+  p.expect_kind(LParen, "(")
+  let distinct = p.eat_keyword("distinct")
+  if p.at_kind(Star) {
+    ignore(p.bump())
+    p.expect_kind(RParen, ")")
+    if func != AggFunc::Count {
+      p.fail(
+        EngineError::parse_at("'*' is only valid for COUNT", p.peek().offset),
+      )
+    }
+    return Aggregate(func~, arg=None, distinct~)
+  }
+  let arg = parse_expr(p)
+  p.expect_kind(RParen, ")")
+  Aggregate(func~, arg=Some(arg), distinct~)
 }

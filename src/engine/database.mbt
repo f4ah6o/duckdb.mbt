@@ -210,7 +210,12 @@ fn execute_select(
     Some(predicate) => apply_filter(source, predicate)
     None => source
   }
-  let projected = project(filtered, stmt.items)
+  let projected = if stmt.group_by.length() > 0 ||
+    items_have_aggregate(stmt.items) {
+    execute_aggregate(filtered, stmt.items, stmt.group_by)
+  } else {
+    project(filtered, stmt.items)
+  }
   // ORDER BY resolves against the projected scope, so output aliases work. Sorting before
   // LIMIT is what makes `ORDER BY x LIMIT n` return the n smallest, not an arbitrary n.
   let ordered = apply_order_by(projected, stmt.order_by)
@@ -357,6 +362,18 @@ fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError 
     data.push(column)
   }
   { names: rel.names, types: rel.types, data, row_count: keep.length(), }
+}
+
+///|
+/// Whether any select-list item contains an aggregate call.
+fn items_have_aggregate(items : Array[SelectItem]) -> Bool {
+  for item in items {
+    match item {
+      Star => ()
+      Item(expr~, ..) => if contains_aggregate(expr) { return true }
+    }
+  }
+  false
 }
 
 ///|

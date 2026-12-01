@@ -466,6 +466,77 @@
         "compareTypes": false,
         "compareNames": false
       }
+    },
+    {
+      "name": "agg_count_star",
+      "sql": "select count(*) as n from (values (1), (2), (3)) as t(x)",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "agg_count_expr_null",
+      "sql": "select count(x) as n from (values (1), (null), (2)) as t(x)",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "agg_sum_null",
+      "sql": "select sum(x) as s from (values (1), (null), (2)) as t(x)",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      },
+      "unsupportedReason": "SUM returns HUGEINT in DuckDB; the CLI recording serialises it as text, so it cannot be compared exactly (DECIMAL/HUGEINT support is P3)"
+    },
+    {
+      "name": "agg_sum_empty",
+      "sql": "select sum(x) as s from (values (1)) as t(x) where x > 5",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "agg_group_count",
+      "sql": "select x, count(*) as n from (values (1), (1), (2)) as t(x) group by x order by x",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "agg_group_null_key",
+      "sql": "select x, count(*) as n from (values (1), (null), (null)) as t(x) group by x order by x",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "agg_min_max",
+      "sql": "select min(x) as lo, max(x) as hi from (values (3), (1), (2)) as t(x)",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
     }
   ]
 }

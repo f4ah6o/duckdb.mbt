@@ -103,6 +103,31 @@ pub fn p1_corpus() -> Array[DiffCase] {
     case_of(
       "comparison_boundaries", "select 1 < 2 as a, 2 <= 2 as b, 2 >= 3 as c, 1 <> 1 as d",
     ),
+    // Aggregates. COUNT over an empty input yields 0, SUM yields NULL: an aggregated query
+    // without GROUP BY always returns exactly one row, even over nothing.
+    case_of(
+      "agg_count_star", "select count(*) as n from (values (1), (2), (3)) as t(x)",
+    ),
+    case_of(
+      "agg_count_expr_null", "select count(x) as n from (values (1), (null), (2)) as t(x)",
+    ),
+    // SUM returns HUGEINT in DuckDB, which the CLI recording serialises as text, so this
+    // case is UNSUPPORTED rather than silently compared as a string.
+    case_of(
+      "agg_sum_null", "select sum(x) as s from (values (1), (null), (2)) as t(x)",
+    ),
+    case_of(
+      "agg_sum_empty", "select sum(x) as s from (values (1)) as t(x) where x > 5",
+    ),
+    case_of(
+      "agg_group_count", "select x, count(*) as n from (values (1), (1), (2)) as t(x) group by x order by x",
+    ),
+    case_of(
+      "agg_group_null_key", "select x, count(*) as n from (values (1), (null), (null)) as t(x) group by x order by x",
+    ),
+    case_of(
+      "agg_min_max", "select min(x) as lo, max(x) as hi from (values (3), (1), (2)) as t(x)",
+    ),
     // BETWEEN and IN desugar to comparisons, so these also pin that the desugaring keeps
     // SQL's three-valued behaviour instead of short-circuiting to false.
     case_of("between_true", "select 2 between 1 and 3 as a"),
