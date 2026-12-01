@@ -259,77 +259,15 @@ pub fn plan_output_types(
 ///
 /// The plan is the only thing this walks; it never touches the AST. Every expression arrives
 /// already bound, so nothing here resolves a name or infers a type.
+
+///|
+/// Execute a logical plan by lowering it to a physical plan first.
+///
+/// Kept as the entry point tests and callers use, but it no longer interprets the logical
+/// tree directly: lowering is where an optimizer will later rewrite the plan, and keeping one
+/// path means there is no second implementation to drift.
 pub fn execute_plan(plan : LogicalPlan) -> Relation raise EngineError {
-  match plan {
-    PScan(source) => source
-    PFilter(input, predicate) => {
-      let rel = execute_plan(input)
-      let mask = eval_bound(rel, predicate)
-      let keep : Array[Int32] = []
-      for i = 0; i < rel.row_count; i = i + 1 {
-        match mask.value_at(i) {
-          Bool(true) => keep.push(i)
-          _ => ()
-        }
-      }
-      {
-        names: rel.names,
-        types: rel.types,
-        columns: rel.columns.map(fn(column) { column.gather(keep) }),
-        row_count: keep.length(),
-      }
-    }
-    PProject(input, items) => {
-      let rel = execute_plan(input)
-      let columns : Array[Column] = []
-      let names : Array[String] = []
-      let types : Array[LogicalType] = []
-      for item in items {
-        let column = eval_bound(rel, item.bound)
-        names.push(item.name)
-        types.push(column.logical_type)
-        columns.push(column)
-      }
-      { names, types, columns, row_count: rel.row_count, }
-    }
-    PAggregate(input, items, groups) =>
-      execute_aggregate(execute_plan(input), items, groups)
-    PSort(input, keys) => {
-      let rel = execute_plan(input)
-      let key_columns : Array[Column] = []
-      let descending : Array[Bool] = []
-      let nulls_first : Array[Bool] = []
-      for key in keys {
-        key_columns.push(eval_bound(rel, key.bound))
-        descending.push(key.descending)
-        nulls_first.push(key.nulls_first)
-      }
-      let order = sort_row_indices(
-        rel.row_count,
-        key_columns,
-        descending,
-        nulls_first,
-      )
-      {
-        names: rel.names,
-        types: rel.types,
-        columns: rel.columns.map(fn(column) { column.gather(order) }),
-        row_count: rel.row_count,
-      }
-    }
-    PLimit(input, limit, offset) => {
-      let rel = execute_plan(input)
-      let start = if offset > rel.row_count { rel.row_count } else { offset }
-      let available = rel.row_count - start
-      let count = if limit > available { available } else { limit }
-      {
-        names: rel.names,
-        types: rel.types,
-        columns: rel.columns.map(fn(column) { column.slice(start, count) }),
-        row_count: count,
-      }
-    }
-  }
+  execute_physical(compile_physical(plan))
 }
 
 ///|

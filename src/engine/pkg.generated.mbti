@@ -16,6 +16,8 @@ pub fn cast_scalar(Scalar, LogicalType, LogicalType) -> Scalar raise EngineError
 
 pub fn column_from_scalars(LogicalType, Array[Scalar]) -> Column
 
+pub fn compile_physical(LogicalPlan) -> PhysicalPlan raise EngineError
+
 pub fn contains_aggregate(Expr) -> Bool
 
 pub let engine_default_vector_size : Int32
@@ -27,6 +29,8 @@ pub fn eval_bound(Relation, BoundExpr) -> Column raise EngineError
 pub fn eval_expr(Relation, Expr) -> Column raise EngineError
 
 pub fn execute_aggregate(Relation, Array[SelectItem], Array[Expr]) -> Relation raise EngineError
+
+pub fn execute_physical(PhysicalPlan) -> Relation raise EngineError
 
 pub fn execute_plan(LogicalPlan) -> Relation raise EngineError
 
@@ -240,6 +244,16 @@ pub(all) struct Parser {
   pos : @ref.Ref[Int32]
   err : @ref.Ref[EngineError?]
 }
+
+pub(all) enum PhysicalPlan {
+  PhysicalScan(Relation)
+  PhysicalFilter(PhysicalPlan, BoundExpr)
+  PhysicalProject(PhysicalPlan, Array[PlanItem])
+  PhysicalHashAggregate(PhysicalPlan, Array[SelectItem], Array[Expr])
+  PhysicalMergeSort(PhysicalPlan, Array[PlanSortKey])
+  PhysicalLimit(PhysicalPlan, Int32, Int32)
+}
+pub fn PhysicalPlan::describe(Self) -> String
 
 pub(all) struct PlanItem {
   bound : BoundExpr
