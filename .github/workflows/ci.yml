@@ -362,6 +362,15 @@ jobs:
       - name: Update Moon registry
         run: moon update
 
+      - name: Install libduckdb (the native suite in the dashboard links it)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The dashboard reports whole-module suite totals, and the bindings' native tests
+          # link libduckdb. The differential core itself still needs no DuckDB -- that is
+          # asserted separately by the engine-isolation job.
+          sudo scripts/install_libduckdb.sh 2.0.1 /usr/local
+
       - name: Regenerate the conformance dashboard
         run: node scripts/conformance.mjs
 
