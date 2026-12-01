@@ -160,3 +160,31 @@ The remaining cost is the `Scalar` per cell that aggregation still builds; remov
 quadratic scan was the cheaper half and it was worth more than expected, because the scan also
 re-rendered the row's key on every comparison.
 
+## After removing the per-row Scalar from SUM
+
+A new benchmark case was added first, because `count(*)` has no argument and therefore could
+not show the cost of evaluating one per group:
+
+```
+select b, sum(a) as s from t group by b
+```
+
+| `GROUP BY b`, `SUM(a)` | Time |
+|---|---|
+| 100 000 rows, before | 13 850 µs |
+| 100 000 rows, `BigInt` accumulator | 13 084 µs |
+| 100 000 rows, `Int64` accumulator | **9 995 µs** |
+| `count(*)`, same shape | 9 864 µs |
+
+`SUM` is now level with `count(*)`: the per-row `Scalar` is gone and the two aggregates pay the
+same cost, which is group building rather than accumulation.
+
+### Two things that did not work
+
+- **Hoisting the argument out of the group loop** (it was re-evaluated per group) moved the
+  benchmark by 3%. For a plain column reference the evaluation was already just an array lookup,
+  so the fix was correct and nearly pointless — which is only visible because it was measured.
+- **Accumulating into `BigInt`** per row was *slower* than the `Scalar` it replaced: a `BigInt`
+  add allocates. The accumulator is `Int64` with an overflow check that falls back to `BigInt`,
+  so the common case allocates nothing and the result stays exact.
+

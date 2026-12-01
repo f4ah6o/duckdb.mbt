@@ -75,6 +75,10 @@ fn main {
       db, "filter_count", rows, "select count(*) as n from t where a % 3 = 0",
     )
     measure(db, "aggregate", rows, "select b, count(*) as n from t group by b")
+    // `count(*)` has no argument, so it cannot show the cost of evaluating one per group.
+    measure(
+      db, "aggregate_sum", rows, "select b, sum(a) as s from t group by b",
+    )
     measure(db, "limit_10", rows, "select a from t limit 10")
   }
   // Time to first chunk: impossible to measure before the pull-based path existed, because

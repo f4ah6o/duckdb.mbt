@@ -22,16 +22,12 @@ priv struct GroupState {
 ///|
 /// Evaluate one aggregate over one group.
 fn eval_aggregate(
-  rel : Relation,
+  argument : Column?,
   func : AggFunc,
-  arg : Expr?,
   rows : Array[Int32],
 ) -> Scalar raise EngineError {
-  let argument = match (func, arg) {
-    (AggFunc::Count, None) => None
-    (_, None) =>
-      raise EngineError::Binder(message="this aggregate requires an argument")
-    (_, Some(expr)) => Some(eval_expr(rel, expr))
+  if func != AggFunc::Count && argument is None {
+    raise EngineError::Binder(message="this aggregate requires an argument")
   }
   match func {
     AggFunc::Count =>
@@ -40,7 +36,7 @@ fn eval_aggregate(
         Some(column) => {
           let mut count = 0L
           for row in rows {
-            if !column.value_at(row).is_null() {
+            if column.validity.is_valid(row) {
               count = count + 1L
             }
           }
@@ -49,6 +45,21 @@ fn eval_aggregate(
       }
     AggFunc::Sum => {
       let column = argument.unwrap()
+      // Typed fast path: integer sums are the common case and the generic path builds a Scalar
+      // for every row only to add it up and discard it.
+      match column.kind {
+        Flat(ColumnData::Int32(values)) =>
+          match sum_int32_exact(values, column.validity, rows) {
+            Some(result) => return result
+            None => return Scalar::Null
+          }
+        Flat(ColumnData::Int64(values)) =>
+          match sum_int64_exact(values, column.validity, rows) {
+            Some(result) => return result
+            None => return Scalar::Null
+          }
+        _ => ()
+      }
       // Integer SUM is exact 128-bit arithmetic and yields HUGEINT, as DuckDB does. The
       // previous version accumulated into a Double and converted back, which both lost
       // precision and reported the wrong result type.
@@ -243,9 +254,16 @@ pub fn execute_aggregate(
                 detail="scheduled with the set-semantics work in P2",
               )
             }
+            // The argument column is evaluated once per query, not once per group. It used to be
+            // re-evaluated inside the group loop, so 97 groups over 100 000 rows evaluated the
+            // whole column 97 times -- the dominant cost of every grouped aggregate.
+            let argument_column : Column? = match arg {
+              Some(inner) => Some(eval_expr(rel, inner))
+              None => None
+            }
             let values : Array[Scalar] = []
             for group in groups {
-              values.push(eval_aggregate(rel, func, arg, group.rows))
+              values.push(eval_aggregate(argument_column, func, group.rows))
             }
             let type_ = match func {
               AggFunc::Count => BigInt
@@ -310,4 +328,85 @@ pub fn execute_aggregate(
   }
   // `data` is column-major here: one array per output column, already in group order.
   Relation::from_columns(names, types, data)
+}
+
+///|
+/// Exact HUGEINT sum over Int32 rows, without constructing a Scalar per row.
+///
+/// Accumulates in `Int64` and only falls back to `BigInt` on overflow. Adding to a `BigInt` per
+/// row allocates per row, which cost more than the Scalar it replaced; the fallback keeps the
+/// result exact while making the common case allocation-free.
+///
+/// Returns `None` when every row in the group is NULL, which is SQL's NULL rather than zero.
+fn sum_int32_exact(
+  values : FixedArray[Int32],
+  validity : ValidityBitmap,
+  rows : Array[Int32],
+) -> Scalar? {
+  let mut total = 0L
+  let mut any = false
+  let mut overflow = false
+  for row in rows {
+    if validity.is_valid(row) {
+      any = true
+      let value = values[row.to_int()].to_int64()
+      if (value > 0L && total > 9223372036854775807L - value) ||
+        (value < 0L && total < -9223372036854775807L - 1L - value) {
+        overflow = true
+        break
+      }
+      total = total + value
+    }
+  }
+  if !any {
+    return None
+  }
+  if !overflow {
+    return Some(Scalar::HugeInt(@big.BigInt::from_int64(total)))
+  }
+  // Rare: the sum genuinely exceeds 64 bits, so redo it exactly.
+  let mut wide = @big.BigInt::from_int64(0L)
+  for row in rows {
+    if validity.is_valid(row) {
+      wide = wide.add(@big.BigInt::from_int64(values[row.to_int()].to_int64()))
+    }
+  }
+  Some(Scalar::HugeInt(wide))
+}
+
+///|
+/// Exact HUGEINT sum over Int64 rows, with the same 64-bit fast path.
+fn sum_int64_exact(
+  values : FixedArray[Int64],
+  validity : ValidityBitmap,
+  rows : Array[Int32],
+) -> Scalar? {
+  let mut total = 0L
+  let mut any = false
+  let mut overflow = false
+  for row in rows {
+    if validity.is_valid(row) {
+      any = true
+      let value = values[row.to_int()]
+      if (value > 0L && total > 9223372036854775807L - value) ||
+        (value < 0L && total < -9223372036854775807L - 1L - value) {
+        overflow = true
+        break
+      }
+      total = total + value
+    }
+  }
+  if !any {
+    return None
+  }
+  if !overflow {
+    return Some(Scalar::HugeInt(@big.BigInt::from_int64(total)))
+  }
+  let mut wide = @big.BigInt::from_int64(0L)
+  for row in rows {
+    if validity.is_valid(row) {
+      wide = wide.add(@big.BigInt::from_int64(values[row.to_int()]))
+    }
+  }
+  Some(Scalar::HugeInt(wide))
 }
