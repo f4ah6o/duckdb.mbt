@@ -1,0 +1,9 @@
+// Prints one line of conformance counters for the target it was built for.
+//
+// `scripts/conformance.sh` runs this once per target and assembles CONFORMANCE.md from
+// the results, so the dashboard is generated from the same code the tests assert on.
+import {
+  "f4ah6o/duckdb/differential",
+}
+
+pkgtype(kind: "executable")

@@ -18,39 +18,49 @@
       "classification": "UNSUPPORTED",
       "seed": 0,
       "schemaSql": [],
-      "sql": "select 1.5 as b",
+      "sql": "select 2.5 as b",
       "expected": {
         "columnType": "DECIMAL(2,1)",
-        "value": 1.5
+        "value": 2.5
       },
       "actual": {
         "columnType": "DOUBLE",
-        "value": 1.5
+        "value": 2.5
       },
-      "oracleVersion": "duckdb 2.0.0 (CLI)",
+      "oracleVersion": "duckdb 2.0.0 (native binding)",
       "target": "all",
-      "command": "python3 scripts/record_oracle_cli.py && moon test --target js src/engine",
+      "command": "moon test --target native src/differential",
       "issue": "0011-binder-and-executor",
-      "note": "Value agrees; the schema type does not. A decimal literal is typed DOUBLE until DECIMAL lands in P3. Recorded rather than hidden because the comparator compares column types."
+      "note": "Value agrees; the type does not. The comparator refuses to approximate a DECIMAL, so the case is reported UNSUPPORTED and excluded from the PASS count. DECIMAL arrives in P3."
     },
     {
-      "id": "non-finite-double-canonical-text",
-      "classification": "COMPARATOR_BUG",
+      "id": "modulo-by-zero-lane-difference",
+      "classification": "VERSION_DIFFERENCE",
       "seed": 0,
       "schemaSql": [],
-      "sql": "select 1 / 0 as a",
+      "sql": "select 1 % 0 as a",
       "expected": {
-        "canonicalText": "inf (duckdb -json) / Infinity (engine to_canonical_string)"
+        "1.x": "NULL (error_on_division_by_zero defaults to false)",
+        "2.x": "Invalid Input error"
       },
       "actual": {
-        "canonicalText": "Infinity"
+        "engine": "invalid_input"
       },
-      "oracleVersion": "duckdb 2.0.0 (CLI)",
-      "target": "all",
-      "command": "duckdb -json -c 'select 1 / 0 as a'; moon test --target js src/engine",
+      "oracleVersion": "duckdb 1.5.6 vs 2.0.1",
+      "target": "native",
+      "command": "moon test --target native src/differential",
       "issue": "0003-differential-harness",
-      "note": "The values are identical; only the text rendering differs between engines. The comparator must normalize non-finite doubles instead of comparing rendered text."
+      "note": "The engine follows the primary pinned lane (2.x). The harness classifies a disagreement on a non-primary lane as VERSION_DIFFERENCE and keeps it visible; it never counts it as a pass and never suppresses the case."
     }
   ],
-  "note": "Entries are excluded from the PASS numerator and remain visible in the dashboard. Every entry must carry enough context to reproduce it."
+  "resolved": [
+    {
+      "id": "non-finite-double-canonical-text",
+      "was": "COMPARATOR_BUG",
+      "resolution": "Observations now compare typed values, not rendered text, so Infinity and NaN never depend on a formatting convention.",
+      "verifiedBy": "moon test --target native src/differential",
+      "issue": "0003-differential-harness"
+    }
+  ],
+  "note": "Entries are excluded from the PASS numerator and stay visible in the dashboard. Resolved entries are kept so the history of the oracle findings stays auditable."
 }

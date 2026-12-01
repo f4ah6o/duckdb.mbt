@@ -12,14 +12,16 @@ fn _is_leap_year_internal(year : Int32) -> Bool {
 /// Property: date_from_ymd/date_to_ymd round-trip
 /// Converting a date to days and back should yield the original date
 test "prop_date_roundtrip" {
-  let gen = @gen.int_range(1970, 2100).flat_map(fn(year) {
-    @gen.int_range(1, 12).flat_map(fn(month) {
+  let gen = @gen.int_range(1970, 2100, inclusive=false).flat_map(fn(year) {
+    @gen.int_range(1, 12, inclusive=false).flat_map(fn(month) {
       let max_day = match month {
         2 => if _is_leap_year_internal(year) { 29 } else { 28 }
         4 | 6 | 9 | 11 => 30
         _ => 31
       }
-      @gen.int_range(1, max_day).map(fn(day) { (year, month, day) })
+      @gen.int_range(1, max_day, inclusive=false).map(fn(day) {
+        (year, month, day)
+      })
     })
   })
   let config = CheckConfig::new(1000, 100, 12345, 50)
@@ -44,22 +46,24 @@ test "prop_date_roundtrip" {
 /// Property: timestamp_from_ymd_hms/timestamp_to_ymd_hms round-trip
 /// Converting a timestamp to microseconds and back should yield the original timestamp
 test "prop_timestamp_roundtrip" {
-  let gen = @gen.int_range(1970, 2100)
+  let gen = @gen.int_range(1970, 2100, inclusive=false)
     .flat_map(fn(year) {
-      @gen.int_range(1, 12).flat_map(fn(month) {
+      @gen.int_range(1, 12, inclusive=false).flat_map(fn(month) {
         let max_day = match month {
           2 => if _is_leap_year_internal(year) { 29 } else { 28 }
           4 | 6 | 9 | 11 => 30
           _ => 31
         }
-        @gen.int_range(1, max_day).map(fn(day) { (year, month, day) })
+        @gen.int_range(1, max_day, inclusive=false).map(fn(day) {
+          (year, month, day)
+        })
       })
     })
     .flat_map(fn(date) {
       let (year, month, day) = date
-      @gen.int_range(0, 23).flat_map(fn(hour) {
-        @gen.int_range(0, 59).flat_map(fn(minute) {
-          @gen.int_range(0, 59).map(fn(second) {
+      @gen.int_range(0, 23, inclusive=false).flat_map(fn(hour) {
+        @gen.int_range(0, 59, inclusive=false).flat_map(fn(minute) {
+          @gen.int_range(0, 59, inclusive=false).map(fn(second) {
             (year, month, day, hour, minute, second)
           })
         })
@@ -97,13 +101,13 @@ test "prop_timestamp_roundtrip" {
 /// Converting an integer to string and parsing should yield the original integer
 test "prop_parse_int_roundtrip" {
   let config = CheckConfig::new(500, 100, 11111, 20)
-  let gen = @gen.int_range(-1000000, 1000000)
+  let gen = @gen.int_range(-1000000, 1000000, inclusive=false)
   assert_check(
     "Int -> String -> Int",
     gen,
     fn(n) {
       let s = n.to_string()
-      if not(is_integer(s)) {
+      if !is_integer(s) {
         Err("is_integer(\{s}) should be true")
       } else {
         let parsed = parse_int(s)
@@ -123,7 +127,7 @@ test "prop_parse_int_roundtrip" {
 /// Property: is_integer should return true for integer string representations
 test "prop_is_integer_for_ints" {
   let config = CheckConfig::new(500, 100, 22222, 20)
-  let gen = @gen.int_range(-1000000, 1000000)
+  let gen = @gen.int_range(-1000000, 1000000, inclusive=false)
   assert_check(
     "is_integer(n.to_string()) == true",
     gen,
@@ -149,9 +153,9 @@ test "prop_is_integer_for_ints" {
 /// Converting an ID to ColumnType should preserve the ID for Unknown type
 test "prop_column_type_id_roundtrip" {
   let gen = @gen.one_of([
-    @gen.int_range(0, 39),
-    @gen.int_range(-100, -1),
-    @gen.int_range(40, 1000),
+    @gen.int_range(0, 39, inclusive=false),
+    @gen.int_range(-100, -1, inclusive=false),
+    @gen.int_range(40, 1000, inclusive=false),
   ])
   let config = CheckConfig::new(500, 100, 33333, 30)
   assert_check(
@@ -177,7 +181,7 @@ test "prop_column_type_id_roundtrip" {
 /// Property: Value::Int round-trip
 /// Converting an integer to string and parsing should yield the original integer
 test "prop_value_int_roundtrip" {
-  let gen = @gen.int_range(-1000000000, 1000000000)
+  let gen = @gen.int_range(-1000000000, 1000000000, inclusive=false)
   let config = CheckConfig::new(800, 100, 44444, 30)
   assert_check(
     "Value::Int round-trip",
@@ -204,8 +208,10 @@ test "prop_value_int_roundtrip" {
 /// Property: Value::Double round-trip
 /// Converting a double to string and parsing should yield approximately the same value
 test "prop_value_double_roundtrip" {
-  let gen = @gen.int_range(-1000000, 1000000).flat_map(fn(whole) {
-    @gen.int_range(1, 999).map(fn(frac) {
+  let gen = @gen.int_range(-1000000, 1000000, inclusive=false).flat_map(fn(
+    whole,
+  ) {
+    @gen.int_range(1, 999, inclusive=false).map(fn(frac) {
       whole.to_double() + frac.to_double() / 1000.0
     })
   })
@@ -262,7 +268,9 @@ test "prop_value_bool_roundtrip" {
 /// Property: Value::String round-trip
 /// Converting a string to value and parsing should yield the original string
 test "prop_value_string_roundtrip" {
-  let gen = @gen.Generator::map(@gen.int_range(0, 255), fn(code) {
+  let gen = @gen.Generator::map(@gen.int_range(0, 255, inclusive=false), fn(
+    code,
+  ) {
     "x" + code.to_string()
   })
   let config = CheckConfig::new(500, 100, 77777, 30)
@@ -293,7 +301,7 @@ test "prop_value_string_roundtrip" {
 /// Property: parse_int boundary values
 /// Parsing integers should correctly handle various integer formats
 test "prop_parse_int_boundary_values" {
-  let gen = @gen.int_range(-1000000, 1000000)
+  let gen = @gen.int_range(-1000000, 1000000, inclusive=false)
   let config = CheckConfig::new(300, 100, 88888, 30)
   assert_check(
     "parse_int boundary values",
@@ -316,7 +324,9 @@ test "prop_parse_int_boundary_values" {
 /// is_integer should correctly identify valid and invalid integer strings
 test "prop_is_integer_edge_cases" {
   let gen = @gen.one_of([
-    @gen.Generator::map(@gen.int_range(-10000, 10000), fn(n) { n.to_string() }),
+    @gen.Generator::map(@gen.int_range(-10000, 10000, inclusive=false), fn(n) {
+      n.to_string()
+    }),
     @gen.pure(""),
     @gen.pure("+"),
     @gen.pure("-"),
@@ -365,10 +375,12 @@ test "prop_is_integer_edge_cases" {
 /// is_double should correctly identify valid and invalid double strings
 test "prop_is_double_edge_cases" {
   let gen = @gen.one_of([
-    @gen.Generator::map(@gen.int_range(-10000, 10000), fn(n) {
+    @gen.Generator::map(@gen.int_range(-10000, 10000, inclusive=false), fn(n) {
       n.to_string() + ".5"
     }),
-    @gen.Generator::map(@gen.int_range(-10000, 10000), fn(n) { n.to_string() }),
+    @gen.Generator::map(@gen.int_range(-10000, 10000, inclusive=false), fn(n) {
+      n.to_string()
+    }),
     @gen.pure("."),
     @gen.pure("1.2.3"),
     @gen.pure(".123"),
@@ -419,9 +431,10 @@ test "prop_is_double_edge_cases" {
 /// Property: parse_double round-trip
 /// Converting a double to string and parsing should yield approximately the same value
 test "prop_parse_double_roundtrip" {
-  let gen = @gen.Generator::map(@gen.int_range(-1000000, 1000000), fn(n) {
-    n.to_double() / 1000.0
-  })
+  let gen = @gen.Generator::map(
+    @gen.int_range(-1000000, 1000000, inclusive=false),
+    fn(n) { n.to_double() / 1000.0 },
+  )
   let config = CheckConfig::new(1000, 100, 141414, 50)
   assert_check(
     "parse_double round-trip",
@@ -472,11 +485,19 @@ test "prop_parse_double_special" {
 /// Parsing doubles should handle large and small values correctly
 test "prop_parse_double_boundary" {
   let gen = @gen.one_of([
-    @gen.Generator::map(@gen.int_range(-100000, 100000), fn(n) { n.to_double() }),
-    @gen.Generator::map(@gen.int_range(-100000, 100000), fn(n) {
+    @gen.Generator::map(@gen.int_range(-100000, 100000, inclusive=false), fn(
+      n,
+    ) {
+      n.to_double()
+    }),
+    @gen.Generator::map(@gen.int_range(-100000, 100000, inclusive=false), fn(
+      n,
+    ) {
       n.to_double() / 1000.0
     }),
-    @gen.Generator::map(@gen.int_range(-100000, 100000), fn(n) {
+    @gen.Generator::map(@gen.int_range(-100000, 100000, inclusive=false), fn(
+      n,
+    ) {
       n.to_double() / 1000000.0
     }),
   ])
@@ -516,14 +537,16 @@ test "prop_parse_double_boundary" {
 /// Property: parse_date format validation
 /// parse_date should correctly handle valid date formats
 test "prop_parse_date_format" {
-  let gen = @gen.int_range(1970, 2100).flat_map(fn(year) {
-    @gen.int_range(1, 12).flat_map(fn(month) {
+  let gen = @gen.int_range(1970, 2100, inclusive=false).flat_map(fn(year) {
+    @gen.int_range(1, 12, inclusive=false).flat_map(fn(month) {
       let max_day = match month {
         2 => if _is_leap_year_internal(year) { 29 } else { 28 }
         4 | 6 | 9 | 11 => 30
         _ => 31
       }
-      @gen.int_range(1, max_day).map(fn(day) { (year, month, day) })
+      @gen.int_range(1, max_day, inclusive=false).map(fn(day) {
+        (year, month, day)
+      })
     })
   })
   let config = CheckConfig::new(1000, 100, 171717, 50)
@@ -549,14 +572,14 @@ test "prop_parse_date_format" {
 /// Property: parse_date round-trip
 /// Converting date to days and back should yield the original date
 test "prop_parse_date_roundtrip" {
-  let gen = @gen.int_range(1970, 2100).flat_map(fn(year) {
-    @gen.int_range(1, 12).flat_map(fn(month) {
+  let gen = @gen.int_range(1970, 2100, inclusive=false).flat_map(fn(year) {
+    @gen.int_range(1, 12, inclusive=false).flat_map(fn(month) {
       let max_day = match month {
         2 => if _is_leap_year_internal(year) { 29 } else { 28 }
         4 | 6 | 9 | 11 => 30
         _ => 31
       }
-      @gen.int_range(1, max_day).map(fn(day) {
+      @gen.int_range(1, max_day, inclusive=false).map(fn(day) {
         let y_str = year.to_string()
         let m_str = if month < 10 { "0\{month}" } else { month.to_string() }
         let d_str = if day < 10 { "0\{day}" } else { day.to_string() }
@@ -592,12 +615,12 @@ test "prop_parse_date_roundtrip" {
 /// Property: parse_timestamp format validation
 /// parse_timestamp should correctly handle valid timestamp formats
 test "prop_parse_timestamp_format" {
-  let gen = @gen.int_range(1970, 2100).flat_map(fn(year) {
-    @gen.int_range(1, 12).flat_map(fn(month) {
-      @gen.int_range(1, 28).flat_map(fn(day) {
-        @gen.int_range(0, 23).flat_map(fn(hour) {
-          @gen.int_range(0, 59).flat_map(fn(minute) {
-            @gen.int_range(0, 59).map(fn(second) {
+  let gen = @gen.int_range(1970, 2100, inclusive=false).flat_map(fn(year) {
+    @gen.int_range(1, 12, inclusive=false).flat_map(fn(month) {
+      @gen.int_range(1, 28, inclusive=false).flat_map(fn(day) {
+        @gen.int_range(0, 23, inclusive=false).flat_map(fn(hour) {
+          @gen.int_range(0, 59, inclusive=false).flat_map(fn(minute) {
+            @gen.int_range(0, 59, inclusive=false).map(fn(second) {
               let y_str = year.to_string()
               let m_str = if month < 10 {
                 "0\{month}"
@@ -642,9 +665,9 @@ test "prop_parse_timestamp_format" {
 /// Converting timestamp to microseconds and back should yield the original timestamp
 /// NOTE: Simplified test - only validates parsing, not full round-trip due to date_to_days issues
 test "prop_parse_timestamp_roundtrip" {
-  let gen = @gen.int_range(0, 23).flat_map(fn(hour) {
-    @gen.int_range(0, 59).flat_map(fn(minute) {
-      @gen.int_range(0, 59).map(fn(second) {
+  let gen = @gen.int_range(0, 23, inclusive=false).flat_map(fn(hour) {
+    @gen.int_range(0, 59, inclusive=false).flat_map(fn(minute) {
+      @gen.int_range(0, 59, inclusive=false).map(fn(second) {
         let h_str = if hour < 10 { "0\{hour}" } else { hour.to_string() }
         let m_str = if minute < 10 { "0\{minute}" } else { minute.to_string() }
         let s_str = if second < 10 { "0\{second}" } else { second.to_string() }
@@ -675,7 +698,9 @@ test "prop_parse_timestamp_roundtrip" {
 /// Property: is_leap_year divisible by 400
 /// Years divisible by 400 are always leap years
 test "prop_is_leap_year_divisible_by_400" {
-  let gen = @gen.Generator::map(@gen.int_range(0, 10), fn(n) { n * 400 + 1600 })
+  let gen = @gen.Generator::map(@gen.int_range(0, 10, inclusive=false), fn(n) {
+    n * 400 + 1600
+  })
   let config = CheckConfig::new(100, 10, 212121, 10)
   assert_check(
     "years divisible by 400 are leap",
@@ -723,7 +748,9 @@ test "prop_is_leap_year_not_100_only" {
 /// Years divisible by 4 are leap years, except centuries not divisible by 400
 test "prop_is_leap_year_divisible_by_4" {
   let gen = @gen.one_of([
-    @gen.Generator::map(@gen.int_range(1, 24), fn(n) { n * 4 + 2000 }),
+    @gen.Generator::map(@gen.int_range(1, 24, inclusive=false), fn(n) {
+      n * 4 + 2000
+    }),
   ])
   let config = CheckConfig::new(100, 10, 232323, 10)
   assert_check(
@@ -853,7 +880,7 @@ test "prop_int_pow10_base_case" {
 /// int_pow10 should return correct powers of 10
 /// NOTE: This test discovers bugs in int_pow10(8) and int_pow10(9)
 test "prop_int_pow10_known_values" {
-  let gen = @gen.int_range(0, 10)
+  let gen = @gen.int_range(0, 10, inclusive=false)
   let config = CheckConfig::new(200, 20, 282828, 20)
   assert_check(
     "int_pow10 returns correct powers",
@@ -888,8 +915,8 @@ test "prop_int_pow10_known_values" {
 /// Property: int_pow10 multiplicative
 /// int_pow10(a+b) == int_pow10(a) * int_pow10(b) for valid ranges
 test "prop_int_pow10_multiplicative" {
-  let gen = @gen.int_range(0, 5).flat_map(fn(a) {
-    @gen.int_range(0, 5).map(fn(b) { (a, b, a + b) })
+  let gen = @gen.int_range(0, 5, inclusive=false).flat_map(fn(a) {
+    @gen.int_range(0, 5, inclusive=false).map(fn(b) { (a, b, a + b) })
   })
   let config = CheckConfig::new(200, 20, 292929, 20)
   assert_check(
@@ -915,7 +942,7 @@ test "prop_int_pow10_multiplicative" {
 /// Property: int_pow10 monotonic
 /// int_pow10(n) < int_pow10(n+1) for n in valid range
 test "prop_int_pow10_monotonic" {
-  let gen = @gen.int_range(0, 9)
+  let gen = @gen.int_range(0, 9, inclusive=false)
   let config = CheckConfig::new(100, 10, 303030, 10)
   assert_check(
     "int_pow10 is monotonic",
@@ -943,9 +970,9 @@ test "prop_int_pow10_monotonic" {
 /// Property: parse_value date detection
 /// parse_value should detect and parse date strings (YYYY-MM-DD)
 test "prop_parse_value_date_detection" {
-  let gen = @gen.int_range(1970, 2100).flat_map(fn(year) {
-    @gen.int_range(1, 12).flat_map(fn(month) {
-      @gen.int_range(1, 28).map(fn(day) {
+  let gen = @gen.int_range(1970, 2100, inclusive=false).flat_map(fn(year) {
+    @gen.int_range(1, 12, inclusive=false).flat_map(fn(month) {
+      @gen.int_range(1, 28, inclusive=false).map(fn(day) {
         let m_str = if month < 10 { "0\{month}" } else { month.to_string() }
         let d_str = if day < 10 { "0\{day}" } else { day.to_string() }
         "\{year}-\{m_str}-\{d_str}"
@@ -971,9 +998,9 @@ test "prop_parse_value_date_detection" {
 /// Property: parse_value timestamp detection
 /// parse_value should detect and parse timestamp strings
 test "prop_parse_value_timestamp_detection" {
-  let gen = @gen.int_range(0, 23).flat_map(fn(hour) {
-    @gen.int_range(0, 59).flat_map(fn(minute) {
-      @gen.int_range(0, 59).map(fn(second) {
+  let gen = @gen.int_range(0, 23, inclusive=false).flat_map(fn(hour) {
+    @gen.int_range(0, 59, inclusive=false).flat_map(fn(minute) {
+      @gen.int_range(0, 59, inclusive=false).map(fn(second) {
         let h_str = if hour < 10 { "0\{hour}" } else { hour.to_string() }
         let m_str = if minute < 10 { "0\{minute}" } else { minute.to_string() }
         let s_str = if second < 10 { "0\{second}" } else { second.to_string() }
@@ -1006,8 +1033,10 @@ test "prop_parse_value_type_precedence" {
   let gen = @gen.one_of([
     @gen.pure("true"),
     @gen.pure("false"),
-    @gen.Generator::map(@gen.int_range(-1000, 1000), fn(n) { n.to_string() }),
-    @gen.Generator::map(@gen.int_range(-1000, 1000), fn(n) {
+    @gen.Generator::map(@gen.int_range(-1000, 1000, inclusive=false), fn(n) {
+      n.to_string()
+    }),
+    @gen.Generator::map(@gen.int_range(-1000, 1000, inclusive=false), fn(n) {
       n.to_string() + ".5"
     }),
     @gen.pure("2024-01-01"),
@@ -1044,14 +1073,16 @@ test "prop_parse_value_type_precedence" {
 /// Property: date_to_days round-trip
 /// Converting date to days and back should preserve the date
 test "prop_date_to_days_roundtrip" {
-  let gen = @gen.int_range(1970, 2100).flat_map(fn(year) {
-    @gen.int_range(1, 12).flat_map(fn(month) {
+  let gen = @gen.int_range(1970, 2100, inclusive=false).flat_map(fn(year) {
+    @gen.int_range(1, 12, inclusive=false).flat_map(fn(month) {
       let max_day = match month {
         2 => if _is_leap_year_internal(year) { 29 } else { 28 }
         4 | 6 | 9 | 11 => 30
         _ => 31
       }
-      @gen.int_range(1, max_day).map(fn(day) { (year, month, day) })
+      @gen.int_range(1, max_day, inclusive=false).map(fn(day) {
+        (year, month, day)
+      })
     })
   })
   let config = CheckConfig::new(1000, 100, 343434, 50)
@@ -1077,9 +1108,9 @@ test "prop_date_to_days_roundtrip" {
 /// parse_time_to_micros should correctly parse HH:MM:SS format
 /// NOTE: Simplified test - only validates parsing, not round-trip
 test "prop_parse_time_to_micros_format" {
-  let gen = @gen.int_range(0, 23).flat_map(fn(hour) {
-    @gen.int_range(0, 59).flat_map(fn(minute) {
-      @gen.int_range(0, 59).map(fn(second) {
+  let gen = @gen.int_range(0, 23, inclusive=false).flat_map(fn(hour) {
+    @gen.int_range(0, 59, inclusive=false).flat_map(fn(minute) {
+      @gen.int_range(0, 59, inclusive=false).map(fn(second) {
         let h_str = if hour < 10 { "0\{hour}" } else { hour.to_string() }
         let m_str = if minute < 10 { "0\{minute}" } else { minute.to_string() }
         let s_str = if second < 10 { "0\{second}" } else { second.to_string() }
@@ -1105,10 +1136,10 @@ test "prop_parse_time_to_micros_format" {
 /// Property: parse_time_to_micros fractional seconds
 /// parse_time_to_micros should correctly handle fractional seconds
 test "prop_parse_time_to_micros_fractional" {
-  let gen = @gen.int_range(0, 23).flat_map(fn(hour) {
-    @gen.int_range(0, 59).flat_map(fn(minute) {
-      @gen.int_range(0, 59).flat_map(fn(second) {
-        @gen.int_range(0, 999999).map(fn(micros) {
+  let gen = @gen.int_range(0, 23, inclusive=false).flat_map(fn(hour) {
+    @gen.int_range(0, 59, inclusive=false).flat_map(fn(minute) {
+      @gen.int_range(0, 59, inclusive=false).flat_map(fn(second) {
+        @gen.int_range(0, 999999, inclusive=false).map(fn(micros) {
           let h_str = if hour < 10 { "0\{hour}" } else { hour.to_string() }
           let m_str = if minute < 10 {
             "0\{minute}"
@@ -1138,7 +1169,7 @@ test "prop_parse_time_to_micros_fractional" {
             while trimmed.length() > 0 && trimmed[trimmed.length() - 1] == '0' {
               trimmed = trimmed
                 .clamped_view(start=0, end=trimmed.length() - 1)
-                .to_string()
+                .to_owned()
             }
             if trimmed.length() > 0 {
               ".\{trimmed}"
@@ -1171,7 +1202,7 @@ test "prop_parse_time_to_micros_fractional" {
 /// Property: parse_fraction_to_micros precision
 /// parse_fraction_to_micros should correctly convert fractional seconds to microseconds
 test "prop_parse_fraction_to_micros" {
-  let gen = @gen.int_range(0, 999999).map(fn(n) {
+  let gen = @gen.int_range(0, 999999, inclusive=false).map(fn(n) {
     let s = n.to_string()
     let padded = if s.length() < 6 {
       let mut zeros = ""
@@ -1218,7 +1249,7 @@ test "prop_parse_fraction_to_micros" {
 /// Converting a negative double to string and parsing should preserve the sign
 test "prop_parse_double_negative_sign" {
   let gen = @gen.Generator::map(
-    @gen.int_range(-1000000, -1), // Only negative values
+    @gen.int_range(-1000000, -1, inclusive=false), // Only negative values
     fn(n) { n.to_double() / 1000.0 },
   )
   let config = CheckConfig::new(500, 100, 404040, 50)
@@ -1245,7 +1276,7 @@ test "prop_parse_double_negative_sign" {
 /// Property: int_pow10 exact values regression
 /// int_pow10 should return exact powers of 10 for all valid inputs
 test "prop_int_pow10_exact_values_regression" {
-  let gen = @gen.int_range(0, 12)
+  let gen = @gen.int_range(0, 12, inclusive=false)
   let config = CheckConfig::new(200, 20, 414141, 20)
   assert_check(
     "int_pow10 exact values",
@@ -1277,7 +1308,7 @@ test "prop_int_pow10_exact_values_regression" {
 /// Property: Value::Int to_string and back round-trip
 /// Converting Int to string and parsing should recover the original value
 test "prop_value_int_to_string_roundtrip" {
-  let gen = @gen.int_range(-1000000, 1000000)
+  let gen = @gen.int_range(-1000000, 1000000, inclusive=false)
   let config = CheckConfig::new(500, 100, 424242, 50)
   assert_check(
     "Value::Int to_string round-trip",
@@ -1303,7 +1334,9 @@ test "prop_value_int_to_string_roundtrip" {
 /// Property: Value::Double to_string and back round-trip
 /// Converting Double to string and parsing should recover approximately the same value
 test "prop_value_double_to_string_roundtrip" {
-  let gen = @gen.Generator::map(@gen.int_range(0, 1000000), fn(n) {
+  let gen = @gen.Generator::map(@gen.int_range(0, 1000000, inclusive=false), fn(
+    n,
+  ) {
     n.to_double() / 1000.0
   })
   let config = CheckConfig::new(500, 100, 434343, 50)
@@ -1361,7 +1394,11 @@ test "prop_value_bool_to_string_roundtrip" {
 /// Property: Value::String to_string and back round-trip
 /// String values should round-trip correctly
 test "prop_value_string_to_string_roundtrip" {
-  let gen = @gen.Generator::map(@gen.int_range(0, 1000), fn(n) { "test_\{n}" })
+  let gen = @gen.Generator::map(@gen.int_range(0, 1000, inclusive=false), fn(
+    n,
+  ) {
+    "test_\{n}"
+  })
   let config = CheckConfig::new(300, 50, 454545, 30)
   assert_check(
     "Value::String to_string round-trip",
@@ -1390,7 +1427,7 @@ test "prop_value_string_to_string_roundtrip" {
 /// Property: Value::Timestamp to_string produces valid format
 /// The output should match ISO timestamp format
 test "prop_timestamp_to_string_format" {
-  let gen = @gen.int_range(0, 86400 * 365 * 50)
+  let gen = @gen.int_range(0, 86400 * 365 * 50, inclusive=false)
   let config = CheckConfig::new(1000, 100, 464646, 50)
   assert_check(
     "Timestamp to_string produces valid ISO format",
@@ -1432,9 +1469,9 @@ test "prop_timestamp_to_string_format" {
 ///|
 /// Property: Timestamp round-trip via parse_timestamp
 test "prop_timestamp_roundtrip_via_parse" {
-  let gen = @gen.int_range(0, 23).flat_map(fn(hour) {
-    @gen.int_range(0, 59).flat_map(fn(minute) {
-      @gen.int_range(0, 59).map(fn(second) {
+  let gen = @gen.int_range(0, 23, inclusive=false).flat_map(fn(hour) {
+    @gen.int_range(0, 59, inclusive=false).flat_map(fn(minute) {
+      @gen.int_range(0, 59, inclusive=false).map(fn(second) {
         let h_str = if hour < 10 { "0\{hour}" } else { hour.to_string() }
         let min_str = if minute < 10 {
           "0\{minute}"
@@ -1468,7 +1505,7 @@ test "prop_timestamp_roundtrip_via_parse" {
 /// Property: days_to_ymd month range
 /// Month values should always be in [1, 12]
 test "prop_days_to_ymd_month_range" {
-  let gen = @gen.int_range(0, 365 * 100)
+  let gen = @gen.int_range(0, 365 * 100, inclusive=false)
   let config = CheckConfig::new(1000, 100, 484848, 50)
   assert_check(
     "days_to_ymd month is always in [1, 12]",
@@ -1489,7 +1526,7 @@ test "prop_days_to_ymd_month_range" {
 /// Property: days_to_ymd day range
 /// Day values should be in valid range for the month
 test "prop_days_to_ymd_day_range" {
-  let gen = @gen.int_range(0, 365 * 100)
+  let gen = @gen.int_range(0, 365 * 100, inclusive=false)
   let config = CheckConfig::new(1000, 100, 494949, 50)
   assert_check(
     "days_to_ymd day is valid for month",
@@ -1513,7 +1550,7 @@ test "prop_days_to_ymd_day_range" {
 /// Property: days_to_ymd leap day only in leap year
 /// February 29 should only appear in leap years
 test "prop_days_to_ymd_leap_day_only_in_leap_year" {
-  let gen = @gen.int_range(0, 365 * 100)
+  let gen = @gen.int_range(0, 365 * 100, inclusive=false)
   let config = CheckConfig::new(1000, 100, 505050, 50)
   assert_check(
     "Feb 29 only in leap years",
@@ -1538,7 +1575,7 @@ test "prop_days_to_ymd_leap_day_only_in_leap_year" {
 /// Property: days_to_ymd monotonicity
 /// Adding days should produce a non-decreasing date
 test "prop_days_to_ymd_monotonicity" {
-  let gen = @gen.int_range(0, 365 * 100 - 1)
+  let gen = @gen.int_range(0, 365 * 100 - 1, inclusive=false)
   let config = CheckConfig::new(1000, 100, 515151, 50)
   assert_check(
     "days_to_ymd is monotonic",
@@ -1570,13 +1607,17 @@ test "prop_days_to_ymd_monotonicity" {
 /// as_int should return Some only for Int values
 test "prop_value_as_int_type_safety" {
   let gen = @gen.one_of([
-    @gen.Generator::map(@gen.int_range(-100, 100), fn(n) { n.to_string() }),
-    @gen.Generator::map(@gen.int_range(-100, 100), fn(n) {
+    @gen.Generator::map(@gen.int_range(-100, 100, inclusive=false), fn(n) {
+      n.to_string()
+    }),
+    @gen.Generator::map(@gen.int_range(-100, 100, inclusive=false), fn(n) {
       (n.to_double() / 100.0).to_string()
     }),
     @gen.pure("true"),
     @gen.pure("false"),
-    @gen.Generator::map(@gen.int_range(1, 100), fn(n) { "test\{n}" }),
+    @gen.Generator::map(@gen.int_range(1, 100, inclusive=false), fn(n) {
+      "test\{n}"
+    }),
   ])
   let config = CheckConfig::new(300, 50, 525252, 30)
   assert_check(
@@ -1612,8 +1653,10 @@ test "prop_value_as_int_type_safety" {
 /// as_double should return Some only for Double values
 test "prop_value_as_double_type_safety" {
   let gen = @gen.one_of([
-    @gen.Generator::map(@gen.int_range(-100, 100), fn(n) { n.to_string() }),
-    @gen.Generator::map(@gen.int_range(-100, 100), fn(n) {
+    @gen.Generator::map(@gen.int_range(-100, 100, inclusive=false), fn(n) {
+      n.to_string()
+    }),
+    @gen.Generator::map(@gen.int_range(-100, 100, inclusive=false), fn(n) {
       (n.to_double() / 100.0).to_string()
     }),
     @gen.pure("true"),
@@ -1647,12 +1690,16 @@ test "prop_value_as_double_type_safety" {
 /// is_null should return true only for Value::Null
 test "prop_value_is_null_consistency" {
   let gen = @gen.one_of([
-    @gen.Generator::map(@gen.int_range(-100, 100), fn(n) { n.to_string() }),
-    @gen.Generator::map(@gen.int_range(-100, 100), fn(n) {
+    @gen.Generator::map(@gen.int_range(-100, 100, inclusive=false), fn(n) {
+      n.to_string()
+    }),
+    @gen.Generator::map(@gen.int_range(-100, 100, inclusive=false), fn(n) {
       (n.to_double() / 100.0).to_string()
     }),
     @gen.pure("true"),
-    @gen.Generator::map(@gen.int_range(1, 100), fn(n) { "test\{n}" }),
+    @gen.Generator::map(@gen.int_range(1, 100, inclusive=false), fn(n) {
+      "test\{n}"
+    }),
   ])
   let config = CheckConfig::new(300, 50, 545454, 30)
   assert_check(
@@ -1688,7 +1735,7 @@ test "prop_value_is_null_consistency" {
 /// Property: parse_fraction_to_micros leading zeros
 /// Leading zeros should be handled correctly
 test "prop_parse_fraction_to_micros_leading_zeros" {
-  let gen = @gen.int_range(0, 999999).map(fn(n) {
+  let gen = @gen.int_range(0, 999999, inclusive=false).map(fn(n) {
     let s = n.to_string()
     // Add leading zeros
     let mut result = s
@@ -1737,7 +1784,7 @@ test "prop_parse_fraction_to_micros_leading_zeros" {
 /// Property: parse_fraction_to_micros trailing zeros
 /// Trailing zeros should not affect the result significantly
 test "prop_parse_fraction_to_micros_trailing_zeros" {
-  let gen = @gen.int_range(0, 999).map(fn(n) {
+  let gen = @gen.int_range(0, 999, inclusive=false).map(fn(n) {
     let s = n.to_string() + "000"
     (n, s)
   })
@@ -1886,7 +1933,7 @@ test "prop_parse_date_leap_day_boundaries" {
     "parse_date handles leap day correctly",
     gen,
     fn(s) {
-      let year_str = s.clamped_view(start=0, end=4).to_string()
+      let year_str = s.clamped_view(start=0, end=4).to_owned()
       let year = parse_int(year_str)
       let is_leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
       match parse_date(s) {
@@ -1921,10 +1968,10 @@ fn shrink_string(s : String) -> Iter[String] {
   }
   let candidates : Array[String] = [""]
   if len > 1 {
-    candidates.push(s.clamped_view(start=0, end=1).to_string())
+    candidates.push(s.clamped_view(start=0, end=1).to_owned())
   }
   if len > 2 {
-    candidates.push(s.clamped_view(start=0, end=len / 2).to_string())
+    candidates.push(s.clamped_view(start=0, end=len / 2).to_owned())
   }
   candidates.iter()
 }
@@ -1933,7 +1980,7 @@ fn shrink_string(s : String) -> Iter[String] {
 /// Property: shrink_string produces shorter strings
 /// Shrunk strings should be shorter or empty
 test "prop_shrink_string_produces_shorter_strings" {
-  let gen = @gen.Generator::map(@gen.int_range(1, 100), fn(n) {
+  let gen = @gen.Generator::map(@gen.int_range(1, 100, inclusive=false), fn(n) {
     let mut s = ""
     let mut i = 0
     while i < n {

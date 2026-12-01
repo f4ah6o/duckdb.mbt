@@ -218,3 +218,131 @@ jobs:
 
       - name: Check @duckdb pins match newest matrix entries
         run: node scripts/check_duckdb_pins.mjs
+
+  targets:
+    # wasm-gc and wasm previously had no job at all, so `moon test` reported zero tests
+    # there and the repository looked greener than it was. This job runs them and fails
+    # if a target executes nothing, which is the regression that hid eleven dead files.
+    name: targets/${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ wasm-gc, wasm ]
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup MoonBit
+        run: |
+          version="$(awk '$1 == "moonbit" { print $2 }' .tool-versions)"
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | MOONBIT_INSTALL_VERSION="$version" bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Update Moon registry
+        run: moon update
+
+      - name: Check ${{ matrix.target }}
+        run: moon check --deny-warn --target ${{ matrix.target }}
+
+      - name: Test ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(moon test --target ${{ matrix.target }} 2>&1)"
+          printf '%s\n' "$out"
+          total="$(printf '%s\n' "$out" | sed -n 's/^Total tests: \([0-9][0-9]*\).*/\1/p' | tail -1)"
+          if [ -z "${total:-}" ] || [ "$total" -eq 0 ]; then
+            echo "::error::no tests executed for ${{ matrix.target }}"
+            exit 1
+          fi
+
+  engine-isolation:
+    # No libduckdb is installed here on purpose: this job is the evidence that the Pure
+    # engine and its JavaScript bundle really are independent of DuckDB and of any .wasm
+    # asset. A `.wasm` or `@duckdb/` import would still compile on the js target, so the
+    # gate inspects the built artifact and then runs it.
+    name: engine-isolation/no-libduckdb
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup MoonBit
+        run: |
+          version="$(awk '$1 == "moonbit" { print $2 }' .tool-versions)"
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | MOONBIT_INSTALL_VERSION="$version" bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Update Moon registry
+        run: moon update
+
+      - name: Assert libduckdb is absent
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ldconfig -p 2>/dev/null | grep -q libduckdb; then
+            echo "::error::libduckdb is installed; this job must not have it"
+            exit 1
+          fi
+          echo "libduckdb is not installed, as required"
+
+      - name: Check engine without DuckDB
+        run: moon check --deny-warn --target native src/engine
+
+      - name: Test engine without DuckDB
+        run: moon test --target native src/engine
+
+      - name: Check differential core without DuckDB
+        # The oracle adapter lives in its own package so that this half of the verification
+        # infrastructure needs no database at all.
+        run: moon check --deny-warn --target native src/differential
+
+      - name: Test differential core without DuckDB
+        run: moon test --target native src/differential
+
+      - name: Test recorded snapshots on js
+        run: moon test --target js src/differential
+
+      - name: Build Pure JS bundle
+        run: moon build --target js --release src/cmd/engine_demo
+
+      - name: Assert bundle isolation and run it
+        run: node scripts/check_engine_isolation.mjs
+
+  conformance-drift:
+    # Like support-matrix-drift: the dashboard is generated, so a stale CONFORMANCE.md is a
+    # review failure rather than a documentation nit.
+    name: conformance-drift
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup MoonBit
+        run: |
+          version="$(awk '$1 == "moonbit" { print $2 }' .tool-versions)"
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | MOONBIT_INSTALL_VERSION="$version" bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Update Moon registry
+        run: moon update
+
+      - name: Regenerate the conformance dashboard
+        run: scripts/conformance.sh
+
+      - name: Fail when CONFORMANCE.md drifted from the corpus run
+        run: git diff --exit-code CONFORMANCE.md

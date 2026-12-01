@@ -27,7 +27,10 @@ test "error classification: closed handle sentinel" {
   match backend_error("js", "ERR_CLOSED:connection") {
     Closed(resource~) => {
       inspect(resource, content="connection")
-      inspect(Closed(resource~).message(), content="connection is closed")
+      inspect(
+        DuckDBError::Closed(resource~).message(),
+        content="connection is closed",
+      )
     }
     err => fail("expected Closed variant, got \{err.message()}")
   }
@@ -133,8 +136,8 @@ test "error classification: native null-handle sentinels" {
 ///|
 test "error accessors: message and error_type" {
   let variants = [
-    Query("q"),
-    Prepare("p"),
+    DuckDBError::Query("q"),
+    DuckDBError::Prepare("p"),
     Bind("b"),
     Append("a"),
     Unsupported(feature="appender", backend="wasm", message="no appender"),
@@ -166,7 +169,7 @@ test "error accessors: message and error_type" {
       #|Some("catalog")
     ),
   )
-  debug_inspect(Query("x").error_type(), content="None")
+  debug_inspect(DuckDBError::Query("x").error_type(), content="None")
 }
 
 ///|

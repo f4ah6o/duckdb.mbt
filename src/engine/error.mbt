@@ -7,6 +7,7 @@
 ///
 /// The names map onto DuckDB's own error classes so the oracle adapter can classify
 /// DuckDB failures and engine failures the same way.
+#derive(Eq)
 pub(all) enum ErrorCategory {
   /// Lexer or parser rejection.
   Parser
@@ -64,6 +65,20 @@ pub fn EngineError::category(self : EngineError) -> ErrorCategory {
     InvalidInput(..) => InvalidInput
     NotSupported(..) => NotSupported
     Internal(..) => Internal
+  }
+}
+
+///|
+/// A stable name for the category, used in observation reports and snapshots.
+pub fn ErrorCategory::name(self : ErrorCategory) -> String {
+  match self {
+    Parser => "parser"
+    Binder => "binder"
+    Catalog => "catalog"
+    Conversion => "conversion"
+    InvalidInput => "invalid_input"
+    NotSupported => "not_supported"
+    Internal => "internal"
   }
 }
 

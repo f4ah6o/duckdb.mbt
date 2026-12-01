@@ -1,0 +1,29 @@
+// Native DuckDB oracle adapter.
+//
+// Split from `f4ah6o/duckdb/differential` on purpose: MoonBit imports are package-wide, so
+// keeping the oracle here is what lets the comparator, the corpus, and the recorded
+// snapshots be built and tested on a machine with no libduckdb at all.
+//
+// `unused_package`: the DuckDB import is only reachable from the native-gated files here, so
+// other targets correctly report it unused.
+warnings = "-unused_package-result_error_return"
+
+import {
+  "f4ah6o/duckdb",
+  "f4ah6o/duckdb/differential",
+  "f4ah6o/duckdb/engine",
+}
+
+// Link flags mirror `src/moon.pkg`; the oracle calls the native binding.
+
+options(
+  link: {
+    "native": {
+      "cc-link-flags": "-L/opt/homebrew/lib -Wl,-rpath,/opt/homebrew/lib -L/usr/local/lib -Wl,-rpath,/usr/local/lib -L/usr/lib -lduckdb",
+    },
+  },
+  targets: {
+    "oracle_native.mbt": [ "native" ],
+    "differential_native_wbtest.mbt": [ "native" ],
+  },
+)

@@ -1,0 +1,11 @@
+// Differential verification core: observation model, semantic comparator, corpus, and the
+// recorded snapshots every target can verify against.
+//
+// This package imports the engine only. The native DuckDB oracle lives in
+// `f4ah6o/duckdb/differential-oracle`, so that nothing here links libduckdb and the whole
+// corpus can be exercised on js, wasm-gc, and wasm without a database runtime.
+warnings = "-result_error_return"
+
+import {
+  "f4ah6o/duckdb/engine",
+}

@@ -11,7 +11,8 @@
    adapters                  |
                              +--> moonbitlang/core only
 
-   differential/  --> engine/   and   --> src/   (verification only; never shipped)
+   differential/        --> engine/            (comparator, corpus, snapshots)
+   differential_oracle/ --> engine/ + differential/ + src/   (native-only oracle)
 ```
 
 Rules:
@@ -19,8 +20,9 @@ Rules:
 1. `engine/` imports nothing from this module. It is independently buildable with
    `moon test -p f4ah6o/duckdb/engine` and never links libduckdb.
 2. `src/` may import `engine/` only at the P5 adapter boundary.
-3. `differential/` may import both; it is verification infrastructure, not a runtime
-   dependency of either.
+3. `differential/` imports the engine only, so it builds and tests with no libduckdb.
+   `differential_oracle/` may import both; it is the only place that reaches DuckDB, and it
+   is native-gated. Neither is a runtime dependency of the shipped API.
 4. No cycles. Target-specific code lives only in `src/` (native C stub, JS closures),
    never in `engine/`.
 
