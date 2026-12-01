@@ -1,0 +1,21 @@
+{
+  "source": "https://github.com/duckdb/duckdb",
+  "tag": "v2.0.1",
+  "files": [
+    {
+      "name": "test_count.test",
+      "steps": 14,
+      "queries": 3
+    },
+    {
+      "name": "test_order_by.test",
+      "steps": 31,
+      "queries": 25
+    },
+    {
+      "name": "test_sum.test",
+      "steps": 23,
+      "queries": 9
+    }
+  ]
+}
