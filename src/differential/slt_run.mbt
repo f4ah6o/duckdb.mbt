@@ -4,8 +4,9 @@ pub(all) enum SltOutcome {
   Passed
   /// The engine produced an answer, but not the recorded one.
   Mismatched(String)
-  /// The engine refused: a feature it does not implement. Visible, never counted as a pass.
-  Unsupported(String)
+  /// The engine refused: a feature it does not implement. Carries the SQL so the refusal can
+  /// become a concrete task rather than a bare count.
+  Unsupported(String, String)
   /// The step or its file could not be judged by this harness.
   Skipped(String)
 }
@@ -21,6 +22,8 @@ pub(all) struct SltReport {
   mut features : Map[String, Int32]
   /// The first few mismatches, kept for diagnosis rather than counting.
   mut samples : Array[String]
+  /// One representative SQL per refused feature, so a count can become a task.
+  mut feature_samples : Map[String, String]
 }
 
 ///|
@@ -32,6 +35,7 @@ pub fn SltReport::new() -> SltReport {
     skipped: 0,
     features: Map([], capacity=16),
     samples: [],
+    feature_samples: Map([], capacity=16),
   }
 }
 
@@ -46,7 +50,11 @@ pub fn SltReport::record(self : SltReport, outcome : SltOutcome) -> Unit {
         self.samples.push(detail)
       }
     }
-    Unsupported(feature) => {
+    Unsupported(feature, sql) => {
+      let _ = sql
+      if !self.feature_samples.contains(feature) {
+        self.feature_samples.set(feature, sql)
+      }
       self.unsupported = self.unsupported + 1
       let current = match self.features.get(feature) {
         Some(value) => value
@@ -80,7 +88,9 @@ fn slt_render(value : @engine.Scalar) -> String {
 fn slt_is_unsupported(error : @engine.EngineError) -> String? {
   match error {
     @engine.EngineError::NotSupported(feature~, ..) => Some(feature)
-    @engine.EngineError::Parse(..) => Some("parser")
+    // A single "parser" bucket hid ninety refusals behind one word. The message carries the
+    // token the grammar did not expect, which is the thing a task can act on.
+    @engine.EngineError::Parse(message~, ..) => Some("parse: " + message)
     _ => None
   }
 }
@@ -109,7 +119,7 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
           Err(error) =>
             match slt_is_unsupported(error) {
               Some(feature) => {
-                report.record(Unsupported(feature))
+                report.record(Unsupported(feature, sql))
                 diverged = Some(sql)
               }
               None => {
@@ -135,7 +145,7 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
           match db.execute(sql) {
             Err(error) =>
               match slt_is_unsupported(error) {
-                Some(feature) => report.record(Unsupported(feature))
+                Some(feature) => report.record(Unsupported(feature, sql))
                 None => report.record(Mismatched(sql + ": " + error.message()))
               }
             Ok(output) => {

@@ -90,7 +90,7 @@ pub(all) struct SltFile {
 pub(all) enum SltOutcome {
   Passed
   Mismatched(String)
-  Unsupported(String)
+  Unsupported(String, String)
   Skipped(String)
 }
 
@@ -101,6 +101,7 @@ pub(all) struct SltReport {
   mut skipped : Int32
   mut features : Map[String, Int32]
   mut samples : Array[String]
+  mut feature_samples : Map[String, String]
 }
 pub fn SltReport::judged(Self) -> Int32
 pub fn SltReport::new() -> Self

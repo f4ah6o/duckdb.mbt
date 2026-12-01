@@ -40,4 +40,14 @@ fn main {
     " skip=" +
     report.skipped.to_string(),
   )
+  // One line per refused feature, with a representative statement: the input to an
+  // auto-generated task list rather than a bare count.
+  for entry in report.features {
+    let (feature, count) = entry
+    let sample = match report.feature_samples.get(feature) {
+      Some(value) => value
+      None => ""
+    }
+    println("SLTFEATURE " + feature + " " + count.to_string() + " " + sample)
+  }
 }
