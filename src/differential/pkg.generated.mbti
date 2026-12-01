@@ -56,6 +56,7 @@ pub fn Mismatch::report(Self, String) -> String
 pub(all) struct Observation {
   names : Array[String]
   types : Array[@engine.LogicalType]
+  type_names : Array[String]
   rows : Array[Array[@engine.Scalar]]
   error : @engine.ErrorCategory?
 }
@@ -68,6 +69,7 @@ pub(all) enum Ordering {
 pub(all) struct RecordedCase {
   id : String
   names : Array[String]
+  types : Array[String]
   rows : Array[Array[@engine.Scalar]]
   error : @engine.ErrorCategory?
   unsupported : String?

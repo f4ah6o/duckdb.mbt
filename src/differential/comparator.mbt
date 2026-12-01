@@ -137,6 +137,43 @@ pub fn compare(
       }
     }
   }
+  // The oracle's own type names are authoritative: DECIMAL(2,1) and DOUBLE can hold the
+  // same value while meaning different things. If either observer could not report types,
+  // that is reported as UNSUPPORTED rather than silently treated as agreement -- a
+  // comparison that did not happen must never look like one that passed.
+  if expected.type_names.length() > 0 || actual.type_names.length() > 0 {
+    if expected.type_names.length() == 0 || actual.type_names.length() == 0 {
+      return Verdict::Unsupported(
+        feature="one observer reported no column types",
+      )
+    }
+    let names_width = if expected.type_names.length() <
+      actual.type_names.length() {
+      expected.type_names.length()
+    } else {
+      actual.type_names.length()
+    }
+    if expected.type_names.length() != actual.type_names.length() {
+      return Verdict::Mismatch({
+        reason: "column count",
+        column: None,
+        row: None,
+        expected: expected.type_names.length().to_string(),
+        actual: actual.type_names.length().to_string(),
+      })
+    }
+    for c = 0; c < names_width; c = c + 1 {
+      if expected.type_names[c].to_upper() != actual.type_names[c].to_upper() {
+        return Verdict::Mismatch({
+          reason: "column type",
+          column: Some(c),
+          row: None,
+          expected: expected.type_names[c],
+          actual: actual.type_names[c],
+        })
+      }
+    }
+  }
   if policy.ordering is Ordered {
     compare_ordered(expected, actual)
   } else {

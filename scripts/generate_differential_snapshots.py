@@ -92,6 +92,8 @@ def main() -> None:
         "  id : String",
         "  /// Column names observed from the oracle.",
         "  names : Array[String]",
+        "  /// Column SQL type names observed from the oracle, e.g. DECIMAL(2,1).",
+        "  types : Array[String]",
         "  /// Rows of typed values observed from the oracle.",
         "  rows : Array[Array[@engine.Scalar]]",
         "  /// The failure category the oracle reported, if it failed.",
@@ -118,6 +120,7 @@ def main() -> None:
             lines.append("    {")
             lines.append("      id: " + moonbit_string(name) + ",")
             lines.append("      names: [],")
+            lines.append("      types: [],")
             lines.append("      rows: [],")
             lines.append("      error: None,")
             lines.append("      unsupported: Some(" + moonbit_string(unsupported) + "),")
@@ -127,16 +130,20 @@ def main() -> None:
             lines.append("    {")
             lines.append("      id: " + moonbit_string(name) + ",")
             lines.append("      names: [],")
+            lines.append("      types: [],")
             lines.append("      rows: [],")
             lines.append("      error: Some(" + classify_error(entry["error"]) + "),")
             lines.append("      unsupported: None,")
             lines.append("    },")
             continue
         rows = entry.get("rows", [])
-        names = list(rows[0].keys()) if rows else []
+        columns = entry.get("columns", [])
+        names = [c["name"] for c in columns] if columns else (list(rows[0].keys()) if rows else [])
         lines.append("    {")
         lines.append("      id: " + moonbit_string(name) + ",")
         lines.append("      names: [" + ", ".join(moonbit_string(n) for n in names) + "],")
+        types = [c["type"] for c in columns]
+        lines.append("      types: [" + ", ".join(moonbit_string(t) for t in types) + "],")
         if rows:
             lines.append("      rows: [")
             for row in rows:
