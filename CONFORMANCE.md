@@ -59,3 +59,16 @@ case `UNSUPPORTED` (DECIMAL) and therefore visible.
 | Subqueries | UNSUPPORTED | structured `NotSupported` |
 | CTE / window functions | NOT_RUN | P3 |
 | Prepared statements | NOT_RUN | P3 |
+## CI enforcement
+
+The numbers above are only durable if a merge cannot regress them. The workflow now has
+seven jobs; the three that this project added are:
+
+| Job | Enforces |
+|---|---|
+| `targets` (wasm-gc, wasm) | those targets check and test, and **fail when a target executes zero tests** |
+| `engine-isolation` | `src/engine` checks and tests on a runner **without libduckdb**, js snapshots pass, and the built bundle contains no `.wasm`, `@duckdb/`, `node:` import, `fetch`, or `process.env` |
+
+The zero-test guard exists because eleven files in this repository were gated with an
+unsatisfiable `["and", "native", "wasm-gc"]` condition and ran nowhere, which the green
+build did not reveal (`docs/BASELINE.md`).
