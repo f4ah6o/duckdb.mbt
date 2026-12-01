@@ -14,6 +14,9 @@ pub(all) struct Table {
 /// anything the engine cannot honour rather than silently ignoring it.
 pub(all) struct Database {
   tables : Array[Table]
+  /// Rows per emitted chunk. Results must not depend on it; the chunk-size independence
+  /// test holds that invariant, which is what makes it safe to retune for performance.
+  vector_size : Int32
 }
 
 ///|
@@ -26,7 +29,21 @@ pub(all) struct QueryOutput {
 
 ///|
 pub fn Database::new() -> Database {
-  { tables: [], }
+  { tables: [], vector_size: engine_default_vector_size, }
+}
+
+///|
+/// A database whose results are emitted in chunks of `vector_size` rows.
+///
+/// Exists so the chunk-size independence test can prove that partitioning never changes an
+/// answer. A non-positive size falls back to the default rather than producing empty chunks.
+pub fn Database::with_vector_size(vector_size : Int32) -> Database {
+  let size = if vector_size > 0 {
+    vector_size
+  } else {
+    engine_default_vector_size
+  }
+  { tables: [], vector_size: size, }
 }
 
 ///|
@@ -223,7 +240,7 @@ fn execute_select(
   {
     names: limited.names,
     types: limited.types,
-    chunks: relation_to_chunks(limited, engine_default_vector_size),
+    chunks: relation_to_chunks(limited, db.vector_size),
   }
 }
 
