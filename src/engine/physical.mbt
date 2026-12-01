@@ -49,13 +49,7 @@ pub fn execute_physical(plan : PhysicalPlan) -> Relation raise EngineError {
     PhysicalFilter(input, predicate) => {
       let rel = execute_physical(input)
       let mask = eval_bound(rel, predicate)
-      let keep : Array[Int32] = []
-      for i = 0; i < rel.row_count; i = i + 1 {
-        match mask.value_at(i) {
-          Bool(true) => keep.push(i)
-          _ => ()
-        }
-      }
+      let keep = keep_true_rows(mask)
       {
         names: rel.names,
         types: rel.types,

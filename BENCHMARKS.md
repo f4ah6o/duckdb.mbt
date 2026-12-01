@@ -206,3 +206,21 @@ case exercised them before this change. The equal-cost result shows the boxing i
 not quantify what it used to cost, and inventing that figure from the generic code path would be
 a guess.
 
+## After unboxing the filter mask
+
+The predicate column was computed in typed form and then read back through `value_at`, building
+a `Scalar` for a boolean that was already a bit in a `FixedArray[Bool]`. Reading the array
+directly:
+
+| `count(*) WHERE a % 3 = 0` (100 000 rows, native) | Time |
+|---|---|
+| original baseline | 27 632 µs |
+| after columnar predicate evaluation | 9 340 µs |
+| after unboxing the mask | **8 578 µs** |
+
+3.2x over the original baseline; the last step was worth 8%. Smaller than the columnar rewrite
+because producing the mask was already cheap — the waste was entirely in reading it back.
+
+`NULL` is still not `TRUE`: a row survives `WHERE` only when its predicate is exactly true and
+valid, which the typed loop checks explicitly rather than relying on a default.
+

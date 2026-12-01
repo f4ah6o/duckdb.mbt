@@ -318,3 +318,31 @@ fn bind_sort_keys(
   }
   Some(keys)
 }
+
+///|
+/// Row indices whose predicate is exactly TRUE.
+///
+/// The predicate column has just been computed in typed form; reading it back through
+/// `value_at` builds a `Scalar` per row for a boolean that is already a bit in a
+/// `FixedArray[Bool]`. That is the same boxing this work removed from the evaluator, one step
+/// later, and it was most of what remained of the filter's cost.
+fn keep_true_rows(mask : Column) -> Array[Int32] {
+  let keep : Array[Int32] = []
+  match mask.kind {
+    Flat(ColumnData::Bool(values)) =>
+      for i = 0; i < mask.row_count(); i = i + 1 {
+        // NULL is not TRUE: only an exactly-true row survives WHERE.
+        if mask.validity.is_valid(i) && values[i.to_int()] {
+          keep.push(i)
+        }
+      }
+    _ =>
+      for i = 0; i < mask.row_count(); i = i + 1 {
+        match mask.value_at(i) {
+          Bool(true) => keep.push(i)
+          _ => ()
+        }
+      }
+  }
+  keep
+}
