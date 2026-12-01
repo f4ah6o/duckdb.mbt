@@ -35,10 +35,9 @@ options(
     "duckdb_appender_chunk_native.mbt": [ "native" ],
     "duckdb_appender_chunk_test.mbt": [ "native" ],
     "duckdb_appender_chunk_wbtest.mbt": [ "or", "native", "js" ],
-    // Excluded until the repair in issue 0009 lands: these two define `Query`, `Closed`, and
-    // other variants that collide with DuckDBError in existing tests, and they carry 34
-    // lints under --deny-warn. Tracking the exact blocker is better than shipping a gate
-    // that silently matches nothing without explanation.
+    // Excluded pending issue 0013. Enabling them compiles cleanly but leaves 39 lints under
+    // --deny-warn: 23 deprecated generator calls, 8 unused values, 5 closure syntax, and 3
+    // command variants that no test constructs. Mechanical, but it is its own change.
     "duckdb_appender_state_machine.mbt": [ "and", "native", "wasm" ],
     "duckdb_arrow_js.mbt": [ "js" ],
     "duckdb_arrow_js_wbtest.mbt": [ "js" ],

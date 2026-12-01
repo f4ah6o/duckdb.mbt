@@ -37,3 +37,29 @@ which is the file the collision currently breaks.
 
 native first, then wasm-gc; js and wasm only if the files are target-neutral.
 
+## Verified findings (2026-12-01)
+
+Enabling both files was attempted and measured; the result is recorded here so the next
+attempt starts from facts rather than guesses.
+
+**Blocking errors (8), all mechanical:**
+
+| Site | Error | Fix |
+|---|---|---|
+| `appender_state_machine.mbt:823` | `new_model.state == state` needs `Eq` | add `#derive(Eq)` |
+| `appender_state_machine.mbt:827` | `\{new_model.state}` interpolation needs `Show` | see below |
+| `connection_state_machine.mbt:426` (x2) | `\{state}`, `\{cmd}` interpolation | see below |
+| `duckdb_error_wbtest.mbt` (x4) | `Query`/`Prepare`/`Closed` ambiguous with `DuckDBError` | qualify the constructors — **already applied** |
+
+**Important:** adding `#derive(Show)` resolves the interpolation but triggers 5 new
+`deprecated_syntax` warnings, because `derive(Show)` is itself deprecated. The right fix is
+a small `state_name()`/`command_name()` helper used in the assertion messages, not
+`derive(Show)`.
+
+**Remaining lints after the errors clear (39):** 23 deprecated `@gen.int_range` calls
+(15 appender, 8 connection — `inclusive=false` preserves behaviour), 8 unused values, 5
+closures that may raise but lack a `raise` annotation, and 3 command variants
+(`AppendDouble`, `AppendString`, `AppendBool`) that no test constructs.
+
+The two entries in `src/moon.pkg` stay at their provisional exclusion until all of the above
+is done in one reviewed change.
