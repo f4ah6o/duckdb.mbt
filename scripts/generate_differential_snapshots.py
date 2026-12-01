@@ -67,6 +67,11 @@ def moonbit_scalar(value, sql_type="") -> str:
     return "@engine.Scalar::String(" + moonbit_string(str(value)) + ")"
 
 
+def step_outcome(entry):
+    if entry.get("ok"):
+        return "StepOutcome::Succeeded"
+    return "StepOutcome::Failed(" + classify_error(entry.get("error", "")) + ")"
+
 def classify_error(text: str) -> str:
     # DuckDB's own error class prefix is the most reliable signal; matching message text
     # would break on every upstream wording change.
@@ -104,6 +109,8 @@ def main() -> None:
         "  /// Column names observed from the oracle.",
         "  names : Array[String]",
         "  /// Column SQL type names observed from the oracle, e.g. DECIMAL(2,1).",
+        "  /// Outcome of each setup statement, in order.",
+        "  setup_outcomes : Array[StepOutcome]",
         "  types : Array[String]",
         "  /// Rows of typed values observed from the oracle.",
         "  rows : Array[Array[@engine.Scalar]]",
@@ -132,6 +139,7 @@ def main() -> None:
             lines.append("      id: " + moonbit_string(name) + ",")
             lines.append("      names: [],")
             lines.append("      types: [],")
+            lines.append("      setup_outcomes: [],")
             lines.append("      rows: [],")
             lines.append("      error: None,")
             lines.append("      unsupported: Some(" + moonbit_string(unsupported) + "),")
@@ -142,6 +150,7 @@ def main() -> None:
             lines.append("      id: " + moonbit_string(name) + ",")
             lines.append("      names: [],")
             lines.append("      types: [],")
+            lines.append("      setup_outcomes: [],")
             lines.append("      rows: [],")
             lines.append("      error: Some(" + classify_error(entry["error"]) + "),")
             lines.append("      unsupported: None,")
@@ -155,6 +164,8 @@ def main() -> None:
         lines.append("      names: [" + ", ".join(moonbit_string(n) for n in names) + "],")
         types = [c["type"] for c in columns]
         lines.append("      types: [" + ", ".join(moonbit_string(t) for t in types) + "],")
+        outcomes = ", ".join(step_outcome(o) for o in entry.get("setupOutcomes", []))
+        lines.append("      setup_outcomes: [" + outcomes + "],")
         if rows:
             lines.append("      rows: [")
             for row in rows:

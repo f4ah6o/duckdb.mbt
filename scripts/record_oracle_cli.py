@@ -71,6 +71,7 @@ def main() -> None:
         # statements run one at a time against a temporary database file whose state is what
         # the final query observes.
         setup = list(case.get("setup", []))
+        setup_outcomes = []
         tmpdir = tempfile.mkdtemp(prefix="duckdb-oracle-") if setup else None
         try:
             dbpath = os.path.join(tmpdir, "oracle.db") if setup else None
@@ -79,13 +80,24 @@ def main() -> None:
                 # must leave the table unchanged, and `duckdb -c "a; b"` aborts at the first
                 # error, so each statement runs on its own against one database file.
                 for statement in setup:
-                    run_sql(statement, dbpath)
+                    # Each setup statement is an observation: a statement that is meant to
+                    # fail must fail on both engines, and with the same error class.
+                    res = run_sql(statement, dbpath)
+                    if res.returncode == 0:
+                        setup_outcomes.append({"ok": True})
+                    else:
+                        setup_outcomes.append({
+                            "error": res.stderr.strip().splitlines()[0]
+                            if res.stderr
+                            else "error"
+                        })
             proc = run_sql(case["sql"], dbpath, json_output=True)
             if proc.returncode != 0:
                 recorded.append({
                     "name": case["name"],
                     "sql": case["sql"],
                     "columns": [],
+                    "setupOutcomes": setup_outcomes,
                     "error": proc.stderr.strip().splitlines()[0] if proc.stderr else "error",
                 })
                 continue
@@ -106,6 +118,7 @@ def main() -> None:
                 "name": case["name"],
                 "sql": case["sql"],
                 "columns": columns,
+                "setupOutcomes": setup_outcomes,
                 "rows": json_safe(json.loads(proc.stdout)) if proc.stdout.strip() else [],
             })
         finally:

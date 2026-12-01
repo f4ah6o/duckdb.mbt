@@ -56,10 +56,51 @@ pub fn evaluate_recorded_corpus() -> CorpusCounts {
     }
     let expected = recorded_for(recorded, case.id).unwrap()
     let db = @engine.Database::new()
-    // Setup is state establishment, not an assertion: some cases deliberately include a
-    // statement that must fail (a rejected insert has to leave the table unchanged).
+    // Setup statements are observations too. A statement that is meant to fail must fail on
+    // both engines, and with the same error class -- otherwise "the table is unchanged for
+    // the wrong reason" would pass, and a rejected statement that unexpectedly succeeded
+    // would leave a different database behind than the oracle's.
+    let engine_outcomes : Array[StepOutcome] = []
     for statement in case.setup {
-      ignore(db.execute(statement))
+      match db.execute(statement) {
+        Ok(_) => engine_outcomes.push(StepOutcome::Succeeded)
+        Err(error) =>
+          engine_outcomes.push(StepOutcome::Failed(error.category()))
+      }
+    }
+    if engine_outcomes.length() != expected.setup_outcomes.length() {
+      failed = failed + 1
+      mismatches.push(
+        (
+          case.id,
+          "setup statement count: expected " +
+          expected.setup_outcomes.length().to_string() +
+          ", executed " +
+          engine_outcomes.length().to_string(),
+        ),
+      )
+      continue
+    }
+    let mut setup_problem : String? = None
+    for i = 0; i < engine_outcomes.length(); i = i + 1 {
+      if engine_outcomes[i] != expected.setup_outcomes[i] {
+        setup_problem = Some(
+          "setup statement " +
+          (i + 1).to_string() +
+          ": expected " +
+          step_outcome_name(expected.setup_outcomes[i]) +
+          ", actual " +
+          step_outcome_name(engine_outcomes[i]),
+        )
+      }
+    }
+    match setup_problem {
+      Some(problem) => {
+        failed = failed + 1
+        mismatches.push((case.id, problem))
+        continue
+      }
+      None => ()
     }
     let candidate = observation_from_engine_result(db.execute(case.query))
     let oracle : Observation = {
@@ -87,4 +128,13 @@ pub fn evaluate_recorded_corpus() -> CorpusCounts {
     }
   }
   { total, matched, unsupported, failed, mismatches, }
+}
+
+///|
+/// Human-readable form of one setup outcome, for mismatch reports.
+fn step_outcome_name(outcome : StepOutcome) -> String {
+  match outcome {
+    Succeeded => "succeeded"
+    Failed(category) => "failed with " + category.name()
+  }
 }
