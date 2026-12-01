@@ -1,0 +1,15 @@
+{
+  "cases": "tests/differential/cases.json",
+  "recorded": "tests/differential/recorded/",
+  "profiles": [
+    "duckdb-2.0.1"
+  ],
+  "upstream": {
+    "sqlLogicTest": "not yet ingested",
+    "tpch": "planned P2",
+    "tpcds": "planned P2",
+    "sqlsmith": "planned P2",
+    "sqlancer": "planned P2"
+  },
+  "note": "Counts in CONFORMANCE.md are derived from this corpus; excluded cases require a documented reason."
+}

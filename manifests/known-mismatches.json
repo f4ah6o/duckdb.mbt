@@ -1,0 +1,17 @@
+{
+  "schema": {
+    "id": "string",
+    "classification": "IMPLEMENTATION_BUG | ORACLE_BUG | VERSION_DIFFERENCE | UNDERSPECIFIED_BEHAVIOR | COMPARATOR_BUG | HARNESS_BUG | UNSUPPORTED",
+    "seed": "integer",
+    "schemaSql": "array of strings (minimal setup)",
+    "sql": "string",
+    "expected": "observation or null",
+    "actual": "observation or null",
+    "oracleVersion": "string",
+    "target": "js | wasm-gc | wasm | native",
+    "command": "string",
+    "issue": "string"
+  },
+  "entries": [],
+  "note": "Entries are excluded from the PASS numerator and remain visible in the dashboard."
+}
