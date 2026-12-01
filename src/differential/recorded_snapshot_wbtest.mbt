@@ -16,8 +16,8 @@ test "recorded snapshots: engine matches the pinned oracle on every target" {
     fail(lines.join("\n"))
   }
   // Guards: a snapshot file that recorded nothing must not look like success.
-  inspect(counts.total, content="58")
-  inspect(counts.matched, content="58")
+  inspect(counts.total, content="61")
+  inspect(counts.matched, content="61")
   inspect(counts.unsupported, content="0")
   inspect(counts.failed, content="0")
 }

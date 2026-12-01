@@ -207,3 +207,59 @@ pub fn Column::slice(self : Column, start : Int32, length : Int32) -> Column {
   }
   { logical_type: self.logical_type, kind: ColumnKind::Flat(data), validity, }
 }
+
+///|
+/// A new column holding the rows named by `indices`, in that order.
+///
+/// Filtering, LIMIT/OFFSET and sorting are all "choose rows". Doing that on typed storage
+/// keeps every value in its own representation -- no `Scalar` is constructed, so no value is
+/// boxed just to be moved -- and carries the validity bitmap along instead of re-deriving it
+/// from NULL scalars.
+pub fn Column::gather(self : Column, indices : Array[Int32]) -> Column {
+  let length = indices.length()
+  let validity = ValidityBitmap::new(length, true)
+  for i = 0; i < length; i = i + 1 {
+    if !self.validity.is_valid(indices[i]) {
+      validity.set(i, false)
+    }
+  }
+  match self.kind {
+    Flat(data) =>
+      {
+        logical_type: self.logical_type,
+        kind: ColumnKind::Flat(
+          match data {
+            Bool(a) =>
+              ColumnData::Bool(
+                FixedArray::makei(length, fn(i) { a[indices[i]] }),
+              )
+            Int32(a) =>
+              ColumnData::Int32(
+                FixedArray::makei(length, fn(i) { a[indices[i]] }),
+              )
+            Int64(a) =>
+              ColumnData::Int64(
+                FixedArray::makei(length, fn(i) { a[indices[i]] }),
+              )
+            HugeInt(a) =>
+              ColumnData::HugeInt(Array::makei(length, fn(i) { a[indices[i]] }))
+            Decimal(a) =>
+              ColumnData::Decimal(Array::makei(length, fn(i) { a[indices[i]] }))
+            Float(a) =>
+              ColumnData::Float(
+                FixedArray::makei(length, fn(i) { a[indices[i]] }),
+              )
+            Double(a) =>
+              ColumnData::Double(
+                FixedArray::makei(length, fn(i) { a[indices[i]] }),
+              )
+            Varchar(a) =>
+              ColumnData::Varchar(Array::makei(length, fn(i) { a[indices[i]] }))
+            Blob(a) =>
+              ColumnData::Blob(Array::makei(length, fn(i) { a[indices[i]] }))
+          },
+        ),
+        validity,
+      }
+  }
+}

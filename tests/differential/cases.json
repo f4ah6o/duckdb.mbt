@@ -594,6 +594,36 @@
         "compareTypes": false,
         "compareNames": false
       }
+    },
+    {
+      "name": "order_by_equal_keys_stable",
+      "sql": "select a, b from (values (1, 'x'), (1, 'y'), (2, 'z')) as t(a, b) order by a",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "order_by_composite_keys",
+      "sql": "select a, b from (values (2, 'y'), (1, 'b'), (1, 'a'), (2, 'x')) as t(a, b) order by a desc, b",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "order_by_nulls_first",
+      "sql": "select a from (values (2), (null), (1)) as t(a) order by a nulls first",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
     }
   ]
 }

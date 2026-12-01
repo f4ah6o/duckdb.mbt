@@ -1,0 +1,83 @@
+///|
+/// Build a database with one table of `n` rows.
+fn stream_fixture(n : Int32) -> Database {
+  let db = Database::new()
+  ignore(db.execute("create table t (a integer)"))
+  let mut sql = "insert into t values "
+  for i = 0; i < n; i = i + 1 {
+    if i > 0 {
+      sql = sql + ", "
+    }
+    sql = sql + "(" + i.to_string() + ")"
+  }
+  ignore(db.execute(sql))
+  db
+}
+
+///|
+/// A limited pull-based query must return exactly the limit, in one chunk.
+test "stream: LIMIT stops the scan" {
+  let db = stream_fixture(5000)
+  let stream = match db.stream("select a from t limit 10") {
+    Ok(value) => value
+    Err(error) => fail("stream refused: " + error.message())
+  }
+  let chunk = match stream.next_chunk() {
+    Some(value) => value
+    None => fail("no chunk produced")
+  }
+  inspect(chunk.row_count, content="10")
+  // The whole table is 5 000 rows; a pull-based limit must not read past the first batch.
+  inspect(stream.cursor < 5000, content="true")
+  match stream.next_chunk() {
+    None => ()
+    Some(_) => fail("the stream produced a second chunk past its limit")
+  }
+}
+
+///|
+/// Draining the stream must agree with the materialising path.
+test "stream: drained result matches execute" {
+  // Larger than one vector (2048 rows) so the stream genuinely emits several chunks.
+  let db = stream_fixture(5000)
+  let expected = match db.execute("select a from t where a % 7 = 0") {
+    Ok(output) => output
+    Err(error) => fail("execute failed: " + error.message())
+  }
+  let mut expected_rows = 0
+  for chunk in expected.chunks {
+    expected_rows = expected_rows + chunk.row_count
+  }
+  let stream = match db.stream("select a from t where a % 7 = 0") {
+    Ok(value) => value
+    Err(error) => fail("stream refused: " + error.message())
+  }
+  let mut streamed_rows = 0
+  let mut chunks = 0
+  while true {
+    match stream.next_chunk() {
+      Some(chunk) => {
+        streamed_rows = streamed_rows + chunk.row_count
+        chunks = chunks + 1
+      }
+      None => break
+    }
+  }
+  inspect(streamed_rows, content=expected_rows.to_string())
+  // More than one chunk means the stream really emitted incrementally.
+  inspect(chunks > 1, content="true")
+}
+
+///|
+/// Blocking operators are refused explicitly, never streamed incorrectly.
+test "stream: blocking operators are refused" {
+  let db = stream_fixture(10)
+  match db.stream("select a from t order by a") {
+    Ok(_) => fail("ORDER BY was accepted by the pull-based path")
+    Err(_) => ()
+  }
+  match db.stream("select count(*) as n from t") {
+    Ok(_) => fail("an aggregate was accepted by the pull-based path")
+    Err(_) => ()
+  }
+}

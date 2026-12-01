@@ -10,20 +10,22 @@
 pub(all) struct Relation {
   names : Array[String]
   types : Array[LogicalType]
-  data : Array[Array[Scalar]]
+  /// Typed contiguous storage: one column per result column, each with its own validity
+  /// bitmap. Rows are never materialised as `Scalar` arrays on the operator path.
+  columns : Array[Column]
   row_count : Int32
 }
 
 ///|
 /// A relation with no columns and `row_count` rows. Used for `SELECT` without `FROM`.
 pub fn Relation::unit(row_count : Int32) -> Relation {
-  { names: [], types: [], data: [], row_count, }
+  { names: [], types: [], columns: [], row_count, }
 }
 
 ///|
 /// A relation with no columns and no rows.
 pub fn Relation::empty() -> Relation {
-  { names: [], types: [], data: [], row_count: 0, }
+  { names: [], types: [], columns: [], row_count: 0, }
 }
 
 ///|
@@ -140,4 +142,49 @@ pub fn column_from_scalars(
     Null | Unknown => ColumnData::Bool(FixedArray::make(n, false))
   }
   Column::from_data_with_validity(logical_type, data, validity)
+}
+
+///|
+/// A relation built from row-major scalars.
+///
+/// Row-major input survives only at the edges -- table load, `VALUES`, aggregate output --
+/// where the values genuinely arrive as rows. Everything between operators is columnar, and
+/// this is the single place that conversion is allowed to happen.
+pub fn Relation::from_rows(
+  names : Array[String],
+  types : Array[LogicalType],
+  rows : Array[Array[Scalar]],
+) -> Relation {
+  let n = rows.length()
+  let columns : Array[Column] = []
+  for c = 0; c < types.length(); c = c + 1 {
+    let values : Array[Scalar] = Array::makei(n, fn(i) {
+      if c < rows[i].length() {
+        rows[i][c]
+      } else {
+        Scalar::Null
+      }
+    })
+    columns.push(column_from_scalars(types[c], values))
+  }
+  { names, types, columns, row_count: n, }
+}
+
+///|
+/// A relation built from column-major scalars, one array per column.
+///
+/// `VALUES` produces column-major data already (it has to unify each column's type), so this
+/// avoids transposing twice.
+pub fn Relation::from_columns(
+  names : Array[String],
+  types : Array[LogicalType],
+  data : Array[Array[Scalar]],
+) -> Relation {
+  let columns : Array[Column] = []
+  for c = 0; c < types.length(); c = c + 1 {
+    let values = if c < data.length() { data[c] } else { [] }
+    columns.push(column_from_scalars(types[c], values))
+  }
+  let row_count = if data.length() == 0 { 0 } else { data[0].length() }
+  { names, types, columns, row_count, }
 }

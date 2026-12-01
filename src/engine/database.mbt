@@ -255,12 +255,14 @@ fn build_source(
     Some(TableRef(name~, ..)) =>
       match db.find_table(name) {
         Some(table) =>
-          {
-            names: table.columns,
-            types: table.types,
-            data: transpose_rows(table.rows, table.columns.length()),
-            row_count: table.rows.length(),
-          }
+          // `transpose_rows` yields column-major data, which is what the columnar
+          // constructor takes; passing it to the row-major one silently produced empty
+          // tables, which the corpus caught immediately.
+          Relation::from_columns(
+            table.columns,
+            table.types,
+            transpose_rows(table.rows, table.columns.length()),
+          )
         None =>
           raise EngineError::Catalog(
             message="table '" + name + "' does not exist",
@@ -327,7 +329,7 @@ fn eval_values(
   } else {
     Array::makei(width, fn(i) { "column" + (i + 1).to_string() })
   }
-  { names, types, data, row_count: rows.length(), }
+  Relation::from_columns(names, types, data)
 }
 
 ///|
@@ -359,10 +361,13 @@ fn unify_types(types : Array[LogicalType]) -> LogicalType raise EngineError {
 ///|
 /// Apply WHERE, keeping rows whose predicate is exactly TRUE.
 fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError {
-  let mask = eval_expr(rel, predicate)
-  if mask.logical_type != Boolean {
+  // Bind before reading: an unknown column or a non-boolean predicate must fail before a single
+  // row is touched, not halfway through a scan.
+  let bound = bind_expr({ names: rel.names, types: rel.types, }, predicate)
+  if bound.bound_type() != Boolean {
     raise EngineError::Binder(message="WHERE condition must be BOOLEAN")
   }
+  let mask = eval_bound(rel, bound)
   let keep : Array[Int32] = []
   for i = 0; i < rel.row_count; i = i + 1 {
     match mask.value_at(i) {
@@ -370,15 +375,15 @@ fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError 
       _ => ()
     }
   }
-  let data : Array[Array[Scalar]] = []
-  for c = 0; c < rel.data.length(); c = c + 1 {
-    let column : Array[Scalar] = []
-    for i in keep {
-      column.push(rel.data[c][i])
-    }
-    data.push(column)
+  // Choosing rows is a typed gather: values stay in their own representation and the
+  // validity bitmap comes along, so filtering never constructs a Scalar per cell.
+  let gathered = rel.columns.map(fn(column) { column.gather(keep) })
+  {
+    names: rel.names,
+    types: rel.types,
+    columns: gathered,
+    row_count: keep.length(),
   }
-  { names: rel.names, types: rel.types, data, row_count: keep.length(), }
 }
 
 ///|
@@ -401,7 +406,9 @@ fn project(
 ) -> Relation raise EngineError {
   let names : Array[String] = []
   let types : Array[LogicalType] = []
-  let data : Array[Array[Scalar]] = []
+  // Projection keeps typed columns end to end. A star column is shared, not copied; an
+  // expression column already arrives typed from the evaluator.
+  let columns : Array[Column] = []
   let mut position = 0
   for item in items {
     match item {
@@ -409,22 +416,26 @@ fn project(
         for c = 0; c < rel.names.length(); c = c + 1 {
           names.push(rel.names[c])
           types.push(rel.types[c])
-          data.push(rel.data[c])
+          columns.push(rel.columns[c])
         }
       Item(expr~, as_name~) => {
-        let column = eval_expr(rel, expr)
+        // Bind once here rather than re-resolving names on every evaluation.
+        let column = eval_bound(
+          rel,
+          bind_expr({ names: rel.names, types: rel.types, }, expr),
+        )
         let name = match as_name {
           Some(value) => value
           None => default_output_name(expr, position)
         }
         names.push(name)
         types.push(column.logical_type)
-        data.push(Array::makei(rel.row_count, fn(i) { column.value_at(i) }))
+        columns.push(column)
       }
     }
     position = position + 1
   }
-  { names, types, data, row_count: rel.row_count, }
+  { names, types, columns, row_count: rel.row_count, }
 }
 
 ///|
@@ -457,15 +468,8 @@ fn apply_limit(
   let start = if skip > rel.row_count { rel.row_count } else { skip }
   let available = rel.row_count - start
   let count = if take > available { available } else { take }
-  let data : Array[Array[Scalar]] = []
-  for c = 0; c < rel.data.length(); c = c + 1 {
-    let column : Array[Scalar] = []
-    for i = 0; i < count; i = i + 1 {
-      column.push(rel.data[c][start + i])
-    }
-    data.push(column)
-  }
-  { names: rel.names, types: rel.types, data, row_count: count, }
+  let gathered = rel.columns.map(fn(column) { column.slice(start, count) })
+  { names: rel.names, types: rel.types, columns: gathered, row_count: count, }
 }
 
 ///|
@@ -506,11 +510,7 @@ fn relation_to_chunks(
     }
     let columns : Array[Column] = []
     for c = 0; c < rel.types.length(); c = c + 1 {
-      let values : Array[Scalar] = []
-      for i = 0; i < length; i = i + 1 {
-        values.push(rel.data[c][start + i])
-      }
-      columns.push(column_from_scalars(rel.types[c], values))
+      columns.push(rel.columns[c].slice(start, length))
     }
     match Chunk::make(rel.types, columns) {
       Ok(chunk) => chunks.push(chunk)
@@ -559,8 +559,11 @@ fn apply_order_by(
   let key_columns : Array[Column] = []
   let descending : Array[Bool] = []
   let nulls_first : Array[Bool] = []
+  let sort_schema : Schema = { names: rel.names, types: rel.types, }
   for key in keys {
-    key_columns.push(eval_expr(rel, key.expr))
+    // SORT keys bind before any comparison: an unknown column in ORDER BY must fail before the
+    // sort starts, not during the comparison that first touches it.
+    key_columns.push(eval_bound(rel, bind_expr(sort_schema, key.expr)))
     descending.push(key.descending)
     // DuckDB's default is NULLS LAST in both directions (oracle-checked).
     nulls_first.push(
@@ -570,44 +573,112 @@ fn apply_order_by(
       },
     )
   }
-  let order : Array[Int32] = Array::makei(rel.row_count, fn(i) { i })
-  for i = 1; i < order.length(); i = i + 1 {
-    let current = order[i]
-    let mut j = i - 1
-    while j >= 0 {
-      let mut comparison = 0
-      for k = 0; k < key_columns.length(); k = k + 1 {
-        let a = key_columns[k].value_at(order[j])
-        let b = key_columns[k].value_at(current)
-        // NULL placement is absolute, not relative to the direction: DuckDB's default puts
-        // NULLs last for DESC too, so negating a NULL comparison would move them first.
-        let c = if a.is_null() || b.is_null() {
-          compare_for_sort(a, b, nulls_first[k])
-        } else if descending[k] {
-          -compare_for_sort(a, b, nulls_first[k])
+  let order = sort_row_indices(
+    rel.row_count,
+    key_columns,
+    descending,
+    nulls_first,
+  )
+  let gathered = rel.columns.map(fn(column) { column.gather(order) })
+  {
+    names: rel.names,
+    types: rel.types,
+    columns: gathered,
+    row_count: rel.row_count,
+  }
+}
+
+///|
+/// Compare the rows at two indices under the ORDER BY key specification.
+///
+/// NULL placement is absolute, not relative to the direction: DuckDB's default puts NULLs last
+/// for DESC too, so negating a NULL comparison would move them to the front.
+fn compare_row_indices(
+  key_columns : Array[Column],
+  descending : Array[Bool],
+  nulls_first : Array[Bool],
+  a_index : Int32,
+  b_index : Int32,
+) -> Int32 {
+  for k = 0; k < key_columns.length(); k = k + 1 {
+    let a = key_columns[k].value_at(a_index)
+    let b = key_columns[k].value_at(b_index)
+    let c = if a.is_null() || b.is_null() {
+      compare_for_sort(a, b, nulls_first[k])
+    } else if descending[k] {
+      -compare_for_sort(a, b, nulls_first[k])
+    } else {
+      compare_for_sort(a, b, nulls_first[k])
+    }
+    if c != 0 {
+      return c
+    }
+  }
+  0
+}
+
+///|
+/// Sort row indices with a stable bottom-up merge sort.
+///
+/// Why not the insertion sort this replaced: it was O(n^2), and the baseline measured it at
+/// 1.35 s for 4 000 rows and effectively unmeasurable at 100 000. Merge sort is O(n log n) and
+/// stable, so equal keys keep their input order -- the same guarantee the insertion sort gave,
+/// which SQL does not require but several existing results depend on.
+fn sort_row_indices(
+  row_count : Int32,
+  key_columns : Array[Column],
+  descending : Array[Bool],
+  nulls_first : Array[Bool],
+) -> Array[Int32] {
+  let n = row_count.to_int()
+  let order : Array[Int32] = Array::makei(row_count, fn(i) { i })
+  if n <= 1 {
+    return order
+  }
+  let buffer : Array[Int32] = Array::make(row_count, 0)
+  let mut width = 1
+  while width < n {
+    let mut start = 0
+    while start < n {
+      let middle = if start + width < n { start + width } else { n }
+      let end = if start + 2 * width < n { start + 2 * width } else { n }
+      let mut left = start
+      let mut right = middle
+      let mut out = start
+      while left < middle && right < end {
+        // `<= 0` keeps the left run first on ties, which is what makes this stable.
+        if compare_row_indices(
+            key_columns,
+            descending,
+            nulls_first,
+            order[left].to_int(),
+            order[right].to_int(),
+          ) <=
+          0 {
+          buffer[out] = order[left]
+          left = left + 1
         } else {
-          compare_for_sort(a, b, nulls_first[k])
+          buffer[out] = order[right]
+          right = right + 1
         }
-        if c != 0 {
-          comparison = c
-          break
-        }
+        out = out + 1
       }
-      if comparison <= 0 {
-        break
+      while left < middle {
+        buffer[out] = order[left]
+        left = left + 1
+        out = out + 1
       }
-      order[j + 1] = order[j]
-      j = j - 1
+      while right < end {
+        buffer[out] = order[right]
+        right = right + 1
+        out = out + 1
+      }
+      start = start + 2 * width
     }
-    order[j + 1] = current
-  }
-  let data : Array[Array[Scalar]] = []
-  for c = 0; c < rel.data.length(); c = c + 1 {
-    let column : Array[Scalar] = []
-    for source in order {
-      column.push(rel.data[c][source])
+    for i = 0; i < n; i = i + 1 {
+      order[i] = buffer[i]
     }
-    data.push(column)
+    width = width * 2
   }
-  { names: rel.names, types: rel.types, data, row_count: rel.row_count, }
+  order
 }

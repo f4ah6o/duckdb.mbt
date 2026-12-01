@@ -302,5 +302,6 @@ pub fn execute_aggregate(
     }
     position = position + 1
   }
-  { names, types, data, row_count: groups.length(), }
+  // `data` is column-major here: one array per output column, already in group order.
+  Relation::from_columns(names, types, data)
 }

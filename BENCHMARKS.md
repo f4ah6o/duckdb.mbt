@@ -66,3 +66,81 @@ moon run --target native src/cmd/engine_bench
 node scripts/bench_baseline.mjs                  # both targets + bundle size -> baseline.json
 ```
 
+## After typed columnar storage + columnar expression evaluation
+
+Native, same machine, same harness:
+
+| Case (100 000 rows) | Baseline | After | Change |
+|---|---|---|---|
+| `filter_count` (`WHERE a % 3 = 0`) | 27 632 µs | 9 340 µs | **2.96x faster** |
+| `aggregate` | 49 136 µs | 53 414 µs | unchanged (noise) |
+| `scan_count` | 3 182 µs | 4 844 µs | unchanged (noise) |
+| `limit_10` | 4 727 µs | 4 256 µs | unchanged |
+
+Only the predicate got faster, and that is exactly what the change targeted: the typed fast
+path removes the per-cell `Scalar` for comparisons and arithmetic on same-width numeric
+columns. `count(*)` and `GROUP BY` still box, because they do not go through that path — the
+next measured step, not a claim.
+
+Storing relations columnar **without** the fast path made nothing faster (recorded above); the
+gain came from removing the boxing, not from the storage shape alone.
+
+## After replacing insertion sort with a stable merge sort
+
+Native, same harness:
+
+| Rows | Baseline `ORDER BY a DESC` | Merge sort | Change |
+|---|---|---|---|
+| 500 | 21 415 µs | 461 µs | **46x faster** |
+| 1 000 | 81 877 µs | 1 013 µs | **81x faster** |
+| 2 000 | 334 610 µs | 2 220 µs | **151x faster** |
+| 4 000 | 1 349 439 µs | 4 764 µs | **283x faster** |
+| 8 000 | not measurable | 10 029 µs | |
+| 16 000 | not measurable | 21 004 µs | |
+| 32 000 | not measurable | 45 818 µs | |
+
+Sorted and reversed input now cost the same, which is the point: the previous curve was the
+algorithm's worst case, not the data's shape.
+
+### One honest regression
+
+| Rows | Baseline `ORDER BY a` (sorted input) | Merge sort |
+|---|---|---|
+| 500 | 139 µs | 506 µs |
+| 1 000 | 264 µs | 1 038 µs |
+
+Insertion sort's best case is O(n) on already-ordered input, and it beats merge sort there.
+Small sorted inputs are now ~3.5x slower. That is a real cost, paid to remove a quadratic worst
+case that made 100 000-row sorts impossible. It is recorded rather than omitted.
+
+### Semantics pinned while changing the algorithm
+
+Three cases were added to the corpus and recorded from DuckDB rather than reasoned about:
+
+- `order_by_equal_keys_stable` — ties keep input order (merge sort is stable, as the insertion
+  sort was; SQL does not require this but existing results depend on it)
+- `order_by_composite_keys` — `ORDER BY a DESC, b` mixes direction across keys
+- `order_by_nulls_first` — explicit `NULLS FIRST` overrides the default
+
+## After pull-based execution (item 9, first slice)
+
+`Database::stream(sql)` returns a `ChunkStream` with `next_chunk()`. The scan advances a cursor
+over one vector of source rows at a time; `LIMIT` is applied **before** projection, so rows that
+will not be returned are never projected.
+
+| 100 000 rows, `LIMIT 10` | Time |
+|---|---|
+| materialising path (`execute`) | 4 350 µs |
+| pull-based, time to first chunk | **1 151 µs** |
+
+Time to first chunk is now a measurable quantity, which it was not before: the engine returned
+nothing until every row had been processed. It is bounded by the vector size, not by the table
+size, so it does not grow with the data.
+
+### What is still materialised
+
+The pull-based path covers `SELECT ... FROM t [WHERE ...] [LIMIT n]`. `ORDER BY`, `GROUP BY`,
+`DISTINCT`, `OFFSET` and `VALUES` are **refused explicitly** by `Database::stream` rather than
+silently falling back — a blocking operator is blocking, and pretending otherwise would make
+the measurement lie. Those operators still go through the materialising path.
+

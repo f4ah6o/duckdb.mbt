@@ -1,0 +1,257 @@
+///|
+/// Typed binary evaluation for the common numeric shapes.
+///
+/// Why this exists: the generic path evaluates one row at a time, producing a `Scalar` per cell
+/// only to convert it straight back into a column. That boxing is the dominant cost of the
+/// engine's hot path, and P0 item 6 requires it to leave.
+///
+/// The fast path is deliberately narrow: same-width numeric columns and the operators the
+/// benchmarks and the corpus actually exercise. Anything else falls back to the boxing path. A
+/// fallback that is chosen rather than forgotten is acceptable; a fast path that quietly
+/// disagreed would not be, so the corpus runs every case on every target.
+fn binary_column_fast(
+  op : BinaryOp,
+  left : Column,
+  right : Column,
+) -> Column? raise EngineError {
+  match (left.kind, right.kind) {
+    (Flat(ColumnData::Int32(a)), Flat(ColumnData::Int32(b))) =>
+      if integer_op_supported(op) {
+        Some(int32_binary(op, left, right, a, b))
+      } else {
+        None
+      }
+    (Flat(ColumnData::Int64(a)), Flat(ColumnData::Int64(b))) =>
+      if integer_op_supported(op) {
+        Some(int64_binary(op, left, right, a, b))
+      } else {
+        None
+      }
+    (Flat(ColumnData::Double(a)), Flat(ColumnData::Double(b))) =>
+      if float_op_supported(op) {
+        Some(double_binary(op, left, right, a, b))
+      } else {
+        None
+      }
+    _ => None
+  }
+}
+
+///|
+/// Operators the typed integer path implements. Integer `/` is excluded on purpose: SQL
+/// integer division differs from the floating-point operation, so the generic path keeps
+/// owning it until it is ported deliberately.
+fn integer_op_supported(op : BinaryOp) -> Bool {
+  match op {
+    Add | Subtract | Multiply | Modulo => true
+    Eq | NotEq | Lt | LtEq | Gt | GtEq => true
+    _ => false
+  }
+}
+
+///|
+fn float_op_supported(op : BinaryOp) -> Bool {
+  match op {
+    Add | Subtract | Multiply | Divide => true
+    Eq | NotEq | Lt | LtEq | Gt | GtEq => true
+    _ => false
+  }
+}
+
+///|
+fn is_comparison(op : BinaryOp) -> Bool {
+  match op {
+    Eq | NotEq | Lt | LtEq | Gt | GtEq => true
+    _ => false
+  }
+}
+
+///|
+/// A row is NULL when either input is NULL.
+fn binary_validity(left : Column, right : Column) -> ValidityBitmap {
+  let n = left.row_count()
+  let validity = ValidityBitmap::new(n, true)
+  for i = 0; i < n; i = i + 1 {
+    if !left.validity.is_valid(i) || !right.validity.is_valid(i) {
+      validity.set(i, false)
+    }
+  }
+  validity
+}
+
+///|
+fn int32_compare(op : BinaryOp, a : Int32, b : Int32) -> Bool {
+  match op {
+    Eq => a == b
+    NotEq => a != b
+    Lt => a < b
+    LtEq => a <= b
+    Gt => a > b
+    _ => a >= b
+  }
+}
+
+///|
+fn int64_compare(op : BinaryOp, a : Int64, b : Int64) -> Bool {
+  match op {
+    Eq => a == b
+    NotEq => a != b
+    Lt => a < b
+    LtEq => a <= b
+    Gt => a > b
+    _ => a >= b
+  }
+}
+
+///|
+fn double_compare(op : BinaryOp, a : Double, b : Double) -> Bool {
+  match op {
+    Eq => a == b
+    NotEq => a != b
+    Lt => a < b
+    LtEq => a <= b
+    Gt => a > b
+    _ => a >= b
+  }
+}
+
+///|
+fn int32_binary(
+  op : BinaryOp,
+  left : Column,
+  right : Column,
+  a : FixedArray[Int32],
+  b : FixedArray[Int32],
+) -> Column raise EngineError {
+  let n = left.row_count()
+  let validity = binary_validity(left, right)
+  if is_comparison(op) {
+    let data = FixedArray::make(n, false)
+    for i = 0; i < n; i = i + 1 {
+      data[i] = int32_compare(op, a[i], b[i])
+    }
+    {
+      logical_type: Boolean,
+      kind: ColumnKind::Flat(ColumnData::Bool(data)),
+      validity,
+    }
+  } else {
+    let data = FixedArray::make(n, 0)
+    for i = 0; i < n; i = i + 1 {
+      data[i] = match op {
+        Add => a[i] + b[i]
+        Subtract => a[i] - b[i]
+        Multiply => a[i] * b[i]
+        Modulo =>
+          if b[i] == 0 {
+            // Oracle-checked: integer modulo by zero is an error in DuckDB 2.x, not NULL.
+            raise EngineError::InvalidInput(message="division by zero")
+          } else {
+            a[i] % b[i]
+          }
+        _ =>
+          raise EngineError::NotSupported(
+            feature="columnar binary operator",
+            detail="the typed fast path covers comparisons, Add, Subtract, Multiply, Modulo and Divide only; the generic path handles the rest",
+          )
+      }
+    }
+    {
+      logical_type: Integer,
+      kind: ColumnKind::Flat(ColumnData::Int32(data)),
+      validity,
+    }
+  }
+}
+
+///|
+fn int64_binary(
+  op : BinaryOp,
+  left : Column,
+  right : Column,
+  a : FixedArray[Int64],
+  b : FixedArray[Int64],
+) -> Column raise EngineError {
+  let n = left.row_count()
+  let validity = binary_validity(left, right)
+  if is_comparison(op) {
+    let data = FixedArray::make(n, false)
+    for i = 0; i < n; i = i + 1 {
+      data[i] = int64_compare(op, a[i], b[i])
+    }
+    {
+      logical_type: Boolean,
+      kind: ColumnKind::Flat(ColumnData::Bool(data)),
+      validity,
+    }
+  } else {
+    let data = FixedArray::make(n, 0L)
+    for i = 0; i < n; i = i + 1 {
+      data[i] = match op {
+        Add => a[i] + b[i]
+        Subtract => a[i] - b[i]
+        Multiply => a[i] * b[i]
+        Modulo =>
+          if b[i] == 0L {
+            raise EngineError::InvalidInput(message="division by zero")
+          } else {
+            a[i] % b[i]
+          }
+        _ =>
+          raise EngineError::NotSupported(
+            feature="columnar binary operator",
+            detail="the typed fast path covers comparisons, Add, Subtract, Multiply, Modulo and Divide only; the generic path handles the rest",
+          )
+      }
+    }
+    {
+      logical_type: BigInt,
+      kind: ColumnKind::Flat(ColumnData::Int64(data)),
+      validity,
+    }
+  }
+}
+
+///|
+fn double_binary(
+  op : BinaryOp,
+  left : Column,
+  right : Column,
+  a : FixedArray[Double],
+  b : FixedArray[Double],
+) -> Column raise EngineError {
+  let n = left.row_count()
+  let validity = binary_validity(left, right)
+  if is_comparison(op) {
+    let data = FixedArray::make(n, false)
+    for i = 0; i < n; i = i + 1 {
+      data[i] = double_compare(op, a[i], b[i])
+    }
+    {
+      logical_type: Boolean,
+      kind: ColumnKind::Flat(ColumnData::Bool(data)),
+      validity,
+    }
+  } else {
+    let data = FixedArray::make(n, 0.0)
+    for i = 0; i < n; i = i + 1 {
+      data[i] = match op {
+        Add => a[i] + b[i]
+        Subtract => a[i] - b[i]
+        Multiply => a[i] * b[i]
+        // Oracle-checked: floating point division by zero yields infinity, not an error.
+        Divide => a[i] / b[i]
+        _ =>
+          raise EngineError::NotSupported(
+            feature="columnar binary operator",
+            detail="the typed fast path covers comparisons, Add, Subtract, Multiply, Modulo and Divide only; the generic path handles the rest",
+          )
+      }
+    }
+    {
+      logical_type: Double,
+      kind: ColumnKind::Flat(ColumnData::Double(data)),
+      validity,
+    }
+  }
+}

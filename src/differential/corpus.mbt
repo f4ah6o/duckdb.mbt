@@ -104,6 +104,19 @@ pub fn p1_corpus() -> Array[DiffCase] {
       "comparison_boundaries", "select 1 < 2 as a, 2 <= 2 as b, 2 >= 3 as c, 1 <> 1 as d",
     ),
 
+    // Ordering semantics that the sort algorithm must preserve: stability on equal keys,
+    // composite keys with mixed direction, and explicit NULLS FIRST. Each was recorded from
+    // DuckDB rather than asserted from reading the SQL standard.
+    case_of(
+      "order_by_equal_keys_stable", "select a, b from (values (1, 'x'), (1, 'y'), (2, 'z')) as t(a, b) order by a",
+    ),
+    case_of(
+      "order_by_composite_keys", "select a, b from (values (2, 'y'), (1, 'b'), (1, 'a'), (2, 'x')) as t(a, b) order by a desc, b",
+    ),
+    case_of(
+      "order_by_nulls_first", "select a from (values (2), (null), (1)) as t(a) order by a nulls first",
+    ),
+
     // Error categories. Errors are compared by class, never by message text, so these pin
     // the classification rather than the wording: a missing column is a BINDER error, a
     // missing table is CATALOG, and a failed cast is CONVERSION. The engine originally

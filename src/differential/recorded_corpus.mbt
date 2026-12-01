@@ -612,5 +612,45 @@ pub fn recorded_cases() -> Array[RecordedCase] {
       error: Some(@engine.ErrorCategory::Catalog),
       unsupported: None,
     },
+    {
+      id: "order_by_equal_keys_stable",
+      names: ["a", "b"],
+      types: ["INTEGER", "VARCHAR"],
+      setup_outcomes: [],
+      rows: [
+        [@engine.Scalar::Int(1L), @engine.Scalar::String("x")],
+        [@engine.Scalar::Int(1L), @engine.Scalar::String("y")],
+        [@engine.Scalar::Int(2L), @engine.Scalar::String("z")],
+      ],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "order_by_composite_keys",
+      names: ["a", "b"],
+      types: ["INTEGER", "VARCHAR"],
+      setup_outcomes: [],
+      rows: [
+        [@engine.Scalar::Int(2L), @engine.Scalar::String("x")],
+        [@engine.Scalar::Int(2L), @engine.Scalar::String("y")],
+        [@engine.Scalar::Int(1L), @engine.Scalar::String("a")],
+        [@engine.Scalar::Int(1L), @engine.Scalar::String("b")],
+      ],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "order_by_nulls_first",
+      names: ["a"],
+      types: ["INTEGER"],
+      setup_outcomes: [],
+      rows: [
+        [@engine.Scalar::Null],
+        [@engine.Scalar::Int(1L)],
+        [@engine.Scalar::Int(2L)],
+      ],
+      error: None,
+      unsupported: None,
+    },
   ]
 }

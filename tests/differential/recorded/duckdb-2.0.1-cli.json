@@ -1098,6 +1098,90 @@
       "columns": [],
       "setupOutcomes": [],
       "error": "Catalog Error: Table with name missing_table does not exist!"
+    },
+    {
+      "name": "order_by_equal_keys_stable",
+      "sql": "select a, b from (values (1, 'x'), (1, 'y'), (2, 'z')) as t(a, b) order by a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        },
+        {
+          "name": "b",
+          "type": "VARCHAR"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": 1,
+          "b": "x"
+        },
+        {
+          "a": 1,
+          "b": "y"
+        },
+        {
+          "a": 2,
+          "b": "z"
+        }
+      ]
+    },
+    {
+      "name": "order_by_composite_keys",
+      "sql": "select a, b from (values (2, 'y'), (1, 'b'), (1, 'a'), (2, 'x')) as t(a, b) order by a desc, b",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        },
+        {
+          "name": "b",
+          "type": "VARCHAR"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": 2,
+          "b": "x"
+        },
+        {
+          "a": 2,
+          "b": "y"
+        },
+        {
+          "a": 1,
+          "b": "a"
+        },
+        {
+          "a": 1,
+          "b": "b"
+        }
+      ]
+    },
+    {
+      "name": "order_by_nulls_first",
+      "sql": "select a from (values (2), (null), (1)) as t(a) order by a nulls first",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": null
+        },
+        {
+          "a": 1
+        },
+        {
+          "a": 2
+        }
+      ]
     }
   ]
 }

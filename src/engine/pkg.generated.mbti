@@ -10,6 +10,8 @@ import {
 // Values
 pub fn binary_result_type(BinaryOp, LogicalType, LogicalType) -> LogicalType raise EngineError
 
+pub fn bind_expr(Schema, Expr) -> BoundExpr raise EngineError
+
 pub fn cast_scalar(Scalar, LogicalType, LogicalType) -> Scalar raise EngineError
 
 pub fn column_from_scalars(LogicalType, Array[Scalar]) -> Column
@@ -19,6 +21,8 @@ pub fn contains_aggregate(Expr) -> Bool
 pub let engine_default_vector_size : Int32
 
 pub fn eval_binary_scalar(BinaryOp, Scalar, Scalar, LogicalType) -> Scalar raise EngineError
+
+pub fn eval_bound(Relation, BoundExpr) -> Column raise EngineError
 
 pub fn eval_expr(Relation, Expr) -> Column raise EngineError
 
@@ -77,6 +81,17 @@ pub(all) enum BinaryOp {
   Or
 }
 
+pub(all) enum BoundExpr {
+  BColumn(Int32, LogicalType)
+  BLiteral(Scalar, LogicalType)
+  BUnary(UnaryOp, BoundExpr, LogicalType)
+  BBinary(BinaryOp, BoundExpr, BoundExpr, LogicalType)
+  BCast(BoundExpr, LogicalType)
+  BIsNull(BoundExpr, Bool)
+  BAggregate(AggFunc, BoundExpr?, Bool, LogicalType)
+}
+pub fn BoundExpr::bound_type(Self) -> LogicalType
+
 pub(all) struct Chunk {
   types : Array[LogicalType]
   columns : Array[Column]
@@ -87,6 +102,18 @@ pub fn Chunk::make(Array[LogicalType], Array[Column]) -> Result[Self, String]
 pub fn Chunk::reslice(Self, Int32) -> Array[Self]
 pub fn Chunk::value_at(Self, Int32, Int32) -> Scalar
 
+pub(all) struct ChunkStream {
+  db : Database
+  table : String
+  items : Array[SelectItem]
+  predicate : Expr?
+  limit : Int32
+  mut cursor : Int32
+  mut emitted : Int32
+  mut finished : Bool
+}
+pub fn ChunkStream::next_chunk(Self) -> Chunk? raise EngineError
+
 pub(all) struct Column {
   logical_type : LogicalType
   kind : ColumnKind
@@ -94,6 +121,7 @@ pub(all) struct Column {
 }
 pub fn Column::from_data(LogicalType, ColumnData) -> Self
 pub fn Column::from_data_with_validity(LogicalType, ColumnData, ValidityBitmap) -> Self
+pub fn Column::gather(Self, Array[Int32]) -> Self
 pub fn Column::nulls(LogicalType, Int32) -> Self
 pub fn Column::row_count(Self) -> Int32
 pub fn Column::slice(Self, Int32, Int32) -> Self
@@ -123,6 +151,7 @@ pub(all) struct Database {
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::find_table(Self, String) -> Table?
 pub fn Database::new() -> Self
+pub fn Database::stream(Self, String) -> Result[ChunkStream, EngineError]
 pub fn Database::with_vector_size(Int32) -> Self
 
 pub(all) struct EngineConfig {
@@ -203,10 +232,12 @@ pub fn QueryOutput::empty() -> Self
 pub(all) struct Relation {
   names : Array[String]
   types : Array[LogicalType]
-  data : Array[Array[Scalar]]
+  columns : Array[Column]
   row_count : Int32
 }
 pub fn Relation::empty() -> Self
+pub fn Relation::from_columns(Array[String], Array[LogicalType], Array[Array[Scalar]]) -> Self
+pub fn Relation::from_rows(Array[String], Array[LogicalType], Array[Array[Scalar]]) -> Self
 pub fn Relation::unit(Int32) -> Self
 
 pub(all) enum Scalar {
@@ -226,6 +257,11 @@ pub fn Scalar::decimal_of_text(String, Int32) -> Self
 pub fn Scalar::hugeint_of_text(String) -> Self
 pub fn Scalar::is_null(Self) -> Bool
 pub fn Scalar::to_canonical_string(Self) -> String
+
+pub(all) struct Schema {
+  names : Array[String]
+  types : Array[LogicalType]
+}
 
 pub(all) enum SelectItem {
   Star
