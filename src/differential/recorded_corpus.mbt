@@ -2,6 +2,7 @@
 //
 // Oracle: duckdb v2.0.0 (CLI)
 // Locale: C, timezone: UTC
+
 ///|
 /// One recorded oracle observation, as a MoonBit value.
 pub(all) struct RecordedCase {
@@ -26,7 +27,11 @@ pub fn recorded_cases() -> Array[RecordedCase] {
       id: "select_literal",
       names: ["a", "b", "c"],
       rows: [
-        [@engine.Scalar::Int(1L), @engine.Scalar::Int(14L), @engine.Scalar::Double(2.5)],
+        [
+          @engine.Scalar::Int(1L),
+          @engine.Scalar::Int(14L),
+          @engine.Scalar::Double(2.5),
+        ],
       ],
       error: None,
       unsupported: None,
@@ -44,99 +49,77 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "null_and_false",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Bool(false)],
-      ],
+      rows: [[@engine.Scalar::Bool(false)]],
       error: None,
       unsupported: None,
     },
     {
       id: "null_and_true",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Null],
-      ],
+      rows: [[@engine.Scalar::Null]],
       error: None,
       unsupported: None,
     },
     {
       id: "null_eq_null",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Null],
-      ],
+      rows: [[@engine.Scalar::Null]],
       error: None,
       unsupported: None,
     },
     {
       id: "null_is_null",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Bool(true)],
-      ],
+      rows: [[@engine.Scalar::Bool(true)]],
       error: None,
       unsupported: None,
     },
     {
       id: "null_is_not_null",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Bool(false)],
-      ],
+      rows: [[@engine.Scalar::Bool(false)]],
       error: None,
       unsupported: None,
     },
     {
       id: "true_or_null",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Bool(true)],
-      ],
+      rows: [[@engine.Scalar::Bool(true)]],
       error: None,
       unsupported: None,
     },
     {
       id: "not_null",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Null],
-      ],
+      rows: [[@engine.Scalar::Null]],
       error: None,
       unsupported: None,
     },
     {
       id: "cast_varchar_bigint",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Int(42L)],
-      ],
+      rows: [[@engine.Scalar::Int(42L)]],
       error: None,
       unsupported: None,
     },
     {
       id: "cast_double_integer",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Int(3L)],
-      ],
+      rows: [[@engine.Scalar::Int(3L)]],
       error: None,
       unsupported: None,
     },
     {
       id: "cast_negative_rounding",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Int(-3L)],
-      ],
+      rows: [[@engine.Scalar::Int(-3L)]],
       error: None,
       unsupported: None,
     },
     {
       id: "compare_int_double",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Bool(true)],
-      ],
+      rows: [[@engine.Scalar::Bool(true)]],
       error: None,
       unsupported: None,
     },
@@ -145,14 +128,14 @@ pub fn recorded_cases() -> Array[RecordedCase] {
       names: [],
       rows: [],
       error: None,
-      unsupported: Some("DECIMAL column type is not representable exactly by the comparator (P3)"),
+      unsupported: Some(
+        "DECIMAL column type is not representable exactly by the comparator (P3)",
+      ),
     },
     {
       id: "division_by_zero",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Double(1.0 / 0.0)],
-      ],
+      rows: [[@engine.Scalar::Double(1.0 / 0.0)]],
       error: None,
       unsupported: None,
     },
@@ -166,74 +149,56 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "limit_two",
       names: ["x"],
-      rows: [
-        [@engine.Scalar::Int(1L)],
-        [@engine.Scalar::Int(2L)],
-      ],
+      rows: [[@engine.Scalar::Int(1L)], [@engine.Scalar::Int(2L)]],
       error: None,
       unsupported: None,
     },
     {
       id: "limit_offset",
       names: ["x"],
-      rows: [
-        [@engine.Scalar::Int(2L)],
-        [@engine.Scalar::Int(3L)],
-      ],
+      rows: [[@engine.Scalar::Int(2L)], [@engine.Scalar::Int(3L)]],
       error: None,
       unsupported: None,
     },
     {
       id: "table_create_insert_select",
       names: ["id", "name"],
-      rows: [
-        [@engine.Scalar::Int(2L), @engine.Scalar::String("two")],
-      ],
+      rows: [[@engine.Scalar::Int(2L), @engine.Scalar::String("two")]],
       error: None,
       unsupported: None,
     },
     {
       id: "unary_minus",
       names: ["a", "b"],
-      rows: [
-        [@engine.Scalar::Int(-5L), @engine.Scalar::Double(-2.5)],
-      ],
+      rows: [[@engine.Scalar::Int(-5L), @engine.Scalar::Double(-2.5)]],
       error: None,
       unsupported: None,
     },
     {
       id: "modulo_positive",
       names: ["a", "b"],
-      rows: [
-        [@engine.Scalar::Int(1L), @engine.Scalar::Int(-1L)],
-      ],
+      rows: [[@engine.Scalar::Int(1L), @engine.Scalar::Int(-1L)]],
       error: None,
       unsupported: None,
     },
     {
       id: "integer_division_parts",
       names: ["a", "b"],
-      rows: [
-        [@engine.Scalar::Double(2.5), @engine.Scalar::Int(2L)],
-      ],
+      rows: [[@engine.Scalar::Double(2.5), @engine.Scalar::Int(2L)]],
       error: None,
       unsupported: None,
     },
     {
       id: "cast_bool_to_int",
       names: ["a", "b"],
-      rows: [
-        [@engine.Scalar::Int(1L), @engine.Scalar::Int(0L)],
-      ],
+      rows: [[@engine.Scalar::Int(1L), @engine.Scalar::Int(0L)]],
       error: None,
       unsupported: None,
     },
     {
       id: "not_and_is_null",
       names: ["a", "b"],
-      rows: [
-        [@engine.Scalar::Bool(false), @engine.Scalar::Null],
-      ],
+      rows: [[@engine.Scalar::Bool(false), @engine.Scalar::Null]],
       error: None,
       unsupported: None,
     },
@@ -241,7 +206,11 @@ pub fn recorded_cases() -> Array[RecordedCase] {
       id: "string_ordering",
       names: ["a", "b", "c"],
       rows: [
-        [@engine.Scalar::Bool(true), @engine.Scalar::Bool(false), @engine.Scalar::Bool(true)],
+        [
+          @engine.Scalar::Bool(true),
+          @engine.Scalar::Bool(false),
+          @engine.Scalar::Bool(true),
+        ],
       ],
       error: None,
       unsupported: None,
@@ -249,19 +218,14 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "where_not_equal",
       names: ["id"],
-      rows: [
-        [@engine.Scalar::Int(1L)],
-        [@engine.Scalar::Int(3L)],
-      ],
+      rows: [[@engine.Scalar::Int(1L)], [@engine.Scalar::Int(3L)]],
       error: None,
       unsupported: None,
     },
     {
       id: "mixed_type_comparison",
       names: ["a", "b"],
-      rows: [
-        [@engine.Scalar::Bool(true), @engine.Scalar::Bool(true)],
-      ],
+      rows: [[@engine.Scalar::Bool(true), @engine.Scalar::Bool(true)]],
       error: None,
       unsupported: None,
     },
@@ -269,7 +233,11 @@ pub fn recorded_cases() -> Array[RecordedCase] {
       id: "precedence_arithmetic",
       names: ["a", "b", "c"],
       rows: [
-        [@engine.Scalar::Int(7L), @engine.Scalar::Int(9L), @engine.Scalar::Int(5L)],
+        [
+          @engine.Scalar::Int(7L),
+          @engine.Scalar::Int(9L),
+          @engine.Scalar::Int(5L),
+        ],
       ],
       error: None,
       unsupported: None,
@@ -277,36 +245,28 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "unary_binary_mix",
       names: ["a", "b"],
-      rows: [
-        [@engine.Scalar::Int(1L), @engine.Scalar::Int(5L)],
-      ],
+      rows: [[@engine.Scalar::Int(1L), @engine.Scalar::Int(5L)]],
       error: None,
       unsupported: None,
     },
     {
       id: "and_or_precedence",
       names: ["a", "b"],
-      rows: [
-        [@engine.Scalar::Bool(true), @engine.Scalar::Bool(false)],
-      ],
+      rows: [[@engine.Scalar::Bool(true), @engine.Scalar::Bool(false)]],
       error: None,
       unsupported: None,
     },
     {
       id: "where_three_valued",
       names: ["x"],
-      rows: [
-        [@engine.Scalar::Int(2L)],
-      ],
+      rows: [[@engine.Scalar::Int(2L)]],
       error: None,
       unsupported: None,
     },
     {
       id: "null_arithmetic",
       names: ["a", "b"],
-      rows: [
-        [@engine.Scalar::Null, @engine.Scalar::Null],
-      ],
+      rows: [[@engine.Scalar::Null, @engine.Scalar::Null]],
       error: None,
       unsupported: None,
     },
@@ -314,7 +274,12 @@ pub fn recorded_cases() -> Array[RecordedCase] {
       id: "comparison_boundaries",
       names: ["a", "b", "c", "d"],
       rows: [
-        [@engine.Scalar::Bool(true), @engine.Scalar::Bool(true), @engine.Scalar::Bool(false), @engine.Scalar::Bool(false)],
+        [
+          @engine.Scalar::Bool(true),
+          @engine.Scalar::Bool(true),
+          @engine.Scalar::Bool(false),
+          @engine.Scalar::Bool(false),
+        ],
       ],
       error: None,
       unsupported: None,
@@ -366,20 +331,14 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "order_limit",
       names: ["x"],
-      rows: [
-        [@engine.Scalar::Int(1L)],
-        [@engine.Scalar::Int(2L)],
-      ],
+      rows: [[@engine.Scalar::Int(1L)], [@engine.Scalar::Int(2L)]],
       error: None,
       unsupported: None,
     },
     {
       id: "order_alias",
       names: ["y"],
-      rows: [
-        [@engine.Scalar::Int(2L)],
-        [@engine.Scalar::Int(1L)],
-      ],
+      rows: [[@engine.Scalar::Int(2L)], [@engine.Scalar::Int(1L)]],
       error: None,
       unsupported: None,
     },
@@ -397,72 +356,56 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "between_true",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Bool(true)],
-      ],
+      rows: [[@engine.Scalar::Bool(true)]],
       error: None,
       unsupported: None,
     },
     {
       id: "between_negative",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Bool(false)],
-      ],
+      rows: [[@engine.Scalar::Bool(false)]],
       error: None,
       unsupported: None,
     },
     {
       id: "between_null",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Null],
-      ],
+      rows: [[@engine.Scalar::Null]],
       error: None,
       unsupported: None,
     },
     {
       id: "in_true",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Bool(true)],
-      ],
+      rows: [[@engine.Scalar::Bool(true)]],
       error: None,
       unsupported: None,
     },
     {
       id: "in_negative",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Bool(true)],
-      ],
+      rows: [[@engine.Scalar::Bool(true)]],
       error: None,
       unsupported: None,
     },
     {
       id: "in_null",
       names: ["a"],
-      rows: [
-        [@engine.Scalar::Null],
-      ],
+      rows: [[@engine.Scalar::Null]],
       error: None,
       unsupported: None,
     },
     {
       id: "agg_count_star",
       names: ["n"],
-      rows: [
-        [@engine.Scalar::Int(3L)],
-      ],
+      rows: [[@engine.Scalar::Int(3L)]],
       error: None,
       unsupported: None,
     },
     {
       id: "agg_count_expr_null",
       names: ["n"],
-      rows: [
-        [@engine.Scalar::Int(2L)],
-      ],
+      rows: [[@engine.Scalar::Int(2L)]],
       error: None,
       unsupported: None,
     },
@@ -471,14 +414,14 @@ pub fn recorded_cases() -> Array[RecordedCase] {
       names: [],
       rows: [],
       error: None,
-      unsupported: Some("SUM returns HUGEINT in DuckDB; the CLI recording serialises it as text, so it cannot be compared exactly (DECIMAL/HUGEINT support is P3)"),
+      unsupported: Some(
+        "SUM returns HUGEINT in DuckDB; the CLI recording serialises it as text, so it cannot be compared exactly (DECIMAL/HUGEINT support is P3)",
+      ),
     },
     {
       id: "agg_sum_empty",
       names: ["s"],
-      rows: [
-        [@engine.Scalar::Null],
-      ],
+      rows: [[@engine.Scalar::Null]],
       error: None,
       unsupported: None,
     },
@@ -505,9 +448,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "agg_min_max",
       names: ["lo", "hi"],
-      rows: [
-        [@engine.Scalar::Int(1L), @engine.Scalar::Int(3L)],
-      ],
+      rows: [[@engine.Scalar::Int(1L), @engine.Scalar::Int(3L)]],
       error: None,
       unsupported: None,
     },
