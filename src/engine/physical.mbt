@@ -58,7 +58,7 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
       }
     }
     PhysicalProject(input, items) => {
-      let rel = execute_physical(input)
+      let rel = execute_physical_full(input)
       let columns : Array[Column] = []
       let names : Array[String] = []
       let types : Array[LogicalType] = []
@@ -71,9 +71,9 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
       { names, types, columns, row_count: rel.row_count, }
     }
     PhysicalHashAggregate(input, items, groups) =>
-      execute_aggregate(execute_physical(input), items, groups)
+      execute_aggregate(execute_physical_full(input), items, groups)
     PhysicalMergeSort(input, keys) => {
-      let rel = execute_physical(input)
+      let rel = execute_physical_full(input)
       let key_columns : Array[Column] = []
       let descending : Array[Bool] = []
       let nulls_first : Array[Bool] = []
@@ -96,7 +96,7 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
       }
     }
     PhysicalLimit(input, limit, offset) => {
-      let rel = execute_physical(input)
+      let rel = execute_physical_full(input)
       let start = if offset > rel.row_count { rel.row_count } else { offset }
       let available = rel.row_count - start
       let count = if limit > available { available } else { limit }
@@ -299,5 +299,106 @@ pub fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
     PhysicalLimit(input, limit, offset) =>
       PhysicalLimit(optimize_physical(input), limit, offset)
     PhysicalScan(source) => PhysicalScan(source)
+  }
+}
+
+///|
+/// Execute a plan knowing that at most `budget` rows will be used.
+///
+/// Why this exists: `PhysicalScan` holds a relation that has already been materialised in full,
+/// so a LIMIT above it saves nothing. Three separate measurements pointed at this -- LIMIT
+/// pushdown, the optimizer, and the pull-based path all paid for the whole table before the
+/// first operator ran.
+///
+/// The bound is threaded down through the operators that can honour it. Anything that cannot --
+/// a filter, which must scan until it has enough matches, or a blocking operator -- falls back
+/// to full execution and says so by taking the unrestricted path.
+
+///|
+/// Execute a physical plan with no restriction on how much of the input is needed.
+pub fn execute_physical(plan : PhysicalPlan) -> Relation raise EngineError {
+  execute_physical_bounded(plan, 2147483647)
+}
+
+///|
+pub fn execute_physical_bounded(
+  plan : PhysicalPlan,
+  budget : Int32,
+) -> Relation raise EngineError {
+  if budget <= 0 {
+    return execute_physical_empty(plan)
+  }
+  match plan {
+    PhysicalLimit(input, limit, offset) => {
+      let wanted = if limit > 2147483647 - offset {
+        2147483647
+      } else {
+        limit + offset
+      }
+      let rel = execute_physical_bounded(input, wanted)
+      let start = if offset > rel.row_count { rel.row_count } else { offset }
+      let available = rel.row_count - start
+      let count = if limit > available { available } else { limit }
+      {
+        names: rel.names,
+        types: rel.types,
+        columns: rel.columns.map(fn(column) { column.slice(start, count) }),
+        row_count: count,
+      }
+    }
+    PhysicalProject(input, items) => {
+      let rel = execute_physical_bounded(input, budget)
+      let columns : Array[Column] = []
+      let names : Array[String] = []
+      let types : Array[LogicalType] = []
+      for item in items {
+        let column = eval_bound(rel, item.bound)
+        names.push(item.name)
+        types.push(column.logical_type)
+        columns.push(column)
+      }
+      { names, types, columns, row_count: rel.row_count, }
+    }
+    PhysicalScan(source) =>
+      if source.row_count > budget {
+        {
+          names: source.names,
+          types: source.types,
+          columns: source.columns.map(fn(column) { column.slice(0, budget) }),
+          row_count: budget,
+        }
+      } else {
+        source
+      }
+    // Filter, aggregate and sort need their whole input, so the bound cannot help them.
+    _ => execute_physical_full(plan)
+  }
+}
+
+///|
+/// A relation with the plan's schema and no rows, without reading any input.
+fn execute_physical_empty(plan : PhysicalPlan) -> Relation raise EngineError {
+  match plan {
+    PhysicalLimit(input, _, _) => execute_physical_empty(input)
+    PhysicalProject(input, items) => {
+      ignore(execute_physical_empty(input))
+      {
+        names: items.map(fn(item) { item.name }),
+        types: items.map(fn(item) { item.bound.bound_type() }),
+        columns: items.map(fn(item) {
+          Column::nulls(item.bound.bound_type(), 0)
+        }),
+        row_count: 0,
+      }
+    }
+    PhysicalFilter(input, _) => execute_physical_empty(input)
+    PhysicalScan(source) =>
+      {
+        names: source.names,
+        types: source.types,
+        columns: source.columns.map(fn(column) { column.slice(0, 0) }),
+        row_count: 0,
+      }
+    _ => execute_physical_full(plan)
   }
 }
