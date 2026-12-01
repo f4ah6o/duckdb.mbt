@@ -54,10 +54,18 @@ targets the primary pinned lane only (`manifests/oracle.json`).
 
 ## Component tests
 
-| Suite | js | wasm-gc | wasm | native |
-|---|---|---|---|---|
-| `src/engine` | PASS (19) | PASS (19) | PASS (19) | PASS (19) |
-| `src/differential` | PASS (9) | PASS (9) | PASS (9) | PASS (10) |
+Whole-module run (engine, differential, and the bindings' own suites):
+
+| Target | Tests | Result |
+|---|---|---|
+| js | 191 | 191 passed |
+| wasm-gc | 87 | 87 passed |
+| wasm | 87 | 87 passed |
+| native | 261 | 257 passed, 4 pre-existing environment failures |
+
+The PBT suite in `src/duckdb_pbt_wbtest.mbt` had never executed on any target; it now runs
+59 property tests on all four. That is 236 tests that previously did not run at all
+(59 x 4).
 
 ## Feature status
 

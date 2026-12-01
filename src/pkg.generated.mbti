@@ -4,9 +4,16 @@ package "f4ah6o/duckdb"
 import {
   "moonbitlang/core/bigint",
   "moonbitlang/core/debug",
+  "moonbitlang/core/quickcheck",
 }
 
 // Values
+pub fn[T] array_of(@quickcheck.Generator[T]) -> @quickcheck.Generator[Array[T]]
+
+pub fn[A : @debug.Debug] assert_check(String, @quickcheck.Generator[A], (A) -> Result[Unit, String], config? : CheckConfig, shrink? : (A) -> Iter[A]) -> Unit
+
+pub fn[A : @debug.Debug] check_with_stats(@quickcheck.Generator[A], (A) -> (Result[Unit, String], String?), config? : CheckConfig) -> CheckResult
+
 pub fn chunks_to_query_result(Array[VectorChunk]) -> QueryResult
 
 pub fn column_type_from_id(Int32) -> ColumnType
@@ -88,6 +95,8 @@ pub fn parse_time_to_micros(String) -> Result[Int64, String]
 pub fn parse_timestamp(String) -> Result[Int64, String]
 
 pub fn parse_value(String) -> Value
+
+pub fn shrink_int(Int32) -> Iter[Int32]
 
 pub fn struct_field_count(Struct) -> Int32
 
@@ -238,6 +247,15 @@ pub fn BackendFeature::op_gt(Self, Self) -> Bool
 pub fn BackendFeature::op_le(Self, Self) -> Bool
 pub fn BackendFeature::op_lt(Self, Self) -> Bool
 pub fn BackendFeature::to_repr(Self) -> @debug.Repr
+
+type CheckConfig
+pub fn CheckConfig::default() -> Self
+pub fn CheckConfig::new(Int32, Int32, Int32, Int32, discard_ratio? : Int32) -> Self
+pub fn CheckConfig::seed(Self) -> Int32
+
+type CheckResult
+pub fn CheckResult::passed(Self) -> Bool
+pub fn CheckResult::stats(Self) -> String?
 
 #derive(Eq)
 pub(all) enum ColumnType {
