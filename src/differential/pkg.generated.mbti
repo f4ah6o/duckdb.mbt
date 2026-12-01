@@ -31,6 +31,7 @@ pub(all) struct DiffCase {
   setup : Array[String]
   query : String
   ordering : Ordering
+  version_dependent : Bool
 }
 
 pub(all) struct Mismatch {

@@ -32,6 +32,25 @@
       "command": "moon test --target native src/differential",
       "issue": "0011-binder-and-executor",
       "note": "Value agrees; the type does not. The comparator refuses to approximate a DECIMAL, so the case is reported UNSUPPORTED and excluded from the PASS count. DECIMAL arrives in P3."
+    },
+    {
+      "id": "modulo-by-zero-lane-difference",
+      "classification": "VERSION_DIFFERENCE",
+      "seed": 0,
+      "schemaSql": [],
+      "sql": "select 1 % 0 as a",
+      "expected": {
+        "1.x": "NULL (error_on_division_by_zero defaults to false)",
+        "2.x": "Invalid Input error"
+      },
+      "actual": {
+        "engine": "invalid_input"
+      },
+      "oracleVersion": "duckdb 1.5.6 vs 2.0.1",
+      "target": "native",
+      "command": "moon test --target native src/differential",
+      "issue": "0003-differential-harness",
+      "note": "The engine follows the primary pinned lane (2.x). The harness classifies a disagreement on a non-primary lane as VERSION_DIFFERENCE and keeps it visible; it never counts it as a pass and never suppresses the case."
     }
   ],
   "resolved": [

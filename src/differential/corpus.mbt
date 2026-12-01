@@ -9,12 +9,24 @@ pub(all) struct DiffCase {
   query : String
   /// Row ordering rule for the comparison.
   ordering : Ordering
+  /// Whether DuckDB's own answer for this case depends on the engine version.
+  ///
+  /// Such a case is still compared on the primary lane; on another supported lane a
+  /// disagreement is reported as VERSION_DIFFERENCE instead of pretending either engine
+  /// is wrong.
+  version_dependent : Bool
 }
 
 ///|
 /// A case with no setup statements.
 fn case_of(id : String, query : String) -> DiffCase {
-  { id, setup: [], query, ordering: Ordered, }
+  { id, setup: [], query, ordering: Ordered, version_dependent: false, }
+}
+
+///|
+/// A case whose DuckDB answer differs between the 1.x and 2.x lanes.
+fn versioned_case(id : String, query : String) -> DiffCase {
+  { id, setup: [], query, ordering: Ordered, version_dependent: true, }
 }
 
 ///|
@@ -41,7 +53,9 @@ pub fn p1_corpus() -> Array[DiffCase] {
     case_of("cast_negative_rounding", "select cast(-2.5 as integer) as a"),
     case_of("compare_int_double", "select 1 < 2.5 as a"),
     case_of("division_by_zero", "select 1 / 0 as a"),
-    case_of("modulo_by_zero", "select 1 % 0 as a"),
+    // DuckDB 1.x returns NULL for `1 % 0`; 2.x raises Invalid Input. The engine follows the
+    // primary pinned lane (2.x), so a 1.x disagreement is a documented version difference.
+    versioned_case("modulo_by_zero", "select 1 % 0 as a"),
     case_of(
       "limit_two", "select * from (values (1), (2), (3), (4)) as t(x) limit 2",
     ),
@@ -55,6 +69,7 @@ pub fn p1_corpus() -> Array[DiffCase] {
       ],
       query: "select id, name from t where id > 1",
       ordering: Ordered,
+      version_dependent: false,
     },
     // DuckDB types the 2.5 literal as DECIMAL(2,1). The comparator cannot represent a
     // DECIMAL exactly, so this case must be UNSUPPORTED, never a pass.

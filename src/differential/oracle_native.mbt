@@ -122,6 +122,57 @@ pub fn observation_of_chunks(
 }
 
 ///|
+/// The major version of the DuckDB the oracle is linked against.
+///
+/// Used only to classify documented version differences. It never changes what the engine
+/// is expected to do, which stays pinned to the primary lane in manifests/oracle.json.
+pub fn oracle_major_version() -> Result[Int32, String] {
+  match observe_duckdb([], "select version() as v") {
+    Ok(observation) => {
+      if observation.rows.length() != 1 || observation.rows[0].length() != 1 {
+        return Err("could not read the oracle version")
+      }
+      match observation.rows[0][0] {
+        @engine.Scalar::String(text) => {
+          let digits = StringBuilder()
+          let mut seen = false
+          for c in text {
+            if c >= '0' && c <= '9' {
+              digits.write_char(c)
+              seen = true
+            } else if seen {
+              break
+            }
+          }
+          if !seen {
+            return Err("unrecognised oracle version '" + text + "'")
+          }
+          match try_parse_int64_simple(digits.to_string()) {
+            Some(value) => Ok(value)
+            None => Err("unrecognised oracle version '" + text + "'")
+          }
+        }
+        _ => Err("oracle version was not text")
+      }
+    }
+    Err(message) => Err(message)
+  }
+}
+
+///|
+/// Parse a non-negative decimal integer, returning `None` on malformed input.
+fn try_parse_int64_simple(text : String) -> Int32? {
+  let mut value = 0
+  for c in text {
+    if c < '0' || c > '9' {
+      return None
+    }
+    value = value * 10 + (c.to_int() - '0'.to_int())
+  }
+  Some(value)
+}
+
+///|
 /// Run one statement against native DuckDB and observe it.
 ///
 /// Setup statements are executed on the same connection before the query, mirroring the

@@ -3,7 +3,7 @@
 // It imports only the engine, so its JavaScript bundle cannot pull in DuckDB, a .wasm
 // asset, or a Node built-in. `scripts/check_engine_isolation.mjs` enforces that.
 import {
-  "f4ah6o/duckdb/engine" @engine,
+  "f4ah6o/duckdb/engine",
 }
 
 pkgtype(kind: "executable")
