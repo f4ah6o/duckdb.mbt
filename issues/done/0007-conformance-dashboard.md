@@ -30,3 +30,10 @@ Generator run plus git diff --exit-code.
 ## Target matrix
 
 all four
+
+## Status: done
+
+src/cmd/conformance prints per-target counters from evaluate_recorded_corpus(), the same
+function the test asserts on. scripts/conformance.sh renders the marked block in
+CONFORMANCE.md and CI fails on drift. Verified: 19 cases, 18 PASS, 1 UNSUPPORTED, 0 FAIL
+on js, wasm-gc, wasm, and native.

@@ -8,6 +8,8 @@ import {
 // Values
 pub fn compare(Observation, Observation, ComparisonPolicy) -> Verdict
 
+pub fn evaluate_recorded_corpus() -> CorpusCounts
+
 pub fn observation_from_engine(@engine.QueryOutput) -> Observation
 
 pub fn observation_from_engine_result(Result[@engine.QueryOutput, @engine.EngineError]) -> Observation
@@ -25,6 +27,14 @@ pub(all) struct ComparisonPolicy {
   compare_names : Bool
 }
 pub fn ComparisonPolicy::default() -> Self
+
+pub(all) struct CorpusCounts {
+  total : Int32
+  matched : Int32
+  unsupported : Int32
+  failed : Int32
+  mismatches : Array[(String, String)]
+}
 
 pub(all) struct DiffCase {
   id : String

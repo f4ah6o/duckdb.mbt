@@ -309,3 +309,32 @@ jobs:
 
       - name: Assert bundle isolation and run it
         run: node scripts/check_engine_isolation.mjs
+
+  conformance-drift:
+    # Like support-matrix-drift: the dashboard is generated, so a stale CONFORMANCE.md is a
+    # review failure rather than a documentation nit.
+    name: conformance-drift
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup MoonBit
+        run: |
+          version="$(awk '$1 == "moonbit" { print $2 }' .tool-versions)"
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | MOONBIT_INSTALL_VERSION="$version" bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Update Moon registry
+        run: moon update
+
+      - name: Regenerate the conformance dashboard
+        run: scripts/conformance.sh
+
+      - name: Fail when CONFORMANCE.md drifted from the corpus run
+        run: git diff --exit-code CONFORMANCE.md
