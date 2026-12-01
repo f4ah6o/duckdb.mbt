@@ -10,6 +10,8 @@ import {
 // Values
 pub fn binary_result_type(BinaryOp, LogicalType, LogicalType) -> LogicalType raise EngineError
 
+pub fn bind_expr(Schema, Expr) -> BoundExpr raise EngineError
+
 pub fn cast_scalar(Scalar, LogicalType, LogicalType) -> Scalar raise EngineError
 
 pub fn column_from_scalars(LogicalType, Array[Scalar]) -> Column
@@ -19,6 +21,8 @@ pub fn contains_aggregate(Expr) -> Bool
 pub let engine_default_vector_size : Int32
 
 pub fn eval_binary_scalar(BinaryOp, Scalar, Scalar, LogicalType) -> Scalar raise EngineError
+
+pub fn eval_bound(Relation, BoundExpr) -> Column raise EngineError
 
 pub fn eval_expr(Relation, Expr) -> Column raise EngineError
 
@@ -76,6 +80,17 @@ pub(all) enum BinaryOp {
   And
   Or
 }
+
+pub(all) enum BoundExpr {
+  BColumn(Int32, LogicalType)
+  BLiteral(Scalar, LogicalType)
+  BUnary(UnaryOp, BoundExpr, LogicalType)
+  BBinary(BinaryOp, BoundExpr, BoundExpr, LogicalType)
+  BCast(BoundExpr, LogicalType)
+  BIsNull(BoundExpr, Bool)
+  BAggregate(AggFunc, BoundExpr?, Bool, LogicalType)
+}
+pub fn BoundExpr::bound_type(Self) -> LogicalType
 
 pub(all) struct Chunk {
   types : Array[LogicalType]
@@ -242,6 +257,11 @@ pub fn Scalar::decimal_of_text(String, Int32) -> Self
 pub fn Scalar::hugeint_of_text(String) -> Self
 pub fn Scalar::is_null(Self) -> Bool
 pub fn Scalar::to_canonical_string(Self) -> String
+
+pub(all) struct Schema {
+  names : Array[String]
+  types : Array[LogicalType]
+}
 
 pub(all) enum SelectItem {
   Star

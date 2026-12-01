@@ -361,10 +361,13 @@ fn unify_types(types : Array[LogicalType]) -> LogicalType raise EngineError {
 ///|
 /// Apply WHERE, keeping rows whose predicate is exactly TRUE.
 fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError {
-  let mask = eval_expr(rel, predicate)
-  if mask.logical_type != Boolean {
+  // Bind before reading: an unknown column or a non-boolean predicate must fail before a single
+  // row is touched, not halfway through a scan.
+  let bound = bind_expr({ names: rel.names, types: rel.types, }, predicate)
+  if bound.bound_type() != Boolean {
     raise EngineError::Binder(message="WHERE condition must be BOOLEAN")
   }
+  let mask = eval_bound(rel, bound)
   let keep : Array[Int32] = []
   for i = 0; i < rel.row_count; i = i + 1 {
     match mask.value_at(i) {
@@ -416,7 +419,11 @@ fn project(
           columns.push(rel.columns[c])
         }
       Item(expr~, as_name~) => {
-        let column = eval_expr(rel, expr)
+        // Bind once here rather than re-resolving names on every evaluation.
+        let column = eval_bound(
+          rel,
+          bind_expr({ names: rel.names, types: rel.types, }, expr),
+        )
         let name = match as_name {
           Some(value) => value
           None => default_output_name(expr, position)

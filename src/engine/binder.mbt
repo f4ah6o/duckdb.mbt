@@ -1,0 +1,183 @@
+///|
+/// What a binder resolves names against: the input schema.
+pub(all) struct Schema {
+  names : Array[String]
+  types : Array[LogicalType]
+}
+
+///|
+/// An expression that has been bound: every column reference is an index, and every node
+/// carries the type it will produce.
+///
+/// Why this type exists: the evaluator used to resolve names and infer types *while* executing,
+/// so an unknown column surfaced only once rows were already being read, and the same name was
+/// looked up again for every batch. Binding once turns both into a single pass that happens
+/// before execution and can fail before any row is touched.
+pub(all) enum BoundExpr {
+  /// A resolved column reference: index into the input relation, and its type.
+  BColumn(Int32, LogicalType)
+  /// A literal with its type already decided.
+  BLiteral(Scalar, LogicalType)
+  BUnary(UnaryOp, BoundExpr, LogicalType)
+  BBinary(BinaryOp, BoundExpr, BoundExpr, LogicalType)
+  BCast(BoundExpr, LogicalType)
+  BIsNull(BoundExpr, Bool)
+  /// Aggregates bind for typing, but are executed by the aggregate path.
+  BAggregate(AggFunc, BoundExpr?, Bool, LogicalType)
+}
+
+///|
+/// The type a bound expression produces.
+pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
+  match self {
+    BColumn(_, type_) => type_
+    BLiteral(_, type_) => type_
+    BUnary(_, _, type_) => type_
+    BBinary(_, _, _, type_) => type_
+    BCast(_, type_) => type_
+    BIsNull(_, _) => Boolean
+    BAggregate(_, _, _, type_) => type_
+  }
+}
+
+///|
+/// Resolve every name and decide every type, before anything executes.
+pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
+  match expr {
+    Literal(value~, logical_type~) =>
+      BLiteral(value, if logical_type == Null { Null } else { logical_type })
+    Column(name~, ..) =>
+      match find_in_schema(schema, name) {
+        Some(index) => BColumn(index, schema.types[index])
+        None =>
+          raise EngineError::Binder(
+            message="column '" + name + "' does not exist in the current scope",
+          )
+      }
+    Unary(op~, operand~) => {
+      let inner = bind_expr(schema, operand)
+      let inner_type = inner.bound_type()
+      let result_type = if op == Not {
+        if inner_type == Boolean || inner_type == Null {
+          Boolean
+        } else {
+          raise EngineError::Binder(message="NOT requires a BOOLEAN operand")
+        }
+      } else {
+        inner_type
+      }
+      BUnary(op, inner, result_type)
+    }
+    Binary(op~, left~, right~) => {
+      let l = bind_expr(schema, left)
+      let r = bind_expr(schema, right)
+      let result_type = binary_result_type(op, l.bound_type(), r.bound_type())
+      BBinary(op, l, r, result_type)
+    }
+    Cast(expr~, target~) => BCast(bind_expr(schema, expr), target)
+    IsNull(expr~, negated~) => BIsNull(bind_expr(schema, expr), negated)
+    Aggregate(func~, arg~, distinct~) => {
+      let bound_arg = match arg {
+        Some(inner) => Some(bind_expr(schema, inner))
+        None => None
+      }
+      let result_type = aggregate_result_type(func, bound_arg)
+      BAggregate(func, bound_arg, distinct, result_type)
+    }
+  }
+}
+
+///|
+/// Case-insensitive column lookup against a schema. Leftmost match wins, matching SQL's rule
+/// for unqualified references in a single-table scope.
+fn find_in_schema(schema : Schema, name : String) -> Int32? {
+  let target = name.to_lower()
+  for i = 0; i < schema.names.length(); i = i + 1 {
+    if schema.names[i].to_lower() == target {
+      return Some(i)
+    }
+  }
+  None
+}
+
+///|
+/// The type an aggregate call produces, decided at bind time.
+fn aggregate_result_type(func : AggFunc, arg : BoundExpr?) -> LogicalType {
+  match func {
+    AggFunc::Count => BigInt
+    AggFunc::Avg => Double
+    AggFunc::Sum =>
+      match arg {
+        Some(inner) =>
+          // Oracle-checked: SUM over an integer column is HUGEINT in DuckDB.
+          match inner.bound_type() {
+            TinyInt | SmallInt | Integer | BigInt | HugeInt => HugeInt
+            other => other
+          }
+        None => BigInt
+      }
+    _ =>
+      match arg {
+        Some(inner) => inner.bound_type()
+        None => BigInt
+      }
+  }
+}
+
+///|
+/// Execute a bound expression over a relation.
+///
+/// No name resolution and no type inference happens here: both already ran, once. The remaining
+/// per-row cost is the conversion this engine still pays for unary, cast and IS NULL, which are
+/// not on the typed fast path.
+pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError {
+  match expr {
+    BColumn(index, _) => rel.columns[index.to_int()]
+    BLiteral(value, type_) =>
+      column_from_scalars(type_, Array::make(rel.row_count, value))
+    BIsNull(inner, negated) => {
+      let column = eval_bound(rel, inner)
+      let values = Array::makei(rel.row_count, fn(i) {
+        Scalar::Bool(column.value_at(i).is_null() != negated)
+      })
+      column_from_scalars(Boolean, values)
+    }
+    BCast(inner, target) => {
+      let column = eval_bound(rel, inner)
+      let inner_type = column.logical_type
+      let values : Array[Scalar] = []
+      for i = 0; i < rel.row_count; i = i + 1 {
+        values.push(cast_scalar(column.value_at(i), inner_type, target))
+      }
+      column_from_scalars(target, values)
+    }
+    BUnary(op, operand, type_) => {
+      let column = eval_bound(rel, operand)
+      let values : Array[Scalar] = []
+      for i = 0; i < rel.row_count; i = i + 1 {
+        values.push(eval_unary_scalar(op, column.value_at(i)))
+      }
+      column_from_scalars(type_, values)
+    }
+    BBinary(op, left, right, type_) => {
+      let l = eval_bound(rel, left)
+      let r = eval_bound(rel, right)
+      match binary_column_fast(op, l, r) {
+        Some(column) => column
+        None => {
+          let values : Array[Scalar] = []
+          for i = 0; i < rel.row_count; i = i + 1 {
+            values.push(
+              eval_binary_scalar(op, l.value_at(i), r.value_at(i), type_),
+            )
+          }
+          column_from_scalars(type_, values)
+        }
+      }
+    }
+    BAggregate(_, _, _, _) =>
+      raise EngineError::Binder(
+        message="aggregate functions are only allowed in the select list of an aggregated query",
+      )
+  }
+}
