@@ -70,18 +70,29 @@ Suite totals are generated into the block above rather than maintained here.
 | Subqueries | UNSUPPORTED | structured `NotSupported` |
 | CTE / window functions | NOT_RUN | P3 |
 | Prepared statements | NOT_RUN | P3 |
+
 ## CI enforcement
 
-The numbers above are only durable if a merge cannot regress them. The workflow has nine
-jobs; the ones this project added are:
+`main` is protected: 12 status checks are required and branches must be up to date before
+merging (`strict`). The list is not duplicated by hand here -- it is the stable subset of
+the workflow in `.github/workflows/ci.yml`:
 
-| Job | Enforces |
+| Job family | Why it is required |
 |---|---|
-| `targets` (wasm-gc, wasm) | those targets check and test, and **fail when a target executes zero tests** |
-| `engine-isolation` | `src/engine` and `src/differential` check and test on a runner **without libduckdb**; the built bundle contains no `.wasm`, `@duckdb/`, `node:` import, `fetch`, or `process.env` |
-| `conformance-drift` | the dashboard is regenerated from the corpus run and must not differ |
+| `native/*` (macOS + Ubuntu x DuckDB 1.5.6/2.0.1) | the live oracle and the bindings |
+| `js/node/@duckdb-node-api-*` | the Node backend |
+| `targets/wasm`, `targets/wasm-gc` | cross-target execution, with a zero-test guard |
+| `engine-isolation/no-libduckdb` | the engine and the differential core need no DuckDB |
+| `conformance-drift` | the corpus numbers in this file are generated, not typed |
+| `support-matrix-drift`, `duckdb-pins/...` | README matrix and dependency pins |
 
-The zero-test guard exists because eleven files were gated with an unsatisfiable
-`["and", "native", "wasm-gc"]` condition and ran nowhere, which a green build did not
-reveal (`docs/BASELINE.md`). That defect has since been repaired; the guard stays so it
-cannot return.
+**Deliberately not required:** `browser-wasm/*`. Twice this session those jobs failed
+because `playwright install --with-deps` could not reach Ubuntu's package mirrors
+(`E: Failed to fetch ... Could not wait for server fd`). A gate that fails for reasons
+unrelated to the change is worse than no gate, so the job now retries and falls back, but it
+stays advisory until it has a long green history. It must be promoted deliberately, not
+absorbed silently.
+
+Suite totals live in `SUITE-STATUS.md` and are explicitly **not** a gate: the native row
+depends on the installed libduckdb headers.
+
