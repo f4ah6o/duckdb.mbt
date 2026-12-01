@@ -19,6 +19,15 @@ jobs:
         # Pinned libduckdb versions under test; bump deliberately, never latest.
         # 1.5 is supported until 2027-03, 2.0 until 2027-10 (LTS).
         duckdb: ["1.5.6", "2.0.1"]
+        exclude:
+          # This account gets roughly one concurrent macOS job. A two-lane macOS matrix
+          # therefore cancelled one lane after ~15 minutes on every single run, which made
+          # the required checks unsatisfiable rather than informative (observed on #122 and
+          # #123: one lane success, the other cancelled, in both). The 1.5.6 dimension is
+          # still covered on ubuntu, and macOS is still covered on 2.0.1, so both dimensions
+          # remain gated -- only the unreliable cell is gone.
+          - os: macos-latest
+            duckdb: "1.5.6"
 
     runs-on: ${{ matrix.os }}
 
