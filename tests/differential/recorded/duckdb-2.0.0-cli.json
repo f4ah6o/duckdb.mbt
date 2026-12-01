@@ -183,6 +183,151 @@
           "name": "two"
         }
       ]
+    },
+    {
+      "name": "unary_minus",
+      "sql": "select -5 as a, -cast(2.5 as double) as b",
+      "rows": [
+        {
+          "a": -5,
+          "b": -2.5
+        }
+      ]
+    },
+    {
+      "name": "modulo_positive",
+      "sql": "select 7 % 3 as a, -7 % 3 as b",
+      "rows": [
+        {
+          "a": 1,
+          "b": -1
+        }
+      ]
+    },
+    {
+      "name": "integer_division_parts",
+      "sql": "select 10 / 4 as a, 10 % 4 as b",
+      "rows": [
+        {
+          "a": 2.5,
+          "b": 2
+        }
+      ]
+    },
+    {
+      "name": "cast_bool_to_int",
+      "sql": "select cast(true as integer) as a, cast(false as integer) as b",
+      "rows": [
+        {
+          "a": 1,
+          "b": 0
+        }
+      ]
+    },
+    {
+      "name": "not_and_is_null",
+      "sql": "select not true as a, not null as b",
+      "rows": [
+        {
+          "a": false,
+          "b": null
+        }
+      ]
+    },
+    {
+      "name": "string_ordering",
+      "sql": "select 'a' < 'b' as a, 'b' < 'a' as b, 'a' = 'a' as c",
+      "rows": [
+        {
+          "a": true,
+          "b": false,
+          "c": true
+        }
+      ]
+    },
+    {
+      "name": "where_not_equal",
+      "sql": "select id from (values (1), (2), (3)) as t(id) where id <> 2",
+      "rows": [
+        {
+          "id": 1
+        },
+        {
+          "id": 3
+        }
+      ]
+    },
+    {
+      "name": "mixed_type_comparison",
+      "sql": "select 1 = 1.0 as a, 1 < 1.5 as b",
+      "rows": [
+        {
+          "a": true,
+          "b": true
+        }
+      ]
+    },
+    {
+      "name": "precedence_arithmetic",
+      "sql": "select 1 + 2 * 3 as a, (1 + 2) * 3 as b, 10 - 2 - 3 as c",
+      "rows": [
+        {
+          "a": 7,
+          "b": 9,
+          "c": 5
+        }
+      ]
+    },
+    {
+      "name": "unary_binary_mix",
+      "sql": "select -2 + 3 as a, 2 - -3 as b",
+      "rows": [
+        {
+          "a": 1,
+          "b": 5
+        }
+      ]
+    },
+    {
+      "name": "and_or_precedence",
+      "sql": "select true or false and false as a, (true or false) and false as b",
+      "rows": [
+        {
+          "a": true,
+          "b": false
+        }
+      ]
+    },
+    {
+      "name": "where_three_valued",
+      "sql": "select x from (values (1), (2)) as t(x) where x > 1 and true",
+      "rows": [
+        {
+          "x": 2
+        }
+      ]
+    },
+    {
+      "name": "null_arithmetic",
+      "sql": "select cast(null as integer) + 1 as a, cast(null as integer) * 2 as b",
+      "rows": [
+        {
+          "a": null,
+          "b": null
+        }
+      ]
+    },
+    {
+      "name": "comparison_boundaries",
+      "sql": "select 1 < 2 as a, 2 <= 2 as b, 2 >= 3 as c, 1 <> 1 as d",
+      "rows": [
+        {
+          "a": true,
+          "b": true,
+          "c": false,
+          "d": false
+        }
+      ]
     }
   ]
 }

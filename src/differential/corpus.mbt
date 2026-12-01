@@ -71,6 +71,38 @@ pub fn p1_corpus() -> Array[DiffCase] {
       ordering: Ordered,
       version_dependent: false,
     },
+    case_of("unary_minus", "select -5 as a, -cast(2.5 as double) as b"),
+    case_of("modulo_positive", "select 7 % 3 as a, -7 % 3 as b"),
+    case_of("integer_division_parts", "select 10 / 4 as a, 10 % 4 as b"),
+    case_of(
+      "cast_bool_to_int", "select cast(true as integer) as a, cast(false as integer) as b",
+    ),
+    case_of("not_and_is_null", "select not true as a, not null as b"),
+    case_of(
+      "string_ordering", "select 'a' < 'b' as a, 'b' < 'a' as b, 'a' = 'a' as c",
+    ),
+    case_of(
+      "where_not_equal", "select id from (values (1), (2), (3)) as t(id) where id <> 2",
+    ),
+    case_of("mixed_type_comparison", "select 1 = 1.0 as a, 1 < 1.5 as b"),
+    // Precedence, associativity and three-valued logic are where hand-written evaluators
+    // go wrong quietly; these pin them against the oracle rather than against intuition.
+    case_of(
+      "precedence_arithmetic", "select 1 + 2 * 3 as a, (1 + 2) * 3 as b, 10 - 2 - 3 as c",
+    ),
+    case_of("unary_binary_mix", "select -2 + 3 as a, 2 - -3 as b"),
+    case_of(
+      "and_or_precedence", "select true or false and false as a, (true or false) and false as b",
+    ),
+    case_of(
+      "where_three_valued", "select x from (values (1), (2)) as t(x) where x > 1 and true",
+    ),
+    case_of(
+      "null_arithmetic", "select cast(null as integer) + 1 as a, cast(null as integer) * 2 as b",
+    ),
+    case_of(
+      "comparison_boundaries", "select 1 < 2 as a, 2 <= 2 as b, 2 >= 3 as c, 1 <> 1 as d",
+    ),
     // DuckDB types the 2.5 literal as DECIMAL(2,1). The comparator cannot represent a
     // DECIMAL exactly, so this case must be UNSUPPORTED, never a pass.
     case_of("decimal_literal_column", "select 2.5 as b"),

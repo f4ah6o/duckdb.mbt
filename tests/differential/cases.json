@@ -196,6 +196,146 @@
         "compareTypes": false,
         "compareNames": false
       }
+    },
+    {
+      "name": "unary_minus",
+      "sql": "select -5 as a, -cast(2.5 as double) as b",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "modulo_positive",
+      "sql": "select 7 % 3 as a, -7 % 3 as b",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "integer_division_parts",
+      "sql": "select 10 / 4 as a, 10 % 4 as b",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "cast_bool_to_int",
+      "sql": "select cast(true as integer) as a, cast(false as integer) as b",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "not_and_is_null",
+      "sql": "select not true as a, not null as b",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "string_ordering",
+      "sql": "select 'a' < 'b' as a, 'b' < 'a' as b, 'a' = 'a' as c",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "where_not_equal",
+      "sql": "select id from (values (1), (2), (3)) as t(id) where id <> 2",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "mixed_type_comparison",
+      "sql": "select 1 = 1.0 as a, 1 < 1.5 as b",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "precedence_arithmetic",
+      "sql": "select 1 + 2 * 3 as a, (1 + 2) * 3 as b, 10 - 2 - 3 as c",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "unary_binary_mix",
+      "sql": "select -2 + 3 as a, 2 - -3 as b",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "and_or_precedence",
+      "sql": "select true or false and false as a, (true or false) and false as b",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "where_three_valued",
+      "sql": "select x from (values (1), (2)) as t(x) where x > 1 and true",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "null_arithmetic",
+      "sql": "select cast(null as integer) + 1 as a, cast(null as integer) * 2 as b",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "comparison_boundaries",
+      "sql": "select 1 < 2 as a, 2 <= 2 as b, 2 >= 3 as c, 1 <> 1 as d",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
     }
   ]
 }
