@@ -111,6 +111,15 @@ fn eval_aggregate(
     }
     AggFunc::Avg => {
       let column = argument.unwrap()
+      match column.kind {
+        Flat(ColumnData::Int32(values)) =>
+          return avg_int32(values, column.validity, rows)
+        Flat(ColumnData::Int64(values)) =>
+          return avg_int64(values, column.validity, rows)
+        Flat(ColumnData::Double(values)) =>
+          return avg_double(values, column.validity, rows)
+        _ => ()
+      }
       let mut total = 0.0
       let mut count = 0
       for row in rows {
@@ -130,6 +139,25 @@ fn eval_aggregate(
     }
     AggFunc::Min | AggFunc::Max => {
       let column = argument.unwrap()
+      let want_min = func == AggFunc::Min
+      match column.kind {
+        Flat(ColumnData::Int32(values)) =>
+          match min_max_int32(want_min, values, column.validity, rows) {
+            Some(result) => return result
+            None => return Scalar::Null
+          }
+        Flat(ColumnData::Int64(values)) =>
+          match min_max_int64(want_min, values, column.validity, rows) {
+            Some(result) => return result
+            None => return Scalar::Null
+          }
+        Flat(ColumnData::Double(values)) =>
+          match min_max_double(want_min, values, column.validity, rows) {
+            Some(result) => return result
+            None => return Scalar::Null
+          }
+        _ => ()
+      }
       let mut best = Scalar::Null
       for row in rows {
         let value = column.value_at(row)
@@ -409,4 +437,144 @@ fn sum_int64_exact(
     }
   }
   Some(Scalar::HugeInt(wide))
+}
+
+///|
+/// MIN or MAX over an Int32 column, without a Scalar per row.
+fn min_max_int32(
+  want_min : Bool,
+  values : FixedArray[Int32],
+  validity : ValidityBitmap,
+  rows : Array[Int32],
+) -> Scalar? {
+  let mut found = false
+  let mut best = 0
+  for row in rows {
+    if validity.is_valid(row) {
+      let value = values[row.to_int()]
+      if !found || (if want_min { value < best } else { value > best }) {
+        found = true
+        best = value
+      }
+    }
+  }
+  if found {
+    Some(Scalar::Int(best.to_int64()))
+  } else {
+    None
+  }
+}
+
+///|
+fn min_max_int64(
+  want_min : Bool,
+  values : FixedArray[Int64],
+  validity : ValidityBitmap,
+  rows : Array[Int32],
+) -> Scalar? {
+  let mut found = false
+  let mut best = 0L
+  for row in rows {
+    if validity.is_valid(row) {
+      let value = values[row.to_int()]
+      if !found || (if want_min { value < best } else { value > best }) {
+        found = true
+        best = value
+      }
+    }
+  }
+  if found {
+    Some(Scalar::Int(best))
+  } else {
+    None
+  }
+}
+
+///|
+fn min_max_double(
+  want_min : Bool,
+  values : FixedArray[Double],
+  validity : ValidityBitmap,
+  rows : Array[Int32],
+) -> Scalar? {
+  let mut found = false
+  let mut best = 0.0
+  for row in rows {
+    if validity.is_valid(row) {
+      let value = values[row.to_int()]
+      if !found || (if want_min { value < best } else { value > best }) {
+        found = true
+        best = value
+      }
+    }
+  }
+  if found {
+    Some(Scalar::Double(best))
+  } else {
+    None
+  }
+}
+
+///|
+/// AVG over an Int32 column: one pass, no Scalar per row.
+fn avg_int32(
+  values : FixedArray[Int32],
+  validity : ValidityBitmap,
+  rows : Array[Int32],
+) -> Scalar {
+  let mut total = 0.0
+  let mut count = 0
+  for row in rows {
+    if validity.is_valid(row) {
+      total = total + values[row.to_int()].to_double()
+      count = count + 1
+    }
+  }
+  if count == 0 {
+    Scalar::Null
+  } else {
+    Scalar::Double(total / count.to_double())
+  }
+}
+
+///|
+fn avg_int64(
+  values : FixedArray[Int64],
+  validity : ValidityBitmap,
+  rows : Array[Int32],
+) -> Scalar {
+  let mut total = 0.0
+  let mut count = 0
+  for row in rows {
+    if validity.is_valid(row) {
+      total = total + values[row.to_int()].to_double()
+      count = count + 1
+    }
+  }
+  if count == 0 {
+    Scalar::Null
+  } else {
+    Scalar::Double(total / count.to_double())
+  }
+}
+
+///|
+fn avg_double(
+  values : FixedArray[Double],
+  validity : ValidityBitmap,
+  rows : Array[Int32],
+) -> Scalar {
+  let mut total = 0.0
+  let mut count = 0
+  for row in rows {
+    if validity.is_valid(row) {
+      total = total + values[row.to_int()]
+      count = count + 1
+    }
+  }
+  if count == 0 {
+    Scalar::Null
+  } else {
+    Scalar::Double(total / count.to_double())
+  }
 }

@@ -188,3 +188,21 @@ same cost, which is group building rather than accumulation.
   add allocates. The accumulator is `Int64` with an overflow check that falls back to `BigInt`,
   so the common case allocates nothing and the result stays exact.
 
+## Aggregates after unboxing AVG, MIN and MAX
+
+| 100 000 rows, `GROUP BY b` | Time |
+|---|---|
+| `count(*)` | 9 864 µs |
+| `sum(a)` | 10 056 µs |
+| `avg(a)` | 10 028 µs |
+| `min(a)` | 10 041 µs |
+
+All four now cost the same, which is the evidence that the per-row `Scalar` is gone: what remains
+is group building and slicing, not accumulation. `AVG`, `MIN` and `MAX` read typed columns directly
+and consult the validity bitmap instead of materialising a value per row.
+
+**What is not claimed:** there is no before/after number for `AVG` and `MIN`, because no benchmark
+case exercised them before this change. The equal-cost result shows the boxing is gone; it does
+not quantify what it used to cost, and inventing that figure from the generic code path would be
+a guess.
+

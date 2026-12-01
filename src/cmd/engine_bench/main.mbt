@@ -79,6 +79,12 @@ fn main {
     measure(
       db, "aggregate_sum", rows, "select b, sum(a) as s from t group by b",
     )
+    measure(
+      db, "aggregate_avg", rows, "select b, avg(a) as m from t group by b",
+    )
+    measure(
+      db, "aggregate_min", rows, "select b, min(a) as m from t group by b",
+    )
     measure(db, "limit_10", rows, "select a from t limit 10")
   }
   // Time to first chunk: impossible to measure before the pull-based path existed, because
