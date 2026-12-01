@@ -353,5 +353,47 @@ pub fn recorded_cases() -> Array[RecordedCase] {
       error: None,
       unsupported: None,
     },
+    {
+      id: "between_true",
+      names: ["a"],
+      rows: [[@engine.Scalar::Bool(true)]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "between_negative",
+      names: ["a"],
+      rows: [[@engine.Scalar::Bool(false)]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "between_null",
+      names: ["a"],
+      rows: [[@engine.Scalar::Null]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "in_true",
+      names: ["a"],
+      rows: [[@engine.Scalar::Bool(true)]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "in_negative",
+      names: ["a"],
+      rows: [[@engine.Scalar::Bool(true)]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "in_null",
+      names: ["a"],
+      rows: [[@engine.Scalar::Null]],
+      error: None,
+      unsupported: None,
+    },
   ]
 }

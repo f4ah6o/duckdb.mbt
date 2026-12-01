@@ -427,6 +427,60 @@
           "x": null
         }
       ]
+    },
+    {
+      "name": "between_true",
+      "sql": "select 2 between 1 and 3 as a",
+      "rows": [
+        {
+          "a": true
+        }
+      ]
+    },
+    {
+      "name": "between_negative",
+      "sql": "select 2 not between 1 and 3 as a",
+      "rows": [
+        {
+          "a": false
+        }
+      ]
+    },
+    {
+      "name": "between_null",
+      "sql": "select null between 1 and 3 as a",
+      "rows": [
+        {
+          "a": null
+        }
+      ]
+    },
+    {
+      "name": "in_true",
+      "sql": "select 2 in (1, 2, 3) as a",
+      "rows": [
+        {
+          "a": true
+        }
+      ]
+    },
+    {
+      "name": "in_negative",
+      "sql": "select 2 not in (1, 3) as a",
+      "rows": [
+        {
+          "a": true
+        }
+      ]
+    },
+    {
+      "name": "in_null",
+      "sql": "select null in (1, 2) as a",
+      "rows": [
+        {
+          "a": null
+        }
+      ]
     }
   ]
 }

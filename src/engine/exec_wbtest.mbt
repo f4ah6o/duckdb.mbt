@@ -158,3 +158,18 @@ test "order by sorts and places NULLs last by default" {
     content="1 ; 2",
   )
 }
+
+///|
+test "between and in desugar to comparisons with correct NULL behaviour" {
+  let db = Database::new()
+  inspect(text_of(run(db, "select 2 between 1 and 3 as a")), content="true")
+  inspect(
+    text_of(run(db, "select 2 not between 1 and 3 as a")),
+    content="false",
+  )
+  inspect(text_of(run(db, "select null between 1 and 3 as a")), content="NULL")
+  inspect(text_of(run(db, "select 2 in (1, 2, 3) as a")), content="true")
+  inspect(text_of(run(db, "select 2 not in (1, 3) as a")), content="true")
+  // `NULL IN (...)` is NULL, not false: the OR chain must keep three-valued logic.
+  inspect(text_of(run(db, "select null in (1, 2) as a")), content="NULL")
+}

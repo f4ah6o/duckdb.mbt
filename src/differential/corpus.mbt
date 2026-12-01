@@ -103,6 +103,14 @@ pub fn p1_corpus() -> Array[DiffCase] {
     case_of(
       "comparison_boundaries", "select 1 < 2 as a, 2 <= 2 as b, 2 >= 3 as c, 1 <> 1 as d",
     ),
+    // BETWEEN and IN desugar to comparisons, so these also pin that the desugaring keeps
+    // SQL's three-valued behaviour instead of short-circuiting to false.
+    case_of("between_true", "select 2 between 1 and 3 as a"),
+    case_of("between_negative", "select 2 not between 1 and 3 as a"),
+    case_of("between_null", "select null between 1 and 3 as a"),
+    case_of("in_true", "select 2 in (1, 2, 3) as a"),
+    case_of("in_negative", "select 2 not in (1, 3) as a"),
+    case_of("in_null", "select null in (1, 2) as a"),
     // ORDER BY: NULL placement is the part an independent engine gets wrong, and DuckDB's
     // default (NULLS LAST in both directions) is only knowable from the oracle.
     case_of(

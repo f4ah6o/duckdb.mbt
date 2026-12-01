@@ -553,11 +553,38 @@ fn parse_comparison(p : Parser) -> Expr {
       Binary(op~, left~, right~)
     }
     None =>
-      // `IS [NOT] NULL` binds tighter than AND/OR but looser than comparison.
+      // Each of these binds like a comparison operator, so they are all handled here rather
+      // than at a lower precedence level.
       if p.eat_keyword("is") {
         let negated = p.eat_keyword("not")
         p.expect_keyword("null")
         IsNull(expr=left, negated~)
+      } else if p.eat_keyword("between") {
+        let low = parse_additive(p)
+        p.expect_keyword("and")
+        let high = parse_additive(p)
+        desugar_between(left, low, high, false)
+      } else if p.at_keyword("not") {
+        // After a complete operand, NOT must introduce NOT BETWEEN or NOT IN.
+        ignore(p.bump())
+        if p.eat_keyword("between") {
+          let low = parse_additive(p)
+          p.expect_keyword("and")
+          let high = parse_additive(p)
+          desugar_between(left, low, high, true)
+        } else if p.eat_keyword("in") {
+          desugar_in(p, left, true)
+        } else {
+          p.fail(
+            EngineError::parse_at(
+              "expected BETWEEN or IN after NOT",
+              p.peek().offset,
+            ),
+          )
+          left
+        }
+      } else if p.eat_keyword("in") {
+        desugar_in(p, left, false)
       } else {
         left
       }
@@ -770,4 +797,67 @@ fn parse_order_key(p : Parser) -> OrderKey {
     None
   }
   { expr, descending, nulls_first, }
+}
+
+///|
+/// Desugar `a BETWEEN low AND high` into `a >= low AND a <= high`.
+///
+/// Desugaring keeps one implementation of comparison in the evaluator, so three-valued
+/// logic and NULL propagation come for free instead of being reimplemented here.
+fn desugar_between(
+  left : Expr,
+  low : Expr,
+  high : Expr,
+  negated : Bool,
+) -> Expr {
+  let lower = Binary(op=GtEq, left~, right=low)
+  let upper = Binary(op=LtEq, left~, right=high)
+  let both = Binary(op=And, left=lower, right=upper)
+  if negated {
+    Unary(op=Not, operand=both)
+  } else {
+    both
+  }
+}
+
+///|
+/// Desugar `a IN (x, y, ...)` into `a = x OR a = y OR ...`.
+///
+/// The OR chain reproduces SQL's NULL rule without special casing: `1 IN (NULL)` becomes
+/// `1 = NULL`, which is NULL, and OR then follows the three-valued table.
+fn desugar_in(p : Parser, left : Expr, negated : Bool) -> Expr {
+  p.expect_kind(LParen, "(")
+  if p.at_keyword("select") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="IN (subquery)",
+        detail="subqueries are scheduled for P3",
+      ),
+    )
+    return left
+  }
+  let items : Array[Expr] = []
+  while !p.failed() && !p.at_kind(RParen) {
+    items.push(parse_expr(p))
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  if items.length() == 0 {
+    p.fail(
+      EngineError::parse_at("IN requires at least one value", p.peek().offset),
+    )
+    return left
+  }
+  let mut combined = Binary(op=Eq, left~, right=items[0])
+  for i = 1; i < items.length(); i = i + 1 {
+    let matched = Binary(op=Eq, left~, right=items[i])
+    combined = Binary(op=Or, left=combined, right=matched)
+  }
+  if negated {
+    Unary(op=Not, operand=combined)
+  } else {
+    combined
+  }
 }
