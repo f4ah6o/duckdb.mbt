@@ -301,6 +301,14 @@ jobs:
       - name: Test engine without DuckDB
         run: moon test --target native src/engine
 
+      - name: Check differential core without DuckDB
+        # The oracle adapter lives in its own package so that this half of the verification
+        # infrastructure needs no database at all.
+        run: moon check --deny-warn --target native src/differential
+
+      - name: Test differential core without DuckDB
+        run: moon test --target native src/differential
+
       - name: Test recorded snapshots on js
         run: moon test --target js src/differential
 
@@ -333,11 +341,6 @@ jobs:
       - name: Update Moon registry
         run: moon update
 
-      - name: Install libduckdb (the differential package links it on native)
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo scripts/install_libduckdb.sh 2.0.1 /usr/local
       - name: Regenerate the conformance dashboard
         run: scripts/conformance.sh
 

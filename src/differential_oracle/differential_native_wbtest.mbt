@@ -12,7 +12,7 @@ test "differential: P1 corpus matches native DuckDB" {
   let mut unsupported = 0
   let mut version_differences = 0
   let mut expected_total = 0
-  for case in p1_corpus() {
+  for case in @differential.p1_corpus() {
     expected_total = expected_total + 1
     let oracle = match observe_duckdb(case.setup, case.query) {
       Ok(observation) => observation
@@ -35,22 +35,25 @@ test "differential: P1 corpus matches native DuckDB" {
     }
     // A failure is an observation too: the comparator then checks that both engines
     // classify it the same way, instead of this test pretending the engine succeeded.
-    let candidate = observation_from_engine_result(db.execute(case.query))
-    let policy = {
+    let candidate = @differential.observation_from_engine_result(
+      db.execute(case.query),
+    )
+    let policy : @differential.ComparisonPolicy = {
       ordering: case.ordering,
       compare_types: false,
       compare_names: false,
     }
-    match compare(oracle, candidate, policy) {
-      Match => matched = matched + 1
-      Mismatch(m) =>
+    match @differential.compare(oracle, candidate, policy) {
+      @differential.Verdict::Match => matched = matched + 1
+      @differential.Verdict::Mismatch(m) =>
         if !primary_lane && case.version_dependent {
           version_differences = version_differences + 1
           println("VERSION_DIFFERENCE " + m.report(case.id))
         } else {
           fail(m.report(case.id))
         }
-      Unsupported(feature~) => fail("case '" + case.id + "': " + feature)
+      @differential.Verdict::Unsupported(feature~) =>
+        fail("case '" + case.id + "': " + feature)
     }
   }
   // Guards: a corpus that verifies nothing must not look like success.

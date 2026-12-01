@@ -83,7 +83,7 @@ fn category_of_duckdb(error_type : String?) -> @engine.ErrorCategory {
 /// Collect a DuckDB result chunk stream into an observation.
 pub fn observation_of_chunks(
   chunks : Array[@duckdb.VectorChunk],
-) -> Result[Observation, String] {
+) -> Result[@differential.Observation, String] {
   if chunks.length() == 0 {
     return Ok({ names: [], types: [], rows: [], error: None, })
   }
@@ -180,7 +180,7 @@ fn try_parse_int64_simple(text : String) -> Int32? {
 pub fn observe_duckdb(
   setup : Array[String],
   query : String,
-) -> Result[Observation, String] {
+) -> Result[@differential.Observation, String] {
   let chunks_ref : Ref[Array[@duckdb.VectorChunk]?] = Ref(None)
   let error_ref : Ref[String?] = Ref(None)
   let category_ref : Ref[@engine.ErrorCategory?] = Ref(None)

@@ -1,29 +1,11 @@
-// Differential verification infrastructure.
+// Differential verification core: observation model, semantic comparator, corpus, and the
+// recorded snapshots every target can verify against.
 //
-// This package is never a runtime dependency of the engine or of the public API. It
-// imports both so that the same observation model can describe a DuckDB answer and a
-// Pure engine answer, which is what makes them comparable.
-//
-// `unused_package`: the DuckDB import is only reachable from the native-gated oracle
-// files, so js, wasm, and wasm-gc correctly report it as unused.
-warnings = "-unused_package-result_error_return"
+// This package imports the engine only. The native DuckDB oracle lives in
+// `f4ah6o/duckdb/differential-oracle`, so that nothing here links libduckdb and the whole
+// corpus can be exercised on js, wasm-gc, and wasm without a database runtime.
+warnings = "-result_error_return"
 
 import {
-  "f4ah6o/duckdb",
   "f4ah6o/duckdb/engine",
 }
-
-// Link flags mirror `src/moon.pkg`; linking libduckdb is required here because the
-// oracle adapter calls the native binding.
-
-options(
-  link: {
-    "native": {
-      "cc-link-flags": "-L/opt/homebrew/lib -Wl,-rpath,/opt/homebrew/lib -L/usr/local/lib -Wl,-rpath,/usr/local/lib -L/usr/lib -lduckdb",
-    },
-  },
-  targets: {
-    "oracle_native.mbt": [ "native" ],
-    "differential_native_wbtest.mbt": [ "native" ],
-  },
-)

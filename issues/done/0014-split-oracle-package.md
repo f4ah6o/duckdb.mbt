@@ -30,3 +30,10 @@ libduckdb, and the conformance job no longer installs it.
 
 Changing any comparison semantics or corpus content.
 
+
+## Status: done
+
+f4ah6o/duckdb/differential_oracle now holds oracle_native.mbt and the live corpus test.
+otool -L on differential.{internal,whitebox,blackbox}_test.exe reports zero duckdb
+references. The conformance-drift job no longer installs libduckdb, and engine-isolation
+now checks and tests src/differential where libduckdb is asserted absent.
