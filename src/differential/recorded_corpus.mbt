@@ -284,5 +284,74 @@ pub fn recorded_cases() -> Array[RecordedCase] {
       error: None,
       unsupported: None,
     },
+    {
+      id: "order_asc",
+      names: ["x"],
+      rows: [
+        [@engine.Scalar::Int(1L)],
+        [@engine.Scalar::Int(2L)],
+        [@engine.Scalar::Int(3L)],
+      ],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "order_desc",
+      names: ["x"],
+      rows: [
+        [@engine.Scalar::Int(3L)],
+        [@engine.Scalar::Int(2L)],
+        [@engine.Scalar::Int(1L)],
+      ],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "order_nulls_default",
+      names: ["x"],
+      rows: [
+        [@engine.Scalar::Int(1L)],
+        [@engine.Scalar::Int(2L)],
+        [@engine.Scalar::Null],
+      ],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "order_nulls_first",
+      names: ["x"],
+      rows: [
+        [@engine.Scalar::Null],
+        [@engine.Scalar::Int(1L)],
+        [@engine.Scalar::Int(2L)],
+      ],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "order_limit",
+      names: ["x"],
+      rows: [[@engine.Scalar::Int(1L)], [@engine.Scalar::Int(2L)]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "order_alias",
+      names: ["y"],
+      rows: [[@engine.Scalar::Int(2L)], [@engine.Scalar::Int(1L)]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "order_nulls_desc",
+      names: ["x"],
+      rows: [
+        [@engine.Scalar::Int(2L)],
+        [@engine.Scalar::Int(1L)],
+        [@engine.Scalar::Null],
+      ],
+      error: None,
+      unsupported: None,
+    },
   ]
 }

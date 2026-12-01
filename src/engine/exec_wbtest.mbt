@@ -142,3 +142,19 @@ test "chunking respects the vector size and preserves rows" {
   inspect(rows.length(), content="2050")
   inspect(rows[2049], content="2049")
 }
+
+///|
+test "order by sorts and places NULLs last by default" {
+  let db = Database::new()
+  let sql = "select x from (values (2), (null), (1)) as t(x) order by x"
+  inspect(text_of(run(db, sql)), content="1 ; 2 ; NULL")
+  inspect(text_of(run(db, sql + " desc")), content="2 ; 1 ; NULL")
+  inspect(text_of(run(db, sql + " nulls first")), content="NULL ; 1 ; 2")
+  // Sorting must happen before LIMIT or `order by x limit n` returns an arbitrary n.
+  inspect(
+    text_of(
+      run(db, "select x from (values (3), (1), (2)) as t(x) order by x limit 2"),
+    ),
+    content="1 ; 2",
+  )
+}

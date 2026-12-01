@@ -160,6 +160,12 @@ pub fn LogicalType::is_numeric(Self) -> Bool
 pub fn LogicalType::numeric_rank(Self) -> Int32
 pub fn LogicalType::sql_name(Self) -> String
 
+pub(all) struct OrderKey {
+  expr : Expr
+  descending : Bool
+  nulls_first : Bool?
+}
+
 pub(all) struct Parser {
   tokens : Array[Token]
   pos : @ref.Ref[Int32]
@@ -206,6 +212,7 @@ pub(all) struct SelectStmt {
   items : Array[SelectItem]
   from : FromSource?
   where_ : Expr?
+  order_by : Array[OrderKey]
   limit : Expr?
   offset : Expr?
 }

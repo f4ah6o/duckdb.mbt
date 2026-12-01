@@ -103,6 +103,29 @@ pub fn p1_corpus() -> Array[DiffCase] {
     case_of(
       "comparison_boundaries", "select 1 < 2 as a, 2 <= 2 as b, 2 >= 3 as c, 1 <> 1 as d",
     ),
+    // ORDER BY: NULL placement is the part an independent engine gets wrong, and DuckDB's
+    // default (NULLS LAST in both directions) is only knowable from the oracle.
+    case_of(
+      "order_asc", "select x from (values (2), (1), (3)) as t(x) order by x",
+    ),
+    case_of(
+      "order_desc", "select x from (values (2), (1), (3)) as t(x) order by x desc",
+    ),
+    case_of(
+      "order_nulls_default", "select x from (values (2), (null), (1)) as t(x) order by x",
+    ),
+    case_of(
+      "order_nulls_first", "select x from (values (2), (null), (1)) as t(x) order by x nulls first",
+    ),
+    case_of(
+      "order_nulls_desc", "select x from (values (2), (null), (1)) as t(x) order by x desc",
+    ),
+    case_of(
+      "order_limit", "select x from (values (3), (1), (2)) as t(x) order by x limit 2",
+    ),
+    case_of(
+      "order_alias", "select x as y from (values (2), (1)) as t(x) order by y desc",
+    ),
     // DuckDB types the 2.5 literal as DECIMAL(2,1). The comparator cannot represent a
     // DECIMAL exactly, so this case must be UNSUPPORTED, never a pass.
     case_of("decimal_literal_column", "select 2.5 as b"),
