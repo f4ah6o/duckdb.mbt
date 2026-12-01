@@ -57,15 +57,20 @@ def moonbit_scalar(value) -> str:
 
 
 def classify_error(text: str) -> str:
+    # DuckDB's own error class prefix is the most reliable signal; matching message text
+    # would break on every upstream wording change.
     lowered = text.lower()
-    if "division by zero" in lowered:
-        return "@engine.ErrorCategory::InvalidInput"
-    if "parser" in lowered or "syntax" in lowered:
-        return "@engine.ErrorCategory::Parser"
-    if "catalog" in lowered or "does not exist" in lowered:
+    if "binder error" in lowered:
+        return "@engine.ErrorCategory::Binder"
+    if "catalog error" in lowered:
         return "@engine.ErrorCategory::Catalog"
+    if "conversion error" in lowered:
+        return "@engine.ErrorCategory::Conversion"
+    if "parser error" in lowered or "syntax error" in lowered:
+        return "@engine.ErrorCategory::Parser"
+    if "invalid input error" in lowered or "division by zero" in lowered:
+        return "@engine.ErrorCategory::InvalidInput"
     return "@engine.ErrorCategory::Internal"
-
 
 def main() -> None:
     corpus = json.loads(CASES.read_text(encoding="utf-8"))
