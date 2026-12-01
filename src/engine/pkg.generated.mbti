@@ -120,6 +120,9 @@ pub(all) struct ChunkStream {
   items : Array[SelectItem]
   predicate : Expr?
   limit : Int32
+  aggregate : Bool
+  group_by : Array[Expr]
+  mut result : Relation?
   mut cursor : Int32
   mut emitted : Int32
   mut finished : Bool

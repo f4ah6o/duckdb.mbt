@@ -76,8 +76,36 @@ test "stream: blocking operators are refused" {
     Ok(_) => fail("ORDER BY was accepted by the pull-based path")
     Err(_) => ()
   }
+  // Aggregation is blocking but supported: the input is consumed once and the result is
+  // emitted in chunks, so the refusal was about API shape rather than possibility.
   match db.stream("select count(*) as n from t") {
-    Ok(_) => fail("an aggregate was accepted by the pull-based path")
-    Err(_) => ()
+    Ok(_) => ()
+    Err(error) => fail("an aggregate was refused: " + error.message())
   }
+}
+
+///|
+/// A grouped query streamed must agree with the materialising path.
+test "stream: grouped query matches execute" {
+  let db = stream_fixture(4000)
+  let expected = match db.execute("select a, count(*) as n from t group by a") {
+    Ok(output) => output
+    Err(error) => fail("execute failed: " + error.message())
+  }
+  let mut expected_rows = 0
+  for chunk in expected.chunks {
+    expected_rows = expected_rows + chunk.row_count
+  }
+  let stream = match db.stream("select a, count(*) as n from t group by a") {
+    Ok(value) => value
+    Err(error) => fail("stream refused: " + error.message())
+  }
+  let mut streamed_rows = 0
+  while true {
+    match stream.next_chunk() {
+      Some(chunk) => streamed_rows = streamed_rows + chunk.row_count
+      None => break
+    }
+  }
+  inspect(streamed_rows, content=expected_rows.to_string())
 }

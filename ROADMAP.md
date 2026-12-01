@@ -19,7 +19,7 @@ either backed by a test or marked as not done.
 | 6 | Typed columnar storage | **partial** | relations are typed columns; predicate and aggregate boxing removed (2.96x, 5.0x). Cast and unary still build a `Scalar` per row |
 | 7 | Independent binder | **partial** | `bind_expr` resolves names and types before execution for WHERE, projection, ORDER BY and aggregate items. Implicit casts are still applied during evaluation |
 | 8 | Logical and physical plans | **partial** | `LogicalPlan` lowered by `compile_physical`; the AST path survives as `execute_reference`. No optimizer, so optimized-vs-unoptimized verification is not meaningful yet |
-| 9 | Pull-based vectorised execution | **partial** | `Database::stream` + `next_chunk()` for scan/filter/limit. ORDER BY, GROUP BY, DISTINCT and OFFSET refuse rather than pretend |
+| 9 | Pull-based vectorised execution | **partial** | `Database::stream` + `next_chunk()` for scan/filter/limit. GROUP BY consumes its input whole then emits in chunks; ORDER BY, DISTINCT and OFFSET still refuse |
 | 10 | O(n log n) sort | **done** | stable merge sort; 283x on the previous worst case |
 | 11 | SQLLogicTest ingestion | **partial** | 10 DuckDB files ingested and classified; both ratios published; task list generated. Coverage is small and `SKIP` is large |
 | 13 | CI stabilization | **done** | the four native failures were investigated and proved a header mismatch; browser lanes promoted to required; the macOS gap is declared |

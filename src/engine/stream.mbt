@@ -15,6 +15,12 @@ pub(all) struct ChunkStream {
   items : Array[SelectItem]
   predicate : Expr?
   limit : Int32
+  /// Non-empty when the query aggregates. A blocking operator cannot stream its input, so the
+  /// result is computed once on the first pull and then emitted in chunks; the fields below hold
+  /// that result. This removes the refusal without pretending aggregation became lazy.
+  aggregate : Bool
+  group_by : Array[Expr]
+  mut result : Relation?
   mut cursor : Int32
   mut emitted : Int32
   mut finished : Bool
@@ -29,6 +35,9 @@ pub fn ChunkStream::next_chunk(self : ChunkStream) -> Chunk? raise EngineError {
   if self.finished || self.emitted >= self.limit {
     self.finished = true
     return None
+  }
+  if self.aggregate {
+    return self.next_aggregate_chunk()
   }
   let table = match self.db.find_table(self.table) {
     Some(found) => found
@@ -83,6 +92,56 @@ pub fn ChunkStream::next_chunk(self : ChunkStream) -> Chunk? raise EngineError {
 }
 
 ///|
+/// Pull the next chunk of an aggregated stream.
+///
+/// The first call computes the whole result, because GROUP BY cannot produce a group before it
+/// has seen every row. Later calls slice that result, so the caller still receives chunks and a
+/// small LIMIT does not pay for the whole output.
+fn ChunkStream::next_aggregate_chunk(
+  self : ChunkStream,
+) -> Chunk? raise EngineError {
+  let result = match self.result {
+    Some(value) => value
+    None => {
+      let source = build_source(
+        self.db,
+        Some(TableRef(name=self.table, as_name=None)),
+      )
+      let filtered = match self.predicate {
+        Some(predicate) => apply_filter(source, predicate)
+        None => source
+      }
+      let computed = execute_aggregate(filtered, self.items, self.group_by)
+      self.result = Some(computed)
+      computed
+    }
+  }
+  let start = self.cursor
+  if start >= result.row_count {
+    self.finished = true
+    return None
+  }
+  let remaining = self.limit - self.emitted
+  let batch = if self.db.vector_size < remaining {
+    self.db.vector_size
+  } else {
+    remaining
+  }
+  let available = result.row_count - start
+  let count = if batch < available { batch } else { available }
+  self.cursor = start + count
+  self.emitted = self.emitted + count
+  let columns : Array[Column] = []
+  for c = 0; c < result.types.length(); c = c + 1 {
+    columns.push(result.columns[c].slice(start, count))
+  }
+  match Chunk::make(result.types, columns) {
+    Ok(chunk) => Some(chunk)
+    Err(message) => raise EngineError::Internal(message~)
+  }
+}
+
+///|
 /// Build a pull-based stream for a statement shape that can be streamed.
 pub fn Database::stream(
   self : Database,
@@ -102,14 +161,8 @@ pub fn Database::stream(
           ),
         )
       }
-      if stmt.group_by.length() > 0 || items_have_aggregate(stmt.items) {
-        return Err(
-          EngineError::NotSupported(
-            feature="streaming aggregation",
-            detail="GROUP BY is blocking and is executed by the materialising path",
-          ),
-        )
-      }
+      let aggregated = stmt.group_by.length() > 0 ||
+        items_have_aggregate(stmt.items)
       if stmt.offset is Some(_) {
         return Err(
           EngineError::NotSupported(
@@ -147,6 +200,9 @@ pub fn Database::stream(
         table: table_name,
         items: stmt.items,
         predicate: stmt.where_,
+        aggregate: aggregated,
+        group_by: stmt.group_by,
+        result: None,
         limit,
         cursor: 0,
         emitted: 0,
