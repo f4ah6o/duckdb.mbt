@@ -115,10 +115,12 @@ pub fn ColumnKind::row_count(Self) -> Int32
 
 pub(all) struct Database {
   tables : Array[Table]
+  vector_size : Int32
 }
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::find_table(Self, String) -> Table?
 pub fn Database::new() -> Self
+pub fn Database::with_vector_size(Int32) -> Self
 
 pub(all) struct EngineConfig {
   vector_size : Int32
