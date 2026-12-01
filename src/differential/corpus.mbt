@@ -103,6 +103,30 @@ pub fn p1_corpus() -> Array[DiffCase] {
     case_of(
       "comparison_boundaries", "select 1 < 2 as a, 2 <= 2 as b, 2 >= 3 as c, 1 <> 1 as d",
     ),
+
+    // State after an error. Setup is best-effort, so these cases assert what actually
+    // matters: a rejected insert leaves the table unchanged, and a later insert still
+    // succeeds. The observation is the resulting state, not the error text.
+    {
+      id: "state_after_rejected_insert",
+      setup: [
+        "create table t (a integer)", "insert into t values (1)", "insert into t values ('boom')",
+      ],
+      query: "select count(*) as n from t",
+      ordering: Ordered,
+      version_dependent: false,
+    },
+    {
+      id: "insert_still_works_after_error",
+      setup: [
+        "create table t (a integer)", "insert into t values (1)", "insert into t values ('boom')",
+        "insert into t values (2)",
+      ],
+      query: "select count(*) as n from t",
+      ordering: Ordered,
+      version_dependent: false,
+    },
+
     // Aggregates. COUNT over an empty input yields 0, SUM yields NULL: an aggregated query
     // without GROUP BY always returns exactly one row, even over nothing.
     case_of(
