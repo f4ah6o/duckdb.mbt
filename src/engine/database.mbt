@@ -563,37 +563,12 @@ fn apply_order_by(
       },
     )
   }
-  let order : Array[Int32] = Array::makei(rel.row_count, fn(i) { i })
-  for i = 1; i < order.length(); i = i + 1 {
-    let current = order[i]
-    let mut j = i - 1
-    while j >= 0 {
-      let mut comparison = 0
-      for k = 0; k < key_columns.length(); k = k + 1 {
-        let a = key_columns[k].value_at(order[j])
-        let b = key_columns[k].value_at(current)
-        // NULL placement is absolute, not relative to the direction: DuckDB's default puts
-        // NULLs last for DESC too, so negating a NULL comparison would move them first.
-        let c = if a.is_null() || b.is_null() {
-          compare_for_sort(a, b, nulls_first[k])
-        } else if descending[k] {
-          -compare_for_sort(a, b, nulls_first[k])
-        } else {
-          compare_for_sort(a, b, nulls_first[k])
-        }
-        if c != 0 {
-          comparison = c
-          break
-        }
-      }
-      if comparison <= 0 {
-        break
-      }
-      order[j + 1] = order[j]
-      j = j - 1
-    }
-    order[j + 1] = current
-  }
+  let order = sort_row_indices(
+    rel.row_count,
+    key_columns,
+    descending,
+    nulls_first,
+  )
   let gathered = rel.columns.map(fn(column) { column.gather(order) })
   {
     names: rel.names,
@@ -601,4 +576,99 @@ fn apply_order_by(
     columns: gathered,
     row_count: rel.row_count,
   }
+}
+
+///|
+/// Compare the rows at two indices under the ORDER BY key specification.
+///
+/// NULL placement is absolute, not relative to the direction: DuckDB's default puts NULLs last
+/// for DESC too, so negating a NULL comparison would move them to the front.
+fn compare_row_indices(
+  key_columns : Array[Column],
+  descending : Array[Bool],
+  nulls_first : Array[Bool],
+  a_index : Int32,
+  b_index : Int32,
+) -> Int32 {
+  for k = 0; k < key_columns.length(); k = k + 1 {
+    let a = key_columns[k].value_at(a_index)
+    let b = key_columns[k].value_at(b_index)
+    let c = if a.is_null() || b.is_null() {
+      compare_for_sort(a, b, nulls_first[k])
+    } else if descending[k] {
+      -compare_for_sort(a, b, nulls_first[k])
+    } else {
+      compare_for_sort(a, b, nulls_first[k])
+    }
+    if c != 0 {
+      return c
+    }
+  }
+  0
+}
+
+///|
+/// Sort row indices with a stable bottom-up merge sort.
+///
+/// Why not the insertion sort this replaced: it was O(n^2), and the baseline measured it at
+/// 1.35 s for 4 000 rows and effectively unmeasurable at 100 000. Merge sort is O(n log n) and
+/// stable, so equal keys keep their input order -- the same guarantee the insertion sort gave,
+/// which SQL does not require but several existing results depend on.
+fn sort_row_indices(
+  row_count : Int32,
+  key_columns : Array[Column],
+  descending : Array[Bool],
+  nulls_first : Array[Bool],
+) -> Array[Int32] {
+  let n = row_count.to_int()
+  let order : Array[Int32] = Array::makei(row_count, fn(i) { i })
+  if n <= 1 {
+    return order
+  }
+  let buffer : Array[Int32] = Array::make(row_count, 0)
+  let mut width = 1
+  while width < n {
+    let mut start = 0
+    while start < n {
+      let middle = if start + width < n { start + width } else { n }
+      let end = if start + 2 * width < n { start + 2 * width } else { n }
+      let mut left = start
+      let mut right = middle
+      let mut out = start
+      while left < middle && right < end {
+        // `<= 0` keeps the left run first on ties, which is what makes this stable.
+        if compare_row_indices(
+            key_columns,
+            descending,
+            nulls_first,
+            order[left].to_int(),
+            order[right].to_int(),
+          ) <=
+          0 {
+          buffer[out] = order[left]
+          left = left + 1
+        } else {
+          buffer[out] = order[right]
+          right = right + 1
+        }
+        out = out + 1
+      }
+      while left < middle {
+        buffer[out] = order[left]
+        left = left + 1
+        out = out + 1
+      }
+      while right < end {
+        buffer[out] = order[right]
+        right = right + 1
+        out = out + 1
+      }
+      start = start + 2 * width
+    }
+    for i = 0; i < n; i = i + 1 {
+      order[i] = buffer[i]
+    }
+    width = width * 2
+  }
+  order
 }

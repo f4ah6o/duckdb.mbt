@@ -85,3 +85,40 @@ next measured step, not a claim.
 Storing relations columnar **without** the fast path made nothing faster (recorded above); the
 gain came from removing the boxing, not from the storage shape alone.
 
+## After replacing insertion sort with a stable merge sort
+
+Native, same harness:
+
+| Rows | Baseline `ORDER BY a DESC` | Merge sort | Change |
+|---|---|---|---|
+| 500 | 21 415 µs | 461 µs | **46x faster** |
+| 1 000 | 81 877 µs | 1 013 µs | **81x faster** |
+| 2 000 | 334 610 µs | 2 220 µs | **151x faster** |
+| 4 000 | 1 349 439 µs | 4 764 µs | **283x faster** |
+| 8 000 | not measurable | 10 029 µs | |
+| 16 000 | not measurable | 21 004 µs | |
+| 32 000 | not measurable | 45 818 µs | |
+
+Sorted and reversed input now cost the same, which is the point: the previous curve was the
+algorithm's worst case, not the data's shape.
+
+### One honest regression
+
+| Rows | Baseline `ORDER BY a` (sorted input) | Merge sort |
+|---|---|---|
+| 500 | 139 µs | 506 µs |
+| 1 000 | 264 µs | 1 038 µs |
+
+Insertion sort's best case is O(n) on already-ordered input, and it beats merge sort there.
+Small sorted inputs are now ~3.5x slower. That is a real cost, paid to remove a quadratic worst
+case that made 100 000-row sorts impossible. It is recorded rather than omitted.
+
+### Semantics pinned while changing the algorithm
+
+Three cases were added to the corpus and recorded from DuckDB rather than reasoned about:
+
+- `order_by_equal_keys_stable` — ties keep input order (merge sort is stable, as the insertion
+  sort was; SQL does not require this but existing results depend on it)
+- `order_by_composite_keys` — `ORDER BY a DESC, b` mixes direction across keys
+- `order_by_nulls_first` — explicit `NULLS FIRST` overrides the default
+

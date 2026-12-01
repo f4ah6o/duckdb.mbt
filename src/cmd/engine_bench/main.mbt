@@ -77,7 +77,7 @@ fn main {
     measure(db, "aggregate", rows, "select b, count(*) as n from t group by b")
     measure(db, "limit_10", rows, "select a from t limit 10")
   }
-  let sort_scales : Array[Int32] = [500, 1000, 2000, 4000]
+  let sort_scales : Array[Int32] = [500, 1000, 2000, 4000, 8000, 16000, 32000]
   for rows in sort_scales {
     let db = @engine.Database::new()
     load_rows(db, rows)
