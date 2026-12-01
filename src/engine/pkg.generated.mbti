@@ -222,6 +222,8 @@ pub(all) enum Scalar {
   HugeInt(@bigint.BigInt)
   Decimal(@bigint.BigInt, Int32)
 }
+pub fn Scalar::decimal_of_text(String, Int32) -> Self
+pub fn Scalar::hugeint_of_text(String) -> Self
 pub fn Scalar::is_null(Self) -> Bool
 pub fn Scalar::to_canonical_string(Self) -> String
 

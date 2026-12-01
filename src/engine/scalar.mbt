@@ -89,3 +89,31 @@ fn decimal_canonical_string(unscaled : @big.BigInt, scale : Int32) -> String {
   }
   body
 }
+
+///|
+/// Build an exact HUGEINT from its decimal text form.
+///
+/// Recordings carry exact integers as text because JSON numbers cannot hold 128 bits without
+/// loss. Parsing here keeps the conversion in one place and keeps the harness free of BigInt.
+pub fn Scalar::hugeint_of_text(text : String) -> Scalar {
+  let parsed = match
+    (Some(@str.parse_bigint(text, radix=10)) catch { _ => None }) {
+    Some(value) => value
+    // Recordings are generated from the oracle, so malformed text is a generator bug, not a
+    // user error. Aborting is honest; substituting a value would be a silent wrong answer.
+    None => abort("recorded HUGEINT is not an integer: " + text)
+  }
+  HugeInt(parsed)
+}
+
+///|
+/// Build an exact DECIMAL from its unscaled digits and scale.
+pub fn Scalar::decimal_of_text(unscaled : String, scale : Int32) -> Scalar {
+  let parsed = match
+    (Some(@str.parse_bigint(unscaled, radix=10)) catch { _ => None }) {
+    Some(value) => value
+    None =>
+      abort("recorded DECIMAL unscaled value is not an integer: " + unscaled)
+  }
+  Decimal(parsed, scale)
+}
