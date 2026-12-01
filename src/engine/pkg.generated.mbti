@@ -94,6 +94,7 @@ pub(all) struct Column {
 }
 pub fn Column::from_data(LogicalType, ColumnData) -> Self
 pub fn Column::from_data_with_validity(LogicalType, ColumnData, ValidityBitmap) -> Self
+pub fn Column::gather(Self, Array[Int32]) -> Self
 pub fn Column::nulls(LogicalType, Int32) -> Self
 pub fn Column::row_count(Self) -> Int32
 pub fn Column::slice(Self, Int32, Int32) -> Self
@@ -203,10 +204,12 @@ pub fn QueryOutput::empty() -> Self
 pub(all) struct Relation {
   names : Array[String]
   types : Array[LogicalType]
-  data : Array[Array[Scalar]]
+  columns : Array[Column]
   row_count : Int32
 }
 pub fn Relation::empty() -> Self
+pub fn Relation::from_columns(Array[String], Array[LogicalType], Array[Array[Scalar]]) -> Self
+pub fn Relation::from_rows(Array[String], Array[LogicalType], Array[Array[Scalar]]) -> Self
 pub fn Relation::unit(Int32) -> Self
 
 pub(all) enum Scalar {

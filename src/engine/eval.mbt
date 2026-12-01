@@ -297,7 +297,7 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
     }
     Column(name~, ..) =>
       match rel.find_column(name) {
-        Some(i) => column_from_scalars(rel.types[i], rel.data[i])
+        Some(i) => rel.columns[i]
         None =>
           raise EngineError::Binder(
             message="column '" + name + "' does not exist in the current scope",

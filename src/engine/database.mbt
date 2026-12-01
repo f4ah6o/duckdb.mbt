@@ -255,12 +255,14 @@ fn build_source(
     Some(TableRef(name~, ..)) =>
       match db.find_table(name) {
         Some(table) =>
-          {
-            names: table.columns,
-            types: table.types,
-            data: transpose_rows(table.rows, table.columns.length()),
-            row_count: table.rows.length(),
-          }
+          // `transpose_rows` yields column-major data, which is what the columnar
+          // constructor takes; passing it to the row-major one silently produced empty
+          // tables, which the corpus caught immediately.
+          Relation::from_columns(
+            table.columns,
+            table.types,
+            transpose_rows(table.rows, table.columns.length()),
+          )
         None =>
           raise EngineError::Catalog(
             message="table '" + name + "' does not exist",
@@ -327,7 +329,7 @@ fn eval_values(
   } else {
     Array::makei(width, fn(i) { "column" + (i + 1).to_string() })
   }
-  { names, types, data, row_count: rows.length(), }
+  Relation::from_columns(names, types, data)
 }
 
 ///|
@@ -370,15 +372,15 @@ fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError 
       _ => ()
     }
   }
-  let data : Array[Array[Scalar]] = []
-  for c = 0; c < rel.data.length(); c = c + 1 {
-    let column : Array[Scalar] = []
-    for i in keep {
-      column.push(rel.data[c][i])
-    }
-    data.push(column)
+  // Choosing rows is a typed gather: values stay in their own representation and the
+  // validity bitmap comes along, so filtering never constructs a Scalar per cell.
+  let gathered = rel.columns.map(fn(column) { column.gather(keep) })
+  {
+    names: rel.names,
+    types: rel.types,
+    columns: gathered,
+    row_count: keep.length(),
   }
-  { names: rel.names, types: rel.types, data, row_count: keep.length(), }
 }
 
 ///|
@@ -401,7 +403,9 @@ fn project(
 ) -> Relation raise EngineError {
   let names : Array[String] = []
   let types : Array[LogicalType] = []
-  let data : Array[Array[Scalar]] = []
+  // Projection keeps typed columns end to end. A star column is shared, not copied; an
+  // expression column already arrives typed from the evaluator.
+  let columns : Array[Column] = []
   let mut position = 0
   for item in items {
     match item {
@@ -409,7 +413,7 @@ fn project(
         for c = 0; c < rel.names.length(); c = c + 1 {
           names.push(rel.names[c])
           types.push(rel.types[c])
-          data.push(rel.data[c])
+          columns.push(rel.columns[c])
         }
       Item(expr~, as_name~) => {
         let column = eval_expr(rel, expr)
@@ -419,12 +423,12 @@ fn project(
         }
         names.push(name)
         types.push(column.logical_type)
-        data.push(Array::makei(rel.row_count, fn(i) { column.value_at(i) }))
+        columns.push(column)
       }
     }
     position = position + 1
   }
-  { names, types, data, row_count: rel.row_count, }
+  { names, types, columns, row_count: rel.row_count, }
 }
 
 ///|
@@ -457,15 +461,8 @@ fn apply_limit(
   let start = if skip > rel.row_count { rel.row_count } else { skip }
   let available = rel.row_count - start
   let count = if take > available { available } else { take }
-  let data : Array[Array[Scalar]] = []
-  for c = 0; c < rel.data.length(); c = c + 1 {
-    let column : Array[Scalar] = []
-    for i = 0; i < count; i = i + 1 {
-      column.push(rel.data[c][start + i])
-    }
-    data.push(column)
-  }
-  { names: rel.names, types: rel.types, data, row_count: count, }
+  let gathered = rel.columns.map(fn(column) { column.slice(start, count) })
+  { names: rel.names, types: rel.types, columns: gathered, row_count: count, }
 }
 
 ///|
@@ -506,11 +503,7 @@ fn relation_to_chunks(
     }
     let columns : Array[Column] = []
     for c = 0; c < rel.types.length(); c = c + 1 {
-      let values : Array[Scalar] = []
-      for i = 0; i < length; i = i + 1 {
-        values.push(rel.data[c][start + i])
-      }
-      columns.push(column_from_scalars(rel.types[c], values))
+      columns.push(rel.columns[c].slice(start, length))
     }
     match Chunk::make(rel.types, columns) {
       Ok(chunk) => chunks.push(chunk)
@@ -601,13 +594,11 @@ fn apply_order_by(
     }
     order[j + 1] = current
   }
-  let data : Array[Array[Scalar]] = []
-  for c = 0; c < rel.data.length(); c = c + 1 {
-    let column : Array[Scalar] = []
-    for source in order {
-      column.push(rel.data[c][source])
-    }
-    data.push(column)
+  let gathered = rel.columns.map(fn(column) { column.gather(order) })
+  {
+    names: rel.names,
+    types: rel.types,
+    columns: gathered,
+    row_count: rel.row_count,
   }
-  { names: rel.names, types: rel.types, data, row_count: rel.row_count, }
 }
