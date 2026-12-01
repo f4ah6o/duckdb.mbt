@@ -2,10 +2,11 @@
 extern "js" fn js_connect(
   path : String,
   backend : JsBackend,
+  shared_worker_url : String,
   on_ok : (Connection) -> Unit,
   on_err : (String) -> Unit,
 ) -> Unit =
-  #|(path, backend, on_ok, on_err) => {
+  #|(path, backend, sharedWorkerUrl, on_ok, on_err) => {
   #|  const toError = (err) => err && err.message ? err.message : String(err);
   #|  const isNode = typeof process !== "undefined" && !!(process.versions && process.versions.node);
   #|  let mode = backend | 0;
@@ -19,14 +20,41 @@ extern "js" fn js_connect(
   #|    on_ok({ kind: "node", instance, connection });
   #|  };
   #|  const connectWasm = async () => {
-  #|    if (typeof Worker === "undefined") {
+  #|    if (!sharedWorkerUrl && typeof Worker === "undefined") {
   #|      throw new Error("duckdb-wasm requires Worker support");
   #|    }
   #|    const duckdb = await import("@duckdb/duckdb-wasm");
   #|    const bundles = duckdb.getJsDelivrBundles();
   #|    const bundle = await duckdb.selectBundle(bundles);
   #|    const logger = new duckdb.ConsoleLogger();
-  #|    const worker = new Worker(bundle.mainWorker);
+  #|    const worker = !sharedWorkerUrl ? new Worker(bundle.mainWorker) : (() => {
+  #|      if (typeof SharedWorker === "undefined") {
+  #|        throw new Error("duckdb-wasm shared worker mode requires SharedWorker support");
+  #|      }
+  #|      if (bundle.pthreadWorker) {
+  #|        throw new Error("duckdb-wasm shared worker mode does not support the pthreads bundle");
+  #|      }
+  #|      const url = new URL(sharedWorkerUrl, globalThis.location?.href);
+  #|      url.searchParams.set("worker", bundle.mainWorker);
+  #|      const port = new SharedWorker(url).port;
+  #|      port.start();
+  #|      let closed = false;
+  #|      return {
+  #|        postMessage: (message, transfer) => port.postMessage(message, transfer),
+  #|        addEventListener: port.addEventListener.bind(port),
+  #|        removeEventListener: port.removeEventListener.bind(port),
+  #|        terminate() {
+  #|          if (closed) return;
+  #|          closed = true;
+  #|          try {
+  #|            port.postMessage({ type: "__duckdb_disconnect" });
+  #|          } catch {
+  #|            // The port may already be closed during tab teardown.
+  #|          }
+  #|          port.close();
+  #|        },
+  #|      };
+  #|    })();
   #|    const db = new duckdb.AsyncDuckDB(logger, worker);
   #|    await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
   #|    const conn = await db.connect();
@@ -234,15 +262,22 @@ extern "js" fn js_close(
   #|}
 
 ///|
+/// For browser WASM, serve `shared_worker_url` from the page origin. Tabs using
+/// the same bridge URL share one engine, with a separate connection per call.
 pub fn connect(
   on_ready~ : (Result[Connection, DuckDBError]) -> Unit,
   path~ : String = ":memory:",
   backend~ : JsBackend = JsBackend::Auto,
+  shared_worker_url~ : String? = None,
 ) -> Unit {
   touch_public_types(backend)
-  js_connect(path, backend, fn(conn) { on_ready(Ok(conn)) }, fn(message) {
-    on_ready(Err(backend_error("js", message)))
-  })
+  js_connect(
+    path,
+    backend,
+    shared_worker_url.unwrap_or(""),
+    fn(conn) { on_ready(Ok(conn)) },
+    fn(message) { on_ready(Err(backend_error("js", message))) },
+  )
 }
 
 ///|
@@ -1529,10 +1564,11 @@ extern "js" fn js_connect_with_config(
   path : String,
   config : Config,
   backend : JsBackend,
+  shared_worker_url : String,
   on_ok : (Connection) -> Unit,
   on_err : (String) -> Unit,
 ) -> Unit =
-  #|(path, config, backend, on_ok, on_err) => {
+  #|(path, config, backend, sharedWorkerUrl, on_ok, on_err) => {
   #|  const toError = (err) => err && err.message ? err.message : String(err);
   #|  const isNode = typeof process !== "undefined" && !!(process.versions && process.versions.node);
   #|  let mode = backend | 0;
@@ -1550,14 +1586,41 @@ extern "js" fn js_connect_with_config(
   #|  };
   #|
   #|  const connectWasm = async () => {
-  #|    if (typeof Worker === "undefined") {
+  #|    if (!sharedWorkerUrl && typeof Worker === "undefined") {
   #|      throw new Error("duckdb-wasm requires Worker support");
   #|    }
   #|    const duckdb = await import("@duckdb/duckdb-wasm");
   #|    const bundles = duckdb.getJsDelivrBundles();
   #|    const bundle = await duckdb.selectBundle(bundles);
   #|    const logger = new duckdb.ConsoleLogger();
-  #|    const worker = new Worker(bundle.mainWorker);
+  #|    const worker = !sharedWorkerUrl ? new Worker(bundle.mainWorker) : (() => {
+  #|      if (typeof SharedWorker === "undefined") {
+  #|        throw new Error("duckdb-wasm shared worker mode requires SharedWorker support");
+  #|      }
+  #|      if (bundle.pthreadWorker) {
+  #|        throw new Error("duckdb-wasm shared worker mode does not support the pthreads bundle");
+  #|      }
+  #|      const url = new URL(sharedWorkerUrl, globalThis.location?.href);
+  #|      url.searchParams.set("worker", bundle.mainWorker);
+  #|      const port = new SharedWorker(url).port;
+  #|      port.start();
+  #|      let closed = false;
+  #|      return {
+  #|        postMessage: (message, transfer) => port.postMessage(message, transfer),
+  #|        addEventListener: port.addEventListener.bind(port),
+  #|        removeEventListener: port.removeEventListener.bind(port),
+  #|        terminate() {
+  #|          if (closed) return;
+  #|          closed = true;
+  #|          try {
+  #|            port.postMessage({ type: "__duckdb_disconnect" });
+  #|          } catch {
+  #|            // The port may already be closed during tab teardown.
+  #|          }
+  #|          port.close();
+  #|        },
+  #|      };
+  #|    })();
   #|    const db = new duckdb.AsyncDuckDB(logger, worker);
   #|    await db.instantiate(bundle.mainModule, bundle.pthreadWorker);
   #|    const conn = await db.connect();
@@ -1596,11 +1659,14 @@ pub fn Config::set(
 }
 
 ///|
+/// For browser WASM, serve `shared_worker_url` from the page origin. Tabs using
+/// the same bridge URL share one engine, with a separate connection per call.
 pub fn connect_with_config(
   on_ready~ : (Result[Connection, DuckDBError]) -> Unit,
   config : Config?,
   path~ : String = ":memory:",
   backend~ : JsBackend = JsBackend::Auto,
+  shared_worker_url~ : String? = None,
 ) -> Unit {
   touch_public_types(backend)
   match config {
@@ -1609,14 +1675,19 @@ pub fn connect_with_config(
         path,
         cfg,
         backend,
+        shared_worker_url.unwrap_or(""),
         fn(conn) { on_ready(Ok(conn)) },
         fn(message) { on_ready(Err(backend_error("js", message))) },
       )
     None =>
       // Call the original connect function - need to create a wrapper
-      js_connect(path, backend, fn(conn) { on_ready(Ok(conn)) }, fn(message) {
-        on_ready(Err(backend_error("js", message)))
-      })
+      js_connect(
+        path,
+        backend,
+        shared_worker_url.unwrap_or(""),
+        fn(conn) { on_ready(Ok(conn)) },
+        fn(message) { on_ready(Err(backend_error("js", message))) },
+      )
   }
 }
 

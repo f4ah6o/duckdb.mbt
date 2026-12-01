@@ -20,9 +20,9 @@ pub fn column_type_from_id(Int32) -> ColumnType
 
 pub fn column_type_to_id(ColumnType) -> Int32
 
-pub fn connect(on_ready~ : (Result[Connection, DuckDBError]) -> Unit, path? : String, backend? : JsBackend) -> Unit
+pub fn connect(on_ready~ : (Result[Connection, DuckDBError]) -> Unit, path? : String, backend? : JsBackend, shared_worker_url? : String?) -> Unit
 
-pub fn connect_with_config(on_ready~ : (Result[Connection, DuckDBError]) -> Unit, Config?, path? : String, backend? : JsBackend) -> Unit
+pub fn connect_with_config(on_ready~ : (Result[Connection, DuckDBError]) -> Unit, Config?, path? : String, backend? : JsBackend, shared_worker_url? : String?) -> Unit
 
 pub fn date_from_ymd(Int32, Int32, Int32) -> Int32
 
