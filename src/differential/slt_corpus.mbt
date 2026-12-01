@@ -25,6 +25,709 @@ pub(all) struct SltFile {
 pub fn slt_files() -> Array[SltFile] {
   [
     {
+      name: "approx_quantile_decimal_scalar.test",
+      steps: [
+        Query(
+          "SELECT approx_quantile(x, 0.5), typeof(approx_quantile(x, 0.5)), approx_quantile(x, [0.5]), quantile_cont(x, 0.5) FROM (VALUES (1.5::DECIMAL(4,1)), (2.5), (3.5)) v(x);",
+          "IIII",
+          [["2.5", "DECIMAL(4,1)", "[2.5]", "2.5"]],
+        ),
+        Query(
+          "SELECT approx_quantile(x, 0.5) FROM (VALUES (0.25::DECIMAL(18,2)), (0.25), (0.25)) v(x);",
+          "I",
+          [["0.25"]],
+        ),
+        Query(
+          "SELECT approx_quantile(x, 0.5), typeof(approx_quantile(x, 0.5)) FROM (VALUES (0.5::DECIMAL(2,1)), (0.5), (0.5)) v(x);",
+          "II",
+          [["0.5", "DECIMAL(2,1)"]],
+        ),
+        Query(
+          "SELECT approx_quantile(x, 0.5), typeof(approx_quantile(x, 0.5)) FROM (VALUES (12.75::DECIMAL(38,2)), (12.75), (12.75)) v(x);",
+          "II",
+          [["12.75", "DECIMAL(38,2)"]],
+        ),
+        Query(
+          "SELECT g, approx_quantile(x, 0.5) FROM (VALUES (1, 1.25::DECIMAL(9,2)), (1, 1.25), (2, 7.75), (2, 7.75)) v(g, x) GROUP BY g ORDER BY g;",
+          "II",
+          [["1", "1.25"], ["2", "7.75"]],
+        ),
+        Query(
+          "SELECT approx_quantile(x, 0.5) FROM (VALUES (NULL::DECIMAL(9,2))) v(x);",
+          "I",
+          [["NULL"]],
+        ),
+      ],
+    },
+    {
+      name: "approx_top_k.test",
+      steps: [
+        StatementOk(
+          "CREATE TABLE integers AS SELECT i%5 as even_groups, log(1 + i*i)::int as skewed_groups  FROM range(10000) t(i);",
+        ),
+        Query(
+          "SELECT list_sort(approx_top_k(even_groups, 10)) FROM integers",
+          "I",
+          [["[0,", "1,", "2,", "3,", "4]"]],
+        ),
+        Query("SELECT approx_top_k(skewed_groups, 5) FROM integers", "I", [
+          ["[8,", "7,", "6,", "5,", "4]"],
+        ]),
+        Query(
+          "SELECT approx_top_k(concat('this is a long prefix', skewed_groups::VARCHAR), 5) FROM integers",
+          "I",
+          [
+            [
+              "[this", "is", "a", "long", "prefix8,", "this", "is", "a", "long",
+              "prefix7,", "this", "is", "a", "long", "prefix6,", "this", "is", "a",
+              "long", "prefix5,", "this", "is", "a", "long", "prefix4]",
+            ],
+          ],
+        ),
+        Query("SELECT approx_top_k([skewed_groups], 5) FROM integers", "I", [
+          ["[[8],", "[7],", "[6],", "[5],", "[4]]"],
+        ]),
+        Query(
+          "SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers",
+          "I",
+          [
+            [
+              "[{'i':", "8},", "{'i':", "7},", "{'i':", "6},", "{'i':", "5},", "{'i':",
+              "4}]",
+            ],
+          ],
+        ),
+        StatementError("select approx_top_k(i, 0) from range(5) t(i)"),
+        Skipped("----"),
+        Skipped("k"),
+        StatementError("select approx_top_k(i, -1) from range(5) t(i)"),
+        Skipped("----"),
+        Skipped("k"),
+        StatementError(
+          "select approx_top_k(i, 999999999999999) from range(5) t(i)",
+        ),
+        Skipped("----"),
+        Skipped("k"),
+        StatementError("select approx_top_k(i, NULL) from range(5) t(i)"),
+        Skipped("----"),
+        Skipped("NULL"),
+        StatementOk(
+          "CREATE TABLE ordered_groups AS SELECT (i % 8)::TINYINT AS g, i AS v FROM range(4000) t(i);",
+        ),
+        Query(
+          "SELECT count(*) FROM (     SELECT g, list_sort(approx_top_k(v, 5 ORDER BY v)) AS ordered,               list_sort(approx_top_k(v, 5)) AS unordered     FROM ordered_groups GROUP BY g ) WHERE ordered IS DISTINCT FROM unordered;",
+          "I",
+          [["0"]],
+        ),
+        Query(
+          "SELECT g FROM (SELECT g, approx_top_k(v, 3 ORDER BY v DESC) k FROM ordered_groups GROUP BY g) WHERE len(k) <> 3;",
+          "I",
+          [],
+        ),
+        StatementError(
+          "SELECT approx_top_k(x, k) actual FROM (VALUES   (1, 100, 1),   (2,   1, 2),   (3,  50, 3),   (4,   2, 1),   (5,  49, 2) ) AS t(id, x, k)",
+        ),
+        Skipped("----"),
+        Skipped("Binder"),
+        StatementError(
+          "SELECT id,        approx_top_k(x, k) OVER (          ORDER BY id          ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING          EXCLUDE CURRENT ROW        ) AS actual FROM (VALUES   (1, 100, 1),   (2,   1, 2),   (3,  50, 3),   (4,   2, 1),   (5,  49, 2) ) AS t(id, x, k) ORDER BY id;",
+        ),
+        Skipped("----"),
+        Skipped("Binder"),
+        StatementOk("SET threads=4;"),
+        Query(
+          "SELECT count(*) FROM ( 	SELECT g, approx_top_k(v, 1) a 	FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i)) 	GROUP BY g ) WHERE a != [0];",
+          "I",
+          [["0"]],
+        ),
+      ],
+    },
+    {
+      name: "arg_min_max_n.test",
+      steps: [
+        StatementOk("CREATE TABLE t1 (val VARCHAR, arg INT);"),
+        StatementOk(
+          "INSERT INTO t1 VALUES ('a', 2), ('a', 1), ('b', 5), ('b', 4), ('a', 3), ('b', 6);",
+        ),
+        Query("SELECT arg_max(val, arg, 3 ORDER BY val DESC) FROM t1;", "I", [
+          ["[b,", "b,", "b]"],
+        ]),
+        Query(
+          "SELECT list(rs.val) FROM (SELECT val, arg, row_number() OVER (ORDER BY arg DESC) as rid FROM t1 ORDER BY val) as rs WHERE rid < 4;",
+          "I",
+          [["[b,", "b,", "b]"]],
+        ),
+        Query(
+          "SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;",
+          "I rowsort",
+          [["[2,", "1]"], ["[5,", "4]"]],
+        ),
+        StatementOk(
+          "CREATE TABLE t2 AS SELECT i%5 as even_groups, i FROM range(10000) t(i);",
+        ),
+        Query("SELECT arg_max(even_groups, i, 3) FROM t2;", "I", [
+          ["[4,", "3,", "2]"],
+        ]),
+        Query(
+          "SELECT min(v), max(v), min(v, 2), max(v, 2) FROM (VALUES (1),(4),(1),(NULL)) input(v);",
+          "IIII",
+          [["1", "4", "[1,", "1]", "[4,", "1]"]],
+        ),
+        Skipped("foreach"),
+        StatementError("select {FUNC}(arg, NULL) from t1;"),
+        Skipped("----"),
+        Skipped("Invalid"),
+        StatementError("SELECT {FUNC}(arg, -1) FROM t1;"),
+        Skipped("----"),
+        Skipped("Invalid"),
+        StatementError("select {FUNC}(arg, 1000000) from t1;"),
+        Skipped("----"),
+        Skipped("Invalid"),
+        Skipped("endloop"),
+        Skipped("foreach"),
+        StatementError("select {FUNC}(arg, val, NULL) from t1;"),
+        Skipped("----"),
+        Skipped("Invalid"),
+        StatementError("SELECT {FUNC}(arg, val, -1) FROM t1;"),
+        Skipped("----"),
+        Skipped("Invalid"),
+        StatementError("select {FUNC}(arg, val, 1000000) from t1;"),
+        Skipped("----"),
+        Skipped("Invalid"),
+        Skipped("endloop"),
+      ],
+    },
+    {
+      name: "binning.test",
+      steps: [
+        Skipped("require"),
+        Query("SELECT equi_width_bins(0, 10, 2, true)", "I", [["[5,", "10]"]]),
+        Query("SELECT equi_width_bins(1000000, 1000010, 2, true)", "I", [
+          ["[1000005,", "1000010]"],
+        ]),
+        Query("SELECT equi_width_bins(99, 101, 2, true)", "I", [
+          ["[100,", "101]"],
+        ]),
+        Query("SELECT equi_width_bins(9, 11, 2, true)", "I", [["[10,", "11]"]]),
+        Query("SELECT equi_width_bins(10, 11, 2, true)", "I", [["[10,", "11]"]]),
+        Query("SELECT equi_width_bins(0, 5, 10, true)", "I", [
+          ["[0,", "1,", "2,", "3,", "4,", "5]"],
+        ]),
+        Query("SELECT equi_width_bins(0, 10, 5, true)", "I", [
+          ["[2,", "4,", "6,", "8,", "10]"],
+        ]),
+        Query("SELECT equi_width_bins(-10, 0, 5, true)", "I", [
+          ["[-8,", "-6,", "-4,", "-2,", "0]"],
+        ]),
+        Query("SELECT equi_width_bins(-10, 10, 5, true)", "I", [
+          ["[-5,", "0,", "5,", "10]"],
+        ]),
+        Query("SELECT equi_width_bins(0, 9, 5, true)", "I", [
+          ["[2,", "4,", "6,", "8,", "10]"],
+        ]),
+        Query("SELECT equi_width_bins(0, 1734, 10, true)", "I", [
+          [
+            "[200,", "400,", "600,", "800,", "1000,", "1200,", "1400,", "1600,",
+            "1800]",
+          ],
+        ]),
+        Query("SELECT equi_width_bins(0, 1724, 10, true)", "I", [
+          [
+            "[200,", "400,", "600,", "800,", "1000,", "1200,", "1400,", "1600,",
+            "1800]",
+          ],
+        ]),
+        Query("SELECT equi_width_bins(0, 1734, 10, false)", "I", [
+          [
+            "[173,", "346,", "520,", "693,", "867,", "1040,", "1213,", "1387,", "1560,",
+            "1734]",
+          ],
+        ]),
+        Query("SELECT equi_width_bins(0, 39343341, 10, true)", "I", [
+          [
+            "[5000000,", "10000000,", "15000000,", "20000000,", "25000000,", "30000000,",
+            "35000000,", "40000000]",
+          ],
+        ]),
+        Query("SELECT equi_width_bins(1, 6000000, 7, true)", "I", [
+          [
+            "[1000000,", "2000000,", "3000000,", "4000000,", "5000000,", "6000000]",
+          ],
+        ]),
+        Query("SELECT equi_width_bins(1, 6000000, 7, false)", "I", [
+          [
+            "[857143,", "1714286,", "2571429,", "3428571,", "4285714,", "5142857,",
+            "6000000]",
+          ],
+        ]),
+        Query(
+          "SELECT equi_width_bins(-9223372036854775808, 9223372036854775807, 5, true)",
+          "I",
+          [
+            [
+              "[-5000000000000000000,", "0,", "5000000000000000000,", "9223372036854775807]",
+            ],
+          ],
+        ),
+        Query(
+          "SELECT equi_width_bins(-9223372036854775808, 9223372036854775807, 10, true)",
+          "I",
+          [
+            [
+              "[-8000000000000000000,", "-6000000000000000000,", "-4000000000000000000,",
+              "-2000000000000000000,", "0,", "2000000000000000000,", "4000000000000000000,",
+              "6000000000000000000,", "8000000000000000000,", "9223372036854775807]",
+            ],
+          ],
+        ),
+        Query(
+          "SELECT equi_width_bins(-9223372036854775808, 9223372036854775807, 20, true)",
+          "I",
+          [
+            [
+              "[-9000000000000000000,", "-8000000000000000000,", "-7000000000000000000,",
+              "-6000000000000000000,", "-5000000000000000000,", "-4000000000000000000,",
+              "-3000000000000000000,", "-2000000000000000000,", "-1000000000000000000,",
+              "0,", "1000000000000000000,", "2000000000000000000,", "3000000000000000000,",
+              "4000000000000000000,", "5000000000000000000,", "6000000000000000000,",
+              "7000000000000000000,", "8000000000000000000,", "9000000000000000000,",
+              "9223372036854775807]",
+            ],
+          ],
+        ),
+        Query(
+          "SELECT equi_width_bins(-9223372036854775808, 9223372036854775807, 30, true)",
+          "I",
+          [
+            [
+              "[-9000000000000000000,", "-8500000000000000000,", "-8000000000000000000,",
+              "-7500000000000000000,", "-7000000000000000000,", "-6500000000000000000,",
+              "-6000000000000000000,", "-5500000000000000000,", "-5000000000000000000,",
+              "-4500000000000000000,", "-4000000000000000000,", "-3500000000000000000,",
+              "-3000000000000000000,", "-2500000000000000000,", "-2000000000000000000,",
+              "-1500000000000000000,", "-1000000000000000000,", "-500000000000000000,",
+              "0,", "500000000000000000,", "1000000000000000000,", "1500000000000000000,",
+              "2000000000000000000,", "2500000000000000000,", "3000000000000000000,",
+              "3500000000000000000,", "4000000000000000000,", "4500000000000000000,",
+              "5000000000000000000,", "5500000000000000000,", "6000000000000000000,",
+              "6500000000000000000,", "7000000000000000000,", "7500000000000000000,",
+              "8000000000000000000,", "8500000000000000000,", "9000000000000000000,",
+              "9223372036854775807]",
+            ],
+          ],
+        ),
+        Query("SELECT equi_width_bins(0.0, 9.0, 5, true);", "I", [
+          ["[2.0,", "4.0,", "6.0,", "8.0,", "10.0]"],
+        ]),
+        Query("SELECT equi_width_bins(0.0, 9.0, 7, true);", "I", [
+          [
+            "[1.0,", "2.0,", "3.0,", "4.0,", "5.0,", "6.0,", "7.0,", "8.0,", "9.0]",
+          ],
+        ]),
+        Query("SELECT unnest(equi_width_bins(0.0, 9.0, 7, false));", "I", [
+          ["1.2857142857142863"],
+          ["2.571428571428572"],
+          ["3.8571428571428577"],
+          ["5.142857142857143"],
+          ["6.428571428571429"],
+          ["7.714285714285714"],
+          ["9.0"],
+        ]),
+        Query("SELECT equi_width_bins(0.0, 90.0, 5, true);", "I", [
+          ["[20.0,", "40.0,", "60.0,", "80.0,", "100.0]"],
+        ]),
+        Query("SELECT equi_width_bins(0.0, 1.0, 5, true);", "I", [
+          ["[0.2,", "0.4,", "0.6,", "0.8,", "1.0]"],
+        ]),
+        Query("SELECT equi_width_bins(0.0, 1.0, 5, true);", "I", [
+          ["[0.2,", "0.4,", "0.6,", "0.8,", "1.0]"],
+        ]),
+        Query("SELECT equi_width_bins(-1.0, 0.0, 5, true);", "I", [
+          ["[-0.8,", "-0.6,", "-0.4,", "-0.2,", "0.0]"],
+        ]),
+        Query("SELECT equi_width_bins(-1.0, 1.0, 5, true);", "I", [
+          ["[-0.5,", "0.0,", "0.5,", "1.0]"],
+        ]),
+        Query("SELECT unnest(equi_width_bins(-1e308, 1e308, 5, true));", "I", [
+          ["-5e+307"],
+          ["-0.0"],
+          ["5e+307"],
+          ["1e+308"],
+          ["1.5e+308"],
+        ]),
+        Query(
+          "select equi_width_bins(0.0, 6.347, 3, true) AS boundaries;",
+          "I",
+          [["[2.0,", "4.0,", "6.0,", "8.0]"]],
+        ),
+        Query(
+          "select equi_width_bins(0.0, 6.347, 7, true) AS boundaries;",
+          "I",
+          [["[1.0,", "2.0,", "3.0,", "4.0,", "5.0,", "6.0,", "7.0]"]],
+        ),
+        Query(
+          "select equi_width_bins(0.0, 6.347, 10, true) AS boundaries;",
+          "I",
+          [
+            [
+              "[0.5,", "1.0,", "1.5,", "2.0,", "2.5,", "3.0,", "3.5,", "4.0,", "4.5,",
+              "5.0,", "5.5,", "6.0,", "6.5]",
+            ],
+          ],
+        ),
+        Query(
+          "select equi_width_bins(0.0, 6.347, 20, true) AS boundaries;",
+          "I",
+          [
+            [
+              "[0.5,", "1.0,", "1.5,", "2.0,", "2.5,", "3.0,", "3.5,", "4.0,", "4.5,",
+              "5.0,", "5.5,", "6.0,", "6.5]",
+            ],
+          ],
+        ),
+        Query(
+          "select equi_width_bins(0.0, 6.347, 30, true) AS boundaries;",
+          "I",
+          [
+            [
+              "[0.2,", "0.4,", "0.6,", "0.8,", "1.0,", "1.2,", "1.4,", "1.6,", "1.8,",
+              "2.0,", "2.2,", "2.4,", "2.6,", "2.8,", "3.0,", "3.2,", "3.4,", "3.6,",
+              "3.8,", "4.0,", "4.2,", "4.4,", "4.6,", "4.8,", "5.0,", "5.2,", "5.4,",
+              "5.6,", "5.8,", "6.0,", "6.2,", "6.4]",
+            ],
+          ],
+        ),
+        Query(
+          "select equi_width_bins(0.0, 3.974, 5, true) AS boundaries;",
+          "I",
+          [["[1.0,", "2.0,", "3.0,", "4.0]"]],
+        ),
+        Query(
+          "select equi_width_bins(0.0, 3.974, 7, true) AS boundaries;",
+          "I",
+          [["[0.5,", "1.0,", "1.5,", "2.0,", "2.5,", "3.0,", "3.5,", "4.0]"]],
+        ),
+        Query(
+          "select equi_width_bins(0.0, 3.974, 10, true) AS boundaries;",
+          "I",
+          [["[0.5,", "1.0,", "1.5,", "2.0,", "2.5,", "3.0,", "3.5,", "4.0]"]],
+        ),
+        Query(
+          "select equi_width_bins(0.0, 3.974, 20, true) AS boundaries;",
+          "I",
+          [
+            [
+              "[0.2,", "0.4,", "0.6,", "0.8,", "1.0,", "1.2,", "1.4,", "1.6,", "1.8,",
+              "2.0,", "2.2,", "2.4,", "2.6,", "2.8,", "3.0,", "3.2,", "3.4,", "3.6,",
+              "3.8,", "4.0]",
+            ],
+          ],
+        ),
+        Query(
+          "select equi_width_bins(0.0, 3.974, 40, true) AS boundaries;",
+          "I",
+          [
+            [
+              "[0.1,", "0.2,", "0.3,", "0.4,", "0.5,", "0.6,", "0.7,", "0.8,", "0.9,",
+              "1.0,", "1.1,", "1.2,", "1.3,", "1.4,", "1.5,", "1.6,", "1.7,", "1.8,",
+              "1.9,", "2.0,", "2.1,", "2.2,", "2.3,", "2.4,", "2.5,", "2.6,", "2.7,",
+              "2.8,", "2.9,", "3.0,", "3.1,", "3.2,", "3.3,", "3.4,", "3.5,", "3.6,",
+              "3.7,", "3.8,", "3.9,", "4.0]",
+            ],
+          ],
+        ),
+        Query("select equi_width_bins(0, 101, 5, true);", "I", [
+          ["[20,", "40,", "60,", "80,", "100,", "120]"],
+        ]),
+        Query("select equi_width_bins(0, 101.5, 5, true);", "I", [
+          ["[20.0,", "40.0,", "60.0,", "80.0,", "100.0,", "120.0]"],
+        ]),
+        Query(
+          "SELECT equi_width_bins(date '1992-01-01', date '2000-01-01', 2, true)",
+          "I",
+          [["[1996-01-01,", "2000-01-01]"]],
+        ),
+        Query(
+          "SELECT equi_width_bins(timestamp '1992-01-01', timestamp '2000-01-01', 2, true)",
+          "I",
+          [["['1996-01-01", "00:00:00',", "'2000-01-01", "00:00:00']"]],
+        ),
+        Query(
+          "SELECT equi_width_bins(timestamp '1992-01-01 12:23:37', timestamp '2000-01-01 04:03:21', 2, true)",
+          "I",
+          [["['1996-02-01", "00:00:00',", "'2000-02-01", "00:00:00']"]],
+        ),
+        Query(
+          "SELECT equi_width_bins(timestamp '1992-01-01 12:23:37', timestamp '2000-01-01 04:03:21', 5, true)",
+          "I",
+          [
+            [
+              "['1993-10-01", "00:00:00',", "'1995-05-01", "00:00:00',", "'1996-12-01",
+              "00:00:00',", "'1998-07-01", "00:00:00',", "'2000-02-01", "00:00:00']",
+            ],
+          ],
+        ),
+        Query(
+          "SELECT equi_width_bins(timestamp '1992-01-01 12:23:37', timestamp '1992-12-01 04:03:21', 4, true)",
+          "I",
+          [
+            [
+              "['1992-03-27", "00:00:00',", "'1992-06-18", "00:00:00',", "'1992-09-10",
+              "00:00:00',", "'1992-12-02", "00:00:00']",
+            ],
+          ],
+        ),
+        Query(
+          "SELECT equi_width_bins(timestamp '1992-01-01 12:23:37', timestamp '1992-01-31 04:03:21', 4, true)",
+          "I",
+          [
+            [
+              "['1992-01-11", "00:00:00',", "'1992-01-18", "00:00:00',", "'1992-01-25",
+              "00:00:00',", "'1992-02-01", "00:00:00']",
+            ],
+          ],
+        ),
+        Query(
+          "SELECT equi_width_bins(timestamp '1992-01-01 01:23:37.999', timestamp '1992-01-01 23:03:21.3', 4, true)",
+          "I",
+          [
+            [
+              "['1992-01-01", "07:30:00',", "'1992-01-01", "13:00:00',", "'1992-01-01",
+              "18:30:00',", "'1992-01-02", "00:00:00']",
+            ],
+          ],
+        ),
+        Query(
+          "SELECT equi_width_bins(timestamp '1992-01-01 01:23:37.999', timestamp '1992-01-01 01:53:21.3', 4, true)",
+          "I",
+          [
+            [
+              "['1992-01-01", "01:31:30',", "'1992-01-01", "01:39:00',", "'1992-01-01",
+              "01:46:30',", "'1992-01-01", "01:54:00']",
+            ],
+          ],
+        ),
+        Query(
+          "SELECT equi_width_bins(timestamp '1992-01-01 01:23:01.999', timestamp '1992-01-01 01:23:49.377', 4, true)",
+          "I",
+          [
+            [
+              "['1992-01-01", "01:23:14',", "'1992-01-01", "01:23:26',", "'1992-01-01",
+              "01:23:38',", "'1992-01-01", "01:23:50']",
+            ],
+          ],
+        ),
+        Query(
+          "SELECT equi_width_bins(timestamp '1992-01-01 01:23:01.2', timestamp '1992-01-01 01:23:01.943', 4, true)",
+          "I",
+          [
+            [
+              "['1992-01-01", "01:23:01.38575',", "'1992-01-01", "01:23:01.5715',",
+              "'1992-01-01", "01:23:01.75725',", "'1992-01-01", "01:23:01.943']",
+            ],
+          ],
+        ),
+        Query(
+          "select equi_width_bins(timestamp '2024-06-21 15:00:00', timestamp '2024-06-22 9:00:00', 4, true);",
+          "I",
+          [
+            [
+              "['2024-06-21", "19:30:00',", "'2024-06-22", "00:00:00',", "'2024-06-22",
+              "04:30:00',", "'2024-06-22", "09:00:00']",
+            ],
+          ],
+        ),
+        Query(
+          "select equi_width_bins(timestamp '2024-06-21 15:00:00', timestamp '2024-07-21 9:00:00', 4, true);",
+          "I",
+          [
+            [
+              "['2024-07-01", "00:00:00',", "'2024-07-08", "00:00:00',", "'2024-07-15",
+              "00:00:00',", "'2024-07-22", "00:00:00']",
+            ],
+          ],
+        ),
+        Query(
+          "select equi_width_bins(timestamp '2024-06-21 15:00:00.123456', timestamp '2024-06-21 15:00:00.123458', 10, true);",
+          "I",
+          [
+            [
+              "['2024-06-21", "15:00:00.123456',", "'2024-06-21", "15:00:00.123457',",
+              "'2024-06-21", "15:00:00.123458']",
+            ],
+          ],
+        ),
+        Query("SELECT EQUI_WIDTH_BINS(0, 10, 5999, TRUE)", "I", [
+          ["[0,", "1,", "2,", "3,", "4,", "5,", "6,", "7,", "8,", "9,", "10]"],
+        ]),
+        Query("SELECT EQUI_WIDTH_BINS(0, 10, 5999, false)", "I", [
+          ["[0,", "1,", "2,", "3,", "4,", "5,", "6,", "7,", "8,", "9,", "10]"],
+        ]),
+        Query(
+          "SELECT equi_width_bins(1::BIGINT, 2::BIGINT, 1000000, false)",
+          "I",
+          [["[1,", "2]"]],
+        ),
+        Query(
+          "SELECT equi_width_bins(1::BIGINT, 2::BIGINT, 1000000, true)",
+          "I",
+          [["[1,", "2]"]],
+        ),
+        Query(
+          "SELECT equi_width_bins(0::BIGINT, 10::BIGINT, 1000000, false)",
+          "I",
+          [["[0,", "1,", "2,", "3,", "4,", "5,", "6,", "7,", "8,", "9,", "10]"]],
+        ),
+        Query(
+          "SELECT equi_width_bins(-2::BIGINT, -1::BIGINT, 1000000, false)",
+          "I",
+          [["[-1]"]],
+        ),
+        Query(
+          "SELECT equi_width_bins(TIMESTAMP '2000-01-01', TIMESTAMP '2000-01-01 00:00:00.000001', 1000000, false)",
+          "I",
+          [["['2000-01-01", "00:00:00',", "'2000-01-01", "00:00:00.000001']"]],
+        ),
+        Query("SELECT equi_width_bins(0.0, 5e-324, 1000000, false)", "I", [
+          ["[5e-324]"],
+        ]),
+        Query("SELECT equi_width_bins(0.0, 5e-324, 1000000, true)", "I", [
+          ["[5e-324]"],
+        ]),
+        Query(
+          "SELECT equi_width_bins(1.0, 1.0000000000000002, 3, false)",
+          "I",
+          [["[1.0000000000000002]"]],
+        ),
+        Query("SELECT equi_width_bins(1.0, 1.0000000000000002, 3, true)", "I", [
+          ["[1.0000000000000002]"],
+        ]),
+        Query("SELECT equi_width_bins(0.0, 5e-324, 1, true)", "I", [
+          ["[5e-324]"],
+        ]),
+        StatementError("SELECT equi_width_bins(-0.0, -1.0, 5, true);"),
+        Skipped("----"),
+        Skipped("max"),
+        StatementError("SELECT equi_width_bins(0.0, 'inf'::double, 5, true);"),
+        Skipped("----"),
+        Skipped("does"),
+        StatementError("SELECT equi_width_bins(0.0, 'nan'::double, 5, true);"),
+        Skipped("----"),
+        Skipped("does"),
+        StatementError("SELECT equi_width_bins(0.0, 1.0, -1, true);"),
+        Skipped("----"),
+        Skipped("there"),
+        StatementError("SELECT equi_width_bins(0.0, 1.0, 99999999, true);"),
+        Skipped("----"),
+        Skipped("max"),
+        StatementError(
+          "SELECT equi_width_bins('a'::VARCHAR, 'z'::VARCHAR, 2, true)",
+        ),
+        Skipped("----"),
+        Skipped("Unsupported"),
+      ],
+    },
+    {
+      name: "count_execution_paths.test",
+      steps: [
+        StatementOk(
+          "CREATE TABLE count_validity AS SELECT i,        CASE            WHEN i < 64 THEN i            WHEN i < 128 THEN NULL            WHEN i % 2 = 0 THEN i            ELSE NULL        END AS v FROM range(192) t(i);",
+        ),
+        Query("SELECT count(v) FROM count_validity;", "I", [["96"]]),
+        Query(
+          "SELECT sum(c) FROM (     SELECT count(*) FILTER (WHERE i % 3 = 0) OVER (         ORDER BY i ROWS BETWEEN 2 PRECEDING AND 2 FOLLOWING EXCLUDE CURRENT ROW     ) AS c     FROM range(10) t(i) );",
+          "I",
+          [["12"]],
+        ),
+      ],
+    },
+    {
+      name: "duckdb_fuzzer_4313.test",
+      steps: [
+        Query(
+          "SELECT is_histogram_other_bin(x::BIGINT) FROM(VALUES(1), (NULL)) t(x);",
+          "I",
+          [["false"], ["NULL"]],
+        ),
+      ],
+    },
+    {
+      name: "test_avg.test",
+      steps: [
+        Query("SELECT AVG(3), AVG(NULL)", "RR", [["3"], ["NULL"]]),
+        Query("SELECT AVG(3::SMALLINT), AVG(NULL::SMALLINT)", "RR", [
+          ["3"],
+          ["NULL"],
+        ]),
+        Query("SELECT AVG(3::DOUBLE), AVG(NULL::DOUBLE)", "RR", [
+          ["3"],
+          ["NULL"],
+        ]),
+        StatementOk("CREATE SEQUENCE seq;"),
+        Query("SELECT AVG(nextval('seq'))", "R", [["1"]]),
+        Query("SELECT AVG(nextval('seq'))", "R", [["2"]]),
+        StatementOk("CREATE TABLE integers(i INTEGER);"),
+        StatementOk("INSERT INTO integers VALUES (1), (2), (3)"),
+        Query(
+          "SELECT AVG(i), AVG(1), AVG(DISTINCT i), AVG(NULL) FROM integers",
+          "RRRR",
+          [["2"], ["1"], ["2"], ["NULL"]],
+        ),
+        Query("SELECT AVG(i) FROM integers WHERE i > 100", "R", [["NULL"]]),
+        StatementOk("CREATE TABLE intervals(itvl INTERVAL)"),
+        StatementOk(
+          "INSERT INTO intervals VALUES 	('1 day'), 	('30 days'), 	('30 days'), 	('30 days'), 	('30 days')",
+        ),
+        Query("SELECT AVG(itvl), AVG(DISTINCT itvl) FROM intervals", "II", [
+          ["24", "days", "04:48:00", "15", "days", "12:00:00"],
+        ]),
+        StatementOk("CREATE TABLE interval_tbl (f1 interval);"),
+        StatementOk(
+          "INSERT INTO interval_tbl (f1) VALUES 	('@ 1 minute'), 	('@ 5 hour'), 	('@ 10 day'), 	('@ 34 year'), 	('@ 3 months'), 	('@ 14 seconds ago'), 	('1 day 2 hours 3 minutes 4 seconds'), 	('6 years'), 	('5 months'), 	('5 months 12 hours');",
+        ),
+        Query("select avg(f1) from interval_tbl;", "I", [
+          ["4", "years", "1", "month", "10", "days", "04:18:23"],
+        ]),
+        StatementError("SELECT AVG()"),
+        Skipped("----"),
+        StatementError("SELECT AVG(1, 2, 3)"),
+        Skipped("----"),
+        StatementError("SELECT AVG(AVG(1))"),
+        Skipped("----"),
+        StatementOk("CREATE TABLE vals(i INTEGER, j DOUBLE, k HUGEINT);"),
+        StatementOk("INSERT INTO vals VALUES (NULL, NULL, NULL)"),
+        Query("SELECT AVG(i), AVG(j), AVG(k) FROM vals;", "III", [
+          ["NULL", "NULL", "NULL"],
+        ]),
+        StatementOk(
+          "CREATE OR REPLACE TABLE timestamps AS 	SELECT range AS ts 	FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)",
+        ),
+        Query("SELECT AVG(ts::DATE) FROM timestamps", "I", [
+          ["2024-11-15", "12:00:00"],
+        ]),
+        Query("SELECT AVG(ts) FROM timestamps", "I", [
+          ["2024-11-15", "12:00:00"],
+        ]),
+        Query("SELECT AVG(ts::TIMESTAMPTZ) FROM timestamps", "I", [
+          ["2024-11-15", "12:00:00+00"],
+        ]),
+        StatementOk(
+          "CREATE OR REPLACE TABLE times AS 	SELECT range AS ts 	FROM range('2024-11-01'::DATE, '2024-11-02'::DATE, INTERVAL 7 MINUTES)",
+        ),
+        Query("SELECT AVG(ts::TIME) FROM times", "I", [["11:57:30"]]),
+        StatementOk("CREATE TABLE timetzs (ttz TIMETZ);"),
+        StatementOk(
+          "INSERT INTO timetzs VALUES 	(NULL), 	('00:00:00+1559'), 	('00:00:00+1558'), 	('02:30:00'), 	('02:30:00+04'), 	('02:30:00+04:30'), 	('02:30:00+04:30:45'), 	('16:15:03.123456'), 	('02:30:00+1200'), 	('02:30:00-1200'), 	('24:00:00-1558'), 	('24:00:00-1559'), ;",
+        ),
+        Query("SELECT AVG(ttz) FROM timetzs;", "I", [["14:44:56.193041+00"]]),
+        Query(
+          "SELECT 	FINALIZE(AVG(NULL::SMALLINT) EXPORT_STATE) IS NULL, 	FINALIZE(AVG(NULL::DOUBLE) EXPORT_STATE) IS NULL, 	FINALIZE(AVG(NULL::TIMESTAMP) EXPORT_STATE) IS NULL, 	FINALIZE(AVG(NULL::INTERVAL) EXPORT_STATE) IS NULL, 	FINALIZE(AVG(NULL::TIMETZ) EXPORT_STATE) IS NULL;",
+          "IIIII",
+          [["1", "1", "1", "1", "1"]],
+        ),
+      ],
+    },
+    {
       name: "test_count.test",
       steps: [
         Query(

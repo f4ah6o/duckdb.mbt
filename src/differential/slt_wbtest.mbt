@@ -29,10 +29,10 @@ test "sqllogictest: ingested files are classified" {
   // Guards. These numbers are the point: the hand-written corpus says 61/61, and DuckDB's own
   // test files say 27/53. The gap is the honest measure of what is not implemented, and any
   // change to it has to be deliberate.
-  inspect(report.passed, content="25")
+  inspect(report.passed, content="33")
   inspect(report.mismatched, content="0")
-  inspect(report.unsupported, content="10")
-  inspect(report.skipped, content="33")
+  inspect(report.unsupported, content="90")
+  inspect(report.skipped, content="134")
   println(
     "SQLLOGICTEST judged=" +
     report.judged().to_string() +

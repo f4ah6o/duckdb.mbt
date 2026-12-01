@@ -3,6 +3,41 @@
   "tag": "v2.0.1",
   "files": [
     {
+      "name": "approx_quantile_decimal_scalar.test",
+      "steps": 6,
+      "queries": 6
+    },
+    {
+      "name": "approx_top_k.test",
+      "steps": 29,
+      "queries": 8
+    },
+    {
+      "name": "arg_min_max_n.test",
+      "steps": 30,
+      "queries": 5
+    },
+    {
+      "name": "binning.test",
+      "steps": 85,
+      "queries": 66
+    },
+    {
+      "name": "count_execution_paths.test",
+      "steps": 3,
+      "queries": 2
+    },
+    {
+      "name": "duckdb_fuzzer_4313.test",
+      "steps": 1,
+      "queries": 1
+    },
+    {
+      "name": "test_avg.test",
+      "steps": 35,
+      "queries": 16
+    },
+    {
       "name": "test_count.test",
       "steps": 14,
       "queries": 3

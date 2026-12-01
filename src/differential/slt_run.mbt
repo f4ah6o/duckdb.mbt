@@ -24,7 +24,7 @@ pub(all) struct SltReport {
 }
 
 ///|
-fn SltReport::new() -> SltReport {
+pub fn SltReport::new() -> SltReport {
   {
     passed: 0,
     mismatched: 0,
@@ -37,7 +37,7 @@ fn SltReport::new() -> SltReport {
 
 ///|
 /// Record one outcome, attributing an unsupported step to the feature that was refused.
-fn SltReport::record(self : SltReport, outcome : SltOutcome) -> Unit {
+pub fn SltReport::record(self : SltReport, outcome : SltOutcome) -> Unit {
   match outcome {
     Passed => self.passed = self.passed + 1
     Mismatched(detail) => {
@@ -62,7 +62,7 @@ fn SltReport::record(self : SltReport, outcome : SltOutcome) -> Unit {
 /// The compatibility ratio this project is willing to state: passes over every step that was
 /// actually judged. SKIP is excluded from the denominator and reported separately, because a
 /// step nobody ran is not evidence of compatibility in either direction.
-fn SltReport::judged(self : SltReport) -> Int32 {
+pub fn SltReport::judged(self : SltReport) -> Int32 {
   self.passed + self.mismatched + self.unsupported
 }
 
@@ -87,7 +87,7 @@ fn slt_is_unsupported(error : @engine.EngineError) -> String? {
 
 ///|
 /// Run one ingested file against a fresh database.
-fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
+pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
   let db = @engine.Database::new()
   // Once a setup step fails, the rest of the file runs against different state than the file
   // assumed, so its later queries are not evidence about the engine. Counting those as

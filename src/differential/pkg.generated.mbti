@@ -20,6 +20,8 @@ pub fn p1_corpus() -> Array[DiffCase]
 
 pub fn recorded_cases() -> Array[RecordedCase]
 
+pub fn run_slt_file(SltFile, SltReport) -> Unit
+
 pub fn slt_files() -> Array[SltFile]
 
 // Errors
@@ -100,6 +102,9 @@ pub(all) struct SltReport {
   mut features : Map[String, Int32]
   mut samples : Array[String]
 }
+pub fn SltReport::judged(Self) -> Int32
+pub fn SltReport::new() -> Self
+pub fn SltReport::record(Self, SltOutcome) -> Unit
 
 pub(all) enum SltStep {
   StatementOk(String)
