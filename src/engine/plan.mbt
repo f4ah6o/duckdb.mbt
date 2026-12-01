@@ -103,6 +103,22 @@ pub fn plan_select(
   let aggregated = stmt.group_by.length() > 0 ||
     items_have_aggregate(stmt.items)
   let shaped = if aggregated {
+    // Bind the aggregate items and the group keys while planning, so an unknown column is
+    // reported before the hash table is built rather than during it. The "column must appear
+    // in GROUP BY" rule still belongs to the aggregate path, which knows the group list.
+    for item in stmt.items {
+      match item {
+        Star =>
+          raise EngineError::NotSupported(
+            feature="SELECT * with GROUP BY",
+            detail="list the grouped columns explicitly in P2",
+          )
+        Item(expr~, ..) => ignore(bind_expr(source_schema, expr))
+      }
+    }
+    for group in stmt.group_by {
+      ignore(bind_expr(source_schema, group))
+    }
     PAggregate(filtered, stmt.items, stmt.group_by)
   } else {
     let items : Array[PlanItem] = []
