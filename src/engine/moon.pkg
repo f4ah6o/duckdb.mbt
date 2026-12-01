@@ -1,0 +1,6 @@
+// The Pure MoonBit engine package.
+//
+// It must never import `f4ah6o/duckdb`: dependency direction is
+// `f4ah6o/duckdb -> f4ah6o/duckdb/engine`, so importing back would create a cycle
+// and would also drag libduckdb into a package that has to build without it.
+// See ARCHITECTURE.md.

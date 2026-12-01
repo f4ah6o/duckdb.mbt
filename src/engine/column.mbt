@@ -1,0 +1,187 @@
+///|
+/// Physical storage for one column.
+///
+/// The variants mirror DuckDB's physical layout for the supported subset: integers
+/// up to 32 bits and DATE live in `Int32`, BIGINT and TIMESTAMP in `Int64`. The
+/// *logical* type is carried by `Column`, never inferred from the storage variant.
+pub(all) enum ColumnData {
+  /// BOOLEAN.
+  Bool(FixedArray[Bool])
+  /// TINYINT, SMALLINT, INTEGER, DATE.
+  Int32(FixedArray[Int32])
+  /// BIGINT, TIMESTAMP.
+  Int64(FixedArray[Int64])
+  /// FLOAT.
+  Float(FixedArray[Float])
+  /// DOUBLE.
+  Double(FixedArray[Double])
+  /// VARCHAR.
+  Varchar(Array[String])
+  /// BLOB.
+  Blob(Array[Bytes])
+}
+
+///|
+/// How a column physically holds its rows.
+///
+/// Only `Flat` exists in P1. `Constant` (one value broadcast over the chunk) and
+/// `Dictionary` (indices into a dictionary) are added in P2; because operators take a
+/// whole `Column` rather than a `ColumnData`, adding variants will not change any
+/// operator signature.
+pub(all) enum ColumnKind {
+  /// One stored value per row.
+  Flat(ColumnData)
+}
+
+///|
+/// A typed column: logical type, physical payload, and per-row validity.
+///
+/// Invariant: `validity.length` equals the payload length. Constructors uphold it and
+/// there is no public way to break it.
+pub(all) struct Column {
+  logical_type : LogicalType
+  kind : ColumnKind
+  validity : ValidityBitmap
+}
+
+///|
+/// Number of rows.
+pub fn Column::row_count(self : Column) -> Int32 {
+  self.validity.length
+}
+
+///|
+/// A column of `length` rows that are all NULL.
+pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
+  let data = match logical_type {
+    Boolean => ColumnData::Bool(FixedArray::make(length, false))
+    TinyInt | SmallInt | Integer | Date =>
+      ColumnData::Int32(FixedArray::make(length, 0))
+    BigInt | Timestamp => ColumnData::Int64(FixedArray::make(length, 0L))
+    Float => ColumnData::Float(FixedArray::make(length, 0.0F))
+    Double => ColumnData::Double(FixedArray::make(length, 0.0))
+    Varchar => ColumnData::Varchar(Array::make(length, ""))
+    Blob => ColumnData::Blob(Array::make(length, Bytes::make(length, b'\x00')))
+    Null => ColumnData::Bool(FixedArray::make(length, false))
+    Unknown => ColumnData::Bool(FixedArray::make(length, false))
+  }
+  {
+    logical_type,
+    kind: ColumnKind::Flat(data),
+    validity: ValidityBitmap::new(length, false),
+  }
+}
+
+///|
+/// Wrap already-allocated storage, marking every row valid.
+pub fn Column::from_data(
+  logical_type : LogicalType,
+  data : ColumnData,
+) -> Column {
+  let length = match data {
+    Bool(a) => a.length()
+    Int32(a) => a.length()
+    Int64(a) => a.length()
+    Float(a) => a.length()
+    Double(a) => a.length()
+    Varchar(a) => a.length()
+    Blob(a) => a.length()
+  }
+  {
+    logical_type,
+    kind: ColumnKind::Flat(data),
+    validity: ValidityBitmap::all_valid(length),
+  }
+}
+
+///|
+/// Wrap already-allocated storage with an explicit validity bitmap.
+pub fn Column::from_data_with_validity(
+  logical_type : LogicalType,
+  data : ColumnData,
+  validity : ValidityBitmap,
+) -> Column {
+  { logical_type, kind: ColumnKind::Flat(data), validity, }
+}
+
+///|
+/// Physical payload length; used to check the column invariant.
+pub fn ColumnKind::row_count(self : ColumnKind) -> Int32 {
+  match self {
+    Flat(data) =>
+      match data {
+        Bool(a) => a.length()
+        Int32(a) => a.length()
+        Int64(a) => a.length()
+        Float(a) => a.length()
+        Double(a) => a.length()
+        Varchar(a) => a.length()
+        Blob(a) => a.length()
+      }
+  }
+}
+
+///|
+/// The value at `row`, or `Scalar::Null` when the row is NULL or out of range.
+///
+/// Out-of-range access returning NULL rather than panicking keeps an indexing bug
+/// observable (as a NULL in the comparison) instead of a crash in the middle of a
+/// query.
+pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
+  if row < 0 || row >= self.row_count() || !self.validity.is_valid(row) {
+    return Scalar::Null
+  }
+  match self.kind {
+    Flat(data) =>
+      match data {
+        Bool(a) => Scalar::Bool(a[row])
+        Int32(a) =>
+          match self.logical_type {
+            Date => Scalar::Date(a[row])
+            _ => Scalar::Int(a[row].to_int64())
+          }
+        Int64(a) =>
+          match self.logical_type {
+            Timestamp => Scalar::Timestamp(a[row])
+            _ => Scalar::Int(a[row])
+          }
+        Float(a) => Scalar::Float(a[row])
+        Double(a) => Scalar::Double(a[row])
+        Varchar(a) => Scalar::String(a[row])
+        Blob(a) => Scalar::Blob(a[row])
+      }
+  }
+}
+
+///|
+/// Copy rows `start ..< start + length` into a new column.
+///
+/// The copy is deep, so the slice never aliases the source: a slice stays valid after
+/// the parent chunk is dropped, which is what makes chunk boundaries safe in a
+/// pull-based pipeline.
+pub fn Column::slice(self : Column, start : Int32, length : Int32) -> Column {
+  let validity = ValidityBitmap::new(length, true)
+  for i = 0; i < length; i = i + 1 {
+    validity.set(i, self.validity.is_valid(start + i))
+  }
+  let data = match self.kind {
+    Flat(data) =>
+      match data {
+        Bool(a) =>
+          ColumnData::Bool(FixedArray::makei(length, fn(i) { a[start + i] }))
+        Int32(a) =>
+          ColumnData::Int32(FixedArray::makei(length, fn(i) { a[start + i] }))
+        Int64(a) =>
+          ColumnData::Int64(FixedArray::makei(length, fn(i) { a[start + i] }))
+        Float(a) =>
+          ColumnData::Float(FixedArray::makei(length, fn(i) { a[start + i] }))
+        Double(a) =>
+          ColumnData::Double(FixedArray::makei(length, fn(i) { a[start + i] }))
+        Varchar(a) =>
+          ColumnData::Varchar(Array::makei(length, fn(i) { a[start + i] }))
+        Blob(a) =>
+          ColumnData::Blob(Array::makei(length, fn(i) { a[start + i] }))
+      }
+  }
+  { logical_type: self.logical_type, kind: ColumnKind::Flat(data), validity, }
+}

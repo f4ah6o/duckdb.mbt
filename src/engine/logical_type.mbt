@@ -1,0 +1,93 @@
+///|
+/// SQL logical types supported by the Pure engine.
+///
+/// The subset is deliberate: P1 implements what the binder, cast rules, and
+/// operators can actually execute. Types that DuckDB has but the engine does not
+/// yet handle are absent rather than silently approximated.
+#derive(Eq, Debug)
+pub(all) enum LogicalType {
+  /// SQL BOOLEAN.
+  Boolean
+  /// SQL TINYINT (8-bit signed).
+  TinyInt
+  /// SQL SMALLINT (16-bit signed).
+  SmallInt
+  /// SQL INTEGER (32-bit signed).
+  Integer
+  /// SQL BIGINT (64-bit signed).
+  BigInt
+  /// SQL FLOAT (32-bit IEEE-754).
+  Float
+  /// SQL DOUBLE (64-bit IEEE-754).
+  Double
+  /// SQL VARCHAR.
+  Varchar
+  /// SQL BLOB.
+  Blob
+  /// SQL DATE: days since 1970-01-01.
+  Date
+  /// SQL TIMESTAMP: microseconds since 1970-01-01 00:00:00.
+  Timestamp
+  /// The type of the untyped NULL literal.
+  Null
+  /// A type the binder could not determine yet.
+  Unknown
+}
+
+///|
+/// The canonical SQL name used in plans, errors, and observations.
+pub fn LogicalType::sql_name(self : LogicalType) -> String {
+  match self {
+    Boolean => "BOOLEAN"
+    TinyInt => "TINYINT"
+    SmallInt => "SMALLINT"
+    Integer => "INTEGER"
+    BigInt => "BIGINT"
+    Float => "FLOAT"
+    Double => "DOUBLE"
+    Varchar => "VARCHAR"
+    Blob => "BLOB"
+    Date => "DATE"
+    Timestamp => "TIMESTAMP"
+    Null => "NULL"
+    Unknown => "UNKNOWN"
+  }
+}
+
+///|
+/// Whether the type belongs to the numeric family, i.e. whether arithmetic and
+/// numeric promotion apply.
+pub fn LogicalType::is_numeric(self : LogicalType) -> Bool {
+  match self {
+    TinyInt | SmallInt | Integer | BigInt | Float | Double => true
+    _ => false
+  }
+}
+
+///|
+/// Whether the type holds whole numbers only. Used by the integer-preserving
+/// promotion rules and by integer division.
+pub fn LogicalType::is_integer(self : LogicalType) -> Bool {
+  match self {
+    TinyInt | SmallInt | Integer | BigInt => true
+    _ => false
+  }
+}
+
+///|
+/// Numeric promotion rank; `-1` for non-numeric types.
+///
+/// The ordering encodes DuckDB's widening rule for the supported subset: any
+/// integer widens into `BIGINT`, a mix of `BIGINT` with `FLOAT`/`DOUBLE` widens to
+/// the floating type, and `FLOAT` widens into `DOUBLE`.
+pub fn LogicalType::numeric_rank(self : LogicalType) -> Int32 {
+  match self {
+    TinyInt => 0
+    SmallInt => 1
+    Integer => 2
+    BigInt => 3
+    Float => 4
+    Double => 5
+    _ => -1
+  }
+}
