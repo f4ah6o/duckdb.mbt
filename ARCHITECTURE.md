@@ -83,3 +83,34 @@ concerns stay outside the engine and enter through explicit host adapters in lat
 The comparator and the oracle adapter are not part of the engine. Native DuckDB is the
 semantic oracle, pinned by `manifests/oracle.json`; committed snapshots let js, wasm-gc,
 and wasm verify the same observations without a DuckDB runtime.
+## Implemented vs planned
+
+Everything under "implemented" exists and is exercised by tests. Everything under
+"planned" does not exist yet; most of it currently returns a structured `NotSupported`.
+
+### Implemented today
+
+| Layer | What exists |
+|---|---|
+| Types | `LogicalType`, `Scalar`, `ValidityBitmap` (bitmap over `FixedArray[UInt64]`) |
+| Storage | `Column`/`Chunk` types, but **relations are still row-oriented** `Array[Array[Scalar]]` |
+| Syntax | lexer, AST, recursive-descent parser: `WHERE`, `GROUP BY`, `ORDER BY`, `LIMIT`, `BETWEEN`, `IN`, `CAST` |
+| Binding | name resolution and type inference live inside the evaluator, not in a separate pass |
+| Execution | direct AST evaluation; whole relation materialized; insertion-sort `ORDER BY` |
+| Aggregation | grouping by canonical key, `COUNT/SUM/MIN/MAX/AVG` |
+| Verification | typed comparator, native oracle, recorded snapshots, 53-case corpus, generated dashboard |
+
+### Planned, in the order they will be done
+
+| Target | Why it blocks further feature work |
+|---|---|
+| Typed columnar storage | row-oriented storage boxes every cell and defeats vectorization |
+| Pull-based chunk execution | everything is materialized, so `LIMIT` cannot stop early |
+| Independent binder | binding is entangled with evaluation, so no plan can be built or optimized |
+| Logical/physical plan split | the AST is executed directly, leaving nothing to optimize or explain |
+| O(n log n) sort | `ORDER BY` is insertion sort |
+| Optimizer with an off-switch | none exists, so optimized-vs-unoptimized verification is not yet meaningful |
+
+SQL feature expansion (JOIN, subqueries, window functions, Parquet/Arrow) is paused until the
+rows above are done. See `ROADMAP.md`.
+

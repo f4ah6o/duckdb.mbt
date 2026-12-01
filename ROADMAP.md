@@ -1,27 +1,41 @@
 # Roadmap
 
-Each phase ends in executable functionality and regression evidence. A phase is not done
-because documents exist.
+## Current policy
 
-| Phase | Deliverable | Gate |
-|---|---|---|
-| Phase 0 | Audit, baseline, architecture, backlog | Baseline commands recorded verbatim |
-| P0 | Shared contracts, engine package, oracle adapter, comparator, cross-target runner, minimal browser bundle | One case executes on the oracle and every target; an injected mismatch is detected |
-| P1 | Lexer, parser, catalog, types, NULL semantics, CREATE/INSERT/SELECT/VALUES, WHERE, LIMIT/OFFSET | Supported queries match native DuckDB on all four targets; Pure JS runs in a browser |
-| P2 | Typed vectors, columnar tables, chunk execution, ORDER BY, GROUP BY, HAVING, DISTINCT, aggregates, joins, set ops, first optimizer | Chunk-size independence; optimized == unoptimized; TPC-H subset matches |
-| P3 | DECIMAL/HUGEINT, temporal, intervals, VARCHAR semantics, LIST/STRUCT/MAP, function catalog, CASE, CTE, subqueries, window functions, prepared statements | Per-feature differential evidence; unsupported stays visible |
-| P4 | CSV, JSON, Arrow, Parquet, compression | Independent conformance and fuzzing per format; read before write |
-| P5 | `Backend::Pure` behind the existing public API | Capabilities reflect reality; frozen API preserved; Pure is not the default |
-| P6 | Browser-first: worker, cancellation, OPFS, streaming, memory budgeting | Works offline, no `.wasm`, no cross-origin isolation required |
-| P7 | Measured performance | Reproducible benchmarks against DuckDB-Wasm; no claim without data |
+**SQL feature expansion is paused.** Adding JOIN, subqueries, or file formats on top of a
+row-oriented, fully-materialized, AST-executing engine would bake today's shortcuts into
+every future feature. The next work hardens the execution engine and the verification that
+guards it.
+
+## Order of work
+
+1. **CI stabilization** — Playwright mirror failures, required checks, dashboard and oracle
+   provenance consistency.
+2. **Oracle / comparator hardening** — exact HUGEINT and DECIMAL observation, multi-statement
+   state comparison, chunk-size independence, fault injection.
+3. **Typed columnar storage** — replace `Array[Array[Scalar]]` with typed columns.
+4. **Binder and logical plan** — separate name resolution, type inference, and implicit casts
+   from evaluation; introduce a plan between AST and execution.
+5. **Pull-based chunk execution** — `next_chunk()` instead of materializing whole relations,
+   so `LIMIT` stops early and intermediates stay bounded.
+6. **Cross-target differential verification** — the existing harness, extended to every
+   target and to optimized-vs-unoptimized once an optimizer exists.
+7. **Benchmark baseline** — measurement starts now, not at P7.
+8. **Experimental `Backend::Pure`** — integrated with the public API early, never a silent
+   fallback.
+9. **SQL feature expansion** — JOIN, subqueries, window functions.
+10. **Parquet / Arrow / compression**.
+
+The earlier P0–P7 phase table is in git history; this ordering supersedes it.
 
 ## Non-goals (deferred, not forbidden)
 
 `.duckdb` file-format compatibility, C/C++ ABI compatibility, native extensions, WAL and
-crash recovery, distributed execution, full MVCC, byte-exact `EXPLAIN` output, and
-byte-exact error messages.
+crash recovery, distributed execution, full MVCC, byte-exact `EXPLAIN` output, byte-exact
+error messages.
 
 ## Compatibility policy
 
-Compatibility is never inferred from one passing example. The denominator is the
-applicable reference corpus, and `UNSUPPORTED` / `NOT_RUN` stay visible in the dashboard.
+Compatibility is never inferred from one passing example. The denominator is the applicable
+reference corpus, and `UNSUPPORTED` / `NOT_RUN` stay visible in the dashboard.
+

@@ -29,6 +29,16 @@ def moonbit_string(text: str) -> str:
 
 
 def moonbit_scalar(value) -> str:
+    if isinstance(value, dict):
+        # Non-finite doubles, encoded by the recorder so the recording stays valid JSON.
+        kind = value.get("__nonfinite__")
+        if kind == "inf":
+            return "@engine.Scalar::Double(1.0 / 0.0)"
+        if kind == "-inf":
+            return "@engine.Scalar::Double(-1.0 / 0.0)"
+        if kind == "nan":
+            return "@engine.Scalar::Double(0.0 / 0.0)"
+        raise SystemExit("unknown encoded value: " + repr(value))
     if value is None:
         return "@engine.Scalar::Null"
     if isinstance(value, bool):

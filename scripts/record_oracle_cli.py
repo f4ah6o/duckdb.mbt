@@ -32,6 +32,25 @@ def version() -> str:
     return out.stdout.strip()
 
 
+def json_safe(value):
+    # Python writes bare Infinity/NaN, which are not valid JSON and break every other
+    # consumer, including this project's own pin checker. Non-finite doubles become an
+    # object so a VARCHAR reading "Infinity" can never be mistaken for a number.
+    if isinstance(value, float):
+        if value != value:
+            return {"__nonfinite__": "nan"}
+        if value == float("inf"):
+            return {"__nonfinite__": "inf"}
+        if value == float("-inf"):
+            return {"__nonfinite__": "-inf"}
+        return value
+    if isinstance(value, dict):
+        return {k: json_safe(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [json_safe(v) for v in value]
+    return value
+
+
 def main() -> None:
     text = version()
     payload = json.loads(CASES.read_text(encoding="utf-8"))
@@ -55,7 +74,7 @@ def main() -> None:
         recorded.append({
             "name": case["name"],
             "sql": case["sql"],
-            "rows": json.loads(proc.stdout) if proc.stdout.strip() else [],
+            "rows": json_safe(json.loads(proc.stdout)) if proc.stdout.strip() else [],
         })
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     target = OUT_DIR / ("duckdb-" + text.replace("v", "") + "-cli.json")

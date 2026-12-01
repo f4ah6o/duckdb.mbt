@@ -141,7 +141,9 @@
       "sql": "select 1 / 0 as a",
       "rows": [
         {
-          "a": Infinity
+          "a": {
+            "__nonfinite__": "inf"
+          }
         }
       ]
     },
