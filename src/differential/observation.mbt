@@ -110,6 +110,11 @@ fn scalar_key(value : @engine.Scalar) -> String {
     @engine.Scalar::Blob(_) => "X"
     @engine.Scalar::Date(d) => "T" + d.to_string()
     @engine.Scalar::Timestamp(t) => "Z" + t.to_string()
+    // Exact types get their own tags so 3 (INTEGER), 3 (HUGEINT) and 3.0 (DECIMAL(2,1))
+    // never compare equal by accident.
+    @engine.Scalar::HugeInt(h) => "H" + h.to_string()
+    @engine.Scalar::Decimal(u, scale) =>
+      "M" + scale.to_string() + ":" + u.to_string()
   }
 }
 

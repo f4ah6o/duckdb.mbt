@@ -28,7 +28,18 @@ def moonbit_string(text: str) -> str:
     return '"' + escaped + '"'
 
 
-def moonbit_scalar(value) -> str:
+def moonbit_scalar(value, sql_type="") -> str:
+    # Exact numeric columns are emitted as exact scalars, never as JSON numbers:
+    # a 128-bit integer and a fixed-point decimal both lose precision otherwise.
+    if sql_type == "HUGEINT" and isinstance(value, str):
+        return "@engine.Scalar::hugeint_of_text(" + moonbit_string(value) + ")"
+    if sql_type.startswith("DECIMAL(") and value is not None:
+        scale = int(sql_type[sql_type.index(",") + 1 : -1])
+        text = str(value)
+        whole, _, frac = text.partition(".")
+        frac = (frac + "0" * scale)[:scale]
+        unscaled = (whole if whole not in ("", "-0") else "0") + frac
+        return "@engine.Scalar::decimal_of_text(" + moonbit_string(unscaled) + ", " + str(scale) + ")"
     if isinstance(value, dict):
         # Non-finite doubles, encoded by the recorder so the recording stays valid JSON.
         kind = value.get("__nonfinite__")
@@ -147,7 +158,7 @@ def main() -> None:
         if rows:
             lines.append("      rows: [")
             for row in rows:
-                cells = ", ".join(moonbit_scalar(value) for value in row.values())
+                cells = ", ".join(moonbit_scalar(value, columns[i]["type"] if i < len(columns) else "") for i, value in enumerate(row.values()))
                 lines.append("        [" + cells + "],")
             lines.append("      ],")
         else:

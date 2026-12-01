@@ -30,6 +30,9 @@ fn logical_type_of(column_type : @duckdb.ColumnType) -> @engine.LogicalType {
     @duckdb.ColumnType::Blob => @engine.LogicalType::Blob
     @duckdb.ColumnType::Date => @engine.LogicalType::Date
     @duckdb.ColumnType::Timestamp => @engine.LogicalType::Timestamp
+    @duckdb.ColumnType::HugeInt => @engine.LogicalType::HugeInt
+    // DECIMAL needs its width and scale, which ColumnType does not carry, so it stays UNKNOWN
+    // and the case is reported UNSUPPORTED rather than compared as if it were exact.
     _ => @engine.LogicalType::Unknown
   }
 }

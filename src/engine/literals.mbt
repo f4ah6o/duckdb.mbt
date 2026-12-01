@@ -44,7 +44,8 @@ pub fn logical_type_is_supported(t : LogicalType) -> Bool {
 pub fn parse_numeric_literal(
   text : String,
 ) -> Result[(Scalar, LogicalType), EngineError] {
-  if text.contains(".") || text.contains("e") || text.contains("E") {
+  if text.contains("e") || text.contains("E") {
+    // An exponent literal is a floating-point literal in DuckDB too (1e3 is DOUBLE).
     let value : Double = @str.parse_double(text) catch {
       _ =>
         return Err(
@@ -54,6 +55,41 @@ pub fn parse_numeric_literal(
         )
     }
     Ok((Scalar::Double(value), Double))
+  } else if text.contains(".") {
+    // Oracle-checked: DuckDB types a plain decimal literal as DECIMAL(width, scale), where
+    // width counts every digit written -- leading and trailing zeros included -- and scale
+    // counts the digits after the point. `100.00` is DECIMAL(5,2); `0.5` is DECIMAL(2,1).
+    let negative = text.has_prefix("-")
+    let mut digits = ""
+    let mut scale = 0
+    let mut seen_dot = false
+    for ch in text {
+      if ch == '-' || ch == '+' {
+        continue
+      }
+      if ch == '.' {
+        seen_dot = true
+        continue
+      }
+      digits = digits + ch.to_string()
+      if seen_dot {
+        scale = scale + 1
+      }
+    }
+    if digits.length() == 0 || digits.length() > 38 {
+      // Outside DuckDB's DECIMAL precision, or not a number at all: refuse rather than
+      // invent a width.
+      return Err(
+        EngineError::NotSupported(
+          feature="DECIMAL literal wider than 38 digits",
+          detail="literal '" + text + "'",
+        ),
+      )
+    }
+    let signed = if negative { "-" + digits } else { digits }
+    Ok(
+      (Scalar::decimal_of_text(signed, scale), Decimal(digits.length(), scale)),
+    )
   } else {
     let value : Int64 = @str.parse_int64(text) catch {
       _ =>

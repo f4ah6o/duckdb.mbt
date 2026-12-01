@@ -125,6 +125,7 @@ fn cast_to_int(value : Scalar) -> Scalar raise EngineError {
     Bool(b) => Int(if b { 1L } else { 0L })
     Int(i) => Int(i)
     Float(f) => Int(round_half_away_from_zero(Float::to_double(f)).to_int64())
+    Decimal(unscaled, scale) => Int(decimal_to_int64(unscaled, scale))
     Double(d) =>
       if d != d || d > 9.2233720368547758e18 || d < -9.2233720368547758e18 {
         raise EngineError::Conversion(message="could not cast DOUBLE to BIGINT")
@@ -177,6 +178,10 @@ fn cast_to_double(value : Scalar) -> Scalar raise EngineError {
     Int(i) => Double(i.to_double())
     Float(x) => Double(Float::to_double(x))
     Double(d) => Double(d)
+    // A DECIMAL cast to DOUBLE is lossy by definition, but it must at least apply the scale:
+    // 25 at scale 1 is 2.5, not 25.
+    Decimal(unscaled, scale) =>
+      Double(unscaled.to_double() / pow10_decimal(scale).to_double())
     String(s) =>
       match try_parse_double(s) {
         Some(v) => Double(v)
@@ -224,6 +229,16 @@ pub fn cast_scalar(
       TinyInt | SmallInt | Integer | BigInt => cast_to_int(value)
       Float => cast_to_float(value)
       Double => cast_to_double(value)
+      HugeInt =>
+        raise EngineError::NotSupported(
+          feature="CAST to HUGEINT",
+          detail="arrives with the exact integer work in P0 item 2",
+        )
+      Decimal(_, _) =>
+        raise EngineError::NotSupported(
+          feature="CAST to DECIMAL",
+          detail="arrives with the exact decimal work in P0 item 2",
+        )
       Varchar => cast_to_varchar(value)
       Blob =>
         match value {
@@ -249,10 +264,23 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
     (Bool(a), Bool(b)) => if a == b { 0 } else if a { 1 } else { -1 }
     (String(a), String(b)) => if a == b { 0 } else if a < b { -1 } else { 1 }
     _ =>
-      match (numeric_value(left), numeric_value(right)) {
-        (Some(x), Some(y)) => if x < y { -1 } else if x > y { 1 } else { 0 }
+      // DECIMAL participates in comparisons exactly: the values are aligned at a common
+      // scale as integers, so 1 = 1.0 is decided without floating point.
+      match (exact_decimal_parts(left), exact_decimal_parts(right)) {
+        (Some((a, sa)), Some((b, sb))) => {
+          let scale = if sa > sb { sa } else { sb }
+          let ca = a.mul(pow10_decimal(scale - sa))
+          let cb = b.mul(pow10_decimal(scale - sb))
+          ca.compare(cb)
+        }
         _ =>
-          raise EngineError::Binder(message="cannot compare these two values")
+          match (numeric_value(left), numeric_value(right)) {
+            (Some(x), Some(y)) => if x < y { -1 } else if x > y { 1 } else { 0 }
+            _ =>
+              raise EngineError::Binder(
+                message="cannot compare these two values",
+              )
+          }
       }
   }
 }
@@ -265,6 +293,57 @@ fn numeric_value(value : Scalar) -> Double? {
     Float(x) => Some(Float::to_double(x))
     Double(d) => Some(d)
     Bool(b) => Some(if b { 1.0 } else { 0.0 })
+    _ => None
+  }
+}
+
+///|
+/// 10^scale as an exact integer, for DECIMAL alignment. Scale is bounded by DuckDB's 38-digit
+/// precision, so the loop is short.
+fn pow10_decimal(scale : Int32) -> @big.BigInt {
+  let mut result = @big.BigInt::from_int64(1L)
+  let ten = @big.BigInt::from_int64(10L)
+  let count = scale.to_int()
+  for i = 0; i < count; i = i + 1 {
+    result = result.mul(ten)
+  }
+  result
+}
+
+///|
+/// Exact DECIMAL -> BIGINT with DuckDB's half-away-from-zero rounding.
+///
+/// Never routes through Double: rounding a value that was never exactly representable is how
+/// `CAST(2.9 AS INTEGER)` silently becomes 2.
+fn decimal_to_int64(
+  unscaled : @big.BigInt,
+  scale : Int32,
+) -> Int64 raise EngineError {
+  let divisor = pow10_decimal(scale)
+  let quotient = unscaled.div(divisor)
+  let remainder = unscaled.sub(quotient.mul(divisor))
+  let twice = remainder.abs().mul(@big.BigInt::from_int64(2L))
+  let rounded = if twice.compare(divisor) >= 0 {
+    if unscaled.compare_int(0) < 0 {
+      quotient.add(@big.BigInt::from_int64(-1L))
+    } else {
+      quotient.add(@big.BigInt::from_int64(1L))
+    }
+  } else {
+    quotient
+  }
+  match (Some(@str.parse_int64(rounded.to_string())) catch { _ => None }) {
+    Some(value) => value
+    None => raise EngineError::Conversion(message="DECIMAL out of BIGINT range")
+  }
+}
+
+///|
+/// The exact scaled form of a value, when one exists.
+fn exact_decimal_parts(value : Scalar) -> (@big.BigInt, Int32)? {
+  match value {
+    Decimal(unscaled, scale) => Some((unscaled, scale))
+    Int(i) => Some((@big.BigInt::from_int64(i), 0))
     _ => None
   }
 }

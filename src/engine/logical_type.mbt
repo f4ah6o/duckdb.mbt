@@ -16,6 +16,11 @@ pub(all) enum LogicalType {
   Integer
   /// SQL BIGINT (64-bit signed).
   BigInt
+  /// SQL HUGEINT (128-bit signed).
+  HugeInt
+  /// SQL DECIMAL: an exact fixed-point number with `width` total digits and `scale`
+  /// fractional digits, stored as an unscaled integer.
+  Decimal(Int32, Int32)
   /// SQL FLOAT (32-bit IEEE-754).
   Float
   /// SQL DOUBLE (64-bit IEEE-754).
@@ -43,6 +48,9 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
     SmallInt => "SMALLINT"
     Integer => "INTEGER"
     BigInt => "BIGINT"
+    HugeInt => "HUGEINT"
+    Decimal(width, scale) =>
+      "DECIMAL(" + width.to_string() + "," + scale.to_string() + ")"
     Float => "FLOAT"
     Double => "DOUBLE"
     Varchar => "VARCHAR"
@@ -59,7 +67,14 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
 /// numeric promotion apply.
 pub fn LogicalType::is_numeric(self : LogicalType) -> Bool {
   match self {
-    TinyInt | SmallInt | Integer | BigInt | Float | Double => true
+    TinyInt
+    | SmallInt
+    | Integer
+    | BigInt
+    | HugeInt
+    | Float
+    | Double
+    | Decimal(_, _) => true
     _ => false
   }
 }
@@ -69,7 +84,7 @@ pub fn LogicalType::is_numeric(self : LogicalType) -> Bool {
 /// promotion rules and by integer division.
 pub fn LogicalType::is_integer(self : LogicalType) -> Bool {
   match self {
-    TinyInt | SmallInt | Integer | BigInt => true
+    TinyInt | SmallInt | Integer | BigInt | HugeInt => true
     _ => false
   }
 }

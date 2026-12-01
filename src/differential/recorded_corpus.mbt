@@ -140,13 +140,11 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     },
     {
       id: "decimal_literal_column",
-      names: [],
-      types: [],
-      rows: [],
+      names: ["b"],
+      types: ["DECIMAL(2,1)"],
+      rows: [[@engine.Scalar::decimal_of_text("25", 1)]],
       error: None,
-      unsupported: Some(
-        "DECIMAL column type is not representable exactly by the comparator (P3)",
-      ),
+      unsupported: None,
     },
     {
       id: "division_by_zero",
@@ -461,23 +459,19 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     },
     {
       id: "agg_sum_null",
-      names: [],
-      types: [],
-      rows: [],
+      names: ["s"],
+      types: ["HUGEINT"],
+      rows: [[@engine.Scalar::hugeint_of_text("3")]],
       error: None,
-      unsupported: Some(
-        "SUM returns HUGEINT in DuckDB; the CLI recording serialises it as text, so it cannot be compared exactly (DECIMAL/HUGEINT support is P3)",
-      ),
+      unsupported: None,
     },
     {
       id: "agg_sum_empty",
-      names: [],
-      types: [],
-      rows: [],
+      names: ["s"],
+      types: ["HUGEINT"],
+      rows: [[@engine.Scalar::Null]],
       error: None,
-      unsupported: Some(
-        "aggregate type promotion: DuckDB returns HUGEINT for SUM, the engine returns INTEGER (P0 item 2: exact HUGEINT/DECIMAL)",
-      ),
+      unsupported: None,
     },
     {
       id: "agg_group_count",

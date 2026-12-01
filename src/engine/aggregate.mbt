@@ -50,19 +50,37 @@ fn eval_aggregate(
       }
     AggFunc::Sum => {
       let column = argument.unwrap()
-      let mut total = 0.0
+      // Integer SUM is exact 128-bit arithmetic and yields HUGEINT, as DuckDB does. The
+      // previous version accumulated into a Double and converted back, which both lost
+      // precision and reported the wrong result type.
+      let mut int_total = @big.BigInt::from_int64(0L)
+      let mut float_total = 0.0
       let mut integral = true
+      let mut saw_integer = false
       let mut any = false
       for row in rows {
         match column.value_at(row) {
           Int(value) => {
             any = true
-            total = total + value.to_double()
+            saw_integer = true
+            if !integral {
+              raise EngineError::NotSupported(
+                feature="SUM over mixed integer and floating values",
+                detail="a column has one type; mixing them would force an approximation",
+              )
+            }
+            int_total = int_total.add(@big.BigInt::from_int64(value))
           }
           Double(value) => {
             any = true
+            if saw_integer {
+              raise EngineError::NotSupported(
+                feature="SUM over mixed integer and floating values",
+                detail="a column has one type; mixing them would force an approximation",
+              )
+            }
             integral = false
-            total = total + value
+            float_total = float_total + value
           }
           Null => ()
           _ =>
@@ -76,9 +94,9 @@ fn eval_aggregate(
       if !any {
         Scalar::Null
       } else if integral {
-        Scalar::Int(total.to_int64())
+        Scalar::HugeInt(int_total)
       } else {
-        Scalar::Double(total)
+        Scalar::Double(float_total)
       }
     }
     AggFunc::Avg => {
@@ -226,6 +244,16 @@ pub fn execute_aggregate(
             let type_ = match func {
               AggFunc::Count => BigInt
               AggFunc::Avg => Double
+              AggFunc::Sum =>
+                match arg {
+                  Some(inner) =>
+                    // Oracle-checked: SUM over an integer column is HUGEINT in DuckDB.
+                    match infer_expr_type(rel, inner) {
+                      TinyInt | SmallInt | Integer | BigInt | HugeInt => HugeInt
+                      other => other
+                    }
+                  None => BigInt
+                }
               _ =>
                 match arg {
                   Some(inner) => infer_expr_type(rel, inner)

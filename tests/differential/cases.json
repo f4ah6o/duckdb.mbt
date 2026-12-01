@@ -141,8 +141,7 @@
         "ordering": "ordered",
         "compareTypes": false,
         "compareNames": false
-      },
-      "unsupportedReason": "DECIMAL column type is not representable exactly by the comparator (P3)"
+      }
     },
     {
       "name": "division_by_zero",
@@ -495,8 +494,7 @@
         "ordering": "ordered",
         "compareTypes": false,
         "compareNames": false
-      },
-      "unsupportedReason": "SUM returns HUGEINT in DuckDB; the CLI recording serialises it as text, so it cannot be compared exactly (DECIMAL/HUGEINT support is P3)"
+      }
     },
     {
       "name": "agg_sum_empty",
@@ -506,8 +504,7 @@
         "ordering": "ordered",
         "compareTypes": false,
         "compareNames": false
-      },
-      "unsupportedReason": "aggregate type promotion: DuckDB returns HUGEINT for SUM, the engine returns INTEGER (P0 item 2: exact HUGEINT/DECIMAL)"
+      }
     },
     {
       "name": "agg_group_count",
