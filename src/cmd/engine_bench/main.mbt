@@ -86,6 +86,9 @@ fn main {
       db, "aggregate_min", rows, "select b, min(a) as m from t group by b",
     )
     measure(db, "limit_10", rows, "select a from t limit 10")
+    measure(
+      db, "filter_limit", rows, "select a from t where a % 3 = 0 limit 10",
+    )
   }
   // Time to first chunk: impossible to measure before the pull-based path existed, because
   // every result was materialised in full before the first row was returned.

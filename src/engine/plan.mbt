@@ -387,3 +387,58 @@ fn keep_true_rows(mask : Column) -> Array[Int32] {
   }
   keep
 }
+///|
+/// Resolve the FROM clause into something a plan can read.
+///
+/// A table stays a table: only its name and schema are consulted here, so no rows are read until
+/// an operator asks for them. `VALUES` is not stored anywhere, so it is materialised as before.
+pub fn build_plan_source(db : Database, from : FromSource?) -> PlanSource raise EngineError {
+  match from {
+    None => SourceRelation(Relation::unit(1))
+    Some(TableRef(name~, ..)) =>
+      match db.find_table(name) {
+        Some(table) => SourceTable(table)
+        None =>
+          raise EngineError::Catalog(
+            message="table '" + name + "' does not exist",
+          )
+      }
+    Some(ValuesRef(rows~, column_names~, ..)) =>
+      SourceRelation(eval_values(rows, column_names))
+  }
+}
+
+///|
+/// Materialise the first `limit` rows of a source.
+///
+/// This is what makes a LIMIT cheap: only the rows the caller asked for are transposed, instead
+/// of every row of the table.
+pub fn materialise_source(source : PlanSource, limit : Int32) -> Relation {
+  match source {
+    SourceRelation(relation) =>
+      if relation.row_count > limit {
+        {
+          names: relation.names,
+          types: relation.types,
+          columns: relation.columns.map(fn(column) { column.slice(0, limit) }),
+          row_count: limit,
+        }
+      } else {
+        relation
+      }
+    SourceTable(table) => {
+      let total = table.rows.length()
+      let count = if limit < total { limit } else { total }
+      let width = table.columns.length()
+      let data : Array[Array[Scalar]] = Array::makei(width, fn(_) { [] })
+      for i = 0; i < count; i = i + 1 {
+        let row = table.rows[i]
+        for c = 0; c < width; c = c + 1 {
+          data[c].push(if c < row.length() { row[c] } else { Scalar::Null })
+        }
+      }
+      Relation::from_columns(table.columns, table.types, data)
+    }
+  }
+}
+

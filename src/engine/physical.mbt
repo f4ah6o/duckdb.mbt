@@ -189,6 +189,31 @@ pub fn execute_physical_bounded(
       }
       { names, types, columns, row_count: rel.row_count, }
     }
+    PhysicalFilter(input, predicate) => {
+      // A filter cannot honour a row budget directly: it must read until it has found enough
+      // matching rows, which is not known in advance. Read in batches and double until either
+      // enough rows match or the input runs out. Re-reading overlaps on purpose -- the
+      // alternative is a resumable scan, which is the next step, not this one.
+      let mut read : Int32 = if budget < 1024 { budget } else { 1024 }
+      let mut result : Relation? = None
+      while result is None {
+        let scanned = execute_physical_bounded(input, read)
+        let mask = eval_bound(scanned, predicate)
+        let keep = rows_where_true(mask)
+        let exhausted = scanned.row_count < read
+        if keep.length() >= budget || exhausted {
+          result = Some({
+            names: scanned.names,
+            types: scanned.types,
+            columns: scanned.columns.map(fn(column) { column.gather(keep) }),
+            row_count: keep.length(),
+          })
+        } else {
+          read = if read > 1073741823 { 2147483647 } else { read * 2 }
+        }
+      }
+      result.unwrap()
+    }
     PhysicalScan(source) => materialise_source(source, budget)
     _ => execute_physical_full(plan)
   }
@@ -220,4 +245,29 @@ fn execute_physical_empty(plan : PhysicalPlan) -> Relation raise EngineError {
 /// Execute a plan with no restriction on how much input it needs.
 pub fn execute_physical(plan : PhysicalPlan) -> Relation raise EngineError {
   execute_physical_bounded(plan, 2147483647)
+}
+
+///|
+/// Row indices whose predicate is exactly TRUE.
+///
+/// Reads the boolean column directly: going back through `value_at` would build a `Scalar` per
+/// row for a value that is already a bit.
+fn rows_where_true(mask : Column) -> Array[Int32] {
+  let keep : Array[Int32] = []
+  match mask.kind {
+    Flat(ColumnData::Bool(values)) =>
+      for i = 0; i < mask.row_count(); i = i + 1 {
+        if mask.validity.is_valid(i) && values[i.to_int()] {
+          keep.push(i)
+        }
+      }
+    _ =>
+      for i = 0; i < mask.row_count(); i = i + 1 {
+        match mask.value_at(i) {
+          Bool(true) => keep.push(i)
+          _ => ()
+        }
+      }
+  }
+  keep
 }

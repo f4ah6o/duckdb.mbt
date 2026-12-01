@@ -252,3 +252,22 @@ into the plan made the bound matter. Two of those three attempts were kept as gr
 now load-bearing; the optimizer's rule still has no measurable effect of its own, because this
 change subsumes it.
 
+## After extending the bound through the filter
+
+A filter cannot honour a row budget directly: it does not know how many rows it must read to find
+`n` matches. It now reads in batches and doubles until it has enough or the input runs out.
+
+| `select a from t where a % 3 = 0 limit 10` | Time |
+|---|---|
+| 1 000 rows | 60 µs |
+| 10 000 rows | 22 µs |
+| 100 000 rows | **16 µs** |
+| the same filter **without** `LIMIT` | 8 577 µs |
+
+528x for the limited case, and flat in table size. The unlimited query is unchanged, which is
+correct: it has to look at every row.
+
+The batching re-reads overlapping prefixes on purpose. A resumable scan would avoid that, and it
+is the next step rather than something claimed here -- the first batch is large enough (1 024
+rows) that most selective queries finish in one pass.
+
