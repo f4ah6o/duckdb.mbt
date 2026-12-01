@@ -30,3 +30,10 @@ Comparator unit tests plus selfcheck_test.mbt fault injection; runs on all four 
 ## Target matrix
 
 js, wasm-gc, wasm, native
+
+## Status: done (partially)
+
+Comparator, observation model, error-category comparison, and the native oracle adapter are
+implemented and tested. The native corpus reports 18 PASS and 1 UNSUPPORTED. The remaining
+scope moved to issue 0004: recorded snapshots so js, wasm-gc, and wasm can verify the same
+observations, plus one generated corpus artifact shared by the test and the JSON copy.

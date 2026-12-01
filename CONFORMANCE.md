@@ -1,7 +1,7 @@
 # Conformance
 
 This dashboard reports what has actually been executed. Until the generator (issue 0007)
-lands, the table is maintained by hand and must not overstate coverage.
+lands, the tables are maintained by hand and must not overstate coverage.
 
 ## Definitions
 
@@ -17,52 +17,80 @@ and are never counted as passes.
 
 Status: `PASS`, `FAIL`, `UNSUPPORTED`, `SKIP`, `TIMEOUT`, `HARNESS_ERROR`, `NOT_RUN`.
 
-## Current status
+## Differential corpus (P1)
 
-Engine revision: Pure engine P1 subset (lexer, parser, catalog, binder, evaluator,
-Values/Scan/Project/Filter/Limit). Oracle: DuckDB 2.0.0 CLI recording.
+Corpus: 19 cases in `tests/differential/cases.json`, mirrored in
+`src/differential/differential_native_wbtest.mbt`.
+Oracle: pinned native DuckDB, reached through the existing binding.
 
-| Area | js | wasm-gc | wasm | native | Basis |
+| Target | Executed | PASS | UNSUPPORTED | FAIL | NOT_RUN |
 |---|---|---|---|---|---|
-| Engine unit + end-to-end tests | PASS (19) | PASS (19) | PASS (19) | PASS (19) | `moon test src/engine` |
-| SQL syntax (P1 subset) | PASS | PASS | PASS | PASS | parser tests inside the 19 |
-| Type system (P1 subset) | PASS | PASS | PASS | PASS | cast/compare tests |
-| Differential oracle corpus | PARTIAL | PARTIAL | PARTIAL | PARTIAL | 14 oracle observations recorded; automated comparator is issue 0003 |
-| Scalar functions | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | not implemented |
-| Aggregate functions | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | P2 |
-| JOIN | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | P2 |
-| Subqueries | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | structured `NotSupported` |
-| CTE | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | P3 |
-| Window functions | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | P3 |
-| Prepared statements | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | P3 |
-| DECIMAL | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | literals widen to DOUBLE; P3 |
-| DATE / TIMESTAMP | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | UNSUPPORTED | P3 |
-| CSV / JSON / Arrow / Parquet | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | P4 |
-| Transactions | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | not implemented |
-| Resource lifecycle | NOT_RUN | NOT_RUN | NOT_RUN | NOT_RUN | P5 adapter |
+| native | 19 | **18** | **1** | 0 | 0 |
+| js | 0 | 0 | 0 | 0 | 19 |
+| wasm-gc | 0 | 0 | 0 | 0 | 19 |
+| wasm | 0 | 0 | 0 | 0 | 19 |
 
-Compatibility is deliberately left uncomputed: the differential comparator does not
-exist yet, so any percentage here would be invented.
+The three non-native targets run the comparator (8 tests each) but not the corpus: only
+native can reach DuckDB, and the recorded-snapshot generator that would let them verify
+the same observations is issue 0004. Reporting this as `NOT_RUN` rather than reusing the
+native numbers is the whole point of the dashboard.
 
-## Oracle findings so far
+Compatibility is therefore **18/19 applicable** on native and **not computed** elsewhere.
 
-Comparing against the real DuckDB 2.0 CLI already corrected two engine assumptions:
+## Component tests
 
-1. `1 / 0` is DOUBLE division and yields `Infinity`; only `1 % 0` raises. The engine was
-   changed to match, not the test.
-2. `CAST(2.9 AS INTEGER)` rounds half away from zero (`3`, `-3`), it does not truncate.
-   This was a genuine engine bug caught by the oracle and fixed.
+| Suite | js | wasm-gc | wasm | native |
+|---|---|---|---|---|
+| `src/engine` | PASS (19) | PASS (19) | PASS (19) | PASS (19) |
+| `src/differential` | PASS (8) | PASS (8) | PASS (8) | PASS (9) |
+
+## Feature status
+
+| Area | Status | Basis |
+|---|---|---|
+| SQL syntax (P1 subset) | PASS | parser + oracle cases |
+| Type system (P1 subset) | PASS | cast/compare oracle cases |
+| Three-valued logic | PASS | NULL oracle cases |
+| Integer overflow / division rules | PASS | oracle-checked (`/` gives Infinity, `%` raises) |
+| Scalar functions | NOT_RUN | not implemented |
+| Aggregate functions | NOT_RUN | P2 |
+| JOIN | NOT_RUN | P2 |
+| Subqueries | UNSUPPORTED | structured `NotSupported` |
+| CTE / window functions | NOT_RUN | P3 |
+| Prepared statements | NOT_RUN | P3 |
+| DECIMAL | UNSUPPORTED | literals widen to DOUBLE; P3 |
+| DATE / TIMESTAMP | UNSUPPORTED | P3 |
+| CSV / JSON / Arrow / Parquet | NOT_RUN | P4 |
+| Transactions | NOT_RUN | not implemented |
+| Resource lifecycle | NOT_RUN | P5 adapter |
+
+## Oracle findings
+
+Comparing against real DuckDB has so far produced three corrections:
+
+1. `1 / 0` is DOUBLE division and yields `Infinity`; only `1 % 0` raises.
+2. `CAST(2.9 AS INTEGER)` rounds half away from zero (`3`, `-3`); it does not truncate.
+   This was a genuine engine bug.
+3. Error observations are needed at all: `1 % 0` is a legitimate corpus case whose
+   observation is an error category, and the first harness version could not express it.
+
+## Harness self-verification
+
+`harness self-check` tests inject a deliberately corrupted observation and require the
+comparator to report the exact row, column, and reason. A comparator that cannot see a
+one-cell corruption would make every number in this file meaningless.
 
 ## Known mismatches
 
-See `manifests/known-mismatches.json`. Two entries: DECIMAL literal typing (UNSUPPORTED)
-and non-finite double text rendering (COMPARATOR_BUG, to be fixed when the comparator
-lands). Both are excluded from any PASS count.
+See `manifests/known-mismatches.json`: one open entry (DECIMAL literal typing,
+`UNSUPPORTED`) and one resolved (non-finite double text rendering, eliminated by
+comparing typed values instead of text).
 
 ## Not run, and why
 
-- Browser end-to-end tests: `node_modules` is absent here, so `pnpm test:wasm-browser` is
+- Non-native differential corpus: no recorded snapshots yet (issue 0004).
+- Browser end-to-end tests: `node_modules` absent, so `pnpm test:wasm-browser` is
   `NOT_RUN`. Never simulated.
 - `actrun`: not installed, so CI-equivalent local replay is `NOT_RUN`.
 - Native: 4 pre-existing failures from a local header/library mismatch
-  (`docs/BASELINE.md`); `src/engine` tests are unaffected.
+  (`docs/BASELINE.md`); neither `src/engine` nor `src/differential` is affected.

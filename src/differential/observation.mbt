@@ -1,0 +1,127 @@
+///|
+/// One observation of one query: schema plus typed values.
+///
+/// Observations, not internals, are compared. Values are kept as engine `Scalar`s so
+/// that an integer is compared as an integer, and a NULL is a NULL rather than an empty
+/// string that happened to render the same way.
+pub(all) struct Observation {
+  /// Column names in result order.
+  names : Array[String]
+  /// Column logical types. Compared only when the policy asks, because type inference
+  /// differences (for example DECIMAL versus DOUBLE for a decimal literal) are tracked
+  /// separately from value differences.
+  types : Array[@engine.LogicalType]
+  /// Rows of typed values. Empty when the statement failed.
+  rows : Array[Array[@engine.Scalar]]
+  /// The category of the failure, when the statement failed. Errors are compared by
+  /// category, never by message text.
+  error : @engine.ErrorCategory?
+}
+
+///|
+/// How rows are compared.
+pub(all) enum Ordering {
+  /// Compare row by row. Correct only when the query fully specifies an order.
+  Ordered
+  /// Compare as a multiset, preserving duplicate rows.
+  Unordered
+}
+
+///|
+/// What a comparison is allowed to tolerate.
+pub(all) struct ComparisonPolicy {
+  /// Row ordering rule.
+  ordering : Ordering
+  /// Compare column logical types in addition to values.
+  compare_types : Bool
+  /// Compare column names in addition to values.
+  compare_names : Bool
+}
+
+///|
+/// The default policy: ordered, values only.
+///
+/// Types and names are off by default for the P1 corpus because two documented
+/// deviations live there (DECIMAL literal typing, and unaliased expression naming).
+/// They are recorded in manifests/known-mismatches.json rather than silenced.
+pub fn ComparisonPolicy::default() -> ComparisonPolicy {
+  { ordering: Ordered, compare_types: false, compare_names: false, }
+}
+
+///|
+/// Build an observation from a Pure engine result.
+pub fn observation_from_engine(output : @engine.QueryOutput) -> Observation {
+  let rows : Array[Array[@engine.Scalar]] = []
+  for chunk in output.chunks {
+    for r = 0; r < chunk.row_count; r = r + 1 {
+      let cells : Array[@engine.Scalar] = []
+      for c = 0; c < chunk.columns.length(); c = c + 1 {
+        cells.push(chunk.value_at(r, c))
+      }
+      rows.push(cells)
+    }
+  }
+  { names: output.names, types: output.types, rows, error: None, }
+}
+
+///|
+/// Build an observation from a statement result, including the failure category.
+pub fn observation_from_engine_result(
+  result : Result[@engine.QueryOutput, @engine.EngineError],
+) -> Observation {
+  match result {
+    Ok(output) => observation_from_engine(output)
+    Err(error) =>
+      { names: [], types: [], rows: [], error: Some(error.category()), }
+  }
+}
+
+///|
+/// A type-tagged canonical key for one value.
+///
+/// The tag keeps `1` (integer) distinguishable from `'1'` (text), and NULL has its own
+/// tag so it can never collide with an empty string or with zero.
+fn scalar_key(value : @engine.Scalar) -> String {
+  match value {
+    @engine.Scalar::Null => "N"
+    @engine.Scalar::Bool(b) => if b { "B1" } else { "B0" }
+    @engine.Scalar::Int(i) => "I" + i.to_string()
+    @engine.Scalar::Double(d) => "D" + double_key(d)
+    @engine.Scalar::Float(f) => "F" + double_key(Float::to_double(f))
+    @engine.Scalar::String(s) => "S" + s
+    @engine.Scalar::Blob(_) => "X"
+    @engine.Scalar::Date(d) => "T" + d.to_string()
+    @engine.Scalar::Timestamp(t) => "Z" + t.to_string()
+  }
+}
+
+///|
+/// Key form of a double.
+///
+/// NaN is keyed to itself so a NaN in a result is comparable rather than always
+/// mismatching.
+/// `-0.0` and `0.0` share a key because SQL equality treats them as equal; the sign is
+/// therefore not part of the observable contract here.
+fn double_key(value : Double) -> String {
+  if value != value {
+    "nan"
+  } else if value == 0.0 {
+    "0"
+  } else {
+    value.to_string()
+  }
+}
+
+///|
+/// An unambiguous key for a whole row.
+///
+/// Cells are length-prefixed so that a value containing the separator cannot forge a
+/// collision with a different row.
+fn row_key(row : Array[@engine.Scalar]) -> String {
+  let parts : Array[String] = []
+  for cell in row {
+    let key = scalar_key(cell)
+    parts.push(key.length().to_string() + ":" + key)
+  }
+  parts.join(";")
+}

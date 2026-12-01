@@ -65,11 +65,29 @@
       ]
     },
     {
+      "name": "null_is_not_null",
+      "sql": "select null is not null as a",
+      "rows": [
+        {
+          "a": false
+        }
+      ]
+    },
+    {
       "name": "true_or_null",
       "sql": "select true or null as a",
       "rows": [
         {
           "a": true
+        }
+      ]
+    },
+    {
+      "name": "not_null",
+      "sql": "select not null as a",
+      "rows": [
+        {
+          "a": null
         }
       ]
     },
@@ -92,13 +110,11 @@
       ]
     },
     {
-      "name": "mixed_numeric_literals",
-      "sql": "select 1 as a, 2.5 as b, 'x' as c",
+      "name": "cast_negative_rounding",
+      "sql": "select cast(-2.5 as integer) as a",
       "rows": [
         {
-          "a": 1,
-          "b": "2.5",
-          "c": "x"
+          "a": -3
         }
       ]
     },
@@ -112,6 +128,15 @@
       ]
     },
     {
+      "name": "decimal_literal_column",
+      "sql": "select 2.5 as b",
+      "rows": [
+        {
+          "b": "2.5"
+        }
+      ]
+    },
+    {
       "name": "division_by_zero",
       "sql": "select 1 / 0 as a",
       "rows": [
@@ -119,6 +144,11 @@
           "a": Infinity
         }
       ]
+    },
+    {
+      "name": "modulo_by_zero",
+      "sql": "select 1 % 0 as a",
+      "error": "Invalid Input Error: Division by zero in expression (1 % 0). Use TRY(...) to return NULL for this expression, or SET error_on_division_by_zero=false to return NULL for all divisions by zero."
     },
     {
       "name": "limit_two",
@@ -143,6 +173,11 @@
           "x": 3
         }
       ]
+    },
+    {
+      "name": "table_create_insert_select",
+      "sql": "select id, name from t where id > 1",
+      "error": "Catalog Error: Table with name t does not exist!"
     }
   ]
 }

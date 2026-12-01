@@ -113,6 +113,7 @@ pub(all) struct EngineConfig {
 pub fn EngineConfig::default() -> Self
 pub fn EngineConfig::validate(Self) -> Result[Unit, String]
 
+#derive(Eq)
 pub(all) enum ErrorCategory {
   Parser
   Binder
@@ -122,6 +123,7 @@ pub(all) enum ErrorCategory {
   NotSupported
   Internal
 }
+pub fn ErrorCategory::name(Self) -> String
 
 pub(all) enum Expr {
   Literal(value~ : Scalar, logical_type~ : LogicalType)

@@ -1,0 +1,54 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "f4ah6o/duckdb/differential"
+
+import {
+  "f4ah6o/duckdb/engine",
+}
+
+// Values
+pub fn compare(Observation, Observation, ComparisonPolicy) -> Verdict
+
+pub fn observation_from_engine(@engine.QueryOutput) -> Observation
+
+pub fn observation_from_engine_result(Result[@engine.QueryOutput, @engine.EngineError]) -> Observation
+
+// Errors
+
+// Types and methods
+pub(all) struct ComparisonPolicy {
+  ordering : Ordering
+  compare_types : Bool
+  compare_names : Bool
+}
+pub fn ComparisonPolicy::default() -> Self
+
+pub(all) struct Mismatch {
+  reason : String
+  column : Int32?
+  row : Int32?
+  expected : String
+  actual : String
+}
+pub fn Mismatch::report(Self, String) -> String
+
+pub(all) struct Observation {
+  names : Array[String]
+  types : Array[@engine.LogicalType]
+  rows : Array[Array[@engine.Scalar]]
+  error : @engine.ErrorCategory?
+}
+
+pub(all) enum Ordering {
+  Ordered
+  Unordered
+}
+
+pub(all) enum Verdict {
+  Match
+  Mismatch(Mismatch)
+  Unsupported(feature~ : String)
+}
+
+// Type aliases
+
+// Traits
