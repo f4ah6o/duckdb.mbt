@@ -333,6 +333,11 @@ jobs:
       - name: Update Moon registry
         run: moon update
 
+      - name: Install libduckdb (the differential package links it on native)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo scripts/install_libduckdb.sh 2.0.1 /usr/local
       - name: Regenerate the conformance dashboard
         run: scripts/conformance.sh
 
