@@ -1,5 +1,5 @@
 {
-  "oracle": "duckdb v2.0.0 (CLI)",
+  "oracle": "duckdb v2.0.1 (CLI)",
   "locale": "C",
   "timezone": "UTC",
   "cases": [

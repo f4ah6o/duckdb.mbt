@@ -68,33 +68,7 @@ pub fn evaluate_recorded_corpus() -> CorpusCounts {
           engine_outcomes.push(StepOutcome::Failed(error.category()))
       }
     }
-    if engine_outcomes.length() != expected.setup_outcomes.length() {
-      failed = failed + 1
-      mismatches.push(
-        (
-          case.id,
-          "setup statement count: expected " +
-          expected.setup_outcomes.length().to_string() +
-          ", executed " +
-          engine_outcomes.length().to_string(),
-        ),
-      )
-      continue
-    }
-    let mut setup_problem : String? = None
-    for i = 0; i < engine_outcomes.length(); i = i + 1 {
-      if engine_outcomes[i] != expected.setup_outcomes[i] {
-        setup_problem = Some(
-          "setup statement " +
-          (i + 1).to_string() +
-          ": expected " +
-          step_outcome_name(expected.setup_outcomes[i]) +
-          ", actual " +
-          step_outcome_name(engine_outcomes[i]),
-        )
-      }
-    }
-    match setup_problem {
+    match compare_setup_outcomes(expected.setup_outcomes, engine_outcomes) {
       Some(problem) => {
         failed = failed + 1
         mismatches.push((case.id, problem))
@@ -137,4 +111,36 @@ fn step_outcome_name(outcome : StepOutcome) -> String {
     Succeeded => "succeeded"
     Failed(category) => "failed with " + category.name()
   }
+}
+
+///|
+/// Compare the outcome of each setup statement, returning the first disagreement.
+///
+/// Separate from the corpus runner so the fault-injection tests can drive it directly: a
+/// comparison that is only ever observed to pass is not evidence of anything.
+pub fn compare_setup_outcomes(
+  expected : Array[StepOutcome],
+  actual : Array[StepOutcome],
+) -> String? {
+  if expected.length() != actual.length() {
+    return Some(
+      "setup statement count: expected " +
+      expected.length().to_string() +
+      ", executed " +
+      actual.length().to_string(),
+    )
+  }
+  for i = 0; i < expected.length(); i = i + 1 {
+    if expected[i] != actual[i] {
+      return Some(
+        "setup statement " +
+        (i + 1).to_string() +
+        ": expected " +
+        step_outcome_name(expected[i]) +
+        ", actual " +
+        step_outcome_name(actual[i]),
+      )
+    }
+  }
+  None
 }

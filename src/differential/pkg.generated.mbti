@@ -8,6 +8,8 @@ import {
 // Values
 pub fn compare(Observation, Observation, ComparisonPolicy) -> Verdict
 
+pub fn compare_setup_outcomes(Array[StepOutcome], Array[StepOutcome]) -> String?
+
 pub fn evaluate_recorded_corpus() -> CorpusCounts
 
 pub fn observation_from_engine(@engine.QueryOutput) -> Observation
