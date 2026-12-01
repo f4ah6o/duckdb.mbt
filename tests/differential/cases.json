@@ -506,7 +506,8 @@
         "ordering": "ordered",
         "compareTypes": false,
         "compareNames": false
-      }
+      },
+      "unsupportedReason": "aggregate type promotion: DuckDB returns HUGEINT for SUM, the engine returns INTEGER (P0 item 2: exact HUGEINT/DECIMAL)"
     },
     {
       "name": "agg_group_count",

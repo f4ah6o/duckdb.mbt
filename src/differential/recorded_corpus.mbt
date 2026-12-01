@@ -10,6 +10,8 @@ pub(all) struct RecordedCase {
   id : String
   /// Column names observed from the oracle.
   names : Array[String]
+  /// Column SQL type names observed from the oracle, e.g. DECIMAL(2,1).
+  types : Array[String]
   /// Rows of typed values observed from the oracle.
   rows : Array[Array[@engine.Scalar]]
   /// The failure category the oracle reported, if it failed.
@@ -26,6 +28,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "select_literal",
       names: ["a", "b", "c"],
+      types: ["INTEGER", "INTEGER", "DOUBLE"],
       rows: [
         [
           @engine.Scalar::Int(1L),
@@ -39,6 +42,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "values_where",
       names: ["id", "label"],
+      types: ["INTEGER", "VARCHAR"],
       rows: [
         [@engine.Scalar::Int(2L), @engine.Scalar::Null],
         [@engine.Scalar::Int(3L), @engine.Scalar::String("c")],
@@ -49,6 +53,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "null_and_false",
       names: ["a"],
+      types: ["BOOLEAN"],
       rows: [[@engine.Scalar::Bool(false)]],
       error: None,
       unsupported: None,
@@ -56,6 +61,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "null_and_true",
       names: ["a"],
+      types: ["BOOLEAN"],
       rows: [[@engine.Scalar::Null]],
       error: None,
       unsupported: None,
@@ -63,6 +69,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "null_eq_null",
       names: ["a"],
+      types: ["BOOLEAN"],
       rows: [[@engine.Scalar::Null]],
       error: None,
       unsupported: None,
@@ -70,6 +77,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "null_is_null",
       names: ["a"],
+      types: ["BOOLEAN"],
       rows: [[@engine.Scalar::Bool(true)]],
       error: None,
       unsupported: None,
@@ -77,6 +85,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "null_is_not_null",
       names: ["a"],
+      types: ["BOOLEAN"],
       rows: [[@engine.Scalar::Bool(false)]],
       error: None,
       unsupported: None,
@@ -84,6 +93,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "true_or_null",
       names: ["a"],
+      types: ["BOOLEAN"],
       rows: [[@engine.Scalar::Bool(true)]],
       error: None,
       unsupported: None,
@@ -91,6 +101,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "not_null",
       names: ["a"],
+      types: ["BOOLEAN"],
       rows: [[@engine.Scalar::Null]],
       error: None,
       unsupported: None,
@@ -98,6 +109,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "cast_varchar_bigint",
       names: ["a"],
+      types: ["BIGINT"],
       rows: [[@engine.Scalar::Int(42L)]],
       error: None,
       unsupported: None,
@@ -105,6 +117,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "cast_double_integer",
       names: ["a"],
+      types: ["INTEGER"],
       rows: [[@engine.Scalar::Int(3L)]],
       error: None,
       unsupported: None,
@@ -112,6 +125,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "cast_negative_rounding",
       names: ["a"],
+      types: ["INTEGER"],
       rows: [[@engine.Scalar::Int(-3L)]],
       error: None,
       unsupported: None,
@@ -119,6 +133,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "compare_int_double",
       names: ["a"],
+      types: ["BOOLEAN"],
       rows: [[@engine.Scalar::Bool(true)]],
       error: None,
       unsupported: None,
@@ -126,6 +141,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "decimal_literal_column",
       names: [],
+      types: [],
       rows: [],
       error: None,
       unsupported: Some(
@@ -135,6 +151,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "division_by_zero",
       names: ["a"],
+      types: ["DOUBLE"],
       rows: [[@engine.Scalar::Double(1.0 / 0.0)]],
       error: None,
       unsupported: None,
@@ -142,6 +159,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "modulo_by_zero",
       names: [],
+      types: [],
       rows: [],
       error: Some(@engine.ErrorCategory::InvalidInput),
       unsupported: None,
@@ -149,6 +167,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "limit_two",
       names: ["x"],
+      types: ["INTEGER"],
       rows: [[@engine.Scalar::Int(1L)], [@engine.Scalar::Int(2L)]],
       error: None,
       unsupported: None,
@@ -156,6 +175,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "limit_offset",
       names: ["x"],
+      types: ["INTEGER"],
       rows: [[@engine.Scalar::Int(2L)], [@engine.Scalar::Int(3L)]],
       error: None,
       unsupported: None,
@@ -163,6 +183,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "table_create_insert_select",
       names: ["id", "name"],
+      types: ["INTEGER", "VARCHAR"],
       rows: [[@engine.Scalar::Int(2L), @engine.Scalar::String("two")]],
       error: None,
       unsupported: None,
@@ -170,6 +191,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "unary_minus",
       names: ["a", "b"],
+      types: ["INTEGER", "DOUBLE"],
       rows: [[@engine.Scalar::Int(-5L), @engine.Scalar::Double(-2.5)]],
       error: None,
       unsupported: None,
@@ -177,6 +199,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "modulo_positive",
       names: ["a", "b"],
+      types: ["INTEGER", "INTEGER"],
       rows: [[@engine.Scalar::Int(1L), @engine.Scalar::Int(-1L)]],
       error: None,
       unsupported: None,
@@ -184,6 +207,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "integer_division_parts",
       names: ["a", "b"],
+      types: ["DOUBLE", "INTEGER"],
       rows: [[@engine.Scalar::Double(2.5), @engine.Scalar::Int(2L)]],
       error: None,
       unsupported: None,
@@ -191,6 +215,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "cast_bool_to_int",
       names: ["a", "b"],
+      types: ["INTEGER", "INTEGER"],
       rows: [[@engine.Scalar::Int(1L), @engine.Scalar::Int(0L)]],
       error: None,
       unsupported: None,
@@ -198,6 +223,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "not_and_is_null",
       names: ["a", "b"],
+      types: ["BOOLEAN", "BOOLEAN"],
       rows: [[@engine.Scalar::Bool(false), @engine.Scalar::Null]],
       error: None,
       unsupported: None,
@@ -205,6 +231,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "string_ordering",
       names: ["a", "b", "c"],
+      types: ["BOOLEAN", "BOOLEAN", "BOOLEAN"],
       rows: [
         [
           @engine.Scalar::Bool(true),
@@ -218,6 +245,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "where_not_equal",
       names: ["id"],
+      types: ["INTEGER"],
       rows: [[@engine.Scalar::Int(1L)], [@engine.Scalar::Int(3L)]],
       error: None,
       unsupported: None,
@@ -225,6 +253,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "mixed_type_comparison",
       names: ["a", "b"],
+      types: ["BOOLEAN", "BOOLEAN"],
       rows: [[@engine.Scalar::Bool(true), @engine.Scalar::Bool(true)]],
       error: None,
       unsupported: None,
@@ -232,6 +261,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "precedence_arithmetic",
       names: ["a", "b", "c"],
+      types: ["INTEGER", "INTEGER", "INTEGER"],
       rows: [
         [
           @engine.Scalar::Int(7L),
@@ -245,6 +275,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "unary_binary_mix",
       names: ["a", "b"],
+      types: ["INTEGER", "INTEGER"],
       rows: [[@engine.Scalar::Int(1L), @engine.Scalar::Int(5L)]],
       error: None,
       unsupported: None,
@@ -252,6 +283,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "and_or_precedence",
       names: ["a", "b"],
+      types: ["BOOLEAN", "BOOLEAN"],
       rows: [[@engine.Scalar::Bool(true), @engine.Scalar::Bool(false)]],
       error: None,
       unsupported: None,
@@ -259,6 +291,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "where_three_valued",
       names: ["x"],
+      types: ["INTEGER"],
       rows: [[@engine.Scalar::Int(2L)]],
       error: None,
       unsupported: None,
@@ -266,6 +299,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "null_arithmetic",
       names: ["a", "b"],
+      types: ["INTEGER", "INTEGER"],
       rows: [[@engine.Scalar::Null, @engine.Scalar::Null]],
       error: None,
       unsupported: None,
@@ -273,6 +307,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "comparison_boundaries",
       names: ["a", "b", "c", "d"],
+      types: ["BOOLEAN", "BOOLEAN", "BOOLEAN", "BOOLEAN"],
       rows: [
         [
           @engine.Scalar::Bool(true),
@@ -287,6 +322,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "order_asc",
       names: ["x"],
+      types: ["INTEGER"],
       rows: [
         [@engine.Scalar::Int(1L)],
         [@engine.Scalar::Int(2L)],
@@ -298,6 +334,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "order_desc",
       names: ["x"],
+      types: ["INTEGER"],
       rows: [
         [@engine.Scalar::Int(3L)],
         [@engine.Scalar::Int(2L)],
@@ -309,6 +346,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "order_nulls_default",
       names: ["x"],
+      types: ["INTEGER"],
       rows: [
         [@engine.Scalar::Int(1L)],
         [@engine.Scalar::Int(2L)],
@@ -320,6 +358,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "order_nulls_first",
       names: ["x"],
+      types: ["INTEGER"],
       rows: [
         [@engine.Scalar::Null],
         [@engine.Scalar::Int(1L)],
@@ -331,6 +370,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "order_limit",
       names: ["x"],
+      types: ["INTEGER"],
       rows: [[@engine.Scalar::Int(1L)], [@engine.Scalar::Int(2L)]],
       error: None,
       unsupported: None,
@@ -338,6 +378,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "order_alias",
       names: ["y"],
+      types: ["INTEGER"],
       rows: [[@engine.Scalar::Int(2L)], [@engine.Scalar::Int(1L)]],
       error: None,
       unsupported: None,
@@ -345,6 +386,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "order_nulls_desc",
       names: ["x"],
+      types: ["INTEGER"],
       rows: [
         [@engine.Scalar::Int(2L)],
         [@engine.Scalar::Int(1L)],
@@ -356,6 +398,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "between_true",
       names: ["a"],
+      types: ["BOOLEAN"],
       rows: [[@engine.Scalar::Bool(true)]],
       error: None,
       unsupported: None,
@@ -363,6 +406,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "between_negative",
       names: ["a"],
+      types: ["BOOLEAN"],
       rows: [[@engine.Scalar::Bool(false)]],
       error: None,
       unsupported: None,
@@ -370,6 +414,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "between_null",
       names: ["a"],
+      types: ["BOOLEAN"],
       rows: [[@engine.Scalar::Null]],
       error: None,
       unsupported: None,
@@ -377,6 +422,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "in_true",
       names: ["a"],
+      types: ["BOOLEAN"],
       rows: [[@engine.Scalar::Bool(true)]],
       error: None,
       unsupported: None,
@@ -384,6 +430,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "in_negative",
       names: ["a"],
+      types: ["BOOLEAN"],
       rows: [[@engine.Scalar::Bool(true)]],
       error: None,
       unsupported: None,
@@ -391,6 +438,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "in_null",
       names: ["a"],
+      types: ["BOOLEAN"],
       rows: [[@engine.Scalar::Null]],
       error: None,
       unsupported: None,
@@ -398,6 +446,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "agg_count_star",
       names: ["n"],
+      types: ["BIGINT"],
       rows: [[@engine.Scalar::Int(3L)]],
       error: None,
       unsupported: None,
@@ -405,6 +454,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "agg_count_expr_null",
       names: ["n"],
+      types: ["BIGINT"],
       rows: [[@engine.Scalar::Int(2L)]],
       error: None,
       unsupported: None,
@@ -412,6 +462,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "agg_sum_null",
       names: [],
+      types: [],
       rows: [],
       error: None,
       unsupported: Some(
@@ -420,14 +471,18 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     },
     {
       id: "agg_sum_empty",
-      names: ["s"],
-      rows: [[@engine.Scalar::Null]],
+      names: [],
+      types: [],
+      rows: [],
       error: None,
-      unsupported: None,
+      unsupported: Some(
+        "aggregate type promotion: DuckDB returns HUGEINT for SUM, the engine returns INTEGER (P0 item 2: exact HUGEINT/DECIMAL)",
+      ),
     },
     {
       id: "agg_group_count",
       names: ["x", "n"],
+      types: ["INTEGER", "BIGINT"],
       rows: [
         [@engine.Scalar::Int(1L), @engine.Scalar::Int(2L)],
         [@engine.Scalar::Int(2L), @engine.Scalar::Int(1L)],
@@ -438,6 +493,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "agg_group_null_key",
       names: ["x", "n"],
+      types: ["INTEGER", "BIGINT"],
       rows: [
         [@engine.Scalar::Int(1L), @engine.Scalar::Int(1L)],
         [@engine.Scalar::Null, @engine.Scalar::Int(2L)],
@@ -448,6 +504,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "agg_min_max",
       names: ["lo", "hi"],
+      types: ["INTEGER", "INTEGER"],
       rows: [[@engine.Scalar::Int(1L), @engine.Scalar::Int(3L)]],
       error: None,
       unsupported: None,
@@ -455,6 +512,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "state_after_rejected_insert",
       names: ["n"],
+      types: ["BIGINT"],
       rows: [[@engine.Scalar::Int(1L)]],
       error: None,
       unsupported: None,
@@ -462,6 +520,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "insert_still_works_after_error",
       names: ["n"],
+      types: ["BIGINT"],
       rows: [[@engine.Scalar::Int(2L)]],
       error: None,
       unsupported: None,
@@ -469,6 +528,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "error_conversion_cast",
       names: [],
+      types: [],
       rows: [],
       error: Some(@engine.ErrorCategory::Conversion),
       unsupported: None,
@@ -476,6 +536,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "error_binder_unknown_column",
       names: [],
+      types: [],
       rows: [],
       error: Some(@engine.ErrorCategory::Binder),
       unsupported: None,
@@ -483,6 +544,7 @@ pub fn recorded_cases() -> Array[RecordedCase] {
     {
       id: "error_catalog_missing_table",
       names: [],
+      types: [],
       rows: [],
       error: Some(@engine.ErrorCategory::Catalog),
       unsupported: None,

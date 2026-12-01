@@ -11,6 +11,12 @@ pub(all) struct Observation {
   /// differences (for example DECIMAL versus DOUBLE for a decimal literal) are tracked
   /// separately from value differences.
   types : Array[@engine.LogicalType]
+  /// Column type names exactly as the oracle reports them (for example `DECIMAL(2,1)`).
+  ///
+  /// The engine cannot yet represent every oracle type, and the point of a type comparison
+  /// is that it fails rather than approximates. An empty array means "this observer could
+  /// not report types", which is reported rather than silently treated as agreement.
+  type_names : Array[String]
   /// Rows of typed values. Empty when the statement failed.
   rows : Array[Array[@engine.Scalar]]
   /// The category of the failure, when the statement failed. Errors are compared by
@@ -45,7 +51,7 @@ pub(all) struct ComparisonPolicy {
 /// deviations live there (DECIMAL literal typing, and unaliased expression naming).
 /// They are recorded in manifests/known-mismatches.json rather than silenced.
 pub fn ComparisonPolicy::default() -> ComparisonPolicy {
-  { ordering: Ordered, compare_types: false, compare_names: false, }
+  { ordering: Ordered, compare_types: true, compare_names: true, }
 }
 
 ///|
@@ -61,7 +67,13 @@ pub fn observation_from_engine(output : @engine.QueryOutput) -> Observation {
       rows.push(cells)
     }
   }
-  { names: output.names, types: output.types, rows, error: None, }
+  {
+    names: output.names,
+    types: output.types,
+    type_names: output.types.map(fn(t) { t.sql_name() }),
+    rows,
+    error: None,
+  }
 }
 
 ///|
@@ -72,7 +84,13 @@ pub fn observation_from_engine_result(
   match result {
     Ok(output) => observation_from_engine(output)
     Err(error) =>
-      { names: [], types: [], rows: [], error: Some(error.category()), }
+      {
+        names: [],
+        types: [],
+        type_names: [],
+        rows: [],
+        error: Some(error.category()),
+      }
   }
 }
 

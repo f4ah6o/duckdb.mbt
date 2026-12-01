@@ -1,7 +1,14 @@
 ///|
 /// Build an observation from literal rows, for comparator tests.
 fn obs(rows : Array[Array[@engine.Scalar]]) -> Observation {
-  { names: ["a"], types: [@engine.LogicalType::Unknown], rows, error: None, }
+  // Schema is not the subject of these tests; see the type-comparison tests below.
+  {
+    names: ["a"],
+    types: [@engine.LogicalType::Unknown],
+    type_names: [],
+    rows,
+    error: None,
+  }
 }
 
 ///|

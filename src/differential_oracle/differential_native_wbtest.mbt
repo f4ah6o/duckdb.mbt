@@ -25,6 +25,12 @@ test "differential: P1 corpus matches native DuckDB" {
           fail("case '" + case.id + "': oracle failed: " + message)
         }
     }
+    // A column whose type the engine cannot name yet (HUGEINT, DECIMAL) cannot be compared
+    // exactly. Counted as UNSUPPORTED, never as a pass -- see P0 item 2.
+    if oracle.type_names.contains("UNKNOWN") {
+      unsupported = unsupported + 1
+      continue
+    }
     let db = @engine.Database::new()
     // Setup is state establishment, not an assertion: some cases deliberately include a
     // statement that must fail (a rejected insert has to leave the table unchanged).
@@ -57,7 +63,7 @@ test "differential: P1 corpus matches native DuckDB" {
   // Guards: a corpus that verifies nothing must not look like success.
   inspect(expected_total, content="58")
   inspect(matched + unsupported + version_differences, content="58")
-  inspect(unsupported, content="2")
+  inspect(unsupported, content="3")
   inspect(version_differences, content=if primary_lane { "0" } else { "1" })
-  inspect(matched, content=if primary_lane { "56" } else { "55" })
+  inspect(matched, content=if primary_lane { "55" } else { "54" })
 }

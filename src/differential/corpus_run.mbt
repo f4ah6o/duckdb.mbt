@@ -65,13 +65,14 @@ pub fn evaluate_recorded_corpus() -> CorpusCounts {
     let oracle : Observation = {
       names: expected.names,
       types: [],
+      type_names: expected.types,
       rows: expected.rows,
       error: expected.error,
     }
     let policy = {
       ordering: case.ordering,
-      compare_types: false,
-      compare_names: false,
+      compare_types: true,
+      compare_names: true,
     }
     match compare(oracle, candidate, policy) {
       Match => matched = matched + 1

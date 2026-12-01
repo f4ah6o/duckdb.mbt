@@ -52,6 +52,14 @@ def json_safe(value):
         return [json_safe(v) for v in value]
     return value
 
+def run_sql(sql: str, dbpath: str = None, json_output: bool = False):
+    args = ["duckdb"]
+    if json_output:
+        args.append("-json")
+    if dbpath:
+        args.append(dbpath)
+    args += ["-c", sql]
+    return subprocess.run(args, capture_output=True, text=True)
 
 def main() -> None:
     text = version()
@@ -63,41 +71,46 @@ def main() -> None:
         # statements run one at a time against a temporary database file whose state is what
         # the final query observes.
         setup = list(case.get("setup", []))
-        if setup:
-            tmpdir = tempfile.mkdtemp(prefix="duckdb-oracle-")
-            try:
-                dbpath = os.path.join(tmpdir, "oracle.db")
+        tmpdir = tempfile.mkdtemp(prefix="duckdb-oracle-") if setup else None
+        try:
+            dbpath = os.path.join(tmpdir, "oracle.db") if setup else None
+            if setup:
+                # Setup statements establish state and are allowed to fail: a rejected insert
+                # must leave the table unchanged, and `duckdb -c "a; b"` aborts at the first
+                # error, so each statement runs on its own against one database file.
                 for statement in setup:
-                    subprocess.run(
-                        ["duckdb", dbpath, "-c", statement],
-                        capture_output=True,
-                        text=True,
-                    )
-                proc = subprocess.run(
-                    ["duckdb", "-json", dbpath, "-c", case["sql"]],
-                    capture_output=True,
-                    text=True,
+                    run_sql(statement, dbpath)
+            proc = run_sql(case["sql"], dbpath, json_output=True)
+            if proc.returncode != 0:
+                recorded.append({
+                    "name": case["name"],
+                    "sql": case["sql"],
+                    "columns": [],
+                    "error": proc.stderr.strip().splitlines()[0] if proc.stderr else "error",
+                })
+                continue
+            # The schema is part of the answer. DESCRIBE reports it without depending on the
+            # JSON encoding, and it still works when the result set is empty.
+            described = run_sql("describe " + case["sql"], dbpath, json_output=True)
+            columns = []
+            if described.returncode == 0 and described.stdout.strip():
+                columns = [
+                    {"name": entry["column_name"], "type": entry["column_type"]}
+                    for entry in json.loads(described.stdout)
+                ]
+            else:
+                raise SystemExit(
+                    "cannot describe " + case["name"] + ": " + described.stderr.strip()
                 )
-            finally:
-                shutil.rmtree(tmpdir, ignore_errors=True)
-        else:
-            proc = subprocess.run(
-                ["duckdb", "-json", "-c", case["sql"]],
-                capture_output=True,
-                text=True,
-            )
-        if proc.returncode != 0:
             recorded.append({
                 "name": case["name"],
                 "sql": case["sql"],
-                "error": proc.stderr.strip().splitlines()[0] if proc.stderr else "error",
+                "columns": columns,
+                "rows": json_safe(json.loads(proc.stdout)) if proc.stdout.strip() else [],
             })
-            continue
-        recorded.append({
-            "name": case["name"],
-            "sql": case["sql"],
-            "rows": json_safe(json.loads(proc.stdout)) if proc.stdout.strip() else [],
-        })
+        finally:
+            if tmpdir is not None:
+                shutil.rmtree(tmpdir, ignore_errors=True)
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     target = OUT_DIR / ("duckdb-" + text.replace("v", "") + "-cli.json")
     target.write_text(
