@@ -276,6 +276,66 @@
         "compareTypes": false,
         "compareNames": false
       }
+    },
+    {
+      "name": "precedence_arithmetic",
+      "sql": "select 1 + 2 * 3 as a, (1 + 2) * 3 as b, 10 - 2 - 3 as c",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "unary_binary_mix",
+      "sql": "select -2 + 3 as a, 2 - -3 as b",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "and_or_precedence",
+      "sql": "select true or false and false as a, (true or false) and false as b",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "where_three_valued",
+      "sql": "select x from (values (1), (2)) as t(x) where x > 1 and true",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "null_arithmetic",
+      "sql": "select cast(null as integer) + 1 as a, cast(null as integer) * 2 as b",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "comparison_boundaries",
+      "sql": "select 1 < 2 as a, 2 <= 2 as b, 2 >= 3 as c, 1 <> 1 as d",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
     }
   ]
 }

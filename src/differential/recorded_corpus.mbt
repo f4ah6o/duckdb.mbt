@@ -229,5 +229,60 @@ pub fn recorded_cases() -> Array[RecordedCase] {
       error: None,
       unsupported: None,
     },
+    {
+      id: "precedence_arithmetic",
+      names: ["a", "b", "c"],
+      rows: [
+        [
+          @engine.Scalar::Int(7L),
+          @engine.Scalar::Int(9L),
+          @engine.Scalar::Int(5L),
+        ],
+      ],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "unary_binary_mix",
+      names: ["a", "b"],
+      rows: [[@engine.Scalar::Int(1L), @engine.Scalar::Int(5L)]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "and_or_precedence",
+      names: ["a", "b"],
+      rows: [[@engine.Scalar::Bool(true), @engine.Scalar::Bool(false)]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "where_three_valued",
+      names: ["x"],
+      rows: [[@engine.Scalar::Int(2L)]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "null_arithmetic",
+      names: ["a", "b"],
+      rows: [[@engine.Scalar::Null, @engine.Scalar::Null]],
+      error: None,
+      unsupported: None,
+    },
+    {
+      id: "comparison_boundaries",
+      names: ["a", "b", "c", "d"],
+      rows: [
+        [
+          @engine.Scalar::Bool(true),
+          @engine.Scalar::Bool(true),
+          @engine.Scalar::Bool(false),
+          @engine.Scalar::Bool(false),
+        ],
+      ],
+      error: None,
+      unsupported: None,
+    },
   ]
 }

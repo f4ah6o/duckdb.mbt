@@ -266,6 +266,68 @@
           "b": true
         }
       ]
+    },
+    {
+      "name": "precedence_arithmetic",
+      "sql": "select 1 + 2 * 3 as a, (1 + 2) * 3 as b, 10 - 2 - 3 as c",
+      "rows": [
+        {
+          "a": 7,
+          "b": 9,
+          "c": 5
+        }
+      ]
+    },
+    {
+      "name": "unary_binary_mix",
+      "sql": "select -2 + 3 as a, 2 - -3 as b",
+      "rows": [
+        {
+          "a": 1,
+          "b": 5
+        }
+      ]
+    },
+    {
+      "name": "and_or_precedence",
+      "sql": "select true or false and false as a, (true or false) and false as b",
+      "rows": [
+        {
+          "a": true,
+          "b": false
+        }
+      ]
+    },
+    {
+      "name": "where_three_valued",
+      "sql": "select x from (values (1), (2)) as t(x) where x > 1 and true",
+      "rows": [
+        {
+          "x": 2
+        }
+      ]
+    },
+    {
+      "name": "null_arithmetic",
+      "sql": "select cast(null as integer) + 1 as a, cast(null as integer) * 2 as b",
+      "rows": [
+        {
+          "a": null,
+          "b": null
+        }
+      ]
+    },
+    {
+      "name": "comparison_boundaries",
+      "sql": "select 1 < 2 as a, 2 <= 2 as b, 2 >= 3 as c, 1 <> 1 as d",
+      "rows": [
+        {
+          "a": true,
+          "b": true,
+          "c": false,
+          "d": false
+        }
+      ]
     }
   ]
 }
