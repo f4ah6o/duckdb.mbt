@@ -1,0 +1,270 @@
+///|
+/// Numeric promotion for two types, following DuckDB's widening order for the
+/// supported subset.
+fn promote_numeric(left : LogicalType, right : LogicalType) -> LogicalType {
+  let a = left.numeric_rank()
+  let b = right.numeric_rank()
+  let rank = if a > b { a } else { b }
+  if rank <= 0 {
+    TinyInt
+  } else if rank == 1 {
+    SmallInt
+  } else if rank == 2 {
+    Integer
+  } else if rank == 3 {
+    BigInt
+  } else if rank == 4 {
+    Float
+  } else {
+    Double
+  }
+}
+
+///|
+/// Parse an Int64, returning `None` instead of raising so callers can attach their own
+/// error category.
+fn try_parse_int64(text : String) -> Int64? {
+  Some(@str.parse_int64(text)) catch {
+    _ => None
+  }
+}
+
+///|
+/// Parse a Double, returning `None` on malformed input.
+fn try_parse_double(text : String) -> Double? {
+  Some(@str.parse_double(text)) catch {
+    _ => None
+  }
+}
+
+///|
+/// Overflow-checked 64-bit addition.
+fn checked_add(a : Int64, b : Int64) -> Int64 raise EngineError {
+  let r = a + b
+  if (b > 0L && r < a) || (b < 0L && r > a) {
+    raise EngineError::InvalidInput(message="BIGINT out of range")
+  }
+  r
+}
+
+///|
+/// Overflow-checked 64-bit subtraction.
+fn checked_sub(a : Int64, b : Int64) -> Int64 raise EngineError {
+  let r = a - b
+  if (b < 0L && r < a) || (b > 0L && r > a) {
+    raise EngineError::InvalidInput(message="BIGINT out of range")
+  }
+  r
+}
+
+///|
+/// Overflow-checked 64-bit multiplication.
+fn checked_mul(a : Int64, b : Int64) -> Int64 raise EngineError {
+  if a == 0L || b == 0L {
+    return 0L
+  }
+  let r = a * b
+  if r / b != a {
+    raise EngineError::InvalidInput(message="BIGINT out of range")
+  }
+  r
+}
+
+///|
+/// Round half away from zero, which is what DuckDB's DOUBLE/FLOAT to integer CAST does
+/// (oracle-checked: 2.9 -> 3, -2.9 -> -3, 2.5 -> 3, -2.5 -> -3, 2.4 -> 2).
+///
+/// Truncation would be wrong here, so the behaviour is implemented explicitly rather
+/// than relying on any library tie-breaking rule.
+fn round_half_away_from_zero(value : Double) -> Double {
+  if value >= 0.0 {
+    (value + 0.5).floor()
+  } else {
+    (value - 0.5).ceil()
+  }
+}
+
+///|
+/// Reject temporal casts until P3 rather than silently producing wrong values.
+fn reject_temporal(target : LogicalType) -> Scalar raise EngineError {
+  raise EngineError::NotSupported(
+    feature="temporal cast",
+    detail="CAST to " + target.sql_name() + " is scheduled for P3",
+  )
+}
+
+///|
+/// CAST to BOOLEAN.
+fn cast_to_bool(value : Scalar) -> Scalar raise EngineError {
+  match value {
+    Bool(b) => Bool(b)
+    Int(i) => Bool(i != 0L)
+    Float(f) => Bool(f != 0.0F)
+    Double(d) => Bool(d != 0.0)
+    String(s) =>
+      if s.to_lower() == "true" {
+        Bool(true)
+      } else if s.to_lower() == "false" {
+        Bool(false)
+      } else {
+        raise EngineError::Conversion(
+          message="could not cast '" + s + "' to BOOLEAN",
+        )
+      }
+    Null => Null
+    _ =>
+      raise EngineError::Conversion(message="cannot cast this value to BOOLEAN")
+  }
+}
+
+///|
+/// CAST to any integer type. Values are stored widened to 64 bits; range checks for the
+/// narrower target types arrive with the integer-width work in P3.
+fn cast_to_int(value : Scalar) -> Scalar raise EngineError {
+  match value {
+    Bool(b) => Int(if b { 1L } else { 0L })
+    Int(i) => Int(i)
+    Float(f) => Int(round_half_away_from_zero(Float::to_double(f)).to_int64())
+    Double(d) =>
+      if d != d || d > 9.2233720368547758e18 || d < -9.2233720368547758e18 {
+        raise EngineError::Conversion(message="could not cast DOUBLE to BIGINT")
+      } else {
+        Int(round_half_away_from_zero(d).to_int64())
+      }
+    String(s) =>
+      match try_parse_int64(s) {
+        Some(v) => Int(v)
+        None =>
+          raise EngineError::Conversion(
+            message="could not cast '" + s + "' to BIGINT",
+          )
+      }
+    Null => Null
+    _ =>
+      raise EngineError::Conversion(
+        message="cannot cast this value to an integer",
+      )
+  }
+}
+
+///|
+/// CAST to FLOAT.
+fn cast_to_float(value : Scalar) -> Scalar raise EngineError {
+  match value {
+    Bool(b) => Float(if b { 1.0F } else { 0.0F })
+    Int(i) => Float(Float::from_double(i.to_double()))
+    Float(x) => Float(x)
+    Double(d) => Float(Float::from_double(d))
+    String(s) =>
+      match try_parse_double(s) {
+        Some(v) => Float(Float::from_double(v))
+        None =>
+          raise EngineError::Conversion(
+            message="could not cast '" + s + "' to FLOAT",
+          )
+      }
+    Null => Null
+    _ =>
+      raise EngineError::Conversion(message="cannot cast this value to FLOAT")
+  }
+}
+
+///|
+/// CAST to DOUBLE.
+fn cast_to_double(value : Scalar) -> Scalar raise EngineError {
+  match value {
+    Bool(b) => Double(if b { 1.0 } else { 0.0 })
+    Int(i) => Double(i.to_double())
+    Float(x) => Double(Float::to_double(x))
+    Double(d) => Double(d)
+    String(s) =>
+      match try_parse_double(s) {
+        Some(v) => Double(v)
+        None =>
+          raise EngineError::Conversion(
+            message="could not cast '" + s + "' to DOUBLE",
+          )
+      }
+    Null => Null
+    _ =>
+      raise EngineError::Conversion(message="cannot cast this value to DOUBLE")
+  }
+}
+
+///|
+/// CAST to VARCHAR.
+fn cast_to_varchar(value : Scalar) -> Scalar raise EngineError {
+  match value {
+    String(s) => String(s)
+    Bool(b) => String(if b { "true" } else { "false" })
+    Int(i) => String(i.to_string())
+    Float(f) => String(f.to_string())
+    Double(d) => String(d.to_string())
+    Null => Null
+    _ =>
+      raise EngineError::Conversion(message="cannot cast this value to VARCHAR")
+  }
+}
+
+///|
+/// Convert one scalar to `target`, mirroring DuckDB's CAST for the supported subset.
+///
+/// NULL casts to NULL of the target type without consulting the value, which is what
+/// makes `CAST(NULL AS INTEGER)` well defined.
+pub fn cast_scalar(
+  value : Scalar,
+  from : LogicalType,
+  target : LogicalType,
+) -> Scalar raise EngineError {
+  if !logical_type_is_supported(target) || !logical_type_is_supported(from) {
+    reject_temporal(target)
+  } else if logical_type_is_supported(target) {
+    match target {
+      Boolean => cast_to_bool(value)
+      TinyInt | SmallInt | Integer | BigInt => cast_to_int(value)
+      Float => cast_to_float(value)
+      Double => cast_to_double(value)
+      Varchar => cast_to_varchar(value)
+      Blob =>
+        match value {
+          Blob(b) => Blob(b)
+          Null => Null
+          _ =>
+            raise EngineError::NotSupported(
+              feature="CAST to BLOB",
+              detail="string-to-blob encoding arrives with the BLOB work in P3",
+            )
+        }
+      Null | Unknown | Date | Timestamp => reject_temporal(target)
+    }
+  } else {
+    reject_temporal(target)
+  }
+}
+
+///|
+/// Compare two non-NULL scalars numerically, as text, or as booleans.
+fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
+  match (left, right) {
+    (Bool(a), Bool(b)) => if a == b { 0 } else if a { 1 } else { -1 }
+    (String(a), String(b)) => if a == b { 0 } else if a < b { -1 } else { 1 }
+    _ =>
+      match (numeric_value(left), numeric_value(right)) {
+        (Some(x), Some(y)) => if x < y { -1 } else if x > y { 1 } else { 0 }
+        _ =>
+          raise EngineError::Binder(message="cannot compare these two values")
+      }
+  }
+}
+
+///|
+/// Numeric projection of a scalar for cross-family comparison.
+fn numeric_value(value : Scalar) -> Double? {
+  match value {
+    Int(i) => Some(i.to_double())
+    Float(x) => Some(Float::to_double(x))
+    Double(d) => Some(d)
+    Bool(b) => Some(if b { 1.0 } else { 0.0 })
+    _ => None
+  }
+}

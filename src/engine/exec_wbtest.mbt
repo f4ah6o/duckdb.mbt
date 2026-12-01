@@ -1,0 +1,144 @@
+///|
+/// Flatten a result into canonical text rows, with `NULL` spelled explicitly so a NULL
+/// can never be confused with an empty string.
+fn rows_of(output : QueryOutput) -> Array[String] {
+  let rows : Array[String] = []
+  for chunk in output.chunks {
+    for r = 0; r < chunk.row_count; r = r + 1 {
+      let cells : Array[String] = []
+      for c = 0; c < chunk.columns.length(); c = c + 1 {
+        cells.push(chunk.value_at(r, c).to_canonical_string())
+      }
+      rows.push(cells.join("|"))
+    }
+  }
+  rows
+}
+
+///|
+/// Rows as one newline-free string, so snapshots are unambiguous.
+fn text_of(output : QueryOutput) -> String {
+  rows_of(output).join(" ; ")
+}
+
+///|
+/// Run one statement, failing the test with the engine message on error.
+fn run(db : Database, sql : String) -> QueryOutput raise {
+  match db.execute(sql) {
+    Ok(output) => output
+    Err(error) => fail("unexpected error for '" + sql + "': " + error.message())
+  }
+}
+
+///|
+test "select without from evaluates expressions" {
+  let db = Database::new()
+  let output = run(db, "select 1 as a, 2 + 3 * 4 as b, 10 / 4 as c")
+  inspect(output.names.join(","), content="a,b,c")
+  inspect(text_of(output), content="1|14|2.5")
+}
+
+///|
+test "values relation with aliases and where" {
+  let db = Database::new()
+  let output = run(
+    db, "select id, label from (values (1, 'a'), (2, NULL), (3, 'c')) as t(id, label) where id >= 2",
+  )
+  inspect(output.names.join(","), content="id,label")
+  inspect(text_of(output), content="2|NULL ; 3|c")
+}
+
+///|
+test "three valued logic" {
+  let db = Database::new()
+  // NULL AND FALSE is FALSE, NULL AND TRUE is NULL, NULL = NULL is NULL.
+  inspect(text_of(run(db, "select null and false as a")), content="false")
+  inspect(text_of(run(db, "select null and true as a")), content="NULL")
+  inspect(text_of(run(db, "select null = null as a")), content="NULL")
+  inspect(text_of(run(db, "select null is null as a")), content="true")
+  inspect(text_of(run(db, "select null is not null as a")), content="false")
+  inspect(text_of(run(db, "select true or null as a")), content="true")
+}
+
+///|
+test "cast and implicit numeric widening" {
+  let db = Database::new()
+  inspect(text_of(run(db, "select cast('42' as bigint) as a")), content="42")
+  // Oracle-checked: DuckDB rounds half away from zero, it does not truncate.
+  inspect(text_of(run(db, "select cast(2.9 as integer) as a")), content="3")
+  inspect(text_of(run(db, "select cast(-2.5 as integer) as a")), content="-3")
+  inspect(
+    text_of(run(db, "select 1 as a, 2.5 as b, 'x' as c")),
+    content="1|2.5|x",
+  )
+  inspect(text_of(run(db, "select 1 < 2.5 as a")), content="true")
+}
+
+///|
+test "create insert and select a table" {
+  let db = Database::new()
+  ignore(run(db, "create table t (id integer, name varchar)"))
+  ignore(run(db, "insert into t values (1, 'one'), (2, 'two')"))
+  let output = run(db, "select id, name from t where id > 1")
+  inspect(text_of(output), content="2|two")
+  // Inserting into a missing table is a catalog error, not a silent no-op.
+  inspect(db.execute("insert into nope values (1)") is Err(_), content="true")
+}
+
+///|
+test "limit and offset" {
+  let db = Database::new()
+  let sql = "select * from (values (1), (2), (3), (4)) as t(x)"
+  inspect(text_of(run(db, sql + " limit 2")), content="1 ; 2")
+  inspect(text_of(run(db, sql + " limit 2 offset 1")), content="2 ; 3")
+  inspect(text_of(run(db, sql + " limit 0")), content="")
+  inspect(text_of(run(db, sql + " offset 10")), content="")
+}
+
+///|
+test "errors are classified, not just text" {
+  let db = Database::new()
+  match db.execute("select nope") {
+    Err(error) => inspect(error.category() is Catalog, content="true")
+    Ok(_) => fail("expected a catalog error")
+  }
+  // Oracle-checked: DuckDB 2.0 `1 / 0` is DOUBLE division and yields Infinity, while
+  // `1 % 0` raises Invalid Input. The engine must match both, not pick one policy.
+  // The canonical rendering of a non-finite double is MoonBit's "Infinity"; the
+  // comparator owns the cross-format normalization, not this test.
+  inspect(text_of(run(db, "select 1 / 0 as a")), content="Infinity")
+  match db.execute("select from") {
+    Err(error) => inspect(error.category() is Parser, content="true")
+    Ok(_) => fail("expected a parser error")
+  }
+  match db.execute("select 1 % 0 as a") {
+    Err(error) => inspect(error.category() is InvalidInput, content="true")
+    Ok(_) => fail("expected a modulo-by-zero error")
+  }
+  match db.execute("select distinct 1 as a") {
+    Err(error) => inspect(error.category() is NotSupported, content="true")
+    Ok(_) => fail("expected an unsupported error")
+  }
+  match db.execute("select * from (select 1) as s") {
+    Err(error) => inspect(error.category() is NotSupported, content="true")
+    Ok(_) => fail("expected a subquery NotSupported error")
+  }
+}
+
+///|
+test "chunking respects the vector size and preserves rows" {
+  let db = Database::new()
+  // 2050 rows crosses the 2048 default boundary, so the tail chunk is partial.
+  let pieces : Array[String] = []
+  for i = 0; i < 2050; i = i + 1 {
+    pieces.push("(" + i.to_string() + ")")
+  }
+  let sql = "select * from (values " + pieces.join(",") + ") as t(x)"
+  let output = run(db, sql)
+  inspect(output.chunks.length(), content="2")
+  inspect(output.chunks[0].row_count, content="2048")
+  inspect(output.chunks[1].row_count, content="2")
+  let rows = rows_of(output)
+  inspect(rows.length(), content="2050")
+  inspect(rows[2049], content="2049")
+}

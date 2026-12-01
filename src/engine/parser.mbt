@@ -1,0 +1,724 @@
+///|
+/// A recursive-descent parser over the token stream.
+///
+/// The first error is sticky: helpers record it and return a placeholder, and every
+/// loop checks `failed()` so parsing always makes progress and never loops forever on
+/// malformed input. The public entry point turns the recorded error into a `Result`.
+///
+/// This shape was chosen over effect-based propagation so that parser state stays
+/// explicit and every failure carries a source offset.
+pub(all) struct Parser {
+  tokens : Array[Token]
+  pos : Ref[Int32]
+  err : Ref[EngineError?]
+}
+
+///|
+fn Parser::new(tokens : Array[Token]) -> Parser {
+  { tokens, pos: Ref(0), err: Ref(None), }
+}
+
+///|
+fn Parser::failed(self : Parser) -> Bool {
+  match self.err.val {
+    Some(_) => true
+    None => false
+  }
+}
+
+///|
+fn Parser::fail(self : Parser, error : EngineError) -> Unit {
+  match self.err.val {
+    Some(_) => ()
+    None => self.err.val = Some(error)
+  }
+}
+
+///|
+fn Parser::peek(self : Parser) -> Token {
+  self.tokens[self.pos.val]
+}
+
+///|
+fn Parser::bump(self : Parser) -> Token {
+  let token = self.peek()
+  if self.pos.val + 1 < self.tokens.length() {
+    self.pos.val = self.pos.val + 1
+  }
+  token
+}
+
+///|
+fn Parser::at_eof(self : Parser) -> Bool {
+  match self.peek().kind {
+    Eof => true
+    _ => false
+  }
+}
+
+///|
+fn Parser::upper_keyword(self : Parser) -> String? {
+  match self.peek().kind {
+    Ident(name) => Some(name.to_lower())
+    _ => None
+  }
+}
+
+///|
+fn Parser::at_keyword(self : Parser, word : String) -> Bool {
+  match self.upper_keyword() {
+    Some(w) => w == word
+    None => false
+  }
+}
+
+///|
+fn Parser::eat_keyword(self : Parser, word : String) -> Bool {
+  if self.at_keyword(word) {
+    ignore(self.bump())
+    true
+  } else {
+    false
+  }
+}
+
+///|
+fn Parser::expect_keyword(self : Parser, word : String) -> Unit {
+  if self.failed() {
+    return
+  }
+  if !self.eat_keyword(word) {
+    self.fail(
+      EngineError::parse_at("expected " + word.to_upper(), self.peek().offset),
+    )
+  }
+}
+
+///|
+fn Parser::at_kind(self : Parser, kind : TokenKind) -> Bool {
+  self.peek().kind == kind
+}
+
+///|
+fn Parser::eat_kind(self : Parser, kind : TokenKind) -> Bool {
+  if self.at_kind(kind) {
+    ignore(self.bump())
+    true
+  } else {
+    false
+  }
+}
+
+///|
+fn Parser::expect_kind(self : Parser, kind : TokenKind, label : String) -> Unit {
+  if self.failed() {
+    return
+  }
+  if !self.eat_kind(kind) {
+    self.fail(EngineError::parse_at("expected " + label, self.peek().offset))
+  }
+}
+
+///|
+/// Words that end an expression, an alias position, or a clause.
+fn is_reserved_word(word : String) -> Bool {
+  match word {
+    "select"
+    | "from"
+    | "where"
+    | "limit"
+    | "offset"
+    | "as"
+    | "and"
+    | "or"
+    | "not"
+    | "is"
+    | "null"
+    | "distinct"
+    | "group"
+    | "having"
+    | "order"
+    | "by"
+    | "union"
+    | "intersect"
+    | "except"
+    | "join"
+    | "on"
+    | "values"
+    | "into"
+    | "create"
+    | "drop"
+    | "insert"
+    | "table"
+    | "cast" => true
+    _ => false
+  }
+}
+
+///|
+/// Parse one statement and require the input to be exhausted.
+pub fn parse_sql(sql : String) -> Result[Statement, EngineError] {
+  let tokens = match tokenize(sql) {
+    Ok(t) => t
+    Err(e) => return Err(e)
+  }
+  let parser = Parser::new(tokens)
+  let statement = parse_statement(parser)
+  // Tolerate one trailing semicolon, then demand end of input.
+  ignore(parser.eat_kind(Semicolon))
+  match parser.err.val {
+    Some(error) => Err(error)
+    None =>
+      if !parser.at_eof() {
+        Err(
+          EngineError::parse_at(
+            "unexpected trailing input",
+            parser.peek().offset,
+          ),
+        )
+      } else {
+        Ok(statement)
+      }
+  }
+}
+
+///|
+fn parse_statement(p : Parser) -> Statement {
+  if p.at_keyword("select") {
+    Select(parse_select(p))
+  } else if p.at_keyword("values") {
+    // `VALUES (...), (...)` is a SELECT over an inline relation.
+    let rows = parse_values_statement(p)
+    Select({
+      distinct: false,
+      items: [Star],
+      from: Some(ValuesRef(rows~, as_name=None, column_names=[])),
+      where_: None,
+      limit: None,
+      offset: None,
+    })
+  } else if p.at_keyword("create") {
+    parse_create_table(p)
+  } else if p.at_keyword("drop") {
+    parse_drop_table(p)
+  } else if p.at_keyword("insert") {
+    parse_insert(p)
+  } else {
+    p.fail(
+      EngineError::parse_at(
+        "expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)",
+        p.peek().offset,
+      ),
+    )
+    Select({
+      distinct: false,
+      items: [],
+      from: None,
+      where_: None,
+      limit: None,
+      offset: None,
+    })
+  }
+}
+
+///|
+fn parse_select(p : Parser) -> SelectStmt {
+  p.expect_keyword("select")
+  let distinct = p.eat_keyword("distinct")
+  let items : Array[SelectItem] = []
+  items.push(parse_select_item(p))
+  while !p.failed() && p.eat_kind(Comma) {
+    items.push(parse_select_item(p))
+  }
+  let from = if p.eat_keyword("from") { Some(parse_from(p)) } else { None }
+  let where_ = if p.eat_keyword("where") { Some(parse_expr(p)) } else { None }
+  let limit = if p.eat_keyword("limit") { Some(parse_expr(p)) } else { None }
+  let offset = if p.eat_keyword("offset") { Some(parse_expr(p)) } else { None }
+  { distinct, items, from, where_, limit, offset, }
+}
+
+///|
+fn parse_select_item(p : Parser) -> SelectItem {
+  if p.at_kind(Star) {
+    ignore(p.bump())
+    return Star
+  }
+  // A qualified star (`t.*`) is accepted syntactically and expanded by the binder,
+  // which is where the qualifier can actually be checked.
+  let expr = parse_expr(p)
+  let as_name = parse_optional_alias(p)
+  Item(expr~, as_name~)
+}
+
+///|
+fn parse_optional_alias(p : Parser) -> String? {
+  if p.eat_keyword("as") {
+    match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        Some(name)
+      }
+      _ => {
+        p.fail(EngineError::parse_at("expected an alias name", p.peek().offset))
+        None
+      }
+    }
+  } else {
+    match p.upper_keyword() {
+      Some(word) =>
+        if is_reserved_word(word) {
+          None
+        } else {
+          match p.peek().kind {
+            Ident(name) => {
+              ignore(p.bump())
+              Some(name)
+            }
+            _ => None
+          }
+        }
+      None => None
+    }
+  }
+}
+
+///|
+fn parse_from(p : Parser) -> FromSource {
+  if p.eat_keyword("values") {
+    let rows = parse_values_body(p)
+    let as_name = parse_optional_alias(p)
+    let column_names = parse_optional_column_list(p)
+    ValuesRef(rows~, as_name~, column_names~)
+  } else if p.at_kind(LParen) {
+    // Parenthesised source: `( VALUES ... )`. A parenthesised SELECT is a real
+    // subquery and is rejected explicitly rather than mis-parsed.
+    ignore(p.bump())
+    if p.at_keyword("values") {
+      ignore(p.bump())
+      let rows = parse_values_body(p)
+      p.expect_kind(RParen, ")")
+      let as_name = parse_optional_alias(p)
+      let column_names = parse_optional_column_list(p)
+      ValuesRef(rows~, as_name~, column_names~)
+    } else {
+      p.fail(
+        EngineError::NotSupported(
+          feature="subquery in FROM",
+          detail="parenthesised subqueries are scheduled for P3",
+        ),
+      )
+      ValuesRef(rows=[], as_name=None, column_names=[])
+    }
+  } else {
+    match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        let as_name = parse_optional_alias(p)
+        TableRef(name~, as_name~)
+      }
+      _ => {
+        p.fail(
+          EngineError::parse_at(
+            "expected a table name or VALUES",
+            p.peek().offset,
+          ),
+        )
+        TableRef(name="", as_name=None)
+      }
+    }
+  }
+}
+
+///|
+fn parse_optional_column_list(p : Parser) -> Array[String] {
+  let names : Array[String] = []
+  if !p.at_kind(LParen) {
+    return names
+  }
+  ignore(p.bump())
+  while !p.failed() {
+    match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        names.push(name)
+      }
+      _ =>
+        p.fail(EngineError::parse_at("expected a column name", p.peek().offset))
+    }
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  names
+}
+
+///|
+fn parse_values_statement(p : Parser) -> Array[Array[Expr]] {
+  p.expect_keyword("values")
+  parse_values_body(p)
+}
+
+///|
+fn parse_values_body(p : Parser) -> Array[Array[Expr]] {
+  let rows : Array[Array[Expr]] = []
+  rows.push(parse_value_row(p))
+  while !p.failed() && p.eat_kind(Comma) {
+    rows.push(parse_value_row(p))
+  }
+  rows
+}
+
+///|
+fn parse_value_row(p : Parser) -> Array[Expr] {
+  let row : Array[Expr] = []
+  p.expect_kind(LParen, "(")
+  while !p.failed() && !p.at_kind(RParen) {
+    row.push(parse_expr(p))
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  row
+}
+
+///|
+fn parse_create_table(p : Parser) -> Statement {
+  p.expect_keyword("create")
+  p.expect_keyword("table")
+  let if_not_exists = p.eat_keyword("if")
+  if if_not_exists {
+    p.expect_keyword("not")
+    p.expect_keyword("exists")
+  }
+  let name = match p.peek().kind {
+    Ident(n) => {
+      ignore(p.bump())
+      n
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected a table name", p.peek().offset))
+      ""
+    }
+  }
+  let columns : Array[(String, LogicalType)] = []
+  p.expect_kind(LParen, "(")
+  while !p.failed() && !p.at_kind(RParen) {
+    let column_name = match p.peek().kind {
+      Ident(n) => {
+        ignore(p.bump())
+        n
+      }
+      _ => {
+        p.fail(EngineError::parse_at("expected a column name", p.peek().offset))
+        ""
+      }
+    }
+    let t = parse_type(p)
+    columns.push((column_name, t))
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  CreateTable(name~, columns~, if_not_exists~)
+}
+
+///|
+fn parse_drop_table(p : Parser) -> Statement {
+  p.expect_keyword("drop")
+  p.expect_keyword("table")
+  let if_exists = p.eat_keyword("if")
+  if if_exists {
+    p.expect_keyword("exists")
+  }
+  let name = match p.peek().kind {
+    Ident(n) => {
+      ignore(p.bump())
+      n
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected a table name", p.peek().offset))
+      ""
+    }
+  }
+  DropTable(name~, if_exists~)
+}
+
+///|
+fn parse_insert(p : Parser) -> Statement {
+  p.expect_keyword("insert")
+  p.expect_keyword("into")
+  let table = match p.peek().kind {
+    Ident(n) => {
+      ignore(p.bump())
+      n
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected a table name", p.peek().offset))
+      ""
+    }
+  }
+  let columns = parse_optional_column_list(p)
+  p.expect_keyword("values")
+  let rows = parse_values_body(p)
+  Insert(table~, columns~, rows~)
+}
+
+///|
+fn parse_type(p : Parser) -> LogicalType {
+  match p.peek().kind {
+    Ident(word) => {
+      ignore(p.bump())
+      match logical_type_from_keyword(word) {
+        Some(t) => t
+        None => {
+          p.fail(
+            EngineError::parse_at(
+              "unknown type name '" + word + "'",
+              p.peek().offset,
+            ),
+          )
+          Unknown
+        }
+      }
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected a type name", p.peek().offset))
+      Unknown
+    }
+  }
+}
+
+///|
+fn parse_expr(p : Parser) -> Expr {
+  parse_or(p)
+}
+
+///|
+fn parse_or(p : Parser) -> Expr {
+  let mut left = parse_and(p)
+  while !p.failed() && p.eat_keyword("or") {
+    let right = parse_and(p)
+    left = Binary(op=Or, left~, right~)
+  }
+  left
+}
+
+///|
+fn parse_and(p : Parser) -> Expr {
+  let mut left = parse_not(p)
+  while !p.failed() && p.eat_keyword("and") {
+    let right = parse_not(p)
+    left = Binary(op=And, left~, right~)
+  }
+  left
+}
+
+///|
+fn parse_not(p : Parser) -> Expr {
+  if p.eat_keyword("not") {
+    let operand = parse_not(p)
+    Unary(op=Not, operand~)
+  } else {
+    parse_comparison(p)
+  }
+}
+
+///|
+fn parse_comparison(p : Parser) -> Expr {
+  let left = parse_additive(p)
+  let op = match p.peek().kind {
+    Eq => Some(BinaryOp::Eq)
+    NotEq => Some(BinaryOp::NotEq)
+    Lt => Some(BinaryOp::Lt)
+    LtEq => Some(BinaryOp::LtEq)
+    Gt => Some(BinaryOp::Gt)
+    GtEq => Some(BinaryOp::GtEq)
+    _ => None
+  }
+  match op {
+    Some(op) => {
+      ignore(p.bump())
+      let right = parse_additive(p)
+      Binary(op~, left~, right~)
+    }
+    None =>
+      // `IS [NOT] NULL` binds tighter than AND/OR but looser than comparison.
+      if p.eat_keyword("is") {
+        let negated = p.eat_keyword("not")
+        p.expect_keyword("null")
+        IsNull(expr=left, negated~)
+      } else {
+        left
+      }
+  }
+}
+
+///|
+fn parse_additive(p : Parser) -> Expr {
+  let mut left = parse_multiplicative(p)
+  while !p.failed() && (p.at_kind(Plus) || p.at_kind(Minus)) {
+    let op = if p.eat_kind(Plus) {
+      Add
+    } else {
+      ignore(p.bump())
+      Subtract
+    }
+    let right = parse_multiplicative(p)
+    left = Binary(op~, left~, right~)
+  }
+  left
+}
+
+///|
+fn parse_multiplicative(p : Parser) -> Expr {
+  let mut left = parse_unary(p)
+  while !p.failed() &&
+        (p.at_kind(Star) || p.at_kind(Slash) || p.at_kind(Percent)) {
+    let op = if p.eat_kind(Star) {
+      Multiply
+    } else if p.eat_kind(Slash) {
+      Divide
+    } else {
+      ignore(p.bump())
+      Modulo
+    }
+    let right = parse_unary(p)
+    left = Binary(op~, left~, right~)
+  }
+  left
+}
+
+///|
+fn parse_unary(p : Parser) -> Expr {
+  if p.eat_kind(Minus) {
+    let operand = parse_unary(p)
+    Unary(op=Negate, operand~)
+  } else if p.eat_kind(Plus) {
+    let operand = parse_unary(p)
+    Unary(op=Plus, operand~)
+  } else {
+    parse_postfix(p)
+  }
+}
+
+///|
+fn parse_postfix(p : Parser) -> Expr {
+  let mut expr = parse_primary(p)
+  while !p.failed() && p.eat_kind(Cast) {
+    let target = parse_type(p)
+    expr = Cast(expr~, target~)
+  }
+  expr
+}
+
+///|
+fn parse_primary(p : Parser) -> Expr {
+  match p.peek().kind {
+    Number(text) => {
+      ignore(p.bump())
+      match parse_numeric_literal(text) {
+        Ok((value, logical_type)) => Literal(value~, logical_type~)
+        Err(error) => {
+          p.fail(error)
+          Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+        }
+      }
+    }
+    String(text) => {
+      ignore(p.bump())
+      Literal(value=Scalar::String(text), logical_type=LogicalType::Varchar)
+    }
+    LParen => {
+      ignore(p.bump())
+      let inner = parse_expr(p)
+      p.expect_kind(RParen, ")")
+      inner
+    }
+    Ident(_) => parse_ident_or_keyword_primary(p)
+    _ => {
+      p.fail(EngineError::parse_at("expected an expression", p.peek().offset))
+      Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+    }
+  }
+}
+
+///|
+fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
+  let word = match p.peek().kind {
+    Ident(name) => name
+    _ => ""
+  }
+  let lower = word.to_lower()
+  match lower {
+    "true" => {
+      ignore(p.bump())
+      Literal(value=Scalar::Bool(true), logical_type=LogicalType::Boolean)
+    }
+    "false" => {
+      ignore(p.bump())
+      Literal(value=Scalar::Bool(false), logical_type=LogicalType::Boolean)
+    }
+    "null" => {
+      ignore(p.bump())
+      Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+    }
+    "cast" => {
+      ignore(p.bump())
+      p.expect_kind(LParen, "(")
+      let expr = parse_expr(p)
+      p.expect_keyword("as")
+      let target = parse_type(p)
+      p.expect_kind(RParen, ")")
+      Cast(expr~, target~)
+    }
+    "date" | "timestamp" => {
+      ignore(p.bump())
+      p.fail(
+        EngineError::NotSupported(
+          feature="date and timestamp literals",
+          detail="typed temporal literals are scheduled for P3",
+        ),
+      )
+      Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+    }
+    _ => {
+      // A bare clause keyword is not a column reference. Reporting it here keeps
+      // `select from` a parser error like DuckDB's, instead of a later catalog error
+      // about a column literally named "from".
+      if is_reserved_word(lower) {
+        p.fail(
+          EngineError::parse_at(
+            "unexpected keyword '" + word + "' where an expression was expected",
+            p.peek().offset,
+          ),
+        )
+        return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+      }
+      ignore(p.bump())
+      let name = word
+      // Qualified reference: `table.column`.
+      if p.eat_kind(Dot) {
+        match p.peek().kind {
+          Ident(column) => {
+            ignore(p.bump())
+            Column(name=column, qualifier=Some(name))
+          }
+          _ => {
+            p.fail(
+              EngineError::parse_at(
+                "expected a column name after '.'",
+                p.peek().offset,
+              ),
+            )
+            Column(name="", qualifier=None)
+          }
+        }
+      } else {
+        Column(name~, qualifier=None)
+      }
+    }
+  }
+}

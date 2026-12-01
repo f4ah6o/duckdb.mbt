@@ -4,3 +4,13 @@
 // `f4ah6o/duckdb -> f4ah6o/duckdb/engine`, so importing back would create a cycle
 // and would also drag libduckdb into a package that has to build without it.
 // See ARCHITECTURE.md.
+//
+// `result_error_return`: the public engine API returns
+// `Result[_, EngineError]` on purpose. Callers (the differential harness, and later
+// the f4ah6o/duckdb adapter) compare and classify errors as ordinary data, and the
+// error category is part of the observable contract. Internal helpers use `raise`.
+warnings = "-result_error_return"
+
+import {
+  "moonbitlang/core/string" @str,
+}

@@ -1,0 +1,335 @@
+///|
+/// Result type of a binary operator, rejecting ill-typed operand combinations.
+pub fn binary_result_type(
+  op : BinaryOp,
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType raise EngineError {
+  match op {
+    And | Or =>
+      if (left == Boolean || left == Null) &&
+        (right == Boolean || right == Null) {
+        Boolean
+      } else {
+        raise EngineError::Binder(
+          message="logical operators require BOOLEAN operands, got " +
+            left.sql_name() +
+            " and " +
+            right.sql_name(),
+        )
+      }
+    Eq | NotEq | Lt | LtEq | Gt | GtEq =>
+      if comparable(left, right) {
+        Boolean
+      } else {
+        raise EngineError::Binder(
+          message="cannot compare " +
+            left.sql_name() +
+            " with " +
+            right.sql_name(),
+        )
+      }
+    Add | Subtract | Multiply | Divide | Modulo =>
+      if left.is_numeric() && right.is_numeric() {
+        // DuckDB's `/` always produces a floating result; the integer-preserving
+        // division operator is a separate feature scheduled for P2.
+        if op == Divide {
+          Double
+        } else {
+          promote_numeric(left, right)
+        }
+      } else {
+        raise EngineError::Binder(
+          message="arithmetic requires numeric operands, got " +
+            left.sql_name() +
+            " and " +
+            right.sql_name(),
+        )
+      }
+  }
+}
+
+///|
+/// Whether two types may be compared directly.
+fn comparable(left : LogicalType, right : LogicalType) -> Bool {
+  if left.is_numeric() && right.is_numeric() {
+    true
+  } else if left == Varchar && right == Varchar {
+    true
+  } else if left == Boolean && right == Boolean {
+    true
+  } else {
+    left == Null || right == Null
+  }
+}
+
+///|
+/// Three-valued NOT.
+fn not_scalar(value : Scalar) -> Scalar {
+  match value {
+    Bool(b) => Bool(!b)
+    _ => Null
+  }
+}
+
+///|
+/// Three-valued AND. `false AND NULL` is `false`; `true AND NULL` is NULL.
+fn and_scalar(left : Scalar, right : Scalar) -> Scalar {
+  match (left, right) {
+    (Bool(false), _) => Bool(false)
+    (_, Bool(false)) => Bool(false)
+    (Bool(true), Bool(true)) => Bool(true)
+    _ => Null
+  }
+}
+
+///|
+/// Three-valued OR. `true OR NULL` is `true`; `false OR NULL` is NULL.
+fn or_scalar(left : Scalar, right : Scalar) -> Scalar {
+  match (left, right) {
+    (Bool(true), _) => Bool(true)
+    (_, Bool(true)) => Bool(true)
+    (Bool(false), Bool(false)) => Bool(false)
+    _ => Null
+  }
+}
+
+///|
+/// Apply a unary operator to one scalar.
+fn eval_unary_scalar(op : UnaryOp, value : Scalar) -> Scalar raise EngineError {
+  match op {
+    Plus => value
+    Not => not_scalar(value)
+    Negate =>
+      match value {
+        Int(v) =>
+          if v == -9223372036854775808L {
+            raise EngineError::InvalidInput(message="BIGINT out of range")
+          } else {
+            Int(-v)
+          }
+        Float(f) => Float(-f)
+        Double(d) => Double(-d)
+        Null => Null
+        _ =>
+          raise EngineError::Binder(message="cannot negate a non-numeric value")
+      }
+  }
+}
+
+///|
+/// Apply a binary operator to two scalars, given the operator's result type.
+///
+/// NULL propagates for every operator except AND/OR, whose three-valued tables are
+/// handled explicitly.
+pub fn eval_binary_scalar(
+  op : BinaryOp,
+  left : Scalar,
+  right : Scalar,
+  result_type : LogicalType,
+) -> Scalar raise EngineError {
+  match op {
+    And => and_scalar(left, right)
+    Or => or_scalar(left, right)
+    _ =>
+      if left is Null || right is Null {
+        Null
+      } else {
+        match op {
+          Eq | NotEq | Lt | LtEq | Gt | GtEq => {
+            let ordering = compare_scalars(left, right)
+            let holds = if op == Eq {
+              ordering == 0
+            } else if op == NotEq {
+              ordering != 0
+            } else if op == Lt {
+              ordering < 0
+            } else if op == LtEq {
+              ordering <= 0
+            } else if op == Gt {
+              ordering > 0
+            } else {
+              ordering >= 0
+            }
+            Bool(holds)
+          }
+          Add | Subtract | Multiply | Divide | Modulo =>
+            eval_arith_scalar(op, left, right, result_type)
+          _ =>
+            raise EngineError::Internal(message="unreachable binary operator")
+        }
+      }
+  }
+}
+
+///|
+/// Arithmetic on two non-NULL scalars, producing `result_type`.
+fn eval_arith_scalar(
+  op : BinaryOp,
+  left : Scalar,
+  right : Scalar,
+  result_type : LogicalType,
+) -> Scalar raise EngineError {
+  if result_type == Double || result_type == Float {
+    let a = match numeric_value(left) {
+      Some(v) => v
+      None =>
+        raise EngineError::Binder(message="arithmetic on a non-numeric value")
+    }
+    let b = match numeric_value(right) {
+      Some(v) => v
+      None =>
+        raise EngineError::Binder(message="arithmetic on a non-numeric value")
+    }
+    let value = match op {
+      Add => a + b
+      Subtract => a - b
+      Multiply => a * b
+      // IEEE-754 division: 1.0 / 0.0 is infinity, not an error; DuckDB agrees.
+      Divide => a / b
+      Modulo =>
+        if b == 0.0 {
+          raise EngineError::InvalidInput(message="division by zero")
+        } else {
+          a - (a / b).trunc() * b
+        }
+      _ =>
+        raise EngineError::Internal(message="unreachable arithmetic operator")
+    }
+    if result_type == Float {
+      Float(Float::from_double(value))
+    } else {
+      Double(value)
+    }
+  } else {
+    let a = match left {
+      Int(v) => v
+      _ =>
+        raise EngineError::Binder(message="integer arithmetic on a non-integer")
+    }
+    let b = match right {
+      Int(v) => v
+      _ =>
+        raise EngineError::Binder(message="integer arithmetic on a non-integer")
+    }
+    let value = match op {
+      Add => checked_add(a, b)
+      Subtract => checked_sub(a, b)
+      Multiply => checked_mul(a, b)
+      Divide =>
+        if b == 0L {
+          raise EngineError::InvalidInput(message="division by zero")
+        } else {
+          a / b
+        }
+      Modulo =>
+        if b == 0L {
+          raise EngineError::InvalidInput(message="division by zero")
+        } else {
+          a % b
+        }
+      _ =>
+        raise EngineError::Internal(message="unreachable arithmetic operator")
+    }
+    Int(value)
+  }
+}
+
+///|
+/// Infer the logical type of an expression without evaluating it, so that an empty
+/// input still yields a correctly typed result.
+pub fn infer_expr_type(
+  rel : Relation,
+  expr : Expr,
+) -> LogicalType raise EngineError {
+  match expr {
+    Literal(logical_type~, ..) => logical_type
+    Column(name~, ..) =>
+      match rel.find_column(name) {
+        Some(i) => rel.types[i]
+        None =>
+          raise EngineError::Catalog(
+            message="column '" + name + "' does not exist in the current scope",
+          )
+      }
+    IsNull(..) => Boolean
+    Cast(target~, ..) => target
+    Unary(op~, operand~) => {
+      let inner = infer_expr_type(rel, operand)
+      if op == Not {
+        if inner == Boolean || inner == Null {
+          Boolean
+        } else {
+          raise EngineError::Binder(message="NOT requires a BOOLEAN operand")
+        }
+      } else {
+        inner
+      }
+    }
+    Binary(op~, left~, right~) =>
+      binary_result_type(
+        op,
+        infer_expr_type(rel, left),
+        infer_expr_type(rel, right),
+      )
+  }
+}
+
+///|
+/// Evaluate an expression over every row of `rel`, producing one typed column.
+pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
+  match expr {
+    Literal(value~, logical_type~) => {
+      let type_ = if logical_type == Null {
+        infer_expr_type(rel, expr)
+      } else {
+        logical_type
+      }
+      column_from_scalars(type_, Array::make(rel.row_count, value))
+    }
+    Column(name~, ..) =>
+      match rel.find_column(name) {
+        Some(i) => column_from_scalars(rel.types[i], rel.data[i])
+        None =>
+          raise EngineError::Catalog(
+            message="column '" + name + "' does not exist in the current scope",
+          )
+      }
+    IsNull(expr~, negated~) => {
+      let inner = eval_expr(rel, expr)
+      let values = Array::makei(rel.row_count, fn(i) {
+        Scalar::Bool(inner.value_at(i).is_null() != negated)
+      })
+      column_from_scalars(Boolean, values)
+    }
+    Cast(expr~, target~) => {
+      let inner = eval_expr(rel, expr)
+      let inner_type = inner.logical_type
+      let values : Array[Scalar] = []
+      for i = 0; i < rel.row_count; i = i + 1 {
+        values.push(cast_scalar(inner.value_at(i), inner_type, target))
+      }
+      column_from_scalars(target, values)
+    }
+    Unary(op~, operand~) => {
+      let inner = eval_expr(rel, operand)
+      let values : Array[Scalar] = []
+      for i = 0; i < rel.row_count; i = i + 1 {
+        values.push(eval_unary_scalar(op, inner.value_at(i)))
+      }
+      column_from_scalars(infer_expr_type(rel, expr), values)
+    }
+    Binary(op~, left~, right~) => {
+      let l = eval_expr(rel, left)
+      let r = eval_expr(rel, right)
+      let result_type = binary_result_type(op, l.logical_type, r.logical_type)
+      let values : Array[Scalar] = []
+      for i = 0; i < rel.row_count; i = i + 1 {
+        values.push(
+          eval_binary_scalar(op, l.value_at(i), r.value_at(i), result_type),
+        )
+      }
+      column_from_scalars(result_type, values)
+    }
+  }
+}

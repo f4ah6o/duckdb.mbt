@@ -1,0 +1,148 @@
+{
+  "oracle": "duckdb v2.0.0 (CLI)",
+  "locale": "C",
+  "timezone": "UTC",
+  "cases": [
+    {
+      "name": "select_literal",
+      "sql": "select 1 as a, 2 + 3 * 4 as b, 10 / 4 as c",
+      "rows": [
+        {
+          "a": 1,
+          "b": 14,
+          "c": 2.5
+        }
+      ]
+    },
+    {
+      "name": "values_where",
+      "sql": "select id, label from (values (1, 'a'), (2, NULL), (3, 'c')) as t(id, label) where id >= 2",
+      "rows": [
+        {
+          "id": 2,
+          "label": null
+        },
+        {
+          "id": 3,
+          "label": "c"
+        }
+      ]
+    },
+    {
+      "name": "null_and_false",
+      "sql": "select null and false as a",
+      "rows": [
+        {
+          "a": false
+        }
+      ]
+    },
+    {
+      "name": "null_and_true",
+      "sql": "select null and true as a",
+      "rows": [
+        {
+          "a": null
+        }
+      ]
+    },
+    {
+      "name": "null_eq_null",
+      "sql": "select null = null as a",
+      "rows": [
+        {
+          "a": null
+        }
+      ]
+    },
+    {
+      "name": "null_is_null",
+      "sql": "select null is null as a",
+      "rows": [
+        {
+          "a": true
+        }
+      ]
+    },
+    {
+      "name": "true_or_null",
+      "sql": "select true or null as a",
+      "rows": [
+        {
+          "a": true
+        }
+      ]
+    },
+    {
+      "name": "cast_varchar_bigint",
+      "sql": "select cast('42' as bigint) as a",
+      "rows": [
+        {
+          "a": 42
+        }
+      ]
+    },
+    {
+      "name": "cast_double_integer",
+      "sql": "select cast(2.9 as integer) as a",
+      "rows": [
+        {
+          "a": 3
+        }
+      ]
+    },
+    {
+      "name": "mixed_numeric_literals",
+      "sql": "select 1 as a, 2.5 as b, 'x' as c",
+      "rows": [
+        {
+          "a": 1,
+          "b": "2.5",
+          "c": "x"
+        }
+      ]
+    },
+    {
+      "name": "compare_int_double",
+      "sql": "select 1 < 2.5 as a",
+      "rows": [
+        {
+          "a": true
+        }
+      ]
+    },
+    {
+      "name": "division_by_zero",
+      "sql": "select 1 / 0 as a",
+      "rows": [
+        {
+          "a": Infinity
+        }
+      ]
+    },
+    {
+      "name": "limit_two",
+      "sql": "select * from (values (1), (2), (3), (4)) as t(x) limit 2",
+      "rows": [
+        {
+          "x": 1
+        },
+        {
+          "x": 2
+        }
+      ]
+    },
+    {
+      "name": "limit_offset",
+      "sql": "select * from (values (1), (2), (3), (4)) as t(x) limit 2 offset 1",
+      "rows": [
+        {
+          "x": 2
+        },
+        {
+          "x": 3
+        }
+      ]
+    }
+  ]
+}
