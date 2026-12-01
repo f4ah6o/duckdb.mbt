@@ -40,7 +40,7 @@ actrun not installed
 | `moon test --target wasm` | **0 tests** (`no test entry found`) |
 | `pnpm test:wasm-browser` | NOT RUN (no `node_modules`) |
 
-### The four native failures are environmental
+### The four native failures: investigated and resolved
 
 ```
 duckdb_duckdb2_wbtest.mbt:47  native build and engine major version agree
@@ -49,15 +49,28 @@ duckdb_duckdb2_wbtest.mbt:134 duckdb 2.0: TIMESTAMPTZ_NS streams
 duckdb_duckdb2_wbtest.mbt:184 duckdb 2.0: appender flush needs a drained stream
 ```
 
-Homebrew's libduckdb 2.0.0 installs `duckdb.h` but **not** `duckdb_v2.h`.
-`src/duckdb_native.c` probes 2.0 support with `__has_include("duckdb_v2.h")`, so the
-shim compiles in 1.x mode while linking a 2.0 library. The first failure asserts exactly
-that mismatch; the other three cascade from it. CI is green because
-`scripts/install_libduckdb.sh` installs the release tarball headers.
+Homebrew's libduckdb installs `duckdb.h` but **not** `duckdb_v2.h`. `src/duckdb_native.c`
+probes 2.0 support with `__has_include("duckdb_v2.h")`, so the shim compiled in 1.x mode while
+linking a 2.x library. The first failure asserts that mismatch explicitly; the other three
+cascade from it.
 
-**Conclusion:** pre-existing local-environment deviation, not caused by engine work and
-not a reason to weaken any test. The engine's differential tests do not depend on
-TIMESTAMPTZ_NS.
+**Not an explanation -- verified.** With the official 2.0.1 headers on `CPATH` and a clean
+rebuild (the C object is cached, so a stale one silently reproduces the mismatch):
+
+```
+moon test --target native          313/317   (before)
+scripts/test_native_matched.sh src 260/260   (after)
+moon test --target native          317/317   (after, with headers)
+```
+
+`scripts/test_native_matched.sh` fetches the pinned headers into `~/.cache/duckdb-mb/<version>`,
+runs `moon clean`, and executes the suite with `CPATH`/`LIBRARY_PATH`/`DYLD_LIBRARY_PATH` set.
+Anyone can reproduce the 317/317 claim with one command, which is the point: a recorded
+explanation that nobody re-tests is indistinguishable from an excuse.
+
+CI was always green because `scripts/install_libduckdb.sh` installs the release tarball headers;
+the mismatch only ever existed on a developer machine with distro-packaged DuckDB.
+
 
 ## Defect: target gating disables eleven files on every target
 

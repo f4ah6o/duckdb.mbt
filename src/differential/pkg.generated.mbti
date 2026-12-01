@@ -20,6 +20,10 @@ pub fn p1_corpus() -> Array[DiffCase]
 
 pub fn recorded_cases() -> Array[RecordedCase]
 
+pub fn run_slt_file(SltFile, SltReport) -> Unit
+
+pub fn slt_files() -> Array[SltFile]
+
 // Errors
 
 // Types and methods
@@ -76,6 +80,38 @@ pub(all) struct RecordedCase {
   rows : Array[Array[@engine.Scalar]]
   error : @engine.ErrorCategory?
   unsupported : String?
+}
+
+pub(all) struct SltFile {
+  name : String
+  steps : Array[SltStep]
+}
+
+pub(all) enum SltOutcome {
+  Passed
+  Mismatched(String)
+  Unsupported(String, String)
+  Skipped(String)
+}
+
+pub(all) struct SltReport {
+  mut passed : Int32
+  mut mismatched : Int32
+  mut unsupported : Int32
+  mut skipped : Int32
+  mut features : Map[String, Int32]
+  mut samples : Array[String]
+  mut feature_samples : Map[String, String]
+}
+pub fn SltReport::judged(Self) -> Int32
+pub fn SltReport::new() -> Self
+pub fn SltReport::record(Self, SltOutcome) -> Unit
+
+pub(all) enum SltStep {
+  StatementOk(String)
+  StatementError(String)
+  Query(String, String, Array[Array[String]])
+  Skipped(String)
 }
 
 #derive(Eq)

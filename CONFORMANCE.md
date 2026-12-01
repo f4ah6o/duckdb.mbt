@@ -36,6 +36,15 @@ suite that protects it.
 | `wasm-gc` | 61 | 61 | 0 | 0 |
 | `wasm` | 61 | 61 | 0 | 0 |
 | `native` | 61 | 61 | 0 | 0 |
+
+### DuckDB SQLLogicTest
+
+| Target | Judged | PASS | MISMATCH | UNSUPPORTED | SKIP |
+|---|---|---|---|---|---|
+| `js` | 123 | 33 | 0 | 90 | 134 |
+| `wasm-gc` | 123 | 33 | 0 | 90 | 134 |
+| `wasm` | 123 | 33 | 0 | 90 | 134 |
+| `native` | 123 | 33 | 0 | 90 | 134 |
 <!-- conformance:end -->
 
 native compares live against DuckDB 2.0.0. The other three targets compare against the

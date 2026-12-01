@@ -144,7 +144,10 @@ pub fn plan_select(
     }
     PProject(filtered, items)
   }
-  // ORDER BY resolves against the projected scope, so output aliases work.
+  // ORDER BY resolves against the projected scope so output aliases work, and falls back to the
+  // input scope so `SELECT b FROM t ORDER BY a` works too -- DuckDB's own tests exercise both.
+  // When a key needs the input scope the sort has to run *below* the projection, because the
+  // column it orders by is not in the output.
   let projected_schema : Schema = {
     names: plan_output_names(shaped),
     types: plan_output_types(shaped),
@@ -152,19 +155,27 @@ pub fn plan_select(
   let sorted = if stmt.order_by.length() == 0 {
     shaped
   } else {
-    let keys : Array[PlanSortKey] = []
-    for key in stmt.order_by {
-      keys.push({
-        bound: bind_expr(projected_schema, key.expr),
-        descending: key.descending,
-        nulls_first: match key.nulls_first {
-          Some(value) => value
-          // DuckDB's default is NULLS LAST in both directions (oracle-checked).
-          None => false
-        },
-      })
+    match bind_sort_keys(projected_schema, stmt.order_by) {
+      Some(keys) => PSort(shaped, keys)
+      None => {
+        let input_keys = match bind_sort_keys(source_schema, stmt.order_by) {
+          Some(keys) => keys
+          None =>
+            raise EngineError::Binder(
+              message="ORDER BY references a column that is not in scope",
+            )
+        }
+        // Reuse the projection that was already bound rather than binding it twice.
+        match shaped {
+          PProject(_, plan_items) =>
+            PProject(PSort(filtered, input_keys), plan_items)
+          _ =>
+            raise EngineError::Binder(
+              message="ORDER BY references a column that is not in scope",
+            )
+        }
+      }
     }
-    PSort(shaped, keys)
   }
   let limit = match stmt.limit {
     Some(expr) => const_int(expr, "LIMIT")
@@ -319,4 +330,53 @@ pub fn execute_plan(plan : LogicalPlan) -> Relation raise EngineError {
       }
     }
   }
+}
+
+///|
+/// Bind ORDER BY keys against one scope, or report that they do not all belong to it.
+///
+/// Returns `None` rather than raising so the caller can try the other scope. A key that is a
+/// bare integer is a *positional* reference (`ORDER BY 2`), which SQL defines as the second
+/// output column -- not a constant, which is what treating it as a literal silently did.
+fn bind_sort_keys(
+  schema : Schema,
+  order_by : Array[OrderKey],
+) -> Array[PlanSortKey]? {
+  let keys : Array[PlanSortKey] = []
+  for key in order_by {
+    let bound = match key.expr {
+      Literal(value=Scalar::Int(position), ..) => {
+        let index = position.to_int() - 1
+        if index < 0 || index >= schema.types.length() {
+          return None
+        }
+        BColumn(index, schema.types[index])
+      }
+      // Oracle-checked: DuckDB reads a bare string literal in ORDER BY as a *column name*, not
+      // as a constant, so `ORDER BY 'x'` is an unknown-column error rather than a no-op sort.
+      Literal(value=Scalar::String(name), ..) =>
+        match
+          (Some(bind_expr(schema, Column(name~, qualifier=None))) catch {
+            _ => None
+          }) {
+          Some(value) => value
+          None => return None
+        }
+      other =>
+        match (Some(bind_expr(schema, other)) catch { _ => None }) {
+          Some(value) => value
+          None => return None
+        }
+    }
+    keys.push({
+      bound,
+      descending: key.descending,
+      nulls_first: match key.nulls_first {
+        Some(value) => value
+        // DuckDB's default is NULLS LAST in both directions (oracle-checked).
+        None => false
+      },
+    })
+  }
+  Some(keys)
 }

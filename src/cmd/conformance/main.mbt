@@ -21,4 +21,33 @@ fn main {
     let (id, report) = entry
     println("MISMATCH " + id + ": " + report)
   }
+  // SQLLogicTest: DuckDB's own test files, ingested. Printed separately from the recorded
+  // corpus because they measure different things -- one is a denominator this project chose,
+  // the other is not -- and the dashboard must show both.
+  let report = @differential.SltReport::new()
+  for file in @differential.slt_files() {
+    @differential.run_slt_file(file, report)
+  }
+  println(
+    "SQLLOGICTEST judged=" +
+    report.judged().to_string() +
+    " pass=" +
+    report.passed.to_string() +
+    " mismatch=" +
+    report.mismatched.to_string() +
+    " unsupported=" +
+    report.unsupported.to_string() +
+    " skip=" +
+    report.skipped.to_string(),
+  )
+  // One line per refused feature, with a representative statement: the input to an
+  // auto-generated task list rather than a bare count.
+  for entry in report.features {
+    let (feature, count) = entry
+    let sample = match report.feature_samples.get(feature) {
+      Some(value) => value
+      None => ""
+    }
+    println("SLTFEATURE " + feature + " " + count.to_string() + " " + sample)
+  }
 }
