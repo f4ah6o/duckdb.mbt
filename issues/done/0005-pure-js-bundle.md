@@ -30,3 +30,10 @@ check_engine_isolation.mjs in CI.
 ## Target matrix
 
 js (bundle), plus node execution
+
+## Status: done
+
+src/cmd/engine_demo builds to a single JS file that imports only the engine.
+scripts/check_engine_isolation.mjs asserts on the built artifact (no .wasm, no @duckdb/,
+no node: imports, no fetch, no process.env) and then runs it and compares exact output.
+Verified locally: PASS, 407 KB. Browser E2E remains NOT_RUN because node_modules is absent.

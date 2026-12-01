@@ -82,3 +82,18 @@ wasm-gc. That is 300 tests that previously did not run at all.
 | Subqueries | UNSUPPORTED | structured `NotSupported` |
 | CTE / window functions | NOT_RUN | P3 |
 | Prepared statements | NOT_RUN | P3 |
+## CI enforcement
+
+The numbers above are only durable if a merge cannot regress them. The workflow has nine
+jobs; the ones this project added are:
+
+| Job | Enforces |
+|---|---|
+| `targets` (wasm-gc, wasm) | those targets check and test, and **fail when a target executes zero tests** |
+| `engine-isolation` | `src/engine` and `src/differential` check and test on a runner **without libduckdb**; the built bundle contains no `.wasm`, `@duckdb/`, `node:` import, `fetch`, or `process.env` |
+| `conformance-drift` | the dashboard is regenerated from the corpus run and must not differ |
+
+The zero-test guard exists because eleven files were gated with an unsatisfiable
+`["and", "native", "wasm-gc"]` condition and ran nowhere, which a green build did not
+reveal (`docs/BASELINE.md`). That defect has since been repaired; the guard stays so it
+cannot return.

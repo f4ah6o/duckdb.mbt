@@ -30,3 +30,10 @@ The workflow itself.
 ## Target matrix
 
 wasm-gc, wasm, js, native
+
+## Status: done
+
+The `targets` job runs wasm-gc and wasm and fails when a target executes zero tests.
+The `engine-isolation` job runs on a runner without libduckdb and asserts its absence,
+checks and tests src/engine there, runs the js differential snapshots, and enforces the
+bundle gate. Workflow YAML validated; 7 jobs.
