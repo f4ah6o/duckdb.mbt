@@ -47,7 +47,7 @@ extern "js" fn js_run_arrow_vectors(backend : Int32, sql : String) -> String =
   #|    "    }, reject);",
   #|    "});",
   #|    "const run = async () => {",
-  #|    "  const conn = await new Promise((res, rej) => js_connect(':memory:', backend, res, rej));",
+  #|    "  const conn = await new Promise((res, rej) => js_connect(':memory:', backend, '', res, rej));",
   #|    "  const handle = await new Promise((res, rej) => js_query_arrow(conn, sql, res, rej));",
   #|    "  const stream = js_arrow_to_stream(handle);",
   #|    "  const chunks = [];",

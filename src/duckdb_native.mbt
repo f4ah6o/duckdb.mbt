@@ -472,11 +472,14 @@ fn native_typed_error(
 }
 
 ///|
+/// `shared_worker_url` is browser-only and is ignored on this target.
 pub fn connect(
   on_ready~ : (Result[Connection, DuckDBError]) -> Unit,
   path~ : String = ":memory:",
   backend~ : JsBackend = JsBackend::Auto,
+  shared_worker_url~ : String? = None,
 ) -> Unit {
+  let _ = shared_worker_url
   touch_public_types(backend)
   let path_bytes = @encoding/utf8.encode(path)
   let conn = native_connect(path_bytes)
@@ -658,12 +661,15 @@ pub fn Config::set(
 }
 
 ///|
+/// `shared_worker_url` is browser-only and is ignored on this target.
 pub fn connect_with_config(
   on_ready~ : (Result[Connection, DuckDBError]) -> Unit,
   config : Config?,
   path~ : String = ":memory:",
   backend~ : JsBackend = JsBackend::Auto,
+  shared_worker_url~ : String? = None,
 ) -> Unit {
+  let _ = shared_worker_url
   touch_public_types(backend)
   match config {
     Some(cfg) => {

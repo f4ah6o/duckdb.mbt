@@ -292,6 +292,23 @@ expected to pass; Blob, List, Struct, and Map are expected to remain unsupported
 Cross-origin isolation may be required for future pthread/SharedArrayBuffer
 paths, but the current smoke check uses the MVP worker bundle.
 
+##### SharedWorker
+
+Serve `web/duckdb-shared-worker.js` at `/duckdb-shared-worker.js` on the page origin.
+Pass the same bridge URL from each tab:
+
+```mbt nocheck
+connect(
+  shared_worker_url=Some("/duckdb-shared-worker.js"),
+  on_ready=fn(_result) { () },
+)
+```
+
+The worker owns one engine. Each tab opens its own connection to the same tables.
+This mode is browser-only and does not support the pthreads bundle. Closing a tab
+closes only its port. Closing the last tab releases the in-memory engine. Leave
+`shared_worker_url` unset to keep the dedicated worker.
+
 ### JavaScript Limitations
 
 - **WASM Appender** - Not supported for WASM backend (use INSERT statements instead)

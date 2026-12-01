@@ -55,7 +55,7 @@ extern "js" fn js_run_stream_vectors(backend : Int32, sql : String) -> String =
   #|    "    }, reject);",
   #|    "});",
   #|    "const run = async () => {",
-  #|    "  const conn = await new Promise((res, rej) => js_connect(':memory:', backend, res, rej));",
+  #|    "  const conn = await new Promise((res, rej) => js_connect(':memory:', backend, '', res, rej));",
   #|    "  const stream = await new Promise((res, rej) => js_query_stream(conn, sql, res, rej));",
   #|    "  const emits = [];",
   #|    "  for (;;) {",

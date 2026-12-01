@@ -26,11 +26,14 @@ pub fn Appender::backend(self : Appender) -> Backend {
 }
 
 ///|
+/// `shared_worker_url` is browser-only and is ignored on this target.
 pub fn connect(
   on_ready~ : (Result[Connection, DuckDBError]) -> Unit,
   path~ : String = ":memory:",
   backend~ : JsBackend = JsBackend::Auto,
+  shared_worker_url~ : String? = None,
 ) -> Unit {
+  let _ = shared_worker_url
   let _ = path
   touch_public_types(backend)
   on_ready(Err(unsupported_target_error()))
@@ -268,12 +271,15 @@ pub fn Config::set(
 }
 
 ///|
+/// `shared_worker_url` is browser-only and is ignored on this target.
 pub fn connect_with_config(
   on_ready~ : (Result[Connection, DuckDBError]) -> Unit,
   config : Config?,
   path~ : String = ":memory:",
   backend~ : JsBackend = JsBackend::Auto,
+  shared_worker_url~ : String? = None,
 ) -> Unit {
+  let _ = shared_worker_url
   let _ = config
   let _ = path
   touch_public_types(backend)
