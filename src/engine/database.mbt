@@ -211,7 +211,10 @@ fn execute_select(
     None => source
   }
   let projected = project(filtered, stmt.items)
-  let limited = apply_limit(projected, stmt.limit, stmt.offset)
+  // ORDER BY resolves against the projected scope, so output aliases work. Sorting before
+  // LIMIT is what makes `ORDER BY x LIMIT n` return the n smallest, not an arbitrary n.
+  let ordered = apply_order_by(projected, stmt.order_by)
+  let limited = apply_limit(ordered, stmt.limit, stmt.offset)
   {
     names: limited.names,
     types: limited.types,
@@ -482,4 +485,95 @@ fn relation_to_chunks(
     start = start + length
   }
   chunks
+}
+
+///|
+/// Total ordering used for sorting. Never raises: a NULL is ordered explicitly, and two
+/// values of the same column share a type, so there is no incomparable case left.
+fn compare_for_sort(left : Scalar, right : Scalar, nulls_first : Bool) -> Int32 {
+  let left_null = left.is_null()
+  let right_null = right.is_null()
+  if left_null && right_null {
+    return 0
+  }
+  if left_null {
+    return if nulls_first { -1 } else { 1 }
+  }
+  if right_null {
+    return if nulls_first { 1 } else { -1 }
+  }
+  // `compare_scalars` raises on incomparable values; a sort must not, and two cells of one
+  // column share a type, so treating that as equal is safe and keeps the sort total.
+  compare_scalars(left, right) catch {
+    _ => 0
+  }
+}
+
+///|
+/// Sort a relation by ORDER BY keys.
+///
+/// Insertion sort over an index array: stable, allocation-light, and obviously correct.
+/// Result sets here are bounded by the corpus, and the moment a query makes this hot the
+/// fix is a merge sort behind the same comparator.
+fn apply_order_by(
+  rel : Relation,
+  keys : Array[OrderKey],
+) -> Relation raise EngineError {
+  if keys.length() == 0 || rel.row_count <= 1 {
+    return rel
+  }
+  let key_columns : Array[Column] = []
+  let descending : Array[Bool] = []
+  let nulls_first : Array[Bool] = []
+  for key in keys {
+    key_columns.push(eval_expr(rel, key.expr))
+    descending.push(key.descending)
+    // DuckDB's default is NULLS LAST in both directions (oracle-checked).
+    nulls_first.push(
+      match key.nulls_first {
+        Some(value) => value
+        None => false
+      },
+    )
+  }
+  let order : Array[Int32] = Array::makei(rel.row_count, fn(i) { i })
+  for i = 1; i < order.length(); i = i + 1 {
+    let current = order[i]
+    let mut j = i - 1
+    while j >= 0 {
+      let mut comparison = 0
+      for k = 0; k < key_columns.length(); k = k + 1 {
+        let a = key_columns[k].value_at(order[j])
+        let b = key_columns[k].value_at(current)
+        // NULL placement is absolute, not relative to the direction: DuckDB's default puts
+        // NULLs last for DESC too, so negating a NULL comparison would move them first.
+        let c = if a.is_null() || b.is_null() {
+          compare_for_sort(a, b, nulls_first[k])
+        } else if descending[k] {
+          -compare_for_sort(a, b, nulls_first[k])
+        } else {
+          compare_for_sort(a, b, nulls_first[k])
+        }
+        if c != 0 {
+          comparison = c
+          break
+        }
+      }
+      if comparison <= 0 {
+        break
+      }
+      order[j + 1] = order[j]
+      j = j - 1
+    }
+    order[j + 1] = current
+  }
+  let data : Array[Array[Scalar]] = []
+  for c = 0; c < rel.data.length(); c = c + 1 {
+    let column : Array[Scalar] = []
+    for source in order {
+      column.push(rel.data[c][source])
+    }
+    data.push(column)
+  }
+  { names: rel.names, types: rel.types, data, row_count: rel.row_count, }
 }

@@ -336,6 +336,76 @@
         "compareTypes": false,
         "compareNames": false
       }
+    },
+    {
+      "name": "order_asc",
+      "sql": "select x from (values (2), (1), (3)) as t(x) order by x",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "order_desc",
+      "sql": "select x from (values (2), (1), (3)) as t(x) order by x desc",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "order_nulls_default",
+      "sql": "select x from (values (2), (null), (1)) as t(x) order by x",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "order_nulls_first",
+      "sql": "select x from (values (2), (null), (1)) as t(x) order by x nulls first",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "order_limit",
+      "sql": "select x from (values (3), (1), (2)) as t(x) order by x limit 2",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "order_alias",
+      "sql": "select x as y from (values (2), (1)) as t(x) order by y desc",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "order_nulls_desc",
+      "sql": "select x from (values (2), (null), (1)) as t(x) order by x desc",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
     }
   ]
 }

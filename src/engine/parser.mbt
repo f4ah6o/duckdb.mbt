@@ -194,6 +194,7 @@ fn parse_statement(p : Parser) -> Statement {
       items: [Star],
       from: Some(ValuesRef(rows~, as_name=None, column_names=[])),
       where_: None,
+      order_by: [],
       limit: None,
       offset: None,
     })
@@ -215,6 +216,7 @@ fn parse_statement(p : Parser) -> Statement {
       items: [],
       from: None,
       where_: None,
+      order_by: [],
       limit: None,
       offset: None,
     })
@@ -232,9 +234,15 @@ fn parse_select(p : Parser) -> SelectStmt {
   }
   let from = if p.eat_keyword("from") { Some(parse_from(p)) } else { None }
   let where_ = if p.eat_keyword("where") { Some(parse_expr(p)) } else { None }
+  let order_by = if p.eat_keyword("order") {
+    p.expect_keyword("by")
+    parse_order_by(p)
+  } else {
+    []
+  }
   let limit = if p.eat_keyword("limit") { Some(parse_expr(p)) } else { None }
   let offset = if p.eat_keyword("offset") { Some(parse_expr(p)) } else { None }
-  { distinct, items, from, where_, limit, offset, }
+  { distinct, items, from, where_, order_by, limit, offset, }
 }
 
 ///|
@@ -721,4 +729,45 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       }
     }
   }
+}
+
+///|
+/// Parse `ORDER BY expr [ASC|DESC] [NULLS FIRST|LAST] [, ...]`.
+fn parse_order_by(p : Parser) -> Array[OrderKey] {
+  let keys : Array[OrderKey] = []
+  keys.push(parse_order_key(p))
+  while !p.failed() && p.eat_kind(Comma) {
+    keys.push(parse_order_key(p))
+  }
+  keys
+}
+
+///|
+/// Parse one ORDER BY key.
+fn parse_order_key(p : Parser) -> OrderKey {
+  let expr = parse_expr(p)
+  let descending = if p.eat_keyword("desc") {
+    true
+  } else {
+    ignore(p.eat_keyword("asc"))
+    false
+  }
+  let nulls_first = if p.eat_keyword("nulls") {
+    if p.eat_keyword("first") {
+      Some(true)
+    } else if p.eat_keyword("last") {
+      Some(false)
+    } else {
+      p.fail(
+        EngineError::parse_at(
+          "expected FIRST or LAST after NULLS",
+          p.peek().offset,
+        ),
+      )
+      None
+    }
+  } else {
+    None
+  }
+  { expr, descending, nulls_first, }
 }

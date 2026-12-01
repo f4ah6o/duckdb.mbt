@@ -82,6 +82,18 @@ pub(all) enum FromSource {
 }
 
 ///|
+/// One ORDER BY key.
+pub(all) struct OrderKey {
+  /// The sort expression, evaluated in the projected scope.
+  expr : Expr
+  /// Descending when true.
+  descending : Bool
+  /// Explicit NULL placement; `None` means the DuckDB default, which is NULLS LAST for
+  /// both directions (oracle-checked against DuckDB 2.0).
+  nulls_first : Bool?
+}
+
+///|
 /// A SELECT statement.
 pub(all) struct SelectStmt {
   /// `DISTINCT` requested. P1 reports this as not supported rather than ignoring it.
@@ -92,6 +104,8 @@ pub(all) struct SelectStmt {
   from : FromSource?
   /// Optional WHERE predicate.
   where_ : Expr?
+  /// ORDER BY keys, in priority order.
+  order_by : Array[OrderKey]
   /// Optional LIMIT expression (must evaluate to a non-negative integer).
   limit : Expr?
   /// Optional OFFSET expression.
