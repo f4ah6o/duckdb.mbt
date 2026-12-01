@@ -559,8 +559,11 @@ fn apply_order_by(
   let key_columns : Array[Column] = []
   let descending : Array[Bool] = []
   let nulls_first : Array[Bool] = []
+  let sort_schema : Schema = { names: rel.names, types: rel.types, }
   for key in keys {
-    key_columns.push(eval_expr(rel, key.expr))
+    // SORT keys bind before any comparison: an unknown column in ORDER BY must fail before the
+    // sort starts, not during the comparison that first touches it.
+    key_columns.push(eval_bound(rel, bind_expr(sort_schema, key.expr)))
     descending.push(key.descending)
     // DuckDB's default is NULLS LAST in both directions (oracle-checked).
     nulls_first.push(
