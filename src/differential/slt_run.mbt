@@ -75,12 +75,73 @@ pub fn SltReport::judged(self : SltReport) -> Int32 {
 }
 
 ///|
-/// Render one engine value the way SQLLogicTest writes it.
-fn slt_render(value : @engine.Scalar) -> String {
+/// Render a value the way one SQLLogicTest column type expects.
+///
+/// `R` columns hold floating point values written to three decimal places; comparing them as
+/// canonical text would fail on formatting alone and say nothing about the engine. `I` and `T`
+/// are exact and use the canonical form.
+fn slt_render_typed(value : @engine.Scalar, type_char : String) -> String {
   match value {
+    @engine.Scalar::Null => "NULL"
+    @engine.Scalar::Double(d) =>
+      if type_char == "R" {
+        format_three_decimals(d)
+      } else {
+        value.to_canonical_string()
+      }
     @engine.Scalar::Bool(b) => if b { "true" } else { "false" }
     other => other.to_canonical_string()
   }
+}
+
+///|
+/// Normalise a SQLLogicTest `R` expectation to three decimal places, textually.
+///
+/// The files write `3` where the value is 3.000, and rounding only our side would manufacture a
+/// mismatch out of formatting. Parsing is avoided on purpose: the differential package has no
+/// floating point parser and does not need one for padding and truncation.
+fn normalise_float_text(cell : String) -> String {
+  if cell == "NULL" {
+    return cell
+  }
+  let dot = cell.find(".")
+  let (whole, fraction) = match dot {
+    Some(index) => (cell[:index].to_owned(), cell[index + 1:].to_owned())
+    None => (cell, "")
+  }
+  let padded = if fraction.length() >= 3 {
+    fraction[:3].to_owned()
+  } else {
+    let mut padded_fraction = fraction
+    while padded_fraction.length() < 3 {
+      padded_fraction = padded_fraction + "0"
+    }
+    padded_fraction
+  }
+  whole + "." + padded
+}
+
+///|
+/// A double to exactly three decimal places, half away from zero, matching SQLLogicTest's `R`.
+fn format_three_decimals(value : Double) -> String {
+  let negative = value < 0.0
+  let magnitude = if negative { -value } else { value }
+  let scaled = magnitude * 1000.0 + 0.5
+  let whole = scaled.to_int64()
+  let integer_part = whole / 1000L
+  let fraction = whole % 1000L
+  let sign = if negative { "-" } else { "" }
+  let frac_text = fraction.to_string()
+  let padded = if fraction < 100L {
+    if fraction < 10L {
+      "00" + frac_text
+    } else {
+      "0" + frac_text
+    }
+  } else {
+    frac_text
+  }
+  sign + integer_part.to_string() + "." + padded
 }
 
 ///|
@@ -139,7 +200,7 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
       Query(sql, types, expected) =>
         // Float formatting is a separate problem from query semantics; comparing it as text
         // would produce mismatches that say nothing about the engine.
-        if types.contains("R") || types.contains("?") {
+        if types.contains("?") {
           report.record(Skipped("query type " + types))
         } else {
           match db.execute(sql) {
@@ -154,17 +215,43 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                 for r = 0; r < chunk.row_count; r = r + 1 {
                   let row : Array[String] = []
                   for c = 0; c < chunk.columns.length(); c = c + 1 {
-                    row.push(slt_render(chunk.value_at(r, c)))
+                    // One character per column in the type string.
+                    let type_char = if c < types.length() {
+                      let chars = types.to_array()
+                      chars[c].to_string()
+                    } else {
+                      "I"
+                    }
+                    row.push(slt_render_typed(chunk.value_at(r, c), type_char))
                   }
                   actual.push(row)
                 }
               }
-              if actual.length() != expected.length() {
+              // SQLLogicTest's `R` means "compare as floats rounded to three decimals", applied
+              // to BOTH sides. The files often write `3` where the value is 3.000, so normalising
+              // only our side would manufacture a mismatch out of formatting.
+              let normalised : Array[Array[String]] = []
+              let type_chars = types.to_array()
+              for i = 0; i < expected.length(); i = i + 1 {
+                let row : Array[String] = []
+                for c = 0; c < expected[i].length(); c = c + 1 {
+                  let cell = expected[i][c]
+                  let is_float = c < type_chars.length() &&
+                    type_chars[c].to_string() == "R"
+                  if is_float && cell != "NULL" {
+                    row.push(normalise_float_text(cell))
+                  } else {
+                    row.push(cell)
+                  }
+                }
+                normalised.push(row)
+              }
+              if actual.length() != normalised.length() {
                 report.record(
                   Mismatched(
                     sql +
                     ": " +
-                    expected.length().to_string() +
+                    normalised.length().to_string() +
                     " rows expected, " +
                     actual.length().to_string() +
                     " returned",
@@ -172,12 +259,12 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                 )
               } else {
                 let mut same = true
-                for i = 0; i < expected.length(); i = i + 1 {
-                  if actual[i].length() != expected[i].length() {
+                for i = 0; i < normalised.length(); i = i + 1 {
+                  if actual[i].length() != normalised[i].length() {
                     same = false
                   } else {
-                    for c = 0; c < expected[i].length(); c = c + 1 {
-                      if actual[i][c] != expected[i][c] {
+                    for c = 0; c < normalised[i].length(); c = c + 1 {
+                      if actual[i][c] != normalised[i][c] {
                         same = false
                       }
                     }
@@ -186,7 +273,28 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                 if same {
                   report.record(Passed)
                 } else {
-                  report.record(Mismatched(sql + ": rows differ"))
+                  // Name the first differing cell: "rows differ" is a symptom, not a diagnosis.
+                  let mut detail = sql + ": rows differ"
+                  let mut reported = false
+                  for i = 0; i < normalised.length() && !reported; i = i + 1 {
+                    if actual[i].length() == normalised[i].length() {
+                      for c = 0; c < normalised[i].length(); c = c + 1 {
+                        if !reported && actual[i][c] != normalised[i][c] {
+                          detail = sql +
+                            ": row " +
+                            (i + 1).to_string() +
+                            " column " +
+                            (c + 1).to_string() +
+                            " expected " +
+                            normalised[i][c] +
+                            ", got " +
+                            actual[i][c]
+                          reported = true
+                        }
+                      }
+                    }
+                  }
+                  report.record(Mismatched(detail))
                 }
               }
             }

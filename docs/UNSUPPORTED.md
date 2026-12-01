@@ -8,7 +8,7 @@ by how many judged steps implementing it would unblock, which is the only rankin
 can actually justify.
 
 ```
-SQLLOGICTEST judged=123 pass=33 mismatch=0 unsupported=90 skip=134
+SQLLOGICTEST judged=129 pass=36 mismatch=1 unsupported=92 skip=128
 ```
 
 | Feature | Steps refused | Representative statement |
@@ -16,6 +16,7 @@ SQLLOGICTEST judged=123 pass=33 mismatch=0 unsupported=90 skip=134
 | `parse: unexpected trailing input` | 80 | `SELECT approx_quantile(x, 0.5) FROM (VALUES (0.25::DECIMAL(18,2)), (0.25), (0.25)) v(x);` |
 | `parse: expected (` | 3 | `CREATE TABLE integers AS SELECT i%5 as even_groups, log(1 + i*i)::int as skewed_groups  FROM range(10000) t(i);` |
 | `parse: expected )` | 2 | `SELECT COUNT(*), COUNT(1), COUNT(i), COUNT(COALESCE(i, 1)), COUNT(DISTINCT i), COUNT(DISTINCT 1) FROM integers` |
+| `GROUP BY expression` | 2 | `SELECT b % 2 AS f, SUM(a) FROM test GROUP BY f ORDER BY f;` |
 | `parse: unexpected character '['` | 1 | `SELECT approx_quantile(x, 0.5), typeof(approx_quantile(x, 0.5)), approx_quantile(x, [0.5]), quantile_cont(x, 0.5) FROM (VALUES (1.5::DECIMAL(4,1)), (2.5), (3.5)` |
 | `parse: expected TABLE` | 1 | `CREATE SEQUENCE seq;` |
 | `DISTINCT inside an aggregate` | 1 | `SELECT COUNT(*), COUNT(1), COUNT(100), COUNT(NULL), COUNT(DISTINCT 1)` |
@@ -24,7 +25,7 @@ SQLLOGICTEST judged=123 pass=33 mismatch=0 unsupported=90 skip=134
 
 ## How to read this
 
-judged=123, of which 90 were refused. 134 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
+judged=129, of which 92 were refused. 128 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
 excluded from the ratio, not hidden inside it.
 
 A large `parser` cluster usually means one missing construct, not ninety separate gaps: several

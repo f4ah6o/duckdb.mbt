@@ -115,7 +115,19 @@ def emit(files):
             elif kind == "skip":
                 lines.append("        Skipped(" + moonbit_string(step["reason"]) + "),")
             else:
-                rows = ", ".join("[" + ", ".join(moonbit_string(v) for v in row.split()) + "]" for row in step["expected"])
+                # SQLLogicTest results are a whitespace-separated value stream, reflowed into
+                # rows by the number of result columns. Splitting per line produced rows of the
+                # wrong width whenever a file wrapped a multi-column row across lines -- which
+                # showed up as "2 rows expected, 1 returned" for a query with two columns.
+                width = max(1, len(step["types"]))
+                tokens = [v for line in step["expected"] for v in line.split()]
+                grouped = [
+                    tokens[i : i + width] for i in range(0, len(tokens), width)
+                ]
+                rows = ", ".join(
+                    "[" + ", ".join(moonbit_string(v) for v in row) + "]"
+                    for row in grouped
+                )
                 lines.append("        Query(")
                 lines.append("          " + moonbit_string(step["sql"]) + ",")
                 lines.append("          " + moonbit_string(step["types"]) + ",")
