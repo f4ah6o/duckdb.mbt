@@ -272,6 +272,11 @@ pub fn infer_expr_type(
         infer_expr_type(rel, left),
         infer_expr_type(rel, right),
       )
+    // Aggregates are executed by the aggregate path, never by per-row evaluation.
+    Aggregate(..) =>
+      raise EngineError::Binder(
+        message="aggregate functions are only allowed in the select list of an aggregated query",
+      )
   }
 }
 
@@ -331,5 +336,9 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
       }
       column_from_scalars(result_type, values)
     }
+    Aggregate(..) =>
+      raise EngineError::Binder(
+        message="aggregate functions are only allowed in the select list of an aggregated query",
+      )
   }
 }

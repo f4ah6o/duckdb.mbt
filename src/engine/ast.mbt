@@ -43,6 +43,22 @@ pub(all) enum BinaryOp {
 }
 
 ///|
+/// Aggregate functions implemented so far.
+#derive(Eq, Debug)
+pub(all) enum AggFunc {
+  /// `COUNT(*)` or `COUNT(expr)`.
+  Count
+  /// `SUM(expr)`.
+  Sum
+  /// `MIN(expr)`.
+  Min
+  /// `MAX(expr)`.
+  Max
+  /// `AVG(expr)`.
+  Avg
+}
+
+///|
 /// A parsed expression, before types are known.
 pub(all) enum Expr {
   /// A literal. `Null` carries `LogicalType::Null`.
@@ -57,6 +73,8 @@ pub(all) enum Expr {
   Cast(expr~ : Expr, target~ : LogicalType)
   /// `expr IS NULL` / `expr IS NOT NULL`.
   IsNull(expr~ : Expr, negated~ : Bool)
+  /// An aggregate call. `arg` is `None` only for `COUNT(*)`.
+  Aggregate(func~ : AggFunc, arg~ : Expr?, distinct~ : Bool)
 }
 
 ///|
@@ -106,6 +124,8 @@ pub(all) struct SelectStmt {
   where_ : Expr?
   /// ORDER BY keys, in priority order.
   order_by : Array[OrderKey]
+  /// GROUP BY expressions. Only plain column references are supported in P2.
+  group_by : Array[Expr]
   /// Optional LIMIT expression (must evaluate to a non-negative integer).
   limit : Expr?
   /// Optional OFFSET expression.

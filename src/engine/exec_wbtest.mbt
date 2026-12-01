@@ -158,3 +158,56 @@ test "order by sorts and places NULLs last by default" {
     content="1 ; 2",
   )
 }
+
+///|
+test "between and in desugar to comparisons with correct NULL behaviour" {
+  let db = Database::new()
+  inspect(text_of(run(db, "select 2 between 1 and 3 as a")), content="true")
+  inspect(
+    text_of(run(db, "select 2 not between 1 and 3 as a")),
+    content="false",
+  )
+  inspect(text_of(run(db, "select null between 1 and 3 as a")), content="NULL")
+  inspect(text_of(run(db, "select 2 in (1, 2, 3) as a")), content="true")
+  inspect(text_of(run(db, "select 2 not in (1, 3) as a")), content="true")
+  // `NULL IN (...)` is NULL, not false: the OR chain must keep three-valued logic.
+  inspect(text_of(run(db, "select null in (1, 2) as a")), content="NULL")
+}
+
+///|
+test "aggregates: counts, empty input, and NULL grouping keys" {
+  let db = Database::new()
+  inspect(
+    text_of(run(db, "select count(*) as n from (values (1), (2), (3)) as t(x)")),
+    content="3",
+  )
+  // COUNT(expr) skips NULLs; COUNT(*) does not.
+  inspect(
+    text_of(
+      run(db, "select count(x) as n from (values (1), (null), (2)) as t(x)"),
+    ),
+    content="2",
+  )
+  // An aggregated query without GROUP BY still returns one row over empty input.
+  inspect(
+    text_of(run(db, "select sum(x) as s from (values (1)) as t(x) where x > 5")),
+    content="NULL",
+  )
+  // NULL is a grouping key like any other, and groups together.
+  inspect(
+    text_of(
+      run(
+        db, "select x, count(*) as n from (values (1), (null), (null)) as t(x) group by x order by x",
+      ),
+    ),
+    content="1|1 ; NULL|2",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select min(x) as lo, max(x) as hi from (values (3), (1), (2)) as t(x)",
+      ),
+    ),
+    content="1|3",
+  )
+}

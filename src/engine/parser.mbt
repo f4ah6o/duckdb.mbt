@@ -195,6 +195,7 @@ fn parse_statement(p : Parser) -> Statement {
       from: Some(ValuesRef(rows~, as_name=None, column_names=[])),
       where_: None,
       order_by: [],
+      group_by: [],
       limit: None,
       offset: None,
     })
@@ -217,6 +218,7 @@ fn parse_statement(p : Parser) -> Statement {
       from: None,
       where_: None,
       order_by: [],
+      group_by: [],
       limit: None,
       offset: None,
     })
@@ -234,6 +236,12 @@ fn parse_select(p : Parser) -> SelectStmt {
   }
   let from = if p.eat_keyword("from") { Some(parse_from(p)) } else { None }
   let where_ = if p.eat_keyword("where") { Some(parse_expr(p)) } else { None }
+  let group_by = if p.eat_keyword("group") {
+    p.expect_keyword("by")
+    parse_expr_list(p)
+  } else {
+    []
+  }
   let order_by = if p.eat_keyword("order") {
     p.expect_keyword("by")
     parse_order_by(p)
@@ -242,7 +250,7 @@ fn parse_select(p : Parser) -> SelectStmt {
   }
   let limit = if p.eat_keyword("limit") { Some(parse_expr(p)) } else { None }
   let offset = if p.eat_keyword("offset") { Some(parse_expr(p)) } else { None }
-  { distinct, items, from, where_, order_by, limit, offset, }
+  { distinct, items, from, where_, order_by, group_by, limit, offset, }
 }
 
 ///|
@@ -553,11 +561,38 @@ fn parse_comparison(p : Parser) -> Expr {
       Binary(op~, left~, right~)
     }
     None =>
-      // `IS [NOT] NULL` binds tighter than AND/OR but looser than comparison.
+      // Each of these binds like a comparison operator, so they are all handled here rather
+      // than at a lower precedence level.
       if p.eat_keyword("is") {
         let negated = p.eat_keyword("not")
         p.expect_keyword("null")
         IsNull(expr=left, negated~)
+      } else if p.eat_keyword("between") {
+        let low = parse_additive(p)
+        p.expect_keyword("and")
+        let high = parse_additive(p)
+        desugar_between(left, low, high, false)
+      } else if p.at_keyword("not") {
+        // After a complete operand, NOT must introduce NOT BETWEEN or NOT IN.
+        ignore(p.bump())
+        if p.eat_keyword("between") {
+          let low = parse_additive(p)
+          p.expect_keyword("and")
+          let high = parse_additive(p)
+          desugar_between(left, low, high, true)
+        } else if p.eat_keyword("in") {
+          desugar_in(p, left, true)
+        } else {
+          p.fail(
+            EngineError::parse_at(
+              "expected BETWEEN or IN after NOT",
+              p.peek().offset,
+            ),
+          )
+          left
+        }
+      } else if p.eat_keyword("in") {
+        desugar_in(p, left, false)
       } else {
         left
       }
@@ -693,6 +728,13 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       Literal(value=Scalar::Null, logical_type=LogicalType::Null)
     }
     _ => {
+      match aggregate_from_keyword(lower) {
+        Some(func) => {
+          ignore(p.bump())
+          return parse_aggregate(p, func)
+        }
+        None => ()
+      }
       // A bare clause keyword is not a column reference. Reporting it here keeps
       // `select from` a parser error like DuckDB's, instead of a later catalog error
       // about a column literally named "from".
@@ -770,4 +812,111 @@ fn parse_order_key(p : Parser) -> OrderKey {
     None
   }
   { expr, descending, nulls_first, }
+}
+
+///|
+/// Desugar `a BETWEEN low AND high` into `a >= low AND a <= high`.
+///
+/// Desugaring keeps one implementation of comparison in the evaluator, so three-valued
+/// logic and NULL propagation come for free instead of being reimplemented here.
+fn desugar_between(
+  left : Expr,
+  low : Expr,
+  high : Expr,
+  negated : Bool,
+) -> Expr {
+  let lower = Binary(op=GtEq, left~, right=low)
+  let upper = Binary(op=LtEq, left~, right=high)
+  let both = Binary(op=And, left=lower, right=upper)
+  if negated {
+    Unary(op=Not, operand=both)
+  } else {
+    both
+  }
+}
+
+///|
+/// Desugar `a IN (x, y, ...)` into `a = x OR a = y OR ...`.
+///
+/// The OR chain reproduces SQL's NULL rule without special casing: `1 IN (NULL)` becomes
+/// `1 = NULL`, which is NULL, and OR then follows the three-valued table.
+fn desugar_in(p : Parser, left : Expr, negated : Bool) -> Expr {
+  p.expect_kind(LParen, "(")
+  if p.at_keyword("select") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="IN (subquery)",
+        detail="subqueries are scheduled for P3",
+      ),
+    )
+    return left
+  }
+  let items : Array[Expr] = []
+  while !p.failed() && !p.at_kind(RParen) {
+    items.push(parse_expr(p))
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  if items.length() == 0 {
+    p.fail(
+      EngineError::parse_at("IN requires at least one value", p.peek().offset),
+    )
+    return left
+  }
+  let mut combined = Binary(op=Eq, left~, right=items[0])
+  for i = 1; i < items.length(); i = i + 1 {
+    let matched = Binary(op=Eq, left~, right=items[i])
+    combined = Binary(op=Or, left=combined, right=matched)
+  }
+  if negated {
+    Unary(op=Not, operand=combined)
+  } else {
+    combined
+  }
+}
+
+///|
+/// Parse a comma-separated expression list.
+fn parse_expr_list(p : Parser) -> Array[Expr] {
+  let items : Array[Expr] = []
+  items.push(parse_expr(p))
+  while !p.failed() && p.eat_kind(Comma) {
+    items.push(parse_expr(p))
+  }
+  items
+}
+
+///|
+/// Aggregate function names recognised by the parser.
+fn aggregate_from_keyword(word : String) -> AggFunc? {
+  match word {
+    "count" => Some(AggFunc::Count)
+    "sum" => Some(AggFunc::Sum)
+    "min" => Some(AggFunc::Min)
+    "max" => Some(AggFunc::Max)
+    "avg" => Some(AggFunc::Avg)
+    _ => None
+  }
+}
+
+///|
+/// Parse `func([DISTINCT] expr|*)`.
+fn parse_aggregate(p : Parser, func : AggFunc) -> Expr {
+  p.expect_kind(LParen, "(")
+  let distinct = p.eat_keyword("distinct")
+  if p.at_kind(Star) {
+    ignore(p.bump())
+    p.expect_kind(RParen, ")")
+    if func != AggFunc::Count {
+      p.fail(
+        EngineError::parse_at("'*' is only valid for COUNT", p.peek().offset),
+      )
+    }
+    return Aggregate(func~, arg=None, distinct~)
+  }
+  let arg = parse_expr(p)
+  p.expect_kind(RParen, ")")
+  Aggregate(func~, arg=Some(arg), distinct~)
 }

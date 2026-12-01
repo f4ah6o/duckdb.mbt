@@ -13,11 +13,15 @@ pub fn cast_scalar(Scalar, LogicalType, LogicalType) -> Scalar raise EngineError
 
 pub fn column_from_scalars(LogicalType, Array[Scalar]) -> Column
 
+pub fn contains_aggregate(Expr) -> Bool
+
 pub let engine_default_vector_size : Int32
 
 pub fn eval_binary_scalar(BinaryOp, Scalar, Scalar, LogicalType) -> Scalar raise EngineError
 
 pub fn eval_expr(Relation, Expr) -> Column raise EngineError
+
+pub fn execute_aggregate(Relation, Array[SelectItem], Array[Expr]) -> Relation raise EngineError
 
 pub fn infer_expr_type(Relation, Expr) -> LogicalType raise EngineError
 
@@ -46,6 +50,15 @@ pub fn EngineError::message(Self) -> String
 pub fn EngineError::parse_at(String, Int32) -> Self
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum AggFunc {
+  Count
+  Sum
+  Min
+  Max
+  Avg
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum BinaryOp {
   Add
@@ -132,6 +145,7 @@ pub(all) enum Expr {
   Binary(op~ : BinaryOp, left~ : Expr, right~ : Expr)
   Cast(expr~ : Expr, target~ : LogicalType)
   IsNull(expr~ : Expr, negated~ : Bool)
+  Aggregate(func~ : AggFunc, arg~ : Expr?, distinct~ : Bool)
 }
 
 pub(all) enum FromSource {
@@ -213,6 +227,7 @@ pub(all) struct SelectStmt {
   from : FromSource?
   where_ : Expr?
   order_by : Array[OrderKey]
+  group_by : Array[Expr]
   limit : Expr?
   offset : Expr?
 }
