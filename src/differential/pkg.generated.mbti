@@ -69,10 +69,17 @@ pub(all) enum Ordering {
 pub(all) struct RecordedCase {
   id : String
   names : Array[String]
+  setup_outcomes : Array[StepOutcome]
   types : Array[String]
   rows : Array[Array[@engine.Scalar]]
   error : @engine.ErrorCategory?
   unsupported : String?
+}
+
+#derive(Eq)
+pub(all) enum StepOutcome {
+  Succeeded
+  Failed(@engine.ErrorCategory)
 }
 
 pub(all) enum Verdict {
