@@ -2,40 +2,55 @@
 
 ## Current policy
 
-**SQL feature expansion is paused.** Adding JOIN, subqueries, or file formats on top of a
-row-oriented, fully-materialized, AST-executing engine would bake today's shortcuts into
-every future feature. The next work hardens the execution engine and the verification that
-guards it.
+**Large SQL feature expansion is paused** — JOIN, window functions, subqueries, Parquet. The
+engine is being rebuilt underneath the verification harness first, and every claim below is
+either backed by a test or marked as not done.
 
-## Order of work
+## Where the correction plan stands
 
-1. **CI stabilization** — Playwright mirror failures, required checks, dashboard and oracle
-   provenance consistency.
-2. **Oracle / comparator hardening** — exact HUGEINT and DECIMAL observation, multi-statement
-   state comparison, chunk-size independence, fault injection.
-3. **Typed columnar storage** — replace `Array[Array[Scalar]]` with typed columns.
-4. **Binder and logical plan** — separate name resolution, type inference, and implicit casts
-   from evaluation; introduce a plan between AST and execution.
-5. **Pull-based chunk execution** — `next_chunk()` instead of materializing whole relations,
-   so `LIMIT` stops early and intermediates stay bounded.
-6. **Cross-target differential verification** — the existing harness, extended to every
-   target and to optimized-vs-unoptimized once an optimizer exists.
-7. **Benchmark baseline** — measurement starts now, not at P7.
-8. **Experimental `Backend::Pure`** — integrated with the public API early, never a silent
-   fallback.
-9. **SQL feature expansion** — JOIN, subqueries, window functions.
-10. **Parquet / Arrow / compression**.
+| # | Item | State | Evidence |
+|---|---|---|---|
+| 1 | Strict type and column-name comparison | **done** | recordings carry `DESCRIBE` schema; `compare_types`/`compare_names` default to true; an observer that reports no types yields `UNSUPPORTED` rather than a pass |
+| 2 | Exact HUGEINT and DECIMAL | **done** | `BigInt`-backed `HugeInt`/`Decimal`; integer `SUM` returns HUGEINT; decimal literals typed as DuckDB types them; no path routes either through `Double` |
+| 3 | Per-statement differential verification | **done** | setup outcomes recorded and compared; a differing class names the statement |
+| 4 | Comparator self-verification | **done** | ten injected faults, each asserted to fail; one control asserted to pass |
+| 5 | Unified oracle version | **done** | recordings and the live lane are both DuckDB 2.0.1; the 1.5.6 lane classifies differences per case |
+| 12 | Benchmark baseline | **done** | `benchmarks/baseline.json`, `BENCHMARKS.md` |
+| 6 | Typed columnar storage | **partial** | relations are typed columns; predicate and aggregate boxing removed (2.96x, 5.0x). Cast and unary still build a `Scalar` per row |
+| 7 | Independent binder | **partial** | `bind_expr` resolves names and types before execution for WHERE, projection, ORDER BY and aggregate items. Implicit casts are still applied during evaluation |
+| 8 | Logical and physical plans | **partial** | `LogicalPlan` lowered by `compile_physical`; the AST path survives as `execute_reference`. No optimizer, so optimized-vs-unoptimized verification is not meaningful yet |
+| 9 | Pull-based vectorised execution | **partial** | `Database::stream` + `next_chunk()` for scan/filter/limit. ORDER BY, GROUP BY, DISTINCT and OFFSET refuse rather than pretend |
+| 10 | O(n log n) sort | **done** | stable merge sort; 283x on the previous worst case |
+| 11 | SQLLogicTest ingestion | **partial** | 10 DuckDB files ingested and classified; both ratios published; task list generated. Coverage is small and `SKIP` is large |
+| 13 | CI stabilization | **done** | the four native failures were investigated and proved a header mismatch; browser lanes promoted to required; the macOS gap is declared |
+| 14 | Documentation and implementation alignment | **in progress** | dashboards, benchmark tables and the unsupported list are generated; this file and `ARCHITECTURE.md` are maintained by hand and drift |
 
-The earlier P0–P7 phase table is in git history; this ordering supersedes it.
+**Not started:** the optimizer and its off-switch, streaming for blocking operators, the Pure
+Backend, and any large SQL feature.
+
+## Order of remaining work
+
+1. **Streaming blocking operators** — ORDER BY and GROUP BY are why the pull-based path refuses
+   most queries. Until they stream, "pull-based execution" is a narrow claim.
+2. **Optimizer with an off-switch** — the physical plan exists to be rewritten; nothing rewrites
+   it. The off-switch is what makes optimized-vs-unoptimized verification possible.
+3. **Finish removing boxing** — casts and unary operators still build a `Scalar` per row.
+4. **Widen SQLLogicTest ingestion** — ten files is a sample, not coverage, and `SKIP` is half the
+   corpus.
+5. **Pure Backend integration**, then SQL feature expansion.
 
 ## Non-goals (deferred, not forbidden)
 
-`.duckdb` file-format compatibility, C/C++ ABI compatibility, native extensions, WAL and
-crash recovery, distributed execution, full MVCC, byte-exact `EXPLAIN` output, byte-exact
-error messages.
+`.duckdb` file-format compatibility, C/C++ ABI compatibility, native extensions, WAL and crash
+recovery, distributed execution, full MVCC, byte-exact `EXPLAIN` output, byte-exact error
+messages.
 
 ## Compatibility policy
 
-Compatibility is never inferred from one passing example. The denominator is the applicable
-reference corpus, and `UNSUPPORTED` / `NOT_RUN` stay visible in the dashboard.
+Two numbers are published, never one: the hand-written corpus (a denominator this project chose)
+and DuckDB's own SQLLogicTest files (one it did not). `UNSUPPORTED`, `SKIP` and `NOT_RUN` stay
+visible in the dashboard; a step nobody ran is not evidence in either direction.
+
+Compatibility is never inferred from one passing example, and no number is restated by hand where
+it can be generated.
 
