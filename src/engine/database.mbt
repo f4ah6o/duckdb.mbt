@@ -77,6 +77,34 @@ pub fn Database::execute(
 }
 
 ///|
+/// Execute a statement through the reference path: the AST walked directly, no plan.
+///
+/// Kept deliberately. A plan is only trustworthy if there is something to compare it against,
+/// and this is that something.
+pub fn Database::execute_reference(
+  self : Database,
+  sql : String,
+) -> Result[QueryOutput, EngineError] {
+  match parse_sql(sql) {
+    Err(error) => Err(error)
+    Ok(statement) =>
+      match statement {
+        Select(stmt) =>
+          Ok(execute_select_reference(self, stmt)) catch {
+            error => Err(error)
+          }
+        _ =>
+          Err(
+            EngineError::NotSupported(
+              feature="reference path for non-SELECT statement",
+              detail="the reference path executes SELECT only",
+            ),
+          )
+      }
+  }
+}
+
+///|
 fn execute_statement(
   db : Database,
   statement : Statement,
@@ -212,7 +240,33 @@ fn find_name(names : Array[String], name : String) -> Int32? {
 
 ///|
 /// Run a SELECT.
+
+///|
+/// Execute a SELECT by planning first, then running the plan.
+///
+/// The AST is not walked during execution any more: `plan_select` binds it into a
+/// `LogicalPlan`, and `execute_plan` walks that. The previous direct path is kept as
+/// `execute_select_reference`, so the two can be compared and so a bug has a witness.
 fn execute_select(
+  db : Database,
+  stmt : SelectStmt,
+) -> QueryOutput raise EngineError {
+  let plan = plan_select(db, stmt)
+  let result = execute_plan(plan)
+  {
+    names: result.names,
+    types: result.types,
+    chunks: relation_to_chunks(result, db.vector_size),
+  }
+}
+
+///|
+/// The original AST-walking SELECT path, kept as a reference.
+///
+/// P0 item 8 asks for a reference execution route that does not depend on the plan. It is the
+/// witness that the plan produces the same answers, and it is what `Database::execute_reference`
+/// runs.
+fn execute_select_reference(
   db : Database,
   stmt : SelectStmt,
 ) -> QueryOutput raise EngineError {

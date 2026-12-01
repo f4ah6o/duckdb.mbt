@@ -28,6 +28,8 @@ pub fn eval_expr(Relation, Expr) -> Column raise EngineError
 
 pub fn execute_aggregate(Relation, Array[SelectItem], Array[Expr]) -> Relation raise EngineError
 
+pub fn execute_plan(LogicalPlan) -> Relation raise EngineError
+
 pub fn infer_expr_type(Relation, Expr) -> LogicalType raise EngineError
 
 pub fn logical_type_from_keyword(String) -> LogicalType?
@@ -37,6 +39,12 @@ pub fn logical_type_is_supported(LogicalType) -> Bool
 pub fn parse_numeric_literal(String) -> Result[(Scalar, LogicalType), EngineError]
 
 pub fn parse_sql(String) -> Result[Statement, EngineError]
+
+pub fn plan_output_names(LogicalPlan) -> Array[String] raise EngineError
+
+pub fn plan_output_types(LogicalPlan) -> Array[LogicalType] raise EngineError
+
+pub fn plan_select(Database, SelectStmt) -> LogicalPlan raise EngineError
 
 pub fn tokenize(String) -> Result[Array[Token], EngineError]
 
@@ -149,6 +157,7 @@ pub(all) struct Database {
   vector_size : Int32
 }
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
+pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::find_table(Self, String) -> Table?
 pub fn Database::new() -> Self
 pub fn Database::stream(Self, String) -> Result[ChunkStream, EngineError]
@@ -187,6 +196,16 @@ pub(all) enum FromSource {
   ValuesRef(rows~ : Array[Array[Expr]], as_name~ : String?, column_names~ : Array[String])
 }
 
+pub(all) enum LogicalPlan {
+  PScan(Relation)
+  PFilter(LogicalPlan, BoundExpr)
+  PProject(LogicalPlan, Array[PlanItem])
+  PAggregate(LogicalPlan, Array[SelectItem], Array[Expr])
+  PSort(LogicalPlan, Array[PlanSortKey])
+  PLimit(LogicalPlan, Int32, Int32)
+}
+pub fn LogicalPlan::describe(Self) -> String
+
 #derive(Eq, @debug.Debug)
 pub(all) enum LogicalType {
   Boolean
@@ -220,6 +239,17 @@ pub(all) struct Parser {
   tokens : Array[Token]
   pos : @ref.Ref[Int32]
   err : @ref.Ref[EngineError?]
+}
+
+pub(all) struct PlanItem {
+  bound : BoundExpr
+  name : String
+}
+
+pub(all) struct PlanSortKey {
+  bound : BoundExpr
+  descending : Bool
+  nulls_first : Bool
 }
 
 pub(all) struct QueryOutput {
