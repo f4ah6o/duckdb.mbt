@@ -1,0 +1,11 @@
+// Engine benchmark: measures the Pure engine itself, with no DuckDB involved.
+//
+// Why this exists: the storage rewrite (P0 items 6-10) must be shown to help, not asserted
+// to. These numbers are the baseline that rewrite is measured against, and they are recorded
+// before it starts rather than reconstructed afterwards from memory.
+import {
+  "f4ah6o/duckdb/engine",
+  "moonbitlang/core/bench",
+}
+
+pkgtype(kind: "executable")

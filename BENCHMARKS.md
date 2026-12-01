@@ -1,10 +1,53 @@
 # Benchmarks
 
+## Baseline captured (2026-12-02)
+
+Recorded by `node scripts/bench_baseline.mjs` into `benchmarks/baseline.json`, with the machine,
+toolchain, and units stored alongside the numbers. **Units are microseconds.**
+
+| Workload | Rows | native | js |
+|---|---|---|---|
+| load (`INSERT`, 500-row batches) | 100 000 | 193 896 | 133 489 |
+| `count(*)` | 100 000 | 3 182 | 5 302 |
+| `count(*) WHERE a % 3 = 0` | 100 000 | 27 632 | 40 610 |
+| `GROUP BY b` (97 groups) | 100 000 | 49 136 | 56 213 |
+| `LIMIT 10` | 100 000 | 4 727 | 9 574 |
+
+### ORDER BY is quadratic, and the baseline proves it
+
+| Rows | `ORDER BY a` (already sorted) | `ORDER BY a DESC` (worst case) |
+|---|---|---|
+| 500 | 139 | 21 415 |
+| 1 000 | 264 | 81 877 |
+| 2 000 | 552 | 334 610 |
+| 4 000 | 1 076 | 1 349 439 |
+
+Doubling the row count roughly quadruples the worst-case sort time, while the already-sorted
+input stays linear. That is insertion sort behaving exactly as insertion sort does: O(n) on
+ordered input, O(n^2) on reversed. The first version of this benchmark measured only the sorted
+case and reported a linear curve, which would have made the rewrite look unnecessary.
+
+`ORDER BY` on 100 000 rows is therefore not measurable at all today -- it would take hours --
+which is why the sort ladder stops at 4 000.
+
+### Not measured, and why
+
+| Metric | State |
+|---|---|
+| DuckDB-Wasm comparison | **NOT RUN.** No `@duckdb/duckdb-wasm` installed here and no browser harness available offline. No comparative claim is made. |
+| Peak memory | **NOT RUN** for the engine (the binding-level `appender_bench` measures RSS; the engine benchmark does not). |
+| GC overhead | **NOT RUN.** |
+| Main-thread blocking | **NOT RUN.** |
+| Time to first chunk | **NOT RUN** -- impossible by construction until execution is pull-based (item 9). Every result is materialised in full before the first row is returned. |
+| Bundle size | Recorded in `baseline.json` (`bundle.engineDemoJsBytes`). |
+
+That last row is the important one: a metric that cannot exist yet is not a gap in measurement,
+it is a gap in the architecture, and item 9 is what creates it.
+
 ## Status
 
-No benchmark numbers are published yet. This file defines the methodology so that later
-numbers are reproducible and comparable, and makes explicit that no performance claim in
-this project is currently backed by measurement.
+Numbers are now published, and they are unflattering. That is the point: the storage rewrite
+(P0 items 6-10) has a baseline to beat rather than an assertion to defend.
 
 ## Rules
 
@@ -13,15 +56,13 @@ this project is currently backed by measurement.
    the browser baseline under identical data and comparable conditions.
 3. Never publish a superiority claim without the command, dataset, machine, and browser
    versions.
+4. A metric that cannot be measured yet is reported as such, never as a pass.
 
-## Metrics to collect (P7)
+## Reproducing
 
-Cold startup, warm startup, compressed and uncompressed bundle size, peak memory, query
-latency, throughput, time to first result, time to first chunk, cancellation latency,
-main-thread blocking, and GC overhead.
+```
+moon run --target js src/cmd/engine_bench        # raw BENCH lines
+moon run --target native src/cmd/engine_bench
+node scripts/bench_baseline.mjs                  # both targets + bundle size -> baseline.json
+```
 
-## Harness
-
-`src/cmd/vector_bench` and `src/cmd/appender_bench` exist for binding-level
-microbenchmarks. Engine benchmarks arrive in P7 as a separate executable so they never
-gate pull requests.
