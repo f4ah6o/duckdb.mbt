@@ -575,6 +575,21 @@
           "n": 2
         }
       ]
+    },
+    {
+      "name": "error_conversion_cast",
+      "sql": "select cast('abc' as integer) as a",
+      "error": "Conversion Error: Could not convert string 'abc' to INT32"
+    },
+    {
+      "name": "error_binder_unknown_column",
+      "sql": "select nope as a",
+      "error": "Binder Error: Referenced column \"nope\" was not found because the FROM clause is missing"
+    },
+    {
+      "name": "error_catalog_missing_table",
+      "sql": "select * from missing_table",
+      "error": "Catalog Error: Table with name missing_table does not exist!"
     }
   ]
 }

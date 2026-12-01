@@ -104,6 +104,14 @@ pub fn p1_corpus() -> Array[DiffCase] {
       "comparison_boundaries", "select 1 < 2 as a, 2 <= 2 as b, 2 >= 3 as c, 1 <> 1 as d",
     ),
 
+    // Error categories. Errors are compared by class, never by message text, so these pin
+    // the classification rather than the wording: a missing column is a BINDER error, a
+    // missing table is CATALOG, and a failed cast is CONVERSION. The engine originally
+    // classified a missing column as CATALOG, which this case exposed.
+    case_of("error_conversion_cast", "select cast('abc' as integer) as a"),
+    case_of("error_binder_unknown_column", "select nope as a"),
+    case_of("error_catalog_missing_table", "select * from missing_table"),
+
     // State after an error. Setup is best-effort, so these cases assert what actually
     // matters: a rejected insert leaves the table unchanged, and a later insert still
     // succeeds. The observation is the resulting state, not the error text.

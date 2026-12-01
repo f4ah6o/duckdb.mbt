@@ -248,7 +248,7 @@ pub fn infer_expr_type(
       match rel.find_column(name) {
         Some(i) => rel.types[i]
         None =>
-          raise EngineError::Catalog(
+          raise EngineError::Binder(
             message="column '" + name + "' does not exist in the current scope",
           )
       }
@@ -296,7 +296,7 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
       match rel.find_column(name) {
         Some(i) => column_from_scalars(rel.types[i], rel.data[i])
         None =>
-          raise EngineError::Catalog(
+          raise EngineError::Binder(
             message="column '" + name + "' does not exist in the current scope",
           )
       }

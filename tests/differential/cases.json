@@ -566,6 +566,36 @@
         "compareTypes": false,
         "compareNames": false
       }
+    },
+    {
+      "name": "error_conversion_cast",
+      "sql": "select cast('abc' as integer) as a",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "error_binder_unknown_column",
+      "sql": "select nope as a",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
+    },
+    {
+      "name": "error_catalog_missing_table",
+      "sql": "select * from missing_table",
+      "setup": [],
+      "policy": {
+        "ordering": "ordered",
+        "compareTypes": false,
+        "compareNames": false
+      }
     }
   ]
 }

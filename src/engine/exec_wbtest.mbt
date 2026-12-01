@@ -99,7 +99,9 @@ test "limit and offset" {
 test "errors are classified, not just text" {
   let db = Database::new()
   match db.execute("select nope") {
-    Err(error) => inspect(error.category() is Catalog, content="true")
+    // Oracle-checked: DuckDB reports a missing column as a BINDER error, not a catalog one.
+    // A missing *table* is the catalog case; see the corpus error_* cases.
+    Err(error) => inspect(error.category() is Binder, content="true")
     Ok(_) => fail("expected a catalog error")
   }
   // Oracle-checked: DuckDB 2.0 `1 / 0` is DOUBLE division and yields Infinity, while
