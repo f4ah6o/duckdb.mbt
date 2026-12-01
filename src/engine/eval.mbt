@@ -331,13 +331,21 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
       let l = eval_expr(rel, left)
       let r = eval_expr(rel, right)
       let result_type = binary_result_type(op, l.logical_type, r.logical_type)
-      let values : Array[Scalar] = []
-      for i = 0; i < rel.row_count; i = i + 1 {
-        values.push(
-          eval_binary_scalar(op, l.value_at(i), r.value_at(i), result_type),
-        )
+      // Typed fast path first: no Scalar is constructed per cell. It declines any shape it
+      // does not cover, and the generic path below stays for exactly those shapes rather than
+      // being deleted -- an honest fallback, not a forgotten one.
+      match binary_column_fast(op, l, r) {
+        Some(column) => column
+        None => {
+          let values : Array[Scalar] = []
+          for i = 0; i < rel.row_count; i = i + 1 {
+            values.push(
+              eval_binary_scalar(op, l.value_at(i), r.value_at(i), result_type),
+            )
+          }
+          column_from_scalars(result_type, values)
+        }
       }
-      column_from_scalars(result_type, values)
     }
     Aggregate(..) =>
       raise EngineError::Binder(

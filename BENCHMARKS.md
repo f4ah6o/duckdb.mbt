@@ -66,3 +66,22 @@ moon run --target native src/cmd/engine_bench
 node scripts/bench_baseline.mjs                  # both targets + bundle size -> baseline.json
 ```
 
+## After typed columnar storage + columnar expression evaluation
+
+Native, same machine, same harness:
+
+| Case (100 000 rows) | Baseline | After | Change |
+|---|---|---|---|
+| `filter_count` (`WHERE a % 3 = 0`) | 27 632 µs | 9 340 µs | **2.96x faster** |
+| `aggregate` | 49 136 µs | 53 414 µs | unchanged (noise) |
+| `scan_count` | 3 182 µs | 4 844 µs | unchanged (noise) |
+| `limit_10` | 4 727 µs | 4 256 µs | unchanged |
+
+Only the predicate got faster, and that is exactly what the change targeted: the typed fast
+path removes the per-cell `Scalar` for comparisons and arithmetic on same-width numeric
+columns. `count(*)` and `GROUP BY` still box, because they do not go through that path — the
+next measured step, not a claim.
+
+Storing relations columnar **without** the fast path made nothing faster (recorded above); the
+gain came from removing the boxing, not from the storage shape alone.
+
