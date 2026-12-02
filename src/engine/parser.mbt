@@ -983,6 +983,12 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
           None => ()
         }
       }
+      // `approx_top_k(value, k)` carries a second argument the generic aggregate path has no
+      // slot for, so it parses on its own path like arg_max and the quantiles.
+      if lower == "approx_top_k" && p.peek_at(1).kind == LParen {
+        ignore(p.bump())
+        return parse_approx_top_k(p)
+      }
       // `quantile_cont(expr, p)` and `approx_quantile(expr, p)` take a second argument, so they
       // parse on their own path: the percentile is carried in the aggregate itself, which keeps
       // one argument slot.
@@ -1187,6 +1193,23 @@ fn two_argument_aggregate_from_keyword(word : String) -> AggFunc? {
 }
 
 ///|
+/// Parse the tail of an aggregate call: an optional `ORDER BY ...`, no closing paren yet.
+///
+/// DuckDB's ordered-aggregate syntax attaches the sort to the aggregate, so
+/// `approx_top_k(v, 5 ORDER BY v)` orders the aggregate's INPUT and leaves any outer `ORDER BY`
+/// to the SELECT. Consuming the keys here, while the parser is still inside the parentheses, is
+/// what keeps the two apart: an outer ORDER BY is parsed by `parse_order_by` at the statement
+/// level after this function has already stopped at `)`.
+fn parse_aggregate_order_by(p : Parser) -> Array[OrderKey] {
+  if p.failed() || !p.at_keyword("order") {
+    return []
+  }
+  ignore(p.bump())
+  p.expect_keyword("by")
+  parse_order_by(p)
+}
+
+///|
 /// Parse `func([DISTINCT] expr|*)`.
 fn parse_aggregate(p : Parser, func : AggFunc) -> Expr {
   p.expect_kind(LParen, "(")
@@ -1199,11 +1222,60 @@ fn parse_aggregate(p : Parser, func : AggFunc) -> Expr {
         EngineError::parse_at("'*' is only valid for COUNT", p.peek().offset),
       )
     }
-    return Aggregate(func~, arg=None, extra=None, distinct~)
+    return Aggregate(func~, arg=None, extra=None, distinct~, order_by=[])
   }
   let arg = parse_expr(p)
+  // `min(v, 2)` / `max(v, 2)` are DuckDB's n-argument forms and return a LIST. Refusing them
+  // by name here is what turns "expected )" into a feature the report can count. The name is
+  // chosen from the function actually called, so `sum(x, 2)` is not reported as a min/max gap.
+  if p.at_kind(Comma) {
+    let feature = match func {
+      AggFunc::Min | AggFunc::Max => "min/max with a count"
+      _ => "an aggregate with a second argument"
+    }
+    p.fail(
+      EngineError::NotSupported(
+        feature~,
+        detail="`min(v, n)` and `max(v, n)` return a LIST of n values, which the aggregate path does not produce yet; the other aggregates here take exactly one",
+      ),
+    )
+    return Aggregate(func~, arg=Some(arg), extra=None, distinct~, order_by=[])
+  }
+  let order_by = parse_aggregate_order_by(p)
   p.expect_kind(RParen, ")")
-  Aggregate(func~, arg=Some(arg), extra=None, distinct~)
+  Aggregate(func~, arg=Some(arg), extra=None, distinct~, order_by~)
+}
+
+///|
+/// Parse `approx_top_k(value, k)` and `approx_top_k(value, k ORDER BY expr [DESC])`.
+///
+/// `k` stays an expression here and is validated by the binder, which is where DuckDB reports a
+/// non-constant `k` too, and where the error can name the value rather than the token after it.
+/// `DISTINCT` is refused: counting distinct values would answer a different question than
+/// counting occurrences, and `approx_top_k(DISTINCT x, k)` reads like the latter.
+fn parse_approx_top_k(p : Parser) -> Expr {
+  p.expect_kind(LParen, "(")
+  let distinct = p.eat_keyword("distinct")
+  if distinct {
+    p.fail(
+      EngineError::NotSupported(
+        feature="DISTINCT with approx_top_k",
+        detail="approx_top_k counts occurrences; DISTINCT would make every count 1",
+      ),
+    )
+  }
+  let value = parse_expr(p)
+  p.expect_kind(Comma, ",")
+  let k = parse_expr(p)
+  let order_by = parse_aggregate_order_by(p)
+  p.expect_kind(RParen, ")")
+  Aggregate(
+    func=AggFunc::ApproxTopK,
+    arg=Some(value),
+    extra=Some(k),
+    distinct=false,
+    order_by~,
+  )
 }
 
 ///|
@@ -1226,8 +1298,22 @@ fn parse_two_argument_aggregate(p : Parser, func : AggFunc) -> Expr {
   let value = parse_expr(p)
   p.expect_kind(Comma, ",")
   let key = parse_expr(p)
+  // `arg_max(value, key, n)` returns a LIST of the n rows ranked by key. DuckDB's own output
+  // order for it is not a documented rule this engine can reproduce (equal keys come back in
+  // the reverse of the ORDER BY sequence, which is the sketch's heap order), so the shape is
+  // refused by name instead of approximated.
+  if p.at_kind(Comma) {
+    p.fail(
+      EngineError::NotSupported(
+        feature="arg_max/arg_min with a count",
+        detail="`arg_max(value, key, n)` returns a LIST of n values in an order this engine cannot reproduce exactly; only the two-argument form is implemented",
+      ),
+    )
+    return Aggregate(func~, arg=Some(value), extra=Some(key), distinct~, order_by=[])
+  }
+  let order_by = parse_aggregate_order_by(p)
   p.expect_kind(RParen, ")")
-  Aggregate(func~, arg=Some(value), extra=Some(key), distinct~)
+  Aggregate(func~, arg=Some(value), extra=Some(key), distinct~, order_by~)
 }
 
 ///|
@@ -1405,6 +1491,7 @@ fn parse_quantile_fn(p : Parser, name : String) -> Expr {
     return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
   }
   let percentile_expr = parse_expr(p)
+  let order_by = parse_aggregate_order_by(p)
   p.expect_kind(RParen, ")")
   // `0.5` is a DECIMAL literal here, deliberately matching DuckDB's typing, so the percentile is
   // converted from whatever scalar the literal produced rather than matched on one variant.
@@ -1445,7 +1532,7 @@ fn parse_quantile_fn(p : Parser, name : String) -> Expr {
   } else {
     AggFunc::QuantileCont(percentile)
   }
-  Aggregate(func~, arg=Some(arg), extra=None, distinct=false)
+  Aggregate(func~, arg=Some(arg), extra=None, distinct=false, order_by~)
 }
 
 ///|

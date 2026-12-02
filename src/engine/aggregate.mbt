@@ -35,13 +35,29 @@ priv struct GroupState {
 }
 
 ///|
+/// A group's aggregate `ORDER BY`, already evaluated to whole columns.
+///
+/// Evaluated once per query rather than once per group, for the same reason the aggregate's
+/// argument is: the key columns do not depend on the group, only the rows being ordered do.
+priv struct GroupOrder {
+  columns : Array[Column]
+  descending : Array[Bool]
+  nulls_first : Array[Bool]
+}
+
+///|
 /// Evaluate one aggregate over one group.
+///
+/// `key` is the aggregate's SECOND argument: the comparison key of `arg_max`/`arg_min`, and the
+/// `k` of `approx_top_k`. `order` is the aggregate's own `ORDER BY`, if it has one; it orders
+/// this group's input rows and has nothing to do with the query's ORDER BY.
 fn eval_aggregate(
   argument : Column?,
   key : Column?,
   func : AggFunc,
   rows : Array[Int32],
   size : Int32,
+  order : GroupOrder?,
 ) -> Scalar raise EngineError {
   if func != AggFunc::Count && argument is None {
     raise EngineError::Binder(message="this aggregate requires an argument")
@@ -194,6 +210,81 @@ fn eval_aggregate(
         best_value
       } else {
         Scalar::Null
+      }
+    }
+    AggFunc::ApproxTopK => {
+      // SEMANTIC DEVIATION, stated loudly on purpose:
+      //
+      // DuckDB's `approx_top_k` is a SpaceSaving sketch. Its contract is an APPROXIMATE answer,
+      // with an error term and a tie order that follows the sketch's internal table. This
+      // implementation is EXACT: every non-NULL value in the group is counted, nothing is
+      // evicted, and the k values returned really are the k most frequent. Ties are broken by
+      // first occurrence in the aggregate's input -- or, when the call has its own ORDER BY, by
+      // that order -- so the answer is a function of the input rows alone and never depends on a
+      // hash table's layout. The name still says "approx"; the answer is better than the name,
+      // and a caller depending on DuckDB's sketch values or its tie order must not assume they
+      // match. Recorded in docs/HANDOFF.md.
+      let column = argument.unwrap()
+      let k_column = match key {
+        Some(value) => value
+        None =>
+          raise EngineError::Binder(
+            message="approx_top_k requires a k argument",
+          )
+      }
+      // `k` was validated and bounded when the query was bound; this is the same check on the
+      // evaluated column, so a direct caller of `execute_aggregate` cannot bypass it. An empty
+      // relation has no cell to read, and its single implicit group aggregates to NULL below.
+      let k = if k_column.length > 0 {
+        approx_top_k_count(k_column.value_at(0))
+      } else {
+        0
+      }
+      // Ordering the group's rows is what makes an aggregate ORDER BY more than decoration: the
+      // first occurrence of a value is what breaks a count tie, so the order decides WHICH k
+      // values come back, not merely the order they are printed in.
+      let ordered_rows = match order {
+        Some(spec) => {
+          let copy = rows.copy()
+          sort_index_array(
+            copy,
+            spec.columns,
+            spec.descending,
+            spec.nulls_first,
+          )
+          copy
+        }
+        None => rows
+      }
+      let seen : Map[String, Int32] = Map([])
+      let values : Array[Scalar] = []
+      let counts : Array[Int32] = []
+      for row in ordered_rows {
+        let value = column.value_at(row)
+        if value.is_null() {
+          continue
+        }
+        // Grouping by the canonical text is how every other grouping in this engine works, and
+        // it is what makes a LIST or STRUCT argument usable as a key without an order on it.
+        let text = value.to_canonical_string()
+        match seen.get(text) {
+          Some(index) => counts[index] = counts[index] + 1
+          None => {
+            seen.set(text, values.length())
+            values.push(value)
+            counts.push(1)
+          }
+        }
+      }
+      if values.is_empty() || k == 0 {
+        // DuckDB returns NULL rather than an empty list when the group holds no non-NULL value.
+        Scalar::Null
+      } else {
+        let out : Array[Scalar] = []
+        for index in select_top_indices(counts, k) {
+          out.push(values[index])
+        }
+        Scalar::List(out)
       }
     }
     AggFunc::Count =>
@@ -361,6 +452,65 @@ fn eval_aggregate(
 }
 
 ///|
+/// The indices of the `k` highest counts, with ties in first-occurrence order.
+///
+/// A stable merge sort of the candidate indices by count ALONE is what implements the tie rule:
+/// the candidates are already in first-occurrence order, and a stable sort keeps equal counts in
+/// that order. No value comparison happens anywhere here, which is what lets a LIST or STRUCT
+/// argument be ranked without inventing an order on those types.
+fn select_top_indices(counts : Array[Int32], k : Int32) -> Array[Int32] {
+  let n = counts.length()
+  let order : Array[Int32] = Array::makei(n, fn(i) { i })
+  if n > 1 {
+    let buffer : Array[Int32] = Array::make(n, 0)
+    let mut width = 1
+    while width < n {
+      let mut start = 0
+      while start < n {
+        let middle = if start + width < n { start + width } else { n }
+        let end = if start + 2 * width < n { start + 2 * width } else { n }
+        let mut left = start
+        let mut right = middle
+        let mut out = start
+        while left < middle && right < end {
+          // `>` puts the larger count first; `<=` on ties would invert the stable order, so the
+          // left run is kept on equal counts, which is exactly "first occurrence wins".
+          if counts[order[left]] >= counts[order[right]] {
+            buffer[out] = order[left]
+            left = left + 1
+          } else {
+            buffer[out] = order[right]
+            right = right + 1
+          }
+          out = out + 1
+        }
+        while left < middle {
+          buffer[out] = order[left]
+          left = left + 1
+          out = out + 1
+        }
+        while right < end {
+          buffer[out] = order[right]
+          right = right + 1
+          out = out + 1
+        }
+        start = start + 2 * width
+      }
+      for i = 0; i < n; i = i + 1 {
+        order[i] = buffer[i]
+      }
+      width = width * 2
+    }
+  }
+  let take = if k.to_int() < n { k.to_int() } else { n }
+  let picked : Array[Int32] = []
+  for i = 0; i < take; i = i + 1 {
+    picked.push(order[i])
+  }
+  picked
+}
+
+///|
 /// Group rows by the GROUP BY keys. NULL keys group together, as in SQL.
 fn build_groups(rel : Relation, keys : Array[Column]) -> Array[GroupState] {
   let groups : Array[GroupState] = []
@@ -412,6 +562,176 @@ fn group_key_columns(
 }
 
 ///|
+/// One aggregate lifted out of a larger select expression.
+///
+/// `lift_aggregates` records what to evaluate; the placeholder column stands in for its result
+/// while the enclosing expression is evaluated over a one-row relation.
+priv struct LiftedAggregate {
+  func : AggFunc
+  arg : Expr?
+  extra : Expr?
+  distinct : Bool
+  order_by : Array[OrderKey]
+}
+
+///|
+/// The placeholder column name an aggregate is lifted into.
+///
+/// The leading underscores keep it out of reach of a user-written identifier: a plain
+/// `approx_top_k` column cannot be named `__aggregate_0` by the SQL this engine parses.
+fn aggregate_placeholder(index : Int32) -> String {
+  "__aggregate_" + index.to_string()
+}
+
+///|
+/// Evaluate one aggregate call once per group.
+///
+/// Extracted from `execute_aggregate` so that an aggregate inside a larger expression is
+/// evaluated by exactly the same code as a bare one: two paths that must agree are one path.
+fn aggregate_values_over_groups(
+  rel : Relation,
+  func : AggFunc,
+  arg : Expr?,
+  extra : Expr?,
+  distinct : Bool,
+  order_by : Array[OrderKey],
+  groups : Array[GroupState],
+) -> Array[Scalar] raise EngineError {
+  // The argument column is evaluated once per query, not once per group. It used to be
+  // re-evaluated inside the group loop, so 97 groups over 100 000 rows evaluated the whole
+  // column 97 times -- the dominant cost of every grouped aggregate.
+  let argument_column : Column? = match arg {
+    Some(inner) => Some(eval_expr(rel, inner))
+    None => None
+  }
+  // `arg_max`/`arg_min` compare a second expression, so it is evaluated once here for the same
+  // reason: the key does not depend on the group, only the chosen row does. `approx_top_k`'s `k`
+  // and the one-argument aggregates leave this `None` and pay nothing.
+  let key_column : Column? = match extra {
+    Some(inner) => Some(eval_expr(rel, inner))
+    None => None
+  }
+  // The aggregate's own ORDER BY is evaluated once here for the same reason: the keys order the
+  // group's INPUT, and the key columns do not depend on the group. Binding them here means an
+  // unknown column in the clause fails before any group runs.
+  let order : GroupOrder? = if order_by.length() == 0 {
+    None
+  } else {
+    let columns : Array[Column] = []
+    let descending : Array[Bool] = []
+    let nulls_first : Array[Bool] = []
+    for key in order_by {
+      columns.push(
+        eval_bound(
+          rel,
+          bind_expr({ names: rel.names, types: rel.types, }, key.expr),
+        ),
+      )
+      descending.push(key.descending)
+      // DuckDB's default, oracle-checked: NULLS LAST in both directions.
+      nulls_first.push(
+        match key.nulls_first {
+          Some(value) => value
+          None => false
+        },
+      )
+    }
+    Some({ columns, descending, nulls_first, })
+  }
+  let values : Array[Scalar] = []
+  for group in groups {
+    if distinct {
+      // `DISTINCT` keeps the first row of each distinct non-NULL value and aggregates those
+      // rows. Every supported aggregate is order-insensitive, so deduplicating by value is the
+      // same as deduplicating by row.
+      let seen : Map[String, Unit] = Map([])
+      let kept : Array[Int32] = []
+      match argument_column {
+        Some(column) =>
+          for row in group.rows {
+            match column.value_at(row) {
+              Null => ()
+              value => {
+                let key = value.to_canonical_string()
+                if !seen.contains(key) {
+                  seen[key] = ()
+                  kept.push(row)
+                }
+              }
+            }
+          }
+        None => ()
+      }
+      values.push(
+        eval_aggregate(
+          argument_column,
+          key_column,
+          func,
+          kept,
+          kept.length(),
+          // The binder refuses DISTINCT with an aggregate ORDER BY, so this is always None
+          // here; passing it anyway would mean two rules to keep in step.
+          None,
+        ),
+      )
+    } else {
+      values.push(
+        eval_aggregate(
+          argument_column,
+          key_column,
+          func,
+          group.rows,
+          group.size,
+          order,
+        ),
+      )
+    }
+  }
+  values
+}
+
+///|
+/// Rewrite an expression so that every aggregate in it becomes a placeholder column reference.
+///
+/// `found` collects the aggregates in first-appearance order. This is the whole of "an aggregate
+/// inside a scalar expression": the aggregate keeps running through `eval_aggregate`, and the
+/// enclosing expression keeps running through `eval_expr`; only the interface between them is new.
+fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
+  match expr {
+    Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
+      found.push({ func, arg, extra, distinct, order_by, })
+      Column(name=aggregate_placeholder(found.length() - 1), qualifier=None)
+    }
+    Unary(op~, operand~) => Unary(op~, operand=lift_aggregates(operand, found))
+    Binary(op~, left~, right~) =>
+      Binary(
+        op~,
+        left=lift_aggregates(left, found),
+        right=lift_aggregates(right, found),
+      )
+    Cast(expr~, target~) => Cast(expr=lift_aggregates(expr, found), target~)
+    IsNull(expr~, negated~) =>
+      IsNull(expr=lift_aggregates(expr, found), negated~)
+    Call(name~, args~) =>
+      Call(name~, args=args.map(fn(a) { lift_aggregates(a, found) }))
+    Case(conditions~, results~, else_~) => {
+      let lifted_else = match else_ {
+        Some(value) => Some(lift_aggregates(value, found))
+        None => None
+      }
+      Case(
+        conditions=conditions.map(fn(c) { lift_aggregates(c, found) }),
+        results=results.map(fn(r) { lift_aggregates(r, found) }),
+        else_=lifted_else,
+      )
+    }
+    ListLiteral(elements~) =>
+      ListLiteral(elements=elements.map(fn(e) { lift_aggregates(e, found) }))
+    Literal(..) | Column(..) | SequenceCall(..) => expr
+  }
+}
+
+///|
 /// Execute a grouped or whole-relation aggregation.
 ///
 /// Without GROUP BY there is one implicit group, which on empty input still yields exactly
@@ -454,66 +774,10 @@ pub fn execute_aggregate(
           None => default_output_name(expr, position)
         }
         match expr {
-          Aggregate(func~, arg~, extra~, distinct~) => {
-            // The argument column is evaluated once per query, not once per group. It used to be
-            // re-evaluated inside the group loop, so 97 groups over 100 000 rows evaluated the
-            // whole column 97 times -- the dominant cost of every grouped aggregate.
-            let argument_column : Column? = match arg {
-              Some(inner) => Some(eval_expr(rel, inner))
-              None => None
-            }
-            // `arg_max`/`arg_min` compare a second expression, so it is evaluated once here
-            // for the same reason: the key does not depend on the group, only the chosen row
-            // does. One-argument aggregates leave this `None` and pay nothing.
-            let key_column : Column? = match extra {
-              Some(inner) => Some(eval_expr(rel, inner))
-              None => None
-            }
-            let values : Array[Scalar] = []
-            for group in groups {
-              if distinct {
-                // `DISTINCT` keeps the first row of each distinct non-NULL value and aggregates
-                // those rows. Every supported aggregate is order-insensitive, so deduplicating
-                // by value is the same as deduplicating by row.
-                let seen : Map[String, Unit] = Map([])
-                let kept : Array[Int32] = []
-                match argument_column {
-                  Some(column) =>
-                    for row in group.rows {
-                      match column.value_at(row) {
-                        Null => ()
-                        value => {
-                          let key = value.to_canonical_string()
-                          if !seen.contains(key) {
-                            seen[key] = ()
-                            kept.push(row)
-                          }
-                        }
-                      }
-                    }
-                  None => ()
-                }
-                values.push(
-                  eval_aggregate(
-                    argument_column,
-                    key_column,
-                    func,
-                    kept,
-                    kept.length(),
-                  ),
-                )
-              } else {
-                values.push(
-                  eval_aggregate(
-                    argument_column,
-                    key_column,
-                    func,
-                    group.rows,
-                    group.size,
-                  ),
-                )
-              }
-            }
+          Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
+            let values = aggregate_values_over_groups(
+              rel, func, arg, extra, distinct, order_by, groups,
+            )
             // The result type comes from the same rule the binder uses. This match used to be a
             // second copy whose catch-all took the argument's type, so QUANTILE_CONT over a
             // non-DOUBLE column was labelled with the argument's type and its interpolated value
@@ -563,25 +827,95 @@ pub fn execute_aggregate(
               { names: rel.names, types: rel.types, },
               other,
             )
-            let column = eval_bound(rel, bound)
-            let values : Array[Scalar] = []
-            for group in groups {
-              let first = column.value_at(group.first_row)
-              let first_text = first.to_canonical_string()
-              for row in group.rows {
-                if column.value_at(row).to_canonical_string() != first_text {
-                  // A distinct message from the old blanket refusal, so a measurement can
-                  // tell "still refused" from "accepted but not constant".
-                  raise EngineError::Binder(
-                    message="expression is not constant within the group",
-                  )
-                }
-              }
-              values.push(first)
+            // Binding can answer an expression without executing anything: `typeof(<aggregate>)`
+            // folds to a literal from the aggregate's type, and must keep answering even where
+            // running the aggregate is impossible. Only an expression that still needs its
+            // aggregates evaluated is lifted.
+            let already_decided = match bound {
+              BLiteral(_, _) => true
+              _ => false
             }
-            names.push(default_output_name(other, position))
-            types.push(column.logical_type)
-            data.push(values)
+            let lifted : Array[LiftedAggregate] = []
+            let rewritten = if contains_aggregate(other) && !already_decided {
+              lift_aggregates(other, lifted)
+            } else {
+              other
+            }
+            if lifted.length() > 0 {
+              // `list_sort(approx_top_k(x, 2))`, `abs(sum(x))`, `sum(x) + 1`: each aggregate is
+              // evaluated once per group, bound to a placeholder column, and the enclosing
+              // expression is then evaluated over a ONE-ROW relation holding those columns. That
+              // is what makes the enclosing function run on the aggregate's RESULT rather than on
+              // input rows, and it needs no second evaluator.
+              let lifted_names : Array[String] = []
+              let lifted_types : Array[LogicalType] = []
+              let per_group : Array[Array[Scalar]] = []
+              for i = 0; i < lifted.length(); i = i + 1 {
+                lifted_names.push(aggregate_placeholder(i))
+                lifted_types.push(
+                  aggregate_result_type_from(
+                    lifted[i].func,
+                    match lifted[i].arg {
+                      Some(inner) => Some(infer_expr_type(rel, inner))
+                      None => None
+                    },
+                  ),
+                )
+                per_group.push(
+                  aggregate_values_over_groups(
+                    rel,
+                    lifted[i].func,
+                    lifted[i].arg,
+                    lifted[i].extra,
+                    lifted[i].distinct,
+                    lifted[i].order_by,
+                    groups,
+                  ),
+                )
+              }
+              let values : Array[Scalar] = []
+              let mut out_type : LogicalType = LogicalType::Null
+              for g = 0; g < groups.length(); g = g + 1 {
+                let columns : Array[Column] = []
+                for i = 0; i < lifted.length(); i = i + 1 {
+                  let one : Array[Scalar] = []
+                  one.push(per_group[i][g])
+                  columns.push(column_from_scalars(lifted_types[i], one))
+                }
+                let single : Relation = {
+                  names: lifted_names,
+                  types: lifted_types,
+                  columns,
+                  row_count: 1,
+                }
+                let result = eval_expr(single, rewritten)
+                out_type = result.logical_type
+                values.push(result.value_at(0))
+              }
+              names.push(default_output_name(other, position))
+              types.push(out_type)
+              data.push(values)
+            } else {
+              let column = eval_bound(rel, bound)
+              let values : Array[Scalar] = []
+              for group in groups {
+                let first = column.value_at(group.first_row)
+                let first_text = first.to_canonical_string()
+                for row in group.rows {
+                  if column.value_at(row).to_canonical_string() != first_text {
+                    // A distinct message from the old blanket refusal, so a measurement can
+                    // tell "still refused" from "accepted but not constant".
+                    raise EngineError::Binder(
+                      message="expression is not constant within the group",
+                    )
+                  }
+                }
+                values.push(first)
+              }
+              names.push(default_output_name(other, position))
+              types.push(column.logical_type)
+              data.push(values)
+            }
           }
         }
       }

@@ -85,6 +85,7 @@ test "binder: aggregate types are decided at bind time" {
     arg=Some(Column(name="a", qualifier=None)),
     extra=None,
     distinct=false,
+    order_by=[],
   )
   let bound = bind_expr(binder_schema(), expr) catch {
     _ => fail("bind failed")

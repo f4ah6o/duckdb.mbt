@@ -993,12 +993,28 @@ fn sort_row_indices(
   descending : Array[Bool],
   nulls_first : Array[Bool],
 ) -> Array[Int32] {
-  let n = row_count.to_int()
   let order : Array[Int32] = Array::makei(row_count, fn(i) { i })
+  sort_index_array(order, key_columns, descending, nulls_first)
+  order
+}
+
+///|
+/// Sort an existing array of row indices in place with the same stable merge sort.
+///
+/// Split out of `sort_row_indices` so an aggregate can order one GROUP's rows without building a
+/// relation for it: the aggregate's `ORDER BY` orders its own input, and a group's rows are an
+/// arbitrary subset of the whole relation, not `0 .. n-1`.
+fn sort_index_array(
+  order : Array[Int32],
+  key_columns : Array[Column],
+  descending : Array[Bool],
+  nulls_first : Array[Bool],
+) -> Unit {
+  let n = order.length()
   if n <= 1 {
-    return order
+    return
   }
-  let buffer : Array[Int32] = Array::make(row_count, 0)
+  let buffer : Array[Int32] = Array::make(n, 0)
   let mut width = 1
   while width < n {
     let mut start = 0
@@ -1043,5 +1059,4 @@ fn sort_row_indices(
     }
     width = width * 2
   }
-  order
 }

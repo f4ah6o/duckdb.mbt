@@ -119,7 +119,7 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
         else_=resolved_else,
       )
     }
-    Aggregate(func~, arg~, extra~, distinct~) => {
+    Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
       let resolved_arg = match arg {
         Some(inner) => Some(resolve_sequence_expr(db, inner))
         None => None
@@ -128,7 +128,23 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
         Some(inner) => Some(resolve_sequence_expr(db, inner))
         None => None
       }
-      Aggregate(func~, arg=resolved_arg, extra=resolved_extra, distinct~)
+      // An aggregate's own ORDER BY is part of the call, so a sequence inside it resolves the
+      // same way a sequence in the argument does.
+      let resolved_order : Array[OrderKey] = []
+      for key in order_by {
+        resolved_order.push({
+          expr: resolve_sequence_expr(db, key.expr),
+          descending: key.descending,
+          nulls_first: key.nulls_first,
+        })
+      }
+      Aggregate(
+        func~,
+        arg=resolved_arg,
+        extra=resolved_extra,
+        distinct~,
+        order_by=resolved_order,
+      )
     }
     // Leaves, and the node an earlier resolution already produced.
     Literal(..) => expr

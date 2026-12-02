@@ -33,6 +33,7 @@ Everything here was verified at the commit named at the bottom; nothing is aspir
 | table-backed scan | 560x on `LIMIT`, flat in table size | `BENCHMARKS.md` |
 | bounded filter | 528x on `WHERE ... LIMIT` | `BENCHMARKS.md` |
 | LIST type + `equi_width_bins` | SQLLogicTest pass 80 -> 144 of 173 (mismatch 4 -> 0, refused 89 -> 29) | `docs/UNSUPPORTED.md` |
+| ordered aggregates + `approx_top_k` + `list_sort` | pass 144 -> 149 of 173 (mismatch 0, refused 29 -> 24) | `docs/UNSUPPORTED.md` |
 
 ## The failure that took three rounds, and why it is worth remembering
 
@@ -465,8 +466,51 @@ Refused, and named as such in the generated list rather than as a parser error:
 | `approx_quantile(x, p)` over a non-numeric type | the exact quantile needs an order this engine does not have for that type yet |
 | `approx_quantile(x, p)` where the interpolation is not representable | rounding would be a wrong value |
 
-`approx_top_k` stays refused for the same LIST reason, and `arg_max(v, k, n ORDER BY ...)` needs an
-`ORDER BY` inside the call as well as a LIST result.
+`arg_max(v, k, n ORDER BY ...)` and `min(v, n)` / `max(v, n)` stay refused, each by name in the
+generated list: they return a LIST of n values, and DuckDB's own order for `arg_max_n` is not a
+rule this engine can reproduce (equal keys come back in the reverse of the ORDER BY sequence), so
+approximating it would be a wrong value rather than a missing feature.
+
+## `approx_top_k` is exact here, and that is a visible deviation
+
+DuckDB's `approx_top_k(value, k)` is a **SpaceSaving sketch**. Its contract is an approximate
+answer with an error term, and its tie order follows the sketch's internal table. This engine
+counts every value and returns the **exact** top k:
+
+- Nothing is evicted, so there is no error term. The values returned really are the k most
+  frequent, and a caller comparing against DuckDB's sketch output must not assume they agree.
+- Ties are broken by **first occurrence** in the aggregate's input. When the call has its own
+  `ORDER BY`, that clause orders the input, so it decides *which* values win a tie as well as the
+  order they are returned in. That is the one place this engine's tie rule is DuckDB-compatible by
+  construction rather than by luck.
+- `k` is validated where DuckDB validates it: a constant integer with `0 < k < 1000000`, refused
+  with DuckDB's own wording (`k value must be > 0`, `k value cannot be NULL`, ...).
+- A group with no non-NULL value returns NULL, not an empty list.
+
+The cost is O(distinct values) memory per group instead of the sketch's bounded table. The name
+says "approx"; the price is the exact one. Stated in `src/engine/ast.mbt`
+(`AggFunc::ApproxTopK`), in `src/engine/aggregate.mbt`, and pinned by
+`src/engine/ordered_aggregate_wbtest.mbt`.
+
+## Ordered aggregates: which clauses are honoured, which are refused
+
+`agg(args ORDER BY expr [DESC])` parses with the clause attached to the aggregate, never to the
+enclosing SELECT. What the clause can do depends on the aggregate:
+
+| Aggregate | `ORDER BY` inside the call |
+|---|---|
+| `approx_top_k` | honoured: it decides count ties, so it changes the answer |
+| `count`, `min`, `max`, `quantile_cont`, `approx_quantile` | accepted, provably a no-op |
+| `sum`, `avg` over an exact type | accepted, provably a no-op (integer addition is associative) |
+| `sum`, `avg` over `FLOAT`/`DOUBLE` | refused by name: floating-point addition is not associative |
+| `arg_max`, `arg_min` | refused by name: ties keep the first row in scan order |
+| any aggregate with `DISTINCT` | refused by name: DISTINCT keeps rows by value in scan order |
+
+An aggregate nested inside a scalar expression (`list_sort(approx_top_k(x, 2))`, `abs(sum(x))`)
+is lifted out: each aggregate is evaluated once per group, bound to a placeholder column, and the
+enclosing expression is evaluated over a one-row relation holding those columns. `sum(x) + 1`
+therefore reaches the real remaining gap -- only 64-bit integer arithmetic exists, and SUM over an
+integer column is HUGEINT -- and is refused with that name instead of a blanket refusal.
 
 The deviation is stated in `src/engine/aggregate.mbt` (`AggFunc::ApproxQuantile`), in
 `src/engine/ast.mbt`, and pinned by `src/engine/quantile_wbtest.mbt`.

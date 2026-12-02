@@ -93,6 +93,29 @@ pub fn scalar_type(
       }
     }
     "typeof" => Varchar
+    // `list_sort(list)` sorts the elements of a LIST and keeps its type: the result is the same
+    // LIST type the argument had, so `list_sort([3,1])` is still `INTEGER[]`.
+    "list_sort" => {
+      if arity != 1 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="list_sort takes exactly one argument",
+        )
+      }
+      match arg_types[0] {
+        List(_) => arg_types[0]
+        // A NULL argument is NULL, as for every function here; there is no element type to
+        // infer, so the declared type names the untyped NULL element DuckDB also reports.
+        Null => List(LogicalType::Null)
+        other =>
+          raise EngineError::NotSupported(
+            feature="list_sort over a non-LIST value",
+            detail="list_sort sorts the elements of a LIST; " +
+              other.sql_name() +
+              " is not one",
+          )
+      }
+    }
     "equi_width_bins" => equi_width_bins_type(arg_types)
     "concat" => Varchar
     "replace" => Varchar
@@ -130,6 +153,36 @@ pub fn scalar_apply(
   args : Array[Scalar],
 ) -> Scalar raise EngineError {
   scalar_apply_typed(name, args, LogicalType::Unknown)
+}
+
+///|
+/// A numeric scalar as a Double, for the functions that return DOUBLE anyway.
+///
+/// `ln`, `log`, `log2`, `exp`, `ceil` and `floor` all return DOUBLE, so converting a HUGEINT or a
+/// DECIMAL here loses nothing the result could have kept -- DuckDB returns DOUBLE for those
+/// arguments too. `abs` must NOT use this: it keeps the argument's exact type, so it converts
+/// nothing.
+///
+/// Why it exists: those arms used to match only `Int` and `Double`, and fell through to
+/// `Scalar::Null` for every other numeric type. SUM over an integer column is HUGEINT, so
+/// `ln(sum(x))` answered NULL -- a value no computation produced.
+fn numeric_to_double(value : Scalar) -> Double? {
+  match value {
+    Int(v) => Some(v.to_double())
+    Double(v) => Some(v)
+    Float(v) => Some(Float::to_double(v))
+    HugeInt(v) => Some(v.to_double())
+    Decimal(unscaled, scale) => {
+      let mut divisor = 1.0
+      let mut i = 0
+      while i < scale.to_int() {
+        divisor = divisor * 10.0
+        i = i + 1
+      }
+      Some(unscaled.to_double() / divisor)
+    }
+    _ => None
+  }
 }
 
 ///|
@@ -173,43 +226,58 @@ fn scalar_apply_typed(
         Int(v) => Scalar::Int(if v < 0L { -v } else { v })
         Double(v) => Scalar::Double(if v < 0.0 { -v } else { v })
         Float(v) => Scalar::Float(if v < 0.0F { -v } else { v })
-        _ => Scalar::Null
+        // HUGEINT and DECIMAL are exact types, and `abs` must not approximate them: the
+        // unscaled integer is negated and the scale is untouched. Before this arm existed,
+        // `abs(sum(x))` -- SUM over an integer column is HUGEINT -- returned NULL, which is a
+        // value no computation produced. Reachable only through an aggregate inside a scalar
+        // expression, which is exactly the shape this engine now lifts.
+        HugeInt(v) =>
+          Scalar::HugeInt(if v.compare_int(0) < 0 { v.abs() } else { v })
+        Decimal(unscaled, scale) =>
+          Scalar::Decimal(
+            if unscaled.compare_int(0) < 0 {
+              unscaled.abs()
+            } else {
+              unscaled
+            },
+            scale,
+          )
+        Null => Scalar::Null
+        _ =>
+          raise EngineError::NotSupported(
+            feature="abs over this type",
+            detail="only integers, HUGEINT, DECIMAL, FLOAT and DOUBLE have an absolute value here",
+          )
       }
     "ln" =>
-      match args[0] {
-        Double(v) => Scalar::Double(@math.ln(v))
-        Int(v) => Scalar::Double(@math.ln(v.to_double()))
-        _ => Scalar::Null
+      match numeric_to_double(args[0]) {
+        Some(v) => Scalar::Double(@math.ln(v))
+        None => Scalar::Null
       }
     "log" | "log10" =>
-      match args[0] {
-        Double(v) => Scalar::Double(@math.log10(v))
-        Int(v) => Scalar::Double(@math.log10(v.to_double()))
-        _ => Scalar::Null
+      match numeric_to_double(args[0]) {
+        Some(v) => Scalar::Double(@math.log10(v))
+        None => Scalar::Null
       }
     "log2" =>
-      match args[0] {
-        Double(v) => Scalar::Double(@math.log2(v))
-        Int(v) => Scalar::Double(@math.log2(v.to_double()))
-        _ => Scalar::Null
+      match numeric_to_double(args[0]) {
+        Some(v) => Scalar::Double(@math.log2(v))
+        None => Scalar::Null
       }
     "exp" =>
-      match args[0] {
-        Double(v) => Scalar::Double(@math.exp(v))
-        Int(v) => Scalar::Double(@math.exp(v.to_double()))
-        _ => Scalar::Null
+      match numeric_to_double(args[0]) {
+        Some(v) => Scalar::Double(@math.exp(v))
+        None => Scalar::Null
       }
     "ceil" =>
-      match args[0] {
-        Double(v) => Scalar::Double(@math.ceil(v))
-        Int(v) => Scalar::Double(@math.ceil(v.to_double()))
-        _ => Scalar::Null
+      match numeric_to_double(args[0]) {
+        Some(v) => Scalar::Double(@math.ceil(v))
+        None => Scalar::Null
       }
     "floor" =>
-      match args[0] {
-        Double(v) => Scalar::Double(@math.floor(v))
-        Int(v) => Scalar::Double(@math.floor(v.to_double()))
-        _ => Scalar::Null
+      match numeric_to_double(args[0]) {
+        Some(v) => Scalar::Double(@math.floor(v))
+        None => Scalar::Null
       }
     "concat" => {
       let mut out = ""
@@ -232,6 +300,32 @@ fn scalar_apply_typed(
               }
             _ => Scalar::Null
           }
+        _ => Scalar::Null
+      }
+    "list_sort" =>
+      match args[0] {
+        Null => Scalar::Null
+        List(values) => {
+          // NULLs go last, as DuckDB sorts them: a NULL element is absent from the ordering,
+          // not the smallest value, so it is partitioned out before the sort and appended after
+          // it. The remaining elements are sorted by `quantile_sort`, the same stable merge sort
+          // the exact quantile uses -- so an element type that has no order (a nested LIST)
+          // raises "comparison over LIST" instead of silently keeping the input order.
+          let non_null : Array[Scalar] = []
+          let nulls : Array[Scalar] = []
+          for value in values {
+            if value.is_null() {
+              nulls.push(value)
+            } else {
+              non_null.push(value)
+            }
+          }
+          quantile_sort(non_null)
+          for value in nulls {
+            non_null.push(value)
+          }
+          Scalar::List(non_null)
+        }
         _ => Scalar::Null
       }
     "coalesce" => {

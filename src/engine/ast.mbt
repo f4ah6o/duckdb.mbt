@@ -70,6 +70,17 @@ pub(all) enum AggFunc {
   ArgMax
   /// `arg_min(value, key)`: the `value` from the row whose `key` is least.
   ArgMin
+  /// `approx_top_k(value, k)`: the `k` most frequent values of `value`, as a LIST.
+  ///
+  /// SEMANTIC DEVIATION, stated loudly on purpose. DuckDB's `approx_top_k` is a SpaceSaving
+  /// sketch: its contract is an APPROXIMATE answer, and its tie order follows the sketch's
+  /// internal table. This implementation is EXACT -- every value in the group is counted, none
+  /// is evicted, and no error term exists -- so the name over-promises and the answer is better
+  /// than the name. Ties are broken by first occurrence in the input (or in the aggregate's own
+  /// `ORDER BY`, when one is given), never by the sketch's table order, so the result is a
+  /// function of the input rows alone. A caller depending on DuckDB's sketch values, or on its
+  /// tie order, must not assume they match. Recorded in docs/HANDOFF.md.
+  ApproxTopK
 }
 
 ///|
@@ -99,8 +110,20 @@ pub(all) enum Expr {
   /// refused there rather than coerced, because DuckDB would coerce and this engine does not.
   ListLiteral(elements~ : Array[Expr])
   /// An aggregate call. `arg` is `None` only for `COUNT(*)`; `extra` is the second
-  /// argument of a two-argument aggregate (`arg_max`/`arg_min`) and is `None` otherwise.
-  Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool)
+  /// argument of a two-argument aggregate (`arg_max`/`arg_min`'s key, `approx_top_k`'s `k`) and
+  /// is `None` otherwise.
+  ///
+  /// `order_by` is the aggregate's OWN `ORDER BY`, parsed from inside the parentheses
+  /// (`agg(args ORDER BY expr)`), not the query's. It is empty when the call has none, and it
+  /// never reaches the enclosing SELECT's sort: the two are separate lists on purpose, because
+  /// one orders the aggregate's input and the other orders the result rows.
+  Aggregate(
+    func~ : AggFunc,
+    arg~ : Expr?,
+    extra~ : Expr?,
+    distinct~ : Bool,
+    order_by~ : Array[OrderKey],
+  )
   /// A sequence call resolved against the catalog: `nextval('name')` when `advance` is true,
   /// `currval('name')` when it is false.
   ///
