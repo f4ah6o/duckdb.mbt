@@ -12,8 +12,8 @@ Everything here was verified at the commit named at the bottom; nothing is aspir
 | 3 | Per-statement differential verification | done | setup outcomes recorded and compared |
 | 4 | Comparator self-verification | done | ten injected faults, one control |
 | 5 | Unified oracle version | done | both lanes are DuckDB 2.0.1 |
-| 6 | Typed columnar storage | **partial** | predicate and aggregates unboxed; casts and unary still build a `Scalar` per row |
-| 7 | Independent binder | **partial** | names and result types bound before execution; the binder inserts casts only for an explicit `CAST`, so mixed-type operands are coerced by the evaluator at runtime |
+| 6 | Typed columnar storage | **partial** | predicate and aggregates unboxed. Decimal columns hold one `BigInt` per row, which is the dominant remaining cost: a mixed-type filter runs 4.5x slower than a homogeneous one, and a typed cast fast path was measured and made no difference because the common type is DECIMAL, not DOUBLE |
+| 7 | Independent binder | **done for correctness** (#154) | names, result types and operand coercion are all resolved before execution; the remaining cost is item 6's decimal storage, not the binder |
 | 8 | Logical and physical plans | done | `compile_physical` lowers; `optimize_physical` exists with an off-switch |
 | 9 | Pull-based vectorised execution | **partial** | scan/filter/limit honour a row budget; aggregates and sort materialise fully |
 | 10 | O(n log n) sort | done | stable merge sort |
