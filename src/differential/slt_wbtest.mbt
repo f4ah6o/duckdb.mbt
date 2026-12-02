@@ -58,10 +58,19 @@ test "sqllogictest: ingested files are classified" {
   // bucket, because this engine has no set-returning function path; the other five there are
   // `approx_top_k`/`list_sort`. The LIST type is required for the result, which is why both
   // changes are one increment.
+  //
+  // The move to 149/173 (pass 149, mismatch 0, unsupported 24, skip 84) is the ordered-aggregate
+  // increment: `agg(args ORDER BY ...)` now parses with the clause attached to the aggregate,
+  // `approx_top_k` is implemented exactly (three steps), `list_sort` sorts a LIST (one step, the
+  // headline statement `list_sort(approx_top_k(...))`, which also needed an aggregate inside a
+  // scalar expression to be lifted out of it), and `COUNT(1 ORDER BY 1)` is accepted as the no-op
+  // it is. Nothing was hidden: the five steps previously refused as "parse: expected )" are now
+  // refused by name (`arg_max/arg_min with a count`, `min/max with a count`), so they moved between
+  // buckets rather than into the pass column.
   inspect(
     report.passed,
     content=(
-      #|144
+      #|149
     ),
   )
   inspect(
@@ -73,7 +82,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|29
+      #|24
     ),
   )
   inspect(

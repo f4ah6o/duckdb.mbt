@@ -224,15 +224,25 @@ fn eval_arith_scalar(
       Double(value)
     }
   } else {
+    // Only 64-bit integers have an arithmetic path here. The values that reach this branch are
+    // the exact ones the engine refuses to approximate: SUM over an integer column is HUGEINT,
+    // and a DECIMAL column is unscaled-plus-scale. Naming the gap matters because "integer
+    // arithmetic on a non-integer" read as nonsense for a HUGEINT, which is an integer.
     let a = match left {
       Int(v) => v
       _ =>
-        raise EngineError::Binder(message="integer arithmetic on a non-integer")
+        raise EngineError::NotSupported(
+          feature="arithmetic over HUGEINT or DECIMAL",
+          detail="only 64-bit integer arithmetic is implemented; this operand is an exact 128-bit or fixed-point value and is never routed through DOUBLE",
+        )
     }
     let b = match right {
       Int(v) => v
       _ =>
-        raise EngineError::Binder(message="integer arithmetic on a non-integer")
+        raise EngineError::NotSupported(
+          feature="arithmetic over HUGEINT or DECIMAL",
+          detail="only 64-bit integer arithmetic is implemented; this operand is an exact 128-bit or fixed-point value and is never routed through DOUBLE",
+        )
     }
     let value = match op {
       Add => checked_add(a, b)

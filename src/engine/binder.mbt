@@ -33,7 +33,16 @@ pub(all) enum BoundExpr {
   /// `currval('name')`: the last value the sequence produced, without advancing.
   BSequenceCurrent(Sequence, LogicalType)
   /// Aggregates bind for typing, but are executed by the aggregate path.
-  BAggregate(AggFunc, BoundExpr?, BoundExpr?, Bool, LogicalType)
+  /// An aggregate call. The trailing sort keys are the aggregate's own `ORDER BY`, already
+  /// bound: they order the aggregate's INPUT, not the query's output.
+  BAggregate(
+    AggFunc,
+    BoundExpr?,
+    BoundExpr?,
+    Bool,
+    Array[PlanSortKey],
+    LogicalType,
+  )
 }
 
 ///|
@@ -49,7 +58,7 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BCall(_, _, type_) => type_
     BCase(_, _, _, type_) => type_
     BList(_, type_) => type_
-    BAggregate(_, _, _, _, type_) => type_
+    BAggregate(_, _, _, _, _, type_) => type_
     BSequenceNext(_, type_) => type_
     BSequenceCurrent(_, type_) => type_
   }
@@ -142,11 +151,20 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       } else {
         BSequenceCurrent(sequence, BigInt)
       }
-    Aggregate(func~, arg~, extra~, distinct~) => {
+    Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
       // DuckDB rejects `COUNT(DISTINCT *)`: DISTINCT needs a value to be distinct about.
       if distinct && arg is None {
         raise EngineError::Binder(
           message="DISTINCT is not supported with *, supply a column",
+        )
+      }
+      // The DISTINCT path keeps a row per distinct value and then aggregates the kept rows in
+      // scan order; combining that with an input ORDER BY would need the two orders to be the
+      // same, so the combination is refused rather than silently ignoring one of them.
+      if distinct && order_by.length() > 0 {
+        raise EngineError::NotSupported(
+          feature="DISTINCT with an aggregate ORDER BY",
+          detail="DISTINCT keeps rows by value in scan order; an aggregate ORDER BY would need a second order, and this engine will not silently drop one",
         )
       }
       let bound_arg = match arg {
@@ -157,8 +175,18 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         Some(inner) => Some(bind_expr(schema, inner))
         None => None
       }
+      let bound_order = bind_aggregate_order_by(
+        schema, func, bound_arg, order_by,
+      )
+      if func == AggFunc::ApproxTopK {
+        // Bound here as well as checked at execution: the binder is where DuckDB reports a
+        // non-constant `k`, and it fails before any row is read.
+        ignore(approx_top_k_count(approx_top_k_literal(bound_extra)))
+      }
       let result_type = aggregate_result_type(func, bound_arg)
-      BAggregate(func, bound_arg, bound_extra, distinct, result_type)
+      BAggregate(
+        func, bound_arg, bound_extra, distinct, bound_order, result_type,
+      )
     }
   }
 }
@@ -262,12 +290,152 @@ fn aggregate_result_type_from(
           }
         None => BigInt
       }
+    // `approx_top_k` returns a LIST of the argument's own type: `INTEGER` in, `INTEGER[]` out.
+    // The element type comes from the argument, never from the values that happened to win.
+    AggFunc::ApproxTopK =>
+      match arg_type {
+        Some(type_) => List(type_)
+        None => List(LogicalType::Null)
+      }
     _ =>
       match arg_type {
         Some(type_) => type_
         None => BigInt
       }
   }
+}
+
+///|
+/// The largest `k` `approx_top_k` accepts, as DuckDB states it: `k` must be below 1,000,000.
+///
+/// Checked against DuckDB 2.0.0: 100000 and 100001 are accepted, 999999999999999 is refused with
+/// "k value must be < 1000000". Matching the bound means this engine refuses the same queries for
+/// the same reason instead of allocating a counter per requested slot.
+let approx_top_k_max_k : Int64 = 999999L
+
+///|
+/// Read `approx_top_k`'s `k`, or refuse with the reason DuckDB gives.
+///
+/// Shared by the binder (which has the literal) and the aggregate path (which has the evaluated
+/// column), so the bound and the three rejection rules exist once.
+fn approx_top_k_count(value : Scalar) -> Int32 raise EngineError {
+  match value {
+    Int(count) => {
+      if count <= 0L {
+        raise EngineError::InvalidInput(
+          message="Invalid input for approx_top_k: k value must be > 0",
+        )
+      }
+      if count > approx_top_k_max_k {
+        raise EngineError::InvalidInput(
+          message="Invalid input for approx_top_k: k value must be < 1000000",
+        )
+      }
+      count.to_int()
+    }
+    Null =>
+      raise EngineError::InvalidInput(
+        message="Invalid input for approx_top_k: k value cannot be NULL",
+      )
+    Double(_) | Float(_) | Decimal(_, _) =>
+      raise EngineError::Binder(
+        message="approx_top_k requires k to be an integer, not a decimal or floating value",
+      )
+    _ =>
+      raise EngineError::Binder(
+        message="approx_top_k requires k to be an integer",
+      )
+  }
+}
+
+///|
+/// `approx_top_k`'s `k` as a scalar, folding `-1` back into a literal.
+///
+/// The parser represents a negative number as a negation of a positive literal, so without the
+/// fold `approx_top_k(x, -1)` would report "k must be constant" instead of "k must be > 0".
+fn approx_top_k_literal(extra : BoundExpr?) -> Scalar raise EngineError {
+  match extra {
+    Some(BLiteral(value, _)) => value
+    Some(BUnary(Negate, BLiteral(Int(value), _), _)) => Scalar::Int(-value)
+    Some(_) =>
+      raise EngineError::Binder(
+        message="approx_top_k requires a constant k, not a column or an expression",
+      )
+    None =>
+      raise EngineError::Binder(
+        message="approx_top_k requires a k argument, as in approx_top_k(value, 5)",
+      )
+  }
+}
+
+///|
+/// Validate and bind an aggregate's own `ORDER BY`.
+///
+/// DuckDB accepts `ORDER BY` on every aggregate. This engine accepts it where the answer cannot
+/// depend on it, uses it where it is the point (`approx_top_k`), and refuses it by name where
+/// honouring it is not implemented -- never silently dropping a clause the user wrote:
+///
+/// - COUNT, MIN, MAX, QUANTILE_CONT and APPROX_QUANTILE are decided by the multiset alone, so the
+///   clause is provably a no-op and is accepted for compatibility.
+/// - SUM and AVG are order-insensitive only for exact types. Floating-point addition is not
+///   associative, so an ignored ORDER BY there could change the last bits; those are refused.
+/// - ARG_MAX/ARG_MIN break ties by keeping the first row in scan order, so an ORDER BY would
+///   change the answer. Refused.
+fn bind_aggregate_order_by(
+  schema : Schema,
+  func : AggFunc,
+  arg : BoundExpr?,
+  order_by : Array[OrderKey],
+) -> Array[PlanSortKey] raise EngineError {
+  if order_by.length() == 0 {
+    return []
+  }
+  let arg_type = match arg {
+    Some(inner) => Some(inner.bound_type())
+    None => None
+  }
+  match func {
+    AggFunc::ApproxTopK => ()
+    AggFunc::Count
+    | AggFunc::Min
+    | AggFunc::Max
+    | AggFunc::QuantileCont(_)
+    | AggFunc::ApproxQuantile(_) => ()
+    AggFunc::ArgMax | AggFunc::ArgMin =>
+      raise EngineError::NotSupported(
+        feature="ORDER BY inside arg_max/arg_min",
+        detail="equal keys keep the first row in scan order, so an input ORDER BY would change which row is returned; that tie rule is not implemented",
+      )
+    AggFunc::Sum | AggFunc::Avg =>
+      match arg_type {
+        Some(TinyInt)
+        | Some(SmallInt)
+        | Some(Integer)
+        | Some(BigInt)
+        | Some(HugeInt)
+        | Some(Decimal(_, _)) => ()
+        _ =>
+          raise EngineError::NotSupported(
+            feature="ORDER BY inside " +
+              (if func == AggFunc::Sum { "SUM" } else { "AVG" }) +
+              " over a floating type",
+            detail="floating-point addition is not associative, so ignoring the order could change the result; only exact argument types accept an ORDER BY here",
+          )
+      }
+  }
+  let keys : Array[PlanSortKey] = []
+  for key in order_by {
+    keys.push({
+      bound: bind_expr(schema, key.expr),
+      descending: key.descending,
+      // DuckDB's default, oracle-checked: NULLS LAST in both directions.
+      nulls_first: match key.nulls_first {
+        Some(value) => value
+        None => false
+      },
+    })
+  }
+  keys
 }
 
 ///|
@@ -410,7 +578,7 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
         }
       }
     }
-    BAggregate(_, _, _, _, _) =>
+    BAggregate(_, _, _, _, _, _) =>
       raise EngineError::Binder(
         message="aggregate functions are only allowed in the select list of an aggregated query",
       )
@@ -608,7 +776,7 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
     }
     BList(elements, _) => elements.iter().any(fn(e) { e.contains_sequence() })
     BCall(_, args, _) => args.iter().any(fn(a) { a.contains_sequence() })
-    BAggregate(_, arg, extra, _, _) => {
+    BAggregate(_, arg, extra, _, order_by, _) => {
       let in_arg = match arg {
         Some(value) => value.contains_sequence()
         None => false
@@ -617,7 +785,10 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
         Some(value) => value.contains_sequence()
         None => false
       }
-      in_arg || in_extra
+      let in_order = order_by
+        .iter()
+        .any(fn(key) { key.bound.contains_sequence() })
+      in_arg || in_extra || in_order
     }
   }
 }
