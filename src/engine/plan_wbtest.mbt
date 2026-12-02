@@ -284,3 +284,34 @@ test "cast: decimal and hugeint are spellable in SQL" {
   }
   inspect(defaulted.types[0].sql_name(), content="DECIMAL(18,3)")
 }
+
+///|
+/// Comparison operands are coerced to one type at bind time.
+///
+/// The engine used to leave a Double and an Integer for the evaluator, which coerced per row and
+/// meant the typed columnar comparison path could never engage. After binding, both operands must
+/// report the same type.
+test "binder: comparison operands share a type" {
+  let schema : Schema = { names: ["a"], types: [Integer], }
+  let statement = match parse_sql("select 1 < 2.5 as c") {
+    Ok(value) => value
+    Err(_) => fail("parse failed")
+  }
+  match statement {
+    Select(stmt) => {
+      let item = match stmt.items[0] {
+        Item(expr~, ..) => expr
+        Star => fail("unexpected star")
+      }
+      match bind_expr(schema, item) {
+        BBinary(_, left, right, _) => {
+          // `2.5` is DECIMAL(2,1), so both sides must be decimal, not one integer and one decimal.
+          inspect(left.bound_type().sql_name(), content="DECIMAL(2,1)")
+          inspect(right.bound_type().sql_name(), content="DECIMAL(2,1)")
+        }
+        _ => fail("expected a binary comparison")
+      }
+    }
+    _ => fail("not a select")
+  }
+}

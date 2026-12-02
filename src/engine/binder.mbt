@@ -72,7 +72,8 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       let l = bind_expr(schema, left)
       let r = bind_expr(schema, right)
       let result_type = binary_result_type(op, l.bound_type(), r.bound_type())
-      BBinary(op, l, r, result_type)
+      let (left, right) = coerce_pair(op, l, r)
+      BBinary(op, left, right, result_type)
     }
     Cast(expr~, target~) => BCast(bind_expr(schema, expr), target)
     IsNull(expr~, negated~) => BIsNull(bind_expr(schema, expr), negated)
@@ -180,4 +181,35 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
         message="aggregate functions are only allowed in the select list of an aggregated query",
       )
   }
+}
+
+///|
+/// Cast operands to a common type when they differ.
+///
+/// Why bind-time: without it, `double_col > 1` leaves a Double and an Integer for the evaluator,
+/// which coerces per row and defeats the typed columnar comparison path. Deciding once means the
+/// operands share a type before execution starts.
+///
+/// This was attempted once and reverted: `select 1 < 2.5` failed because `2.5` binds as
+/// DECIMAL(2,1), the common type was DECIMAL, and `CAST` to DECIMAL did not exist. It does now.
+fn coerce_pair(
+  op : BinaryOp,
+  l : BoundExpr,
+  r : BoundExpr,
+) -> (BoundExpr, BoundExpr) {
+  let lt = l.bound_type()
+  let rt = r.bound_type()
+  if lt == rt || lt == Null || rt == Null {
+    return (l, r)
+  }
+  if !(lt.is_numeric() && rt.is_numeric()) {
+    return (l, r)
+  }
+  let common = match op {
+    Divide => (Double : LogicalType)
+    _ => promote_numeric(lt, rt)
+  }
+  let left = if lt == common { l } else { BCast(l, common) }
+  let right = if rt == common { r } else { BCast(r, common) }
+  (left, right)
 }
