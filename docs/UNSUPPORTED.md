@@ -8,7 +8,7 @@ by how many judged steps implementing it would unblock, which is the only rankin
 can actually justify.
 
 ```
-SQLLOGICTEST judged=154 pass=57 mismatch=5 unsupported=92 skip=103
+SQLLOGICTEST judged=154 pass=58 mismatch=4 unsupported=92 skip=103
 ```
 
 | Feature | Steps refused | Representative statement |

@@ -35,13 +35,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.passed,
     content=(
-      #|57
+      #|58
     ),
   )
   inspect(
     report.mismatched,
     content=(
-      #|5
+      #|4
     ),
   )
   inspect(
