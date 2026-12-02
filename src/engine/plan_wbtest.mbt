@@ -219,3 +219,40 @@ test "aggregate expression is refused rather than answered wrongly" {
       )
   }
 }
+
+///|
+/// Decimal and HUGEINT casts are exact, or refused.
+///
+/// These types exist so that no value is quietly lost, so a cast must either be exact by
+/// construction or raise. Rescaling up multiplies; rescaling down is only allowed when nothing is
+/// dropped.
+///
+/// Called directly rather than through SQL: the parser does not accept `DECIMAL(w,s)` or
+/// `HUGEINT` as type names yet, so `CAST(x AS DECIMAL(10,1))` is a syntax error. That gap is
+/// recorded in the handoff; these functions are correct and unreachable from SQL until it closes.
+test "cast: decimal and hugeint are exact or refused" {
+  inspect(
+    cast_scalar(Int(3L), Integer, Decimal(10, 1)).to_canonical_string(),
+    content="3.0",
+  )
+  inspect(
+    cast_scalar(
+      Decimal(@big.BigInt::from_int64(25L), 1),
+      Decimal(2, 1),
+      Decimal(10, 2),
+    ).to_canonical_string(),
+    content="2.50",
+  )
+  inspect(
+    cast_scalar(
+      Decimal(@big.BigInt::from_int64(250L), 2),
+      Decimal(3, 2),
+      Decimal(10, 1),
+    ).to_canonical_string(),
+    content="2.5",
+  )
+  inspect(
+    cast_scalar(Int(5L), Integer, HugeInt).to_canonical_string(),
+    content="5",
+  )
+}
