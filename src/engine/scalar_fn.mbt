@@ -225,6 +225,30 @@ pub fn scalar_type(
     }
     "equi_width_bins" => equi_width_bins_type(arg_types)
     "concat" => Varchar
+    // TRIM/LTRIM/RTRIM take one VARCHAR, or a VARCHAR and a VARCHAR set of characters.
+    // DuckDB 2.0.1 does not implicitly cast any of them.
+    "trim" | "ltrim" | "rtrim" => {
+      if arity != 1 && arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function: trim/pad/translate",
+          detail=name + " takes one or two VARCHAR arguments",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          Varchar | Null | Unknown => ()
+          _ =>
+            raise EngineError::NotSupported(
+              feature="scalar function: trim/pad/translate",
+              detail=name +
+                " takes VARCHAR arguments; " +
+                ty.sql_name() +
+                " is not implicitly cast in 2.0.1",
+            )
+        }
+      }
+      Varchar
+    }
     // CONCAT_WS needs a VARCHAR separator plus at least one string argument. DuckDB 2.0.1 does
     // not implicitly cast the separator (concat_ws(1, 'a') is a binder error), and it flattens a
     // LIST argument one level.
@@ -444,6 +468,9 @@ fn scalar_apply_typed(
       }
       Scalar::String(out)
     }
+    "trim" => trim_value(args, true, true)
+    "ltrim" => trim_value(args, true, false)
+    "rtrim" => trim_value(args, false, true)
     "concat_ws" => {
       let rest : Array[Scalar] = []
       for i = 1; i < args.length(); i = i + 1 {

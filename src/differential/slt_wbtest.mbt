@@ -260,10 +260,19 @@ test "sqllogictest: ingested files are classified" {
   // refusal. No step was relabelled into the pass column. Before: pass 912, unsupported 1055.
   // Deltas measured one function at a time: levenshtein 912 -> 948, damerau 948 -> 997,
   // concat_ws with the two gap fixes 997 -> 1032.
+  //
+  // THE MOVE TO 1045/1967 (pass 1045, mismatch 0, unsupported 922, skip 946) IS TRIM / LTRIM /
+  // RTRIM: all 13 steps in the trim/pad/translate family are trim steps, and all pass. Landing
+  // them required fixing the corpus generator, which stripped every expected cell; spaces inside
+  // a cell are DATA. DuckDB's runner reads expected lines verbatim (ExtractExpectedResult) and
+  // compares without trimming, and test_trim.test needs LTRIM('Trailing   ') to answer
+  // 'Trailing   ' and LTRIM(' Both ') to answer 'Both '. The strip turned seven correct answers
+  // into mismatches and removed the trailing spaces from three more. Before: pass 1032,
+  // unsupported 935. After: pass 1045, unsupported 922. mismatch stayed 0, skip did not move.
   inspect(
     report.passed,
     content=(
-      #|1032
+      #|1045
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -283,7 +292,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|935
+      #|922
     ),
   )
   inspect(
@@ -391,6 +400,7 @@ test "sqllogictest: BOOLEAN cells compare by value, not spelling" {
     content="SELECT '1': row 1 column 1 expected true, got 1",
   )
 }
+
 ///|
 /// "(empty)" in an expected row is SQLLogicTest's spelling of the empty string, because
 /// DuckDB's runner prints an empty result that way. It must compare equal to an engine ''.

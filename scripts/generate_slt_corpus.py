@@ -76,7 +76,10 @@ def parse_file(path):
             if i < len(lines) and lines[i].strip() == "----":
                 i += 1
                 while i < len(lines):
-                    row = lines[i].rstrip()
+                    # Keep the row verbatim: a trailing space is part of the value, not padding.
+                    # DuckDB's runner compares expected lines without trimming, and
+                    # test_trim.test expects LTRIM(' Both ') to answer 'Both '.
+                    row = lines[i]
                     if not row.strip():
                         break
                     expected.append(row)
@@ -244,15 +247,22 @@ def result_rows(name, step):
 
     The cell delimiter is a TAB, never general whitespace: `24 days 04:48:00` is one cell, and so
     is a TIMESTAMP such as `2024-11-15 12:00:00`. Splitting on whitespace cut 73 steps into the
-    wrong shape, which made interval and timestamp averages ungradable. Leading and trailing
-    spaces inside a cell are trimmed, since the files pad columns for readability.
+    wrong shape, which made interval and timestamp averages ungradable.
+
+    Spaces inside a cell are DATA. An earlier version stripped every cell, on the theory that
+    the files pad columns for readability; the oracle does not agree. DuckDB's own runner reads
+    expected lines verbatim (test/sqlite/sqllogic_parser.cpp: ExtractExpectedResult) and compares
+    them without trimming (test/sqlite/result_helper.cpp), and test_trim.test needs
+    LTRIM('Trailing   ') to answer 'Trailing   ' and LTRIM(' Both ') to answer 'Both '. Stripping
+    turned those correct answers into mismatches, so cells are kept exactly as the file writes
+    them. Only the tab is a delimiter.
 
     A multi-column row may be written on one line with tabs or as one value per line, so the
     cells are regrouped by the declared column count. The width comes from the type string only:
     the header of `query I rowsort` names 8 "columns" if the sort mode is counted with it.
     """
     width = max(1, len(step["types"].split()[0])) if step["types"].split() else 1
-    cells = [cell.strip() for line in step["expected"] for cell in line.split("\t")]
+    cells = [cell for line in step["expected"] for cell in line.split("\t")]
     if not cells:
         return []
     if len(cells) % width != 0:

@@ -43,3 +43,53 @@ fn concat_ws_value(separator : Scalar, args : Array[Scalar]) -> Scalar raise Eng
     _ => Scalar::Null
   }
 }
+///|
+/// Strip every character of `characters` from the given ends of `text`.
+///
+/// DuckDB's one-argument TRIM/LTRIM/RTRIM strips SPACES only, not general whitespace: checked
+/// on the 2.0.1 oracle, TRIM(chr(9) || ' x ' || chr(9)) keeps both tabs. The two-argument form
+/// trims a SET of characters, not a substring: TRIM('xyx','xy') is the empty string.
+fn trim_ends(text : String, characters : String, left : Bool, right : Bool) -> String {
+  let s = text.to_array()
+  let trim_set : Map[Char, Unit] = Map([])
+  for c in characters.to_array() {
+    trim_set.set(c, ())
+  }
+  let n = s.length()
+  let mut start = 0
+  let mut end = n
+  if left {
+    while start < end && trim_set.contains(s[start]) {
+      start = start + 1
+    }
+  }
+  if right {
+    while end > start && trim_set.contains(s[end - 1]) {
+      end = end - 1
+    }
+  }
+  let sb = StringBuilder()
+  for i = start; i < end; i = i + 1 {
+    sb.write_char(s[i])
+  }
+  sb.to_string()
+}
+
+///|
+/// TRIM/LTRIM/RTRIM over already-evaluated arguments. NULL on either side answers NULL.
+fn trim_value(args : Array[Scalar], left : Bool, right : Bool) -> Scalar {
+  match args[0] {
+    String(text) => {
+      let characters = if args.length() == 1 {
+        " "
+      } else {
+        match args[1] {
+          String(chars) => chars
+          _ => return Scalar::Null
+        }
+      }
+      Scalar::String(trim_ends(text, characters, left, right))
+    }
+    _ => Scalar::Null
+  }
+}

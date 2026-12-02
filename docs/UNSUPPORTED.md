@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=1967 pass=1032 mismatch=0 unsupported=935 skip=946
+SQLLOGICTEST judged=1967 pass=1045 mismatch=0 unsupported=922 skip=946
 SLTCORPUS files=104
 ```
 
@@ -23,9 +23,9 @@ SLTCORPUS files=104
 | `scalar function: list functions` | 51 | 6 | `select list_has_any([1,2,3], [2,3,4]);` |
 | `parse: expected )` | 49 | 10 | `SELECT TRY_CAST('- ' AS DECIMAL(10,2)), TRY_CAST('+ ' AS DECIMAL(18,3))` |
 | `CAST to DECIMAL from this type` | 45 | 3 | `SELECT '-1 '::BIGINT, '+2  '::INTEGER, '-3.50 '::DECIMAL(10,2)` |
-| `scalar function: trim/pad/translate` | 44 | 3 | `select LPAD(NULL, 7, '-'), LPAD('Base', NULL, '-'), LPAD('Base', 7, NULL), LPAD(NULL, NULL, '-'), LPAD(NULL, 7, NULL), LPAD('Base', NULL, NULL), LPAD(NULL, NULL` |
 | `parse: unexpected character '{'` | 31 | 10 | `SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers` |
 | `scalar function: decimal division` | 31 | 1 | `SELECT decimal_division(10.00, 4.00);` |
+| `scalar function: trim/pad/translate` | 31 | 2 | `select LPAD(NULL, 7, '-'), LPAD('Base', NULL, '-'), LPAD('Base', 7, NULL), LPAD(NULL, NULL, '-'), LPAD(NULL, 7, NULL), LPAD('Base', NULL, NULL), LPAD(NULL, NULL` |
 | `parse: unexpected character ':'` | 29 | 4 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
 | `scalar function: regex` | 29 | 2 | `SELECT regexp_extract('foobarbaz', 'b..')` |
 | `scalar function: bar` | 28 | 1 | `select bar(x * x, 0, 100) from range(0, 11) t(x)` |
@@ -80,7 +80,7 @@ SLTCORPUS files=104
 
 ## How to read this
 
-judged=1967, of which 935 were refused. 946 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=1967, of which 922 were refused. 946 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several
