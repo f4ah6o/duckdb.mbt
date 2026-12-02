@@ -195,6 +195,10 @@ anything merged so far.
    `FROM (VALUES ...) v(x)`, `::DECIMAL(w,s)` and trailing semicolons all parse; the 80 refusals
    are unknown function names (`approx_quantile`, `log`, `coalesce`) and `COUNT(DISTINCT ...)`.
    That is feature work, frozen until item 6 lands.
+   The files are **fetchable**: `raw.githubusercontent.com/duckdb/duckdb/v2.0.1/test/sql/...`
+   responds, so widening the corpus does not need a network proxy or a checkout. Pick files whose
+   setup avoids `range()` and unknown functions, add them under `tests/sqllogictest/`, extend
+   `manifest.json`, and re-run `scripts/generate_slt_corpus.py`.
 
 ## Process lessons that cost real time
 
