@@ -166,6 +166,63 @@ fn execute_statement(
       }
       QueryOutput::empty()
     }
+    CreateTableAs(name~, query~) => {
+      if db.find_table(name) is Some(_) {
+        raise EngineError::Catalog(
+          message="table '" + name + "' already exists",
+        )
+      }
+      let output = execute_select(db, query)
+      // The schema comes from the query, so no column list can disagree with the data.
+      let rows : Array[Array[Scalar]] = []
+      for chunk in output.chunks {
+        for r = 0; r < chunk.row_count; r = r + 1 {
+          let row : Array[Scalar] = []
+          for c = 0; c < output.names.length(); c = c + 1 {
+            row.push(chunk.value_at(r, c))
+          }
+          rows.push(row)
+        }
+      }
+      db.tables.push({
+        name,
+        columns: output.names,
+        types: output.types,
+        pending: rows,
+        typed: None,
+        typed_dirty: true,
+      })
+      QueryOutput::empty()
+    }
+    InsertSelect(table~, columns~, query~) => {
+      // A column list reorders the target, which the SELECT form does not need yet; refuse it
+      // rather than silently ignoring the positions.
+      if columns.length() > 0 {
+        raise EngineError::NotSupported(
+          feature="INSERT ... SELECT with a column list",
+          detail="the values are inserted in query order",
+        )
+      }
+      let target = match db.find_table(table) {
+        Some(t) => t
+        None =>
+          raise EngineError::Catalog(
+            message="table '" + table + "' does not exist",
+          )
+      }
+      let output = execute_select(db, query)
+      for chunk in output.chunks {
+        for r = 0; r < chunk.row_count; r = r + 1 {
+          let row : Array[Scalar] = []
+          for c = 0; c < output.names.length(); c = c + 1 {
+            row.push(chunk.value_at(r, c))
+          }
+          target.pending.push(row)
+        }
+      }
+      target.typed_dirty = true
+      QueryOutput::empty()
+    }
     DropTable(name~, if_exists~) => {
       let mut found = false
       let kept : Array[Table] = []

@@ -8,27 +8,27 @@ by how many judged steps implementing it would unblock, which is the only rankin
 can actually justify.
 
 ```
-SQLLOGICTEST judged=129 pass=36 mismatch=5 unsupported=88 skip=128
+SQLLOGICTEST judged=154 pass=53 mismatch=5 unsupported=96 skip=103
 ```
 
 | Feature | Steps refused | Representative statement |
 |---|---|---|
-| `scalar function` | 54 | `SELECT approx_quantile(x, 0.5) FROM (VALUES (0.25::DECIMAL(18,2)), (0.25), (0.25)) v(x);` |
+| `scalar function` | 58 | `SELECT approx_quantile(x, 0.5) FROM (VALUES (0.25::DECIMAL(18,2)), (0.25), (0.25)) v(x);` |
 | `date and timestamp literals` | 14 | `SELECT equi_width_bins(date '1992-01-01', date '2000-01-01', 2, true)` |
-| `parse: unexpected trailing input` | 5 | `SELECT a-10 AS k FROM test UNION SELECT a-10 AS l FROM test ORDER BY k;` |
-| `parse: expected (` | 3 | `CREATE TABLE integers AS SELECT i%5 as even_groups, log(1 + i*i)::int as skewed_groups  FROM range(10000) t(i);` |
-| `parse: expected )` | 3 | `SELECT arg_max(val, arg, 3 ORDER BY val DESC) FROM t1;` |
+| `parse: unexpected trailing input` | 6 | `CREATE TABLE count_validity AS SELECT i,        CASE            WHEN i < 64 THEN i            WHEN i < 128 THEN NULL            WHEN i % 2 = 0 THEN i           ` |
+| `parse: expected )` | 4 | `SELECT arg_max(val, arg, 3 ORDER BY val DESC) FROM t1;` |
+| `subquery in FROM` | 3 | `SELECT count(*) FROM (     SELECT g, list_sort(approx_top_k(v, 5 ORDER BY v)) AS ordered,               list_sort(approx_top_k(v, 5)) AS unordered     FROM orde` |
+| `parse: unexpected character '['` | 2 | `SELECT approx_quantile(x, 0.5), typeof(approx_quantile(x, 0.5)), approx_quantile(x, [0.5]), quantile_cont(x, 0.5) FROM (VALUES (1.5::DECIMAL(4,1)), (2.5), (3.5)` |
+| `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 2 | `SET threads=4;` |
 | `DISTINCT inside an aggregate` | 2 | `SELECT COUNT(*), COUNT(1), COUNT(100), COUNT(NULL), COUNT(DISTINCT 1)` |
 | `GROUP BY expression` | 2 | `SELECT b % 2 AS f, SUM(a) FROM test GROUP BY f ORDER BY f;` |
-| `parse: unexpected character '['` | 1 | `SELECT approx_quantile(x, 0.5), typeof(approx_quantile(x, 0.5)), approx_quantile(x, [0.5]), quantile_cont(x, 0.5) FROM (VALUES (1.5::DECIMAL(4,1)), (2.5), (3.5)` |
-| `subquery in FROM` | 1 | `SELECT list(rs.val) FROM (SELECT val, arg, row_number() OVER (ORDER BY arg DESC) as rid FROM t1 ORDER BY val) as rs WHERE rid < 4;` |
+| `parse: unexpected character '{'` | 1 | `SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers` |
 | `parse: expected TABLE` | 1 | `CREATE SEQUENCE seq;` |
-| `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 1 | `SET order_by_non_integer_literal=true` |
-| `parse: expected VALUES` | 1 | `INSERT INTO integers SELECT * FROM range(0, 1000, 1);` |
+| `range()` | 1 | `INSERT INTO integers SELECT * FROM range(0, -1000, -1);` |
 
 ## How to read this
 
-judged=129, of which 88 were refused. 128 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
+judged=154, of which 96 were refused. 103 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
 excluded from the ratio, not hidden inside it.
 
 A large `parser` cluster usually means one missing construct, not ninety separate gaps: several

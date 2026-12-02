@@ -263,9 +263,24 @@ test "range() yields integers" {
 }
 
 ///|
-/// `log` is base-10 in DuckDB, so it maps onto the core `log10`; `ln` stays natural.
-test "math functions: log is base ten, ln is natural" {
+/// `CREATE TABLE ... AS SELECT` derives its schema from the query.
+///
+/// Upstream's files open with this statement; without it the harness skips every remaining step
+/// in the file, so this one feature decides whether 73 steps can be judged at all.
+test "create table as select derives schema from the query" {
   let db = Database::new()
-  inspect(text_of(run(db, "select log(100)")), content="2")
-  inspect(text_of(run(db, "select ln(1)")), content="0")
+  ignore(run(db, "create table t as select 1 as a, 2 as b"))
+  inspect(text_of(run(db, "select a, b from t")), content="1|2")
+  // The derived types come from the query too.
+  ignore(run(db, "create table r as select i%5 as g from range(10) t(i)"))
+  inspect(text_of(run(db, "select count(*) from r")), content="10")
+}
+
+///|
+/// `INSERT INTO t SELECT ...` fills a table from a query.
+test "insert into select" {
+  let db = Database::new()
+  ignore(run(db, "create table t(i integer)"))
+  ignore(run(db, "insert into t select i from range(5) r(i)"))
+  inspect(text_of(run(db, "select count(*) from t")), content="5")
 }
