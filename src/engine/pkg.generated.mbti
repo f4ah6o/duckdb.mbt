@@ -130,12 +130,14 @@ pub(all) struct ChunkStream {
   limit : Int32
   aggregate : Bool
   group_by : Array[Expr]
+  mut peak_cells : Int64
   mut result : Relation?
   mut cursor : Int32
   mut emitted : Int32
   mut finished : Bool
 }
 pub fn ChunkStream::next_chunk(Self) -> Chunk? raise EngineError
+pub fn ChunkStream::peak_cells(Self) -> Int64
 
 pub(all) struct Column {
   logical_type : LogicalType

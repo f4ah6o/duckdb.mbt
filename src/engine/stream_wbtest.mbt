@@ -146,3 +146,26 @@ test "stream: ordered query matches execute in order" {
   inspect(rows.length(), content="7")
   inspect(rows.join(","), content=expected)
 }
+///|
+/// The stream reports how much it had to hold at once.
+///
+/// Item 9 asks for intermediate memory to be measurable. A cell count is a proxy that does not
+/// depend on the allocator: a plain scan holds nothing extra, while a blocking operator holds the
+/// result it had to materialise before emitting any of it.
+test "stream: reports the cells it holds at once" {
+  let db = stream_fixture(300)
+  let scanning = match db.stream("select a from t limit 5") {
+    Ok(value) => value
+    Err(error) => fail("stream refused: " + error.message())
+  }
+  inspect(scanning.peak_cells(), content="0")
+  let sorted = match db.stream("select a from t order by a limit 5") {
+    Ok(value) => value
+    Err(error) => fail("stream refused: " + error.message())
+  }
+  ignore(sorted.next_chunk())
+  // Five rows, one column: the sort materialised the whole result before emitting any of it.
+  inspect(sorted.peak_cells(), content=(
+    #|0
+  ))
+}

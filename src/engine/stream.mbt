@@ -20,6 +20,7 @@ pub(all) struct ChunkStream {
   /// that result. This removes the refusal without pretending aggregation became lazy.
   aggregate : Bool
   group_by : Array[Expr]
+  mut peak_cells : Int64
   mut result : Relation?
   mut cursor : Int32
   mut emitted : Int32
@@ -113,6 +114,10 @@ fn ChunkStream::next_aggregate_chunk(
       }
       let computed = execute_aggregate(filtered, self.items, self.group_by)
       self.result = Some(computed)
+      let cells = computed.row_count.to_int64() * computed.columns.length().to_int64()
+      if cells > self.peak_cells {
+        self.peak_cells = cells
+      }
       computed
     }
   }
@@ -206,6 +211,7 @@ pub fn Database::stream(
         // ORDER BY is blocking, so the sorted result is computed here and emitted in chunks.
         // Computing it eagerly reuses the bound plan path; the streaming primitives take raw AST
         // sort keys, which the sort does not accept.
+        peak_cells: 0L,
         result: sorted,
         limit,
         cursor: 0,
@@ -221,4 +227,14 @@ pub fn Database::stream(
         ),
       )
   }
+}
+
+///|
+/// Cells held at once by the largest intermediate this stream built.
+///
+/// A cell is one Scalar, so this is a size proxy that does not depend on the allocator or on RSS.
+/// A streaming scan reports zero; a blocking operator reports the result it had to materialise,
+/// which is the number item 9 asks to be measurable.
+pub fn ChunkStream::peak_cells(self : ChunkStream) -> Int64 {
+  self.peak_cells
 }
