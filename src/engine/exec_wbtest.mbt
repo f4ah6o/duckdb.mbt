@@ -361,6 +361,7 @@ test "case when" {
   )
   inspect(text_of(run(db, "select case when 1 = 2 then 7 end")), content="NULL")
 }
+
 ///|
 /// `arg_max`/`arg_min` are not implemented, and that must stay an explicit refusal.
 ///
@@ -375,9 +376,20 @@ test "arg_max is refused rather than answered wrongly" {
   match db.execute("select arg_max(v, k) from t") {
     Ok(output) => fail("arg_max must not be answered yet: " + text_of(output))
     Err(error) =>
-      inspect(
-        error.message().contains("not implemented"),
-        content="true",
-      )
+      inspect(error.message().contains("not implemented"), content="true")
   }
+}
+
+///|
+/// A date-only timestamp is midnight, and a one-digit hour is legal.
+test "timestamp literal accepts date-only and one-digit hour" {
+  let db = Database::new()
+  inspect(
+    text_of(run(db, "select timestamp '1992-01-01'")),
+    content="1992-01-01 00:00:00",
+  )
+  inspect(
+    text_of(run(db, "select timestamp '2024-06-22 9:00:00'")),
+    content="2024-06-22 09:00:00",
+  )
 }
