@@ -246,6 +246,11 @@ pub fn infer_expr_type(
   expr : Expr,
 ) -> LogicalType raise EngineError {
   match expr {
+    Case(results~, ..) =>
+      match results.length() {
+        0 => LogicalType::Null
+        _ => infer_expr_type(rel, results[0])
+      }
     Literal(logical_type~, ..) => logical_type
     Call(name~, args~) =>
       scalar_type(name, args.map(a => infer_expr_type(rel, a)))
@@ -290,6 +295,8 @@ pub fn infer_expr_type(
 pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
   match expr {
     Call(..) =>
+      eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
+    Case(..) =>
       eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
     Literal(value~, logical_type~) => {
       let type_ = if logical_type == Null {

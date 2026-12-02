@@ -22,6 +22,7 @@ pub(all) enum BoundExpr {
   BBinary(BinaryOp, BoundExpr, BoundExpr, LogicalType)
   BCast(BoundExpr, LogicalType)
   BIsNull(BoundExpr, Bool)
+  BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
   /// A scalar call with resolved arguments and a decided result type.
   BCall(String, Array[BoundExpr], LogicalType)
   /// Aggregates bind for typing, but are executed by the aggregate path.
@@ -39,6 +40,7 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BCast(_, type_) => type_
     BIsNull(_, _) => Boolean
     BCall(_, _, type_) => type_
+    BCase(_, _, _, type_) => type_
     BAggregate(_, _, _, type_) => type_
   }
 }
@@ -80,6 +82,27 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
     }
     Cast(expr~, target~) => BCast(bind_expr(schema, expr), target)
     IsNull(expr~, negated~) => BIsNull(bind_expr(schema, expr), negated)
+    Case(conditions~, results~, else_~) => {
+      let bound_conditions = conditions.map(c => bind_expr(schema, c))
+      let bound_results = results.map(r => bind_expr(schema, r))
+      let bound_else = match else_ {
+        Some(value) => Some(bind_expr(schema, value))
+        None => None
+      }
+      let result_type = match bound_results.length() {
+        0 => LogicalType::Null
+        _ => bound_results[0].bound_type()
+      }
+      for branch in bound_results {
+        if branch.bound_type() != result_type {
+          raise EngineError::NotSupported(
+            feature="CASE branches of different types",
+            detail="every THEN branch must produce the same type",
+          )
+        }
+      }
+      BCase(bound_conditions, bound_results, bound_else, result_type)
+    }
     Call(name~, args~) => {
       let bound = args.map(a => bind_expr(schema, a))
       let types = bound.map(b => b.bound_type())
@@ -148,6 +171,33 @@ fn aggregate_result_type(func : AggFunc, arg : BoundExpr?) -> LogicalType {
 /// not on the typed fast path.
 pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError {
   match expr {
+    BCase(conditions, results, else_, type_) => {
+      let cond_columns = conditions.map(c => eval_bound(rel, c))
+      let result_columns = results.map(r => eval_bound(rel, r))
+      let else_column = match else_ {
+        Some(expr) => Some(eval_bound(rel, expr))
+        None => None
+      }
+      let rows = rel.row_count
+      let out : Array[Scalar] = Array::make(rows, Scalar::Null)
+      for i = 0; i < rows; i = i + 1 {
+        let mut chosen = match else_column {
+          Some(column) => column.value_at(i)
+          None => Scalar::Null
+        }
+        for k = 0; k < cond_columns.length(); k = k + 1 {
+          match cond_columns[k].value_at(i) {
+            Bool(true) => {
+              chosen = result_columns[k].value_at(i)
+              break
+            }
+            _ => ()
+          }
+        }
+        out[i] = chosen
+      }
+      column_from_scalars(type_, out)
+    }
     BColumn(index, _) => rel.columns[index]
     BCall(name, args, type_) => {
       let columns = args.map(a => eval_bound(rel, a))
