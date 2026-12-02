@@ -1511,6 +1511,39 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
   match base {
     Call(name~, args~) => {
       let lower = name.to_lower()
+      if lower == "ntile" {
+        if args.length() != 1 {
+          p.fail(
+            EngineError::parse_at(
+              "ntile() takes exactly one argument",
+              p.peek().offset,
+            ),
+          )
+          return base
+        }
+        match filter {
+          Some(_) => {
+            p.fail(
+              EngineError::NotSupported(
+                feature="FILTER on ntile()",
+                detail="ntile reads no rows, so a FILTER has nothing to exclude from it",
+              ),
+            )
+            return base
+          }
+          None => ()
+        }
+        // The bucket count stays an AST expression: DuckDB evaluates it per row, so it is bound
+        // and computed like any other argument rather than folded to a constant here.
+        return Window(
+          func=WindowFunc::Ntile,
+          arg=Some(args[0]),
+          filter=None,
+          partition_by~,
+          order_by~,
+          frame~,
+        )
+      }
       if lower != "row_number" {
         p.fail(
           EngineError::NotSupported(

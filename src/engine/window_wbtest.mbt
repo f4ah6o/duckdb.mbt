@@ -83,6 +83,143 @@ test "window: row_number follows the window ordering" {
 }
 
 ///|
+/// `ntile(n)` splits a partition into n buckets, the first `total % n` one row larger.
+///
+/// Every expectation here was recorded from libduckdb 2.0.1. The uneven cases are the ones that
+/// separate DuckDB's rule from `position * n / total + 1`: 6 rows in 4 buckets answer
+/// 1,1,2,2,3,4 (not 1,1,2,3,3,4) and 7 rows in 3 buckets answer 1,1,1,2,2,3,3.
+test "window: ntile follows DuckDB's bucket rule" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "select i, ntile(2) over (order by i) from range(5) t(i) order by i",
+    ),
+    content="0 | 1\n1 | 1\n2 | 1\n3 | 2\n4 | 2",
+  )
+  // 6 rows do not divide evenly into 4 buckets: the first two hold 2 rows each.
+  inspect(
+    window_run(
+      db, "select i, ntile(4) over (order by i) from range(6) t(i) order by i",
+    ),
+    content="0 | 1\n1 | 1\n2 | 2\n3 | 2\n4 | 3\n5 | 4",
+  )
+  inspect(
+    window_run(
+      db, "select i, ntile(3) over (order by i) from range(7) t(i) order by i",
+    ),
+    content="0 | 1\n1 | 1\n2 | 1\n3 | 2\n4 | 2\n5 | 3\n6 | 3",
+  )
+  // More buckets than rows: each row gets its own bucket, and no number exceeds the partition.
+  inspect(
+    window_run(
+      db, "select i, ntile(1000) over (order by i) from range(4) t(i) order by i",
+    ),
+    content="0 | 1\n1 | 2\n2 | 3\n3 | 4",
+  )
+  inspect(
+    window_run(
+      db, "select i, ntile(1) over (order by i) from range(4) t(i) order by i",
+    ),
+    content="0 | 1\n1 | 1\n2 | 1\n3 | 1",
+  )
+}
+
+///|
+/// `ntile`'s bucket count is evaluated PER ROW, as DuckDB evaluates it: a NULL count answers
+/// NULL for that row, and a count below 1 is an invalid-input error rather than a guessed bucket.
+test "window: ntile argument is evaluated per row" {
+  let db = window_fixture()
+  // Each row's own count decides its bucket, which is why the answers are 1,1,2,3,5; a
+  // constant-count implementation would answer 1,1,1,1,1.
+  inspect(
+    window_run(
+      db, "select i, ntile(i + 1) over (order by i) from range(5) t(i) order by i",
+    ),
+    content="0 | 1\n1 | 1\n2 | 2\n3 | 3\n4 | 5",
+  )
+  inspect(
+    window_run(
+      db, "select i, ntile(null) over (order by i) from range(3) t(i) order by i",
+    ),
+    content="0 | NULL\n1 | NULL\n2 | NULL",
+  )
+  inspect(
+    window_run(db, "select i, ntile(0) over (order by i) from range(3) t(i)"),
+    content="ERROR[invalid_input]",
+  )
+  inspect(
+    window_run(db, "select i, ntile(-2) over (order by i) from range(3) t(i)"),
+    content="ERROR[invalid_input]",
+  )
+  // A non-integer bucket count and wrong arity are refused rather than cast or read past.
+  inspect(
+    window_run(db, "select i, ntile(1.5) over (order by i) from range(3) t(i)"),
+    content="ERROR[not_supported]",
+  )
+  inspect(
+    window_run(db, "select ntile() over (order by i) from range(3) t(i)"),
+    content="ERROR[parser]",
+  )
+  inspect(
+    window_run(db, "select ntile(1, 2) over (order by i) from range(3) t(i)"),
+    content="ERROR[parser]",
+  )
+}
+
+///|
+/// `ntile` restarts per partition, keeps input order for ties, and IGNORES a frame clause: a
+/// bucket is a rank, so no frame can change it, and DuckDB answers a framed ntile the same as an
+/// unframed one (checked against 2.0.1 for ROWS and RANGE).
+test "window: ntile partitions, ties and frames" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "select g, i, ntile(2) over (partition by g order by i) from (values (1,1),(1,2),(1,3),(2,10),(2,20)) t(g,i) order by g, i",
+    ),
+    content="1 | 1 | 1\n1 | 2 | 1\n1 | 3 | 2\n2 | 10 | 1\n2 | 20 | 2",
+  )
+  // Ties keep input order, the same stable rule the frame tests state.
+  inspect(
+    window_run(
+      db, "select i, ntile(2) over (order by k) from (values (1,5),(2,5),(3,5),(4,5)) t(i,k) order by i",
+    ),
+    content="1 | 1\n2 | 1\n3 | 2\n4 | 2",
+  )
+  inspect(
+    window_run(
+      db, "select i, ntile(2) over (order by i nulls first) from (values (1),(null),(2)) t(i) order by i nulls first",
+    ),
+    content="NULL | 1\n1 | 1\n2 | 2",
+  )
+  inspect(
+    window_run(
+      db, "select i, ntile(2) over (order by i rows between 1 preceding and current row) from range(5) t(i) order by i",
+    ),
+    content="0 | 1\n1 | 1\n2 | 1\n3 | 2\n4 | 2",
+  )
+  inspect(
+    window_run(
+      db, "select i, ntile(2) over (order by i range between unbounded preceding and current row) from range(5) t(i) order by i",
+    ),
+    content="0 | 1\n1 | 1\n2 | 1\n3 | 2\n4 | 2",
+  )
+  // Frame validation now lives in the aggregate branch, the only reader: a ranking function
+  // carries and ignores any frame, which is what DuckDB does for row_number too.
+  inspect(
+    window_run(
+      db, "select i, row_number() over (order by i range between unbounded preceding and current row) from range(3) t(i) order by i",
+    ),
+    content="0 | 1\n1 | 2\n2 | 3",
+  )
+  // The reference path applies the same invalid-input rule.
+  match
+    db.execute_reference("select ntile(0) over (order by i) from range(3) t(i)") {
+    Ok(_) => fail("ntile(0) must not answer a bucket")
+    Err(error) => inspect(error.category() is InvalidInput, content="true")
+  }
+}
+
+///|
 /// `PARTITION BY` restarts the window in each partition, and a partition's edges -- not the
 /// relation's -- decide where a frame is clipped.
 test "window: partitions are independent windows" {
@@ -359,6 +496,11 @@ test "window: both execution paths agree" {
     "select g, x, sum(x) over (partition by g order by x rows between 1 preceding and 1 following) as s from parts order by g, x",
     "select i, count(*) filter (where i % 2 = 0) over (order by i rows between 2 preceding and 2 following exclude current row) as c from range(6) t(i) order by i",
     "select list(val) from (select val, row_number() over (order by arg desc) as rid from t1 order by val) as rs where rid < 4",
+    "select i, ntile(2) over (order by i) from range(5) t(i) order by i", "select i, ntile(4) over (order by i) from range(6) t(i) order by i",
+    "select i, ntile(3) over (order by i) from range(7) t(i) order by i", "select i, ntile(1000) over (order by i) from range(4) t(i) order by i",
+    "select i, ntile(i + 1) over (order by i) from range(5) t(i) order by i", "select i, ntile(null) over (order by i) from range(3) t(i) order by i",
+    "select g, i, ntile(2) over (partition by g order by i) from (values (1,1),(1,2),(1,3),(2,10),(2,20)) t(g,i) order by g, i",
+    "select i, ntile(2) over (order by i rows between 1 preceding and current row) from range(5) t(i) order by i",
   ]
   for sql in queries {
     let planned = match db.execute(sql) {
@@ -403,6 +545,7 @@ test "window: the answer does not depend on the chunk size" {
     "select g, x, row_number() over (partition by g order by x) as rn from parts order by g, x",
     "select g, x, sum(x) over (partition by g order by x rows between unbounded preceding and current row) as s from parts order by g, x",
     "select i, count(*) over (order by i rows between 2 preceding and 2 following exclude current row) as c from range(10) t(i) order by i",
+    "select i, ntile(3) over (order by i) from range(10) t(i) order by i", "select i, ntile(4) over (order by i) from range(11) t(i) order by i",
     "select val, row_number() over (order by arg desc) as rid from t1", "SELECT sum(c) FROM ( SELECT count(*) FILTER (WHERE i % 3 = 0) OVER ( ORDER BY i ROWS BETWEEN 2 PRECEDING AND 2 FOLLOWING EXCLUDE CURRENT ROW ) AS c FROM range(10) t(i) );",
   ]
   for sql in queries {

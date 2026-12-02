@@ -123,16 +123,23 @@ pub(all) enum AggFunc {
 ///|
 /// The function a window call computes.
 ///
-/// Two shapes are implemented: `row_number()`, and the aggregates that can be recomputed over
-/// an arbitrary frame (`count`, `sum`, `min`, `max`, `avg`). Every other function DuckDB
-/// accepts after `OVER` is refused by name at parse time, because a window function that
-/// silently computes over the wrong frame is worse than one that says no.
+/// Three shapes are implemented: `row_number()`, `ntile(n)`, and the aggregates that can be
+/// recomputed over an arbitrary frame (`count`, `sum`, `min`, `max`, `avg`). Every other
+/// function DuckDB accepts after `OVER` is refused by name at parse time, because a window
+/// function that silently computes over the wrong frame is worse than one that says no.
 #derive(Eq, Debug)
 pub(all) enum WindowFunc {
   /// `row_number()`: the 1-based position of the row within its PARTITION, in the window's
   /// ordering. DuckDB returns BIGINT, and the frame clause is ignored by definition: a rank
   /// cannot depend on which neighbours a frame would have included.
   RowNumber
+  /// `ntile(n)`: which of `n` equal buckets the row falls in within its PARTITION, in the
+  /// window's ordering. DuckDB returns BIGINT and, like row_number, ignores the frame clause.
+  ///
+  /// `n` is evaluated PER ROW, not required to be constant (oracle-checked: `ntile(i + 1)`
+  /// over five rows answers 1,1,2,3,5); a NULL `n` answers NULL for that row and `n < 1` is an
+  /// InvalidInput error. The bucket rule is stated and implemented once in `ntile_bucket`.
+  Ntile
   /// An aggregate recomputed over each row's frame instead of over a whole group.
   ///
   /// Named `FrameAggregate` rather than `Aggregate` because an enum constructor and

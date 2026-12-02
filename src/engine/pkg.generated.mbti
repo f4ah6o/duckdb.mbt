@@ -570,6 +570,7 @@ pub(all) enum WindowFrameMode {
 #derive(Eq, @debug.Debug)
 pub(all) enum WindowFunc {
   RowNumber
+  Ntile
   FrameAggregate(AggFunc)
 }
 

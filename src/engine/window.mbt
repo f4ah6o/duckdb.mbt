@@ -270,13 +270,10 @@ fn bind_window(
       detail="every window function here needs an explicit ORDER BY: without one the frame, and row_number's numbering, would be defined by an arbitrary row order rather than by a rule",
     )
   }
-  // The frame is validated once, here: an unimplemented mode or exclusion is refused by name
-  // before any row is read, and a frame that survives is one the executor can turn into a
-  // position range.
-  let frame : WindowFrame? = match call.frame {
-    Some(value) => Some(refuse_unimplemented_frame(value))
-    None => None
-  }
+  // The frame is carried as written. Ranking functions (row_number, ntile) ignore it by
+  // definition -- DuckDB accepts any frame there and answers the same ranks, which was checked
+  // against 2.0.1 -- so validation belongs to the aggregate branch, the only reader of a frame.
+  let frame : WindowFrame? = call.frame
   match call.func {
     WindowFunc::RowNumber => {
       if call.arg is Some(_) {
@@ -295,13 +292,53 @@ fn bind_window(
         out_type: BigInt,
       }
     }
+    WindowFunc::Ntile => {
+      let bound_arg = match call.arg {
+        Some(inner) => bind_expr(schema, inner)
+        None =>
+          raise EngineError::Binder(message="ntile() requires an argument")
+      }
+      // DuckDB has one ntile signature, ntile(BIGINT); integer literals and columns widen to it
+      // exactly. A DECIMAL, DOUBLE or VARCHAR argument would need a cast rule this engine does
+      // not implement, so it is refused by name instead of guessed at.
+      match bound_arg.bound_type() {
+        Null | TinyInt | SmallInt | Integer | BigInt => ()
+        other =>
+          raise EngineError::NotSupported(
+            feature="ntile with a non-integer argument",
+            detail="ntile takes DuckDB's BIGINT bucket count; this engine accepts the integer types and NULL, and refuses " +
+              other.sql_name() +
+              " rather than inventing a cast",
+          )
+      }
+      match call.filter {
+        Some(_) =>
+          raise EngineError::NotSupported(
+            feature="FILTER on ntile()",
+            detail="ntile reads no rows, so a FILTER has nothing to exclude from it",
+          )
+        None => ()
+      }
+      {
+        func: WindowFunc::Ntile,
+        arg: Some(bound_arg),
+        filter: None,
+        partition_by,
+        order_by,
+        // Carried but never read: a bucket number cannot depend on which neighbours a frame
+        // would have included, so a written frame is ignored exactly as DuckDB ignores it.
+        frame,
+        // DuckDB's ntile is BIGINT, and the corpus compares it as one.
+        out_type: BigInt,
+      }
+    }
     WindowFunc::FrameAggregate(func) => {
       // A window aggregate must name its frame. DuckDB's default is
       // RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, whose END is the current row's PEER
       // GROUP -- rows equal on the window's ORDER BY. Peer groups are exactly what this engine
       // does not implement, so the default is refused by name rather than approximated with
       // ROWS arithmetic, which would include or exclude tied rows the user never asked about.
-      let frame = match frame {
+      let declared = match frame {
         Some(value) => value
         None =>
           raise EngineError::NotSupported(
@@ -309,6 +346,10 @@ fn bind_window(
             detail="DuckDB's default frame ends at the current row's PEER GROUP; this engine does not implement peer groups, so a window aggregate must write the ROWS frame it means, as in `sum(x) OVER (ORDER BY i ROWS BETWEEN 2 PRECEDING AND 2 FOLLOWING)`",
           )
       }
+      // The frame is validated once, here: an unimplemented mode or exclusion is refused by name
+      // before any row is read, and a frame that survives is one the executor can turn into a
+      // position range.
+      let frame = refuse_unimplemented_frame(declared)
       // An aggregate inside a window aggregate would have to be computed per frame row, which
       // is a second level of aggregation this operator does not have.
       match call.arg {
@@ -602,6 +643,37 @@ fn compute_window_column(
         WindowFunc::RowNumber =>
           // Partition-relative: row_number restarts at 1 in every partition.
           values[row] = Scalar::Int(position.to_int64() + 1L)
+        WindowFunc::Ntile => {
+          let buckets = match argument {
+            Some(column) => column.value_at(row)
+            None =>
+              raise EngineError::Internal(
+                message="ntile() without an argument reached execution",
+              )
+          }
+          values[row] = match buckets {
+            // A NULL bucket count makes the bucket unknown, which is NULL rather than an error.
+            Scalar::Null => Scalar::Null
+            Scalar::Int(count) => {
+              if count < 1L {
+                raise EngineError::InvalidInput(
+                  message="Argument for ntile must be greater than zero",
+                )
+              }
+              // The bucket count is per ROW, not per partition: DuckDB evaluates it like any
+              // other argument, which is why the position's bucket can differ row by row.
+              Scalar::Int(
+                ntile_bucket(position.to_int64(), size.to_int64(), count),
+              )
+            }
+            // The binder admits only integer types (and NULL, whose cells widen to Null), so a
+            // different cell would be an invariant violation rather than a query.
+            _ =>
+              raise EngineError::Internal(
+                message="ntile's argument is not an integer at execution",
+              )
+          }
+        }
         WindowFunc::FrameAggregate(func) => {
           let frame = match spec.frame {
             Some(value) => value
@@ -637,6 +709,32 @@ fn compute_window_column(
     }
   }
   column_from_scalars(spec.out_type, values)
+}
+
+///|
+/// DuckDB's NTILE bucket for one row, stated once.
+///
+/// `position` is 0-based within the partition, `total` the partition's size and `buckets` the
+/// bucket count for THIS row. The first `total % buckets` buckets hold `total / buckets + 1` rows
+/// and the rest hold `total / buckets`; when `buckets >= total` every row gets its own bucket,
+/// which is why 4 rows and 1000 buckets answer 1,2,3,4 rather than 1,251,501,751.
+///
+/// Oracle-checked against 2.0.1 for every total in 1..23 with every bucket count in 1..26, and
+/// with a per-row bucket count over random combinations. The rule is NOT
+/// `position * buckets / total + 1`: for 6 rows and 4 buckets the two disagree, and DuckDB answers
+/// 1,1,2,2,3,4.
+fn ntile_bucket(position : Int64, total : Int64, buckets : Int64) -> Int64 {
+  if buckets >= total {
+    return position + 1L
+  }
+  let base = total / buckets
+  let remainder = total % buckets
+  let large_boundary = remainder * (base + 1L)
+  if position < large_boundary {
+    position / (base + 1L) + 1L
+  } else {
+    remainder + (position - large_boundary) / base + 1L
+  }
 }
 
 ///|
