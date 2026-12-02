@@ -817,6 +817,18 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       Literal(value=Scalar::Null, logical_type=LogicalType::Null)
     }
     _ => {
+      // `arg_max`/`arg_min` take a second argument that is an expression, so they parse on a
+      // dedicated path: the generic call path would turn the pair into a scalar call and lose
+      // the key. A bare name that is not followed by `(` stays a column reference.
+      if p.peek_at(1).kind == LParen {
+        match two_argument_aggregate_from_keyword(lower) {
+          Some(func) => {
+            ignore(p.bump())
+            return parse_two_argument_aggregate(p, func)
+          }
+          None => ()
+        }
+      }
       // `quantile_cont(expr, p)` takes a second argument, so it parses on its own path: the
       // percentile is carried in the aggregate itself, which keeps one argument slot.
       if lower == "quantile_cont" {
@@ -1010,6 +1022,16 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
 }
 
 ///|
+/// Two-argument aggregate names recognised by the parser.
+fn two_argument_aggregate_from_keyword(word : String) -> AggFunc? {
+  match word {
+    "arg_max" => Some(AggFunc::ArgMax)
+    "arg_min" => Some(AggFunc::ArgMin)
+    _ => None
+  }
+}
+
+///|
 /// Parse `func([DISTINCT] expr|*)`.
 fn parse_aggregate(p : Parser, func : AggFunc) -> Expr {
   p.expect_kind(LParen, "(")
@@ -1022,11 +1044,35 @@ fn parse_aggregate(p : Parser, func : AggFunc) -> Expr {
         EngineError::parse_at("'*' is only valid for COUNT", p.peek().offset),
       )
     }
-    return Aggregate(func~, arg=None, distinct~)
+    return Aggregate(func~, arg=None, extra=None, distinct~)
   }
   let arg = parse_expr(p)
   p.expect_kind(RParen, ")")
-  Aggregate(func~, arg=Some(arg), distinct~)
+  Aggregate(func~, arg=Some(arg), extra=None, distinct~)
+}
+
+///|
+/// Parse `arg_max(value, key)` / `arg_min(value, key)`.
+///
+/// Both expressions are kept: `value` is what the aggregate returns, and `key` is compared to
+/// choose the row. `DISTINCT` is refused rather than guessed at, because the one-argument
+/// deduplication this engine implements has no defined meaning for a keyed pair.
+fn parse_two_argument_aggregate(p : Parser, func : AggFunc) -> Expr {
+  p.expect_kind(LParen, "(")
+  let distinct = p.eat_keyword("distinct")
+  if distinct {
+    p.fail(
+      EngineError::NotSupported(
+        feature="DISTINCT with arg_max/arg_min",
+        detail="the two-argument form has no defined DISTINCT semantics here",
+      ),
+    )
+  }
+  let value = parse_expr(p)
+  p.expect_kind(Comma, ",")
+  let key = parse_expr(p)
+  p.expect_kind(RParen, ")")
+  Aggregate(func~, arg=Some(value), extra=Some(key), distinct~)
 }
 
 ///|
@@ -1225,6 +1271,7 @@ fn parse_quantile_cont(p : Parser) -> Expr {
   Aggregate(
     func=AggFunc::QuantileCont(percentile),
     arg=Some(arg),
+    extra=None,
     distinct=false,
   )
 }

@@ -99,6 +99,8 @@ pub(all) enum AggFunc {
   Max
   Avg
   QuantileCont(Double)
+  ArgMax
+  ArgMin
 }
 
 #derive(Eq, @debug.Debug)
@@ -127,7 +129,7 @@ pub(all) enum BoundExpr {
   BIsNull(BoundExpr, Bool)
   BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
   BCall(String, Array[BoundExpr], LogicalType)
-  BAggregate(AggFunc, BoundExpr?, Bool, LogicalType)
+  BAggregate(AggFunc, BoundExpr?, BoundExpr?, Bool, LogicalType)
 }
 pub fn BoundExpr::bound_type(Self) -> LogicalType
 
@@ -231,7 +233,7 @@ pub(all) enum Expr {
   IsNull(expr~ : Expr, negated~ : Bool)
   Call(name~ : String, args~ : Array[Expr])
   Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
-  Aggregate(func~ : AggFunc, arg~ : Expr?, distinct~ : Bool)
+  Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool)
 }
 
 pub(all) enum FromSource {
