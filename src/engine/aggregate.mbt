@@ -528,6 +528,12 @@ fn eval_aggregate(
       }
     AggFunc::Sum => {
       let column = argument.unwrap()
+      if is_temporal_type(column.logical_type) {
+        raise EngineError::NotSupported(
+          feature="SUM over " + column.logical_type.sql_name(),
+          detail="an instant or a time of day has no additive meaning; DuckDB's calendar SUM rule is not implemented here, and adding the stored unit would be a plausible wrong number",
+        )
+      }
       // The aggregate's own ORDER BY orders its INPUT, and floating-point addition is not
       // associative, so the order is part of the question. Sorting first is what makes
       // `sum(n ORDER BY ABS(n))` answer what it asks; see `ordered_group_rows`.
@@ -543,14 +549,21 @@ fn eval_aggregate(
       // for every row only to add it up and discard it.
       match column.kind {
         Flat(ColumnData::Int32(values)) =>
-          match sum_int32_exact(values, column.validity, rows) {
-            Some(result) => return result
-            None => return Scalar::Null
+          // The physical payload is Int32 for DATE as well as for the integer types, so the
+          // fast path is taken only when the LOGICAL type is an integer. Without this guard a
+          // SUM over a DATE column would add day counts and answer a plausible wrong number.
+          if column.logical_type.is_integer() {
+            match sum_int32_exact(values, column.validity, rows) {
+              Some(result) => return result
+              None => return Scalar::Null
+            }
           }
         Flat(ColumnData::Int64(values)) =>
-          match sum_int64_exact(values, column.validity, rows) {
-            Some(result) => return result
-            None => return Scalar::Null
+          if column.logical_type.is_integer() {
+            match sum_int64_exact(values, column.validity, rows) {
+              Some(result) => return result
+              None => return Scalar::Null
+            }
           }
         _ => ()
       }
@@ -562,6 +575,11 @@ fn eval_aggregate(
       let mut integral = true
       let mut saw_integer = false
       let mut any = false
+      // SUM over HUGEINT is exact too, and it must be checked: DuckDB accumulates in 128 bits
+      // and raises when the next addition leaves the range. A window aggregate over an
+      // already-aggregated column is a common way to reach this (sum(sum(v)) OVER ()).
+      let hugeint_min = integer_min_value(LogicalType::HugeInt)
+      let hugeint_max = integer_max_value(LogicalType::HugeInt)
       for row in rows {
         match column.value_at(row) {
           Int(value) => {
@@ -574,6 +592,23 @@ fn eval_aggregate(
               )
             }
             int_total = int_total.add(@big.BigInt::from_int64(value))
+          }
+          HugeInt(value) => {
+            any = true
+            saw_integer = true
+            if !integral {
+              raise EngineError::NotSupported(
+                feature="SUM over mixed integer and floating values",
+                detail="a column has one type; mixing them would force an approximation",
+              )
+            }
+            int_total = int_total.add(value)
+            if int_total.compare(hugeint_min) < 0 ||
+              int_total.compare(hugeint_max) > 0 {
+              raise EngineError::InvalidInput(
+                message="Overflow in HUGEINT addition",
+              )
+            }
           }
           Double(value) => {
             any = true
@@ -605,6 +640,12 @@ fn eval_aggregate(
     }
     AggFunc::Avg => {
       let column = argument.unwrap()
+      if is_temporal_type(column.logical_type) {
+        raise EngineError::NotSupported(
+          feature="AVG over " + column.logical_type.sql_name(),
+          detail="DuckDB has calendar rules for AVG over DATE/TIMESTAMP and the fieldwise rule for INTERVAL; neither is implemented for this type here",
+        )
+      }
       // Same rule as SUM: an ordered AVG accumulates in the requested order. DuckDB does too
       // (checked against 2.0.1: the ordered average over (1e16, 1, 1, -1e16) is 0.5, the
       // unordered one is 0).
@@ -616,9 +657,15 @@ fn eval_aggregate(
       }
       match column.kind {
         Flat(ColumnData::Int32(values)) =>
-          return avg_int32(values, column.validity, rows)
+          // Same rule as SUM: DATE shares the Int32 payload, and averaging day counts is a
+          // plausible wrong number rather than a refusal.
+          if column.logical_type.is_integer() {
+            return avg_int32(values, column.validity, rows)
+          }
         Flat(ColumnData::Int64(values)) =>
-          return avg_int64(values, column.validity, rows)
+          if column.logical_type.is_integer() {
+            return avg_int64(values, column.validity, rows)
+          }
         Flat(ColumnData::Double(values)) =>
           return avg_double(values, column.validity, rows)
         _ => ()
@@ -645,14 +692,21 @@ fn eval_aggregate(
       let want_min = func == AggFunc::Min
       match column.kind {
         Flat(ColumnData::Int32(values)) =>
-          match min_max_int32(want_min, values, column.validity, rows) {
-            Some(result) => return result
-            None => return Scalar::Null
+          // DATE shares Int32 and TIMESTAMP shares Int64; the generic path below returns the
+          // properly TYPED value (Scalar::Date / Scalar::Timestamp) instead of a raw day or
+          // microsecond count, so the fast path is integers only.
+          if column.logical_type.is_integer() {
+            match min_max_int32(want_min, values, column.validity, rows) {
+              Some(result) => return result
+              None => return Scalar::Null
+            }
           }
         Flat(ColumnData::Int64(values)) =>
-          match min_max_int64(want_min, values, column.validity, rows) {
-            Some(result) => return result
-            None => return Scalar::Null
+          if column.logical_type.is_integer() {
+            match min_max_int64(want_min, values, column.validity, rows) {
+              Some(result) => return result
+              None => return Scalar::Null
+            }
           }
         Flat(ColumnData::Double(values)) =>
           match min_max_double(want_min, values, column.validity, rows) {
@@ -1284,12 +1338,12 @@ pub fn execute_aggregate(
             types.push(type_)
             data.push(values)
           }
-          Column(name~, ..) => {
+          Column(name=column_name, ..) => {
             let mut matched : Column? = None
             for i = 0; i < group_by.length(); i = i + 1 {
               match group_by[i] {
                 Column(name=key_name, ..) =>
-                  if key_name.to_lower() == name.to_lower() {
+                  if key_name.to_lower() == column_name.to_lower() {
                     matched = Some(keys[i])
                   }
                 _ => ()
@@ -1301,6 +1355,8 @@ pub fn execute_aggregate(
                 for group in groups {
                   values.push(column.value_at(group.first_row))
                 }
+                // The item's OWN name: an alias must survive grouping, and an internal name
+                // (the grouped stage of a window query) is what the window clause refers to.
                 names.push(name)
                 types.push(column.logical_type)
                 data.push(values)
@@ -1308,7 +1364,7 @@ pub fn execute_aggregate(
               None =>
                 raise EngineError::Binder(
                   message="column '" +
-                    name +
+                    column_name +
                     "' must appear in the GROUP BY clause or be used in an aggregate",
                 )
             }

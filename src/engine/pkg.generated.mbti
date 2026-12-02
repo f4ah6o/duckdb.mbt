@@ -84,6 +84,10 @@ pub fn scalar_apply(String, Array[Scalar]) -> Scalar raise EngineError
 
 pub fn scalar_type(String, Array[LogicalType]) -> LogicalType raise EngineError
 
+pub let session_time_zone_name : String
+
+pub let session_time_zone_offset_seconds : Int32
+
 pub fn struct_row(Array[StructField], Array[Scalar]) -> Scalar
 
 pub fn timestamp_string(Int64) -> String
@@ -169,6 +173,7 @@ pub(all) enum BoundExpr {
   BList(Array[BoundExpr], LogicalType)
   BStruct(Array[(String, BoundExpr)], LogicalType)
   BStructField(BoundExpr, Int32, LogicalType)
+  BVariantField(BoundExpr, String, LogicalType)
   BCall(String, Array[BoundExpr], LogicalType)
   BUnnest(BoundExpr, LogicalType)
   BSequenceNext(Sequence, LogicalType)
@@ -224,6 +229,7 @@ pub(all) enum ColumnData {
   Bool(FixedArray[Bool])
   Int32(FixedArray[Int32])
   Int64(FixedArray[Int64])
+  TimeTz(Array[TimeWithZone])
   Float(FixedArray[Float])
   Double(FixedArray[Double])
   Varchar(Array[String])
@@ -234,6 +240,7 @@ pub(all) enum ColumnData {
   Interval(Array[Interval])
   List(Array[Array[Scalar]])
   Struct(Array[Array[Scalar]])
+  Variant(Array[Scalar])
 }
 
 pub(all) enum ColumnKind {
@@ -291,7 +298,7 @@ pub(all) enum Expr {
   StructLiteral(fields~ : Array[(String, Expr)])
   FieldAccess(expr~ : Expr, field~ : String)
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool, order_by~ : Array[OrderKey])
-  Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?)
+  Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?, offset~ : Expr?, default_value~ : Expr?)
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
 }
 
@@ -349,6 +356,7 @@ pub(all) enum LogicalType {
   UBigInt
   HugeInt
   UHugeInt
+  Uuid
   Decimal(Int32, Int32)
   Bignum
   Float
@@ -357,9 +365,18 @@ pub(all) enum LogicalType {
   Blob
   Date
   Timestamp
+  TimestampS
+  TimestampMs
+  TimestampNs
+  TimestampTz
+  TimestampTzNs
+  Time
+  TimeNs
+  TimeTz
   Interval
   List(LogicalType)
   Struct(Array[StructField])
+  Variant
   Null
   Unknown
 }
@@ -457,13 +474,16 @@ pub(all) enum Scalar {
   Blob(Bytes)
   Date(Int32)
   Timestamp(Int64)
+  Temporal(kind~ : TemporalKind, value~ : Int64, offset~ : Int32)
   Interval(Interval)
   HugeInt(@bigint.BigInt)
   UHugeInt(@bigint.BigInt)
+  Uuid(@bigint.BigInt)
   Decimal(@bigint.BigInt, Int32)
   List(Array[Scalar])
   Bignum(@bigint.BigInt)
   Struct(Array[(String, Scalar)])
+  Variant(Scalar)
 }
 pub fn Scalar::decimal_of_text(String, Int32) -> Self
 pub fn Scalar::hugeint_of_text(String) -> Self
@@ -491,6 +511,7 @@ pub(all) struct SelectStmt {
   order_by : Array[OrderKey]
   order_by_all : OrderAll?
   group_by : Array[Expr]
+  group_by_all : Bool
   limit : Expr?
   offset : Expr?
   set_ops : Array[SetOp]
@@ -562,6 +583,23 @@ pub(all) struct Table {
 pub fn Table::flush(Self) -> Unit
 pub fn Table::row_at(Self, Int32) -> Array[Scalar]
 pub fn Table::row_count(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TemporalKind {
+  TimestampSeconds
+  TimestampMilliseconds
+  TimestampNanoseconds
+  TimestampTzMicros
+  TimestampTzNanos
+  TimeMicros
+  TimeNanos
+  TimeTzMicros
+}
+
+pub(all) struct TimeWithZone {
+  time : Int64
+  offset : Int32
+}
 
 pub(all) struct Token {
   kind : TokenKind
@@ -641,6 +679,8 @@ pub(all) struct WindowCall {
   partition_by : Array[Expr]
   order_by : Array[OrderKey]
   frame : WindowFrame?
+  offset : Expr?
+  default_value : Expr?
 }
 
 #derive(Eq, @debug.Debug)
@@ -670,6 +710,13 @@ pub(all) enum WindowFrameMode {
 pub(all) enum WindowFunc {
   RowNumber
   Ntile
+  Rank
+  DenseRank
+  PercentRank
+  CumeDist
+  Lag
+  Lead
+  Fill
   FrameAggregate(AggFunc)
 }
 
@@ -681,6 +728,8 @@ pub(all) struct WindowSpec {
   order_by : Array[PlanSortKey]
   frame : WindowFrame?
   out_type : LogicalType
+  offset : BoundExpr?
+  default_value : BoundExpr?
 }
 
 // Type aliases

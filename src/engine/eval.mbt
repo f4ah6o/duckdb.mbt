@@ -45,7 +45,17 @@ pub fn binary_result_type(
             right.sql_name(),
         )
       }
-    Eq | NotEq | Lt | LtEq | Gt | GtEq =>
+    Eq | NotEq | Lt | LtEq | Gt | GtEq => {
+      // VARIANT comparison is a DuckDB FEATURE this engine does not implement (the oracle
+      // answers 1::VARIANT = 1::VARIANT as true). It is a named refusal rather than a binder
+      // error, because a binder error would make a `statement error` step look like a correct
+      // rejection of invalid SQL.
+      if left == LogicalType::Variant || right == LogicalType::Variant {
+        raise EngineError::NotSupported(
+          feature="comparison over VARIANT",
+          detail="VARIANT values compare through DuckDB's typed variant order, which this engine does not implement",
+        )
+      }
       if comparable(left, right) {
         Boolean
       } else {
@@ -56,6 +66,7 @@ pub fn binary_result_type(
             right.sql_name(),
         )
       }
+    }
     Add | Subtract | Multiply | Divide | IntDivide | Modulo => {
       // BIGNUM is stored, printed and compared exactly, but no operator over it is implemented.
       // Refused by name: BIGNUM is not in the numeric family, and routing it through promotion
@@ -260,6 +271,13 @@ fn comparable(left : LogicalType, right : LogicalType) -> Bool {
     bignum_comparable(left) && bignum_comparable(right)
   } else if left == Varchar && right == Varchar {
     true
+  } else if left == Uuid && right == Uuid {
+    // A UUID orders by its natural unsigned 128-bit value, which is exactly what the stored
+    // payload holds (see compare_scalars), so every comparison operator over two UUIDs is
+    // exact. A UUID beside any other type stays incomparable here: DuckDB implicitly casts a
+    // VARCHAR operand to UUID, and this engine has no implicit string-to-type coercion, so the
+    // pair is refused at bind time instead of being compared as text.
+    true
   } else if left == Boolean && right == Boolean {
     true
   } else if left is Struct(_) && right is Struct(_) {
@@ -271,6 +289,12 @@ fn comparable(left : LogicalType, right : LogicalType) -> Bool {
     type_cast_is_exact(left, right) || type_cast_is_exact(right, left)
   } else if left is Struct(_) || right is Struct(_) {
     false
+  } else if is_temporal_type(left) && left == right {
+    // Two values of the SAME temporal type compare exactly: the stored unit is the order for an
+    // instant, and TIMETZ's (time, offset) order is the one DuckDB uses. Two DIFFERENT temporal
+    // types still fall through to `false`, because DuckDB would coerce them and this engine has
+    // no coercion rule for that family.
+    true
   } else {
     left == Null || right == Null
   }

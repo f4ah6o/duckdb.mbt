@@ -180,38 +180,6 @@ fn pad_value(
 }
 
 ///|
-/// ASCII-only case conversion, with an explicit refusal for anything else.
-///
-/// MoonBit's String::to_upper/to_lower are ASCII-only (their core implementation says so),
-/// while DuckDB 2.0.1 is Unicode-aware: upper('ö') is 'Ö', upper('ß') is 'ẞ', lower('Ω') is
-/// 'ω'. Returning MoonBit's result for a non-ASCII string would be a WRONG VALUE -- it was,
-/// before this guard: UCASE('MotörHead') answered 'MOTöRHEAD' where DuckDB answers 'MOTÖRHEAD'.
-/// A complete Unicode simple-case table is a feature of its own, so this refuses by name
-/// instead of guessing. Non-ASCII characters with no case mapping (CJK, emoji) are refused too:
-/// the engine cannot distinguish them without the table, and a refusal is not a wrong answer.
-fn ascii_case(
-  text : String,
-  upper : Bool,
-  name : String,
-) -> String raise EngineError {
-  for c in text.to_array() {
-    if c.to_int() > 127 {
-      raise EngineError::NotSupported(
-        feature="scalar function: non-ASCII case mapping",
-        detail=name +
-          " only implements ASCII case; DuckDB's mapping is Unicode-aware, and answering the" +
-          " unmapped character would be a wrong value",
-      )
-    }
-  }
-  if upper {
-    text.to_upper()
-  } else {
-    text.to_lower()
-  }
-}
-
-///|
 /// TRANSLATE(string, from, to): map each character of `from` to the same position in `to`.
 ///
 /// DuckDB 2.0.1 semantics, oracle-checked:

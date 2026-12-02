@@ -51,6 +51,13 @@ fn pad(value : Int32, width : Int32) -> String {
 ///|
 /// `YYYY-MM-DD` for a day count.
 pub fn date_string(days : Int64) -> String {
+  // DuckDB's date_t sentinels are the INT32 extremes and render as the words, not as dates.
+  if days == date_infinity_days.to_int64() {
+    return "infinity"
+  }
+  if days == date_neg_infinity_days.to_int64() {
+    return "-infinity"
+  }
   let (year, month, day) = civil_from_days(days)
   pad(year, 4) + "-" + pad(month, 2) + "-" + pad(day, 2)
 }
@@ -62,6 +69,12 @@ pub fn date_string(days : Int64) -> String {
 /// is exactly how DuckDB renders a TIMESTAMP: `...:37.999`, `...:37.3`, `...:37.000001`, and
 /// plain `...:37` when there is no fraction.
 pub fn timestamp_string(micros : Int64) -> String {
+  if micros == temporal_infinity {
+    return "infinity"
+  }
+  if micros == temporal_neg_infinity {
+    return "-infinity"
+  }
   let per_day : Int64 = 86400000000L
   let mut days = micros / per_day
   let mut rem = micros % per_day
@@ -104,116 +117,39 @@ fn fraction_digits(fraction : Int32) -> String {
 ///|
 /// Parse `DATE 'YYYY-MM-DD'` text into a day count. Malformed text is a parse error, never a
 /// silently wrong date.
+///
+/// `infinity` and `-infinity` (also the `inf` spelling, case-insensitively) are DATE's two
+/// sentinel values, which DuckDB stores as INT32_MAX and INT32_MIN. The remainder of the text is
+/// the same parser the CAST path uses, so a DATE literal and `'...'::DATE` can never disagree;
+/// it also rejects a day the month does not have (`2021-02-30`), which the previous
+/// four-digit-only parser accepted as March 2nd.
 pub fn parse_date_literal(text : String) -> Int32? {
-  if text.length() != 10 || text[4] != '-' || text[7] != '-' {
-    return None
+  let trimmed = text.trim()
+  let lower = trimmed.to_lower().to_owned()
+  if lower == "infinity" || lower == "inf" {
+    return Some(date_infinity_days)
   }
-  let year = literal_field(text, 0, 4)
-  let month = literal_field(text, 5, 7)
-  let day = literal_field(text, 8, 10)
-  match (year, month, day) {
-    (Some(y), Some(m), Some(d)) =>
-      if m < 1 || m > 12 || d < 1 || d > 31 {
-        None
-      } else {
-        Some(days_from_civil(y, m, d).to_int())
-      }
-    _ => None
+  if lower == "-infinity" || lower == "-inf" {
+    return Some(date_neg_infinity_days)
+  }
+  match parse_date_part(trimmed) {
+    Some(days) => Some(days.to_int())
+    None => None
   }
 }
 
 ///|
 /// Parse `TIMESTAMP 'YYYY-MM-DD HH:MM:SS[.ffffff]'` text into microseconds.
 ///
-/// A date-only timestamp is midnight and the hour may be written with one digit, both of which
-/// DuckDB accepts. The fraction is optional and carries one to six digits, DuckDB's microsecond
-/// resolution. Seven or more digits is refused rather than truncated: a silently rounded value
-/// would disagree with the recorded answer for a reason the caller cannot see.
+/// A date-only timestamp is midnight, the hour/minute/second may be written with one digit, and
+/// the separator may be `T`, all of which DuckDB accepts. The text goes through the same parser
+/// the CAST path uses, so a TIMESTAMP literal and `'...'::TIMESTAMP` cannot disagree; that
+/// parser also truncates digits finer than a microsecond, which is what the oracle does
+/// (`'...12345678'` is `...123456`).
 pub fn parse_timestamp_literal(text : String) -> Int64? {
-  let length = text.length()
-  // A date-only timestamp is midnight.
-  if length == 10 {
-    return match parse_date_literal(text) {
-      Some(days) => Some(days.to_int64() * 86400000000L)
-      None => None
-    }
-  }
-  if length < 18 || text[10] != ' ' {
-    return None
-  }
-  match parse_date_literal(text[0:10].to_owned()) {
-    Some(days) =>
-      match parse_time_of_day(text, 11) {
-        Some(within_day) => Some(days.to_int64() * 86400000000L + within_day)
-        None => None
-      }
+  match parse_timestamp_parts(text, 1000000L, 6) {
+    Some(parts) => Some(parts.0)
     None => None
-  }
-}
-
-///|
-/// Parse the `H[H]:MM:SS[.ffffff]` time of day at `start` into microseconds since midnight.
-///
-/// The hour may be one or two digits because DuckDB accepts `9:00:00`; the minute and second are
-/// always two. A fractional part must have one to six digits -- no empty fraction after the dot,
-/// and nothing finer than a microsecond.
-fn parse_time_of_day(text : String, start : Int32) -> Int64? {
-  let length = text.length()
-  let hour_stop = if start + 1 < length && text[start + 1] == ':' {
-    start + 1
-  } else if start + 2 < length && text[start + 2] == ':' {
-    start + 2
-  } else {
-    return None
-  }
-  let minute_start = hour_stop + 1
-  let second_start = minute_start + 3
-  if second_start + 2 > length || text[minute_start + 2] != ':' {
-    return None
-  }
-  // The fraction, when present, is the only thing allowed after the seconds.
-  let fraction_start = second_start + 2
-  let mut fraction = 0L
-  if fraction_start < length {
-    if text[fraction_start] != '.' {
-      return None
-    }
-    let digits = length - fraction_start - 1
-    if digits < 1 || digits > 6 {
-      return None
-    }
-    let mut i = fraction_start + 1
-    while i < length {
-      if !is_timestamp_digit(text[i]) {
-        return None
-      }
-      i = i + 1
-    }
-    let value = match literal_field(text, fraction_start + 1, length) {
-      Some(parsed) => parsed
-      None => return None
-    }
-    let mut scale : Int64 = 1L
-    let mut filled = digits
-    while filled < 6 {
-      scale = scale * 10L
-      filled = filled + 1
-    }
-    fraction = value.to_int64() * scale
-  }
-  match
-    (
-      literal_field(text, start, hour_stop),
-      literal_field(text, minute_start, minute_start + 2),
-      literal_field(text, second_start, second_start + 2),
-    ) {
-    (Some(h), Some(mi), Some(se)) =>
-      if h > 23 || mi > 59 || se > 59 {
-        None
-      } else {
-        Some((h * 3600 + mi * 60 + se).to_int64() * 1000000L + fraction)
-      }
-    _ => None
   }
 }
 
@@ -221,9 +157,4 @@ fn parse_time_of_day(text : String, start : Int32) -> Int64? {
 /// Whether a UTF-16 unit from the text is an ASCII decimal digit.
 fn is_timestamp_digit(c : UInt16) -> Bool {
   c >= '0' && c <= '9'
-}
-
-///|
-fn literal_field(text : String, start : Int32, stop : Int32) -> Int32? {
-  try_parse_int64(text[start:stop].to_owned()).map(fn(v) { v.to_int() })
 }

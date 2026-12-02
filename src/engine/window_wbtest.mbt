@@ -438,23 +438,21 @@ test "window: the unimplemented surface is refused by name" {
      "select i, count(*) over (order by i rows between 1 preceding and current row exclude group) from range(3) t(i)",
     "select i, count(*) over (order by i rows between 1 preceding and current row exclude ties) from range(3) t(i)",
     // The default frame is RANGE UNBOUNDED PRECEDING .. CURRENT ROW, i.e. a peer-group rule.
-     "select i, count(*) over (order by i) from range(3) t(i)", "select i, count(*) over () from range(3) t(i)",
-    // A window over unordered rows has no defined frame or numbering.
-     "select row_number() over () from t1", "select i, sum(i) over (rows between 1 preceding and current row) from range(3) t(i)",
+     "select i, count(*) over (order by i) from range(3) t(i)",
+    // A frame without an ORDER BY would count rows in an arbitrary scan order.
+     "select i, sum(i) over (rows between 1 preceding and current row) from range(3) t(i)",
+    // Functions that step through the window order need it.
+     "select row_number() over () from t1", "select i, lag(i) over () from range(3) t(i)",
     // Functions that are not implemented as windows.
-     "select rank() over (order by arg) from t1", "select lag(arg) over (order by arg) from t1",
-    "select list(arg) over (order by arg rows between 1 preceding and current row) from t1",
+     "select list(arg) over (order by arg rows between 1 preceding and current row) from t1",
     "select arg_max(arg, arg) over (order by arg rows between 1 preceding and current row) from t1",
     // Forms of a window aggregate this engine will not guess at.
      "select count(distinct arg) over (order by arg rows between 1 preceding and current row) from t1",
     "select sum(arg order by arg) over (order by arg rows between 1 preceding and current row) from t1",
-    "select sum(count(*)) over (order by arg rows between 1 preceding and current row) from t1",
     // FILTER on a plain aggregate is valid SQL this engine does not implement.
      "select count(*) filter (where arg > 1) from t1",
     // A window is not a per-row scalar.
      "select arg from t1 where row_number() over (order by arg) = 1",
-    // DuckDB evaluates windows after grouping; this engine cannot.
-     "select arg, row_number() over (order by arg) from t1 group by arg", "select arg, row_number() over (order by arg), count(*) from t1",
     // unnest changes the number of rows a window would read.
      "select unnest([1, 2]), row_number() over (order by arg) from t1",
     // A named window (OVER w) is a naming device this engine does not parse.
@@ -463,6 +461,260 @@ test "window: the unimplemented surface is refused by name" {
   for sql in refused {
     inspect(window_run(db, sql), content="ERROR[not_supported]")
   }
+}
+
+///|
+/// A window over a column the grouping does not provide is a REJECTION, not a missing feature:
+/// DuckDB rejects these too, which is why the corpus records them as `statement error`.
+test "window: a grouped window over an ungrouped column is rejected" {
+  let db = window_fixture()
+  let rejected : Array[String] = [
+    "select arg, row_number() over (order by arg), count(*) from t1", "select arg, rank() over (order by arg) from t1 group by all",
+    "select arg, sum(arg) as s, lag(sum(arg)) over (order by arg) from t1 group by all",
+    "select arg, sum(arg) over () from t1 group by all",
+  ]
+  for sql in rejected {
+    inspect(window_run(db, sql), content="ERROR[binder]")
+  }
+}
+
+///|
+/// The ranking family: rank and dense_rank count peer groups, percent_rank and cume_dist scale
+/// those counts by the partition size. Every number was recorded from libduckdb 2.0.1.
+test "window: the ranking family follows ties and NULLs" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "select i, t, rank() over (order by t) as r, dense_rank() over (order by t) as d, percent_rank() over (order by t) as p, cume_dist() over (order by t) as c from (values (1, 10), (2, 20), (3, 20), (4, 30), (5, null)) v(i, t) order by i",
+    ),
+    content="1 | 10 | 1 | 1 | 0 | 0.2\n2 | 20 | 2 | 2 | 0.25 | 0.6\n3 | 20 | 2 | 2 | 0.25 | 0.6\n4 | 30 | 4 | 3 | 0.75 | 0.8\n5 | NULL | 5 | 4 | 1 | 1",
+  )
+  // Without an ORDER BY every row is a peer, so every rank is 1 and cume_dist is 1.
+  inspect(
+    window_run(
+      db, "select i, rank() over () as r, dense_rank() over () as d, percent_rank() over () as p, cume_dist() over () as c from range(3) t(i) order by i",
+    ),
+    content="0 | 1 | 1 | 0 | 1\n1 | 1 | 1 | 0 | 1\n2 | 1 | 1 | 0 | 1",
+  )
+  // Partition-relative, ties share a peer group, and the frame clause is ignored by definition.
+  inspect(
+    window_run(
+      db, "select g, i, rank() over (partition by g order by i rows between 1 preceding and current row) as r, cume_dist() over (partition by g order by i) as c from (values (1, 10), (1, 20), (1, 30), (2, 5), (2, 5)) t(g, i) order by g, i",
+    ),
+    content="1 | 10 | 1 | 0.3333333333333333\n1 | 20 | 2 | 0.6666666666666666\n1 | 30 | 3 | 1\n2 | 5 | 1 | 1\n2 | 5 | 1 | 1",
+  )
+  // A one-row partition answers percent_rank 0 rather than dividing by zero.
+  inspect(
+    window_run(
+      db, "select g, percent_rank() over (partition by g order by i) as p, cume_dist() over (partition by g order by i) as c from (values (1, 10), (2, 5)) t(g, i) order by g",
+    ),
+    content="1 | 0 | 1\n2 | 0 | 1",
+  )
+}
+
+///|
+/// lag and lead read the row at a per-row offset inside the partition; outside it the result is
+/// the default (CAST to the argument type) or NULL. Recorded from libduckdb 2.0.1.
+test "window: lag and lead" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "select i, x, lag(x) over (order by i) as l, lead(x) over (order by i) as d from (values (1, 10), (2, 20), (3, 30)) t(i, x) order by i",
+    ),
+    content="1 | 10 | NULL | 20\n2 | 20 | 10 | 30\n3 | 30 | 20 | NULL",
+  )
+  inspect(
+    window_run(
+      db, "select i, lag(x, 2) over (order by i) as l, lead(x, 2) over (order by i) as d from (values (1, 10), (2, 20), (3, 30)) t(i, x) order by i",
+    ),
+    content="1 | NULL | 30\n2 | NULL | NULL\n3 | 10 | NULL",
+  )
+  // A negative offset reverses the direction.
+  inspect(
+    window_run(
+      db, "select i, lag(x, -1) over (order by i) as l, lead(x, -1) over (order by i) as d from (values (1, 10), (2, 20), (3, 30)) t(i, x) order by i",
+    ),
+    content="1 | 20 | NULL\n2 | 30 | 10\n3 | NULL | 20",
+  )
+  // The default fills only the out-of-partition rows, and an offset of 0 reads the row itself.
+  inspect(
+    window_run(
+      db, "select i, lag(x, 1, -1) over (order by i) as l, lead(x, 1, -1) over (order by i) as d from (values (1, 10), (2, 20), (3, 30)) t(i, x) order by i",
+    ),
+    content="1 | -1 | 20\n2 | 10 | 30\n3 | 20 | -1",
+  )
+  inspect(
+    window_run(
+      db, "select i, lag(x, 0) over (order by i) as l, lead(x, 0) over (order by i) as d from (values (1, 10), (2, 20)) t(i, x) order by i",
+    ),
+    content="1 | 10 | 10\n2 | 20 | 20",
+  )
+  // A NULL offset answers NULL even when a default is written; the default is CAST to the
+  // argument type, so 0.5 becomes 1 for an INTEGER column.
+  inspect(
+    window_run(
+      db, "select i, lag(x, null, 99) over (order by i) as l from (values (1, 10), (2, 20)) t(i, x) order by i",
+    ),
+    content="1 | NULL\n2 | NULL",
+  )
+  inspect(
+    window_run(
+      db, "select i, lag(x, 1, 0.5) over (order by i) as l from (values (1, 10), (2, 20)) t(i, x) order by i",
+    ),
+    content="1 | 1\n2 | 10",
+  )
+  // The offset is evaluated per row, and each partition restarts the walk.
+  inspect(
+    window_run(
+      db, "select g, i, lag(x, i - 1) over (partition by g order by i) as l from (values (1, 1, 10), (1, 2, 20), (2, 1, 30), (2, 2, 40)) t(g, i, x) order by g, i",
+    ),
+    content="1 | 1 | 10\n1 | 2 | 10\n2 | 1 | 30\n2 | 2 | 30",
+  )
+}
+
+///|
+/// fill interpolates NULLs linearly between the surrounding non-NULL values, using the single
+/// ORDER BY value as x. Every expectation was recorded from libduckdb 2.0.1.
+test "window: fill interpolates and extrapolates" {
+  let db = window_fixture()
+  // Inside [0, 1] the integral path truncates: 10/3 is 3 and 20/3 is 6, not 3 and 7.
+  inspect(
+    window_run(
+      db, "select i, fill(x) over (order by i) from (values (1, 0), (2, null), (3, null), (4, 10)) t(i, x) order by i",
+    ),
+    content="1 | 0\n2 | 3\n3 | 6\n4 | 10",
+  )
+  // A trailing gap extrapolates from the last TWO anchors, so the slope can round up.
+  inspect(
+    window_run(
+      db, "select i, fill(x) over (order by i) from (values (1, 0), (4, 10), (5, null), (6, null)) t(i, x) order by i",
+    ),
+    content="1 | 0\n4 | 10\n5 | 13\n6 | 17",
+  )
+  // A leading gap extrapolates BACKWARDS from the first two anchors.
+  inspect(
+    window_run(
+      db, "select i, fill(x) over (order by i) from (values (1, null), (3, 10), (5, 20)) t(i, x) order by i",
+    ),
+    content="1 | 0\n3 | 10\n5 | 20",
+  )
+  // One anchor fills every gap; a tie in x uses the first anchor as the lower endpoint.
+  inspect(
+    window_run(
+      db, "select i, fill(x) over (order by i) from (values (1, 5), (2, null), (3, null)) t(i, x) order by i",
+    ),
+    content="1 | 5\n2 | 5\n3 | 5",
+  )
+  inspect(
+    window_run(
+      db, "select i, fill(x) over (order by i) from (values (1, 0), (2, null), (2, null), (4, 8)) t(i, x) order by i",
+    ),
+    content="1 | 0\n2 | 2\n2 | 2\n4 | 8",
+  )
+  // A NULL ordering value is not a coordinate: that row keeps its value, and the scan cannot
+  // cross it, so the row after it copies the last anchor before the gap.
+  inspect(
+    window_run(
+      db, "select i, fill(x) over (order by i) from (values (1, 0), (null, 5), (3, null)) t(i, x) order by i",
+    ),
+    content="1 | 0\n3 | 0\nNULL | 5",
+  )
+  // The three HUGEINT corpus shapes: the interpolated value lands on the minimum, and the
+  // last one overflows the checked 128-bit addition instead of wrapping.
+  inspect(
+    window_run(
+      db, "select i, fill(x) over (order by i) from (values (1, 0::HUGEINT), (2, '-85070591730234615865843651857942052864'::HUGEINT), (3, null)) t(i, x) order by i",
+    ),
+    content="1 | 0\n2 | -85070591730234615865843651857942052864\n3 | -170141183460469231731687303715884105728",
+  )
+  inspect(
+    window_run(
+      db, "select i, fill(x) over (order by i) from (values (0::BIGINT, '-170141183460469231731687303715884105728'::HUGEINT), (1, null), (4611686018427387904, '170141183460469231731687303715884105727'::HUGEINT)) t(i, x) order by i",
+    ),
+    content="0 | -170141183460469231731687303715884105728\n1 | -170141183460469231731687303715884105728\n4611686018427387904 | 170141183460469231731687303715884105727",
+  )
+  inspect(
+    window_run(
+      db, "select i, fill(x) over (order by i) from (values (0::BIGINT, -1::HUGEINT), (18014398509481983, null), (18014398509481984, '-170141183460469231731687303715884105728'::HUGEINT)) t(i, x) order by i",
+    ),
+    content="ERROR[invalid_input]",
+  )
+  // DOUBLE is interpolated in floating point and cast back here so the text is exact.
+  inspect(
+    window_run(
+      db, "select i, fill(x) over (order by i)::BIGINT from (values (1.0::DOUBLE, 0.0::DOUBLE), (3.0::DOUBLE, null), (5.0::DOUBLE, 8.0::DOUBLE)) t(i, x) order by i",
+    ),
+    content="1 | 0\n3 | 4\n5 | 8",
+  )
+  // FILL needs exactly one ORDER BY expression, and a type that supports subtraction.
+  inspect(
+    window_run(db, "select fill(x) over () from (values (1)) t(x)"),
+    content="ERROR[binder]",
+  )
+  inspect(
+    window_run(
+      db, "select fill(x) over (order by i, x) from (values (1, 2)) t(i, x)",
+    ),
+    content="ERROR[binder]",
+  )
+  inspect(
+    window_run(
+      db, "select fill(x) over (order by i) from (values (1, 'a')) t(i, x)",
+    ),
+    content="ERROR[binder]",
+  )
+}
+
+///|
+/// A grouped query with a window: DuckDB evaluates windows AFTER grouping, over the grouped
+/// rows, and GROUP BY ALL infers its keys from the select list. Every expectation is from 2.0.1.
+test "window: windows over grouped rows" {
+  let db = window_fixture()
+  ignore(db.execute("create table gt (g int, v int)"))
+  ignore(
+    db.execute(
+      "insert into gt values (0, 0), (0, 3), (0, 6), (0, 9), (1, 1), (1, 4), (1, 7), (2, 2), (2, 5), (2, 8)",
+    ),
+  )
+  // The window sees the three grouped rows, not the ten input rows.
+  inspect(
+    window_run(
+      db, "select g, sum(sum(v)) over () from gt group by all order by g",
+    ),
+    content="0 | 45\n1 | 45\n2 | 45",
+  )
+  inspect(
+    window_run(db, "select g, count(*) over () from gt group by all order by g"),
+    content="0 | 3\n1 | 3\n2 | 3",
+  )
+  // A window ORDER BY may name an aggregate; it is computed once per group and the window then
+  // ranks the grouped rows by it.
+  inspect(
+    window_run(
+      db, "select g, sum(v), rank() over (order by sum(v)) from gt group by all order by g",
+    ),
+    content="0 | 18 | 3\n1 | 12 | 1\n2 | 15 | 2",
+  )
+  inspect(
+    window_run(
+      db, "select g, sum(v), lag(sum(v), 1, 0) over (order by sum(v)) from gt group by all order by g",
+    ),
+    content="0 | 18 | 15\n1 | 12 | 0\n2 | 15 | 12",
+  )
+  // An explicit group key is a legal operand of a window clause.
+  inspect(
+    window_run(
+      db, "select g, rank() over (order by g) from gt group by g order by g",
+    ),
+    content="0 | 1\n1 | 2\n2 | 3",
+  )
+  // Without GROUP BY, an aggregate inside a window still forces the implicit single group.
+  inspect(window_run(db, "select sum(sum(v)) over () from gt"), content="45")
+  // A group key written as an expression is still a group key.
+  inspect(
+    window_run(db, "select g + 1, count(*) from gt group by all order by 1"),
+    content="1 | 4\n2 | 3\n3 | 3",
+  )
 }
 
 ///|
@@ -501,6 +753,11 @@ test "window: both execution paths agree" {
     "select i, ntile(i + 1) over (order by i) from range(5) t(i) order by i", "select i, ntile(null) over (order by i) from range(3) t(i) order by i",
     "select g, i, ntile(2) over (partition by g order by i) from (values (1,1),(1,2),(1,3),(2,10),(2,20)) t(g,i) order by g, i",
     "select i, ntile(2) over (order by i rows between 1 preceding and current row) from range(5) t(i) order by i",
+    // The functions added with the ranking/positional/fill extension, on both routes.
+     "select i, rank() over (order by i) as r, dense_rank() over (order by i) as d, percent_rank() over (order by i) as p, cume_dist() over (order by i) as c from range(5) t(i) order by i",
+    "select i, lag(i, 2, -1) over (order by i) as l, lead(i, 1) over (order by i) as d from range(5) t(i) order by i",
+    "select i, fill(x) over (order by i) from (values (1, 0), (2, null), (4, 8)) t(i, x) order by i",
+    "select g, sum(v), rank() over (order by sum(v)) from (values (0, 1), (0, 2), (1, 5)) t(g, v) group by all order by g",
   ]
   for sql in queries {
     let planned = match db.execute(sql) {
@@ -547,6 +804,10 @@ test "window: the answer does not depend on the chunk size" {
     "select i, count(*) over (order by i rows between 2 preceding and 2 following exclude current row) as c from range(10) t(i) order by i",
     "select i, ntile(3) over (order by i) from range(10) t(i) order by i", "select i, ntile(4) over (order by i) from range(11) t(i) order by i",
     "select val, row_number() over (order by arg desc) as rid from t1", "SELECT sum(c) FROM ( SELECT count(*) FILTER (WHERE i % 3 = 0) OVER ( ORDER BY i ROWS BETWEEN 2 PRECEDING AND 2 FOLLOWING EXCLUDE CURRENT ROW ) AS c FROM range(10) t(i) );",
+    "select i, rank() over (order by i) as r, cume_dist() over (order by i) as c from range(10) t(i) order by i",
+    "select i, lag(i, 3, -1) over (order by i) as l from range(10) t(i) order by i",
+    "select i, fill(x) over (order by i) from (values (1, 0), (2, null), (4, 8)) t(i, x) order by i",
+    "select g, sum(v), rank() over (order by sum(v)) from (values (0, 1), (0, 2), (1, 5)) t(g, v) group by all order by g",
   ]
   for sql in queries {
     let reference = window_run(window_fixture_at(2048), sql)
@@ -585,5 +846,6 @@ test "window: streaming delivers the same rows" {
     }
     Err(error) => fail("stream failed: " + error.message())
   }
+
   inspect(streamed, content=window_run(db, sql))
 }

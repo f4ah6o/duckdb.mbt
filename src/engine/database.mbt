@@ -197,7 +197,7 @@ fn execute_statement(
           if !logical_type_is_supported(column_type) {
             raise EngineError::NotSupported(
               feature="column type " + column_type.sql_name(),
-              detail="temporal columns are scheduled for P3",
+              detail="this engine has no executable rule for this column type yet",
             )
           }
           names.push(column_name)
@@ -456,6 +456,12 @@ fn execute_statement(
       // `enable_optimizer`, `timezone` and `default_null_order` all change what a query means,
       // and silently ignoring one would answer a question the user did not ask while
       // reporting success. Naming the setting is what makes the refusal actionable.
+      if name.to_lower() == "timezone" || name.to_lower() == "time_zone" {
+        raise EngineError::NotSupported(
+          feature="SET " + name,
+          detail="this engine's session time zone is FIXED to UTC (see temporal.mbt): the posix subset has no time zone database, and the pinned corpus records its zone-aware answers with +00; accepting another zone and ignoring it would change no value while claiming it did",
+        )
+      }
       if name.to_lower() != "threads" {
         raise EngineError::NotSupported(
           feature="SET " + name,
@@ -728,12 +734,19 @@ fn execute_reference_relation(
   // A modified star is expanded against the source schema before windows are lifted, exactly
   // as the planner does it: the two routes must turn the same star into the same list.
   let expanded_items = expand_star_items(source.names, stmt.items)
-  let items = lift_windows(expanded_items, window_calls)
+  // Aliases are expanded before the lift, as the planner does it, so an earlier alias may be
+  // named by a later item and by a window clause.
+  let aliased_items = resolve_select_aliases(expanded_items)
+  let items = lift_windows(aliased_items, window_calls)
   let filtered = match stmt.where_ {
     Some(predicate) => apply_filter(source, predicate)
     None => source
   }
-  let aggregated = stmt.group_by.length() > 0 || items_have_aggregate(items)
+  // The same aggregate detection the planner uses, windows included: an aggregate inside a
+  // window argument forces the implicit single group.
+  let aggregated = stmt.group_by.length() > 0 ||
+    stmt.group_by_all ||
+    items_have_aggregate_everywhere(aliased_items)
   let expanding = items_have_unnest(items)
   // The same refusal the planner makes, for the same reason: DuckDB expands after grouping and
   // this engine does not implement that combination, so the two routes must not disagree
@@ -744,14 +757,6 @@ fn execute_reference_relation(
       detail="unnest expands rows after the grouping step, which this engine does not implement; it is implemented only in a plain select list",
     )
   }
-  // The same refusals the planner makes, for the same reasons: the two routes must not disagree
-  // about which queries they answer.
-  if aggregated && window_calls.length() > 0 {
-    raise EngineError::NotSupported(
-      feature="a window function in a grouped query",
-      detail="DuckDB evaluates window functions after grouping, over the grouped rows; this engine implements windows only over the query's input rows, so the combination is refused rather than computed over the wrong set",
-    )
-  }
   if expanding && window_calls.length() > 0 {
     raise EngineError::NotSupported(
       feature="unnest with a window function",
@@ -759,23 +764,56 @@ fn execute_reference_relation(
     )
   }
   // The window operator is the SAME code the plan path runs, applied to the relation THIS route
-  // built: the witness is that the rows and their order are the reference path's, not the
-  // plan's. Everything around the operator (FROM, WHERE, projection, ORDER BY) stays
-  // independent.
-  let windowed = if window_calls.length() > 0 {
-    let specs = bind_windows(
-      { names: filtered.names, types: filtered.types, },
-      window_calls,
-    )
-    with_window_columns(filtered, specs)
-  } else {
-    filtered
-  }
+  // built: the witness is that the rows and their order are the reference path own rows, not
+  // the plan. Everything around the operator (FROM, WHERE, projection, ORDER BY) stays
+  // independent, and for a grouped query the aggregate stage is this route own execution too.
+  let mut windowed = filtered
   let projected = if aggregated {
-    execute_aggregate(filtered, items, stmt.group_by)
+    let source_schema : Schema = {
+      names: filtered.names,
+      types: filtered.types,
+    }
+    let groups = if stmt.group_by_all {
+      group_by_all_keys(aliased_items)
+    } else {
+      resolve_group_aliases(items, stmt.group_by)
+    }
+    validate_group_keys(source_schema, groups)
+    for item in items {
+      match item {
+        Star | StarExpr(..) =>
+          raise EngineError::NotSupported(
+            feature="SELECT * with GROUP BY",
+            detail="list the grouped columns explicitly in P2",
+          )
+        Item(..) => ()
+      }
+    }
+    if window_calls.length() > 0 {
+      // Windows run AFTER grouping, over the grouped rows: the aggregate stage computes one
+      // value per group key and per aggregate expression, and the shared window operator then
+      // appends its columns to that relation.
+      let stage = build_grouped_stage(
+        source_schema, groups, items, window_calls,
+      )
+      let aggregated_relation = execute_aggregate(filtered, stage.items, groups)
+      let specs = bind_grouped_windows(stage, window_calls)
+      let with_windows = with_window_columns(aggregated_relation, specs)
+      windowed = with_windows
+      project(with_windows, substitute_grouped_items(items, stage))
+    } else {
+      execute_aggregate(filtered, items, groups)
+    }
   } else if expanding {
     project_expanding(windowed, items)
   } else {
+    if window_calls.length() > 0 {
+      let specs = bind_windows(
+        { names: filtered.names, types: filtered.types, },
+        window_calls,
+      )
+      windowed = with_window_columns(filtered, specs)
+    }
     project(windowed, items)
   }
   // ORDER BY resolves against the projected scope, so output aliases work. Sorting before

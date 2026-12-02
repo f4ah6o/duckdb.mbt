@@ -48,16 +48,11 @@ fn star_filter_indices(
       }
       let pattern_chars = pattern.to_array()
       for i = 0; i < names.length(); i = i + 1 {
-        let name_chars = names[i].to_array()
-        if case_insensitive &&
-          (has_non_ascii(name_chars) || has_non_ascii(pattern_chars)) {
-          raise EngineError::NotSupported(
-            feature="star expression modifiers",
-            detail="ILIKE folds Unicode case in DuckDB; this engine has only an ASCII case mapping, and answering a non-ASCII column name with it would be a wrong match",
-          )
-        }
         let matched = like_match(
-          name_chars, pattern_chars, escape_char, case_insensitive,
+          names[i].to_array(),
+          pattern_chars,
+          escape_char,
+          case_insensitive,
         )
         if matched != negated {
           selected.push(i)

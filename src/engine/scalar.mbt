@@ -1,4 +1,32 @@
 ///|
+/// The unit and zone a `Scalar::Temporal` value is stored in.
+///
+/// The unit is part of the VALUE here, not a formatting flag: TIMESTAMP_S holds whole seconds,
+/// TIMESTAMP_NS holds nanoseconds, and a cast between units is a real conversion with a
+/// rounding rule. The zone-aware members hold a UTC instant (TIMESTAMPTZ, TIMESTAMPTZ_NS) or a
+/// local time plus the offset it was written with (TIMETZ); the session time zone that turns a
+/// UTC instant into display text is fixed to UTC by this engine (`civil.mbt`).
+#derive(Eq, Debug)
+pub(all) enum TemporalKind {
+  /// TIMESTAMP_S: seconds since 1970-01-01 00:00:00.
+  TimestampSeconds
+  /// TIMESTAMP_MS: milliseconds since 1970-01-01 00:00:00.
+  TimestampMilliseconds
+  /// TIMESTAMP_NS: nanoseconds since 1970-01-01 00:00:00.
+  TimestampNanoseconds
+  /// TIMESTAMP WITH TIME ZONE: microseconds since the epoch, UTC.
+  TimestampTzMicros
+  /// TIMESTAMPTZ_NS: nanoseconds since the epoch, UTC.
+  TimestampTzNanos
+  /// TIME: microseconds since midnight.
+  TimeMicros
+  /// TIME_NS: nanoseconds since midnight.
+  TimeNanos
+  /// TIME WITH TIME ZONE: microseconds since midnight LOCAL, plus the written UTC offset.
+  TimeTzMicros
+}
+
+///|
 /// A single SQL value with its MoonBit representation, independent of the logical
 /// type that gives it meaning.
 ///
@@ -24,6 +52,14 @@ pub(all) enum Scalar {
   Date(Int32)
   /// TIMESTAMP, as microseconds since 1970-01-01 00:00:00.
   Timestamp(Int64)
+  /// One of the unit-specific or zone-aware temporal values. `offset` is the written UTC
+  /// offset in seconds and is meaningful only for `TimeTzMicros`; every other kind stores 0.
+  ///
+  /// These are separate from `Timestamp` rather than a flagged Timestamp because their
+  /// storage units differ: rendering TIMESTAMP_NS at nanosecond resolution and TIMESTAMP_S
+  /// without a fraction are value rules, and a single microsecond payload could not hold a
+  /// nanosecond timestamp exactly.
+  Temporal(kind~ : TemporalKind, value~ : Int64, offset~ : Int32)
   /// INTERVAL, as DuckDB's independent months, days and microseconds. Never folded into a
   /// single unit, because a month and a day are not fixed lengths.
   Interval(Interval)
@@ -31,6 +67,15 @@ pub(all) enum Scalar {
   HugeInt(@big.BigInt)
   /// UHUGEINT, exact: always in 0 .. 2^128-1, never widened to Double and never negative.
   UHugeInt(@big.BigInt)
+  /// UUID: the natural 128-bit unsigned value of the identifier (the same number
+  /// `UUID::UHUGEINT` returns), exact.
+  ///
+  /// A separate variant rather than a UHUGEINT with the column type deciding the display: the
+  /// boundary type `Scalar` travels without a logical type (a query result cell, a list
+  /// element, a STRUCT field), so a value that printed as a decimal integer would be a wrong
+  /// rendering wherever the type is not at hand. Rendering, grouping and comparison are exact
+  /// here, and the bit cast to UHUGEINT is an explicit copy of the same payload.
+  Uuid(@big.BigInt)
   /// DECIMAL, as an exact unscaled integer plus the scale that interprets it. `2.50` at
   /// scale 2 is the integer 250; the value is never approximated through Double.
   Decimal(@big.BigInt, Int32)
@@ -51,6 +96,14 @@ pub(all) enum Scalar {
   /// disagrees with its declared type shows up as a visibly mis-ordered struct instead of
   /// being masked by the value's own names.
   Struct(Array[(String, Scalar)])
+  /// SQL VARIANT: a dynamically typed value.
+  ///
+  /// The engine produces one only from `STATS(expr)`, which wraps the statistics it computed
+  /// for a constant expression. The wrapped value is a STRUCT whose fields are the statistics,
+  /// but the VARIANT is what makes the field set depend on the argument instead of on a fixed
+  /// schema. No cast to or from VARIANT exists, so a variant is only read by field access and
+  /// by rendering; both are implemented, everything else is refused by name.
+  Variant(Scalar)
 }
 
 ///|
@@ -79,9 +132,15 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
     Blob(b) => b.to_string()
     Date(d) => date_string(d.to_int64())
     Timestamp(t) => timestamp_string(t)
+    // TIMESTAMP_S/MS/NS, TIMESTAMP[TZ], TIME, TIME_NS and TIMETZ each render in their own unit,
+    // because the unit is part of the value: TIMESTAMP_S never prints a fraction and
+    // TIMESTAMP_NS prints up to nine digits. A zone-aware kind renders in the engine's fixed
+    // session zone (UTC), so the suffix is the session offset.
+    Temporal(kind~, value~, offset~) => temporal_display(kind, value, offset)
     Interval(iv) => iv.to_text()
     HugeInt(h) => h.to_string()
     UHugeInt(h) => h.to_string()
+    Uuid(bits) => uuid_text(bits)
     Decimal(u, scale) => decimal_canonical_string(u, scale)
     Bignum(v) => v.to_string()
     List(values) =>
@@ -99,6 +158,7 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
       })
       .join(", ") +
       "}"
+    Variant(inner) => variant_display_string(inner)
   }
 }
 
@@ -123,9 +183,14 @@ fn list_element_string(value : Scalar) -> String {
     // Oracle-checked against DuckDB 2.0.1: a TIMESTAMP element is quoted inside a list, while a
     // DATE or VARCHAR element is not.
     Timestamp(t) => "'" + timestamp_string(t) + "'"
+    // The unit-specific and zone-aware temporal kinds are time-like values, so they follow the
+    // TIMESTAMP quoting rule; DATE is the one temporal type DuckDB leaves unquoted.
+    Temporal(kind~, value~, offset~) =>
+      "'" + temporal_display(kind, value, offset) + "'"
     Interval(iv) => iv.to_text()
     HugeInt(h) => h.to_string()
     UHugeInt(h) => h.to_string()
+    Uuid(bits) => uuid_text(bits)
     Decimal(u, scale) => decimal_canonical_string(u, scale)
     Bignum(v) => v.to_string()
     List(values) =>
@@ -139,6 +204,45 @@ fn list_element_string(value : Scalar) -> String {
       })
       .join(", ") +
       "}"
+    // A VARIANT element renders as the value it carries, with the variant's own object rule
+    // (sorted keys) applied by variant_display_string.
+    Variant(inner) => variant_display_string(inner)
+  }
+}
+
+///|
+/// Render a value the way DuckDB displays one INSIDE a VARIANT.
+///
+/// A VARIANT's display is the underlying value's display with one rule of its own: an
+/// OBJECT'S KEYS ARE SORTED. Oracle-checked against 2.0.1: `{'b': 1, 'a': 2}::VARIANT` renders
+/// `{'a': 2, 'b': 1}`, while the same STRUCT value without the cast keeps declaration order; a
+/// nested object is sorted at every level and a list keeps its order. Scalars use the element
+/// rendering, which is also how DuckDB writes a value inside a list: a VARCHAR is bare unless
+/// it needs quoting, an INTERVAL is `1 year`, and a DOUBLE keeps its `.0`.
+fn variant_display_string(value : Scalar) -> String {
+  match value {
+    Variant(inner) => variant_display_string(inner)
+    Struct(fields) => {
+      let names : Array[String] = fields.map(fn(field) {
+        let (name, _) = field
+        name
+      })
+      let order : Array[Int32] = Array::makei(names.length(), fn(i) { i })
+      // compare_strings, not String::compare: MoonBit orders strings SHORTLEX (length first),
+      // while DuckDB and this engine's SQL ordering are lexicographic.
+      order.sort_by(fn(a, b) { compare_strings(names[a], names[b]) })
+      "{" +
+      order
+      .map(fn(i) {
+        let (name, field_value) = fields[i]
+        "'" + name + "': " + variant_display_string(field_value)
+      })
+      .join(", ") +
+      "}"
+    }
+    List(values) =>
+      "[" + values.map(fn(v) { variant_display_string(v) }).join(", ") + "]"
+    other => list_element_string(other)
   }
 }
 
