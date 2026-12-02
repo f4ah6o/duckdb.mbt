@@ -35,7 +35,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.passed,
     content=(
-      #|55
+      #|57
     ),
   )
   inspect(
@@ -47,7 +47,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|94
+      #|92
     ),
   )
   inspect(
