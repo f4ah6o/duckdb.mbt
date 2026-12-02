@@ -363,6 +363,51 @@ test "case when" {
 }
 
 ///|
+/// A NULL branch adopts the one concrete type the other branches produce.
+///
+/// This is the widening the CTAS in DuckDB's own count_execution_paths.test needs:
+/// `CASE WHEN i < 64 THEN i WHEN i < 128 THEN NULL ... END`. It is exact because a NULL arm
+/// contributes no value, and it is the only widening performed -- a mixture of two concrete
+/// types is still refused by name rather than coerced.
+test "case branches widen a NULL arm to the concrete branch type" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select case when x < 64 then x when x < 128 then null when x % 2 = 0 then x else null end as v from (values (1), (100), (128), (129)) t(x)",
+      ),
+    ),
+    content="1 ; NULL ; 128 ; NULL",
+  )
+  // The widened type is the concrete one, and the NULL stays NULL rather than becoming 0.
+  inspect(
+    text_of(
+      run(
+        db, "select typeof(v) from (select case when 1 = 1 then 5 else null end as v) s",
+      ),
+    ),
+    content="INTEGER",
+  )
+  // An ELSE arm of another type is refused, not silently converted: before this check the
+  // string was labelled INTEGER and stored as 0, a plausible wrong value.
+  match db.execute("select case when 1 = 1 then 1 else 'x' end") {
+    Ok(_) => fail("a CASE with INTEGER and VARCHAR arms must not be answered")
+    Err(error) =>
+      inspect(
+        error.message().contains("CASE branches of different types"),
+        content="true",
+      )
+  }
+  // The end-to-end shape DuckDB's file uses: a table whose column alternates values and NULLs.
+  ignore(
+    run(
+      db, "create table count_validity as select i, case when i < 64 then i when i < 128 then null when i % 2 = 0 then i else null end as v from range(192) t(i)",
+    ),
+  )
+  inspect(text_of(run(db, "select count(v) from count_validity")), content="96")
+}
+
+///|
 /// `arg_max`/`arg_min` return the value from the row whose key is extreme.
 ///
 /// This replaces the old explicit-refusal test, as its comment instructed: the function now
@@ -422,12 +467,13 @@ test "arg_max and arg_min pick the row with the extreme key" {
     Ok(_) => fail("arg_max(v) must not be accepted")
     Err(error) => inspect(error.category().name(), content="parser")
   }
-  // The three-argument form is still refused, but by name rather than as "expected )": it is a
-  // feature this engine does not implement (a LIST-returning arg_max), not a syntax error.
-  match db.execute("select arg_max(v, k, 3) from t") {
-    Ok(_) => fail("arg_max(v, k, 3) must not be accepted")
-    Err(error) => inspect(error.category().name(), content="not_supported")
-  }
+  // The three-argument form returns a LIST of the values whose keys rank highest, and it is
+  // implemented rather than refused: the count is part of the function, and the ORDER BY that
+  // DuckDB accepts after it is a no-op once the selected keys are distinct.
+  inspect(
+    text_of(run(db, "select arg_max(v, k, 3) from t")),
+    content="[30, 20, 10]",
+  )
 }
 
 ///|
@@ -719,5 +765,44 @@ test "create or replace table replaces, and its CTAS reads the old table" {
   match db.execute("create or replace table if not exists u (a integer)") {
     Ok(_) => fail("OR REPLACE with IF NOT EXISTS must be refused")
     Err(error) => inspect(error.category() is NotSupported, content="true")
+  }
+}
+
+///|
+/// `SET` accepts exactly one setting: `threads`, as a documented no-op.
+///
+/// This engine executes every plan on one thread, so `threads` cannot change a value it
+/// computes. Every other setting is refused BY NAME rather than silently ignored, because a
+/// setting such as `order_by_non_integer_literal` or `enable_optimizer` changes what a query
+/// means: accepting and dropping it would report success for a different question.
+test "SET accepts threads as a no-op and refuses every other setting by name" {
+  let db = Database::new()
+  // Both spellings DuckDB accepts, and the name is case-insensitive.
+  inspect(rows_of(run(db, "SET threads = 4")).length(), content="0")
+  ignore(run(db, "SET threads TO 1"))
+  ignore(run(db, "set THREADS=8"))
+  // The no-op really is a no-op: the next query answers exactly as before.
+  inspect(text_of(run(db, "select 1 + 1 as a")), content="2")
+  // A setting that could change the answer is refused by name, not ignored.
+  for
+    (sql, name_) in [
+      (
+        "SET order_by_non_integer_literal = true", "SET order_by_non_integer_literal",
+      ),
+      ("SET enable_optimizer = false", "SET enable_optimizer"),
+      ("SET threads_really = 4", "SET threads_really"),
+    ] {
+    match db.execute(sql) {
+      Ok(_) => fail(sql + " must not be accepted")
+      Err(error) => {
+        inspect(error.category().name(), content="not_supported")
+        inspect(error.message().contains(name_), content="true")
+      }
+    }
+  }
+  // The shape still has to be a SET: a missing value is a parse error, not a silent success.
+  match db.execute("SET threads") {
+    Ok(_) => fail("SET without a value must not be accepted")
+    Err(error) => inspect(error.category().name(), content="parser")
   }
 }

@@ -368,6 +368,24 @@ fn execute_statement(
       })
       QueryOutput::empty()
     }
+    Set(name~, ..) => {
+      // `SET threads = n` is accepted as an explicit, documented no-op. This engine plans and
+      // executes every query on one thread -- there is no parallel operator to configure --
+      // so the setting cannot change a single value it computes, which is the only kind of
+      // setting that may be accepted here.
+      //
+      // Every other setting is REFUSED BY NAME. `order_by_non_integer_literal`,
+      // `enable_optimizer`, `timezone` and `default_null_order` all change what a query means,
+      // and silently ignoring one would answer a question the user did not ask while
+      // reporting success. Naming the setting is what makes the refusal actionable.
+      if name.to_lower() != "threads" {
+        raise EngineError::NotSupported(
+          feature="SET " + name,
+          detail="only `SET threads` is accepted, as a documented no-op: this engine executes every plan on one thread, so the value cannot change a result. A setting that could change semantics is refused instead of silently ignored",
+        )
+      }
+      QueryOutput::empty()
+    }
   }
 }
 

@@ -35,6 +35,32 @@ Everything here was verified at the commit named at the bottom; nothing is aspir
 | LIST type + `equi_width_bins` | SQLLogicTest pass 80 -> 144 of 173 (mismatch 4 -> 0, refused 89 -> 29) | `docs/UNSUPPORTED.md` |
 | ordered aggregates + `approx_top_k` + `list_sort` | pass 144 -> 149 of 173 (mismatch 0, refused 29 -> 24) | `docs/UNSUPPORTED.md` |
 | `UNION`/`UNION ALL`, `IS DISTINCT FROM`, `len(list)`, negative `range()`, `CREATE OR REPLACE TABLE` | pass 149 -> 171 of 188 (mismatch 0, refused 24 -> 17, skipped 84 -> 69); `CREATE OR REPLACE` alone only relabelled the temporal CTAS refusal `parse: expected TABLE` -> `range()` | `docs/UNSUPPORTED.md` |
+| counted aggregates (`min(v,n)`, `max(v,n)`, `arg_max(v,k,n)`, `arg_min(v,k,n)`) | pass 171 -> 174 of 188 (mismatch 0, refused 17 -> 14); 3 of the 4 counted-aggregate steps pass, the fourth is refused by the sharper name `arg_max/arg_min with a count over tied keys` | `docs/UNSUPPORTED.md` |
+| `SET threads` as a documented no-op, every other setting refused by name | pass 174 -> 175, judged 188 -> 189, skip 69 -> 68; the refusal count stayed at 14 because the step the accepted `SET` unblocked (`//` integer division in approx_top_k.test) is itself refused, by name, as `parse: expected an expression` | `docs/UNSUPPORTED.md` |
+| `CASE` branch widening (NULL arm adopts the concrete arm type) + the ELSE arm is now type-checked | pass 175 -> 177, judged 189 -> 191, skip 68 -> 66, refused 14 -> 14; the ELSE arm was previously unchecked, so `CASE WHEN c THEN 1 ELSE 'x' END` stored 0 -- now refused by name | `docs/UNSUPPORTED.md` |
+| `ORDER BY` inside `SUM`/`AVG` is honoured (group sorted, then accumulated) | pass 177 -> 178, refused 14 -> 13; the difference is measurable, not cosmetic: over (9007199254740992, 1, 1, 0) the ordered sum is 9007199254740994 and the scan-order sum 9007199254740992 | `docs/UNSUPPORTED.md` |
+
+### Three rules the refusal reduction measured
+
+**An aggregate `ORDER BY` must be applied, not dropped -- or refused.** For a floating-point
+`SUM`/`AVG` it changes the answer: `sum(n ORDER BY ABS(n))` over (9007199254740992, 1, 1, 0)
+is 9007199254740994, while the scan order answers 9007199254740992. The clause is now honoured
+by sorting the group and accumulating in that order. `COUNT`, `MIN`, `MAX` and the quantiles
+are decided by the multiset alone, so the clause is provably a no-op there; `ARG_MAX`/`ARG_MIN`
+keep the first row on a tie, so it is still refused for them.
+
+**Equal keys in `arg_max_n`/`arg_min_n` are a heap artifact, and are refused.** DuckDB's
+output order for rows whose keys are equal does not follow the input order and changes with
+`n`: against DuckDB 2.0.1, `arg_max(v, k, 2)` over `(10, 9), (20, 9), (30, 9)` returned
+`[20, 10]`, `arg_max(v, k, 3)` over `(10,9), (20,9), (30,8), (40,8)` returned `[10, 20, 30]`,
+and `arg_max(v, k, 4)` over six equal-key rows returned `[30, 40, 20, 10]`. The engine refuses
+a group whose selected keys are not distinct (`arg_max/arg_min with a count over tied keys`)
+rather than reproduce an unspecified layout; a tie below the cut is still answered.
+
+**`//` is a lexer gap, not an aggregate gap.** DuckDB's integer division is read here as the
+start of a comment, which is why accepting `SET threads=4` unblocked a step that is refused as
+`parse: expected an expression` instead of passing. It is one step and one token: the first
+thing to look at if the `parse:` bucket is attacked next.
 
 ## The failure that took three rounds, and why it is worth remembering
 

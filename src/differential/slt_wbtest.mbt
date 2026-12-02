@@ -85,10 +85,45 @@ test "sqllogictest: ingested files are classified" {
   // `CREATE OR REPLACE TABLE` also landed, but it only relabels the temporal CTAS refusal from
   // `parse: expected TABLE` to `range()`: that statement still needs a DATE range with an
   // INTERVAL step, so no counter moved for it.
+  //
+  // The move to 174/188 (pass 174, mismatch 0, unsupported 14, skip 69) is the counted-aggregate
+  // increment: `min(v, n)` / `max(v, n)` return a LIST of the n smallest (largest) values and
+  // `arg_max(v, k, n)` / `arg_min(v, k, n)` return the n values whose keys rank highest
+  // (lowest). Three of the four refused steps pass; the fourth -- `arg_max(arg, val, 2 ORDER BY
+  // arg)`, where every key in the group is equal -- is still refused, under a sharper name than
+  // the old bucket (`arg_max/arg_min with a count over tied keys`). That refusal is deliberate:
+  // DuckDB's output order for equal keys is an artifact of its internal heap (against DuckDB
+  // 2.0.1 the same tie returned `[20, 10]` at n = 2 and `[10, 20]` at n = 3), so a group with a
+  // tie among the selected keys is named rather than guessed.
+  //
+  // The move to 175/189 (pass 175, mismatch 0, unsupported 14, skip 68) is `SET`: `SET threads`
+  // and `SET threads TO n` are accepted as a documented no-op -- every plan here runs on one
+  // thread, so the count cannot change a value -- and every other setting is refused BY NAME
+  // (`SET order_by_non_integer_literal`) instead of landing in the parser bucket. The judged
+  // count rose, rather than only the pass count, because the step after `SET threads=4;` in
+  // approx_top_k.test is no longer skipped behind a diverged setup. That newly judged step is
+  // refused for a real gap the skip had hidden: it uses `//`, DuckDB's integer division, which
+  // this lexer reads as the start of a comment. So one refusal left the parser bucket, one
+  // entered from the skip column, and the refusal count stayed at 14.
+  //
+  // The move to 177/191 (pass 177, mismatch 0, unsupported 14, skip 66) is `CASE` branch
+  // widening: a NULL arm adopts the one concrete type the other arms produce, so the CTAS in
+  // count_execution_paths.test passes and so does the `count(v)` after it (+2). The check now
+  // includes the ELSE arm, which it used to skip: `CASE WHEN c THEN 1 ELSE 'x' END` was
+  // labelled INTEGER and its string stored as 0 -- a plausible wrong value, now a named
+  // refusal. The refusal count did not fall because the failing CTAS had been hiding the two
+  // steps behind it: one passes, the other is a window function (`count(*) FILTER (WHERE ...)
+  // OVER (... EXCLUDE CURRENT ROW)`) and is refused as `parse: expected )`. 13 + 1 = 14.
+  //
+  // The move to 178/191 (pass 178, mismatch 0, unsupported 13, skip 66) is `ORDER BY` inside
+  // `SUM`/`AVG`: the clause is now HONOURED, by sorting the group before it is accumulated,
+  // rather than refused. It cannot be treated as a no-op -- over (9007199254740992, 1, 1, 0)
+  // the ordered sum is 9007199254740994 and the scan-order sum is 9007199254740992 -- so the
+  // one refused step is now a pass and the refusal bucket is gone.
   inspect(
     report.passed,
     content=(
-      #|171
+      #|178
     ),
   )
   inspect(
@@ -100,13 +135,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|17
+      #|13
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|69
+      #|66
     ),
   )
   println(

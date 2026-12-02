@@ -145,18 +145,13 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         Some(value) => Some(bind_expr(schema, value))
         None => None
       }
-      let result_type = match bound_results.length() {
-        0 => LogicalType::Null
-        _ => bound_results[0].bound_type()
-      }
-      for branch in bound_results {
-        if branch.bound_type() != result_type {
-          raise EngineError::NotSupported(
-            feature="CASE branches of different types",
-            detail="every THEN branch must produce the same type",
-          )
-        }
-      }
+      let result_type = case_result_type(
+        bound_results.map(fn(branch) { branch.bound_type() }),
+        match bound_else {
+          Some(value) => Some(value.bound_type())
+          None => None
+        },
+      )
       BCase(bound_conditions, bound_results, bound_else, result_type)
     }
     ListLiteral(elements~) => {
@@ -212,9 +207,7 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         Some(inner) => Some(bind_expr(schema, inner))
         None => None
       }
-      let bound_order = bind_aggregate_order_by(
-        schema, func, bound_arg, order_by,
-      )
+      let bound_order = bind_aggregate_order_by(schema, func, order_by)
       if func == AggFunc::ApproxTopK {
         // Bound here as well as checked at execution: the binder is where DuckDB reports a
         // non-constant `k`, and it fails before any row is read.
@@ -226,6 +219,48 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       )
     }
   }
+}
+
+///|
+/// The result type of a `CASE`: all arms must agree, except that a NULL arm adopts the one
+/// concrete type the other arms produce.
+///
+/// This is the same widening a LIST literal uses, and it is deliberately the ONLY one here.
+/// `CASE WHEN c THEN 1 ELSE 2.5 END` would need DuckDB's numeric coercion (it picks DECIMAL),
+/// and inventing a common type would change the values that come out; that mixture stays
+/// refused by name. The widening is exact for NULL because a NULL arm contributes no value.
+///
+/// The ELSE arm is included, which the previous check omitted: without it, `CASE WHEN c THEN 1
+/// ELSE 'x' END` was labelled with the THEN type and the string was converted to 0 by
+/// `column_from_scalars` -- a plausible wrong value rather than an error.
+fn case_result_type(
+  then_types : Array[LogicalType],
+  else_type : LogicalType?,
+) -> LogicalType raise EngineError {
+  let arms : Array[LogicalType] = then_types.copy()
+  match else_type {
+    Some(type_) => arms.push(type_)
+    None => ()
+  }
+  let mut found = LogicalType::Null
+  for type_ in arms {
+    if type_ == LogicalType::Null {
+      continue
+    }
+    if found == LogicalType::Null {
+      found = type_
+    } else if found != type_ {
+      raise EngineError::NotSupported(
+        feature="CASE branches of different types",
+        detail="every branch must produce the same type; DuckDB would coerce " +
+          found.sql_name() +
+          " and " +
+          type_.sql_name() +
+          " to a common type, and this engine refuses rather than coerce values it would have to change",
+      )
+    }
+  }
+  found
 }
 
 ///|
@@ -327,9 +362,14 @@ fn aggregate_result_type_from(
           }
         None => BigInt
       }
-    // `approx_top_k` returns a LIST of the argument's own type: `INTEGER` in, `INTEGER[]` out.
-    // The element type comes from the argument, never from the values that happened to win.
-    AggFunc::ApproxTopK =>
+    // `approx_top_k` and the counted aggregates return a LIST of the argument's own type:
+    // `INTEGER` in, `INTEGER[]` out. The element type comes from the argument, never from the
+    // values that happened to win -- a group whose answer is the empty list still has a type.
+    AggFunc::ApproxTopK
+    | AggFunc::MinN(_)
+    | AggFunc::MaxN(_)
+    | AggFunc::ArgMaxN(_)
+    | AggFunc::ArgMinN(_) =>
       match arg_type {
         Some(type_) => List(type_)
         None => List(LogicalType::Null)
@@ -409,33 +449,34 @@ fn approx_top_k_literal(extra : BoundExpr?) -> Scalar raise EngineError {
 /// Validate and bind an aggregate's own `ORDER BY`.
 ///
 /// DuckDB accepts `ORDER BY` on every aggregate. This engine accepts it where the answer cannot
-/// depend on it, uses it where it is the point (`approx_top_k`), and refuses it by name where
-/// honouring it is not implemented -- never silently dropping a clause the user wrote:
+/// depend on it, HONOURS it where it changes the answer and can be applied exactly (SUM, AVG and
+/// `approx_top_k`), and refuses it by name where honouring it is not implemented -- never
+/// silently dropping a clause the user wrote:
 ///
 /// - COUNT, MIN, MAX, QUANTILE_CONT and APPROX_QUANTILE are decided by the multiset alone, so the
 ///   clause is provably a no-op and is accepted for compatibility.
-/// - SUM and AVG are order-insensitive only for exact types. Floating-point addition is not
-///   associative, so an ignored ORDER BY there could change the last bits; those are refused.
+/// - SUM and AVG are HONOURED for every numeric type: the group's rows are sorted by the clause
+///   and accumulated in that order. Floating-point addition is not associative, so the order is
+///   part of the question rather than decoration -- `sum(n ORDER BY ABS(n))` over
+///   (9007199254740992, 1, 1, 0) is 9007199254740994, where the scan order gives
+///   9007199254740992. Ignoring the clause would answer a different query.
 /// - ARG_MAX/ARG_MIN break ties by keeping the first row in scan order, so an ORDER BY would
 ///   change the answer. Refused.
 fn bind_aggregate_order_by(
   schema : Schema,
   func : AggFunc,
-  arg : BoundExpr?,
   order_by : Array[OrderKey],
 ) -> Array[PlanSortKey] raise EngineError {
   if order_by.length() == 0 {
     return []
-  }
-  let arg_type = match arg {
-    Some(inner) => Some(inner.bound_type())
-    None => None
   }
   match func {
     AggFunc::ApproxTopK => ()
     AggFunc::Count
     | AggFunc::Min
     | AggFunc::Max
+    | AggFunc::MinN(_)
+    | AggFunc::MaxN(_)
     | AggFunc::QuantileCont(_)
     | AggFunc::ApproxQuantile(_) => ()
     AggFunc::ArgMax | AggFunc::ArgMin =>
@@ -443,22 +484,15 @@ fn bind_aggregate_order_by(
         feature="ORDER BY inside arg_max/arg_min",
         detail="equal keys keep the first row in scan order, so an input ORDER BY would change which row is returned; that tie rule is not implemented",
       )
-    AggFunc::Sum | AggFunc::Avg =>
-      match arg_type {
-        Some(TinyInt)
-        | Some(SmallInt)
-        | Some(Integer)
-        | Some(BigInt)
-        | Some(HugeInt)
-        | Some(Decimal(_, _)) => ()
-        _ =>
-          raise EngineError::NotSupported(
-            feature="ORDER BY inside " +
-              (if func == AggFunc::Sum { "SUM" } else { "AVG" }) +
-              " over a floating type",
-            detail="floating-point addition is not associative, so ignoring the order could change the result; only exact argument types accept an ORDER BY here",
-          )
-      }
+    // The counted forms select by KEY, and the executor only answers a group whose n selected
+    // keys are distinct. With distinct keys the input order cannot change which rows are kept
+    // nor the order they are returned in, so the clause is provably a no-op here -- the same
+    // reason COUNT/MIN/MAX above accept it. A group with a repeated key is refused at
+    // execution, by name.
+    AggFunc::ArgMaxN(_) | AggFunc::ArgMinN(_) => ()
+    // Honoured, not ignored: the group is sorted by these keys before it is accumulated, in
+    // `eval_aggregate`. See `ordered_group_rows`.
+    AggFunc::Sum | AggFunc::Avg => ()
   }
   let keys : Array[PlanSortKey] = []
   for key in order_by {

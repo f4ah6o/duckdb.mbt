@@ -99,11 +99,15 @@ pub(all) enum AggFunc {
   Sum
   Min
   Max
+  MinN(Int32)
+  MaxN(Int32)
   Avg
   QuantileCont(Double)
   ApproxQuantile(Double)
   ArgMax
   ArgMin
+  ArgMaxN(Int32)
+  ArgMinN(Int32)
   ApproxTopK
 }
 
@@ -432,6 +436,7 @@ pub(all) enum Statement {
   DropTable(name~ : String, if_exists~ : Bool)
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
   CreateSequence(name~ : String)
+  Set(name~ : String, value~ : Expr)
 }
 
 pub(all) struct Table {

@@ -54,6 +54,13 @@ pub(all) enum AggFunc {
   Min
   /// `MAX(expr)`.
   Max
+  /// `min(value, n)`: a LIST of the `n` smallest values.
+  ///
+  /// The output order is DuckDB's and was checked against it: ascending for `min`, descending
+  /// for `max`, and every value when the group holds fewer than `n`.
+  MinN(Int32)
+  /// `max(value, n)`: a LIST of the `n` largest values.
+  MaxN(Int32)
   /// `AVG(expr)`.
   Avg
   /// `quantile_cont(expr, p)`, exact: sort the group and interpolate at `p`.
@@ -70,6 +77,16 @@ pub(all) enum AggFunc {
   ArgMax
   /// `arg_min(value, key)`: the `value` from the row whose `key` is least.
   ArgMin
+  /// `arg_max(value, key, n)`: a LIST of the `value`s from the `n` rows whose keys rank
+  /// highest.
+  ///
+  /// The count lives in the function, like `quantile_cont`'s percentile, because DuckDB
+  /// requires it to be a constant. The `key` stays in the expression's `extra` slot, so this
+  /// shape keeps one expression per SQL argument.
+  ArgMaxN(Int32)
+  /// `arg_min(value, key, n)`: a LIST of the `value`s from the `n` rows whose keys rank
+  /// lowest.
+  ArgMinN(Int32)
   /// `approx_top_k(value, k)`: the `k` most frequent values of `value`, as a LIST.
   ///
   /// SEMANTIC DEVIATION, stated loudly on purpose. DuckDB's `approx_top_k` is a SpaceSaving
@@ -255,4 +272,11 @@ pub(all) enum Statement {
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
   /// CREATE SEQUENCE.
   CreateSequence(name~ : String)
+  /// `SET <name> = <value>`.
+  ///
+  /// The name and value are kept rather than acted on here: which settings this engine
+  /// accepts is a semantics decision, and it belongs in the executor next to the reason.
+  /// `threads` is a documented no-op; every other setting is refused by name, because
+  /// ignoring a setting that could change a result would answer a different question.
+  Set(name~ : String, value~ : Expr)
 }

@@ -195,6 +195,41 @@ pub fn parse_sql(sql : String) -> Result[Statement, EngineError] {
 }
 
 ///|
+/// Parse `SET <name> = <value>` / `SET <name> TO <value>`.
+///
+/// Only the shape is parsed here. Which settings this engine accepts is a semantic decision
+/// and lives in the executor, next to the note explaining why `threads` cannot change a
+/// result; the statement keeps the name so a refused setting can be refused BY NAME.
+fn parse_set(p : Parser) -> Statement {
+  ignore(p.bump())
+  let name = match p.peek().kind {
+    Ident(word) => {
+      ignore(p.bump())
+      word
+    }
+    _ => {
+      p.fail(
+        EngineError::parse_at(
+          "expected a setting name after SET",
+          p.peek().offset,
+        ),
+      )
+      ""
+    }
+  }
+  if !p.eat_kind(Eq) && !p.eat_keyword("to") {
+    p.fail(
+      EngineError::parse_at(
+        "expected '=' or TO after the setting name",
+        p.peek().offset,
+      ),
+    )
+  }
+  let value = parse_expr(p)
+  Set(name~, value~)
+}
+
+///|
 fn parse_statement(p : Parser) -> Statement {
   if p.at_keyword("select") {
     Select(parse_select(p))
@@ -228,6 +263,8 @@ fn parse_statement(p : Parser) -> Statement {
     parse_drop_table(p)
   } else if p.at_keyword("insert") {
     parse_insert(p)
+  } else if p.at_keyword("set") {
+    parse_set(p)
   } else {
     p.fail(
       EngineError::parse_at(
@@ -1308,21 +1345,26 @@ fn parse_aggregate(p : Parser, func : AggFunc) -> Expr {
     return Aggregate(func~, arg=None, extra=None, distinct~, order_by=[])
   }
   let arg = parse_expr(p)
-  // `min(v, 2)` / `max(v, 2)` are DuckDB's n-argument forms and return a LIST. Refusing them
-  // by name here is what turns "expected )" into a feature the report can count. The name is
-  // chosen from the function actually called, so `sum(x, 2)` is not reported as a min/max gap.
+  // `min(v, 2)` / `max(v, 2)` are DuckDB's n-argument forms: they return a LIST of the n
+  // smallest (or largest) values. The count is parsed into the function itself, like
+  // `quantile_cont`'s percentile, because DuckDB requires it to be a constant; that keeps one
+  // expression slot per SQL argument. The name in the error is the function actually called, so
+  // `sum(x, 2)` is not reported as a min/max gap.
+  let mut func = func
   if p.at_kind(Comma) {
-    let feature = match func {
-      AggFunc::Min | AggFunc::Max => "min/max with a count"
-      _ => "an aggregate with a second argument"
+    match func {
+      AggFunc::Min => func = AggFunc::MinN(parse_aggregate_count(p, "min"))
+      AggFunc::Max => func = AggFunc::MaxN(parse_aggregate_count(p, "max"))
+      _ => {
+        p.fail(
+          EngineError::NotSupported(
+            feature="an aggregate with a second argument",
+            detail="only `min(v, n)` and `max(v, n)` take a count; the other aggregates here take exactly one argument",
+          ),
+        )
+        return Aggregate(func~, arg=Some(arg), extra=None, distinct~, order_by=[])
+      }
     }
-    p.fail(
-      EngineError::NotSupported(
-        feature~,
-        detail="`min(v, n)` and `max(v, n)` return a LIST of n values, which the aggregate path does not produce yet; the other aggregates here take exactly one",
-      ),
-    )
-    return Aggregate(func~, arg=Some(arg), extra=None, distinct~, order_by=[])
   }
   let order_by = parse_aggregate_order_by(p)
   p.expect_kind(RParen, ")")
@@ -1381,18 +1423,14 @@ fn parse_two_argument_aggregate(p : Parser, func : AggFunc) -> Expr {
   let value = parse_expr(p)
   p.expect_kind(Comma, ",")
   let key = parse_expr(p)
-  // `arg_max(value, key, n)` returns a LIST of the n rows ranked by key. DuckDB's own output
-  // order for it is not a documented rule this engine can reproduce (equal keys come back in
-  // the reverse of the ORDER BY sequence, which is the sketch's heap order), so the shape is
-  // refused by name instead of approximated.
+  // `arg_max(value, key, n)` returns a LIST of n values ranked by key. The count joins the
+  // function (DuckDB requires a constant), leaving `extra` as the key.
+  let mut func = func
   if p.at_kind(Comma) {
-    p.fail(
-      EngineError::NotSupported(
-        feature="arg_max/arg_min with a count",
-        detail="`arg_max(value, key, n)` returns a LIST of n values in an order this engine cannot reproduce exactly; only the two-argument form is implemented",
-      ),
-    )
-    return Aggregate(func~, arg=Some(value), extra=Some(key), distinct~, order_by=[])
+    func = match func {
+      AggFunc::ArgMax => AggFunc::ArgMaxN(parse_aggregate_count(p, "arg_max"))
+      _ => AggFunc::ArgMinN(parse_aggregate_count(p, "arg_min"))
+    }
   }
   let order_by = parse_aggregate_order_by(p)
   p.expect_kind(RParen, ")")
@@ -1472,9 +1510,10 @@ fn parse_type_modifier(p : Parser, what : String) -> Int32 {
 /// Fold an integer literal that may carry a unary sign.
 ///
 /// The lexer keeps the sign separate from the number, so `-1000` parses as
-/// `Negate(Literal(1000))` rather than as a negative literal. range() needs the value, and this
-/// is the only place that asks for one, so the folding lives here instead of widening the AST.
-fn range_int_literal(expr : Expr) -> Int64? {
+/// `Negate(Literal(1000))` rather than as a negative literal. `range()` and the counted
+/// aggregates (`min(v, n)`, `arg_max(v, k, n)`) need the value, so the folding lives here
+/// instead of widening the AST.
+fn folded_int_literal(expr : Expr) -> Int64? {
   match expr {
     Literal(value=Int(value), ..) => Some(value)
     Unary(op=Negate, operand=Literal(value=Int(value), ..)) =>
@@ -1484,9 +1523,44 @@ fn range_int_literal(expr : Expr) -> Int64? {
       } else {
         Some(-value)
       }
-    Unary(op=Plus, operand~) => range_int_literal(operand)
+    Unary(op=Plus, operand~) => folded_int_literal(operand)
     _ => None
   }
+}
+
+///|
+/// Parse the count of `min(v, n)` / `max(v, n)` / `arg_max(v, k, n)` / `arg_min(v, k, n)`.
+///
+/// DuckDB requires a constant integer count, and refuses both `n` below 1 and `n` of
+/// 1,000,000 or more -- checked against DuckDB 2.0.1, where `min(v, 999999)` answered and
+/// `min(v, 0)`, `min(v, 1000000)` and `min(v, 1.5)` were rejected. The same rules apply here,
+/// at parse time, so this engine never accepts a count DuckDB would reject and never silently
+/// treats a computed count as a constant.
+fn parse_aggregate_count(p : Parser, name : String) -> Int32 {
+  p.expect_kind(Comma, ",")
+  let expr = parse_expr(p)
+  let count = match folded_int_literal(expr) {
+    Some(value) => value
+    None => {
+      p.fail(
+        EngineError::parse_at(
+          name + " requires a constant integer count",
+          p.peek().offset,
+        ),
+      )
+      1L
+    }
+  }
+  if count < 1L || count >= 1000000L {
+    p.fail(
+      EngineError::parse_at(
+        name + " count must be between 1 and 999999",
+        p.peek().offset,
+      ),
+    )
+    return 1
+  }
+  count.to_int()
 }
 
 ///|
@@ -1514,7 +1588,7 @@ fn parse_range_ref(p : Parser) -> FromSource {
   }
   let ints : Array[Int64] = []
   for arg in args {
-    match range_int_literal(arg) {
+    match folded_int_literal(arg) {
       Some(value) => ints.push(value)
       None =>
         p.fail(
