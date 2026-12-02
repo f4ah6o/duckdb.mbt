@@ -298,10 +298,24 @@ test "sqllogictest: ingested files are classified" {
   // expected text to FLOAT, DOUBLE by value; a VARCHAR cell is still compared as text.
   // Before: pass 1075, unsupported 892. After: pass 1083, unsupported 884. mismatch stayed 0,
   // skip did not move.
+  //
+  // THE MOVE TO 1111/1967 (pass 1111, mismatch 0, unsupported 856, skip 936) IS BAR: all 28
+  // steps pass, using the algorithm from the pinned v2.0.1 bar.cpp rather than a guess --
+  // floor(width*8) eighths written as full blocks plus one partial block, spaces to
+  // trunc(width), width 0 when x <= min or any argument is NaN, max width when x >= max,
+  // width validated to [1, 1000]. Landing it exposed a second corpus-generator defect: a line
+  // of SPACES is a bar row, but parse_file() treated blank-LOOKING lines as the end of the
+  // result block, so those rows were dropped and the bar steps had 0 expected rows. DuckDB's
+  // ExtractExpectedResult ends the block only on a truly EMPTY line. Fixing that made test_bar
+  // parse as 40 steps instead of 50 (ten space-only lines had been read as skip directives),
+  // so the cumulative.json record for test_bar.test was corrected from 50 to 40 with the
+  // generator refusing a silent shrink; skip therefore moves 946 -> 936 without any judged step
+  // leaving the denominator. Before: pass 1083, unsupported 884. After: pass 1111,
+  // unsupported 856. mismatch stayed 0.
   inspect(
     report.passed,
     content=(
-      #|1083
+      #|1111
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -321,13 +335,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|884
+      #|856
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|946
+      #|936
     ),
   )
   println(

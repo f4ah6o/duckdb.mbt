@@ -283,6 +283,30 @@ pub fn scalar_type(
       }
       Double
     }
+    // BAR takes three or four DOUBLE arguments (x, min, max[, width]) and answers VARCHAR.
+    // DuckDB implicitly casts the integer and decimal family to DOUBLE, so any numeric type is
+    // accepted; a non-numeric argument is refused rather than guessed.
+    "bar" => {
+      if arity != 3 && arity != 4 {
+        raise EngineError::NotSupported(
+          feature="scalar function: bar",
+          detail="bar takes x, min, max and an optional width",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          Null | Unknown => ()
+          other =>
+            if !other.is_numeric() {
+              raise EngineError::NotSupported(
+                feature="scalar function: bar",
+                detail="bar takes numeric arguments; " + other.sql_name() + " is not one",
+              )
+            }
+        }
+      }
+      Varchar
+    }
     // LPAD/RPAD take exactly three arguments: VARCHAR, INTEGER, VARCHAR. 2.0.1 has no two-argument
     // overload and casts neither the count nor the fill, so a BIGINT count or an INTEGER fill is
     // refused rather than coerced.
@@ -553,6 +577,7 @@ fn scalar_apply_typed(
     "rtrim" => trim_value(args, false, true)
     "translate" => translate_value(args)
     "jaccard" => jaccard_value(args)
+    "bar" => bar_value(args)
     "lpad" => pad_value(name, args, true)
     "rpad" => pad_value(name, args, false)
     "concat_ws" => {

@@ -7,10 +7,10 @@
   "corpus": {
     "files": 104,
     "judged": 1967,
-    "pass": 1083,
+    "pass": 1111,
     "mismatch": 0,
-    "unsupported": 884,
-    "skip": 946
+    "unsupported": 856,
+    "skip": 936
   },
   "rootCauses": [
     {
@@ -2781,127 +2781,6 @@
         {
           "file": "regex_single_byte.test",
           "sql": "SELECT regexp_extract_all(s2, '([a])\\C|', 1) FROM t"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: bar",
-      "casesUnlocked": 28,
-      "files": [
-        "test_bar.test"
-      ],
-      "cases": [
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(x * x, 0, 100) from range(0, 11) t(x)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(9, 10, 20)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(120, -10, 100, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(40, 20, 0)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(100, 200, 0)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(-10, 20, 0)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar('nan'::double, 0, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar('infinity'::double, 0, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar('-infinity'::double, 0, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(null, 0, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 'nan'::double, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 'infinity'::double, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, null, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 'nan'::double)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, '-infinity'::double)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 'infinity'::double)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 10, 1000)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 10, 1)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(10, 10, 10, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 1.125)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 1.25)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 1.375)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 1.5)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 1.625)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 1.75)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 1.875)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 2)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, width) from (values (1), (1.125), (1.25), (1.375), (1.5), (1.625), (1.75), (1.875), (2)) as _(width);"
         }
       ]
     },

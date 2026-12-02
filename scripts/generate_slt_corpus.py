@@ -80,7 +80,10 @@ def parse_file(path):
                     # DuckDB's runner compares expected lines without trimming, and
                     # test_trim.test expects LTRIM(' Both ') to answer 'Both '.
                     row = lines[i]
-                    if not row.strip():
+                    # Only a truly EMPTY line ends the result block. A line of spaces is a row
+                    # whose value is spaces (test_bar.test expects 80-space bars), and
+                    # ExtractExpectedResult checks for an empty line, not a blank-looking one.
+                    if row == "":
                         break
                     expected.append(row)
                     i += 1

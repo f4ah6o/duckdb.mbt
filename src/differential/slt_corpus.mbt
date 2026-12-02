@@ -3175,28 +3175,46 @@ pub fn slt_files() -> Array[SltFile] {
     {
       name: "test_bar.test",
       steps: [
-        Query("select bar(x * x, 0, 100) from range(0, 11) t(x)", "I", []),
-        Skipped("▊"),
-        Skipped("███▏"),
-        Skipped("███████▏"),
-        Skipped("████████████▊"),
-        Skipped("████████████████████"),
-        Skipped(
-          "████████████████████████████▊",
-        ),
-        Skipped(
-          "███████████████████████████████████████▏",
-        ),
-        Skipped(
-          "███████████████████████████████████████████████████▏",
-        ),
-        Skipped(
-          "████████████████████████████████████████████████████████████████▊",
-        ),
-        Skipped(
-          "████████████████████████████████████████████████████████████████████████████████",
-        ),
-        Query("select bar(9, 10, 20)", "I", []),
+        Query("select bar(x * x, 0, 100) from range(0, 11) t(x)", "I", [
+          [
+            "                                                                                ",
+          ],
+          [
+            "▊                                                                               ",
+          ],
+          [
+            "███▏                                                                            ",
+          ],
+          [
+            "███████▏                                                                        ",
+          ],
+          [
+            "████████████▊                                                                   ",
+          ],
+          [
+            "████████████████████                                                            ",
+          ],
+          [
+            "████████████████████████████▊                                                   ",
+          ],
+          [
+            "███████████████████████████████████████▏                                        ",
+          ],
+          [
+            "███████████████████████████████████████████████████▏                            ",
+          ],
+          [
+            "████████████████████████████████████████████████████████████████▊               ",
+          ],
+          [
+            "████████████████████████████████████████████████████████████████████████████████",
+          ],
+        ]),
+        Query("select bar(9, 10, 20)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
         Query("select bar(120, -10, 100, 10)", "I", [
           ["██████████"],
         ]),
@@ -3205,28 +3223,60 @@ pub fn slt_files() -> Array[SltFile] {
             "████████████████████████████████████████████████████████████████████████████████",
           ],
         ]),
-        Query("select bar(100, 200, 0)", "I", []),
-        Query("select bar(-10, 20, 0)", "I", []),
-        Query("select bar('nan'::double, 0, 10)", "I", []),
+        Query("select bar(100, 200, 0)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
+        Query("select bar(-10, 20, 0)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
+        Query("select bar('nan'::double, 0, 10)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
         Query("select bar('infinity'::double, 0, 10)", "I", [
           [
             "████████████████████████████████████████████████████████████████████████████████",
           ],
         ]),
-        Query("select bar('-infinity'::double, 0, 10)", "I", []),
+        Query("select bar('-infinity'::double, 0, 10)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
         Query("select bar(null, 0, 10)", "I", [["NULL"]]),
-        Query("select bar(1, 'nan'::double, 10)", "I", []),
+        Query("select bar(1, 'nan'::double, 10)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
         StatementError("select bar(1, '-infinity'::double, 10)"),
         Skipped("----"),
-        Query("select bar(1, 'infinity'::double, 10)", "I", []),
+        Query("select bar(1, 'infinity'::double, 10)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
         Query("select bar(1, null, 10)", "I", [["NULL"]]),
-        Query("select bar(1, 0, 'nan'::double)", "I", []),
+        Query("select bar(1, 0, 'nan'::double)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
         Query("select bar(1, 0, '-infinity'::double)", "I", [
           [
             "████████████████████████████████████████████████████████████████████████████████",
           ],
         ]),
-        Query("select bar(1, 0, 'infinity'::double)", "I", []),
+        Query("select bar(1, 0, 'infinity'::double)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
         StatementError("select bar(1, 0, 10, 'nan'::double)"),
         Skipped("----"),
         StatementError("select bar(1, 0, 10, 'infinity'::double)"),
@@ -3240,8 +3290,8 @@ pub fn slt_files() -> Array[SltFile] {
         ]),
         StatementError("select bar(1, 0, 10, 1001)"),
         Skipped("----"),
-        Query("select bar(1, 0, 10, 1)", "I", []),
-        Query("select bar(10, 10, 10, 10)", "I", []),
+        Query("select bar(1, 0, 10, 1)", "I", [[" "]]),
+        Query("select bar(10, 10, 10, 10)", "I", [["          "]]),
         StatementError("select bar(1, 0, 10, 0.99)"),
         Skipped("----"),
         Query("select bar(1, 0, 1, 1.125)", "I", [["█▏"]]),

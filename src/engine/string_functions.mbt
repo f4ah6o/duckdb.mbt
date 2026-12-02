@@ -289,3 +289,95 @@ fn jaccard_value(args : Array[Scalar]) -> Scalar raise EngineError {
     (_, _) => Scalar::Null
   }
 }
+///|
+/// BAR(x, min, max[, width]) -- DuckDB's Unicode bar chart.
+///
+/// Algorithm taken from the pinned v2.0.1 source (extension/core_functions/scalar/string/
+/// bar.cpp), not approximated:
+/// - width defaults to 80 and must be finite, >= 1 and <= 1000;
+/// - width is 0 when x/min/max is NaN or x <= min, max_width when x >= max, and
+///   max_width * (x - min) / (max - min) otherwise (so a reversed range still answers);
+/// - the bar is floor(width * 8) eighths, written as full blocks plus one partial block,
+///   then padded with spaces to trunc(width);
+/// - a non-finite computed width is an Invalid Input error.
+/// NULL in any position answers NULL.
+fn bar_value(args : Array[Scalar]) -> Scalar raise EngineError {
+  let x = match numeric_to_double(args[0]) {
+    Some(value) => value
+    None => return Scalar::Null
+  }
+  let min = match numeric_to_double(args[1]) {
+    Some(value) => value
+    None => return Scalar::Null
+  }
+  let max = match numeric_to_double(args[2]) {
+    Some(value) => value
+    None => return Scalar::Null
+  }
+  let max_width = if args.length() == 4 {
+    match numeric_to_double(args[3]) {
+      Some(value) => value
+      None => return Scalar::Null
+    }
+  } else {
+    80.0
+  }
+  if !max_width.is_finite() {
+    raise EngineError::InvalidInput(
+      message="Max bar width must not be NaN or infinity",
+    )
+  }
+  if max_width < 1.0 {
+    raise EngineError::InvalidInput(message="Max bar width must be >= 1")
+  }
+  if max_width > 1000.0 {
+    raise EngineError::InvalidInput(message="Max bar width must be <= 1000")
+  }
+  let width = if x.is_nan() || min.is_nan() || max.is_nan() || x <= min {
+    0.0
+  } else if x >= max {
+    max_width
+  } else {
+    max_width * (x - min) / (max - min)
+  }
+  if !width.is_finite() {
+    raise EngineError::InvalidInput(message="Bar width must not be NaN or infinity")
+  }
+  // LossyNumericCast<uint32_t> truncates toward zero; width is non-negative here, so this is
+  // floor. width <= 1000 keeps the scaled value far inside Int32.
+  let eighths = (width * 8.0).to_int()
+  let full_blocks = eighths / 8
+  let remaining = eighths % 8
+  let sb = StringBuilder()
+  for i = 0; i < full_blocks; i = i + 1 {
+    sb.write_string("█")
+  }
+  if remaining > 0 {
+    sb.write_string(partial_block(remaining))
+  }
+  let integer_max_width = max_width.to_int()
+  let mut used = full_blocks
+  if remaining > 0 {
+    used = used + 1
+  }
+  while used < integer_max_width {
+    sb.write_char(' ')
+    used = used + 1
+  }
+  Scalar::String(sb.to_string())
+}
+
+///|
+/// The 1/8..7/8 block for a remainder of 1..7 eighths (U+258F .. U+2589).
+fn partial_block(remaining : Int) -> String {
+  match remaining {
+    1 => "▏"
+    2 => "▎"
+    3 => "▍"
+    4 => "▌"
+    5 => "▋"
+    6 => "▊"
+    7 => "▉"
+    _ => "█"
+  }
+}
