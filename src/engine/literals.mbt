@@ -13,6 +13,9 @@ pub fn logical_type_from_keyword(word : String) -> LogicalType? {
     "integer" | "int" | "int4" | "signed" => Some(Integer)
     "bigint" | "int8" | "long" => Some(BigInt)
     "hugeint" | "int16" | "int128" => Some(HugeInt)
+    // UHUGEINT is a real unsigned 128-bit type in DuckDB (as is UBIGINT at 64 bits). Only
+    // the 128-bit one is implemented here; its aliases are DuckDB's own.
+    "uhugeint" | "uint128" => Some(UHugeInt)
     "float" | "float4" | "real" => Some(Float)
     "double" | "float8" => Some(Double)
     "varchar" | "text" | "string" | "char" | "bpchar" => Some(Varchar)
@@ -43,6 +46,18 @@ let hugeint_max_magnitude : String = "170141183460469231731687303715884105727"
 
 ///|
 let hugeint_min_magnitude : String = "170141183460469231731687303715884105728"
+
+///|
+/// UHUGEINT's maximum, 2^128-1, as its decimal spelling. A positive integer literal above
+/// HUGEINT's maximum and at most this value is typed UHUGEINT by DuckDB; above it, DuckDB 2.0.1
+/// types the literal BIGNUM, which this engine does not implement.
+let uhugeint_max_text : String = "340282366920938463463374607431768211455"
+
+///|
+/// Whether a positive integer literal fits UHUGEINT (and so must not be HUGEINT's error).
+fn fits_uhugeint_literal(text : String) -> Bool {
+  decimal_magnitude_at_most(text, uhugeint_max_text)
+}
 
 ///|
 /// Whether an unsigned decimal magnitude is at most `limit`, without converting it first.
@@ -154,11 +169,30 @@ pub fn parse_numeric_literal(
         match parse_hugeint_literal(text, false) {
           Some(value) => Ok((value, HugeInt))
           None =>
-            return Err(
-              EngineError::Conversion(
-                message="integer literal out of range: '" + text + "'",
-              ),
-            )
+            // Past HUGEINT's maximum, DuckDB's next type is UHUGEINT (oracle-checked:
+            // typeof(170141183460469231731687303715884105728) is UHUGEINT). Only a positive
+            // literal can get here, because the lexer separates the sign.
+            if fits_uhugeint_literal(text) {
+              match
+                (Some(@str.parse_bigint(text, radix=10)) catch { _ => None }) {
+                Some(value) => Ok((Scalar::UHugeInt(value), UHugeInt))
+                None =>
+                  return Err(
+                    EngineError::Conversion(
+                      message="integer literal out of range: '" + text + "'",
+                    ),
+                  )
+              }
+            } else {
+              // Wider than UHUGEINT: DuckDB types it BIGNUM, which is not implemented. A refusal
+              // by name keeps the gap visible; an out-of-range error would claim DuckDB errors.
+              return Err(
+                EngineError::NotSupported(
+                  feature="integer literal wider than UHUGEINT (BIGNUM)",
+                  detail="integer literal '" + text + "' exceeds 2^128-1",
+                ),
+              )
+            }
         }
     }
   }

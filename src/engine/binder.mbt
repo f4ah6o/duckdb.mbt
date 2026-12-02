@@ -123,8 +123,15 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
     Binary(op~, left~, right~) => {
       let l = bind_expr(schema, left)
       let r = bind_expr(schema, right)
-      let result_type = binary_result_type(op, l.bound_type(), r.bound_type())
+      // Coerce first and take the result type from the COERCED operands: an untyped integer
+      // literal beside an UHUGEINT is cast to UHUGEINT, so the operator's result type must be
+      // read from the cast operands rather than from the literal's own INTEGER type.
       let (left, right) = coerce_pair(op, l, r)
+      let result_type = binary_result_type(
+        op,
+        left.bound_type(),
+        right.bound_type(),
+      )
       BBinary(op, left, right, result_type)
     }
     Cast(expr~, target~) => BCast(bind_expr(schema, expr), target)
@@ -924,6 +931,15 @@ fn coerce_pair(
   if !(lt.is_numeric() && rt.is_numeric()) {
     return (l, r)
   }
+  // An untyped integer literal beside an UHUGEINT is bound AS UHUGEINT when it is non-negative,
+  // which is DuckDB's literal rule and the reason `'340...'::UHUGEINT + 1` stays exact while
+  // `1::INTEGER + 1::UHUGEINT` widens to DOUBLE.
+  if lt == UHugeInt && unsigned_integer_literal(r) {
+    return (l, BCast(r, UHugeInt))
+  }
+  if rt == UHugeInt && unsigned_integer_literal(l) {
+    return (BCast(l, UHugeInt), r)
+  }
   let common = match op {
     Divide => (Double : LogicalType)
     _ => promote_numeric(lt, rt)
@@ -931,6 +947,24 @@ fn coerce_pair(
   let left = if lt == common { l } else { BCast(l, common) }
   let right = if rt == common { r } else { BCast(r, common) }
   (left, right)
+}
+
+///|
+/// Whether a bound expression is an untyped, non-negative integer literal.
+fn unsigned_integer_literal(expr : BoundExpr) -> Bool {
+  match expr {
+    BLiteral(Scalar::Int(v), type_) =>
+      if v < 0L {
+        false
+      } else {
+        match type_ {
+          TinyInt | SmallInt | Integer | BigInt => true
+          _ => false
+        }
+      }
+    BLiteral(value, _) => value is UHugeInt(_)
+    _ => false
+  }
 }
 
 ///|

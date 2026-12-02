@@ -319,10 +319,34 @@ test "sqllogictest: ingested files are classified" {
   // count, and distinctness is the engine's canonical value key, so NaN equals NaN and nested
   // lists compare structurally. Before: pass 1111, unsupported 856. After: pass 1124,
   // unsupported 843. mismatch stayed 0, skip did not move.
+  //
+  // THE MOVE TO 1185/1981 (pass 1185, mismatch 0, unsupported 796, skip 922) IS UHUGEINT:
+  // the 128-bit UNSIGNED type as a real type -- parser keyword, literal typing (a positive
+  // integer above HUGEINT's maximum is UHUGEINT, and one above 2^128-1 is refused by name as
+  // BIGNUM), exact comparison, checked arithmetic (add/subtract/multiply///% with an out-of-range
+  // error instead of a wrap, division by zero an invalid-input error, negation of a non-zero
+  // value an out-of-range error), ABS, every CAST into and out of it (narrowing casts check the
+  // destination width; a floating source rounds half to even and is range checked; a string
+  // source accepts the numeric grammar plus 0x/0b with `_` separators), and VARCHAR rendering.
+  // Before: pass 1124, unsupported 843, skip 936, judged 1967. After: pass 1185, unsupported
+  // 796, skip 922, judged 1981. mismatch stayed 0.
+  //
+  // The judged count moves because 30 steps of test_uhugeint_conversion.test used to be SKIPPED
+  // behind `state diverged: SELECT 127::UHUGEINT::TINYINT;`: the setup statement itself refused,
+  // so the rest of that file was not evidence about the engine. It now runs. Of those 30 judged
+  // steps 9 pass and 21 are honest refusals for features this landing did not touch (TRY_CAST,
+  // TRY, printf/format, BIGNUM); no step was relabelled into the pass column.
+  //
+  // Still refused inside the UHUGEINT bucket after this landing, by name: TRY_CAST (4 steps),
+  // TRY(expr) (2), printf/format (4, needs the pending printf branch), a literal wider than
+  // UHUGEINT (1, DuckDB's BIGNUM), UBIGINT and the other unsigned widths (4, all in printf
+  // tests). The three approx_top_k mismatches a first attempt produced were this landing's own
+  // defect -- a masking error in the floating-point-to-integer rounder that turned every
+  // [0.5,1) value into 0.5 -- and are fixed, not hidden: mismatch is 0.
   inspect(
     report.passed,
     content=(
-      #|1124
+      #|1185
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -342,13 +366,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|843
+      #|796
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|936
+      #|922
     ),
   )
   println(

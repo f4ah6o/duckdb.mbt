@@ -536,6 +536,8 @@ fn scalar_apply_typed(
         // expression, which is exactly the shape this engine now lifts.
         HugeInt(v) =>
           Scalar::HugeInt(if v.compare_int(0) < 0 { v.abs() } else { v })
+        // An unsigned value is already its own magnitude.
+        UHugeInt(v) => Scalar::UHugeInt(v)
         Decimal(unscaled, scale) =>
           Scalar::Decimal(
             if unscaled.compare_int(0) < 0 {
@@ -583,11 +585,24 @@ fn scalar_apply_typed(
         None => Scalar::Null
       }
     "concat" => {
+      // DuckDB casts every argument of concat to VARCHAR and ignores NULL. Appending only the
+      // arguments that were ALREADY strings silently dropped the others: `concat('hello number ',
+      // 100::HUGEINT)` answered "hello number " instead of "hello number 100". The renderer is
+      // the same VARCHAR cast the engine uses elsewhere, so a HUGEINT, an UHUGEINT, a DECIMAL, a
+      // DOUBLE and a BOOLEAN all contribute their display text.
       let mut out = ""
       for value in args {
         match value {
+          Null => ()
           String(s) => out = out + s
-          _ => ()
+          // DuckDB has no concat(LIST, ...) overload, so a list argument is a binder error, not
+          // a rendered list. Rendering it would answer where DuckDB refuses.
+          List(_) =>
+            raise EngineError::NotSupported(
+              feature="concat with a LIST argument",
+              detail="DuckDB has no concat overload for LIST arguments",
+            )
+          other => out = out + other.to_duckdb_string()
         }
       }
       Scalar::String(out)

@@ -83,6 +83,51 @@ pub fn binary_result_type(
 }
 
 ///|
+/// Result type of a binary operator, with the operand EXPRESSIONS available.
+///
+/// It exists for one rule: DuckDB binds an untyped integer literal beside an UHUGEINT as
+/// UHUGEINT, so `'340...'::UHUGEINT + 1` stays exact, while a TYPED signed operand widens the
+/// pair to DOUBLE (`typeof(1::INTEGER + 1::UHUGEINT)` is DOUBLE). Deciding that from types alone
+/// is impossible -- INTEGER and an integer literal share a type -- so the literals are inspected
+/// before the ordinary promotion rule runs.
+fn binary_result_type_exprs(
+  op : BinaryOp,
+  left : Expr,
+  left_type : LogicalType,
+  right : Expr,
+  right_type : LogicalType,
+) -> LogicalType raise EngineError {
+  let arithmetic = match op {
+    Add | Subtract | Multiply | Divide | IntDivide | Modulo => true
+    _ => false
+  }
+  if arithmetic && left_type == UHugeInt && integer_literal_is_unsigned(right) {
+    return UHugeInt
+  }
+  if arithmetic && right_type == UHugeInt && integer_literal_is_unsigned(left) {
+    return UHugeInt
+  }
+  binary_result_type(op, left_type, right_type)
+}
+
+///|
+/// Whether this expression is an untyped, non-negative integer literal.
+///
+/// Only a literal node qualifies: `-1` parses as a negation of a literal, and a column or a
+/// computed value of the same type must keep its DOUBLE promotion.
+fn integer_literal_is_unsigned(expr : Expr) -> Bool {
+  match expr {
+    Literal(value~, logical_type~) =>
+      match (value, logical_type) {
+        (Int(v), TinyInt | SmallInt | Integer | BigInt) => v >= 0L
+        (UHugeInt(_), _) => true
+        _ => false
+      }
+    _ => false
+  }
+}
+
+///|
 /// Whether two types may be compared directly.
 fn comparable(left : LogicalType, right : LogicalType) -> Bool {
   if left.is_numeric() && right.is_numeric() {
@@ -143,6 +188,16 @@ fn eval_unary_scalar(op : UnaryOp, value : Scalar) -> Scalar raise EngineError {
           }
         Float(f) => Float(-f)
         Double(d) => Double(-d)
+        // Negating a non-zero unsigned value leaves the type's range; DuckDB raises an
+        // out-of-range error rather than wrapping to 2^128-n. Only -0 is well defined.
+        UHugeInt(v) =>
+          if v.is_zero() {
+            UHugeInt(v)
+          } else {
+            raise EngineError::InvalidInput(
+              message="out of range: negation of an unsigned UHUGEINT value",
+            )
+          }
         // Exact negation: 128-bit or fixed-point values are not routed through Double.
         HugeInt(v) => HugeInt(v.neg())
         Decimal(unscaled, scale) => Decimal(unscaled.neg(), scale)
@@ -237,6 +292,8 @@ fn eval_arith_scalar(
     } else {
       Double(value)
     }
+  } else if result_type == UHugeInt {
+    eval_arith_uhugeint(op, left, right)
   } else {
     // Only 64-bit integers have an arithmetic path here. The values that reach this branch are
     // the exact ones the engine refuses to approximate: SUM over an integer column is HUGEINT,
@@ -346,9 +403,11 @@ pub fn infer_expr_type(
       }
     }
     Binary(op~, left~, right~) =>
-      binary_result_type(
+      binary_result_type_exprs(
         op,
+        left,
         infer_expr_type(rel, left),
+        right,
         infer_expr_type(rel, right),
       )
     // Aggregates are executed by the aggregate path, never by per-row evaluation.
@@ -422,7 +481,15 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
     Binary(op~, left~, right~) => {
       let l = eval_expr(rel, left)
       let r = eval_expr(rel, right)
-      let result_type = binary_result_type(op, l.logical_type, r.logical_type)
+      // The operand expressions are passed too: an integer literal beside an UHUGEINT keeps the
+      // UHUGEINT type, which a type-only rule cannot see.
+      let result_type = binary_result_type_exprs(
+        op,
+        left,
+        l.logical_type,
+        right,
+        r.logical_type,
+      )
       // Typed fast path first: no Scalar is constructed per cell. It declines any shape it
       // does not cover, and the generic path below stays for exactly those shapes rather than
       // being deleted -- an honest fallback, not a forgotten one.
@@ -457,4 +524,94 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
         detail="unnest changes the NUMBER of result rows, so it is implemented only as a select-list item of its own; DuckDB refuses it anywhere else too",
       )
   }
+}
+
+///|
+/// Exact 128-bit unsigned arithmetic.
+///
+/// Every operation is checked against UHUGEINT's range, 0 .. 2^128-1: DuckDB raises an
+/// out-of-range error on overflow and underflow instead of wrapping (oracle-checked for
+/// addition, subtraction and multiplication). An integer operand is accepted only when it is
+/// non-negative, which is what the binder's literal rule guarantees for the literal form.
+fn eval_arith_uhugeint(
+  op : BinaryOp,
+  left : Scalar,
+  right : Scalar,
+) -> Scalar raise EngineError {
+  let a = uhugeint_operand(left)
+  let b = uhugeint_operand(right)
+  let zero = @big.BigInt::from_int64(0L)
+  match op {
+    Add => UHugeInt(uhugeint_arithmetic_checked(a.add(b)))
+    Subtract =>
+      if a.compare(b) < 0 {
+        raise EngineError::InvalidInput(
+          message="out of range: overflow in subtraction of UHUGEINT",
+        )
+      } else {
+        UHugeInt(a.sub(b))
+      }
+    Multiply => UHugeInt(uhugeint_arithmetic_checked(a.mul(b)))
+    IntDivide =>
+      if b.compare(zero) == 0 {
+        raise EngineError::InvalidInput(message="division by zero")
+      } else {
+        UHugeInt(a.div(b))
+      }
+    Modulo =>
+      if b.compare(zero) == 0 {
+        raise EngineError::InvalidInput(message="division by zero")
+      } else {
+        UHugeInt(a.mod(b))
+      }
+    _ =>
+      raise EngineError::Internal(
+        message="unreachable unsigned arithmetic operator",
+      )
+  }
+}
+
+///|
+/// The exact non-negative integer an operand contributes to UHUGEINT arithmetic.
+fn uhugeint_operand(value : Scalar) -> @big.BigInt raise EngineError {
+  match value {
+    UHugeInt(v) => v
+    Int(i) =>
+      if i < 0L {
+        raise EngineError::InvalidInput(
+          message="out of range: negative value in unsigned arithmetic",
+        )
+      } else {
+        @big.BigInt::from_int64(i)
+      }
+    HugeInt(v) =>
+      if v.compare_int(0) < 0 {
+        raise EngineError::InvalidInput(
+          message="out of range: negative value in unsigned arithmetic",
+        )
+      } else {
+        v
+      }
+    _ =>
+      raise EngineError::Binder(
+        message="arithmetic on a non-integer value in an unsigned expression",
+      )
+  }
+}
+
+///|
+/// The arithmetic range check for UHUGEINT.
+///
+/// It is InvalidInput, not Conversion: nothing was cast, an addition or multiplication simply
+/// left the type's range, and DuckDB reports that as an out-of-range error rather than a
+/// conversion failure. Casts keep their own Conversion check.
+fn uhugeint_arithmetic_checked(
+  value : @big.BigInt,
+) -> @big.BigInt raise EngineError {
+  if value.compare(uhugeint_max_value()) > 0 {
+    raise EngineError::InvalidInput(
+      message="out of range: overflow in UHUGEINT arithmetic",
+    )
+  }
+  value
 }
