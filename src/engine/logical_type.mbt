@@ -52,6 +52,15 @@ pub(all) enum LogicalType {
   /// different, and storing a value above HUGEINT's maximum in a HUGEINT-typed column
   /// would make every existing HUGEINT rule silently wrong.
   UHugeInt
+  /// SQL UUID: a 128-bit identifier, stored in the same 128-bit payload as HUGEINT/UHUGEINT.
+  ///
+  /// A separate logical type rather than a UHUGEINT with a flag: the display form is the
+  /// canonical 8-4-4-4-12 text (never the decimal integer), the only accepted casts are the
+  /// bit cast to UHUGEINT and the conversion to and from VARCHAR, and every other conversion is
+  /// DuckDB's own `Unimplemented type for cast` conversion error. The payload is the NATURAL
+  /// unsigned 128-bit value -- the same number `UUID::UHUGEINT` returns -- so the bit cast is
+  /// the identity and ordering by the payload is the oracle's ordering.
+  Uuid
   /// SQL DECIMAL: an exact fixed-point number with `width` total digits and `scale`
   /// fractional digits, stored as an unscaled integer.
   Decimal(Int32, Int32)
@@ -109,6 +118,7 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
     UBigInt => "UBIGINT"
     HugeInt => "HUGEINT"
     UHugeInt => "UHUGEINT"
+    Uuid => "UUID"
     Bignum => "BIGNUM"
     Decimal(width, scale) =>
       "DECIMAL(" + width.to_string() + "," + scale.to_string() + ")"

@@ -718,6 +718,81 @@ pub fn cast_scalar(
       )
     }
   }
+  // UUID is a 128-bit identifier, not a number. Exactly two conversions exist, both measured
+  // on the pinned 2.0.1 oracle: the BIT CAST to and from UHUGEINT (the natural 128-bit value,
+  // identity in both directions), and the conversion to and from the canonical text. Every
+  // other conversion -- HUGEINT, UBIGINT, the narrower integers, DOUBLE, DECIMAL, BIGNUM --
+  // is DuckDB's own CONVERSION error `Unimplemented type for cast (UUID -> HUGEINT)`. It is
+  // raised as Conversion rather than NotSupported on purpose: the SQL is valid and DuckDB
+  // rejects it, so a refusal here would turn a `statement error` step into a refusal-as-pass.
+  if from == Uuid || target == Uuid {
+    if value is Null {
+      return Null
+    }
+    if from == target {
+      return value
+    }
+    if from == Uuid && target == UHugeInt {
+      match value {
+        Uuid(bits) => return UHugeInt(bits)
+        _ =>
+          raise EngineError::Internal(
+            message="a UUID-to-UHUGEINT cast received a non-UUID value",
+          )
+      }
+    }
+    if from == UHugeInt && target == Uuid {
+      match value {
+        UHugeInt(bits) => return Uuid(bits)
+        _ =>
+          raise EngineError::Internal(
+            message="a UHUGEINT-to-UUID cast received a non-UHUGEINT value",
+          )
+      }
+    }
+    if from == Uuid && target == Varchar {
+      match value {
+        Uuid(bits) => return String(uuid_text(bits))
+        _ =>
+          raise EngineError::Internal(
+            message="a UUID-to-VARCHAR cast received a non-UUID value",
+          )
+      }
+    }
+    if from == Varchar && target == Uuid {
+      match value {
+        String(text) =>
+          match uuid_parse(text) {
+            Some(bits) => return Uuid(bits)
+            None =>
+              raise EngineError::Conversion(
+                message="Could not convert string '" + text + "' to UUID",
+              )
+          }
+        _ =>
+          raise EngineError::Internal(
+            message="a VARCHAR-to-UUID cast received a non-VARCHAR value",
+          )
+      }
+    }
+    // UUID to BLOB is a REAL DuckDB conversion (the 16 big-endian bytes of the identifier),
+    // so it is not one of the "Unimplemented type for cast" refusals. BLOB construction from a
+    // 128-bit value is not implemented here, and answering the bytes without DuckDB's blob
+    // display rules would be a plausible wrong rendering, so the missing feature is named.
+    if from == Uuid && target == Blob {
+      raise EngineError::NotSupported(
+        feature="CAST from UUID to BLOB",
+        detail="DuckDB returns the 16 bytes of the identifier; BLOB construction from a 128-bit value is not implemented",
+      )
+    }
+    raise EngineError::Conversion(
+      message="Unimplemented type for cast (" +
+        from.sql_name() +
+        " -> " +
+        target.sql_name() +
+        ")",
+    )
+  }
   // An unsigned source is range-checked against the destination, never relabelled: its values
   // are stored non-negative in a signed physical payload, so routing 255::UTINYINT through the
   // plain Int arm would answer a TINYINT 255 instead of DuckDB's conversion error.
@@ -737,6 +812,13 @@ pub fn cast_scalar(
       Double => cast_to_double(value)
       HugeInt => cast_to_hugeint(value)
       UHugeInt => cast_to_uhugeint(value)
+      // Unreachable: every `target == Uuid` case is decided by the UUID rule above, before this
+      // dispatch. The arm keeps the dispatch total and fails loudly if that invariant breaks,
+      // rather than answering a value that was never converted.
+      Uuid =>
+        raise EngineError::Internal(
+          message="a CAST to UUID bypassed the UUID cast rule",
+        )
       UTinyInt | USmallInt | UInteger | UBigInt =>
         cast_to_unsigned(value, target)
       Bignum => cast_to_bignum(value)
@@ -857,6 +939,11 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
       } else {
         0
       }
+    // UUIDs order by the NATURAL unsigned 128-bit value: measured on 2.0.1, the uuid
+    // '80000000-...' sorts after '7fffffff-...', which is the natural order and NOT the order
+    // of the stored bits DuckDB flips its top bit for. Comparing the payload exactly also
+    // keeps MIN/MAX, ORDER BY and DISTINCT exact instead of routing 128 bits through Double.
+    (Uuid(a), Uuid(b)) => a.compare(b)
     _ =>
       // DECIMAL participates in comparisons exactly: the values are aligned at a common
       // scale as integers, so 1 = 1.0 is decided without floating point.
@@ -987,6 +1074,7 @@ fn values_identical(left : Scalar, right : Scalar) -> Bool raise EngineError {
     (Interval(a), Interval(b)) => a == b
     (HugeInt(a), HugeInt(b)) => a.compare(b) == 0
     (UHugeInt(a), UHugeInt(b)) => a.compare(b) == 0
+    (Uuid(a), Uuid(b)) => a.compare(b) == 0
     (Bignum(a), Bignum(b)) => a.compare(b) == 0
     (Decimal(a, sa), Decimal(b, sb)) => {
       // Compare at a common scale as integers, so 2.50 and 2.5 are one value without any
@@ -1545,6 +1633,14 @@ fn cast_from_unsigned(
     Float => Float(Float::from_double(exact.to_double()))
     Double => Double(exact.to_double())
     Varchar => String(exact.to_string())
+    // The UUID rule in cast_scalar decides every UUID target before an unsigned source reaches
+    // this range-checked path (and DuckDB refuses UBIGINT -> UUID anyway), so this arm is
+    // unreachable; it stays explicit instead of falling into the temporal refusal or inventing
+    // a value.
+    Uuid =>
+      raise EngineError::Internal(
+        message="an unsigned integer bypassed the UUID cast rule",
+      )
     Date | Timestamp => reject_temporal(target)
     Blob =>
       raise EngineError::NotSupported(

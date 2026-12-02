@@ -22,6 +22,9 @@ pub fn logical_type_from_keyword(word : String) -> LogicalType? {
     // UHUGEINT is a real unsigned 128-bit type in DuckDB (as is UBIGINT at 64 bits). Only
     // the 128-bit one is implemented here; its aliases are DuckDB's own.
     "uhugeint" | "uint128" => Some(UHugeInt)
+    // UUID is a 128-bit identifier with its own display form and its own cast rules; the
+    // GUID alias is DuckDB's own and types the same way.
+    "uuid" | "guid" => Some(Uuid)
     // DuckDB's arbitrary-precision integer type. VARINT is its backwards-compatible alias and
     // the ORACLE agrees: typeof('0'::VARINT) is BIGNUM.
     "bignum" | "varint" => Some(Bignum)
@@ -65,7 +68,6 @@ pub fn logical_type_is_supported(t : LogicalType) -> Bool {
 /// absent here.
 fn unimplemented_duckdb_type_name(word : String) -> String? {
   match word.to_lower() {
-    "uuid" | "guid" => Some("UUID")
     "variant" => Some("VARIANT")
     // JSON is backed by VARCHAR in 2.0.1 but is still a separate logical type there
     // (typeof(NULL::JSON) is JSON), so it is unimplemented rather than silently VARCHAR.

@@ -235,7 +235,7 @@ pub fn column_from_scalars(
           }
         }),
       )
-    HugeInt | UHugeInt | UBigInt =>
+    HugeInt | UHugeInt | UBigInt | Uuid =>
       // UHUGEINT shares HUGEINT's 128-bit physical payload: the logical type distinguishes the
       // two ranges, exactly as Int32 stores TINYINT through INTEGER. No value is ever stored
       // outside its logical type's range, because every constructor is a range-checked cast or a
@@ -245,6 +245,7 @@ pub fn column_from_scalars(
           match values[i] {
             HugeInt(h) => h
             UHugeInt(h) => h
+            Uuid(h) => h
             Int(v) => @big.BigInt::from_int64(v)
             _ => @big.BigInt::from_int64(0L)
           }

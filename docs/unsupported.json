@@ -7,9 +7,9 @@
   "corpus": {
     "files": 123,
     "judged": 2587,
-    "pass": 2396,
+    "pass": 2408,
     "mismatch": 0,
-    "unsupported": 191,
+    "unsupported": 179,
     "skip": 994
   },
   "rootCauses": [
@@ -181,63 +181,6 @@
         {
           "file": "variant_cast_stats.test",
           "sql": "SELECT count(*) FROM obj WHERE (o::VARIANT).a::BIGINT = 25;"
-        }
-      ]
-    },
-    {
-      "feature": "type: UUID",
-      "casesUnlocked": 12,
-      "files": [
-        "test_uuid_uhugeint_cast.test"
-      ],
-      "cases": [
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT '00000000-0000-0000-0000-000000000000'::UUID::UHUGEINT;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT 0::UHUGEINT::UUID;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT '00112233-4455-6677-8899-aabbccddeeff'::UUID::UHUGEINT::UUID;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT 123456789::UHUGEINT::UUID::UHUGEINT;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT 340282366920938463463374607431768211455::UHUGEINT::UUID::UHUGEINT;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff'::UUID::UHUGEINT;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT NULL::UUID::UHUGEINT;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT NULL::UHUGEINT::UUID;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT try_cast(try_cast('12345678-1234-5678-1234-567812345678'::UUID AS UHUGEINT) as uuid);"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT '12345678-9abc-def0-1234-56789abcdef0'::UUID::UHUGEINT::UUID;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT '00000000-0000-0000-0000-000000000000'::UUID::HUGEINT;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT 0::HUGEINT::UUID;"
         }
       ]
     },

@@ -1167,6 +1167,11 @@ fn fmt_coerce(value : Scalar) -> FmtArg raise EngineError {
     // has exactly those properties (it refuses a sign, and its signed and unsigned
     // conversions agree for a non-negative value), so it is the shared representation.
     UHugeInt(v) => FmtArgHuge(v)
+    // UUID formats as the CANONICAL TEXT, not as a 128-bit number: measured on 2.0.1,
+    // format('{}', uuid) and printf('%s', uuid) both print the 8-4-4-4-12 spelling, and
+    // format('{:d}', uuid) is refused as an "Invalid type specifier for ... type string". That
+    // is exactly the VARCHAR argument's behaviour, so the argument is the rendered text.
+    Uuid(bits) => FmtArgString(uuid_text(bits))
     // BIGNUM's exact value has no printf argument here: FmtArgHuge is the 128-bit argument, and
     // formatting a wider value through it would silently truncate. Refused by name instead.
     Bignum(_) =>

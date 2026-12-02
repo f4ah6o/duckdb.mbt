@@ -115,7 +115,7 @@
     {"name": "test_union_except_empty.test", "pass": 4, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "test_union_order.test", "pass": 2, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "test_union_subquery.test", "pass": 3, "mismatch": 0, "unsupported": 0, "skip": 0},
-    {"name": "test_uuid_uhugeint_cast.test", "pass": 0, "mismatch": 0, "unsupported": 12, "skip": 2},
+    {"name": "test_uuid_uhugeint_cast.test", "pass": 12, "mismatch": 0, "unsupported": 0, "skip": 2},
     {"name": "test_varchar_bignum_unhappy.test", "pass": 31, "mismatch": 0, "unsupported": 0, "skip": 22},
     {"name": "test_window_dbplyr.test", "pass": 5, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "test_zonemap_segment.test", "pass": 22, "mismatch": 0, "unsupported": 0, "skip": 3},
