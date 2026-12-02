@@ -141,6 +141,10 @@ pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
       (match kind {
         Union => "Union("
         UnionAll => "UnionAll("
+        Intersect => "Intersect("
+        Except => "Except("
+        IntersectAll => "IntersectAll("
+        ExceptAll => "ExceptAll("
       }) +
       left.describe() +
       ", " +
@@ -343,7 +347,13 @@ fn plan_resolved_select(
     names: plan_output_names(shaped),
     types: plan_output_types(shaped),
   }
-  let sorted = if stmt.order_by.length() == 0 {
+  // ORDER BY ALL is expanded here, where the output width exists: it means one key per output
+  // column, in projection order, with the direction and NULL placement written after ALL.
+  let order_by = match stmt.order_by_all {
+    Some(all) => expand_order_all(projected_schema.types, all)
+    None => stmt.order_by
+  }
+  let sorted = if order_by.length() == 0 {
     shaped
   } else if stmt.set_ops.length() > 0 {
     // A set operation's ORDER BY is resolved against the combined output only. DuckDB does
@@ -351,12 +361,17 @@ fn plan_resolved_select(
     // projects to that output column; both rules are enforced here rather than guessed.
     PSort(
       shaped,
-      bind_set_op_sort_keys(stmt, built.branch_names, projected_schema),
+      bind_set_op_sort_keys(
+        stmt,
+        order_by,
+        built.branch_names,
+        projected_schema,
+      ),
     )
   } else {
     // An ORDER BY expression that is exactly the expression behind an output alias resolves
     // to that alias, which is how DuckDB names unnamed outputs.
-    let order_by = resolve_order_aliases(stmt.items, stmt.order_by)
+    let order_by = resolve_order_aliases(stmt.items, order_by)
     match shaped {
       // A grouped query cannot sort below its aggregate: the group key it orders by is a
       // property of the RESULT, not of the input rows. DuckDB allows any GROUP BY expression
@@ -588,7 +603,11 @@ fn plan_set_ops(
   let branch_names : Array[Array[String]] = [plan_output_names(plan)]
   let width = branch_names[0].length()
   for op in stmt.set_ops {
-    let right = plan_select_body(db, op.query).plan
+    // The right operand may itself be a compound: INTERSECT binds tighter, so `a UNION b
+    // INTERSECT c` arrives with c inside the right operand's own `set_ops`. Planning the
+    // operand through the same entry point folds that chain; planning its body alone would
+    // silently drop it and answer `a UNION b`.
+    let right = plan_resolved_select(db, op.query)
     let right_names = plan_output_names(right)
     if right_names.length() != width {
       raise EngineError::Binder(
@@ -621,11 +640,12 @@ fn plan_set_ops(
 /// name rather than sorted by a guessed key.
 fn bind_set_op_sort_keys(
   stmt : SelectStmt,
+  order_by : Array[OrderKey],
   branch_names : Array[Array[String]],
   schema : Schema,
 ) -> Array[PlanSortKey] raise EngineError {
   let keys : Array[PlanSortKey] = []
-  for key in stmt.order_by {
+  for key in order_by {
     let bound = match key.expr {
       Literal(value=Scalar::Int(position), ..) => {
         let index = position.to_int() - 1
@@ -684,6 +704,30 @@ fn bind_set_op_sort_keys(
         Some(value) => value
         None => false
       },
+    })
+  }
+  keys
+}
+
+///|
+/// Expand `ORDER BY ALL` into one positional key per output column.
+///
+/// Positional keys rather than column references: the expansion happens after binding, and a
+/// positional key reaches the existing sort binder exactly like `ORDER BY 1, 2, ...`, so there is
+/// one ordering rule instead of a second one for ALL.
+fn expand_order_all(
+  types : Array[LogicalType],
+  all : OrderAll,
+) -> Array[OrderKey] {
+  let keys : Array[OrderKey] = []
+  for i = 0; i < types.length(); i = i + 1 {
+    keys.push({
+      expr: Literal(
+        value=Scalar::Int(i.to_int64() + 1L),
+        logical_type=LogicalType::Integer,
+      ),
+      descending: all.descending,
+      nulls_first: all.nulls_first,
     })
   }
   keys

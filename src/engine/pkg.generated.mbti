@@ -327,6 +327,11 @@ pub fn LogicalType::is_numeric(Self) -> Bool
 pub fn LogicalType::numeric_rank(Self) -> Int32
 pub fn LogicalType::sql_name(Self) -> String
 
+pub(all) struct OrderAll {
+  descending : Bool
+  nulls_first : Bool?
+}
+
 pub(all) struct OrderKey {
   expr : Expr
   descending : Bool
@@ -426,6 +431,7 @@ pub(all) struct SelectStmt {
   from : FromSource?
   where_ : Expr?
   order_by : Array[OrderKey]
+  order_by_all : OrderAll?
   group_by : Array[Expr]
   limit : Expr?
   offset : Expr?
@@ -448,6 +454,10 @@ pub(all) struct SetOp {
 pub(all) enum SetOpKind {
   Union
   UnionAll
+  Intersect
+  Except
+  IntersectAll
+  ExceptAll
 }
 
 pub(all) enum Statement {

@@ -184,10 +184,21 @@ test "sqllogictest: ingested files are classified" {
   // (`-5e+307`, ...). That recording is in tests/sqllogictest/oracle_text_overrides.json,
   // obtained from libduckdb 2.0.1's C API while the engine still refused the step, so it cannot
   // be a copy of an engine answer. Landing unnest alone measures pass 182, mismatch 1.
+  // THE MOVE TO 351/373 (pass 351, mismatch 0, unsupported 22, skip 94) IS INTERSECT / EXCEPT.
+  // All five steps the `INTERSECT and EXCEPT` bucket held now pass: the two NULL cases in
+  // test_setops.test, the chained EXCEPT in test_nested_except.test, `EXCEPT ... ORDER BY 1` in
+  // test_union_except_empty.test, and `EXCEPT ... ORDER BY ALL` in union_order_by_expression.test.
+  // The operators were added to the EXISTING set-operation machinery rather than a second path:
+  // one membership rule in `execute_set_op`, DISTINCT results with NULL matching NULL for the
+  // plain forms and min / count-difference multiplicity for INTERSECT ALL / EXCEPT ALL, with
+  // INTERSECT binding tighter than UNION and EXCEPT (all checked against the 2.0.1 oracle).
+  // ORDER BY ALL was implemented in the same increment because the last step needs it; leaving it
+  // a Binder error would have turned an honest refusal into a mismatch. Before: pass 346,
+  // unsupported 27. After: pass 351, unsupported 22. skip did not move, judged did not move.
   inspect(
     report.passed,
     content=(
-      #|346
+      #|351
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -207,7 +218,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|27
+      #|22
     ),
   )
   inspect(

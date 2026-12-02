@@ -1,0 +1,12 @@
+-- Handoff: INTERSECT and EXCEPT
+-- Status: fixed. INTERSECT / EXCEPT / INTERSECT ALL / EXCEPT ALL run through the existing
+--         set-operation machinery: one membership rule in execute_set_op, DISTINCT results for the
+--         plain forms (NULL matches NULL) and min / count-difference multiplicity for the ALL
+--         forms; INTERSECT binds tighter than UNION and EXCEPT, which associate left. ORDER BY ALL
+--         was implemented because the upstream set-op file pairs EXCEPT with it.
+-- Why it is a real gap: The parser refused both operators by name; UNION/UNION ALL are implemented.
+-- Upstream case: test/sql/setops/test_nested_except.test, test/sql/setops/test_setops.test
+-- Pinned oracle: DuckDB 2.0.1 (commit 8d78114e90a53823803660bf821f6073ac87da8c).
+-- Expected output: 01-intersect-except.expected (tab-separated, one row per line).
+-- Run: duckdb -list < 01-intersect-except.sql
+SELECT * FROM (VALUES (1),(2),(2),(3)) a(x) EXCEPT SELECT * FROM (VALUES (2),(3),(4)) b(x) ORDER BY 1;

@@ -242,6 +242,7 @@ fn parse_statement(p : Parser) -> Statement {
       from: Some(ValuesRef(rows~, as_name=None, column_names=[])),
       where_: None,
       order_by: [],
+      order_by_all: None,
       group_by: [],
       limit: None,
       offset: None,
@@ -278,6 +279,7 @@ fn parse_statement(p : Parser) -> Statement {
       from: None,
       where_: None,
       order_by: [],
+      order_by_all: None,
       group_by: [],
       limit: None,
       offset: None,
@@ -290,9 +292,23 @@ fn parse_statement(p : Parser) -> Statement {
 fn parse_select(p : Parser) -> SelectStmt {
   let body = parse_select_core(p)
   // Set operations bind left to right and the combined result takes the ORDER BY and LIMIT that
-  // follow the last term, so the body parsed above carries neither. UNION without ALL removes
-  // duplicate rows; UNION ALL does not.
+  // follow the last term, so the body parsed above carries neither.
+  //
+  // Precedence is DuckDB's, checked against 2.0.1 rather than assumed: INTERSECT binds tighter
+  // than UNION and EXCEPT, which share one level and associate to the left. The representation
+  // carries that without a second set-operation path: the flat list below is the UNION/EXCEPT
+  // level, and an operand that is itself an INTERSECT chain arrives as a SelectStmt whose own
+  // `set_ops` hold it, which the planner folds recursively.
   let set_ops : Array[SetOp] = []
+  // The INTERSECT chain attached to the FIRST operand: `a INTERSECT b UNION c` is
+  // `(a INTERSECT b) UNION c`, so those terms go into the same flat list first.
+  while !p.failed() && p.at_keyword("intersect") {
+    let kind = parse_intersect_kind(p)
+    let right = parse_select_core(p)
+    set_ops.push({ kind, query: right, })
+  }
+  // The UNION / EXCEPT level. Each right operand is an INTERSECT chain of its own, which is how
+  // `a UNION b INTERSECT c` reads as `a UNION (b INTERSECT c)`.
   while !p.failed() {
     let kind = if p.eat_keyword("union") {
       if p.eat_keyword("all") {
@@ -302,26 +318,25 @@ fn parse_select(p : Parser) -> SelectStmt {
         ignore(p.eat_keyword("distinct"))
         SetOpKind::Union
       }
-    } else if p.at_keyword("intersect") || p.at_keyword("except") {
-      p.fail(
-        EngineError::NotSupported(
-          feature="INTERSECT and EXCEPT",
-          detail="only UNION and UNION ALL are implemented; the other set operations have " +
-            "per-operator duplicate semantics this engine does not implement",
-        ),
-      )
-      break
+    } else if p.eat_keyword("except") {
+      if p.eat_keyword("all") {
+        SetOpKind::ExceptAll
+      } else {
+        // EXCEPT DISTINCT is the explicit spelling of bare EXCEPT.
+        ignore(p.eat_keyword("distinct"))
+        SetOpKind::Except
+      }
     } else {
       break
     }
-    let right = parse_select_core(p)
+    let right = parse_intersect_chain(p)
     set_ops.push({ kind, query: right, })
   }
-  let order_by = if p.eat_keyword("order") {
+  let (order_by, order_by_all) = if p.eat_keyword("order") {
     p.expect_keyword("by")
-    parse_order_by(p)
+    parse_select_order_by(p)
   } else {
-    []
+    ([], None)
   }
   let limit = if p.eat_keyword("limit") { Some(parse_expr(p)) } else { None }
   let offset = if p.eat_keyword("offset") { Some(parse_expr(p)) } else { None }
@@ -331,10 +346,55 @@ fn parse_select(p : Parser) -> SelectStmt {
     from: body.from,
     where_: body.where_,
     order_by,
+    order_by_all,
     group_by: body.group_by,
     limit,
     offset,
     set_ops,
+  }
+}
+
+///|
+/// Consume an `INTERSECT [ALL | DISTINCT]` operator and report its kind.
+fn parse_intersect_kind(p : Parser) -> SetOpKind {
+  ignore(p.bump())
+  if p.eat_keyword("all") {
+    SetOpKind::IntersectAll
+  } else {
+    // INTERSECT DISTINCT is the explicit spelling of bare INTERSECT.
+    ignore(p.eat_keyword("distinct"))
+    SetOpKind::Intersect
+  }
+}
+
+///|
+/// Parse one INTERSECT-level operand: a SELECT body plus every INTERSECT term chained onto it.
+///
+/// A chain of zero terms is the body unchanged, which is the common case; a chain of one or more
+/// becomes a nested SelectStmt so the flat outer list does not lose the grouping.
+fn parse_intersect_chain(p : Parser) -> SelectStmt {
+  let first = parse_select_core(p)
+  let ops : Array[SetOp] = []
+  while !p.failed() && p.at_keyword("intersect") {
+    let kind = parse_intersect_kind(p)
+    let right = parse_select_core(p)
+    ops.push({ kind, query: right, })
+  }
+  if ops.length() == 0 {
+    first
+  } else {
+    {
+      distinct: first.distinct,
+      items: first.items,
+      from: first.from,
+      where_: first.where_,
+      order_by: [],
+      order_by_all: None,
+      group_by: first.group_by,
+      limit: None,
+      offset: None,
+      set_ops: ops,
+    }
   }
 }
 
@@ -364,6 +424,7 @@ fn parse_select_core(p : Parser) -> SelectStmt {
     from,
     where_,
     order_by: [],
+    order_by_all: None,
     group_by,
     limit: None,
     offset: None,
@@ -1222,6 +1283,28 @@ fn parse_order_by(p : Parser) -> Array[OrderKey] {
 }
 
 ///|
+/// Parse the ORDER BY of a whole SELECT: either `ALL` or the ordinary key list.
+///
+/// `ALL` is expanded by the planner, where the output width exists; the parser only records the
+/// direction and NULL placement written after it. ALL cannot be mixed with other keys, and
+/// leaving the comma in the token stream is what makes `ORDER BY ALL, x` a parse error, as it
+/// is in DuckDB.
+fn parse_select_order_by(p : Parser) -> (Array[OrderKey], OrderAll?) {
+  if !p.at_keyword("all") {
+    return (parse_order_by(p), None)
+  }
+  ignore(p.bump())
+  let descending = if p.eat_keyword("desc") {
+    true
+  } else {
+    ignore(p.eat_keyword("asc"))
+    false
+  }
+  let nulls_first = parse_nulls_placement(p)
+  ([], Some({ descending, nulls_first, }))
+}
+
+///|
 /// Parse one ORDER BY key.
 fn parse_order_key(p : Parser) -> OrderKey {
   let expr = parse_expr(p)
@@ -1231,24 +1314,30 @@ fn parse_order_key(p : Parser) -> OrderKey {
     ignore(p.eat_keyword("asc"))
     false
   }
-  let nulls_first = if p.eat_keyword("nulls") {
-    if p.eat_keyword("first") {
-      Some(true)
-    } else if p.eat_keyword("last") {
-      Some(false)
-    } else {
-      p.fail(
-        EngineError::parse_at(
-          "expected FIRST or LAST after NULLS",
-          p.peek().offset,
-        ),
-      )
-      None
-    }
+  let nulls_first = parse_nulls_placement(p)
+  { expr, descending, nulls_first, }
+}
+
+///|
+/// Parse the optional `NULLS FIRST|LAST` of an ORDER BY key, shared by the ordinary key and by
+/// `ORDER BY ALL` so the two cannot read the clause differently.
+fn parse_nulls_placement(p : Parser) -> Bool? {
+  if !p.eat_keyword("nulls") {
+    return None
+  }
+  if p.eat_keyword("first") {
+    Some(true)
+  } else if p.eat_keyword("last") {
+    Some(false)
   } else {
+    p.fail(
+      EngineError::parse_at(
+        "expected FIRST or LAST after NULLS",
+        p.peek().offset,
+      ),
+    )
     None
   }
-  { expr, descending, nulls_first, }
 }
 
 ///|

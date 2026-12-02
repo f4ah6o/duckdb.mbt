@@ -301,6 +301,7 @@ fn resolve_sequences_in_select(
     from,
     where_,
     order_by,
+    order_by_all: stmt.order_by_all,
     group_by,
     limit,
     offset,

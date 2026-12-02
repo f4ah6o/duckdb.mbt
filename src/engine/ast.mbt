@@ -341,20 +341,51 @@ pub(all) enum SetOpKind {
   Union
   /// `UNION ALL`: concatenate and keep every row.
   UnionAll
+  /// `INTERSECT`: the distinct left rows that also occur in the right branch. Like UNION this
+  /// is a set, not a bag: the result holds each row once, and NULL matches NULL.
+  Intersect
+  /// `EXCEPT`: the distinct left rows that do not occur in the right branch.
+  Except
+  /// `INTERSECT ALL`: bag semantics. A row occurs `min(left count, right count)` times, which
+  /// is why it cannot be expressed as plain deduplication.
+  IntersectAll
+  /// `EXCEPT ALL`: bag semantics. A row occurs `max(left count - right count, 0)` times.
+  ExceptAll
 }
 
 ///|
-/// One `UNION [ALL] <select body>` term, left-associative with the body before it.
+/// One `UNION [ALL] | EXCEPT [ALL] | INTERSECT [ALL] <select body>` term, left-associative with
+/// the body before it.
 ///
-/// `INTERSECT` and `EXCEPT` are refused by name in the parser rather than parsed into a kind
-/// this engine cannot execute: their semantics differ in more than the join step (duplicate
-/// treatment is per-operator in SQL), and a kind enum that pretends otherwise would invite a
-/// wrong answer later.
+/// The four kinds differ in their DUPLICATE rule, not only in the join step, so the rule is
+/// carried as data and applied once in `execute_set_op`: UNION/INTERSECT/EXCEPT remove
+/// duplicates, while the ALL forms keep multiplicity (a row appears `min(l, r)` times for
+/// INTERSECT ALL and `max(l - r, 0)` times for EXCEPT ALL).
+///
+/// `INTERSECT` binds tighter than `UNION` and `EXCEPT`, which share one precedence level and
+/// associate to the left (oracle-checked against DuckDB 2.0.1). The parser represents that by
+/// letting this term's `query` carry its own INTERSECT chain: the flat list here is the
+/// UNION/EXCEPT level, and a right operand that itself intersects arrives with `set_ops` set.
 pub(all) struct SetOp {
   kind : SetOpKind
   /// The right-hand SELECT body. It carries no ORDER BY or LIMIT of its own: those belong to
   /// the combined result, which is how the grammar reads them.
   query : SelectStmt
+}
+
+///|
+/// The modifiers on `ORDER BY ALL`.
+///
+/// DuckDB reads `ORDER BY ALL` as "order by every output column in projection order"; a
+/// direction or NULL placement written after ALL applies to all of them, and ALL may not be
+/// mixed with other keys. Kept as data rather than expanded in the parser because the output
+/// width is only known after binding (`SELECT *`), so the expansion belongs where the output
+/// schema exists.
+pub(all) struct OrderAll {
+  /// Descending applies to every output column.
+  descending : Bool
+  /// Explicit NULL placement for every key; `None` is DuckDB's default, NULLS LAST.
+  nulls_first : Bool?
 }
 
 ///|
@@ -370,13 +401,16 @@ pub(all) struct SelectStmt {
   where_ : Expr?
   /// ORDER BY keys, in priority order.
   order_by : Array[OrderKey]
+  /// `ORDER BY ALL`, when written. Mutually exclusive with `order_by`; the planner expands it
+  /// to one key per output column once the output width is known.
+  order_by_all : OrderAll?
   /// GROUP BY expressions. Only plain column references are supported in P2.
   group_by : Array[Expr]
   /// Optional LIMIT expression (must evaluate to a non-negative integer).
   limit : Expr?
   /// Optional OFFSET expression.
   offset : Expr?
-  /// `UNION` / `UNION ALL` terms applied, left to right, after this SELECT body. Empty for an
+  /// Set-operation terms applied, left to right, after this SELECT body. Empty for an
   /// ordinary query. The body's own ORDER BY and LIMIT apply to the combined result, not to
   /// this body alone, which is why they stay on the outer `SelectStmt`.
   set_ops : Array[SetOp]
