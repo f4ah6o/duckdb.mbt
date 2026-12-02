@@ -199,6 +199,21 @@ anything merged so far.
    responds, so widening the corpus does not need a network proxy or a checkout. Pick files whose
    setup avoids `range()` and unknown functions, add them under `tests/sqllogictest/`, extend
    `manifest.json`, and re-run `scripts/generate_slt_corpus.py`.
+   **Not as easy as it sounds**: listing `test/sql/aggregate/aggregates` at `v2.0.1` shows the
+   small files there are `approx_quantile`, `arg_min_max_n`, `bitstring_agg`, `histogram` — all
+   unsupported function families. The directories adjacent to the current corpus are mostly the
+   ones whose features this engine lacks. Widening needs a broader search (`test/sql/order`,
+   `test/sql/types`, `test/sql/aggregate/distinct`) and a content check per file, not a quick
+   copy of a few siblings.
+   Three directories were checked in this spirit and yielded nothing usable:
+   `aggregate/aggregates` (exotic aggregates), `order` (`ORDER BY ALL`, `SET`, nested lists,
+   `generate_series`), `aggregate/distinct` (`DISTINCT`, which this engine refuses). The existing
+   ten files were chosen *because* they avoid those; the remaining suite is written for a
+   full-featured engine.
+
+   So item 11's real blocker is not only the feature freeze: **DuckDB's own tests assume features
+   this engine has not implemented**, and the compatible subset is thin. Widening is a search with
+   a low hit rate, and each candidate costs a fetch and a read.
 
 ## Process lessons that cost real time
 
