@@ -164,6 +164,17 @@ test "sqllogictest: ingested files are classified" {
   // it, and the engine answers the same. Before: pass 183, unsupported 8. After: pass 184,
   // unsupported 7. skip did not move.
   //
+  // THE MOVE TO 346/373 (pass 346, mismatch 0, unsupported 27, skip 94, 467 steps) IS THE FIRST
+  // UPSTREAM-CORPUS EXPANSION: 31 additional DuckDB files, byte-identical to tag v2.0.1 and
+  // recorded in tests/sqllogictest/provenance.json, ingested through the same generator. They
+  // add 160 passing steps and 22 refusals; 28 skips are the files' directives, expected-error
+  // text, and query types this harness does not judge. The compatibility ratio moved from
+  // 186/191 (97.4%) to 346/373 (92.8%) precisely because the new files exposed honest refusals
+  // that a curated corpus did not contain: INTERSECT/EXCEPT (5), NTILE (5), NULLIF and the
+  // empty-aggregate scalar functions (3), plus nine single-case grammar or semantic gaps. The execution
+  // ratio moved from 191/257 (74.3%) to 373/467 (79.9%). Nothing was relabelled: every refused
+  // step is a real `NotSupported` or parse refusal, and mismatch stayed 0.
+  //
   // THE MOVE TO 183/191 (pass 183, mismatch 0, unsupported 8, skip 66) IS `unnest`, landed on
   // top of the oracle-text recording. Before: pass 181, mismatch 0, unsupported 10, skip 66.
   // Both `unnest(equi_width_bins(...))` steps were refused in the `scalar function` bucket;
@@ -176,7 +187,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.passed,
     content=(
-      #|186
+      #|346
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -196,13 +207,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|5
+      #|27
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|66
+      #|94
     ),
   )
   println(

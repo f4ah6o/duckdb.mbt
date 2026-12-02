@@ -12,6 +12,16 @@ pub(all) enum SltOutcome {
 }
 
 ///|
+/// One refused step, with the root-cause feature and the file it came from, as data rather than
+/// prose. The report groups these by feature, so an implementation target carries all the cases
+/// it would unlock and the ranking can be recomputed from the corpus.
+pub(all) struct SltRefusal {
+  feature : String
+  file : String
+  sql : String
+}
+
+///|
 /// Totals across every ingested file, plus a feature histogram.
 pub(all) struct SltReport {
   mut passed : Int32
@@ -24,6 +34,8 @@ pub(all) struct SltReport {
   mut samples : Array[String]
   /// One representative SQL per refused feature, so a count can become a task.
   mut feature_samples : Map[String, String]
+  /// Every refused step, in corpus order: the machine-readable backlog.
+  mut refusals : Array[SltRefusal]
   /// Why steps were skipped: reason -> how many. A bare skip count hides its contents; the
   /// parse bucket did exactly that until it turned out to be one missing AST node.
   mut skip_reasons : Map[String, Int32]
@@ -39,8 +51,21 @@ pub fn SltReport::new() -> SltReport {
     features: Map([], capacity=16),
     samples: [],
     feature_samples: Map([], capacity=16),
+    refusals: [],
     skip_reasons: Map([], capacity=16),
   }
+}
+
+///|
+/// Record a refusal and keep the case attached to its feature.
+pub fn SltReport::refuse(
+  self : SltReport,
+  file : String,
+  feature : String,
+  sql : String,
+) -> Unit {
+  self.refusals.push({ feature, file, sql, })
+  self.record(Unsupported(feature, sql))
 }
 
 ///|
@@ -190,7 +215,7 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
           Err(error) =>
             match slt_is_unsupported(error) {
               Some(feature) => {
-                report.record(Unsupported(feature, sql))
+                report.refuse(file.name, feature, sql)
                 diverged = Some(sql)
               }
               None => {
@@ -216,7 +241,7 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
           match db.execute(sql) {
             Err(error) =>
               match slt_is_unsupported(error) {
-                Some(feature) => report.record(Unsupported(feature, sql))
+                Some(feature) => report.refuse(file.name, feature, sql)
                 None => report.record(Mismatched(sql + ": " + error.message()))
               }
             Ok(output) => {

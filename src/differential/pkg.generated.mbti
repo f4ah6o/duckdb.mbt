@@ -94,6 +94,12 @@ pub(all) enum SltOutcome {
   Skipped(String)
 }
 
+pub(all) struct SltRefusal {
+  feature : String
+  file : String
+  sql : String
+}
+
 pub(all) struct SltReport {
   mut passed : Int32
   mut mismatched : Int32
@@ -102,11 +108,13 @@ pub(all) struct SltReport {
   mut features : Map[String, Int32]
   mut samples : Array[String]
   mut feature_samples : Map[String, String]
+  mut refusals : Array[SltRefusal]
   mut skip_reasons : Map[String, Int32]
 }
 pub fn SltReport::judged(Self) -> Int32
 pub fn SltReport::new() -> Self
 pub fn SltReport::record(Self, SltOutcome) -> Unit
+pub fn SltReport::refuse(Self, String, String, String) -> Unit
 
 pub(all) enum SltStep {
   StatementOk(String)
