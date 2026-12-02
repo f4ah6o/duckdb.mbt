@@ -110,6 +110,16 @@ fn scalar_key(value : @engine.Scalar) -> String {
     @engine.Scalar::Blob(_) => "X"
     @engine.Scalar::Date(d) => "T" + d.to_string()
     @engine.Scalar::Timestamp(t) => "Z" + t.to_string()
+    // Each unit-specific / zone-aware temporal type gets its own tag AND its own key: a
+    // TIMESTAMP_S second count and a TIMESTAMP_NS nanosecond count are different values even
+    // when the integers are equal, and a TIMETZ carries the offset it was written with.
+    @engine.Scalar::Temporal(kind~, value~, offset~) =>
+      "W" +
+      temporal_kind_tag(kind) +
+      ":" +
+      value.to_string() +
+      ":" +
+      offset.to_string()
     // Exact types get their own tags so 3 (INTEGER), 3 (HUGEINT) and 3.0 (DECIMAL(2,1))
     // never compare equal by accident.
     @engine.Scalar::HugeInt(h) => "H" + h.to_string()
@@ -161,6 +171,21 @@ fn scalar_key(value : @engine.Scalar) -> String {
     // plain value it carries, because the two are different types with different typeof, and the
     // wrapped value's tagged key keeps two variants distinguishable.
     @engine.Scalar::Variant(inner) => "W{" + scalar_key(inner) + "}"
+  }
+}
+
+///|
+/// Key form of a double.
+fn temporal_kind_tag(kind : @engine.TemporalKind) -> String {
+  match kind {
+    @engine.TemporalKind::TimestampSeconds => "s"
+    @engine.TemporalKind::TimestampMilliseconds => "ms"
+    @engine.TemporalKind::TimestampNanoseconds => "ns"
+    @engine.TemporalKind::TimestampTzMicros => "tz"
+    @engine.TemporalKind::TimestampTzNanos => "tzns"
+    @engine.TemporalKind::TimeMicros => "t"
+    @engine.TemporalKind::TimeNanos => "tns"
+    @engine.TemporalKind::TimeTzMicros => "ttz"
   }
 }
 

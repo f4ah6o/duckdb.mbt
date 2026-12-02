@@ -83,6 +83,35 @@ pub(all) enum LogicalType {
   Date
   /// SQL TIMESTAMP: microseconds since 1970-01-01 00:00:00.
   Timestamp
+  /// SQL TIMESTAMP_S: seconds since 1970-01-01 00:00:00, EXACTLY that unit.
+  ///
+  /// The unit is part of the type, as it is in DuckDB: a TIMESTAMP_S value is stored as a
+  /// whole second count, never as microseconds with a zero fraction, so a cast to it rounds
+  /// and a cast from it cannot invent sub-second digits. The rendering rules differ per unit
+  /// (TIMESTAMP_S never prints a fraction, TIMESTAMP_NS prints up to nine digits), which is
+  /// why the unit lives in the type instead of being a formatter flag.
+  TimestampS
+  /// SQL TIMESTAMP_MS: milliseconds since 1970-01-01 00:00:00.
+  TimestampMs
+  /// SQL TIMESTAMP_NS: nanoseconds since 1970-01-01 00:00:00.
+  TimestampNs
+  /// SQL TIMESTAMP WITH TIME ZONE (TIMESTAMPTZ): microseconds since the epoch, UTC.
+  ///
+  /// The instant is UTC; only the DISPLAY is zoned. This engine's session time zone is fixed
+  /// to UTC (see `civil.mbt`), so display applies a +00 offset and `SET TimeZone` is refused
+  /// rather than silently ignored.
+  TimestampTz
+  /// SQL TIMESTAMPTZ_NS: nanoseconds since the epoch, UTC, displayed through the same fixed
+  /// UTC session zone.
+  TimestampTzNs
+  /// SQL TIME: microseconds since midnight, no zone.
+  Time
+  /// SQL TIME_NS: nanoseconds since midnight, no zone.
+  TimeNs
+  /// SQL TIME WITH TIME ZONE (TIMETZ): a local time of day plus the UTC offset it was written
+  /// with. The offset is part of the VALUE, so two equal clock readings at different offsets
+  /// are different values and neither is normalised away.
+  TimeTz
   /// SQL INTERVAL: DuckDB's three independent month, day and microsecond fields.
   Interval
   /// SQL LIST: a variable-length sequence whose elements all have type `inner`.
@@ -137,6 +166,17 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
     Blob => "BLOB"
     Date => "DATE"
     Timestamp => "TIMESTAMP"
+    // The unit-specific names are DuckDB's own `typeof` spellings (oracle-checked against
+    // 2.0.1): TIMESTAMP_S, TIMESTAMP_MS, TIMESTAMP_NS, TIMESTAMPTZ_NS, TIME, TIME_NS, and the
+    // two zone-aware canonical names below.
+    TimestampS => "TIMESTAMP_S"
+    TimestampMs => "TIMESTAMP_MS"
+    TimestampNs => "TIMESTAMP_NS"
+    TimestampTz => "TIMESTAMP WITH TIME ZONE"
+    TimestampTzNs => "TIMESTAMPTZ_NS"
+    Time => "TIME"
+    TimeNs => "TIME_NS"
+    TimeTz => "TIME WITH TIME ZONE"
     Interval => "INTERVAL"
     // DuckDB names a list by suffixing its element type: `INTEGER[]`, `DECIMAL(2,1)[]`, and
     // `INTEGER[][]` for a nested list. `typeof` compares against that spelling.

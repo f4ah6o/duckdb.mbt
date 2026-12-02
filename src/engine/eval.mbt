@@ -289,6 +289,12 @@ fn comparable(left : LogicalType, right : LogicalType) -> Bool {
     type_cast_is_exact(left, right) || type_cast_is_exact(right, left)
   } else if left is Struct(_) || right is Struct(_) {
     false
+  } else if is_temporal_type(left) && left == right {
+    // Two values of the SAME temporal type compare exactly: the stored unit is the order for an
+    // instant, and TIMETZ's (time, offset) order is the one DuckDB uses. Two DIFFERENT temporal
+    // types still fall through to `false`, because DuckDB would coerce them and this engine has
+    // no coercion rule for that family.
+    true
   } else {
     left == Null || right == Null
   }

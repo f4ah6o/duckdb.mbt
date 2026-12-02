@@ -438,9 +438,6 @@ test "type names: DuckDB types are refused by name, non-types stay parse errors"
     // unimplemented-type list keeps only types this engine still refuses by name.
     ("select null::variant", "type: VARIANT"),
     ("select null::JSON", "type: JSON"),
-    ("select null::TIMESTAMP_MS", "type: TIMESTAMP_MS"),
-    ("select null::timetz", "type: TIME WITH TIME ZONE"),
-    ("select null::timestamptz", "type: TIMESTAMP WITH TIME ZONE"),
   ]
   for entry in refused {
     let (sql, feature) = entry
@@ -464,6 +461,24 @@ test "type names: DuckDB types are refused by name, non-types stay parse errors"
       Ok(_) => fail(sql + " was accepted")
       Err(error) => inspect(error.category() is Parser, content="true")
     }
+  }
+  // The temporal family LEFT this refusal list when its casts landed: the unit-specific and
+  // zone-aware spellings now name real types, and the multi-word spellings fold onto the same
+  // logical type as TIMESTAMPTZ/TIMETZ instead of surfacing as Parser errors.
+  for
+    (sql, expected) in [
+      ("select typeof(null::TIMESTAMP_MS)", "TIMESTAMP_MS"),
+      ("select typeof(null::timetz)", "TIME WITH TIME ZONE"),
+      ("select typeof(null::timestamptz)", "TIMESTAMP WITH TIME ZONE"),
+      ("select typeof(null::time_ns)", "TIME_NS"),
+      (
+        "select typeof(cast(null as timestamp with time zone))", "TIMESTAMP WITH TIME ZONE",
+      ),
+      (
+        "select typeof(cast(null as time with time zone))", "TIME WITH TIME ZONE",
+      ),
+    ] {
+    inspect(text_of(run(db, sql)), content=expected)
   }
   // A well-formed type with a broken tail is still a syntax error.
   match db.execute("select 1::integer(") {

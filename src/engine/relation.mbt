@@ -189,13 +189,40 @@ pub fn column_from_scalars(
           }
         }),
       )
-    BigInt | UInteger | Timestamp =>
+    BigInt
+    | UInteger
+    | Timestamp
+    | TimestampS
+    | TimestampMs
+    | TimestampNs
+    | TimestampTz
+    | TimestampTzNs
+    | Time
+    | TimeNs =>
       ColumnData::Int64(
         FixedArray::makei(n, fn(i) {
           match values[i] {
             Int(v) => v
             Timestamp(t) => t
+            // A Temporal payload is accepted only when its unit matches the column's type;
+            // a mismatched value is stored as zero rather than coerced, which is the same
+            // contract every other arm keeps.
+            Temporal(kind=value_kind, value=v, ..) =>
+              match temporal_kind_of_type(logical_type) {
+                Some(expected) => if value_kind == expected { v } else { 0L }
+                None => 0L
+              }
             _ => 0L
+          }
+        }),
+      )
+    TimeTz =>
+      ColumnData::TimeTz(
+        Array::makei(n, fn(i) {
+          match values[i] {
+            Temporal(kind=TimeTzMicros, value=v, offset=o) =>
+              { time: v, offset: o, }
+            _ => { time: 0L, offset: 0, }
           }
         }),
       )
