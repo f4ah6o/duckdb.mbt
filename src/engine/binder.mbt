@@ -165,8 +165,18 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       // full column of copies -- `a > 50000` allocated 100 000 of them -- and that allocation was
       // most of the predicate's cost.
       let literal = match (left, right) {
-        (_, BLiteral(Int(value), _)) =>
-          compare_column_int(op, eval_bound(rel, left), value, true)
+        (_, BLiteral(Int(value), _)) => {
+          let constant = arithmetic_column_int(
+            op,
+            eval_bound(rel, left),
+            value,
+            true,
+          )
+          match constant {
+            Some(column) => Some(column)
+            None => compare_column_int(op, eval_bound(rel, left), value, true)
+          }
+        }
         (BLiteral(Int(value), _), _) =>
           compare_column_int(op, eval_bound(rel, right), value, false)
         _ => None
@@ -293,6 +303,51 @@ fn compare_column_int(
         Column::from_data_with_validity(
           Boolean,
           ColumnData::Bool(FixedArray::from_array(out)),
+          column.validity,
+        ),
+      )
+    }
+    _ => None
+  }
+}
+
+///|
+/// Apply an arithmetic operator between a typed integer column and an integer constant.
+///
+/// Same reason as `compare_column_int`: `a % 3` used to build a column of 100 000 threes first.
+fn arithmetic_column_int(
+  op : BinaryOp,
+  column : Column,
+  literal : Int64,
+  literal_on_right : Bool,
+) -> Column? {
+  if !literal_on_right {
+    // Integer subtraction, division and modulo are not commutative, and a left-hand literal is
+    // rare enough that the general path can keep it.
+    return None
+  }
+  if literal == 0L && (op == Divide || op == Modulo) {
+    // Division by zero has its own error handling upstream.
+    return None
+  }
+  match column.kind {
+    Flat(ColumnData::Int32(values)) => {
+      let n = values.length()
+      let out = Array::makei(n, fn(_) { 0 })
+      for i = 0; i < n; i = i + 1 {
+        let cell = values[i].to_int64()
+        out[i] = match op {
+          Add => (cell + literal).to_int()
+          Subtract => (cell - literal).to_int()
+          Multiply => (cell * literal).to_int()
+          Modulo => (cell % literal).to_int()
+          _ => return None
+        }
+      }
+      Some(
+        Column::from_data_with_validity(
+          Integer,
+          ColumnData::Int32(FixedArray::from_array(out)),
           column.validity,
         ),
       )
