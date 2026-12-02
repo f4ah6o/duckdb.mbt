@@ -57,7 +57,10 @@ fn missing_scalar_feature(name : String) -> String {
     "map" => "MAP type"
     "overlay" => "scalar function: overlay"
     "xor" | "bit_count" => "scalar function: bitwise"
-    "right_grapheme" | "substring_grapheme" => "scalar function: grapheme"
+    // The grapheme family (length_grapheme, substring_grapheme, left_grapheme, right_grapheme)
+    // used to be this map's whole entry. It has an implementation now (grapheme.mbt) whose
+    // segmentation is measured from the oracle, so its row is gone rather than left claiming a
+    // capability the engine does not have.
     "stats" => "scalar function: STATS (VARIANT)"
     // These four are not string/number scalar functions at all: a call is the syntax they are
     // written with, not their implementation cost, so they get their own root causes.
@@ -84,9 +87,6 @@ fn missing_scalar_detail(name : String) -> String {
     | "regexp_extract_all"
     | "string_split_regex" =>
       name + " needs a regular-expression engine; this engine has none"
-    "right_grapheme" | "substring_grapheme" =>
-      name +
-      " needs Unicode grapheme-cluster segmentation; this engine counts code points only"
     // Oracle-checked against 2.0.1: stats does NOT return a STRUCT, it returns VARIANT, a
     // dynamically typed value. Its field set depends on the ARGUMENT's type -- a list argument
     // gets child_stats, a string argument gets min_string_length/max_string_length, a plain
@@ -534,7 +534,7 @@ fn scalar_type_for_call(
     // `right(string, count)`: the last `count` Unicode CODE POINTS of a VARCHAR, counted
     // from the end. A negative count drops that many code points from the FRONT
     // (oracle: right('abc', -1) is 'bc'), and any NULL argument answers NULL.
-    // RIGHT_GRAPHEME is a different function (grapheme clusters) and keeps its own refusal.
+    // RIGHT_GRAPHEME is a different function (grapheme clusters); see grapheme.mbt.
     "right" => {
       if arity != 2 {
         raise EngineError::NotSupported(
@@ -552,6 +552,40 @@ fn scalar_type_for_call(
         raise EngineError::NotSupported(
           feature="scalar function",
           detail="right's count must be an integer",
+        )
+      }
+      Varchar
+    }
+    // The grapheme family counts EXTENDED GRAPHEME CLUSTERS (UAX #29) rather than code points.
+    // The segmentation lives in grapheme.mbt and is measured from the pinned oracle, so these
+    // arms only decide arity and argument types.
+    //
+    // The count parameters bind BIGINT, and DuckDB does NOT accept a HUGEINT there:
+    // `right_grapheme('a', 9223372036854775808)` is a Binder Error ("No function matches"), not a
+    // saturated count. `integer_argument_type` accepts HUGEINT, so the count is checked against
+    // the narrower set and refused by name instead of being silently clamped into a wrong
+    // answer.
+    "length_grapheme" => {
+      if arity != 1 || !varchar_argument(arg_types[0]) {
+        raise grapheme_binder_error(name, "length_grapheme(VARCHAR)")
+      }
+      BigInt
+    }
+    "left_grapheme" | "right_grapheme" => {
+      if arity != 2 ||
+        !varchar_argument(arg_types[0]) ||
+        !grapheme_count_type(arg_types[1]) {
+        raise grapheme_binder_error(name, name + "(VARCHAR, BIGINT)")
+      }
+      Varchar
+    }
+    "substring_grapheme" => {
+      if (arity != 2 && arity != 3) ||
+        !varchar_argument(arg_types[0]) ||
+        !grapheme_count_type(arg_types[1]) ||
+        (arity == 3 && !grapheme_count_type(arg_types[2])) {
+        raise grapheme_binder_error(
+          name, "substring_grapheme(VARCHAR, BIGINT [, BIGINT])",
         )
       }
       Varchar
@@ -1496,6 +1530,10 @@ fn scalar_apply_typed(
     "glob operator" => glob_value(args)
     "chr" => chr_value(args)
     "right" => right_value(args)
+    "length_grapheme" => length_grapheme_value(args)
+    "substring_grapheme" => substring_grapheme_value(args)
+    "left_grapheme" => left_grapheme_value(args)
+    "right_grapheme" => right_grapheme_value(args)
     "repeat" => repeat_value(args)
     "overlay" => overlay_value(args)
     "substring" | "substr" => substring_value(args)
