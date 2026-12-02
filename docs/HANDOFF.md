@@ -260,6 +260,24 @@ storage (`Table::row_at(i)`) built from `value_at`, which is slower per row than
 replaces. Since the streaming path is the one that must not materialise, this needs measuring
 before it is assumed acceptable.
 
+## The harness had a float bug, and it was misjudging comparisons
+
+SQLLogicTest's `R` type means "compare as a float rounded to three decimals". The normalisation
+was applied to the **expected** text only, so the file's `24.000` and our `24` counted as a
+disagreement for the same value. Both sides are normalised now (`slt_run.mbt`).
+
+This had nothing to do with any SQL feature and had been silently affecting every float column in
+the corpus. It surfaced only because two `GROUP BY` steps started executing and disagreed on text
+rather than on values -- and only after a *distinct* rejection message made the two kinds of
+failure separable.
+
+Two lessons worth keeping:
+
+1. A change to a refusal path must produce a **distinguishable** message, or the measurement cannot
+   tell "still refused" from "accepted but wrong". Two rounds were reverted for exactly this.
+2. A comparison harness is code under test. A bug there looks like a bug in the engine and is
+   harder to see, because nobody reads the thing that says `pass`.
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,
