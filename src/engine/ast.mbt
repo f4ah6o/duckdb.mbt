@@ -123,16 +123,15 @@ pub(all) enum AggFunc {
 ///|
 /// The function a window call computes.
 ///
-/// Only two shapes are implemented, deliberately: `row_number()`, and the aggregates that can
-/// be recomputed over an arbitrary frame (`count`, `sum`, `min`, `max`, `avg`). Everything
-/// else that DuckDB accepts after `OVER` is refused by name at parse time, because a window
-/// function that silently computes over the wrong frame is worse than one that says no.
+/// Two shapes are implemented: `row_number()`, and the aggregates that can be recomputed over
+/// an arbitrary frame (`count`, `sum`, `min`, `max`, `avg`). Every other function DuckDB
+/// accepts after `OVER` is refused by name at parse time, because a window function that
+/// silently computes over the wrong frame is worse than one that says no.
 #derive(Eq, Debug)
 pub(all) enum WindowFunc {
-  /// `row_number()`: the 1-based position of the row in the window's ordering.
-  ///
-  /// DuckDB returns BIGINT, and the frame clause is ignored by definition (it cannot change a
-  /// rank), which is why a frame may be written on it and has no effect.
+  /// `row_number()`: the 1-based position of the row within its PARTITION, in the window's
+  /// ordering. DuckDB returns BIGINT, and the frame clause is ignored by definition: a rank
+  /// cannot depend on which neighbours a frame would have included.
   RowNumber
   /// An aggregate recomputed over each row's frame instead of over a whole group.
   ///
@@ -142,7 +141,23 @@ pub(all) enum WindowFunc {
 }
 
 ///|
-/// One bound of a ROWS window frame.
+/// How a frame's bounds are measured.
+///
+/// The mode is DATA rather than a parse-time decision so a refusal can name exactly what is
+/// missing, and so implementing RANGE later cannot accidentally change what ROWS means.
+#derive(Eq, Debug)
+pub(all) enum WindowFrameMode {
+  /// `ROWS`: the bounds count ROWS before and after the current row. Implemented.
+  Rows
+  /// `RANGE`: the bounds are VALUES of the window's ORDER BY expression, so rows that tie with
+  /// the current one are in the frame together. Implemented as a refusal: it needs peer groups.
+  Range
+  /// `GROUPS`: the bounds count PEER GROUPS. Implemented as a refusal: it needs peer groups.
+  Groups
+}
+
+///|
+/// One bound of a window frame.
 #derive(Eq, Debug)
 pub(all) enum FrameBound {
   /// `UNBOUNDED PRECEDING`.
@@ -158,23 +173,33 @@ pub(all) enum FrameBound {
 }
 
 ///|
-/// What a frame leaves out of its bounds.
+/// Which rows a frame leaves out of the bounds it computed.
 #derive(Eq, Debug)
 pub(all) enum WindowExclusion {
-  /// No `EXCLUDE` clause (SQL's default, `EXCLUDE NO OTHERS`).
+  /// `EXCLUDE NO OTHERS`, and the default when no EXCLUDE clause is written: nothing is
+  /// removed.
   NoOthers
   /// `EXCLUDE CURRENT ROW`: the frame keeps its bounds but drops the row being computed.
   CurrentRow
+  /// `EXCLUDE GROUP`: the current row and its PEER GROUP (the rows equal to it on the window's
+  /// ORDER BY) are removed. Refused: it needs peer groups.
+  Group
+  /// `EXCLUDE TIES`: the current row's peers are removed but the current row stays. Refused:
+  /// it needs peer groups.
+  Ties
 }
 
 ///|
-/// A window frame.
+/// A window frame, as data: how the bounds are measured, where they start and end, and what
+/// the frame then excludes.
 ///
-/// The mode is fixed to ROWS. A RANGE frame is defined by PEER GROUPS -- rows equal on the
-/// window's ORDER BY -- and that is a different rule, so it is refused by name rather than
-/// approximated with ROWS arithmetic.
+/// Keeping the four parts separate is what lets the executor have ONE frame rule: it turns
+/// (mode, start, end) into a position range and then applies the exclusion. A frame mode this
+/// engine does not implement is refused by name before execution rather than approximated
+/// with another mode's arithmetic.
 #derive(Eq, Debug)
 pub(all) struct WindowFrame {
+  mode : WindowFrameMode
   start : FrameBound
   end : FrameBound
   exclusion : WindowExclusion
@@ -245,13 +270,14 @@ pub(all) enum Expr {
   /// select list then refers to that column; `bind_expr` refuses the node anywhere else, so a
   /// window in WHERE, GROUP BY or ORDER BY is a named error rather than a per-row evaluation.
   ///
-  /// `PARTITION BY` and named windows are refused at parse time rather than carried here: this
-  /// engine computes every window over the whole input, and a field that only ever said "no
-  /// partitioning" would invite a later partial implementation.
+  /// Every part of the clause is DATA here, so execution has one rule per part: `partition_by`
+  /// (which rows share a window), `order_by` (the order frames are measured in), `frame`
+  /// (mode, bounds and exclusion), and `filter` (which of a frame's rows the aggregate reads).
   Window(
     func~ : WindowFunc,
     arg~ : Expr?,
     filter~ : Expr?,
+    partition_by~ : Array[Expr],
     order_by~ : Array[OrderKey],
     frame~ : WindowFrame?,
   )

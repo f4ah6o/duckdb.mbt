@@ -61,9 +61,18 @@ test "differential: P1 corpus matches native DuckDB" {
     }
   }
   // Guards: a corpus that verifies nothing must not look like success.
-  inspect(expected_total, content="61")
-  inspect(matched + unsupported + version_differences, content="61")
+  //
+  // 61 -> 71: ten WINDOW cases were added (partitions, frame bounds and clipping, EXCLUDE
+  // CURRENT ROW, FILTER, NULLs inside a frame, empty frames, ties, a whole-partition frame).
+  // They are compared here against the LIVE oracle, which is the strongest check the corpus
+  // has: the recorded rows in tests/differential/recorded/ came from pinned libduckdb 2.0.1
+  // through its C API, and this test re-derives the same answers from the oracle the native
+  // lane links against. The two counts that do not change are the UNSUPPORTED ones (a
+  // DECIMAL-valued column and its 1.x VERSION_DIFFERENCE), because no window case asks for a
+  // type the comparator cannot represent.
+  inspect(expected_total, content="71")
+  inspect(matched + unsupported + version_differences, content="71")
   inspect(unsupported, content="2")
   inspect(version_differences, content=if primary_lane { "0" } else { "1" })
-  inspect(matched, content=if primary_lane { "59" } else { "58" })
+  inspect(matched, content=if primary_lane { "69" } else { "68" })
 }

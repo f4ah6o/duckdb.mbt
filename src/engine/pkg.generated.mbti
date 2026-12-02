@@ -24,8 +24,6 @@ pub fn compile_physical(LogicalPlan) -> PhysicalPlan raise EngineError
 
 pub fn contains_aggregate(Expr) -> Bool
 
-pub fn contains_window(Expr) -> Bool
-
 pub fn date_string(Int64) -> String
 
 pub fn days_from_civil(Int32, Int32, Int32) -> Int64
@@ -47,8 +45,6 @@ pub fn execute_physical_bounded(PhysicalPlan, Int32) -> Relation raise EngineErr
 pub fn execute_plan(LogicalPlan) -> Relation raise EngineError
 
 pub fn infer_expr_type(Relation, Expr) -> LogicalType raise EngineError
-
-pub fn items_have_window(Array[SelectItem]) -> Bool
 
 pub fn logical_type_from_keyword(String) -> LogicalType?
 
@@ -261,7 +257,7 @@ pub(all) enum Expr {
   Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
   ListLiteral(elements~ : Array[Expr])
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool, order_by~ : Array[OrderKey])
-  Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, order_by~ : Array[OrderKey], frame~ : WindowFrame?)
+  Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?)
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
 }
 
@@ -531,6 +527,7 @@ pub(all) struct WindowCall {
   func : WindowFunc
   arg : Expr?
   filter : Expr?
+  partition_by : Array[Expr]
   order_by : Array[OrderKey]
   frame : WindowFrame?
 }
@@ -539,13 +536,23 @@ pub(all) struct WindowCall {
 pub(all) enum WindowExclusion {
   NoOthers
   CurrentRow
+  Group
+  Ties
 }
 
 #derive(Eq, @debug.Debug)
 pub(all) struct WindowFrame {
+  mode : WindowFrameMode
   start : FrameBound
   end : FrameBound
   exclusion : WindowExclusion
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WindowFrameMode {
+  Rows
+  Range
+  Groups
 }
 
 #derive(Eq, @debug.Debug)
@@ -558,6 +565,7 @@ pub(all) struct WindowSpec {
   func : WindowFunc
   arg : BoundExpr?
   filter : BoundExpr?
+  partition_by : Array[BoundExpr]
   order_by : Array[PlanSortKey]
   frame : WindowFrame?
   out_type : LogicalType

@@ -109,7 +109,7 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
     // list of ordering keys, so a sequence inside any of them resolves exactly as it would in a
     // projection. Leaving the node unresolved would turn a resolvable `nextval` into an unknown
     // scalar function instead.
-    Window(func~, arg~, filter~, order_by~, frame~) => {
+    Window(func~, arg~, filter~, partition_by~, order_by~, frame~) => {
       let resolved_arg = match arg {
         Some(inner) => Some(resolve_sequence_expr(db, inner))
         None => None
@@ -126,10 +126,15 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
           nulls_first: key.nulls_first,
         })
       }
+      let resolved_partition : Array[Expr] = []
+      for expr in partition_by {
+        resolved_partition.push(resolve_sequence_expr(db, expr))
+      }
       Window(
         func~,
         arg=resolved_arg,
         filter=resolved_filter,
+        partition_by=resolved_partition,
         order_by=resolved_order,
         frame~,
       )

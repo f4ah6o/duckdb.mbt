@@ -9,6 +9,7 @@ pub(all) struct WindowCall {
   func : WindowFunc
   arg : Expr?
   filter : Expr?
+  partition_by : Array[Expr]
   order_by : Array[OrderKey]
   frame : WindowFrame?
 }
@@ -16,13 +17,16 @@ pub(all) struct WindowCall {
 ///|
 /// One window call bound against its input schema.
 ///
-/// The expressions are bound here, once, so execution never resolves a name or infers a type:
-/// the window operator evaluates `arg`, `filter` and the ordering keys over the input relation
-/// exactly as a projection would.
+/// The clauses stay SEPARATE FIELDS -- partition, ordering, frame, filter -- because each has
+/// its own rule and its own refusal. Collapsing them into one "spec" blob during binding is how
+/// a frame ends up being applied to the wrong rows without anything to point at.
 pub(all) struct WindowSpec {
   func : WindowFunc
   arg : BoundExpr?
   filter : BoundExpr?
+  /// The expressions that decide which rows share a window. Empty means one window over the
+  /// whole input, which is the same code path with one partition.
+  partition_by : Array[BoundExpr]
   order_by : Array[PlanSortKey]
   frame : WindowFrame?
   out_type : LogicalType
@@ -38,8 +42,34 @@ fn window_placeholder(index : Int32) -> String {
 }
 
 ///|
+/// The SQL name of an aggregate, for refusals only.
+///
+/// Used to name the function the user actually wrote: `arg_max(x, y) OVER (...)` must say
+/// `arg_max`, not "an aggregate".
+fn aggregate_sql_name(func : AggFunc) -> String {
+  match func {
+    AggFunc::Count => "count"
+    AggFunc::Sum => "sum"
+    AggFunc::Min => "min"
+    AggFunc::Max => "max"
+    AggFunc::Avg => "avg"
+    AggFunc::MinN(_) => "min(v, n)"
+    AggFunc::MaxN(_) => "max(v, n)"
+    AggFunc::QuantileCont(_) => "quantile_cont"
+    AggFunc::ApproxQuantile(_) => "approx_quantile"
+    AggFunc::ApproxQuantileList(_) => "approx_quantile"
+    AggFunc::ArgMax => "arg_max"
+    AggFunc::ArgMin => "arg_min"
+    AggFunc::ArgMaxN(_) => "arg_max(v, k, n)"
+    AggFunc::ArgMinN(_) => "arg_min(v, k, n)"
+    AggFunc::ApproxTopK => "approx_top_k"
+    AggFunc::List => "list"
+  }
+}
+
+///|
 /// Whether an expression contains a window call.
-pub fn contains_window(expr : Expr) -> Bool {
+fn contains_window(expr : Expr) -> Bool {
   match expr {
     Window(..) => true
     Unary(operand~, ..) => contains_window(operand)
@@ -79,7 +109,7 @@ pub fn contains_window(expr : Expr) -> Bool {
 
 ///|
 /// Whether any select-list item contains a window call.
-pub fn items_have_window(items : Array[SelectItem]) -> Bool {
+fn items_have_window(items : Array[SelectItem]) -> Bool {
   for item in items {
     match item {
       Star => ()
@@ -92,10 +122,10 @@ pub fn items_have_window(items : Array[SelectItem]) -> Bool {
 ///|
 /// Rewrite a select list so that every window call becomes a placeholder column reference.
 ///
-/// `found` collects the calls in first-appearance order, which is also the order of the
-/// columns the window operator appends. This is the same interface as `lift_aggregates`: the
-/// operator computes the values, and the enclosing expression keeps running through the
-/// ordinary evaluator over a relation that now has those columns.
+/// `found` collects the calls in first-appearance order, which is also the order of the columns
+/// the window operator appends. This is the same interface as `lift_aggregates`: the operator
+/// computes the values, and the enclosing expression keeps running through the ordinary
+/// evaluator over a relation that now has those columns.
 fn lift_windows(
   items : Array[SelectItem],
   found : Array[WindowCall],
@@ -113,8 +143,8 @@ fn lift_windows(
 /// Rewrite one expression: every window call in it becomes a placeholder column.
 fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
   match expr {
-    Window(func~, arg~, filter~, order_by~, frame~) => {
-      found.push({ func, arg, filter, order_by, frame, })
+    Window(func~, arg~, filter~, partition_by~, order_by~, frame~) => {
+      found.push({ func, arg, filter, partition_by, order_by, frame, })
       Column(name=window_placeholder(found.length() - 1), qualifier=None)
     }
     Unary(op~, operand~) => Unary(op~, operand=lift_window_expr(operand, found))
@@ -193,8 +223,8 @@ fn window_types(specs : Array[WindowSpec]) -> Array[LogicalType] {
 ///|
 /// Bind every lifted window call against the input schema.
 ///
-/// Raises before execution, so an unknown column in a window's ORDER BY is reported with the
-/// other binder errors rather than halfway through the operator.
+/// Raises before execution, so an unknown column in a window's PARTITION BY or ORDER BY is
+/// reported with the other binder errors rather than halfway through the operator.
 fn bind_windows(
   schema : Schema,
   calls : Array[WindowCall],
@@ -207,14 +237,17 @@ fn bind_windows(
 }
 
 ///|
-/// Bind one window call.
+/// Bind one window call, refusing by name every part this engine cannot compute correctly.
 fn bind_window(
   schema : Schema,
   call : WindowCall,
 ) -> WindowSpec raise EngineError {
-  // The ordering keys bind against the INPUT schema: they order the rows a frame is taken
-  // from, so they see the FROM clause's columns and never the select list's aliases. DuckDB
-  // resolves them the same way (an alias is not visible inside OVER).
+  // PARTITION BY: each expression decides which rows share a window. Bound against the INPUT
+  // schema, like the ordering keys, because a window is computed before the select list exists.
+  let partition_by : Array[BoundExpr] = []
+  for expr in call.partition_by {
+    partition_by.push(bind_expr(schema, expr))
+  }
   let order_by : Array[PlanSortKey] = []
   for key in call.order_by {
     order_by.push({
@@ -227,14 +260,22 @@ fn bind_window(
       },
     })
   }
-  // A window over unordered rows would define its frames by an arbitrary row order. DuckDB
-  // accepts it and numbers in scan order; this engine refuses instead, because "arbitrary"
-  // here means "whatever the storage happened to return", which is not a rule to answer with.
+  // A window over unordered rows would take its frames, and row_number's numbering, from an
+  // arbitrary row order. DuckDB accepts it and numbers in scan order; this engine refuses
+  // instead, because "arbitrary" here means "whatever the scan happened to return", which is
+  // not a rule to answer with.
   if order_by.length() == 0 {
     raise EngineError::NotSupported(
       feature="a window function without ORDER BY",
       detail="every window function here needs an explicit ORDER BY: without one the frame, and row_number's numbering, would be defined by an arbitrary row order rather than by a rule",
     )
+  }
+  // The frame is validated once, here: an unimplemented mode or exclusion is refused by name
+  // before any row is read, and a frame that survives is one the executor can turn into a
+  // position range.
+  let frame : WindowFrame? = match call.frame {
+    Some(value) => Some(refuse_unimplemented_frame(value))
+    None => None
   }
   match call.func {
     WindowFunc::RowNumber => {
@@ -245,23 +286,122 @@ fn bind_window(
         func: WindowFunc::RowNumber,
         arg: None,
         filter: None,
+        partition_by,
         order_by,
-        // DuckDB ignores the frame for row_number, and so does this: a rank cannot depend on
-        // which neighbours a frame would have included. The clause is kept rather than
-        // dropped so an EXPLAIN-style description can show what was written.
-        frame: call.frame,
+        // The frame is carried but never read for row_number: SQL defines a rank over the
+        // ordering alone, and DuckDB answers a framed row_number exactly as an unframed one.
+        frame,
         // DuckDB's row_number is BIGINT, and the corpus compares it as one.
         out_type: BigInt,
       }
     }
     WindowFunc::FrameAggregate(func) => {
-      ignore(func)
-      raise EngineError::NotSupported(
-        feature="window aggregate functions",
-        detail="only row_number() is implemented over a window so far",
+      // A window aggregate must name its frame. DuckDB's default is
+      // RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, whose END is the current row's PEER
+      // GROUP -- rows equal on the window's ORDER BY. Peer groups are exactly what this engine
+      // does not implement, so the default is refused by name rather than approximated with
+      // ROWS arithmetic, which would include or exclude tied rows the user never asked about.
+      let frame = match frame {
+        Some(value) => value
+        None =>
+          raise EngineError::NotSupported(
+            feature="a window aggregate without an explicit ROWS frame",
+            detail="DuckDB's default frame ends at the current row's PEER GROUP; this engine does not implement peer groups, so a window aggregate must write the ROWS frame it means, as in `sum(x) OVER (ORDER BY i ROWS BETWEEN 2 PRECEDING AND 2 FOLLOWING)`",
+          )
+      }
+      // An aggregate inside a window aggregate would have to be computed per frame row, which
+      // is a second level of aggregation this operator does not have.
+      match call.arg {
+        Some(inner) =>
+          if contains_aggregate(inner) {
+            raise EngineError::NotSupported(
+              feature="an aggregate inside a window aggregate",
+              detail="the window's argument is evaluated per input row; an aggregate there would need one more level of grouping",
+            )
+          }
+        None => ()
+      }
+      // `count(*)` is the only supported aggregate without an argument.
+      if call.arg is None && func != AggFunc::Count {
+        raise EngineError::Binder(
+          message="this window aggregate requires an argument",
+        )
+      }
+      let bound_arg = match call.arg {
+        Some(inner) => Some(bind_expr(schema, inner))
+        None => None
+      }
+      let bound_filter = match call.filter {
+        Some(predicate) => {
+          let bound = bind_expr(schema, predicate)
+          if bound.bound_type() != Boolean {
+            raise EngineError::Binder(
+              message="FILTER condition must be BOOLEAN",
+            )
+          }
+          Some(bound)
+        }
+        None => None
+      }
+      // The result type is the aggregate's own rule, shared with the grouped path: `count` is
+      // BIGINT, `sum` over an integer is HUGEINT, `avg` is DOUBLE. A second switch here is what
+      // once made quantile_cont return a value its declared type could not hold.
+      let out_type = aggregate_result_type_from(
+        func,
+        match bound_arg {
+          Some(inner) => Some(inner.bound_type())
+          None => None
+        },
       )
+      {
+        func: WindowFunc::FrameAggregate(func),
+        arg: bound_arg,
+        filter: bound_filter,
+        partition_by,
+        order_by,
+        frame: Some(frame),
+        out_type,
+      }
     }
   }
+}
+
+///|
+/// Refuse a frame this engine cannot compute, or pass it through unchanged.
+///
+/// The refusal happens at BIND time rather than at parse time so the frame is carried as data
+/// all the way here: the parser's job is to read the clause, and the executor's precondition --
+/// "a frame that can be turned into a position range" -- is checked once, in one place.
+fn refuse_unimplemented_frame(
+  frame : WindowFrame,
+) -> WindowFrame raise EngineError {
+  match frame.mode {
+    WindowFrameMode::Rows => ()
+    WindowFrameMode::Range =>
+      raise EngineError::NotSupported(
+        feature="window frame RANGE",
+        detail="a RANGE frame is measured in VALUES of the window's ORDER BY, so rows that tie with the current one are in the frame together -- that is a peer group, and this engine implements only ROWS, which counts rows",
+      )
+    WindowFrameMode::Groups =>
+      raise EngineError::NotSupported(
+        feature="window frame GROUPS",
+        detail="a GROUPS frame counts PEER GROUPS, which this engine does not implement; only ROWS, which counts rows, is implemented",
+      )
+  }
+  match frame.exclusion {
+    WindowExclusion::NoOthers | WindowExclusion::CurrentRow => ()
+    WindowExclusion::Group =>
+      raise EngineError::NotSupported(
+        feature="window frame EXCLUDE GROUP",
+        detail="EXCLUDE GROUP removes the current row's PEER GROUP, which this engine does not implement; only EXCLUDE CURRENT ROW (which removes exactly one row) is implemented",
+      )
+    WindowExclusion::Ties =>
+      raise EngineError::NotSupported(
+        feature="window frame EXCLUDE TIES",
+        detail="EXCLUDE TIES removes the current row's peers but keeps the row, which needs peer groups; only EXCLUDE CURRENT ROW is implemented",
+      )
+  }
+  frame
 }
 
 ///|
@@ -270,7 +410,9 @@ fn bind_window(
 /// The input columns are not touched: the caller appends these, in order, under
 /// `window_names`. Both execution routes call this one operator -- the plan path through
 /// `PhysicalWindow`, the AST-walking reference path through `execute_reference_relation` -- so
-/// the two cannot disagree about a frame.
+/// the two cannot disagree about a frame. What the reference path contributes is the RELATION
+/// it built from its own FROM/WHERE and the row order it produced, which is what a witness
+/// needs to compare.
 fn compute_window_columns(
   rel : Relation,
   specs : Array[WindowSpec],
@@ -283,15 +425,23 @@ fn compute_window_columns(
 }
 
 ///|
-/// Compute one window column.
+/// The rows of one partition, in the window's ordering.
+priv struct WindowPartition {
+  /// Input row indices, in window order.
+  rows : Array[Int32]
+}
+
+///|
+/// Split the relation into partitions, each in the window's ordering.
 ///
-/// The window is the whole input, so its rows are ordered once by the call's ORDER BY and each
-/// row then reads the frame around its POSITION in that order. Output is written back at the
-/// row's own index: a window function adds a column, it does not reorder the relation.
-fn compute_window_column(
+/// One partition per distinct PARTITION BY key; the whole input is one partition when the
+/// clause is absent, which is the same code path rather than a special case. NULL keys group
+/// together, as they do in GROUP BY. The ordering is the same stable merge sort the query's own
+/// ORDER BY uses, so a tie keeps input order and the answer is a function of the rows.
+fn window_partitions(
   rel : Relation,
   spec : WindowSpec,
-) -> Column raise EngineError {
+) -> Array[WindowPartition] raise EngineError {
   let n = rel.row_count
   let key_columns : Array[Column] = []
   let descending : Array[Bool] = []
@@ -301,21 +451,189 @@ fn compute_window_column(
     descending.push(key.descending)
     nulls_first.push(key.nulls_first)
   }
-  // Stable, so equal keys keep input order. SQL does not require that, but it makes the answer
-  // a function of the rows rather than of the sort's internals.
   let order = sort_row_indices(n, key_columns, descending, nulls_first)
-  let values : Array[Scalar] = Array::make(n, Scalar::Null)
-  match spec.func {
-    WindowFunc::RowNumber =>
-      for pos = 0; pos < n; pos = pos + 1 {
-        values[order[pos.to_int()].to_int()] = Scalar::Int(pos.to_int64() + 1L)
+  if spec.partition_by.length() == 0 {
+    return [{ rows: order, }]
+  }
+  let partition_columns : Array[Column] = []
+  for expr in spec.partition_by {
+    partition_columns.push(eval_bound(rel, expr))
+  }
+  // The partition key is the canonical text of the key values joined with a separator that
+  // cannot appear in a rendered scalar: the same rule `build_groups` uses for GROUP BY, so a
+  // NULL key and the text "NULL" cannot end up in the same partition.
+  let index : Map[String, Int32] = Map([], capacity=16)
+  let partitions : Array[Array[Int32]] = []
+  for position = 0; position < n; position = position + 1 {
+    let row = order[position.to_int()]
+    let parts : Array[String] = []
+    for column in partition_columns {
+      parts.push(column.value_at(row).to_canonical_string())
+    }
+    let key = parts.join("|")
+    match index.get(key) {
+      Some(found) =>
+        // `position` ascends, so each partition's rows stay in window order.
+        partitions[found.to_int()].push(row)
+      None => {
+        index.set(key, partitions.length())
+        partitions.push([row])
       }
-    WindowFunc::FrameAggregate(func) => {
-      ignore(func)
-      raise EngineError::NotSupported(
-        feature="window aggregate functions",
-        detail="only row_number() is implemented over a window so far",
-      )
+    }
+  }
+  partitions.map(fn(rows) { { rows, } })
+}
+
+///|
+/// The frame of one row: the first and last LOCAL position it covers, inclusive.
+///
+/// Returns `(0, -1)` for an empty frame. This is the single place the four frame parts are
+/// interpreted: the MODE has already been checked to be ROWS at bind time, the two bounds are
+/// turned into positions relative to the current row, and the partition's edges CLIP the result
+/// instead of being clamped into it -- `ROWS BETWEEN 5 FOLLOWING AND 10 FOLLOWING` near the end
+/// of a partition is empty, not one row.
+fn frame_positions(
+  start : FrameBound,
+  end : FrameBound,
+  position : Int32,
+  partition_size : Int32,
+) -> (Int32, Int32) {
+  if partition_size <= 0 {
+    return (0, -1)
+  }
+  let size = partition_size.to_int64()
+  let at = position.to_int64()
+  let first = match start {
+    FrameBound::UnboundedPreceding => 0L
+    FrameBound::Preceding(offset) => at - offset.to_int64()
+    FrameBound::CurrentRow => at
+    FrameBound::Following(offset) => at + offset.to_int64()
+    // Rejected by the parser (a frame cannot start at UNBOUNDED FOLLOWING); answering an empty
+    // frame keeps this function total without inventing a row.
+    FrameBound::UnboundedFollowing => size
+  }
+  let last = match end {
+    FrameBound::UnboundedFollowing => size - 1L
+    FrameBound::Following(offset) => at + offset.to_int64()
+    FrameBound::CurrentRow => at
+    FrameBound::Preceding(offset) => at - offset.to_int64()
+    // Rejected by the parser; see above.
+    FrameBound::UnboundedPreceding => -1L
+  }
+  let clipped_first = if first < 0L { 0L } else { first }
+  let clipped_last = if last > size - 1L { size - 1L } else { last }
+  if clipped_first > clipped_last {
+    (0, -1)
+  } else {
+    (clipped_first.to_int(), clipped_last.to_int())
+  }
+}
+
+///|
+/// The rows one row's frame reads, in window order.
+///
+/// The exclusion and the FILTER are separate steps on purpose: the exclusion removes POSITIONS
+/// from the frame the bounds selected, and the filter then removes rows from the aggregate's
+/// input. `EXCLUDE CURRENT ROW` therefore removes the current row even when the filter would
+/// have removed it anyway, which is what DuckDB answers.
+fn frame_rows(
+  partition : Array[Int32],
+  first : Int32,
+  last : Int32,
+  position : Int32,
+  exclusion : WindowExclusion,
+  keep : Array[Bool],
+) -> Array[Int32] {
+  let rows : Array[Int32] = []
+  for offset = first; offset <= last; offset = offset + 1 {
+    if offset < 0 || offset >= partition.length() {
+      continue
+    }
+    match exclusion {
+      WindowExclusion::CurrentRow => if offset == position { continue }
+      _ => ()
+    }
+    let row = partition[offset.to_int()]
+    if !keep[row.to_int()] {
+      continue
+    }
+    rows.push(row)
+  }
+  rows
+}
+
+///|
+/// Compute one window column.
+///
+/// The output is written back at each row's OWN index: a window function adds a column, it does
+/// not reorder the relation. Frames are measured within a partition, so a partition's edges --
+/// not the relation's -- decide where a frame is clipped.
+fn compute_window_column(
+  rel : Relation,
+  spec : WindowSpec,
+) -> Column raise EngineError {
+  let n = rel.row_count
+  let values : Array[Scalar] = Array::make(n, Scalar::Null)
+  // The filter is one column for the whole relation, evaluated once, not once per frame.
+  let keep : Array[Bool] = Array::make(n, true)
+  match spec.filter {
+    Some(predicate) => {
+      let mask = eval_bound(rel, predicate)
+      for r = 0; r < n; r = r + 1 {
+        keep[r.to_int()] = match mask.value_at(r) {
+          Bool(true) => true
+          _ => false
+        }
+      }
+    }
+    None => ()
+  }
+  let argument = match spec.arg {
+    Some(bound) => Some(eval_bound(rel, bound))
+    None => None
+  }
+  let partitions = window_partitions(rel, spec)
+  for partition in partitions {
+    let rows = partition.rows
+    let size = rows.length()
+    for position = 0; position < size; position = position + 1 {
+      let row = rows[position.to_int()].to_int()
+      match spec.func {
+        WindowFunc::RowNumber =>
+          // Partition-relative: row_number restarts at 1 in every partition.
+          values[row] = Scalar::Int(position.to_int64() + 1L)
+        WindowFunc::FrameAggregate(func) => {
+          let frame = match spec.frame {
+            Some(value) => value
+            None =>
+              raise EngineError::Internal(
+                message="a window aggregate without a frame reached execution",
+              )
+          }
+          let (first, last) = frame_positions(
+            frame.start,
+            frame.end,
+            position,
+            size,
+          )
+          let frame_row_indices = frame_rows(
+            rows,
+            first,
+            last,
+            position,
+            frame.exclusion,
+            keep,
+          )
+          values[row] = eval_aggregate(
+            argument,
+            None,
+            func,
+            frame_row_indices,
+            frame_row_indices.length(),
+            None,
+          )
+        }
+      }
     }
   }
   column_from_scalars(spec.out_type, values)
