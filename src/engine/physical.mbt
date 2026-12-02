@@ -71,7 +71,17 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
       { names, types, columns, row_count: rel.row_count, }
     }
     PhysicalHashAggregate(input, items, groups) =>
-      execute_aggregate(execute_physical_full(input), items, groups)
+      match counts_only_table(input, items, groups) {
+        Some(row_count) =>
+          // A zero-column relation carrying only the row count: `count(*)` needs nothing else,
+          // and reusing the aggregate keeps naming and typing in one place.
+          execute_aggregate(
+            { names: [], types: [], columns: [], row_count, },
+            items,
+            groups,
+          )
+        None => execute_aggregate(execute_physical_full(input), items, groups)
+      }
     PhysicalMergeSort(input, keys) => {
       let rel = execute_physical_full(input)
       let key_columns : Array[Column] = []
@@ -316,3 +326,28 @@ pub fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
 
 ///|
 /// Execute a physical plan with no restriction on how much of the input is needed.
+
+///|
+/// The row count, when a plan is exactly `count(*)` over a whole table.
+///
+/// Returns `None` for anything else -- a WHERE clause, a GROUP BY, or an aggregate that reads a
+/// column -- because those genuinely need the data.
+fn counts_only_table(
+  input : PhysicalPlan,
+  items : Array[SelectItem],
+  groups : Array[Expr],
+) -> Int32? {
+  if groups.length() > 0 || items.length() == 0 {
+    return None
+  }
+  for item in items {
+    match item {
+      Item(expr=Aggregate(func=AggFunc::Count, arg=None, ..), ..) => ()
+      _ => return None
+    }
+  }
+  match input {
+    PhysicalScan(SourceTable(table)) => Some(table.rows.length())
+    _ => None
+  }
+}

@@ -292,3 +292,20 @@ fail for the same reason. The next step is not another rule; it is making the sc
 table** instead of a materialised relation. That is recorded in `ROADMAP.md` as the blocking item
 for item 9.
 
+## After counting without materialising
+
+`count(*)` over a whole table needs no column data — only the row count. It used to transpose
+every row first so the aggregate could ignore it.
+
+| `select count(*) from t` | Before | After |
+|---|---|---|
+| 1 000 rows | 290 µs | **115 µs** |
+| 10 000 rows | 864 µs | **84 µs** |
+| 100 000 rows | 5 252 µs | **310 µs** |
+
+17x at 100 000 rows. The remaining cost is the aggregate building a row-index array, which is why
+it is not perfectly flat -- that is the next thing to remove, not something claimed here.
+
+The fast path is narrow on purpose: it applies only to `count(*)` with no `WHERE` and no
+`GROUP BY`. Anything that reads a column takes the ordinary route.
+

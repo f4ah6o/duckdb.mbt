@@ -46,6 +46,8 @@ pub fn logical_type_is_supported(LogicalType) -> Bool
 
 pub fn materialise_source(PlanSource, Int32) -> Relation
 
+pub fn optimize_physical(PhysicalPlan) -> PhysicalPlan
+
 pub fn parse_numeric_literal(String) -> Result[(Scalar, LogicalType), EngineError]
 
 pub fn parse_sql(String) -> Result[Statement, EngineError]
@@ -168,12 +170,14 @@ pub fn ColumnKind::row_count(Self) -> Int32
 pub(all) struct Database {
   tables : Array[Table]
   vector_size : Int32
+  optimize : Bool
 }
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::find_table(Self, String) -> Table?
 pub fn Database::new() -> Self
 pub fn Database::stream(Self, String) -> Result[ChunkStream, EngineError]
+pub fn Database::with_optimizer(Self, Bool) -> Self
 pub fn Database::with_vector_size(Int32) -> Self
 
 pub(all) struct EngineConfig {
