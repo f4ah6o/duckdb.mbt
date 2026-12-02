@@ -114,7 +114,8 @@ fn ChunkStream::next_aggregate_chunk(
       }
       let computed = execute_aggregate(filtered, self.items, self.group_by)
       self.result = Some(computed)
-      let cells = computed.row_count.to_int64() * computed.columns.length().to_int64()
+      let cells = computed.row_count.to_int64() *
+        computed.columns.length().to_int64()
       if cells > self.peak_cells {
         self.peak_cells = cells
       }

@@ -77,6 +77,8 @@ fn main {
     measure(
       db, "filter_gt", rows, "select count(*) as n from t where a > 50000",
     )
+    measure(db, "full_projection", rows, "select a from t")
+    measure(db, "full_sum", rows, "select sum(a) as s from t")
     measure(
       db, "filter_mod", rows, "select count(*) as n from t where a % 3 = 0",
     )
