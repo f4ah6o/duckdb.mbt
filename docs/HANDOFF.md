@@ -191,6 +191,30 @@ supports **views** -- offset and length over a shared buffer -- so a read is nei
 per-cell variant match. That is the change item 6 is actually asking for, and it is larger than
 anything merged so far.
 
+## A contradiction in the plan itself
+
+Item 11 asks for wider SQLLogicTest ingestion. Four directories were searched and yielded zero
+compatible files, because the rest of DuckDB's suite needs `range()`, `EXPLAIN`, `PRAGMA`,
+`SET`, nested types and functions this engine does not have.
+
+So item 11 can only advance by **implementing SQL features** -- but the governing policy freezes
+feature expansion *until the correction plan, item 11 included, is complete*.
+
+```
+item 11 needs features  ->  features are frozen until item 11 is done
+```
+
+That is a circular dependency in the plan, not a lack of effort. Resolving it is a decision for
+whoever owns the plan, and there are two honest options:
+
+1. **Narrow item 11** to "ingest what the engine supports, and report the denominator honestly",
+   which is what it does today, and mark it done on that definition.
+2. **Scope the freeze** to exclude the specific functions item 11 needs, treating test coverage
+   as part of the correction work rather than as expansion.
+
+Either is defensible. Continuing to hold item 11 at "partial" while forbidding the only work that
+would complete it is not, because it makes the completion condition unreachable by construction.
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,
