@@ -183,16 +183,18 @@ anything merged so far.
 
 ## Do these next, in this order
 
-1. **Resumable scan.** The bounded filter re-reads overlapping prefixes because the scan cannot
-   resume mid-table. A cursor-based scan removes the overlap and is the last structural piece
-   before aggregates can stream without materialising their input.
-2. **Delete or replace the optimizer's only rule.** It is now subsumed by the table-backed scan
-   and cannot move a benchmark. A rule that cannot be measured should not stay in the tree
-   pretending to be an optimization. The off-switch and the equivalence test stay; they are what
-   item 8 asked for.
-3. **Widen SQLLogicTest.** `FROM (VALUES ...) v(x)` alone blocks 80 of 90 refusals; ten files is
-   a sample. `docs/UNSUPPORTED.md` is generated and ranked by leverage.
-4. **Finish removing boxing** from casts and unary operators.
+1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,
+   so a slice is O(1) and a read is neither a copy nor a per-cell variant match. This is the only
+   remaining path to item 6, and it is bounded: **22 pattern matches** on `Flat(ColumnData::...)`
+   and **13 direct constructions** need to become offset-aware. Three cheaper alternatives were
+   measured and are ruled out -- see the item 6 notes above.
+2. **Delete or replace the optimizer's only rule.** It is subsumed by the table-backed scan and
+   cannot move a benchmark. The off-switch and the equivalence test stay; they are what item 8
+   asked for.
+3. **Widen SQLLogicTest by implementing SQL functions, not parser work.** Probing showed
+   `FROM (VALUES ...) v(x)`, `::DECIMAL(w,s)` and trailing semicolons all parse; the 80 refusals
+   are unknown function names (`approx_quantile`, `log`, `coalesce`) and `COUNT(DISTINCT ...)`.
+   That is feature work, frozen until item 6 lands.
 
 ## Process lessons that cost real time
 
