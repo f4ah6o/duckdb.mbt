@@ -123,33 +123,17 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.passed,
     content=(
-      #|178
+      #|179
     ),
   )
-  // The move to 172/188 (pass 172, mismatch 0, unsupported 16, skip 69) is the
-  // `approx_quantile(x, [p1, p2, ...])` LIST form, plus the exact `quantile_cont` over DECIMAL it
-  // exposed. The list form alone moved nothing: the one step that asks for it also calls
-  // `quantile_cont(x, 0.5)` over a DECIMAL(4,1) column, which was refused because quantile_cont
-  // declared DOUBLE. DuckDB keeps the argument's DECIMAL type there (verified: DECIMAL(4,1) in,
-  // DECIMAL(4,1) out), so quantile_cont now does too and interpolates exactly; a percentile the
-  // DECIMAL cannot hold is still refused instead of rounded, which is where DuckDB truncates.
-  // The refusal row moved through three names before disappearing:
-  // "approx_quantile with a list of percentiles" -> "quantile_cont over DECIMAL(4,1)" -> gone.
-  // `quantile_cont(x, [p])` remains refused by name for the same element-type reason.
-  //
-  // The move to 174/190 (pass 174, mismatch 0, unsupported 16, skip 67) is the CASE type rule:
-  // an untyped NULL branch now adopts the other branches' type instead of forcing the first
-  // branch's type, so `CASE WHEN i < 64 THEN i WHEN i < 128 THEN NULL ... ELSE NULL END` is
-  // INTEGER as DuckDB says. That let count_execution_paths.test's CTAS and its `count(v)`
-  // query pass (96), and the window query behind it is now judged and refused as
-  // "parse: expected )" instead of being skipped: the refusal count is unchanged at 16, but
-  // two steps moved from skip to pass and one from skip to a named refusal.
-  //
-  // The move to 175/190 (pass 175, mismatch 0, unsupported 15, skip 67) is ordered floating SUM:
-  // `sum(x ORDER BY k)` now folds the group in that order instead of being refused, so
-  // test_sum.test's `sum(n ORDER BY ABS(n))` over (2^53, 1, 1, 0) is 2^53 + 2, which is what
-  // DuckDB answers. The unordered `sum(n)` stays 2^53, and the difference is the point.
-  // `AVG` over a floating type with an ORDER BY is still refused by name.
+  // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
+  // pass 178, mismatch 0, unsupported 13, skip 66 (judged 191). The merged tree measures pass
+  // 179, mismatch 0, unsupported 12, skip 66 (judged 191). The one judgeable step the branch
+  // adds is `approx_quantile(x, [p1, p2, ...])` with the exact `quantile_cont` over DECIMAL it
+  // needs (+1); `//` alone still closes no step, because the statement that uses it also needs
+  // a 1.6M-row `range()` and a LIST comparison. The branch's CASE NULL-arm widening and ordered
+  // floating `SUM` were independently implemented on main too, so main's implementation of each
+  // was kept rather than landing two.
   inspect(
     report.mismatched,
     content=(
@@ -159,7 +143,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|13
+      #|12
     ),
   )
   inspect(
