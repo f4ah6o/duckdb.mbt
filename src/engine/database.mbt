@@ -232,10 +232,18 @@ fn execute_statement(
                 )
             }
           }
-          let value_column = eval_expr(unit, row[i])
+          // A literal needs no relation and no column: building one per cell made a
+          // 100 000-row load allocate 200 000 single-element relations.
+          let (scalar, scalar_type) = match row[i] {
+            Literal(value~, logical_type~) => (value, logical_type)
+            _ => {
+              let value_column = eval_expr(unit, row[i])
+              (value_column.value_at(0), value_column.logical_type)
+            }
+          }
           stored[target_index] = cast_scalar(
-            value_column.value_at(0),
-            value_column.logical_type,
+            scalar,
+            scalar_type,
             target.types[target_index],
           )
         }
