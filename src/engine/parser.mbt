@@ -487,6 +487,11 @@ fn parse_type(p : Parser) -> LogicalType {
   match p.peek().kind {
     Ident(word) => {
       ignore(p.bump())
+      let lower = word.to_lower()
+      // DECIMAL and NUMERIC take an optional (width, scale); DuckDB's default is DECIMAL(18,3).
+      if lower == "decimal" || lower == "numeric" {
+        return parse_decimal_type(p)
+      }
       match logical_type_from_keyword(word) {
         Some(t) => t
         None => {
@@ -919,4 +924,73 @@ fn parse_aggregate(p : Parser, func : AggFunc) -> Expr {
   let arg = parse_expr(p)
   p.expect_kind(RParen, ")")
   Aggregate(func~, arg=Some(arg), distinct~)
+}
+
+///|
+/// Parse the optional `(width, scale)` of DECIMAL, defaulting to DECIMAL(18,3).
+///
+/// The default matches DuckDB, so `CAST(1 AS DECIMAL)` and `CAST(1 AS DECIMAL(18,3))` mean the
+/// same thing rather than the first being an error.
+fn parse_decimal_type(p : Parser) -> LogicalType {
+  if p.peek().kind != LParen {
+    return Decimal(18, 3)
+  }
+  ignore(p.bump())
+  let width = parse_type_modifier(p, "DECIMAL width")
+  match p.peek().kind {
+    Comma => ignore(p.bump())
+    _ =>
+      p.fail(
+        EngineError::parse_at(
+          "expected a comma after the DECIMAL width",
+          p.peek().offset,
+        ),
+      )
+  }
+  let scale = parse_type_modifier(p, "DECIMAL scale")
+  match p.peek().kind {
+    RParen => ignore(p.bump())
+    _ =>
+      p.fail(
+        EngineError::parse_at(
+          "expected a closing paren after the DECIMAL scale",
+          p.peek().offset,
+        ),
+      )
+  }
+  Decimal(width, scale)
+}
+
+///|
+/// A non-negative whole number used as a type modifier.
+fn parse_type_modifier(p : Parser, what : String) -> Int32 {
+  match p.peek().kind {
+    Number(text) => {
+      ignore(p.bump())
+      match try_parse_int64(text) {
+        Some(value) =>
+          if value < 0L || value > 2147483647L {
+            p.fail(
+              EngineError::parse_at(what + " is out of range", p.peek().offset),
+            )
+            0
+          } else {
+            value.to_int()
+          }
+        None => {
+          p.fail(
+            EngineError::parse_at(
+              what + " must be a whole number",
+              p.peek().offset,
+            ),
+          )
+          0
+        }
+      }
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected " + what, p.peek().offset))
+      0
+    }
+  }
 }

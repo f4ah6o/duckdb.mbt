@@ -256,3 +256,31 @@ test "cast: decimal and hugeint are exact or refused" {
     content="5",
   )
 }
+
+///|
+/// The cast is reachable from SQL now that the parser knows the type names.
+///
+/// The previous test calls `cast_scalar` directly because `DECIMAL(w,s)` and `HUGEINT` used to be
+/// syntax errors. A cast nobody can spell is not a feature, however exact its implementation.
+test "cast: decimal and hugeint are spellable in SQL" {
+  let db = plan_fixture()
+  let decimal = match db.execute("select cast(3 as decimal(10,1)) as d") {
+    Ok(value) => value
+    Err(error) => fail("decimal cast failed: " + error.message())
+  }
+  inspect(decimal.types[0].sql_name(), content="DECIMAL(10,1)")
+  inspect(render(decimal), content="3.0")
+  let wide = match
+    db.execute("select cast(a as hugeint) as h from t where a = 3") {
+    Ok(value) => value
+    Err(error) => fail("hugeint cast failed: " + error.message())
+  }
+  inspect(wide.types[0].sql_name(), content="HUGEINT")
+  inspect(render(wide), content="3")
+  // The DuckDB default keeps `CAST(x AS DECIMAL)` meaningful rather than an error.
+  let defaulted = match db.execute("select cast(1 as decimal) as d") {
+    Ok(value) => value
+    Err(error) => fail("default decimal failed: " + error.message())
+  }
+  inspect(defaulted.types[0].sql_name(), content="DECIMAL(18,3)")
+}

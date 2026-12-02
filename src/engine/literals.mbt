@@ -12,6 +12,7 @@ pub fn logical_type_from_keyword(word : String) -> LogicalType? {
     "smallint" | "int2" => Some(SmallInt)
     "integer" | "int" | "int4" | "signed" => Some(Integer)
     "bigint" | "int8" | "long" => Some(BigInt)
+    "hugeint" | "int16" | "int128" => Some(HugeInt)
     "float" | "float4" | "real" => Some(Float)
     "double" | "float8" => Some(Double)
     "varchar" | "text" | "string" | "char" | "bpchar" => Some(Varchar)
