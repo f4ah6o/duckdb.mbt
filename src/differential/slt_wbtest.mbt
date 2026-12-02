@@ -319,10 +319,28 @@ test "sqllogictest: ingested files are classified" {
   // count, and distinctness is the engine's canonical value key, so NaN equals NaN and nested
   // lists compare structurally. Before: pass 1111, unsupported 856. After: pass 1124,
   // unsupported 843. mismatch stayed 0, skip did not move.
+  //
+  // THE MOVE TO 1200/1967 (pass 1200, mismatch 0, unsupported 767, skip 936) IS THE POST-MERGE
+  // MEASUREMENT of this branch on main 0e6de02 (PR #245). Before: pass 1124, mismatch 0,
+  // unsupported 843, skip 936. The +76 passes are three features developed against a base
+  // without #245: `printf`/`format` (+53, the shared specifier engine in format_spec.mbt --
+  // DuckDB routes both through PrintfResolveTypes and duckdb_fmt), `list_has_any`/`list_has_all`
+  // (+11, one `(T[], T[]) -> BOOLEAN` template whose NULL rules are not `=`'s rules), and
+  // `round(x, precision)` (+12). The round delta is only visible after the merge: every round
+  // call in the ingested corpus is `round(jaccard(...), n)`, so on this branch's original base
+  // those 12 steps were still refused on jaccard; #245 landed jaccard, and round supplies the
+  // second half of that unlock. No step was relabelled: each delta was measured against main.
+  //
+  // The three `%10d`/`%*d`/`{:10d}` padded cells needed no oracle override after the merge. The
+  // branch recorded them in oracle_text_overrides.json because the generator it was built
+  // against trimmed every expected cell; #245 fixed the generator to keep cells verbatim (the
+  // fix test_trim.test requires), so the committed .test files already carry the padding and
+  // those overrides' recorded `upstream_rows` no longer match. They were dropped rather than
+  // force-applied, and the regenerated corpus is byte-identical to main's.
   inspect(
     report.passed,
     content=(
-      #|1124
+      #|1200
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -342,7 +360,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|843
+      #|767
     ),
   )
   inspect(
