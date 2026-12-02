@@ -10,47 +10,57 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2478 pass=2097 mismatch=0 unsupported=381 skip=1103
+SQLLOGICTEST judged=2478 pass=2006 mismatch=0 unsupported=472 skip=1103
 SLTCORPUS files=123
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `scalar function` | 84 | 9 | `SELECT s, HASH(s) FROM structs` |
-| `scalar function: decimal division` | 41 | 1 | `SELECT decimal_division(10.00, 4.00);` |
+| `scalar function` | 100 | 14 | `select min_by(arg, val, NULL) from t1;` |
+| `scalar function: regex` | 52 | 2 | `SELECT regexp_extract('foobarbaz', 'b..')` |
+| `scalar function: decimal division` | 51 | 1 | `SELECT decimal_division(10.00, 4.00);` |
 | `parse: unexpected trailing input` | 30 | 4 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
-| `scalar function: regex` | 29 | 2 | `SELECT regexp_extract('foobarbaz', 'b..')` |
 | `scalar function: grapheme` | 24 | 2 | `SELECT RIGHT_GRAPHEME('abcd', 0), RIGHT_GRAPHEME('abc', 1), RIGHT_GRAPHEME('abc', 2), RIGHT_GRAPHEME('abc', 3), RIGHT_GRAPHEME('abc', 4)` |
 | `operator: regex match` | 22 | 2 | `SELECT 'abc' ~ 'b'` |
-| `operator: SIMILAR TO` | 18 | 1 | `SELECT 'aaa' SIMILAR TO 'bbb'` |
+| `operator: SIMILAR TO` | 19 | 1 | `SELECT 'aaa' SIMILAR TO 'bbb'` |
+| `scalar function: trim/pad/translate` | 17 | 3 | `select LPAD()` |
+| `star expression modifiers` | 14 | 1 | `SELECT * LIKE 'col%' FROM integers` |
 | `parse: unknown type name 'VARIANT'` | 13 | 1 | `SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT sta` |
 | `scalar function: non-ASCII case mapping` | 11 | 2 | `select UPPER('áaaá'), UPPER('ö'), LOWER('S̈'), UPPER('ω')` |
-| `star expression modifiers` | 11 | 1 | `SELECT * LIKE 'col%' FROM integers` |
 | `parse: unknown type name 'UUID'` | 10 | 1 | `SELECT '00000000-0000-0000-0000-000000000000'::UUID::UHUGEINT;` |
 | `rowid` | 8 | 5 | `select i, coalesce(rowid+i, rowid) from tbl ORDER BY rowid;` |
 | `operator: ILIKE` | 4 | 2 | `SELECT 'MÜHLEISEN' ILIKE 'mühleisen'` |
 | `parse: malformed date or timestamp literal 'infinity'` | 4 | 1 | `SELECT LEAST(DATE '1992-01-01', DATE '1994-02-02', DATE '1991-01-01', DATE 'infinity', DATE '-infinity')` |
 | `ROW constructor` | 4 | 1 | `SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);` |
 | `temporal cast` | 4 | 1 | `SELECT list_unique(['2021-08-20'::DATE])` |
+| `a window function in a grouped query` | 3 | 1 | `SELECT g, sum(sum(v)) OVER () FROM t GROUP BY ALL ORDER BY g;` |
+| `aggregate state functions` | 3 | 1 | `SELECT finalize(to_aggregate_state(100000000000000000000000000000000000000, 'sum', ['DECIMAL(38,2)']))::DOUBLE;` |
+| `list containment over a non-LIST operand` | 3 | 1 | `select 'hello' && l1 from tbl;` |
 | `parse: expected )` | 3 | 3 | `SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c');` |
 | `qualified star expression` | 3 | 1 | `SELECT t1.* LIKE 'col%' FROM t1, t2` |
 | `scalar function: bitwise` | 3 | 2 | `select bit_count(t), bit_count(s), bit_count(i), bit_count(b), bit_count(h) from bits` |
+| `scalar function: concat_ws` | 3 | 1 | `select CONCAT_WS()` |
+| `scalar function: list functions` | 3 | 1 | `SELECT list_unique()` |
 | `scalar function: STATS (VARIANT)` | 3 | 1 | `SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)` |
-| `a window function in a grouped query` | 2 | 1 | `SELECT g, sum(sum(v)) OVER () FROM t GROUP BY ALL ORDER BY g;` |
+| `window function fill` | 3 | 1 | `SELECT i, fill(x) OVER (ORDER BY i) FROM (VALUES (1, 0::HUGEINT), (2, '-85070591730234615865843651857942052864'::HUGEINT), (3, NULL)) t(i, x) ORDER BY i` |
 | `arithmetic and comparison over LIST` | 2 | 2 | `select case when i=[1] then [3] else [4] end from a` |
 | `BLOB literal` | 2 | 2 | `SELECT format('{}', BLOB '\x00hello')` |
 | `CASE with a base expression` | 2 | 2 | `SELECT MIN ( DISTINCT + CAST ( NULL AS INTEGER ) ) * COUNT ( * ) * - + 16 * CASE + + AVG ( ALL 97 ) WHEN ( + NULLIF ( SUM ( CAST ( NULL AS REAL ) ), 6 ) ) THEN ` |
 | `parse: expected a struct field name string` | 2 | 1 | `SELECT list_concat([{a: 1}, {a: 2}], [{a: 3}, {a: 4}])` |
 | `parse: unknown type name 'TIMESTAMP_S'` | 2 | 2 | `SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WH` |
 | `scalar function: edit distance` | 2 | 1 | `SELECT editdist3('hallo', 'hello')` |
+| `SELECT * with GROUP BY` | 2 | 1 | `SELECT * FROM tbl GROUP BY DEFAULT` |
 | `SELECT DISTINCT` | 2 | 2 | `SELECT DISTINCT - col2 AS col2 FROM tab1 WHERE NOT 18 BETWEEN NULL AND ( + col0 * + CAST ( NULL AS INTEGER ) + - 3 / col2 ) OR NOT col0 BETWEEN col2 + + col1 AN` |
 | `TIME literal` | 2 | 2 | `SELECT format('{} {} = {}', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')` |
-| `window function fill` | 2 | 1 | `SELECT i, fill(x) OVER (ORDER BY i) FROM (VALUES (1, 0::HUGEINT), (2, '-85070591730234615865843651857942052864'::HUGEINT), (3, NULL)) t(i, x) ORDER BY i` |
-| `aggregate state functions` | 1 | 1 | `SELECT finalize(to_aggregate_state(99999999999999999999999999999999999999, 'sum', ['DECIMAL(38,2)']));` |
+| `window function rank` | 2 | 1 | `SELECT g, sum(v), rank() OVER (ORDER BY sum(v)) FROM t GROUP BY ALL ORDER BY g;` |
+| `a two-argument aggregate as a window function` | 1 | 1 | `SELECT id,        approx_top_k(x, k) OVER (          ORDER BY id          ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING          EXCLUDE CURRENT ROW ` |
+| `an aggregate with a second argument` | 1 | 1 | `SELECT AVG(1, 2, 3)` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
 | `CASE branches of different types` | 1 | 1 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
+| `concat with a LIST argument` | 1 | 1 | `SELECT concat([42], [84], 'str')` |
 | `current_setting` | 1 | 1 | `SELECT current_setting('regex_match_operator_semantics')` |
 | `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
+| `equi_width_bins over VARCHAR and VARCHAR` | 1 | 1 | `SELECT equi_width_bins('a'::VARCHAR, 'z'::VARCHAR, 2, true)` |
 | `IN (subquery)` | 1 | 1 | `SELECT s FROM t1 UNION ALL SELECT s FROM t2 ORDER BY s IN (SELECT s FROM t2 WHERE i = 2) DESC, s` |
 | `list of FLOAT` | 1 | 1 | `SELECT list_unique([1::float, 'nan'::float, 'nan'::float]);` |
 | `parenthesised FROM source` | 1 | 1 | `select x, count(*) as c from ((select * from (values(1),(2),(2),(3),(3),(3),(4),(4),(4),(4)) s(x) except all select * from (values(1),(3),(3)) t(x)) intersect a` |
@@ -77,11 +87,11 @@ SLTCORPUS files=123
 | `set operation with different column types` | 1 | 1 | `SELECT 1 UNION ALL SELECT 'asdf'` |
 | `SET order_by_non_integer_literal` | 1 | 1 | `SET order_by_non_integer_literal=true` |
 | `SET regex_match_operator_semantics` | 1 | 1 | `SET regex_match_operator_semantics = 'full'` |
-| `window function rank` | 1 | 1 | `SELECT g, sum(v), rank() OVER (ORDER BY sum(v)) FROM t GROUP BY ALL ORDER BY g;` |
+| `window function lag` | 1 | 1 | `SELECT g, sum(v) AS s, lag(sum(v)) OVER (ORDER BY g) FROM t GROUP BY ALL;` |
 
 ## How to read this
 
-judged=2478, of which 381 were refused. 1103 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2478, of which 472 were refused. 1103 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several
