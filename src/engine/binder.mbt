@@ -343,7 +343,14 @@ fn aggregate_result_type_from(
 ) -> LogicalType {
   match func {
     AggFunc::Count => BigInt
-    AggFunc::Avg => Double
+    // DuckDB's `AVG` over an INTERVAL keeps the INTERVAL type, and so must this: the average
+    // is DuckDB's fieldwise division (see `avg_interval`), not a DOUBLE the caller would then
+    // have to reinterpret as months, days and microseconds.
+    AggFunc::Avg =>
+      match arg_type {
+        Some(Interval) => Interval
+        _ => Double
+      }
     // DuckDB's `quantile_cont` over a DECIMAL keeps that DECIMAL type (verified: DECIMAL(4,1) in,
     // DECIMAL(4,1) out). Every other numeric argument is averaged in DOUBLE, which is what the
     // engine has always done. Keeping the exact type for DECIMAL is what lets the exact
