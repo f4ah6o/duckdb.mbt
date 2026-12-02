@@ -126,6 +126,16 @@ test "sqllogictest: ingested files are classified" {
       #|178
     ),
   )
+  // The move to 172/188 (pass 172, mismatch 0, unsupported 16, skip 69) is the
+  // `approx_quantile(x, [p1, p2, ...])` LIST form, plus the exact `quantile_cont` over DECIMAL it
+  // exposed. The list form alone moved nothing: the one step that asks for it also calls
+  // `quantile_cont(x, 0.5)` over a DECIMAL(4,1) column, which was refused because quantile_cont
+  // declared DOUBLE. DuckDB keeps the argument's DECIMAL type there (verified: DECIMAL(4,1) in,
+  // DECIMAL(4,1) out), so quantile_cont now does too and interpolates exactly; a percentile the
+  // DECIMAL cannot hold is still refused instead of rounded, which is where DuckDB truncates.
+  // The refusal row moved through three names before disappearing:
+  // "approx_quantile with a list of percentiles" -> "quantile_cont over DECIMAL(4,1)" -> gone.
+  // `quantile_cont(x, [p])` remains refused by name for the same element-type reason.
   inspect(
     report.mismatched,
     content=(

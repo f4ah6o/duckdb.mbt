@@ -76,6 +76,13 @@ pub(all) enum AggFunc {
   /// is exact rather than a sketch estimate. That is a deliberate semantic deviation, recorded in
   /// docs/HANDOFF.md: the name promises an approximation, and this returns the precise answer.
   ApproxQuantile(Double)
+  /// `approx_quantile(expr, [p1, p2, ...])`: one exact quantile per percentile, as a LIST.
+  ///
+  /// DuckDB returns a LIST from the list form, with the argument's type as the element type. The
+  /// same semantic deviation as the scalar form applies and is stated again on purpose: this is
+  /// the EXACT quantile for every percentile, not a t-digest sketch. The returned list has one
+  /// element per percentile in the order the percentiles were written.
+  ApproxQuantileList(Array[Double])
   /// `arg_max(value, key)`: the `value` from the row whose `key` is greatest.
   ArgMax
   /// `arg_min(value, key)`: the `value` from the row whose `key` is least.

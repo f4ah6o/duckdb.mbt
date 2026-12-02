@@ -344,13 +344,28 @@ fn aggregate_result_type_from(
   match func {
     AggFunc::Count => BigInt
     AggFunc::Avg => Double
-    AggFunc::QuantileCont(_) => Double
+    // DuckDB's `quantile_cont` over a DECIMAL keeps that DECIMAL type (verified: DECIMAL(4,1) in,
+    // DECIMAL(4,1) out). Every other numeric argument is averaged in DOUBLE, which is what the
+    // engine has always done. Keeping the exact type for DECIMAL is what lets the exact
+    // interpolation run without turning the value into a DOUBLE.
+    AggFunc::QuantileCont(_) =>
+      match arg_type {
+        Some(Decimal(width, scale)) => Decimal(width, scale)
+        _ => Double
+      }
     // DuckDB's `approx_quantile` returns the argument's own type (a DECIMAL argument gives a
     // DECIMAL result), and this implementation keeps the exact value, so it does here too.
     AggFunc::ApproxQuantile(_) =>
       match arg_type {
         Some(type_) => type_
         None => BigInt
+      }
+    // The list form of `approx_quantile` returns a LIST whose element type is the argument's,
+    // which is what DuckDB reports (`approx_quantile(DECIMAL, [0.5])` is `DECIMAL[]`).
+    AggFunc::ApproxQuantileList(_) =>
+      match arg_type {
+        Some(type_) => List(type_)
+        None => List(BigInt)
       }
     AggFunc::Sum =>
       match arg_type {
@@ -478,7 +493,8 @@ fn bind_aggregate_order_by(
     | AggFunc::MinN(_)
     | AggFunc::MaxN(_)
     | AggFunc::QuantileCont(_)
-    | AggFunc::ApproxQuantile(_) => ()
+    | AggFunc::ApproxQuantile(_)
+    | AggFunc::ApproxQuantileList(_) => ()
     AggFunc::ArgMax | AggFunc::ArgMin =>
       raise EngineError::NotSupported(
         feature="ORDER BY inside arg_max/arg_min",

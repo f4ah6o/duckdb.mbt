@@ -90,6 +90,31 @@ fn eval_aggregate(
       match argument {
         None => Scalar::Null
         Some(column) => {
+          // A DECIMAL argument keeps its own exact type, which is what DuckDB returns, so it is
+          // answered by the exact-quantile path rather than by the DOUBLE one below. The
+          // interpolation rule is the same one `approx_quantile` uses: an interpolated percentile
+          // that the DECIMAL cannot hold is refused instead of rounded.
+          if column.logical_type is Decimal(_, _) {
+            let collected : Array[Scalar] = []
+            for row in rows {
+              if column.validity.is_valid(row) {
+                let value = column.value_at(row)
+                if !value.is_null() {
+                  collected.push(value)
+                }
+              }
+            }
+            return if collected.is_empty() {
+              Scalar::Null
+            } else {
+              exact_quantile_scalar(
+                collected,
+                percentile,
+                column.logical_type,
+                call="quantile_cont",
+              )
+            }
+          }
           // `quantile_cont` is declared to return DOUBLE, which is why the argument is converted to
           // one. That is exact for FLOAT/DOUBLE and for integers up to 2^53; it cannot represent a
           // DECIMAL(38,2), and collecting only the floating variants left
@@ -180,7 +205,59 @@ fn eval_aggregate(
           if collected.is_empty() {
             Scalar::Null
           } else {
-            exact_quantile_scalar(collected, percentile, column.logical_type)
+            exact_quantile_scalar(
+              collected,
+              percentile,
+              column.logical_type,
+              call="approx_quantile",
+            )
+          }
+        }
+      }
+    AggFunc::ApproxQuantileList(percentiles) =>
+      match argument {
+        None => Scalar::Null
+        Some(column) => {
+          // Same definition, same deviation, same argument-type rule as the scalar form; see
+          // `AggFunc::ApproxQuantile` in ast.mbt and the note in docs/HANDOFF.md.
+          let ordered = match column.logical_type {
+            Null => true
+            type_ => type_.is_numeric()
+          }
+          if !ordered {
+            raise EngineError::NotSupported(
+              feature="approx_quantile over " + column.logical_type.sql_name(),
+              detail="only numeric arguments are implemented; the exact quantile needs an order this type does not have yet",
+            )
+          }
+          let collected : Array[Scalar] = []
+          for row in rows {
+            if column.validity.is_valid(row) {
+              let value = column.value_at(row)
+              if !value.is_null() {
+                collected.push(value)
+              }
+            }
+          }
+          if collected.is_empty() {
+            Scalar::Null
+          } else {
+            // Sort once and interpolate every percentile from the same order, rather than
+            // re-sorting the group once per percentile.
+            let sorted = collected.copy()
+            scalar_sort(sorted)
+            let values : Array[Scalar] = []
+            for percentile in percentiles {
+              values.push(
+                exact_quantile_sorted(
+                  sorted,
+                  percentile,
+                  column.logical_type,
+                  call="approx_quantile",
+                ),
+              )
+            }
+            Scalar::List(values)
           }
         }
       }
@@ -1368,9 +1445,23 @@ fn exact_quantile_scalar(
   values : Array[Scalar],
   percentile : Double,
   logical_type : LogicalType,
+  call~ : String,
 ) -> Scalar raise EngineError {
   let sorted = values.copy()
   scalar_sort(sorted)
+  exact_quantile_sorted(sorted, percentile, logical_type, call~)
+}
+
+///|
+/// The interpolation step of `exact_quantile_scalar`, over an already-sorted group.
+///
+/// Split out so the list form sorts a group once and interpolates every percentile from it.
+fn exact_quantile_sorted(
+  sorted : Array[Scalar],
+  percentile : Double,
+  logical_type : LogicalType,
+  call~ : String,
+) -> Scalar raise EngineError {
   let n = sorted.length()
   let position = percentile * (n - 1).to_double()
   let low = position.to_int()
@@ -1397,7 +1488,8 @@ fn exact_quantile_scalar(
         left
       } else {
         raise EngineError::NotSupported(
-          feature="approx_quantile between two distinct " +
+          feature=call +
+            " between two distinct " +
             logical_type.sql_name() +
             " values",
           detail="the exact quantile falls between them and this type cannot hold it; only a percentile that lands on a value, or between equal neighbours, is returned",

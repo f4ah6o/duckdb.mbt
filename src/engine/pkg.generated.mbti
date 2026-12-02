@@ -104,6 +104,7 @@ pub(all) enum AggFunc {
   Avg
   QuantileCont(Double)
   ApproxQuantile(Double)
+  ApproxQuantileList(Array[Double])
   ArgMax
   ArgMin
   ArgMaxN(Int32)
