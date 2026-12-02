@@ -198,3 +198,24 @@ test "promotion: wide and scaled types are not narrowed" {
   inspect(promote_numeric(Integer, BigInt).sql_name(), content="BIGINT")
   inspect(promote_numeric(SmallInt, Integer).sql_name(), content="INTEGER")
 }
+
+///|
+/// Arithmetic over an aggregate is refused, explicitly.
+///
+/// `SUM(a) + 1` is not implemented: the aggregate path accepts bare aggregates and grouping keys,
+/// not expressions over them. DuckDB supports it, so this is a real gap -- and it must be a
+/// structured error, not a silently wrong answer.
+///
+/// Found while trying to assert the promotion fix end to end: the query that would have proved it
+/// cannot run yet, which is worth recording as the gap it is.
+test "aggregate expression is refused rather than answered wrongly" {
+  let db = plan_fixture()
+  match db.execute("select sum(a) + 1 as total from t") {
+    Ok(_) => fail("an unsupported aggregate expression was accepted")
+    Err(error) =>
+      inspect(
+        error.message(),
+        content="expression must be a grouping key or an aggregate in a grouped query",
+      )
+  }
+}
