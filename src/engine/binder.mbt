@@ -161,18 +161,33 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       column_from_scalars(type_, values)
     }
     BBinary(op, left, right, type_) => {
-      let l = eval_bound(rel, left)
-      let r = eval_bound(rel, right)
-      match binary_column_fast(op, l, r) {
+      // The literal check comes before either operand is evaluated. Evaluating a literal builds a
+      // full column of copies -- `a > 50000` allocated 100 000 of them -- and that allocation was
+      // most of the predicate's cost.
+      let literal = match (left, right) {
+        (_, BLiteral(Int(value), _)) =>
+          compare_column_int(op, eval_bound(rel, left), value, true)
+        (BLiteral(Int(value), _), _) =>
+          compare_column_int(op, eval_bound(rel, right), value, false)
+        _ => None
+      }
+      match literal {
         Some(column) => column
         None => {
-          let values : Array[Scalar] = []
-          for i = 0; i < rel.row_count; i = i + 1 {
-            values.push(
-              eval_binary_scalar(op, l.value_at(i), r.value_at(i), type_),
-            )
+          let l = eval_bound(rel, left)
+          let r = eval_bound(rel, right)
+          match binary_column_fast(op, l, r) {
+            Some(column) => column
+            None => {
+              let values : Array[Scalar] = []
+              for i = 0; i < rel.row_count; i = i + 1 {
+                values.push(
+                  eval_binary_scalar(op, l.value_at(i), r.value_at(i), type_),
+                )
+              }
+              column_from_scalars(type_, values)
+            }
           }
-          column_from_scalars(type_, values)
         }
       }
     }
@@ -212,4 +227,76 @@ fn coerce_pair(
   let left = if lt == common { l } else { BCast(l, common) }
   let right = if rt == common { r } else { BCast(r, common) }
   (left, right)
+}
+
+///|
+/// Compare a typed column against an integer constant without materialising the constant.
+///
+/// Returns `None` for shapes this does not handle, so the general path still decides those.
+fn compare_column_int(
+  op : BinaryOp,
+  column : Column,
+  literal : Int64,
+  literal_on_right : Bool,
+) -> Column? {
+  let apply = fn(left : Int64, right : Int64) -> Bool? {
+    match op {
+      Eq => Some(left == right)
+      NotEq => Some(left != right)
+      Lt => Some(left < right)
+      LtEq => Some(left <= right)
+      Gt => Some(left > right)
+      GtEq => Some(left >= right)
+      _ => None
+    }
+  }
+  match column.kind {
+    Flat(ColumnData::Int32(values)) => {
+      let n = values.length()
+      let out = Array::makei(n, fn(_) { false })
+      for i = 0; i < n; i = i + 1 {
+        let cell = values[i].to_int64()
+        let verdict = if literal_on_right {
+          apply(cell, literal)
+        } else {
+          apply(literal, cell)
+        }
+        match verdict {
+          Some(b) => out[i] = b
+          None => return None
+        }
+      }
+      Some(
+        Column::from_data_with_validity(
+          Boolean,
+          ColumnData::Bool(FixedArray::from_array(out)),
+          column.validity,
+        ),
+      )
+    }
+    Flat(ColumnData::Int64(values)) => {
+      let n = values.length()
+      let out = Array::makei(n, fn(_) { false })
+      for i = 0; i < n; i = i + 1 {
+        let cell = values[i]
+        let verdict = if literal_on_right {
+          apply(cell, literal)
+        } else {
+          apply(literal, cell)
+        }
+        match verdict {
+          Some(b) => out[i] = b
+          None => return None
+        }
+      }
+      Some(
+        Column::from_data_with_validity(
+          Boolean,
+          ColumnData::Bool(FixedArray::from_array(out)),
+          column.validity,
+        ),
+      )
+    }
+    _ => None
+  }
 }
