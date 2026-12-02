@@ -4,6 +4,15 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
   match expr {
     Aggregate(..) => true
     Call(args~, ..) => args.iter().any(fn(a) { contains_aggregate(a) })
+    Case(conditions~, results~, else_~) => {
+      let in_else = match else_ {
+        Some(value) => contains_aggregate(value)
+        None => false
+      }
+      conditions.iter().any(fn(c) { contains_aggregate(c) }) ||
+      results.iter().any(fn(r) { contains_aggregate(r) }) ||
+      in_else
+    }
     Unary(operand~, ..) => contains_aggregate(operand)
     Binary(left~, right~, ..) =>
       contains_aggregate(left) || contains_aggregate(right)

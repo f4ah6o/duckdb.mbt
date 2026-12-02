@@ -346,3 +346,18 @@ test "quantile_cont interpolates" {
   )
   inspect(text_of(run(db, "select quantile_cont(v, 1) from q")), content="4")
 }
+
+///|
+/// Searched `CASE` picks the first true WHEN, else the ELSE, else NULL.
+test "case when" {
+  let db = Database::new()
+  inspect(
+    text_of(run(db, "select case when 1 = 1 then 7 else 8 end")),
+    content="7",
+  )
+  inspect(
+    text_of(run(db, "select case when 1 = 2 then 7 else 8 end")),
+    content="8",
+  )
+  inspect(text_of(run(db, "select case when 1 = 2 then 7 end")), content="NULL")
+}

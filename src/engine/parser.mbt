@@ -746,6 +746,10 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
     String(_) => true
     _ => false
   }
+  if lower == "case" {
+    ignore(p.bump())
+    return parse_case(p)
+  }
   if (lower == "date" || lower == "timestamp") && follows_string {
     let text = match p.peek_at(1).kind {
       String(t) => t
@@ -1243,4 +1247,33 @@ fn literal_as_double(value : Scalar) -> Double? {
     }
     _ => None
   }
+}
+
+///|
+/// Parse `CASE WHEN cond THEN result ... [ELSE expr] END`.
+///
+/// The searched form only: `CASE x WHEN 1 THEN ...` needs an equality rewrite, so it is refused.
+fn parse_case(p : Parser) -> Expr {
+  if !p.at_keyword("when") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="CASE with a base expression",
+        detail="only `CASE WHEN <condition> THEN ...` is supported",
+      ),
+    )
+  }
+  let conditions : Array[Expr] = []
+  let results : Array[Expr] = []
+  while p.eat_keyword("when") {
+    conditions.push(parse_expr(p))
+    p.expect_keyword("then")
+    results.push(parse_expr(p))
+  }
+  let else_ : Expr? = if p.eat_keyword("else") {
+    Some(parse_expr(p))
+  } else {
+    None
+  }
+  p.expect_keyword("end")
+  Case(conditions~, results~, else_~)
 }

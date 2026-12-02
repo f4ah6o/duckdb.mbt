@@ -125,6 +125,7 @@ pub(all) enum BoundExpr {
   BBinary(BinaryOp, BoundExpr, BoundExpr, LogicalType)
   BCast(BoundExpr, LogicalType)
   BIsNull(BoundExpr, Bool)
+  BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
   BCall(String, Array[BoundExpr], LogicalType)
   BAggregate(AggFunc, BoundExpr?, Bool, LogicalType)
 }
@@ -229,6 +230,7 @@ pub(all) enum Expr {
   Cast(expr~ : Expr, target~ : LogicalType)
   IsNull(expr~ : Expr, negated~ : Bool)
   Call(name~ : String, args~ : Array[Expr])
+  Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
   Aggregate(func~ : AggFunc, arg~ : Expr?, distinct~ : Bool)
 }
 
