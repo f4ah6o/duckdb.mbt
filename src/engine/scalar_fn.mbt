@@ -253,6 +253,128 @@ pub fn scalar_type(
           }
       }
     }
+    // `overlay(string PLACING replacement FROM start [FOR count])` and
+    // `substring(string FROM start [FOR count])`. Their keyword spellings are rewritten into
+    // these calls by the parser, so one type rule covers both spellings.
+    "overlay" => {
+      if arity != 3 && arity != 4 {
+        raise EngineError::NotSupported(
+          feature="scalar function: overlay",
+          detail="overlay takes three or four arguments",
+        )
+      }
+      if !varchar_argument(arg_types[0]) || !varchar_argument(arg_types[1]) {
+        raise EngineError::NotSupported(
+          feature="scalar function: overlay",
+          detail="overlay takes a VARCHAR string and a VARCHAR replacement",
+        )
+      }
+      if !integer_argument_type(arg_types[2]) ||
+        (arity == 4 && !integer_argument_type(arg_types[3])) {
+        raise EngineError::NotSupported(
+          feature="scalar function: overlay",
+          detail="overlay's start and count must be integers",
+        )
+      }
+      Varchar
+    }
+    "substring" | "substr" => {
+      if arity != 2 && arity != 3 {
+        raise EngineError::NotSupported(
+          feature="scalar function: substring",
+          detail="substring takes two or three arguments",
+        )
+      }
+      if !varchar_argument(arg_types[0]) {
+        raise EngineError::NotSupported(
+          feature="scalar function: substring",
+          detail="substring takes a VARCHAR source",
+        )
+      }
+      if !integer_argument_type(arg_types[1]) ||
+        (arity == 3 && !integer_argument_type(arg_types[2])) {
+        raise EngineError::NotSupported(
+          feature="scalar function: substring",
+          detail="substring's start and count must be integers",
+        )
+      }
+      Varchar
+    }
+    // LIKE / ILIKE / GLOB. The parser rewrites the infix operators into these calls; the
+    // names contain a space so they cannot be written as identifiers, which is why a user
+    // cannot call them as functions (DuckDB exposes no such functions either).
+    "like operator" | "ilike operator" => {
+      if arity != 2 && arity != 3 {
+        raise EngineError::NotSupported(
+          feature="operator: LIKE",
+          detail="LIKE takes a pattern and an optional escape argument",
+        )
+      }
+      if !varchar_argument(arg_types[0]) || !varchar_argument(arg_types[1]) {
+        raise EngineError::NotSupported(
+          feature="operator: LIKE",
+          detail="LIKE requires VARCHAR operands; DuckDB binds no implicit cast to VARCHAR here",
+        )
+      }
+      if arity == 3 && !varchar_argument(arg_types[2]) {
+        raise EngineError::NotSupported(
+          feature="operator: LIKE",
+          detail="LIKE's ESCAPE argument must be VARCHAR",
+        )
+      }
+      Boolean
+    }
+    "glob operator" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="operator: GLOB",
+          detail="GLOB takes exactly two arguments",
+        )
+      }
+      if !varchar_argument(arg_types[0]) || !varchar_argument(arg_types[1]) {
+        raise EngineError::NotSupported(
+          feature="operator: GLOB",
+          detail="GLOB requires VARCHAR operands",
+        )
+      }
+      Boolean
+    }
+    "chr" => {
+      if arity != 1 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="chr takes exactly one argument",
+        )
+      }
+      if !integer_argument_type(arg_types[0]) {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="chr takes an integer code point",
+        )
+      }
+      Varchar
+    }
+    "repeat" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="repeat takes exactly two arguments",
+        )
+      }
+      if !varchar_argument(arg_types[0]) {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="repeat takes a VARCHAR string",
+        )
+      }
+      if !integer_argument_type(arg_types[1]) {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="repeat's count must be an integer",
+        )
+      }
+      Varchar
+    }
     "typeof" => Varchar
     // Fuzzy string distance. DuckDB 2.0.1 binds these only for VARCHAR arguments -- an INTEGER
     // argument is a binder error, not an implicit cast -- and its answer is BIGINT counted in
@@ -806,6 +928,13 @@ fn scalar_apply_typed(
       }
       Scalar::String(out)
     }
+    "like operator" => like_value(args, false, "operator: LIKE")
+    "ilike operator" => like_value(args, true, "operator: ILIKE")
+    "glob operator" => glob_value(args)
+    "chr" => chr_value(args)
+    "repeat" => repeat_value(args)
+    "overlay" => overlay_value(args)
+    "substring" | "substr" => substring_value(args)
     "trim" => trim_value(args, true, true)
     "ltrim" => trim_value(args, true, false)
     "rtrim" => trim_value(args, false, true)

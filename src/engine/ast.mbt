@@ -8,6 +8,9 @@ pub(all) enum UnaryOp {
   Plus
   /// SQL NOT.
   Not
+  /// `~`: bitwise NOT. DuckDB keeps the operand's width — `~0::TINYINT` is -1 — so the
+  /// operator is typed by the operand's logical type, not always as BIGINT.
+  BitNot
 }
 
 ///|
@@ -43,6 +46,23 @@ pub(all) enum BinaryOp {
   And
   /// SQL OR (three-valued).
   Or
+  /// `||`: string concatenation, and LIST concatenation when both operands are LISTs.
+  Concat
+  /// `&`: bitwise AND. Integer operands only.
+  BitAnd
+  /// `|`: bitwise OR. Integer operands only.
+  BitOr
+  /// `<<`: left shift, refused where DuckDB refuses it: a negative operand, a count outside
+  /// the operand's width, or a result that does not fit the operand's type.
+  ShiftLeft
+  /// `>>`: arithmetic right shift. A count outside the operand width answers 0, as DuckDB does.
+  ShiftRight
+  /// `@>`: the left LIST contains every non-NULL element of the right LIST.
+  ListContains
+  /// `<@`: every non-NULL element of the left LIST is in the right LIST.
+  ListContainedBy
+  /// `&&`: the two LISTs have a common non-NULL element.
+  ListOverlaps
 }
 
 ///|
