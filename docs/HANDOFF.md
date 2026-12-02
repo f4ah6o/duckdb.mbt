@@ -313,6 +313,31 @@ percentile; `arg_max` cannot, because its second argument is itself an expressio
 So the next structural move is to pass a context down (relation for aggregates, database for scalar
 evaluation) rather than to add another function. Two of the three items become tractable at once.
 
+## Why `AggFunc::ArgMax(Expr)` cannot exist
+
+`ast.mbt:47` derives it explicitly:
+
+```moonbit
+#derive(Eq, Debug)
+pub(all) enum AggFunc { ... }
+```
+
+So any payload in `AggFunc` must implement `Eq` and `Debug`. `Double` does, which is why
+`QuantileCont(Double)` compiles. `Expr` does not implement either, which is why
+`ArgMax(Expr)` does not -- and adding those traits to a recursive enum is not a small change.
+
+The alternatives, with their real cost:
+
+| Approach | Cost |
+|---|---|
+| `Aggregate` gains `extra~ : Array[Expr]` | 28 construction sites; the general fix, also serves `approx_top_k` |
+| implement `Eq`/`Debug` for `Expr` | touches every variant of a recursive enum |
+| store the key as an index into the select list | fragile, and hides the expression from the binder |
+
+The first is the honest one: one field, and the compiler enumerates the sites. It is also what the
+`quantile_cont` shortcut avoided rather than solved -- that function needed a scalar, not an
+expression, so a payload was enough.
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,
