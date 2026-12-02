@@ -434,9 +434,12 @@ test "regex operators evaluate and JSON operators are refused by name" {
 test "type names: DuckDB types are refused by name, non-types stay parse errors" {
   let db = Database::new()
   let refused : Array[(String, String)] = [
-    // UUID used to head this list; it is implemented now (see uuid_wbtest.mbt), so the
-    // unimplemented-type list keeps only types this engine still refuses by name.
-    ("select null::variant", "type: VARIANT"),
+    // UUID used to head this list and VARIANT came after it; both are implemented now (see
+    // uuid_wbtest.mbt and variant_value_wbtest.mbt), so the unimplemented-type list keeps only
+    // types this engine still refuses by name. GEOMETRY takes the retired VARIANT row: it is a
+    // type the pinned oracle accepts, which is why the refusal is NotSupported and not a parse
+    // error.
+    ("select null::geometry", "type: GEOMETRY"),
     ("select null::JSON", "type: JSON"),
   ]
   for entry in refused {

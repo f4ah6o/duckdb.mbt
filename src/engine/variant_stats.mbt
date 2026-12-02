@@ -7,6 +7,9 @@
 /// whose field set depends on the expression's type. This engine has no statistics propagator,
 /// so it answers the one case where the answer is a property of the value itself: a CONSTANT
 /// expression. A non-constant argument is refused by name in the binder.
+///
+/// The VARIANT VALUE rules (cast in/out, comparison, display) are in variant_value.mbt; this file
+/// only decides which statistics a value has.
 
 ///|
 /// The statistics of a constant expression, as the VARIANT value `STATS` returns.

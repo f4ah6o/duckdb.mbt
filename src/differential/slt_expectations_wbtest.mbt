@@ -129,6 +129,6 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("uhugeint_multiply.test", 31, 0, 0, 34),
     ("union_aggregate.test", 7, 0, 0, 0),
     ("union_order_by_expression.test", 9, 0, 1, 2),
-    ("variant_cast_stats.test", 5, 0, 14, 0),
+    ("variant_cast_stats.test", 10, 0, 9, 0),
   ]
 }

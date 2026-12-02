@@ -197,19 +197,39 @@ test "stats: unsupported shapes are refused by name" {
     stats_refusal(db, "SELECT STATS(['héllo', 'abc'])"),
     content="scalar function: STATS over a non-ASCII string",
   )
-  // The VARIANT surface that is not implemented stays refused, and the cast does not become a
-  // plausible value.
+  // The VARIANT surface is a real value now (variant_value.mbt), so the two constructs that
+  // used to be refused here answer the oracle's value instead: a cast to VARCHAR is the
+  // variant's DISPLAY text, and two statistics objects compare through the OBJECT rank (their
+  // entries are walked in sorted key order). Both texts below are the oracle's own.
   inspect(
-    stats_refusal(db, "SELECT STATS([3, 4])::VARCHAR"),
-    content="CAST to or from VARIANT",
+    text_of(run(db, "SELECT STATS([3, 4])::VARCHAR")),
+    content="{'approx_unique': 1, 'child_stats': {'has_no_null': true, 'has_null': false, 'max': 4, 'min': 3}, 'has_no_null': true, 'has_null': false}",
   )
   inspect(
-    stats_refusal(db, "SELECT STATS([3, 4]) = STATS([3, 4])"),
-    content="comparison over VARIANT",
+    text_of(run(db, "SELECT STATS([3, 4]) = STATS([3, 4])")),
+    content="true",
   )
+  inspect(
+    text_of(run(db, "SELECT STATS([3, 4]) = STATS([3, 5])")),
+    content="false",
+  )
+  // STATS over a VARIANT argument is still refused: DuckDB reports the variant's SHREDDING
+  // statistics (shredding_state, fully_shredded, ...), a shape this engine has not pinned. The
+  // refusal moved from the parser's type name to this named gap.
   inspect(
     stats_refusal(db, "SELECT STATS(1::VARIANT)"),
-    content="type: VARIANT",
+    content="scalar function: STATS over VARIANT",
+  )
+  // The retired refusal rows move to constructs that are STILL refused, so the "named refusal"
+  // coverage is not lost with them: arithmetic over a variant and a cast from a variant back to
+  // a typed LIST both stay named.
+  inspect(
+    stats_refusal(db, "SELECT STATS([3, 4]) + 1"),
+    content="arithmetic over VARIANT",
+  )
+  inspect(
+    stats_refusal(db, "SELECT (([1, 2]::VARIANT))::INT[]"),
+    content="CAST from VARIANT to INTEGER[]",
   )
 }
 

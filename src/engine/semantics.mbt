@@ -427,7 +427,16 @@ fn cast_to_int(
 ) -> Scalar raise EngineError {
   match value {
     Bool(b) => Int(if b { 1L } else { 0L })
-    Int(i) => Int(i)
+    // An integer source is range-checked against the destination. Every integer width is stored
+    // in this engine's one 64-bit payload, so without the check a narrow target kept an
+    // out-of-range value: 300::TINYINT answered 300 where DuckDB raises a conversion error. The
+    // check is here, in the single CAST rule, rather than in any caller that noticed it.
+    Int(i) =>
+      if target == BigInt {
+        Int(i)
+      } else {
+        Int(checked_int_of_bigint(@big.BigInt::from_int64(i), target))
+      }
     // A floating source rounds half to EVEN and is then checked against the destination range
     // (oracle-checked: 2.5 -> 2, 3.5 -> 4, 1e19 -> error).
     Float(f) =>
@@ -633,18 +642,16 @@ pub fn cast_scalar(
   if from == Null && target is Struct(_) {
     return value
   }
-  // VARIANT: only the identity cast exists. Turning a variant into a concrete type needs
-  // DuckDB's variant unwrapping (a typed tag whose mismatch is a run-time error), and building
-  // one from a value needs the variant encoder; this engine has neither, so both directions are
-  // a named refusal instead of a guessed conversion.
-  if from == LogicalType::Variant || target == LogicalType::Variant {
-    if from == target {
-      return value
-    }
-    raise EngineError::NotSupported(
-      feature="CAST to or from VARIANT",
-      detail="this engine has VARIANT only as STATS(...)'s result type; a cast in either direction is not implemented",
-    )
+  // VARIANT: both directions are implemented, and both are pinned against 2.0.1. Into a variant
+  // every representable value wraps itself; out of one, a concrete target converts the CARRIED
+  // value (measured: ('1'::VARIANT)::BIGINT is 1) while VARCHAR takes the variant's display text
+  // (measured: (1::VARIANT)::VARCHAR is '1'). The rules live in variant_value.mbt next to the
+  // comparator, so a variant value and its order cannot drift apart.
+  if target == LogicalType::Variant {
+    return cast_to_variant(value)
+  }
+  if from == LogicalType::Variant {
+    return cast_from_variant(value, target)
   }
   // A LIST-to-LIST cast converts every element through the same scalar cast, which is what
   // DuckDB does: the element rule is the scalar rule, applied position by position. A cast the
@@ -864,13 +871,12 @@ pub fn cast_scalar(
           feature="CAST to STRUCT",
           detail="only the identity cast is implemented; a struct cast would have to align fields by name, which is not implemented",
         )
-      // Unreachable through the VARIANT check at the top of cast_scalar, and repeated here so a
-      // later path that enters at the target dispatch cannot fall into a temporal refusal and
-      // report the wrong missing feature.
+      // Unreachable: the VARIANT target is decided at the top of cast_scalar, before the
+      // LIST/STRUCT rules. The arm keeps the dispatch total and fails loudly if that invariant
+      // breaks, rather than answering a value that was never encoded.
       Variant =>
-        raise EngineError::NotSupported(
-          feature="CAST to or from VARIANT",
-          detail="only the identity cast is implemented",
+        raise EngineError::Internal(
+          message="a CAST to VARIANT bypassed the variant cast rule",
         )
       Blob =>
         match value {
@@ -1058,13 +1064,14 @@ fn compare_strings(left : String, right : String) -> Int32 {
 /// Compare two non-NULL scalars numerically, as text, or as booleans.
 fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
   match (left, right) {
-    // A VARIANT compares through DuckDB's typed variant order, which is not implemented. Refused
-    // by name instead of falling into the generic "cannot compare these two values" binder error,
-    // which would read as invalid SQL rather than as a missing feature.
+    // Two VARIANTs compare through DuckDB's own variant order: type rank first, value second
+    // (see variant_value.mbt). A variant beside a NON-variant operand is a binder problem, not a
+    // comparison rule: the binder coerces the other side to VARIANT, so a mixed pair here would
+    // mean that coercion was skipped. It fails loudly instead of inventing an order.
+    (Variant(_), Variant(_)) => compare_variant_values(left, right)
     (Variant(_), _) | (_, Variant(_)) =>
-      raise EngineError::NotSupported(
-        feature="comparison over VARIANT",
-        detail="VARIANT values compare through DuckDB's typed variant order, which this engine does not implement",
+      raise EngineError::Internal(
+        message="a VARIANT operand reached the comparison uncoerced",
       )
     // DuckDB orders lists lexicographically. That rule is not implemented, and sorting or MIN/MAX
     // must not fall back to comparing text, so a list operand is refused by name.
@@ -1266,6 +1273,11 @@ fn values_identical(left : Scalar, right : Scalar) -> Bool raise EngineError {
       let cb = b.mul(pow10_decimal(scale - sb))
       ca.compare(cb) == 0
     }
+    // Two variants are the same value exactly when the variant order puts them at the same
+    // place, which is how DuckDB answers IS NOT DISTINCT FROM over one (measured:
+    // (1::VARIANT) IS DISTINCT FROM (2::VARIANT) is true and 1::VARIANT IS NOT DISTINCT FROM
+    // 1.0::VARIANT is true).
+    (Variant(a), Variant(b)) => compare_variant_values(a, b) == 0
     // DuckDB treats NaN as equal to itself for both comparison and sorting; IEEE `==` does
     // not, so NaN is handled by name instead of by falling through to a false.
     (Float(a), Float(b)) => a == b || (a != a && b != b)
@@ -1855,10 +1867,11 @@ fn cast_from_unsigned(
         feature="CAST to STRUCT",
         detail="only the identity cast is implemented; a struct cast would have to align fields by name, which is not implemented",
       )
+    // Unreachable: the variant rules run before the unsigned cast path. Kept explicit so a later
+    // entry point cannot fall into a temporal refusal and report the wrong missing feature.
     Variant =>
-      raise EngineError::NotSupported(
-        feature="CAST to or from VARIANT",
-        detail="only the identity cast is implemented",
+      raise EngineError::Internal(
+        message="a CAST to VARIANT bypassed the variant cast rule",
       )
     Null | Unknown => reject_temporal(target)
   }

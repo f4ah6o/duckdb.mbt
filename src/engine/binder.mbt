@@ -263,6 +263,13 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
             detail=inner_type.sql_name() + " has no bitwise representation here",
           )
         }
+      } else if inner_type == LogicalType::Variant {
+        // Unary + and - over a VARIANT are DuckDB's BIGINT functions: measured on 2.0.1,
+        // typeof(+1::VARIANT), typeof(-1::VARIANT) and typeof(-(1.5::VARIANT)) are all BIGINT
+        // (and -(TRUE::VARIANT) is -1), so the operand is converted to BIGINT and the ordinary
+        // integer rule applies -- including its conversion errors, which -(('a')::VARIANT)
+        // raises exactly like DuckDB.
+        BigInt
       } else {
         inner_type
       }
@@ -1332,6 +1339,23 @@ fn coerce_pair(
   let rt = r.bound_type()
   if lt == rt || lt == Null || rt == Null {
     return (l, r)
+  }
+  // A VARIANT operand absorbs its partner for a COMPARISON: DuckDB casts the other side to
+  // VARIANT and compares the two dynamically typed values (measured: 1::VARIANT = 1 is true).
+  // Only the comparison operators take this rule -- arithmetic over a variant is a different,
+  // unimplemented feature and is refused by name in binary_result_type rather than silently
+  // turning into a variant-to-variant operator.
+  let comparison = match op {
+    Eq | NotEq | Lt | LtEq | Gt | GtEq => true
+    _ => false
+  }
+  if comparison {
+    if lt == LogicalType::Variant {
+      return (l, BCast(r, LogicalType::Variant))
+    }
+    if rt == LogicalType::Variant {
+      return (BCast(l, LogicalType::Variant), r)
+    }
   }
   // Two structs that differ only in a NULL field type compare after the narrower one adopts the
   // wider type. The cast changes no value (type_cast_is_exact), which is what makes the pair

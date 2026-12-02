@@ -228,6 +228,15 @@ fn scalar_type_for_call(
       match arg_types[0] {
         List(inner) => inner
         Varchar | Null | Unknown => Varchar
+        // A VARIANT can hold a LIST and DuckDB extracts from it, answering a VARIANT. That rule
+        // is not a plain list rule: measured on 2.0.1, index 0 is a BINDER error for a variant
+        // array and a negative index an INVALID INPUT error, while a plain LIST answers NULL and
+        // counts from the end. Refused by name so it is not silently answered by the LIST rule.
+        Variant =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list index over VARIANT",
+            detail="DuckDB extracts a LIST from a variant with variant-specific index errors (0 is a binder error, a negative index an invalid-input error); this engine does not implement that rule",
+          )
         other =>
           raise EngineError::NotSupported(
             feature="scalar function: list functions",

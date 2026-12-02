@@ -45,17 +45,10 @@ pub fn binary_result_type(
             right.sql_name(),
         )
       }
-    Eq | NotEq | Lt | LtEq | Gt | GtEq => {
-      // VARIANT comparison is a DuckDB FEATURE this engine does not implement (the oracle
-      // answers 1::VARIANT = 1::VARIANT as true). It is a named refusal rather than a binder
-      // error, because a binder error would make a `statement error` step look like a correct
-      // rejection of invalid SQL.
-      if left == LogicalType::Variant || right == LogicalType::Variant {
-        raise EngineError::NotSupported(
-          feature="comparison over VARIANT",
-          detail="VARIANT values compare through DuckDB's typed variant order, which this engine does not implement",
-        )
-      }
+    Eq | NotEq | Lt | LtEq | Gt | GtEq =>
+      // A VARIANT compares through DuckDB's variant order (rank first, value second); the binder
+      // coerces the other operand to VARIANT, so `1::VARIANT = 1` is a comparison of two
+      // variants. comparable() accepts the pair and the evaluator does the rest.
       if comparable(left, right) {
         Boolean
       } else {
@@ -66,7 +59,6 @@ pub fn binary_result_type(
             right.sql_name(),
         )
       }
-    }
     Add | Subtract | Multiply | Divide | IntDivide | Modulo => {
       // BIGNUM is stored, printed and compared exactly, but no operator over it is implemented.
       // Refused by name: BIGNUM is not in the numeric family, and routing it through promotion
@@ -75,6 +67,15 @@ pub fn binary_result_type(
         raise EngineError::NotSupported(
           feature="arithmetic over BIGNUM",
           detail="BIGNUM values are exact; +, -, *, /, // and % over them are not implemented",
+        )
+      }
+      // DuckDB implements arithmetic over VARIANT by resolving the run-time numeric type
+      // (measured: 1::VARIANT + 1 is 2). That resolution is not this engine's numeric promotion,
+      // so the operator is refused by name instead of inventing a result type.
+      if left == LogicalType::Variant || right == LogicalType::Variant {
+        raise EngineError::NotSupported(
+          feature="arithmetic over VARIANT",
+          detail="DuckDB resolves a variant's run-time numeric type for +, -, *, /, // and %; this engine does not, so the operator is refused rather than given a guessed type",
         )
       }
       // An untyped NULL beside an INTEGER takes the integer's type: oracle-checked against
@@ -262,7 +263,12 @@ fn bignum_comparable(type_ : LogicalType) -> Bool {
 
 ///|
 fn comparable(left : LogicalType, right : LogicalType) -> Bool {
-  if left.is_numeric() && right.is_numeric() {
+  if left == LogicalType::Variant || right == LogicalType::Variant {
+    // Every type this engine can represent is encodable as a VARIANT (and a NULL beside one keeps
+    // DuckDB's NULL answer), so a pair with a variant on either side is comparable: the binder
+    // casts the other side to VARIANT and the two values compare dynamically.
+    true
+  } else if left.is_numeric() && right.is_numeric() {
     true
   } else if left == Bignum || right == Bignum {
     // BIGNUM compares exactly with another BIGNUM or with any integer type: both sides are exact
@@ -335,11 +341,20 @@ fn or_scalar(left : Scalar, right : Scalar) -> Scalar {
 /// Apply a unary operator to one scalar.
 fn eval_unary_scalar(op : UnaryOp, value : Scalar) -> Scalar raise EngineError {
   match op {
-    Plus => value
+    // Unary +/- over a VARIANT are BIGINT functions in DuckDB (measured: typeof(+1::VARIANT) and
+    // typeof(-(1.5::VARIANT)) are BIGINT), so the carried value is converted first and the
+    // ordinary integer rule decides the rest.
+    Plus =>
+      match value {
+        Variant(_) => cast_from_variant(value, BigInt)
+        _ => value
+      }
     Not => not_scalar(value)
     BitNot => eval_bit_not_scalar(value)
     Negate =>
       match value {
+        Variant(_) =>
+          eval_unary_scalar(Negate, cast_from_variant(value, BigInt))
         Int(v) =>
           if v == -9223372036854775808L {
             raise EngineError::InvalidInput(message="BIGINT out of range")
