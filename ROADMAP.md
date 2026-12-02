@@ -16,8 +16,8 @@ either backed by a test or marked as not done.
 | 4 | Comparator self-verification | **done** | ten injected faults, each asserted to fail; one control asserted to pass |
 | 5 | Unified oracle version | **done** | recordings and the live lane are both DuckDB 2.0.1; the 1.5.6 lane classifies differences per case |
 | 12 | Benchmark baseline | **done** | `benchmarks/baseline.json`, `BENCHMARKS.md` |
-| 6 | Typed columnar storage | **partial** | relations are typed columns; predicate and aggregate boxing removed (2.96x, 5.0x). Cast and unary still build a `Scalar` per row |
-| 7 | Independent binder | **partial** | `bind_expr` resolves names and types before execution for WHERE, projection, ORDER BY and aggregate items. Implicit casts are still applied during evaluation |
+| 6 | Typed columnar storage | **partial** | relations are typed columns; predicate and aggregate boxing removed (2.96x, 5.0x). Decimal columns hold one `BigInt` per row, so a mixed-type filter is 4.5x slower than a homogeneous one -- that is the remaining cost, and a cast fast path does not address it |
+| 7 | Independent binder | **done** | `bind_expr` resolves names and result types, and coerces mixed-type operands to one type before execution (#154). Verified by asserting operand types after binding rather than result values, because per-row coercion is not visible in a value |
 | 8 | Logical and physical plans | **partial** | `LogicalPlan` lowered by `compile_physical`; the AST path survives as `execute_reference`. No optimizer, so optimized-vs-unoptimized verification is not meaningful yet |
 | 9 | Pull-based vectorised execution | **partial** | `Database::stream` + `next_chunk()` for scan/filter/limit. GROUP BY consumes its input whole then emits in chunks; ORDER BY, DISTINCT and OFFSET still refuse |
 | 10 | O(n log n) sort | **done** | stable merge sort; 283x on the previous worst case |
