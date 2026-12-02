@@ -550,6 +550,25 @@ fn parse_select_item(p : Parser) -> SelectItem {
 }
 
 ///|
+/// Whether the next tokens start a COLUMNS star expression at the front of a call argument:
+/// `COLUMNS(...)` or `*COLUMNS(...)`.
+///
+/// The two-token lookahead is what keeps a column literally named `columns` working as an
+/// argument; only the `(` makes it the star form.
+fn at_columns_star_argument(p : Parser) -> Bool {
+  if p.at_keyword("columns") && p.peek_at(1).kind == LParen {
+    return true
+  }
+  if p.at_kind(Star) {
+    return match p.peek_at(1).kind {
+      Ident(word) => word.to_lower() == "columns" && p.peek_at(2).kind == LParen
+      _ => false
+    }
+  }
+  false
+}
+
+///|
 fn parse_optional_alias(p : Parser) -> String? {
   if p.eat_keyword("as") {
     match p.peek().kind {
@@ -1101,6 +1120,38 @@ fn parse_comparison(p : Parser) -> Expr {
         // the regexp scalar functions, which own every semantic decision; the parser only
         // decides partial vs full (the session setting) and case sensitivity.
         parse_regex_match(p, left)
+      } else if p.at_kind(DoubleTilde) ||
+        p.at_kind(DoubleTildeStar) ||
+        p.at_kind(NotDoubleTilde) ||
+        p.at_kind(NotDoubleTildeStar) {
+        // DuckDB's symbolic LIKE family: `~~` is LIKE, `~~*` is ILIKE, and the `!` forms are
+        // their negations. They are the same operators as the keywords, not a separate feature.
+        let negated = p.at_kind(NotDoubleTilde) || p.at_kind(NotDoubleTildeStar)
+        let keyword = if p.at_kind(DoubleTildeStar) ||
+          p.at_kind(NotDoubleTildeStar) {
+          "ilike"
+        } else {
+          "like"
+        }
+        ignore(p.bump())
+        // The POSITIVE symbolic forms take ESCAPE (`'a%' ~~ 'a!%' ESCAPE '!'` is true on
+        // 2.0.1); the NEGATED ones have no three-argument overload there, so an ESCAPE after
+        // one must stay DuckDB's binder error instead of becoming a different call.
+        parse_like_operator(p, left, keyword, negated, !negated)
+      } else if p.at_kind(LtMinusGt) || p.at_kind(LtEqGt) {
+        // `<->` is list_distance and `<=>` is list_cosine_distance, over two lists. Both are
+        // DuckDB features this engine does not implement, so they are refused by NAME rather
+        // than surfacing as "expected an expression" at the token after the operator.
+        // Measured on 2.0.1: `[1.0, 2.0] <-> [2.0, 4.0]` is 2.23606797749979 and
+        // `[1.0, 2.0] <=> [2.0, 4.0]` is 0.0, and the operator binds tighter than `=`
+        // (`[0.0, 0.0] <-> [3.0, 4.0] = 5.0` is true).
+        p.fail(
+          EngineError::NotSupported(
+            feature="operator: list distance (<-> and <=>)",
+            detail="<-> is list_distance and <=> is list_cosine_distance; neither function is implemented",
+          ),
+        )
+        left
       } else if p.at_kind(Arrow) || p.at_kind(ArrowText) {
         // `->` and `->>` extract from a JSON value. The engine has no JSON type, so the
         // operator is refused by name rather than as an unexpected character.
@@ -1180,6 +1231,24 @@ fn parse_like_tail(p : Parser, left : Expr, negated : Bool) -> Expr {
     None => ""
   }
   ignore(p.bump())
+  parse_like_operator(p, left, keyword, negated, true)
+}
+
+///|
+/// The body shared by the keyword spellings (LIKE, ILIKE, GLOB) and the symbolic ones
+/// (`~~`, `~~*`, `!~~`, `!~~*`) with the operator token already consumed.
+///
+/// Only the POSITIVE symbolic forms take the ESCAPE clause (measured on 2.0.1: `'a%' ~~
+/// 'a!%' ESCAPE '!'` is true); the negated ones have no three-argument overload there, which is
+/// what `allow_escape` carries. None of them take ANY/ALL — DuckDB answers "Unsupported
+/// comparison ... for ANY/ALL subquery" — so nothing here tries to parse a quantifier.
+fn parse_like_operator(
+  p : Parser,
+  left : Expr,
+  keyword : String,
+  negated : Bool,
+  allow_escape : Bool,
+) -> Expr {
   let pattern = parse_concat(p)
   let name = if keyword == "glob" {
     "glob operator"
@@ -1189,8 +1258,11 @@ fn parse_like_tail(p : Parser, left : Expr, negated : Bool) -> Expr {
     "like operator"
   }
   let args : Array[Expr] = [left, pattern]
-  // GLOB has no ESCAPE clause in DuckDB; LIKE and ILIKE do.
-  if keyword != "glob" && p.eat_keyword("escape") {
+  // GLOB has no ESCAPE clause in DuckDB; LIKE and ILIKE do. The NEGATED symbolic forms
+  // (`!~~`, `!~~*`) have only the two-argument overload, so a trailing ESCAPE there is a
+  // BINDER error and must not be swallowed: the three-argument spelling would answer a
+  // question the oracle rejects.
+  if allow_escape && keyword != "glob" && p.eat_keyword("escape") {
     args.push(parse_concat(p))
   }
   let call = Call(name~, args~)
@@ -2069,6 +2141,23 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
         ignore(p.bump())
         let args : Array[Expr] = []
         while !p.failed() && !p.at_kind(RParen) {
+          // `COALESCE(*COLUMNS(lambda c: ...))`: a COLUMNS star expression as a function
+          // ARGUMENT. DuckDB expands it into the argument list, which needs the binder's star
+          // expansion; this parser only expands a star at the root of a select item. Refusing by
+          // NAME keeps the construct from surfacing as "expected an expression" at the '`*`.
+          //
+          // A BARE `*` argument (`corr(*)`) is deliberately NOT covered: DuckDB rejects that
+          // call at bind time, so the parse error here is the same rejection and the harness
+          // must keep scoring it as one. Only the COLUMNS form is legal SQL there.
+          if at_columns_star_argument(p) {
+            p.fail(
+              EngineError::NotSupported(
+                feature="star expression as a function argument",
+                detail="a star expression must be the root of a select item; expanding one inside a call needs the binder's star expansion",
+              ),
+            )
+            break
+          }
           args.push(parse_expr(p))
           // `f(name := value)` is DuckDB's named-argument syntax. This engine's function
           // registry has no parameter names to bind it to, so the form is refused by name

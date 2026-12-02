@@ -1723,12 +1723,65 @@ fn cast_to_decimal(
               ")",
           )
       }
+    // A floating source is SCALED IN DOUBLE ARITHMETIC and then rounded half away from zero.
+    // That is what 2.0.1 measures, and both halves of it are load bearing:
+    //   - `2.675::DOUBLE::DECIMAL(38,2)` is 2.68 even though the binary value of 2.675 is
+    //     BELOW the tie, because `2.675 * 100.0` rounds up to exactly 267.5 as a double;
+    //   - `1.005::DOUBLE::DECIMAL(38,2)` is 1.00 even though the decimal spelling says 1.005,
+    //     because `1.005 * 100.0` is 100.49999999999998;
+    //   - `1e23::DOUBLE::DECIMAL(38,0)` is 99999999999999991611392, the binary value itself.
+    // An exact-decimal reading of the source would answer 2.67 for the first and the plain
+    // 1e23 for the third, so the multiplication is part of the rule, not a shortcut.
+    Float(f) => decimal_from_scaled_double(f.to_double(), width, scale)
+    Double(d) => decimal_from_scaled_double(d, width, scale)
     _ =>
       raise EngineError::NotSupported(
         feature="CAST to DECIMAL from this type",
-        detail="only integral, decimal and text sources are converted exactly",
+        detail="only integral, decimal, text and floating sources are converted exactly",
       )
   }
+}
+
+///|
+/// Cast a DOUBLE to DECIMAL(width, scale) the way DuckDB does: multiply by 10^scale as a
+/// double, then round that product half away from zero to the unscaled integer.
+///
+/// The multiplication is deliberately a DOUBLE operation. Doing it exactly would answer 2.67
+/// for `2.675::DOUBLE::DECIMAL(38,2)`, which the oracle reports as 2.68.
+fn decimal_from_scaled_double(
+  value : Double,
+  width : Int32,
+  scale : Int32,
+) -> Scalar raise EngineError {
+  let scaled = value * pow10_double(scale)
+  let unscaled = bigint_of_double_rounded_away(scaled)
+  Decimal(checked_decimal_size(unscaled, width, scale), scale)
+}
+
+///|
+/// 10^scale as a DOUBLE.
+///
+/// 10^0 through 10^19 are exactly representable (5^19 < 2^53), so a scale above 19 is split into
+/// two exact factors and rounded exactly once. That keeps the scaling factor from being a
+/// second, undocumented source of error: a loop of multiplications past 10^19 would round twice.
+fn pow10_double(scale : Int32) -> Double {
+  let n = if scale < 0 { 0 } else { scale.to_int() }
+  if n <= 19 {
+    let mut value = 1.0
+    for i = 0; i < n; i = i + 1 {
+      value = value * 10.0
+    }
+    return value
+  }
+  let mut low = 1.0
+  for i = 0; i < 19; i = i + 1 {
+    low = low * 10.0
+  }
+  let mut high = 1.0
+  for i = 0; i < n - 19; i = i + 1 {
+    high = high * 10.0
+  }
+  low * high
 }
 
 ///|

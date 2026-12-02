@@ -10,24 +10,23 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=7638 pass=4351 mismatch=0 unsupported=3287 skip=3219
+SQLLOGICTEST judged=7638 pass=6033 mismatch=0 unsupported=1605 skip=3219
 SLTCORPUS files=366
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `parse: expected an expression` | 1690 | 7 | `SELECT [1.0, 2.0] <-> [2.0, 4.0];` |
-| `scalar function` | 743 | 82 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
+| `scalar function` | 745 | 82 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
 | `parse: unexpected character '$'` | 111 | 6 | `PREPARE list_distance_operator AS SELECT $1::DOUBLE[] <-> $2::DOUBLE[];` |
 | `parse: unexpected trailing input` | 72 | 30 | `SELECT s COLLATE NOCASE AS s, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1` |
-| `CAST to or from LIST` | 58 | 1 | `SELECT '[12,13,14]'::INT[];` |
+| `CAST to or from LIST` | 59 | 1 | `SELECT '[12,13,14]'::INT[];` |
 | `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 49 | 34 | `WITH floating_values(id, val) AS (  VALUES (1, 0::FLOAT), (2, 'NaN'::FLOAT), (3, -1::FLOAT), (4, NULL::FLOAT) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_n` |
 | `parse: expected )` | 45 | 19 | `SELECT cardinality(MAP {'a': 1, 'b': 2})` |
 | `parse: expected ]` | 41 | 15 | `SELECT array_cross_product(l, r) FROM (VALUES  ([-1, -2, 3]::DOUBLE[3], [4, 0, -8]::DOUBLE[3]),  ([1,2,3]::DOUBLE[3], [1,5,7]::DOUBLE[3]),  ([1,2,3]::DOUBLE[3],` |
 | `arithmetic over BIGNUM` | 32 | 3 | `SELECT CAST(repeat('9', 100000) AS BIGNUM) + 1 = CAST('1' \|\| repeat('0', 100000) AS BIGNUM);` |
 | `round over DECIMAL with a precision` | 28 | 3 | `SELECT x, round(x, -20), round_even(x, -20), trunc(x, -20), round(x, -16) FROM dec18 ORDER BY x NULLS FIRST;` |
 | `CAST from a floating value to BIGNUM` | 25 | 5 | `select 1.7976931348623157E+308::double::bignum = '17976931348623157081452742373170435679807056752584499659891747680315726078002853876058955863276687817154045895` |
-| `CAST to DECIMAL from this type` | 25 | 2 | `SELECT true::DECIMAL(1, 1)` |
+| `CAST to DECIMAL from this type` | 24 | 1 | `SELECT true::DECIMAL(1, 1)` |
 | `named arguments` | 20 | 3 | `SELECT UNNEST([[1, 2, 3]], recursive := true)` |
 | `scalar function: STATS over a non-constant expression` | 19 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
 | `parse: unexpected character '^'` | 17 | 3 | `SELECT 0.0::float8 ^ -1.0::float8;` |
@@ -50,6 +49,7 @@ SLTCORPUS files=366
 | `AVG over TIMESTAMP` | 6 | 1 | `SELECT avg(ts) FROM (VALUES ('-infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01')) t(ts);` |
 | `parse: expected WHERE` | 6 | 4 | `SELECT count(*), count(*) FILTER (to_hex(v) = to_hex(v::HUGEINT) AND to_binary(v) = to_binary(v::HUGEINT)) FROM numbers WHERE v >= 0 AND v < '170141183460469231` |
 | `parse: unexpected character '?'` | 6 | 6 | `PREPARE implicit_cast_parameter AS SELECT can_cast_implicitly(?, NULL::BIGINT)` |
+| `operator: list distance (<-> and <=>)` | 5 | 1 | `SELECT [1.0, 2.0] <-> [2.0, 4.0];` |
 | `parse: malformed interval literal '1'` | 5 | 2 | `SELECT generate_series(timestamp '2020-01-01', timestamp '2020-01-01', interval '1' day);` |
 | `CREATE TYPE (ENUM and other user-defined types)` | 4 | 4 | `CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy');` |
 | `date and timestamp literals` | 4 | 3 | `select date::bignum FROM test_all_types() limit 1;` |
@@ -104,6 +104,7 @@ SLTCORPUS files=366
 | `SET integer_division` | 1 | 1 | `SET integer_division=true;` |
 | `SET max_expression_depth` | 1 | 1 | `SET max_expression_depth=250` |
 | `SET scalar_subquery_error_on_multiple_rows` | 1 | 1 | `SET scalar_subquery_error_on_multiple_rows=false` |
+| `star expression as a function argument` | 1 | 1 | `SELECT COALESCE(*COLUMNS(lambda c: {'title': c}.title IN ('a', 'c'))) FROM (SELECT NULL, 2, 3) t(a, b, c);` |
 | `unnest over STRUCT(a INTEGER, b INTEGER)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY unnest({'a': 1, 'b': 2});` |
 | `unnest over STRUCT(a VARCHAR)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY lower(unnest({'a': 'x'}));` |
 | `window function corr` | 1 | 1 | `select  corr(v, v2) over (partition by k)     from aggr;` |
@@ -125,7 +126,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=7638, of which 3287 were refused. 3219 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=7638, of which 1605 were refused. 3219 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several
