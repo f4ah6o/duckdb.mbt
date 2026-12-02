@@ -1424,6 +1424,11 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "max" => Some(AggFunc::Max)
     "avg" => Some(AggFunc::Avg)
     "list" => Some(AggFunc::List)
+    "stddev_samp" => Some(AggFunc::StddevSamp)
+    // FIRST/LAST are DuckDB's order-sensitive aggregates. They parse here and the binder
+    // requires (and honours) the aggregate's own ORDER BY; see AggFunc::First.
+    "first" => Some(AggFunc::First)
+    "last" => Some(AggFunc::Last)
     _ => None
   }
 }

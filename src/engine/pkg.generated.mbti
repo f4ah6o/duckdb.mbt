@@ -113,6 +113,9 @@ pub(all) enum AggFunc {
   ArgMinN(Int32)
   ApproxTopK
   List
+  StddevSamp
+  First
+  Last
 }
 
 #derive(Eq, @debug.Debug)
@@ -141,6 +144,7 @@ pub(all) enum BoundExpr {
   BCast(BoundExpr, LogicalType)
   BIsNull(BoundExpr, Bool)
   BIsDistinct(BoundExpr, BoundExpr, Bool)
+  BNullIf(BoundExpr, BoundExpr, LogicalType)
   BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
   BList(Array[BoundExpr], LogicalType)
   BCall(String, Array[BoundExpr], LogicalType)

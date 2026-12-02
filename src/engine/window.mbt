@@ -64,6 +64,9 @@ fn aggregate_sql_name(func : AggFunc) -> String {
     AggFunc::ArgMinN(_) => "arg_min(v, k, n)"
     AggFunc::ApproxTopK => "approx_top_k"
     AggFunc::List => "list"
+    AggFunc::StddevSamp => "stddev_samp"
+    AggFunc::First => "first"
+    AggFunc::Last => "last"
   }
 }
 

@@ -118,6 +118,25 @@ pub(all) enum AggFunc {
   /// hash table's order (`list(DISTINCT x)` over (1),(1),(2) is `[2, 1]`, not `[1, 2]`), and
   /// that is an artifact of its internal table, not a defined ordering to reproduce.
   List
+  /// `stddev_samp(expr)`: the sample standard deviation, computed with Welford's online
+  /// algorithm exactly as DuckDB 2.0.1 computes it.
+  ///
+  /// The result type is DOUBLE, every input is converted to DOUBLE, NULLs are skipped, and a
+  /// group with fewer than two non-NULL rows answers NULL (one row's sample deviation is
+  /// undefined, not zero). Verified against libduckdb 2.0.1 rather than derived from the name.
+  StddevSamp
+  /// `first(expr)`: the value of the row that comes first in the aggregate's own `ORDER BY`.
+  ///
+  /// This is an ORDER-SENSITIVE aggregate, and DuckDB's answer without the clause depends on
+  /// its execution order: `first(i)` over a million rows scanned in parallel answered 122880
+  /// and 245759 on two runs of 2.0.1, while a single-threaded scan answers 0. The clause is
+  /// therefore REQUIRED for a non-empty group here; without it the execution raises a named
+  /// refusal instead of returning one of the possible rows. An empty group answers NULL under
+  /// either form, because there is no row to choose.
+  First
+  /// `last(expr)`: the value of the row that comes last in the aggregate's own `ORDER BY`.
+  /// Same order-sensitivity and same refusal rule as `First`.
+  Last
 }
 
 ///|

@@ -206,10 +206,17 @@ test "sqllogictest: ingested files are classified" {
   // input, and a frame clause is ignored exactly as DuckDB ignores it for a rank. Before:
   // pass 351, unsupported 22. After: pass 356, unsupported 17. skip did not move, judged did
   // not move.
+  // THE MOVE TO 359/373 (pass 359, mismatch 0, unsupported 14, skip 94) IS `scalar function`.
+  // The empty-aggregate step needs STDDEV_SAMP (Welford's recurrence, DOUBLE, NULL below two
+  // rows), FIRST and LAST (order-sensitive; a non-empty group without their own ORDER BY is
+  // refused by name, and an empty group is NULL), and the two test_null_if steps need NULLIF
+  // (first-argument type, three-valued equality, each argument evaluated once). Before: pass
+  // 356, unsupported 17. After: pass 359, unsupported 14. mismatch stayed 0 and skip did not
+  // move. The third test_null_if step still needs IN (subquery) and stays refused.
   inspect(
     report.passed,
     content=(
-      #|356
+      #|359
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -229,7 +236,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|17
+      #|14
     ),
   )
   inspect(

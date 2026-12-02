@@ -420,6 +420,91 @@ fn eval_aggregate(
         Scalar::List(values)
       }
     }
+    // DuckDB 2.0.1's STDDEV_SAMP, transcribed from its `STDDevSampOperation`: Welford's
+    // recurrence over the non-NULL DOUBLE values, `sqrt(dsquared / (n - 1))`, and NULL for
+    // fewer than two rows. The ordered form accumulates in the aggregate's ORDER BY order,
+    // because the recurrence is not associative in floating point.
+    AggFunc::StddevSamp => {
+      let column = argument.unwrap()
+      let ordered = ordered_group_rows(rows, order)
+      let mut count = 0.0
+      let mut mean = 0.0
+      let mut dsquared = 0.0
+      for row in ordered {
+        match numeric_to_double(column.value_at(row)) {
+          Some(input) => {
+            count = count + 1.0
+            let mean_differential = (input - mean) / count
+            let new_mean = mean + mean_differential
+            let dsquared_increment = (input - new_mean) * (input - mean)
+            dsquared = dsquared + dsquared_increment
+            mean = new_mean
+          }
+          None => ()
+        }
+      }
+      if count <= 1.0 {
+        Scalar::Null
+      } else {
+        // `Double::sqrt` is the platform square root, the same operation DuckDB's `sqrt`
+        // compiles to.
+        Scalar::Double((dsquared / (count - 1.0)).sqrt())
+      }
+    }
+    // FIRST/LAST choose a ROW, not a value from the multiset, so their answer needs an order.
+    // With the aggregate's OWN `ORDER BY` present the group is sorted and the boundary row is
+    // taken. Without it DuckDB's answer is its execution order's artifact -- verified against
+    // 2.0.1, where `first(i)` over a million rows answered 122880 and 245759 on two parallel
+    // runs -- so a non-empty group is REFUSED by name instead of returning one of those rows.
+    // An empty group answers NULL under either form: there is no row to choose.
+    AggFunc::First | AggFunc::Last => {
+      let column = argument.unwrap()
+      if rows.is_empty() {
+        return Scalar::Null
+      }
+      let spec = match order {
+        Some(value) => value
+        None =>
+          raise EngineError::NotSupported(
+            feature="first/last without ORDER BY",
+            detail=aggregate_sql_name(func) +
+              "(" +
+              "x) is order-sensitive and its row order is not defined; write " +
+              aggregate_sql_name(func) +
+              "(x ORDER BY ...) so the chosen row is determined",
+          )
+      }
+      let copy = rows.copy()
+      sort_index_array(copy, spec.columns, spec.descending, spec.nulls_first)
+      let last = copy.length() - 1
+      let chosen = if func == AggFunc::First { copy[0] } else { copy[last] }
+      let chosen_value = column.value_at(chosen)
+      // The clause must determine the ANSWER, not merely order the group: if another row ties
+      // on every ORDER BY key and carries a DIFFERENT value, the choice between them is the
+      // executor's input order again, and taking one would be a plausible wrong value. Ties
+      // whose values are all identical (including all NULL) are not ambiguous.
+      for row in copy {
+        if row == chosen {
+          continue
+        }
+        let mut tied = true
+        for key in spec.columns {
+          if !values_identical(key.value_at(chosen), key.value_at(row)) {
+            tied = false
+            break
+          }
+        }
+        if tied && !values_identical(column.value_at(row), chosen_value) {
+          raise EngineError::NotSupported(
+            feature="first/last with a tied ORDER BY",
+            detail="the ORDER BY does not determine which of these rows is " +
+              aggregate_sql_name(func) +
+              "; add a key that makes the tied rows agree",
+          )
+        }
+      }
+      chosen_value
+    }
     AggFunc::Count =>
       match argument {
         None => Scalar::Int(size.to_int64())
