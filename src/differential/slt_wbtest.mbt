@@ -105,10 +105,19 @@ test "sqllogictest: ingested files are classified" {
   // refused for a real gap the skip had hidden: it uses `//`, DuckDB's integer division, which
   // this lexer reads as the start of a comment. So one refusal left the parser bucket, one
   // entered from the skip column, and the refusal count stayed at 14.
+  //
+  // The move to 177/191 (pass 177, mismatch 0, unsupported 14, skip 66) is `CASE` branch
+  // widening: a NULL arm adopts the one concrete type the other arms produce, so the CTAS in
+  // count_execution_paths.test passes and so does the `count(v)` after it (+2). The check now
+  // includes the ELSE arm, which it used to skip: `CASE WHEN c THEN 1 ELSE 'x' END` was
+  // labelled INTEGER and its string stored as 0 -- a plausible wrong value, now a named
+  // refusal. The refusal count did not fall because the failing CTAS had been hiding the two
+  // steps behind it: one passes, the other is a window function (`count(*) FILTER (WHERE ...)
+  // OVER (... EXCLUDE CURRENT ROW)`) and is refused as `parse: expected )`. 13 + 1 = 14.
   inspect(
     report.passed,
     content=(
-      #|175
+      #|177
     ),
   )
   inspect(
@@ -126,7 +135,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.skipped,
     content=(
-      #|68
+      #|66
     ),
   )
   println(

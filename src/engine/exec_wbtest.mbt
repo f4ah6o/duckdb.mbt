@@ -363,6 +363,51 @@ test "case when" {
 }
 
 ///|
+/// A NULL branch adopts the one concrete type the other branches produce.
+///
+/// This is the widening the CTAS in DuckDB's own count_execution_paths.test needs:
+/// `CASE WHEN i < 64 THEN i WHEN i < 128 THEN NULL ... END`. It is exact because a NULL arm
+/// contributes no value, and it is the only widening performed -- a mixture of two concrete
+/// types is still refused by name rather than coerced.
+test "case branches widen a NULL arm to the concrete branch type" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select case when x < 64 then x when x < 128 then null when x % 2 = 0 then x else null end as v from (values (1), (100), (128), (129)) t(x)",
+      ),
+    ),
+    content="1 ; NULL ; 128 ; NULL",
+  )
+  // The widened type is the concrete one, and the NULL stays NULL rather than becoming 0.
+  inspect(
+    text_of(
+      run(
+        db, "select typeof(v) from (select case when 1 = 1 then 5 else null end as v) s",
+      ),
+    ),
+    content="INTEGER",
+  )
+  // An ELSE arm of another type is refused, not silently converted: before this check the
+  // string was labelled INTEGER and stored as 0, a plausible wrong value.
+  match db.execute("select case when 1 = 1 then 1 else 'x' end") {
+    Ok(_) => fail("a CASE with INTEGER and VARCHAR arms must not be answered")
+    Err(error) =>
+      inspect(
+        error.message().contains("CASE branches of different types"),
+        content="true",
+      )
+  }
+  // The end-to-end shape DuckDB's file uses: a table whose column alternates values and NULLs.
+  ignore(
+    run(
+      db, "create table count_validity as select i, case when i < 64 then i when i < 128 then null when i % 2 = 0 then i else null end as v from range(192) t(i)",
+    ),
+  )
+  inspect(text_of(run(db, "select count(v) from count_validity")), content="96")
+}
+
+///|
 /// `arg_max`/`arg_min` return the value from the row whose key is extreme.
 ///
 /// This replaces the old explicit-refusal test, as its comment instructed: the function now

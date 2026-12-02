@@ -145,18 +145,13 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         Some(value) => Some(bind_expr(schema, value))
         None => None
       }
-      let result_type = match bound_results.length() {
-        0 => LogicalType::Null
-        _ => bound_results[0].bound_type()
-      }
-      for branch in bound_results {
-        if branch.bound_type() != result_type {
-          raise EngineError::NotSupported(
-            feature="CASE branches of different types",
-            detail="every THEN branch must produce the same type",
-          )
-        }
-      }
+      let result_type = case_result_type(
+        bound_results.map(fn(branch) { branch.bound_type() }),
+        match bound_else {
+          Some(value) => Some(value.bound_type())
+          None => None
+        },
+      )
       BCase(bound_conditions, bound_results, bound_else, result_type)
     }
     ListLiteral(elements~) => {
@@ -226,6 +221,48 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       )
     }
   }
+}
+
+///|
+/// The result type of a `CASE`: all arms must agree, except that a NULL arm adopts the one
+/// concrete type the other arms produce.
+///
+/// This is the same widening a LIST literal uses, and it is deliberately the ONLY one here.
+/// `CASE WHEN c THEN 1 ELSE 2.5 END` would need DuckDB's numeric coercion (it picks DECIMAL),
+/// and inventing a common type would change the values that come out; that mixture stays
+/// refused by name. The widening is exact for NULL because a NULL arm contributes no value.
+///
+/// The ELSE arm is included, which the previous check omitted: without it, `CASE WHEN c THEN 1
+/// ELSE 'x' END` was labelled with the THEN type and the string was converted to 0 by
+/// `column_from_scalars` -- a plausible wrong value rather than an error.
+fn case_result_type(
+  then_types : Array[LogicalType],
+  else_type : LogicalType?,
+) -> LogicalType raise EngineError {
+  let arms : Array[LogicalType] = then_types.copy()
+  match else_type {
+    Some(type_) => arms.push(type_)
+    None => ()
+  }
+  let mut found = LogicalType::Null
+  for type_ in arms {
+    if type_ == LogicalType::Null {
+      continue
+    }
+    if found == LogicalType::Null {
+      found = type_
+    } else if found != type_ {
+      raise EngineError::NotSupported(
+        feature="CASE branches of different types",
+        detail="every branch must produce the same type; DuckDB would coerce " +
+          found.sql_name() +
+          " and " +
+          type_.sql_name() +
+          " to a common type, and this engine refuses rather than coerce values it would have to change",
+      )
+    }
+  }
+  found
 }
 
 ///|
