@@ -429,10 +429,15 @@ test "sqllogictest: ingested files are classified" {
   //    written (string_to_int64 -> parse_decimal_text -> decimal_to_int64);
   //  - `round(x, precision)` is DuckDB's scalar, whose rule is half away from zero as well,
   //    but it is computed from the DOUBLE's exact binary value, not from decimal digits.
+  // The move to 1350/1995 (pass 1350, mismatch 0, unsupported 645, skip 908) is LIST_VALUE and
+  // LIST_WHERE, plus nested NULL-typed list unification: 9 steps that the list-functions bucket
+  // refused now pass (5 LIST_VALUE, 4 LIST_WHERE), and `[[1], [NULL]]` is INTEGER[][] instead of
+  // a mixed-type refusal. The tenth former list-functions case, `string_split`, stays refused.
+  // Before: pass 1341, mismatch 0, unsupported 654, skip 908 (judged 1995).
   inspect(
     report.passed,
     content=(
-      #|1341
+      #|1350
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -452,7 +457,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|654
+      #|645
     ),
   )
   inspect(

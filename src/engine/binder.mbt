@@ -431,7 +431,9 @@ fn case_result_type(
 ///
 /// DuckDB would coerce `[1, 2.5]` to a DECIMAL list. This engine has no coercion rule for list
 /// literals and will not invent one, so a mixture of two non-NULL types is refused. NULL
-/// elements adopt the other elements' type, which is what makes `[1, NULL]` well typed.
+/// elements adopt the other elements' type, which is what makes `[1, NULL]` well typed, and two
+/// nested LIST types unify their own element types, which is what makes `[[1], [NULL]]` an
+/// INTEGER[][] rather than a refusal (DuckDB 2.0.1 answers INTEGER[][]).
 fn list_element_type(
   types : Array[LogicalType],
 ) -> LogicalType raise EngineError {
@@ -443,14 +445,21 @@ fn list_element_type(
     if found == LogicalType::Null {
       found = type_
     } else if found != type_ {
-      raise EngineError::NotSupported(
-        feature="list literal with mixed element types",
-        detail="every element must have the same type; DuckDB coerces " +
-          found.sql_name() +
-          " and " +
-          type_.sql_name() +
-          " to a common type and this engine refuses rather than coerce",
-      )
+      match (found, type_) {
+        (List(left_inner), List(right_inner)) =>
+          found = LogicalType::List(
+            list_element_type([left_inner, right_inner]),
+          )
+        _ =>
+          raise EngineError::NotSupported(
+            feature="list literal with mixed element types",
+            detail="every element must have the same type; DuckDB coerces " +
+              found.sql_name() +
+              " and " +
+              type_.sql_name() +
+              " to a common type and this engine refuses rather than coerce",
+          )
+      }
     }
   }
   // A list of FLOAT would need DuckDB's shortest-FLOAT rendering, which is not the same as the
