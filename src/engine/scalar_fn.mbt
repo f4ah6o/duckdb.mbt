@@ -60,6 +60,25 @@ pub fn scalar_type(
         )
       }
     }
+    "round" => {
+      if arity != 1 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail=name + " takes exactly one argument",
+        )
+      }
+      if arg_types[0].is_numeric() {
+        arg_types[0]
+      } else {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="round takes a numeric argument",
+        )
+      }
+    }
+    "typeof" => Varchar
+    "concat" => Varchar
+    "replace" => Varchar
     "coalesce" => {
       let mut found : LogicalType = LogicalType::Null
       for ty in arg_types {
@@ -106,6 +125,29 @@ pub fn scalar_apply(
         Int(v) => Scalar::Int(if v < 0L { -v } else { v })
         Double(v) => Scalar::Double(if v < 0.0 { -v } else { v })
         Float(v) => Scalar::Float(if v < 0.0F { -v } else { v })
+        _ => Scalar::Null
+      }
+    "concat" => {
+      let mut out = ""
+      for value in args {
+        match value {
+          String(s) => out = out + s
+          _ => ()
+        }
+      }
+      Scalar::String(out)
+    }
+    "replace" =>
+      match args[0] {
+        String(s) =>
+          match args[1] {
+            String(from) =>
+              match args[2] {
+                String(to) => Scalar::String(s.replace(old=from, new=to))
+                _ => Scalar::Null
+              }
+            _ => Scalar::Null
+          }
         _ => Scalar::Null
       }
     "coalesce" => {
