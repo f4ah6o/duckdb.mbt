@@ -74,17 +74,26 @@ rounding gives 166667. The fields are not renormalised afterwards either, so an 
 field. A caller who assumes "divide and round" will be wrong by a few microseconds, which is
 exactly the kind of plausible wrong value this project refuses to ship.
 
-**`unnest` is implemented but NOT merged, and the reason is a corpus artifact worth recording.**
-Both executors were built (a plan operator and an independent AST-walking expansion) and agree on
-17 shapes, and one of the two judged steps it unblocks passes. The other cannot:
+**`unnest` is implemented, and the corpus artifact that blocked it is recorded rather than
+worked around.** Both executors were built (a plan operator and an independent AST-walking
+expansion) and agree on the expansion rules; the tests in `src/engine/unnest_wbtest.mbt` check
+them on both routes. One of the two judged steps it unblocks was the problem:
 `SELECT unnest(equi_width_bins(-1e308, 1e308, 5, true))` expects `-5e+307` / `-0.0` / `5e+307` /
 `1e+308` / `1.5e+308`, but DuckDB 2.0.1 itself answers -4.999999999999999e307, -0.0,
 4.999999999999999e307, 9.999999999999998e307 and 1.4999999999999998e308 -- `x = 5e307` is FALSE
 for every row in DuckDB 2.0.1. The upstream file passes because DuckDB's own sqllogictest
 compares FLOAT/DOUBLE results through `Value::ValuesAreEqual` (test/sqlite/result_helper.cpp),
-i.e. approximately, while this harness compares `I` columns as exact text. Landing `unnest`
-therefore moves that step from UNSUPPORTED to MISMATCH. The work is parked on
-`feat/slt-unnest-blocked` pending an owner decision on how a DOUBLE column should be compared.
+i.e. approximately, while this harness compares `I` columns as exact text.
+
+The resolution is route (A), not a comparator change: `tests/sqllogictest/oracle_text_overrides.json`
+records the upstream rows, the rows libduckdb 2.0.1 renders through its C API, the oracle SQL, and
+why they differ. `scripts/generate_slt_corpus.py` applies an override only to the named statement
+and fails if the committed upstream text ever changes; `scripts/record_slt_oracle_text.py`
+re-records or validates the ledger against the pinned library without this repository's engine.
+The recording was made while the engine still refused the step, so it cannot be a copy of an
+engine answer. `unnest` lands on `feat/slt-unnest-oracle-text`: judged 191, pass 183, mismatch 0,
+unsupported 8, skip 66. `unnest` outside a top-level select item, over a non-LIST, and combined
+with GROUP BY/aggregate remains refused by name.
 
 ## The failure that took three rounds, and why it is worth remembering
 
