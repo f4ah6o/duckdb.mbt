@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=1995 pass=1341 mismatch=0 unsupported=654 skip=908
+SQLLOGICTEST judged=1995 pass=1372 mismatch=0 unsupported=623 skip=908
 SLTCORPUS files=104
 ```
 
@@ -23,20 +23,17 @@ SLTCORPUS files=104
 | `scalar function: decimal division` | 31 | 1 | `SELECT decimal_division(10.00, 4.00);` |
 | `parse: unexpected character ':'` | 29 | 4 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
 | `scalar function: regex` | 29 | 2 | `SELECT regexp_extract('foobarbaz', 'b..')` |
-| `arithmetic over HUGEINT or DECIMAL` | 28 | 4 | `SELECT '0.1'::DECIMAL + '0.1'::DECIMAL` |
+| `arithmetic over HUGEINT or DECIMAL` | 26 | 2 | `SELECT '0.1'::DECIMAL + '0.1'::DECIMAL` |
 | `parse: expected BETWEEN or IN after NOT` | 24 | 5 | `SELECT 'ababac' NOT ILIKE '%Abac'` |
 | `parse: expected an expression` | 21 | 2 | `SELECT i, COUNT() FROM integers GROUP BY i ORDER BY i` |
 | `parse: unexpected character '~'` | 20 | 3 | `SELECT 'abc' ~ 'b'` |
 | `parse: unknown type name 'BIGNUM'` | 19 | 1 | `select '-0'::BIGNUM` |
 | `parse: unexpected character '\|'` | 12 | 8 | `SELECT TRY_CAST('- ' AS BIGINT), TRY_CAST('+ ' AS INTEGER), TRY_CAST('-' \|\| chr(9) AS SMALLINT), TRY_CAST('-  ' AS HUGEINT)` |
-| `scalar function: list functions` | 10 | 3 | `SELECT LIST_VALUE([1, 7], [2], [3]);` |
-| `TRY(expr) error handling` | 10 | 3 | `SELECT TRY(10.0 % 0.0)` |
 | `scalar function: grapheme` | 6 | 2 | `SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', 1), RIGHT_GRAPHEME('🦆🤦S̈', 2), RIGHT_GRAPHEME('🦆🤦S̈', 3)` |
 | `parse: unexpected character '&'` | 5 | 2 | `select l1 && l2 from tbl;` |
 | `parse: unexpected character '!'` | 4 | 2 | `SELECT 'abc' !~ 'b'` |
 | `parse: unexpected character '@'` | 4 | 1 | `select l1 @> l2 from tbl;` |
 | `parse: expected a column name after '.'` | 3 | 1 | `SELECT t1.* LIKE 'col%' FROM t1, t2` |
-| `parse: unknown type name 'UBIGINT'` | 3 | 2 | `select printf('%,.0f', 9007199254740993::BIGINT), printf('%,.0f', 18446744073709551615::UBIGINT)` |
 | `ROW constructor` | 3 | 1 | `SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);` |
 | `scalar function: bitwise` | 3 | 2 | `select bit_count(t), bit_count(s), bit_count(i), bit_count(b), bit_count(h) from bits` |
 | `a window function in a grouped query` | 2 | 1 | `SELECT g, sum(sum(v)) OVER () FROM t GROUP BY ALL ORDER BY g;` |
@@ -45,7 +42,6 @@ SLTCORPUS files=104
 | `scalar function: overlay` | 2 | 1 | `SELECT OVERLAY('abcdef', 'XX', 3)` |
 | `scalar function: STRUCT-returning` | 2 | 1 | `SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)` |
 | `SELECT DISTINCT` | 2 | 2 | `SELECT DISTINCT - col2 AS col2 FROM tab1 WHERE NOT 18 BETWEEN NULL AND ( + col0 * + CAST ( NULL AS INTEGER ) + - 3 / col2 ) OR NOT col0 BETWEEN col2 + + col1 AN` |
-| `SUM over non-numeric values` | 2 | 1 | `SELECT sum(d), sum(d4) FROM decimals WHERE i = 1;` |
 | `window function fill` | 2 | 1 | `SELECT i, fill(x) OVER (ORDER BY i) FROM (VALUES (1, 0::HUGEINT), (2, '-85070591730234615865843651857942052864'::HUGEINT), (3, NULL)) t(i, x) ORDER BY i` |
 | `aggregate state functions` | 1 | 1 | `SELECT finalize(to_aggregate_state(99999999999999999999999999999999999999, 'sum', ['DECIMAL(38,2)']));` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
@@ -59,10 +55,6 @@ SLTCORPUS files=104
 | `parse: expected VALUES` | 1 | 1 | `INSERT INTO integers FROM range(127)` |
 | `parse: unexpected keyword 'SELECT' where an expression was expected` | 1 | 1 | `SELECT NULLIF(NULLIF ((SELECT a FROM test LIMIT 1 offset 1), a), b) FROM test2` |
 | `parse: unknown type name 'ROW'` | 1 | 1 | `CREATE TABLE struct_table(a ROW(a INTEGER, b INTEGER)[], b ROW(a INTEGER, b INTEGER)[], c ROW(a INTEGER, b INTEGER)[]);` |
-| `parse: unknown type name 'ubigint'` | 1 | 1 | `select printf('%x', 18446744073709551615::ubigint);` |
-| `parse: unknown type name 'uinteger'` | 1 | 1 | `select printf('%x', 4294967295::uinteger);` |
-| `parse: unknown type name 'usmallint'` | 1 | 1 | `select printf('%x', 65535::usmallint);` |
-| `parse: unknown type name 'utinyint'` | 1 | 1 | `select printf('%x', 255::utinyint);` |
 | `parse: unknown type name 'VARINT'` | 1 | 1 | `select '+0'::VARINT` |
 | `range()` | 1 | 1 | `CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)` |
 | `rowid` | 1 | 1 | `SELECT CONCAT_WS(sep, l) FROM lists ORDER BY rowid` |
@@ -75,7 +67,7 @@ SLTCORPUS files=104
 
 ## How to read this
 
-judged=1995, of which 654 were refused. 908 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=1995, of which 623 were refused. 908 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

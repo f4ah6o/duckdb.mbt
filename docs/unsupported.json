@@ -7,9 +7,9 @@
   "corpus": {
     "files": 104,
     "judged": 1995,
-    "pass": 1341,
+    "pass": 1372,
     "mismatch": 0,
-    "unsupported": 654,
+    "unsupported": 623,
     "skip": 908
   },
   "rootCauses": [
@@ -1859,12 +1859,10 @@
     },
     {
       "feature": "arithmetic over HUGEINT or DECIMAL",
-      "casesUnlocked": 28,
+      "casesUnlocked": 26,
       "files": [
         "decimal_arithmetic.test",
-        "decimal_mod.test",
-        "test_mod_min_negative_one.test",
-        "test_modulo_min_by_minus_one.test"
+        "decimal_mod.test"
       ],
       "cases": [
         {
@@ -1965,19 +1963,11 @@
         },
         {
           "file": "decimal_mod.test",
-          "sql": "select 12345678901234567890 % 123;"
-        },
-        {
-          "file": "decimal_mod.test",
           "sql": "SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004"
         },
         {
-          "file": "test_mod_min_negative_one.test",
-          "sql": "SELECT (-128)::TINYINT % (-1)::TINYINT, (-32768)::SMALLINT % (-1)::SMALLINT, (-2147483648)::INTEGER % (-1)::INTEGER,        (-9223372036854775808)::BIGINT % (-1)::BIGINT, (-170141183460469231731687303715884105728)::HUGEINT % (-1)::HUGEINT"
-        },
-        {
-          "file": "test_modulo_min_by_minus_one.test",
-          "sql": "SELECT (-170141183460469231731687303715884105728)::HUGEINT % (-1)::HUGEINT;"
+          "file": "decimal_mod.test",
+          "sql": "SELECT TRY(10.0 % 0.0)"
         }
       ]
     },
@@ -2425,108 +2415,6 @@
       ]
     },
     {
-      "feature": "scalar function: list functions",
-      "casesUnlocked": 10,
-      "files": [
-        "list_value_nested_lists.test",
-        "list_where.test",
-        "regex_single_byte.test"
-      ],
-      "cases": [
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], [3], NULL);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], NULL, [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [NULL], [2], [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE(c1, c2, c3) FROM test_table;"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([0, 1, 2], [true, false, false])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(i, [true, false, true]) FROM integers"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([1,2,3], [True, True, False, False]);"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([1,2,3], [True, False]);"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT string_split('aäb', 'a\\C')"
-        }
-      ]
-    },
-    {
-      "feature": "TRY(expr) error handling",
-      "casesUnlocked": 10,
-      "files": [
-        "decimal_mod.test",
-        "test_try_filter_doesnt_mutate_columns.test",
-        "test_uhugeint_arithmetic.test"
-      ],
-      "cases": [
-        {
-          "file": "decimal_mod.test",
-          "sql": "SELECT TRY(10.0 % 0.0)"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT t0.c1, t0.c0 FROM t0 WHERE TRY(t0.c1 - t0.c0) IS NULL ORDER BY t0.c0;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t1 WHERE TRY(c1 - c0) IS NULL ORDER BY c0 NULLS LAST;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1, TRY(c1 - c0) FROM t1 WHERE TRY(c1 - c0) IS NOT NULL ORDER BY c0;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t_big WHERE TRY(c1 - c0) IS NULL ORDER BY c0 NULLS LAST;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t_double WHERE TRY(c1 - c0) IS NULL ORDER BY c0 NULLS LAST;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t_decimal WHERE TRY(c1 / c0) IS NULL ORDER BY c0 NULLS LAST;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t_varchar WHERE TRY(c1::INTEGER - c0::INTEGER) IS NULL ORDER BY c0 NULLS LAST;"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT TRY(100::UHUGEINT // 0::UHUGEINT)"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT TRY(100::UHUGEINT % 0::UHUGEINT)"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: grapheme",
       "casesUnlocked": 6,
       "files": [
@@ -2659,28 +2547,6 @@
         {
           "file": "select_star_like.test",
           "sql": "SELECT t1.* LIKE 'col%', t2.* LIKE 'col%' FROM t1, t2"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'UBIGINT'",
-      "casesUnlocked": 3,
-      "files": [
-        "test_format_extensions.test",
-        "test_printf.test"
-      ],
-      "cases": [
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%,.0f', 9007199254740993::BIGINT), printf('%,.0f', 18446744073709551615::UBIGINT)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%+,.0f / %,.0f / %,.0f', -5::BIGINT, 9007199254740993::BIGINT, 5::UBIGINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', 18446744073709551615::UBIGINT);"
         }
       ]
     },
@@ -2828,23 +2694,6 @@
         {
           "file": "test_transitive_filters.test",
           "sql": "INSERT INTO vals1 SELECT DISTINCT(i), i-1 FROM vals1 ORDER by i"
-        }
-      ]
-    },
-    {
-      "feature": "SUM over non-numeric values",
-      "casesUnlocked": 2,
-      "files": [
-        "test_sum_decimal_overflow.test"
-      ],
-      "cases": [
-        {
-          "file": "test_sum_decimal_overflow.test",
-          "sql": "SELECT sum(d), sum(d4) FROM decimals WHERE i = 1;"
-        },
-        {
-          "file": "test_sum_decimal_overflow.test",
-          "sql": "SELECT sum(x) FROM (VALUES (99999999999999999999999999999999999999::DECIMAL(38,0)), (-1::DECIMAL(38,0))) t(x);"
         }
       ]
     },
@@ -3018,58 +2867,6 @@
         {
           "file": "list_value_nested_lists.test",
           "sql": "CREATE TABLE struct_table(a ROW(a INTEGER, b INTEGER)[], b ROW(a INTEGER, b INTEGER)[], c ROW(a INTEGER, b INTEGER)[]);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'ubigint'",
-      "casesUnlocked": 1,
-      "files": [
-        "test_printf.test"
-      ],
-      "cases": [
-        {
-          "file": "test_printf.test",
-          "sql": "select printf('%x', 18446744073709551615::ubigint);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'uinteger'",
-      "casesUnlocked": 1,
-      "files": [
-        "test_printf.test"
-      ],
-      "cases": [
-        {
-          "file": "test_printf.test",
-          "sql": "select printf('%x', 4294967295::uinteger);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'usmallint'",
-      "casesUnlocked": 1,
-      "files": [
-        "test_printf.test"
-      ],
-      "cases": [
-        {
-          "file": "test_printf.test",
-          "sql": "select printf('%x', 65535::usmallint);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'utinyint'",
-      "casesUnlocked": 1,
-      "files": [
-        "test_printf.test"
-      ],
-      "cases": [
-        {
-          "file": "test_printf.test",
-          "sql": "select printf('%x', 255::utinyint);"
         }
       ]
     },
