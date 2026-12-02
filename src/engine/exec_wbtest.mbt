@@ -284,3 +284,22 @@ test "insert into select" {
   ignore(run(db, "insert into t select i from range(5) r(i)"))
   inspect(text_of(run(db, "select count(*) from t")), content="5")
 }
+
+///|
+/// Dates and timestamps render as ISO text, not as their internal counts.
+///
+/// They used to print the raw day and microsecond counts, which is a plausible-looking wrong answer
+/// rather than a refusal -- and no test caught it, because no corpus case returned a date.
+test "dates and timestamps render as iso text" {
+  inspect(date_string(0L), content="1970-01-01")
+  inspect(date_string(-1L), content="1969-12-31")
+  inspect(date_string(days_from_civil(1992, 1, 1)), content="1992-01-01")
+  inspect(date_string(days_from_civil(2024, 2, 29)), content="2024-02-29")
+  let (y, m, d) = civil_from_days(days_from_civil(2000, 12, 31))
+  inspect(y, content="2000")
+  inspect(m, content="12")
+  inspect(d, content="31")
+  inspect(timestamp_string(0L), content="1970-01-01 00:00:00")
+  inspect(timestamp_string(86400000000L), content="1970-01-02 00:00:00")
+  inspect(timestamp_string(-1000000L), content="1969-12-31 23:59:59")
+}
