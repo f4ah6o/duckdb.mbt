@@ -70,10 +70,17 @@ test "stream: drained result matches execute" {
 
 ///|
 /// Blocking operators are refused explicitly, never streamed incorrectly.
-test "stream: blocking operators are refused" {
+test "stream: blocking operators are supported and refuse only what they must" {
   let db = stream_fixture(10)
+  // ORDER BY is blocking like GROUP BY: the result is computed once and emitted in chunks,
+  // reusing the bound plan path because the streaming primitives take raw AST sort keys.
   match db.stream("select a from t order by a") {
-    Ok(_) => fail("ORDER BY was accepted by the pull-based path")
+    Ok(_) => ()
+    Err(error) => fail("ORDER BY was refused: " + error.message())
+  }
+  // OFFSET is still refused: it is not implemented on this path at all.
+  match db.stream("select a from t limit 2 offset 1") {
+    Ok(_) => fail("OFFSET was accepted by the pull-based path")
     Err(_) => ()
   }
   // Aggregation is blocking but supported: the input is consumed once and the result is
@@ -108,4 +115,33 @@ test "stream: grouped query matches execute" {
     }
   }
   inspect(streamed_rows, content=expected_rows.to_string())
+}
+
+///|
+/// A sorted query streamed must return the same rows in the same order.
+///
+/// Order is the whole point of ORDER BY, so this compares values in sequence rather than as a set.
+test "stream: ordered query matches execute in order" {
+  let db = stream_fixture(500)
+  let sql = "select a from t order by a desc limit 7"
+  let expected = match db.execute(sql) {
+    Ok(output) => render(output)
+    Err(error) => fail("execute failed: " + error.message())
+  }
+  let stream = match db.stream(sql) {
+    Ok(value) => value
+    Err(error) => fail("stream refused: " + error.message())
+  }
+  let rows : Array[String] = []
+  while true {
+    match stream.next_chunk() {
+      Some(chunk) =>
+        for r = 0; r < chunk.row_count; r = r + 1 {
+          rows.push(chunk.value_at(r, 0).to_canonical_string())
+        }
+      None => break
+    }
+  }
+  inspect(rows.length(), content="7")
+  inspect(rows.join(","), content=expected)
 }

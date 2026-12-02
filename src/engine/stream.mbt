@@ -153,14 +153,6 @@ pub fn Database::stream(
   }
   match statement {
     Select(stmt) => {
-      if stmt.order_by.length() > 0 {
-        return Err(
-          EngineError::NotSupported(
-            feature="streaming ORDER BY",
-            detail="ORDER BY is blocking and is executed by the materialising path",
-          ),
-        )
-      }
       let aggregated = stmt.group_by.length() > 0 ||
         items_have_aggregate(stmt.items)
       if stmt.offset is Some(_) {
@@ -170,6 +162,19 @@ pub fn Database::stream(
             detail="not implemented for the pull-based path; use the materialising path",
           ),
         )
+      }
+      // ORDER BY is blocking: compute the sorted result now and emit it in chunks. This reuses the
+      // bound plan path, because the streaming primitives take raw AST sort keys.
+      let sorted : Relation? = if stmt.order_by.length() > 0 {
+        let logical = plan_select(self, stmt) catch {
+          error => return Err(error)
+        }
+        let relation = execute_plan(logical) catch {
+          error => return Err(error)
+        }
+        Some(relation)
+      } else {
+        None
       }
       let table_name = match stmt.from {
         Some(TableRef(name~, ..)) => name
@@ -200,9 +205,12 @@ pub fn Database::stream(
         table: table_name,
         items: stmt.items,
         predicate: stmt.where_,
-        aggregate: aggregated,
+        aggregate: aggregated || stmt.order_by.length() > 0,
         group_by: stmt.group_by,
-        result: None,
+        // ORDER BY is blocking, so the sorted result is computed here and emitted in chunks.
+        // Computing it eagerly reuses the bound plan path; the streaming primitives take raw AST
+        // sort keys, which the sort does not accept.
+        result: sorted,
         limit,
         cursor: 0,
         emitted: 0,
