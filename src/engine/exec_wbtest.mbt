@@ -227,6 +227,13 @@ test "scalar functions: parse, type and evaluate" {
   inspect(text_of(run(db, "select length('hello')")), content="5")
   inspect(text_of(run(db, "select abs(-7)")), content="7")
   inspect(text_of(run(db, "select coalesce(null, 42)")), content="42")
+  inspect(text_of(run(db, "select concat('a', 'b')")), content="ab")
+  inspect(
+    text_of(run(db, "select replace('banana', 'an', 'X')")),
+    content=(
+      #|bXana
+    ),
+  )
 }
 
 ///|
