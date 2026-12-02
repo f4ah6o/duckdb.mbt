@@ -98,7 +98,7 @@ everything under "planned" does not exist, or exists only in part, and says so.
 | Binding | `bind_expr` resolves names to indices and decides types before execution, for WHERE, projection, ORDER BY, GROUP BY keys and aggregate items |
 | Plans | `LogicalPlan` is lowered by `compile_physical` to nodes named after their algorithm (`MergeSort`, `HashAggregate`); `execute_physical` is the only code that touches data |
 | Execution | typed columnar predicate/arithmetic fast path (2.96x on `WHERE a % 3 = 0`); hash group table (5.0x); aggregates no longer box per row; stable merge sort (283x on the worst case) |
-| Streaming | `Database::stream` + `next_chunk()` for scan/filter/limit, plus GROUP BY (blocking input, chunked output); time to first chunk is measurable and bounded by vector size |
+| Streaming | `Database::stream` + `next_chunk()` covers scan, filter, limit, offset, aggregate and sort. Blocking operators (sort, aggregate, offset) compute once through the bound plan path and emit in chunks; time to first chunk is measurable and bounded by vector size |
 | Verification | 61-case corpus with strict types and names, per-statement outcomes, fault-injection tests for the comparator, one oracle version (2.0.1) on every lane, and DuckDB's own SQLLogicTest files with both ratios published |
 | Reference path | `Database::execute_reference` walks the AST directly, so the plan path has a witness rather than only a green corpus |
 
