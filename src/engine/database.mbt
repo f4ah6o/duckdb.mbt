@@ -4,7 +4,9 @@ pub(all) struct Table {
   name : String
   columns : Array[String]
   types : Array[LogicalType]
-  rows : Array[Array[Scalar]]
+  /// Rows inserted since the last read. Bounded by the insert, not by the table: the table
+  /// itself lives in `typed`, so a read does not convert the whole table again.
+  mut pending : Array[Array[Scalar]]
   /// Typed columns built when rows are inserted.
   mut typed : Array[Column]?
   /// Set when rows changed since `typed` was built.
@@ -156,7 +158,7 @@ fn execute_statement(
             name,
             columns: names,
             types,
-            rows: [],
+            pending: [],
             typed: None,
             typed_dirty: false,
           })
@@ -247,12 +249,163 @@ fn execute_statement(
             target.types[target_index],
           )
         }
-        target.rows.push(stored)
+        target.pending.push(stored)
       }
       // Rebuilding here made every INSERT statement O(table), so a batched load was
       // quadratic. Mark it dirty instead and rebuild once, on the first read.
       target.typed_dirty = true
       QueryOutput::empty()
+    }
+  }
+}
+
+///|
+/// Rows in the table, counting rows still pending in the write buffer.
+pub fn Table::row_count(self : Table) -> Int32 {
+  let stored = match self.typed {
+    Some(columns) =>
+      if columns.length() > 0 {
+        columns[0].row_count()
+      } else {
+        0
+      }
+    None => 0
+  }
+  stored + self.pending.length()
+}
+
+///|
+/// Merge inserted rows into the typed storage.
+///
+/// Called by readers, so an insert costs O(inserted) and a read pays one typed copy of the
+/// pending rows only. Rebuilding from the whole row list on every insert is what made batched
+/// loads quadratic.
+pub fn Table::flush(self : Table) -> Unit {
+  if self.pending.length() == 0 {
+    return
+  }
+  let width = self.types.length()
+  let stored = match self.typed {
+    Some(columns) => columns
+    None => Array::makei(width, fn(c) { Column::nulls(self.types[c], 0) })
+  }
+  let added = self.pending.length()
+  let grown = Array::makei(width, fn(c) {
+    // A bulk load merges into empty columns. Building those straight from the pending rows is
+    // one pass; materialising an intermediate scalar array first made the merge about twice
+    // as expensive as the query that follows it.
+    if stored[c].row_count() == 0 {
+      column_from_pending(self.types[c], self.pending, c, added)
+    } else {
+      let values = Array::makei(added, fn(i) {
+        let row = self.pending[i]
+        if c < row.length() {
+          row[c]
+        } else {
+          Scalar::Null
+        }
+      })
+      stored[c].append(values)
+    }
+  })
+  self.typed = Some(grown)
+  self.pending = []
+  self.typed_dirty = false
+}
+
+///|
+/// One row as scalars, reading typed storage.
+pub fn Table::row_at(self : Table, row : Int32) -> Array[Scalar] {
+  let out : Array[Scalar] = []
+  match self.typed {
+    Some(columns) =>
+      for c = 0; c < columns.length(); c = c + 1 {
+        out.push(columns[c].value_at(row))
+      }
+    None => ()
+  }
+  out
+}
+
+///|
+/// Build one typed column straight from the pending rows in a single pass.
+///
+/// `column_from_scalars` scans for validity and then fills, two passes over every cell. A bulk
+/// load merges exactly once, so that pass costs about as much as the query that follows it.
+fn column_from_pending(
+  ty : LogicalType,
+  rows : Array[Array[Scalar]],
+  index : Int32,
+  count : Int32,
+) -> Column {
+  let validity = ValidityBitmap::new(count, true)
+  let n = count.to_int()
+  match ty {
+    Boolean => {
+      let values = Array::makei(n, fn(_) { false })
+      for i = 0; i < n; i = i + 1 {
+        match rows[i][index] {
+          Bool(b) => values[i] = b
+          _ => validity.set(i, false)
+        }
+      }
+      Column::from_data_with_validity(
+        ty,
+        ColumnData::Bool(FixedArray::from_array(values)),
+        validity,
+      )
+    }
+    TinyInt | SmallInt | Integer | Date => {
+      let values = Array::makei(n, fn(_) { 0 })
+      for i = 0; i < n; i = i + 1 {
+        match rows[i][index] {
+          Int(v) => values[i] = v.to_int()
+          Date(d) => values[i] = d
+          _ => validity.set(i, false)
+        }
+      }
+      Column::from_data_with_validity(
+        ty,
+        ColumnData::Int32(FixedArray::from_array(values)),
+        validity,
+      )
+    }
+    BigInt | Timestamp => {
+      let values = Array::makei(n, fn(_) { 0L })
+      for i = 0; i < n; i = i + 1 {
+        match rows[i][index] {
+          Int(v) => values[i] = v
+          Timestamp(v) => values[i] = v
+          _ => validity.set(i, false)
+        }
+      }
+      Column::from_data_with_validity(
+        ty,
+        ColumnData::Int64(FixedArray::from_array(values)),
+        validity,
+      )
+    }
+    Double | Float => {
+      let values = Array::makei(n, fn(_) { 0.0 })
+      for i = 0; i < n; i = i + 1 {
+        match rows[i][index] {
+          Double(d) => values[i] = d
+          Float(x) => values[i] = Float::to_double(x)
+          _ => validity.set(i, false)
+        }
+      }
+      Column::from_data_with_validity(
+        ty,
+        ColumnData::Double(FixedArray::from_array(values)),
+        validity,
+      )
+    }
+    _ => {
+      let collected : Array[Scalar] = []
+      for i = 0; i < n; i = i + 1 {
+        collected.push(rows[i][index])
+      }
+      column_from_scalars(ty, collected)
     }
   }
 }
@@ -347,15 +500,22 @@ fn build_source(
     None => Relation::unit(1)
     Some(TableRef(name~, ..)) =>
       match db.find_table(name) {
-        Some(table) =>
-          // `transpose_rows` yields column-major data, which is what the columnar
-          // constructor takes; passing it to the row-major one silently produced empty
-          // tables, which the corpus caught immediately.
-          Relation::from_columns(
-            table.columns,
-            table.types,
-            transpose_rows(table.rows, table.columns.length()),
-          )
+        // `transpose_rows` yields column-major data, which is what the columnar
+        // constructor takes; passing it to the row-major one silently produced empty
+        // tables, which the corpus caught immediately.
+        Some(table) => {
+          table.flush()
+          let stored = match table.typed {
+            Some(built) => built
+            None => []
+          }
+          {
+            names: table.columns,
+            types: table.types,
+            columns: stored,
+            row_count: table.row_count(),
+          }
+        }
         None =>
           raise EngineError::Catalog(
             message="table '" + name + "' does not exist",
@@ -363,22 +523,6 @@ fn build_source(
       }
     Some(ValuesRef(rows~, column_names~, ..)) => eval_values(rows, column_names)
   }
-}
-
-///|
-/// Transpose row-major storage into column-major scalar arrays.
-fn transpose_rows(
-  rows : Array[Array[Scalar]],
-  width : Int32,
-) -> Array[Array[Scalar]] {
-  // `Array::make(n, [])` would give every entry the *same* array; build one per column.
-  let columns : Array[Array[Scalar]] = Array::makei(width, fn(_) { [] })
-  for row in rows {
-    for c = 0; c < width; c = c + 1 {
-      columns[c].push(row[c])
-    }
-  }
-  columns
 }
 
 ///|

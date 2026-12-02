@@ -361,10 +361,13 @@ pub(all) struct Table {
   name : String
   columns : Array[String]
   types : Array[LogicalType]
-  rows : Array[Array[Scalar]]
+  mut pending : Array[Array[Scalar]]
   mut typed : Array[Column]?
   mut typed_dirty : Bool
 }
+pub fn Table::flush(Self) -> Unit
+pub fn Table::row_at(Self, Int32) -> Array[Scalar]
+pub fn Table::row_count(Self) -> Int32
 
 pub(all) struct Token {
   kind : TokenKind

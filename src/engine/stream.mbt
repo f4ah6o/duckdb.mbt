@@ -47,7 +47,7 @@ pub fn ChunkStream::next_chunk(self : ChunkStream) -> Chunk? raise EngineError {
         message="table '" + self.table + "' does not exist",
       )
   }
-  let total = table.rows.length()
+  let total = table.row_count()
   if self.cursor >= total {
     self.finished = true
     return None
@@ -63,7 +63,7 @@ pub fn ChunkStream::next_chunk(self : ChunkStream) -> Chunk? raise EngineError {
   self.cursor = stop
   // Only this slice is materialised; nothing beyond the current batch is touched.
   let rows : Array[Array[Scalar]] = Array::makei(stop - start, fn(i) {
-    table.rows[start + i]
+    table.row_at(start + i)
   })
   let scanned = Relation::from_rows(table.columns, table.types, rows)
   let filtered = match self.predicate {
