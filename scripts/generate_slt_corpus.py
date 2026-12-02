@@ -53,6 +53,11 @@ CUMULATIVE = ROOT / "tests" / "sqllogictest" / "cumulative.json"
 # an explicit, annotated override recorded from libduckdb (see
 # scripts/record_slt_oracle_text.py); this is not a general rewrite of upstream expectations.
 OVERRIDES = ROOT / "tests" / "sqllogictest" / "oracle_text_overrides.json"
+# The generated file is ONE MoonBit package, and MoonBit bounds the lines in one top-level
+# segment; past that bound the compiler refuses the file (`text_segment_excceed`). The steps are
+# therefore emitted in chunks of at most this many steps, one top-level function per chunk. The
+# split is lexical: no step moves between files and no file changes order.
+CHUNK_STEPS = 1500
 
 # Loops whose later iterations stay unjudged because running them exposes a wrong answer.
 #
@@ -596,49 +601,85 @@ def emit(files, overrides):
         "  steps : Array[SltStep]",
         "}",
         "",
-        "///|",
-        "/// The ingested SQLLogicTest files.",
-        "pub fn slt_files() -> Array[SltFile] {",
-        "  [",
     ]
-    for name, steps in files:
-        lines.append("    {")
-        lines.append("      name: " + moonbit_string(name) + ",")
-        lines.append("      steps: [")
-        for step in steps:
-            kind = step["kind"]
-            if kind == "ok":
-                lines.append("        StatementOk(" + moonbit_string(step["sql"]) + "),")
-            elif kind == "error":
-                lines.append("        StatementError(" + moonbit_string(step["sql"]) + "),")
-            elif kind == "skip":
-                lines.append("        Skipped(" + moonbit_string(step["reason"]) + "),")
-            else:
-                key = (name, step["sql"])
-                record = overrides.pop(key, None)
-                grouped = (
-                    override_rows(name, step, record)
-                    if record
-                    else result_rows(name, step)
-                )
-                rows = ", ".join(
-                    "[" + ", ".join(moonbit_string(v) for v in row) + "]"
-                    for row in grouped
-                )
-                lines.append("        Query(")
-                lines.append("          " + moonbit_string(step["sql"]) + ",")
-                lines.append("          " + moonbit_string(step["types"]) + ",")
-                lines.append("          [" + rows + "],")
-                lines.append("        ),")
-        lines.append("      ],")
-        lines.append("    },")
+    # MoonBit bounds the line count of one top-level segment, and the corpus outgrew that
+    # bound: the compiler refuses the generated file with `text_segment_excceed` rather than
+    # growing the limit. The steps are therefore emitted in chunks, each its own top-level
+    # function, and `slt_files()` still returns the whole corpus in one call. The split is
+    # purely lexical -- order, steps and expectations are unchanged -- so it cannot lose a
+    # case or reorder a file, and cumulative.json still records every file's step count.
+    chunks = []
+    current = []
+    current_steps = 0
+    for entry in files:
+        # Close the chunk BEFORE a file that would cross the bound, so a chunk never grows
+        # past it unless a single file does; that file then sits alone in its own chunk.
+        if current and current_steps + len(entry[1]) > CHUNK_STEPS:
+            chunks.append(current)
+            current = []
+            current_steps = 0
+        current.append(entry)
+        current_steps += len(entry[1])
+    if current:
+        chunks.append(current)
+    lines.append("///|")
+    lines.append("/// The ingested SQLLogicTest files, in the order they were ingested.")
+    lines.append("pub fn slt_files() -> Array[SltFile] {")
+    lines.append("  let files : Array[SltFile] = []")
+    for index in range(len(chunks)):
+        lines.append("  slt_files_chunk_" + str(index) + "(files)")
+    lines.append("  files")
+    lines.append("}")
+    lines.append("")
+    for index, chunk in enumerate(chunks):
+        lines.append("///|")
+        lines.append(
+            "/// One chunk of the ingested files; `slt_files()` is the entry point."
+        )
+        lines.append(
+            "fn slt_files_chunk_"
+            + str(index)
+            + "(files : Array[SltFile]) -> Unit {"
+        )
+        for name, steps in chunk:
+            lines.append("  files.push({")
+            lines.append("    name: " + moonbit_string(name) + ",")
+            lines.append("    steps: [")
+            for step in steps:
+                kind = step["kind"]
+                if kind == "ok":
+                    lines.append("      StatementOk(" + moonbit_string(step["sql"]) + "),")
+                elif kind == "error":
+                    lines.append("      StatementError(" + moonbit_string(step["sql"]) + "),")
+                elif kind == "skip":
+                    lines.append("      Skipped(" + moonbit_string(step["reason"]) + "),")
+                else:
+                    key = (name, step["sql"])
+                    record = overrides.pop(key, None)
+                    grouped = (
+                        override_rows(name, step, record)
+                        if record
+                        else result_rows(name, step)
+                    )
+                    rows = ", ".join(
+                        "[" + ", ".join(moonbit_string(v) for v in row) + "]"
+                        for row in grouped
+                    )
+                    lines.append("      Query(")
+                    lines.append("        " + moonbit_string(step["sql"]) + ",")
+                    lines.append("        " + moonbit_string(step["types"]) + ",")
+                    lines.append("        [" + rows + "],")
+                    lines.append("      ),")
+            lines.append("    ],")
+            lines.append("  })")
+        lines.append("}")
+        lines.append("")
     if overrides:
         sys.exit(
             str(OVERRIDES)
             + ": unused override(s) for "
             + ", ".join(name + ": " + sql for name, sql in sorted(overrides))
         )
-    lines += ["  ]", "}", ""]
     OUT.write_text("\n".join(lines), encoding="utf-8")
 
 

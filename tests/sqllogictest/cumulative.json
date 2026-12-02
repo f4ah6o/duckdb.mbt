@@ -32,9 +32,84 @@
       "queries": 5
     },
     {
+      "name": "arg_min_max_nulls_last.test",
+      "steps": 15,
+      "queries": 14
+    },
+    {
+      "name": "array_cross_product.test",
+      "steps": 20,
+      "queries": 8
+    },
+    {
+      "name": "array_flatten.test",
+      "steps": 4,
+      "queries": 1
+    },
+    {
+      "name": "array_inner_product.test",
+      "steps": 39,
+      "queries": 6
+    },
+    {
+      "name": "array_length.test",
+      "steps": 11,
+      "queries": 6
+    },
+    {
+      "name": "array_size_mismatch_argument.test",
+      "steps": 16,
+      "queries": 1
+    },
+    {
+      "name": "array_to_string.test",
+      "steps": 9,
+      "queries": 6
+    },
+    {
+      "name": "avg_interval_large_count.test",
+      "steps": 5,
+      "queries": 5
+    },
+    {
+      "name": "bigint_overflow.test",
+      "steps": 51,
+      "queries": 15
+    },
+    {
       "name": "binning.test",
       "steps": 85,
       "queries": 66
+    },
+    {
+      "name": "bit_count_hugeint.test",
+      "steps": 5,
+      "queries": 5
+    },
+    {
+      "name": "boolean_to_decimal_cast.test",
+      "steps": 49,
+      "queries": 13
+    },
+    {
+      "name": "can_cast_implicitly.test",
+      "steps": 8,
+      "queries": 6
+    },
+    {
+      "name": "cardinality_list.test",
+      "steps": 15,
+      "queries": 8
+    },
+    {
+      "name": "case_varchar.test",
+      "steps": 3,
+      "queries": 2
+    },
+    {
+      "name": "cast_error_logical_types.test",
+      "steps": 18,
+      "queries": 0
     },
     {
       "name": "cast_sign_only_whitespace.test",
@@ -57,8 +132,33 @@
       "queries": 2
     },
     {
+      "name": "decimal_aggregates.test",
+      "steps": 9,
+      "queries": 7
+    },
+    {
       "name": "decimal_arithmetic.test",
       "steps": 32,
+      "queries": 24
+    },
+    {
+      "name": "decimal_automatic_cast.test",
+      "steps": 5,
+      "queries": 3
+    },
+    {
+      "name": "decimal_average.test",
+      "steps": 52,
+      "queries": 19
+    },
+    {
+      "name": "decimal_cast.test",
+      "steps": 11,
+      "queries": 5
+    },
+    {
+      "name": "decimal_constexpr_limits.test",
+      "steps": 24,
       "queries": 24
     },
     {
@@ -72,9 +172,24 @@
       "queries": 32
     },
     {
+      "name": "decimal_hugeint_zero_to_double.test",
+      "steps": 5,
+      "queries": 5
+    },
+    {
+      "name": "decimal_integer_cast.test",
+      "steps": 10,
+      "queries": 10
+    },
+    {
       "name": "decimal_mod.test",
       "steps": 10,
       "queries": 7
+    },
+    {
+      "name": "decimal_overflow.test",
+      "steps": 31,
+      "queries": 4
     },
     {
       "name": "decimal_overflow_table.test",
@@ -87,9 +202,29 @@
       "queries": 3
     },
     {
+      "name": "dot_function_missing_error.test",
+      "steps": 9,
+      "queries": 0
+    },
+    {
       "name": "duckdb_fuzzer_4313.test",
       "steps": 1,
       "queries": 1
+    },
+    {
+      "name": "expression_tree_depth.test",
+      "steps": 76,
+      "queries": 0
+    },
+    {
+      "name": "first_last_alloc_reuse.test",
+      "steps": 15,
+      "queries": 14
+    },
+    {
+      "name": "flatten.test",
+      "steps": 37,
+      "queries": 24
     },
     {
       "name": "float_integer_cast.test",
@@ -97,14 +232,44 @@
       "queries": 67
     },
     {
+      "name": "format_large_precision.test",
+      "steps": 7,
+      "queries": 1
+    },
+    {
+      "name": "generate_series_timestamp.test",
+      "steps": 22,
+      "queries": 11
+    },
+    {
+      "name": "group_by_all_collation.test",
+      "steps": 7,
+      "queries": 6
+    },
+    {
+      "name": "group_by_all_having.test",
+      "steps": 4,
+      "queries": 4
+    },
+    {
       "name": "group_by_all_window.test",
       "steps": 13,
       "queries": 3
     },
     {
+      "name": "hash_comparison_keys.test",
+      "steps": 40,
+      "queries": 22
+    },
+    {
       "name": "hash_func.test",
       "steps": 28,
       "queries": 10
+    },
+    {
+      "name": "hex_bignum.test",
+      "steps": 19,
+      "queries": 11
     },
     {
       "name": "histogram_table_function.test",
@@ -119,6 +284,76 @@
     {
       "name": "hugeint_order_by_extremes.test",
       "steps": 4,
+      "queries": 2
+    },
+    {
+      "name": "hugeint_try_cast.test",
+      "steps": 12,
+      "queries": 4
+    },
+    {
+      "name": "insert_by_name.test",
+      "steps": 50,
+      "queries": 8
+    },
+    {
+      "name": "insert_rollback.test",
+      "steps": 6,
+      "queries": 2
+    },
+    {
+      "name": "integer_overflow.test",
+      "steps": 99,
+      "queries": 0
+    },
+    {
+      "name": "interval_colon_time_overflow.test",
+      "steps": 14,
+      "queries": 5
+    },
+    {
+      "name": "interval_ten_digit_hours.test",
+      "steps": 16,
+      "queries": 4
+    },
+    {
+      "name": "issue25939.test",
+      "steps": 1,
+      "queries": 1
+    },
+    {
+      "name": "issue_11936.test",
+      "steps": 3,
+      "queries": 1
+    },
+    {
+      "name": "lambda_constant_null.test",
+      "steps": 3,
+      "queries": 0
+    },
+    {
+      "name": "like_unicode.test",
+      "steps": 10,
+      "queries": 8
+    },
+    {
+      "name": "limit_full_outer_join.test",
+      "steps": 6,
+      "queries": 2
+    },
+    {
+      "name": "limit_invalid_index_value.test",
+      "steps": 16,
+      "queries": 1
+    },
+    {
+      "name": "limit_parameter.test",
+      "steps": 11,
+      "queries": 6
+    },
+    {
+      "name": "limit_percent_view.test",
+      "steps": 6,
       "queries": 2
     },
     {
@@ -142,9 +377,79 @@
       "queries": 1
     },
     {
+      "name": "list_contains.test",
+      "steps": 135,
+      "queries": 69
+    },
+    {
+      "name": "list_contains_variant.test",
+      "steps": 8,
+      "queries": 7
+    },
+    {
+      "name": "list_cosine_similarity.test",
+      "steps": 30,
+      "queries": 8
+    },
+    {
+      "name": "list_distance.test",
+      "steps": 35,
+      "queries": 12
+    },
+    {
+      "name": "list_distinct.test",
+      "steps": 57,
+      "queries": 52
+    },
+    {
+      "name": "list_functions_constant_child.test",
+      "steps": 19,
+      "queries": 1
+    },
+    {
       "name": "list_has_any_and_has_all.test",
       "steps": 79,
       "queries": 22
+    },
+    {
+      "name": "list_indexing.test",
+      "steps": 8,
+      "queries": 6
+    },
+    {
+      "name": "list_inner_product.test",
+      "steps": 29,
+      "queries": 7
+    },
+    {
+      "name": "list_intersect.test",
+      "steps": 97,
+      "queries": 26
+    },
+    {
+      "name": "list_position.test",
+      "steps": 142,
+      "queries": 63
+    },
+    {
+      "name": "list_position_null_needle.test",
+      "steps": 14,
+      "queries": 10
+    },
+    {
+      "name": "list_resize.test",
+      "steps": 86,
+      "queries": 39
+    },
+    {
+      "name": "list_select_empty_child.test",
+      "steps": 9,
+      "queries": 5
+    },
+    {
+      "name": "list_sort_typed_null.test",
+      "steps": 9,
+      "queries": 6
     },
     {
       "name": "list_stats.test",
@@ -157,9 +462,24 @@
       "queries": 3
     },
     {
+      "name": "list_test_many_deletes.test",
+      "steps": 9,
+      "queries": 2
+    },
+    {
       "name": "list_unique.test",
       "steps": 73,
       "queries": 55
+    },
+    {
+      "name": "list_update_with_many_matches.test",
+      "steps": 5,
+      "queries": 2
+    },
+    {
+      "name": "list_value_arrays.test",
+      "steps": 40,
+      "queries": 18
     },
     {
       "name": "list_value_nested_lists.test",
@@ -167,13 +487,83 @@
       "queries": 18
     },
     {
+      "name": "list_value_structs.test",
+      "steps": 25,
+      "queries": 8
+    },
+    {
       "name": "list_where.test",
       "steps": 71,
       "queries": 54
     },
     {
+      "name": "list_zip.test",
+      "steps": 95,
+      "queries": 71
+    },
+    {
+      "name": "lttb.test",
+      "steps": 46,
+      "queries": 24
+    },
+    {
       "name": "mix_aggregate_and_non_aggregate.test",
       "steps": 5,
+      "queries": 0
+    },
+    {
+      "name": "mode_rewrite.test",
+      "steps": 50,
+      "queries": 28
+    },
+    {
+      "name": "mode_rewrite_memory.test",
+      "steps": 6,
+      "queries": 1
+    },
+    {
+      "name": "negative_offset.test",
+      "steps": 16,
+      "queries": 0
+    },
+    {
+      "name": "nested_comparison_validity.test",
+      "steps": 18,
+      "queries": 14
+    },
+    {
+      "name": "nested_list_extract.test",
+      "steps": 19,
+      "queries": 15
+    },
+    {
+      "name": "nested_list_slice.test",
+      "steps": 10,
+      "queries": 8
+    },
+    {
+      "name": "nfc_normalize.test",
+      "steps": 12,
+      "queries": 10
+    },
+    {
+      "name": "null_constant_return_type.test",
+      "steps": 43,
+      "queries": 32
+    },
+    {
+      "name": "null_values.test",
+      "steps": 17,
+      "queries": 3
+    },
+    {
+      "name": "order_by_negative_zero.test",
+      "steps": 9,
+      "queries": 4
+    },
+    {
+      "name": "order_overflow.test",
+      "steps": 3,
       "queries": 0
     },
     {
@@ -187,6 +577,11 @@
       "queries": 73
     },
     {
+      "name": "parse_path_separator.test",
+      "steps": 14,
+      "queries": 10
+    },
+    {
       "name": "parse_path_windows.test",
       "steps": 35,
       "queries": 0
@@ -197,9 +592,44 @@
       "queries": 22
     },
     {
+      "name": "perfect_hash_max_values.test",
+      "steps": 4,
+      "queries": 2
+    },
+    {
+      "name": "recursive_unnest.test",
+      "steps": 32,
+      "queries": 14
+    },
+    {
+      "name": "reference_only_output.test",
+      "steps": 10,
+      "queries": 7
+    },
+    {
       "name": "regex_extract.test",
       "steps": 57,
       "queries": 23
+    },
+    {
+      "name": "regex_extract_all.test",
+      "steps": 97,
+      "queries": 88
+    },
+    {
+      "name": "regex_extract_all_struct.test",
+      "steps": 84,
+      "queries": 55
+    },
+    {
+      "name": "regex_extract_empty_group_name.test",
+      "steps": 10,
+      "queries": 1
+    },
+    {
+      "name": "regex_filter_pushdown.test",
+      "steps": 6,
+      "queries": 4
     },
     {
       "name": "regex_operators.test",
@@ -207,9 +637,19 @@
       "queries": 31
     },
     {
+      "name": "regex_replace.test",
+      "steps": 68,
+      "queries": 24
+    },
+    {
       "name": "regex_single_byte.test",
       "steps": 50,
       "queries": 7
+    },
+    {
+      "name": "round_null_beyond_width.test",
+      "steps": 19,
+      "queries": 11
     },
     {
       "name": "select_star_like.test",
@@ -217,9 +657,89 @@
       "queries": 15
     },
     {
+      "name": "select_star_similar_to_full_match.test",
+      "steps": 7,
+      "queries": 6
+    },
+    {
+      "name": "setseed_pinned_values.test",
+      "steps": 8,
+      "queries": 4
+    },
+    {
       "name": "string_to_integer_many_decimals.test",
       "steps": 5,
       "queries": 5
+    },
+    {
+      "name": "string_to_list_cast.test",
+      "steps": 122,
+      "queries": 65
+    },
+    {
+      "name": "string_to_list_escapes.test",
+      "steps": 61,
+      "queries": 46
+    },
+    {
+      "name": "string_to_map_escapes.test",
+      "steps": 30,
+      "queries": 24
+    },
+    {
+      "name": "string_to_map_invalid_entries.test",
+      "steps": 14,
+      "queries": 8
+    },
+    {
+      "name": "string_to_struct_cast.test",
+      "steps": 114,
+      "queries": 49
+    },
+    {
+      "name": "string_to_struct_escapes.test",
+      "steps": 74,
+      "queries": 32
+    },
+    {
+      "name": "string_to_struct_variant_child.test",
+      "steps": 10,
+      "queries": 8
+    },
+    {
+      "name": "strip_accents.test",
+      "steps": 8,
+      "queries": 3
+    },
+    {
+      "name": "struct_cast_can_throw.test",
+      "steps": 64,
+      "queries": 12
+    },
+    {
+      "name": "struct_to_map_null_cast.test",
+      "steps": 9,
+      "queries": 5
+    },
+    {
+      "name": "table_overflow.test",
+      "steps": 67,
+      "queries": 13
+    },
+    {
+      "name": "test_any_value.test",
+      "steps": 35,
+      "queries": 14
+    },
+    {
+      "name": "test_any_value_noninlined.test",
+      "steps": 10,
+      "queries": 8
+    },
+    {
+      "name": "test_arithmetic_aliases.test",
+      "steps": 6,
+      "queries": 4
     },
     {
       "name": "test_arithmetic_sqllogic.test",
@@ -232,9 +752,19 @@
       "queries": 17
     },
     {
+      "name": "test_ascii.test",
+      "steps": 24,
+      "queries": 12
+    },
+    {
       "name": "test_avg.test",
       "steps": 35,
       "queries": 16
+    },
+    {
+      "name": "test_avg_timestamp_infinity.test",
+      "steps": 22,
+      "queries": 19
     },
     {
       "name": "test_bar.test",
@@ -242,9 +772,89 @@
       "queries": 28
     },
     {
+      "name": "test_big_bignum.test",
+      "steps": 3,
+      "queries": 2
+    },
+    {
+      "name": "test_bignum_boundaries.test",
+      "steps": 8,
+      "queries": 8
+    },
+    {
+      "name": "test_bignum_comparisons.test",
+      "steps": 13,
+      "queries": 11
+    },
+    {
       "name": "test_bignum_double.test",
       "steps": 15,
       "queries": 9
+    },
+    {
+      "name": "test_bignum_float_string_cast.test",
+      "steps": 7,
+      "queries": 7
+    },
+    {
+      "name": "test_bignum_from_double_rounding.test",
+      "steps": 27,
+      "queries": 12
+    },
+    {
+      "name": "test_bignum_from_non_finite.test",
+      "steps": 12,
+      "queries": 2
+    },
+    {
+      "name": "test_bignum_hugeint.test",
+      "steps": 6,
+      "queries": 5
+    },
+    {
+      "name": "test_bignum_implicit_cast.test",
+      "steps": 10,
+      "queries": 4
+    },
+    {
+      "name": "test_bignum_large_varchar.test",
+      "steps": 5,
+      "queries": 5
+    },
+    {
+      "name": "test_bignum_negate_compare.test",
+      "steps": 2,
+      "queries": 1
+    },
+    {
+      "name": "test_bignum_not_cast.test",
+      "steps": 108,
+      "queries": 0
+    },
+    {
+      "name": "test_bignum_subtract.test",
+      "steps": 16,
+      "queries": 13
+    },
+    {
+      "name": "test_bignum_sum.test",
+      "steps": 75,
+      "queries": 37
+    },
+    {
+      "name": "test_bignum_to_double_overflow.test",
+      "steps": 7,
+      "queries": 4
+    },
+    {
+      "name": "test_bignum_varchar_invalid.test",
+      "steps": 10,
+      "queries": 1
+    },
+    {
+      "name": "test_bit_and.test",
+      "steps": 19,
+      "queries": 8
     },
     {
       "name": "test_bit_count.test",
@@ -252,9 +862,49 @@
       "queries": 1
     },
     {
+      "name": "test_bit_length.test",
+      "steps": 10,
+      "queries": 4
+    },
+    {
+      "name": "test_bit_or.test",
+      "steps": 19,
+      "queries": 8
+    },
+    {
+      "name": "test_bit_xor.test",
+      "steps": 20,
+      "queries": 9
+    },
+    {
+      "name": "test_bitstring_agg_small_types.test",
+      "steps": 11,
+      "queries": 4
+    },
+    {
+      "name": "test_boolean_test.test",
+      "steps": 18,
+      "queries": 18
+    },
+    {
       "name": "test_caseconvert.test",
       "steps": 12,
       "queries": 10
+    },
+    {
+      "name": "test_columns_replace_using.test",
+      "steps": 20,
+      "queries": 13
+    },
+    {
+      "name": "test_comparison_function_call_types.test",
+      "steps": 21,
+      "queries": 5
+    },
+    {
+      "name": "test_complex_expressions.test",
+      "steps": 37,
+      "queries": 30
     },
     {
       "name": "test_concat_function.test",
@@ -267,9 +917,44 @@
       "queries": 36
     },
     {
+      "name": "test_conjunction.test",
+      "steps": 33,
+      "queries": 31
+    },
+    {
+      "name": "test_conjunction_nulls.test",
+      "steps": 11,
+      "queries": 4
+    },
+    {
+      "name": "test_contains.test",
+      "steps": 19,
+      "queries": 14
+    },
+    {
+      "name": "test_contains_long_almost_matching_needle.test",
+      "steps": 5,
+      "queries": 5
+    },
+    {
+      "name": "test_contains_utf8.test",
+      "steps": 12,
+      "queries": 7
+    },
+    {
+      "name": "test_corr.test",
+      "steps": 13,
+      "queries": 7
+    },
+    {
       "name": "test_count.test",
       "steps": 14,
       "queries": 3
+    },
+    {
+      "name": "test_count_all_types.test",
+      "steps": 16,
+      "queries": 14
     },
     {
       "name": "test_count_star.test",
@@ -277,9 +962,19 @@
       "queries": 2
     },
     {
+      "name": "test_covar.test",
+      "steps": 24,
+      "queries": 8
+    },
+    {
       "name": "test_damerau_levenshtein.test",
       "steps": 66,
       "queries": 49
+    },
+    {
+      "name": "test_decimal_2411.test",
+      "steps": 5,
+      "queries": 1
     },
     {
       "name": "test_decimal_2975.test",
@@ -287,9 +982,34 @@
       "queries": 1
     },
     {
+      "name": "test_decimal_aggregate_named_argument.test",
+      "steps": 6,
+      "queries": 3
+    },
+    {
+      "name": "test_decimal_from_string.test",
+      "steps": 1693,
+      "queries": 1684
+    },
+    {
+      "name": "test_decimal_ops.test",
+      "steps": 55,
+      "queries": 43
+    },
+    {
+      "name": "test_decimal_small_precision_behavior.test",
+      "steps": 8,
+      "queries": 8
+    },
+    {
       "name": "test_division_by_zero.test",
       "steps": 87,
       "queries": 22
+    },
+    {
+      "name": "test_division_overflow.test",
+      "steps": 12,
+      "queries": 4
     },
     {
       "name": "test_empty_aggregate.test",
@@ -302,6 +1022,11 @@
       "queries": 4
     },
     {
+      "name": "test_first_last_any_ordered.test",
+      "steps": 15,
+      "queries": 13
+    },
+    {
       "name": "test_format.test",
       "steps": 25,
       "queries": 17
@@ -312,9 +1037,19 @@
       "queries": 29
     },
     {
+      "name": "test_geomean.test",
+      "steps": 5,
+      "queries": 3
+    },
+    {
       "name": "test_glob.test",
       "steps": 54,
       "queries": 52
+    },
+    {
+      "name": "test_glob_utf8.test",
+      "steps": 4,
+      "queries": 4
     },
     {
       "name": "test_group_by_error.test",
@@ -327,9 +1062,29 @@
       "queries": 1
     },
     {
+      "name": "test_group_by_null_length.test",
+      "steps": 12,
+      "queries": 9
+    },
+    {
+      "name": "test_group_by_skip_lookups.test",
+      "steps": 2,
+      "queries": 1
+    },
+    {
       "name": "test_group_on_expression.test",
       "steps": 11,
       "queries": 9
+    },
+    {
+      "name": "test_histogram_3529.test",
+      "steps": 3,
+      "queries": 1
+    },
+    {
+      "name": "test_hugeint_aggregates.test",
+      "steps": 7,
+      "queries": 4
     },
     {
       "name": "test_hugeint_auto_cast.test",
@@ -352,9 +1107,29 @@
       "queries": 17
     },
     {
+      "name": "test_hugeint_functions.test",
+      "steps": 7,
+      "queries": 7
+    },
+    {
+      "name": "test_hugeint_ops.test",
+      "steps": 13,
+      "queries": 10
+    },
+    {
       "name": "test_ilike.test",
       "steps": 29,
       "queries": 25
+    },
+    {
+      "name": "test_ilike_constant_pattern.test",
+      "steps": 28,
+      "queries": 23
+    },
+    {
+      "name": "test_ilike_embedded_null.test",
+      "steps": 14,
+      "queries": 8
     },
     {
       "name": "test_ilike_escape.test",
@@ -362,8 +1137,33 @@
       "queries": 14
     },
     {
+      "name": "test_ilike_escape_constant_pattern.test",
+      "steps": 37,
+      "queries": 30
+    },
+    {
       "name": "test_illegal_filters.test",
       "steps": 5,
+      "queries": 0
+    },
+    {
+      "name": "test_incorrect_aggregate.test",
+      "steps": 51,
+      "queries": 0
+    },
+    {
+      "name": "test_insert.test",
+      "steps": 8,
+      "queries": 2
+    },
+    {
+      "name": "test_insert_ignored_syntax.test",
+      "steps": 16,
+      "queries": 3
+    },
+    {
+      "name": "test_insert_invalid.test",
+      "steps": 20,
       "queries": 0
     },
     {
@@ -372,9 +1172,49 @@
       "queries": 1
     },
     {
+      "name": "test_instr.test",
+      "steps": 15,
+      "queries": 13
+    },
+    {
+      "name": "test_instr_utf8.test",
+      "steps": 13,
+      "queries": 8
+    },
+    {
+      "name": "test_int_bignum_conversion.test",
+      "steps": 39,
+      "queries": 36
+    },
+    {
+      "name": "test_interval_comparison.test",
+      "steps": 23,
+      "queries": 20
+    },
+    {
+      "name": "test_interval_negation_overflow.test",
+      "steps": 13,
+      "queries": 0
+    },
+    {
+      "name": "test_interval_no_normalize_dedup.test",
+      "steps": 11,
+      "queries": 10
+    },
+    {
+      "name": "test_interval_ops.test",
+      "steps": 8,
+      "queries": 5
+    },
+    {
       "name": "test_is_null.test",
       "steps": 4,
       "queries": 2
+    },
+    {
+      "name": "test_issue_1812.test",
+      "steps": 9,
+      "queries": 7
     },
     {
       "name": "test_jaccard.test",
@@ -382,9 +1222,54 @@
       "queries": 20
     },
     {
+      "name": "test_jaro_winkler.test",
+      "steps": 43,
+      "queries": 41
+    },
+    {
+      "name": "test_kahan_avg.test",
+      "steps": 3,
+      "queries": 1
+    },
+    {
+      "name": "test_kahan_combine.test",
+      "steps": 6,
+      "queries": 5
+    },
+    {
+      "name": "test_kahan_precision.test",
+      "steps": 16,
+      "queries": 14
+    },
+    {
+      "name": "test_kahan_sum.test",
+      "steps": 5,
+      "queries": 3
+    },
+    {
+      "name": "test_kurtosis.test",
+      "steps": 28,
+      "queries": 13
+    },
+    {
+      "name": "test_lambda_with_struct_aliases.test",
+      "steps": 9,
+      "queries": 4
+    },
+    {
+      "name": "test_last_noninlined.test",
+      "steps": 9,
+      "queries": 7
+    },
+    {
       "name": "test_least_greatest.test",
       "steps": 36,
       "queries": 30
+    },
+    {
+      "name": "test_left.test",
+      "steps": 38,
+      "queries": 20
     },
     {
       "name": "test_levenshtein.test",
@@ -402,6 +1287,26 @@
       "queries": 18
     },
     {
+      "name": "test_like_many_wildcards.test",
+      "steps": 7,
+      "queries": 7
+    },
+    {
+      "name": "test_like_null.test",
+      "steps": 14,
+      "queries": 12
+    },
+    {
+      "name": "test_limit_parameter.test",
+      "steps": 31,
+      "queries": 18
+    },
+    {
+      "name": "test_mod.test",
+      "steps": 11,
+      "queries": 4
+    },
+    {
       "name": "test_mod_min_negative_one.test",
       "steps": 7,
       "queries": 2
@@ -417,9 +1322,19 @@
       "queries": 1
     },
     {
+      "name": "test_nextafter.test",
+      "steps": 20,
+      "queries": 12
+    },
+    {
       "name": "test_ntile.test",
       "steps": 26,
       "queries": 5
+    },
+    {
+      "name": "test_null.test",
+      "steps": 18,
+      "queries": 11
     },
     {
       "name": "test_null_if.test",
@@ -432,9 +1347,39 @@
       "queries": 25
     },
     {
+      "name": "test_order_by_aggregate.test",
+      "steps": 17,
+      "queries": 10
+    },
+    {
+      "name": "test_order_pragma.test",
+      "steps": 18,
+      "queries": 2
+    },
+    {
+      "name": "test_order_range_mapping.test",
+      "steps": 82,
+      "queries": 19
+    },
+    {
+      "name": "test_order_unnest.test",
+      "steps": 8,
+      "queries": 6
+    },
+    {
       "name": "test_ordered_aggregate_inner_error.test",
       "steps": 7,
       "queries": 1
+    },
+    {
+      "name": "test_ordered_aggregates.test",
+      "steps": 69,
+      "queries": 11
+    },
+    {
+      "name": "test_overflow.test",
+      "steps": 40,
+      "queries": 3
     },
     {
       "name": "test_pad.test",
@@ -442,14 +1387,54 @@
       "queries": 12
     },
     {
+      "name": "test_pow.test",
+      "steps": 17,
+      "queries": 7
+    },
+    {
       "name": "test_printf.test",
       "steps": 61,
       "queries": 35
     },
     {
+      "name": "test_product.test",
+      "steps": 14,
+      "queries": 8
+    },
+    {
+      "name": "test_qualified_type_cast.test",
+      "steps": 21,
+      "queries": 0
+    },
+    {
+      "name": "test_regression.test",
+      "steps": 87,
+      "queries": 51
+    },
+    {
+      "name": "test_repeat.test",
+      "steps": 19,
+      "queries": 9
+    },
+    {
+      "name": "test_resolve_types.test",
+      "steps": 19,
+      "queries": 7
+    },
+    {
+      "name": "test_reverse.test",
+      "steps": 15,
+      "queries": 4
+    },
+    {
       "name": "test_right.test",
       "steps": 43,
       "queries": 20
+    },
+    {
+      "name": "test_row_id.test",
+      "steps": 16,
+      "queries": 6
     },
     {
       "name": "test_scalar_executor.test",
@@ -472,6 +1457,11 @@
       "queries": 0
     },
     {
+      "name": "test_sem.test",
+      "steps": 11,
+      "queries": 5
+    },
+    {
       "name": "test_setops.test",
       "steps": 19,
       "queries": 17
@@ -482,9 +1472,74 @@
       "queries": 24
     },
     {
+      "name": "test_similar_to_escape.test",
+      "steps": 11,
+      "queries": 2
+    },
+    {
+      "name": "test_simple_filter.test",
+      "steps": 9,
+      "queries": 7
+    },
+    {
+      "name": "test_skewness.test",
+      "steps": 26,
+      "queries": 11
+    },
+    {
+      "name": "test_sleep.test",
+      "steps": 36,
+      "queries": 27
+    },
+    {
+      "name": "test_split_empty_string.test",
+      "steps": 4,
+      "queries": 4
+    },
+    {
+      "name": "test_starts_with_function.test",
+      "steps": 12,
+      "queries": 10
+    },
+    {
+      "name": "test_starts_with_function_utf8.test",
+      "steps": 11,
+      "queries": 6
+    },
+    {
+      "name": "test_starts_with_operator.test",
+      "steps": 12,
+      "queries": 10
+    },
+    {
+      "name": "test_starts_with_operator_utf8.test",
+      "steps": 11,
+      "queries": 6
+    },
+    {
+      "name": "test_stats.test",
+      "steps": 16,
+      "queries": 11
+    },
+    {
+      "name": "test_stddev.test",
+      "steps": 35,
+      "queries": 29
+    },
+    {
+      "name": "test_string_array_slice.test",
+      "steps": 33,
+      "queries": 31
+    },
+    {
       "name": "test_string_slice.test",
       "steps": 45,
       "queries": 26
+    },
+    {
+      "name": "test_subscript.test",
+      "steps": 23,
+      "queries": 13
     },
     {
       "name": "test_substring_utf8.test",
@@ -502,6 +1557,41 @@
       "queries": 3
     },
     {
+      "name": "test_sum_fastpath.test",
+      "steps": 4,
+      "queries": 4
+    },
+    {
+      "name": "test_table_param.test",
+      "steps": 16,
+      "queries": 2
+    },
+    {
+      "name": "test_table_star.test",
+      "steps": 17,
+      "queries": 7
+    },
+    {
+      "name": "test_throwing_filter_pushdown.test",
+      "steps": 18,
+      "queries": 5
+    },
+    {
+      "name": "test_top_n.test",
+      "steps": 12,
+      "queries": 8
+    },
+    {
+      "name": "test_top_n_lists.test",
+      "steps": 29,
+      "queries": 18
+    },
+    {
+      "name": "test_top_n_nested_struct.test",
+      "steps": 5,
+      "queries": 3
+    },
+    {
       "name": "test_top_n_nulls_first.test",
       "steps": 6,
       "queries": 4
@@ -510,6 +1600,11 @@
       "name": "test_top_n_nulls_small.test",
       "steps": 31,
       "queries": 13
+    },
+    {
+      "name": "test_top_n_structs.test",
+      "steps": 13,
+      "queries": 8
     },
     {
       "name": "test_transitive_filters.test",
@@ -527,6 +1622,21 @@
       "queries": 13
     },
     {
+      "name": "test_trunc.test",
+      "steps": 37,
+      "queries": 27
+    },
+    {
+      "name": "test_trunc_precision.test",
+      "steps": 41,
+      "queries": 31
+    },
+    {
+      "name": "test_try_cast.test",
+      "steps": 9,
+      "queries": 5
+    },
+    {
       "name": "test_try_filter_doesnt_mutate_columns.test",
       "steps": 31,
       "queries": 7
@@ -540,6 +1650,11 @@
       "name": "test_typeof.test",
       "steps": 1,
       "queries": 1
+    },
+    {
+      "name": "test_uhugeint_aggregates.test",
+      "steps": 7,
+      "queries": 4
     },
     {
       "name": "test_uhugeint_arithmetic.test",
@@ -557,6 +1672,21 @@
       "queries": 14
     },
     {
+      "name": "test_uhugeint_exponent.test",
+      "steps": 14,
+      "queries": 5
+    },
+    {
+      "name": "test_uhugeint_ops.test",
+      "steps": 13,
+      "queries": 10
+    },
+    {
+      "name": "test_unicode.test",
+      "steps": 10,
+      "queries": 4
+    },
+    {
       "name": "test_union_except_empty.test",
       "steps": 4,
       "queries": 2
@@ -572,9 +1702,19 @@
       "queries": 1
     },
     {
+      "name": "test_url_encode.test",
+      "steps": 14,
+      "queries": 6
+    },
+    {
       "name": "test_uuid_uhugeint_cast.test",
       "steps": 14,
       "queries": 10
+    },
+    {
+      "name": "test_varchar_bignum_conversion.test",
+      "steps": 13,
+      "queries": 13
     },
     {
       "name": "test_varchar_bignum_unhappy.test",
@@ -592,6 +1732,46 @@
       "queries": 16
     },
     {
+      "name": "top_n_issue_21623.test",
+      "steps": 8,
+      "queries": 1
+    },
+    {
+      "name": "tpcds_q14_topn.test",
+      "steps": 6,
+      "queries": 4
+    },
+    {
+      "name": "tpcds_q59_topn.test",
+      "steps": 3,
+      "queries": 1
+    },
+    {
+      "name": "transitive_filter_bounds.test",
+      "steps": 37,
+      "queries": 21
+    },
+    {
+      "name": "try_cast_blob_to_bit.test",
+      "steps": 9,
+      "queries": 4
+    },
+    {
+      "name": "try_cast_union_impossible.test",
+      "steps": 10,
+      "queries": 4
+    },
+    {
+      "name": "type_constructors.test",
+      "steps": 34,
+      "queries": 6
+    },
+    {
+      "name": "type_literal.test",
+      "steps": 13,
+      "queries": 9
+    },
+    {
       "name": "uhugeint_literal.test",
       "steps": 4,
       "queries": 4
@@ -602,6 +1782,11 @@
       "queries": 14
     },
     {
+      "name": "uhugeint_try_cast.test",
+      "steps": 12,
+      "queries": 3
+    },
+    {
       "name": "union_aggregate.test",
       "steps": 7,
       "queries": 7
@@ -610,6 +1795,36 @@
       "name": "union_order_by_expression.test",
       "steps": 12,
       "queries": 7
+    },
+    {
+      "name": "unnest_complex_types.test",
+      "steps": 11,
+      "queries": 11
+    },
+    {
+      "name": "unnest_expand.test",
+      "steps": 10,
+      "queries": 3
+    },
+    {
+      "name": "unnest_group_by.test",
+      "steps": 35,
+      "queries": 17
+    },
+    {
+      "name": "unnest_having_qualify.test",
+      "steps": 6,
+      "queries": 0
+    },
+    {
+      "name": "unnest_table_function.test",
+      "steps": 31,
+      "queries": 18
+    },
+    {
+      "name": "unnest_types.test",
+      "steps": 26,
+      "queries": 6
     },
     {
       "name": "variant_cast_stats.test",
