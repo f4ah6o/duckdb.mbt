@@ -665,9 +665,10 @@ fn counts_without_rows(items : Array[SelectItem]) -> Bool {
   }
   true
 }
+
 ///|
 /// In-place quicksort over Doubles, used by the exact quantile.
-fn quick_sort(values : Array[Double], low : Int, high : Int) -> Unit {
+fn quick_sort(values : Array[Double], low : Int32, high : Int32) -> Unit {
   if low >= high {
     return
   }

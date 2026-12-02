@@ -1171,6 +1171,7 @@ fn parse_range_ref(p : Parser) -> FromSource {
   }
   ValuesRef(rows~, as_name~, column_names~)
 }
+
 ///|
 /// Parse `quantile_cont(expr, p)`.
 ///
@@ -1183,13 +1184,26 @@ fn parse_quantile_cont(p : Parser) -> Expr {
   p.expect_kind(Comma, ",")
   let percentile_expr = parse_expr(p)
   p.expect_kind(RParen, ")")
+  // `0.5` is a DECIMAL literal here, deliberately matching DuckDB's typing, so the percentile is
+  // converted from whatever scalar the literal produced rather than matched on one variant.
   let percentile = match percentile_expr {
-    Literal(value=Double(v), ..) => v
-    Literal(value=Int(v), ..) => v.to_double()
+    Literal(value~, ..) =>
+      match literal_as_double(value) {
+        Some(v) => v
+        None => {
+          p.fail(
+            EngineError::parse_at(
+              "quantile_cont requires a numeric literal percentile",
+              p.peek().offset,
+            ),
+          )
+          0.0
+        }
+      }
     _ => {
       p.fail(
         EngineError::parse_at(
-          "quantile_cont requires a literal percentile",
+          "quantile_cont requires a literal percentile, not an expression",
           p.peek().offset,
         ),
       )
@@ -1209,4 +1223,24 @@ fn parse_quantile_cont(p : Parser) -> Expr {
     arg=Some(arg),
     distinct=false,
   )
+}
+
+///|
+/// A numeric scalar as a Double, or None when the variant is not numeric.
+fn literal_as_double(value : Scalar) -> Double? {
+  match value {
+    Double(v) => Some(v)
+    Int(v) => Some(v.to_double())
+    Float(v) => Some(v.to_double())
+    Decimal(unscaled, scale) => {
+      let mut divisor = 1.0
+      let mut i = 0
+      while i < scale.to_int() {
+        divisor = divisor * 10.0
+        i = i + 1
+      }
+      Some(unscaled.to_double() / divisor)
+    }
+    _ => None
+  }
 }
