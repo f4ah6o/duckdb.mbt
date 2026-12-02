@@ -80,6 +80,7 @@ fn exprs_equivalent(left : Expr, right : Expr) -> Bool {
       optional_exprs_equivalent(ea, eb)
     (ListLiteral(elements=ea), ListLiteral(elements=eb)) =>
       expr_arrays_equivalent(ea, eb)
+    (Unnest(operand=a), Unnest(operand=b)) => exprs_equivalent(a, b)
     (
       Aggregate(func=fa, arg=aa, extra=xa, distinct=da, order_by=oa),
       Aggregate(func=fb, arg=ab, extra=xb, distinct=db, order_by=ob),

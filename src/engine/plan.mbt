@@ -56,6 +56,13 @@ pub(all) enum LogicalPlan {
   PFilter(LogicalPlan, BoundExpr)
   /// Evaluate the select list.
   PProject(LogicalPlan, Array[PlanItem])
+  /// Evaluate the select list and EXPAND every input row into as many output rows as its
+  /// unnested lists have elements.
+  ///
+  /// Its own node rather than a flag on `PProject` because it changes the plan's cardinality:
+  /// an operator above it must not assume one output row per input row, and the executor's
+  /// unnest expansion is a different body of code from the projection's.
+  PUnnest(LogicalPlan, Array[PlanItem])
   /// Aggregate. The group keys remain AST because the aggregate path still binds them itself;
   /// that is the next piece of binder work, not a hidden shortcut.
   PAggregate(LogicalPlan, Array[SelectItem], Array[Expr])
@@ -102,6 +109,8 @@ pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
     PFilter(input, _) => "Filter(" + input.describe() + ")"
     PProject(input, items) =>
       "Project(" + items.length().to_string() + ", " + input.describe() + ")"
+    PUnnest(input, items) =>
+      "Unnest(" + items.length().to_string() + ", " + input.describe() + ")"
     PAggregate(input, items, groups) =>
       "Aggregate(" +
       items.length().to_string() +
@@ -130,6 +139,61 @@ pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
       right.describe() +
       ")"
   }
+}
+
+///|
+/// Whether an expression contains an `unnest` call.
+///
+/// The planner needs this before it binds: whether a projection expands rows is a property of
+/// its SHAPE, and deciding it after binding would mean choosing between two plan nodes whose
+/// items are already built.
+fn contains_unnest(expr : Expr) -> Bool {
+  match expr {
+    Unnest(_) => true
+    Call(args~, ..) => args.iter().any(fn(a) { contains_unnest(a) })
+    Case(conditions~, results~, else_~) => {
+      let in_else = match else_ {
+        Some(value) => contains_unnest(value)
+        None => false
+      }
+      conditions.iter().any(fn(c) { contains_unnest(c) }) ||
+      results.iter().any(fn(r) { contains_unnest(r) }) ||
+      in_else
+    }
+    Unary(operand~, ..) => contains_unnest(operand)
+    Binary(left~, right~, ..) => contains_unnest(left) || contains_unnest(right)
+    Cast(expr~, ..) => contains_unnest(expr)
+    IsNull(expr~, ..) => contains_unnest(expr)
+    IsDistinct(expr~, other~, ..) =>
+      contains_unnest(expr) || contains_unnest(other)
+    ListLiteral(elements~) => elements.iter().any(fn(e) { contains_unnest(e) })
+    Aggregate(arg~, extra~, order_by~, ..) => {
+      let in_arg = match arg {
+        Some(inner) => contains_unnest(inner)
+        None => false
+      }
+      let in_extra = match extra {
+        Some(inner) => contains_unnest(inner)
+        None => false
+      }
+      in_arg ||
+      in_extra ||
+      order_by.iter().any(fn(k) { contains_unnest(k.expr) })
+    }
+    Literal(..) | Column(..) | SequenceCall(..) => false
+  }
+}
+
+///|
+/// Whether any select-list item contains an `unnest` call.
+fn items_have_unnest(items : Array[SelectItem]) -> Bool {
+  for item in items {
+    match item {
+      Star => ()
+      Item(expr~, ..) => if contains_unnest(expr) { return true }
+    }
+  }
+  false
 }
 
 ///|
@@ -194,6 +258,11 @@ fn plan_resolved_select(
         match shaped {
           PProject(_, plan_items) =>
             PProject(PSort(body.filtered, input_keys), plan_items)
+          // The same rule for an expanding projection: sorting the input rows before they are
+          // expanded orders the output the same way as sorting it afterwards would, and keeps
+          // the expansion one operator instead of two.
+          PUnnest(_, plan_items) =>
+            PUnnest(PSort(body.filtered, input_keys), plan_items)
           _ =>
             raise EngineError::Binder(
               message="ORDER BY references a column that is not in scope",
@@ -253,6 +322,16 @@ fn plan_select_body(
   }
   let aggregated = stmt.group_by.length() > 0 ||
     items_have_aggregate(stmt.items)
+  // `unnest` changes the number of result rows, so it becomes its own node. DuckDB expands
+  // AFTER the grouping step; this engine does not implement that combination, so it refuses it
+  // by name instead of dropping the expansion or expanding before the aggregate.
+  let expanding = items_have_unnest(stmt.items)
+  if aggregated && expanding {
+    raise EngineError::NotSupported(
+      feature="unnest with GROUP BY or an aggregate",
+      detail="unnest expands rows after the grouping step, which this engine does not implement; it is implemented only in a plain select list",
+    )
+  }
   let plan = if aggregated {
     // Bind the aggregate items and the group keys while planning, so an unknown column is
     // reported before the hash table is built rather than during it. The "column must appear
@@ -294,7 +373,11 @@ fn plan_select_body(
       }
       position = position + 1
     }
-    PProject(filtered, items)
+    if expanding {
+      PUnnest(filtered, items)
+    } else {
+      PProject(filtered, items)
+    }
   }
   { plan, filtered, source_schema, }
 }
@@ -479,6 +562,7 @@ pub fn plan_output_names(plan : LogicalPlan) -> Array[String] raise EngineError 
     PScan(source) => source.names()
     PFilter(input, _) => plan_output_names(input)
     PProject(_, items) => items.map(fn(item) { item.name })
+    PUnnest(_, items) => items.map(fn(item) { item.name })
     PAggregate(_, items, _) => {
       let names : Array[String] = []
       let mut position = 0
@@ -518,6 +602,9 @@ pub fn plan_output_types(
     PScan(source) => source.types()
     PFilter(input, _) => plan_output_types(input)
     PProject(_, items) => items.map(fn(item) { item.bound.bound_type() })
+    // An unnested item's bound type is its ELEMENT type, which is exactly the type of one
+    // expanded row, so the plan's schema needs no special case here.
+    PUnnest(_, items) => items.map(fn(item) { item.bound.bound_type() })
     PAggregate(input, items, _) => {
       let schema : Schema = {
         names: plan_output_names(input),

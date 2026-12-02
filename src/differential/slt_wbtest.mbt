@@ -132,10 +132,20 @@ test "sqllogictest: ingested files are classified" {
   // for field, and the field is deliberately not renormalised. Before: pass 179, unsupported
   // 12, judged 191. After: pass 181, unsupported 10, judged 191. The `AVG over INTERVAL`
   // feature bucket is gone; skip did not move.
+  //
+  // THE MOVE TO 183/191 (pass 183, mismatch 0, unsupported 8, skip 66) IS `unnest`, landed on
+  // top of the oracle-text recording. Before: pass 181, mismatch 0, unsupported 10, skip 66.
+  // Both `unnest(equi_width_bins(...))` steps were refused in the `scalar function` bucket;
+  // both are judged now and both answer exactly what DuckDB 2.0.1 answers. The second one
+  // (`-1e308, 1e308`) only passes because the corpus records DuckDB's own rendering
+  // (`-4.999999999999999e+307`, ...) instead of the upstream file's rounded text
+  // (`-5e+307`, ...). That recording is in tests/sqllogictest/oracle_text_overrides.json,
+  // obtained from libduckdb 2.0.1's C API while the engine still refused the step, so it cannot
+  // be a copy of an engine answer. Landing unnest alone measures pass 182, mismatch 1.
   inspect(
     report.passed,
     content=(
-      #|181
+      #|183
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -155,7 +165,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|10
+      #|8
     ),
   )
   inspect(

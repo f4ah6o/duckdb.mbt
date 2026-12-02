@@ -135,6 +135,14 @@ pub(all) enum Expr {
   /// A scalar function call. Names are resolved by the binder, so an unknown one is an explicit
   /// error rather than a column reference with a stray parenthesis.
   Call(name~ : String, args~ : Array[Expr])
+  /// `unnest(list)`: a set-returning function that expands a LIST into rows.
+  ///
+  /// It is its own node rather than a scalar `Call` because it changes the SHAPE of the result,
+  /// not only a value inside it: `SELECT unnest([1,2])` is two rows. A scalar registry that
+  /// returns one value per input row cannot express that, and pretending it can would be a
+  /// plausible wrong answer. It is valid only as a top-level select-list item; anywhere else the
+  /// binder refuses it by name, which is what DuckDB does too ("UNNEST not supported here").
+  Unnest(operand~ : Expr)
   /// `CASE WHEN cond THEN result ... [ELSE expr] END`, searched form.
   Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
   /// `[a, b, c]`: a LIST literal.
