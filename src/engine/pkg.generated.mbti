@@ -143,6 +143,8 @@ pub(all) struct Column {
   logical_type : LogicalType
   kind : ColumnKind
   validity : ValidityBitmap
+  offset : Int32
+  length : Int32
 }
 pub fn Column::from_data(LogicalType, ColumnData) -> Self
 pub fn Column::from_data_with_validity(LogicalType, ColumnData, ValidityBitmap) -> Self
