@@ -74,10 +74,44 @@ test "union unifies integer widths and names its output from the left branch" {
 }
 
 ///|
+/// VARCHAR absorbs a SCALAR branch, which is DuckDB's own common type for the pair.
+///
+/// Oracle-checked on 2.0.1: `typeof(x)` is VARCHAR for `SELECT 1 AS x UNION ALL SELECT 'asdf'`,
+/// and the same holds for DOUBLE, BOOLEAN and DATE, with each scalar rendered through the
+/// ordinary VARCHAR cast (1 becomes '1', not '1.0'). A nested branch is NOT absorbed:
+/// `SELECT [1] UNION ALL SELECT 'a'` is an INTEGER[] result on 2.0.1 whose VARCHAR branch then
+/// fails to cast, so that pair stays refused here rather than getting an invented common type.
+test "union unifies VARCHAR with a scalar branch" {
+  let db = Database::new()
+  let text = setop_run(db, "select 1 union all select 'asdf'")
+  inspect(setop_text(text), content="1 ; asdf")
+  inspect(text.types[0].sql_name(), content="VARCHAR")
+  inspect(
+    setop_text(setop_run(db, "select 1.5 union all select 'a'")),
+    content="1.5 ; a",
+  )
+  inspect(
+    setop_text(setop_run(db, "select true union all select 'a'")),
+    content="true ; a",
+  )
+  inspect(
+    setop_text(setop_run(db, "select date '2020-01-01' union all select 'a'")),
+    content="2020-01-01 ; a",
+  )
+  // A VARCHAR on the left absorbs the right branch too, and the output keeps VARCHAR.
+  let mirrored = setop_run(db, "select 'a' union all select 1")
+  inspect(setop_text(mirrored), content="a ; 1")
+  inspect(mirrored.types[0].sql_name(), content="VARCHAR")
+  setop_expect_refused(db, "select [1] union all select 'a'")
+}
+
+///|
 test "union refuses a type pair it cannot unify and keeps a branch's DISTINCT" {
   let db = Database::new()
   setop_expect_refused(db, "select 1 union select 1.5")
-  setop_expect_refused(db, "select 1 union select 'a'")
+  // INTEGER with VARCHAR is NOT refused (see the test above); a nested branch against VARCHAR
+  // is, because DuckDB's common type there is the nested one and its VARCHAR cast fails.
+  setop_expect_refused(db, "select [1] union select 'a'")
   // DISTINCT on a branch is a row restriction that applies to that branch only: UNION ALL
   // keeps both branches' rows, so the deduplicated branch still contributes its one row.
   inspect(
@@ -311,7 +345,7 @@ test "intersect binds tighter than union and except" {
 }
 
 ///|
-test "intersect and except widen integer branch types like union" {
+test "intersect and except unify branch types like union" {
   let db = Database::new()
   inspect(
     setop_text(
@@ -327,9 +361,16 @@ test "intersect and except widen integer branch types like union" {
     ),
     content="1",
   )
+  // VARCHAR absorbs a scalar branch here too (oracle-checked on 2.0.1: `1 EXCEPT 'a'` is
+  // VARCHAR and answers '1', and `1 INTERSECT '1'` matches after the same cast).
+  inspect(setop_text(setop_run(db, "select 1 except select 'a'")), content="1")
+  inspect(
+    setop_text(setop_run(db, "select 1 intersect select '1'")),
+    content="1",
+  )
   // A pair the engine cannot unify exactly is still refused by name, exactly as for UNION.
   setop_expect_refused(db, "select 1 intersect select 1.5")
-  setop_expect_refused(db, "select 1 except select 'a'")
+  setop_expect_refused(db, "select [1] except select 'a'")
 }
 
 ///|

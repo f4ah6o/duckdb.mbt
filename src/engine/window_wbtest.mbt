@@ -849,3 +849,32 @@ test "window: streaming delivers the same rows" {
 
   inspect(streamed, content=window_run(db, sql))
 }
+
+///|
+/// `approx_top_k(value, k) OVER (...)` stays refused, but the binder validates `k` first.
+///
+/// DuckDB binds the aggregate's arguments -- including the rule that `k` must be constant --
+/// before it plans the window, so a non-constant `k` is a Binder error for this statement and
+/// this engine now reports the same rejection instead of a window-shape refusal. A constant
+/// `k` still reaches the named refusal, because the two-argument window aggregate itself is not
+/// implemented and the sketch's values are not this engine's contract.
+test "window: approx_top_k validates k like the aggregate form" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "select arg, approx_top_k(val, arg) over (order by arg) from t1",
+    ),
+    content="ERROR[binder]",
+  )
+  match db.execute("select approx_top_k(val, 2) over (order by arg) from t1") {
+    Ok(_) =>
+      fail("a two-argument window aggregate must be refused, not answered")
+    Err(error) => {
+      inspect(error.category() is NotSupported, content="true")
+      inspect(
+        error.message().contains("two-argument aggregate as a window function"),
+        content="true",
+      )
+    }
+  }
+}

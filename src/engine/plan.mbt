@@ -354,6 +354,50 @@ fn sort_grouped_output(
 }
 
 ///|
+/// Whether an ORDER BY key is a non-integer literal, which DuckDB refuses by default.
+///
+/// Oracle-checked on 2.0.1: `ORDER BY 'hello world'`, `ORDER BY 1.5`, `ORDER BY true` and
+/// `ORDER BY NULL` all answer "Binder Error: ORDER BY non-integer literal has no effect.",
+/// while a bare integer is a positional reference and a computed expression (`a + 0`,
+/// `'x'::VARCHAR`) binds normally. A sign is not a computation for this rule, so a
+/// negated or plus-signed literal is still that literal.
+fn is_non_integer_literal_order_key(expr : Expr) -> Bool {
+  match expr {
+    Literal(value=Int(_), ..) => false
+    Literal(..) => true
+    Unary(op~, operand~) =>
+      (op == Negate || op == Plus) && is_non_integer_literal_order_key(operand)
+    _ => false
+  }
+}
+
+///|
+/// Apply DuckDB's non-integer-literal ORDER BY rule to every key.
+///
+/// `allowed` is the session setting `order_by_non_integer_literal`. A disallowed key is a
+/// Binder error -- a rejection, because the oracle rejects the statement too -- and an allowed
+/// key is a constant with no effect, so it is dropped from the sort. That drop IS the meaning
+/// of the setting: the remaining keys decide the order, exactly as in DuckDB.
+fn order_by_keys_without_non_integer_literals(
+  keys : Array[OrderKey],
+  allowed : Bool,
+) -> Array[OrderKey] raise EngineError {
+  let kept : Array[OrderKey] = []
+  for key in keys {
+    if is_non_integer_literal_order_key(key.expr) {
+      if allowed {
+        continue
+      }
+      raise EngineError::Binder(
+        message="ORDER BY non-integer literal has no effect.",
+      )
+    }
+    kept.push(key)
+  }
+  kept
+}
+
+///|
 /// Bind a SELECT into a logical plan. Nothing executes here.
 pub fn plan_select(
   db : Database,
@@ -394,6 +438,10 @@ fn plan_resolved_select(
     Some(all) => expand_order_all(projected_schema.types, all)
     None => stmt.order_by
   }
+  let order_by = order_by_keys_without_non_integer_literals(
+    order_by,
+    db.order_by_non_integer_literal,
+  )
   let sorted = if order_by.length() == 0 {
     shaped
   } else if stmt.set_ops.length() > 0 {
@@ -823,7 +871,8 @@ fn bind_set_op_sort_keys(
         }
         BColumn(index, schema.types[index])
       }
-      // As in an ordinary SELECT, a bare string literal in ORDER BY is a column name.
+      // A bare string literal is a column name here, for the same reason as in
+      // `bind_sort_keys`: the literal ORDER BY rule is applied before the keys get here.
       Literal(value=Scalar::String(name), ..) =>
         match set_op_column_index(branch_names, name) {
           Some(index) => BColumn(index, schema.types[index])
@@ -1088,8 +1137,11 @@ fn bind_sort_keys(
         }
         BColumn(index, schema.types[index])
       }
-      // Oracle-checked: DuckDB reads a bare string literal in ORDER BY as a *column name*, not
-      // as a constant, so `ORDER BY 'x'` is an unknown-column error rather than a no-op sort.
+      // A bare string literal is a column NAME here, not a constant. The non-integer-literal
+      // rule (`order_by_keys_without_non_integer_literals`; oracle-checked: DuckDB reports
+      // "ORDER BY non-integer literal has no effect", it does not look for a column) removes
+      // such keys before they reach this binder, so a literal that arrives here comes from an
+      // internal caller; refusing an unknown name is still better than sorting by a constant.
       Literal(value=Scalar::String(name), ..) =>
         match
           (Some(bind_expr(schema, Column(name~, qualifier=None))) catch {

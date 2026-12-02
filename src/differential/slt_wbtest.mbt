@@ -885,6 +885,58 @@ test "sqllogictest: ingested files are classified" {
   //    has_null true even when every element is 3 -- so answering them by scanning the rows
   //    would be a wrong answer that looks right. Implementing the propagator is a separate
   //    increment; the engine has no statistics of any kind to propagate.
+  // THE MOVE TO 2598/2636 (pass 2598, mismatch 0, unsupported 38, skip 945, total 3581) IS
+  // FOUR SMALL CONSTRUCTS AND ONE WIDENING, on a base measured at ebe50ef (pass 2592,
+  // mismatch 0, unsupported 43, skip 946). Every rule below was measured on libduckdb 2.0.1
+  // before it was implemented, and the recorder accepted the pin without an --allow-pass-drop:
+  //
+  //  - test_arithmetic_sqllogic.test 13/0/1/0 -> 14/0/0/0 and test_scalar_projection.test
+  //    10/0/1/4 -> 11/0/0/4 are `CASE with a base expression`. The simple form is DuckDB's own
+  //    rewrite to an equality per arm -- its logical plan prints `CASE WHEN ((2 = 1.5)) THEN
+  //    ...` -- so the parser builds `CASE WHEN base = value` and the arm comparison uses the
+  //    ordinary `=` binding and three-valued logic. `CASE NULL WHEN NULL` therefore matches no
+  //    arm, `CASE 1 END` is a parse error, and the second file's -2 needs the real ELSE arm.
+  //    The first file's statement also writes `AVG(ALL 97)`: `ALL` is DuckDB's explicit
+  //    no-DISTINCT marker, accepted in every aggregate argument list, while `COUNT(ALL)` stays
+  //    a parse error ("ALL requires at least one argument") and is not read as COUNT(*).
+  //  - approx_top_k.test 15/0/2/12 -> 16/0/1/12 is the non-constant `k` of
+  //    `approx_top_k(x, k) OVER (...)`. The corpus step is a `statement error`, and DuckDB
+  //    answers it with a Binder error because it binds the aggregate's arguments -- including
+  //    "k must be constant" -- before it plans the window. The parser now applies the same
+  //    check to the same shapes `approx_top_k_literal` accepts, before the window-shape
+  //    refusal, so the step passes as the rejection it expects; a CONSTANT k still reaches the
+  //    named `a two-argument aggregate as a window function` refusal, which is the honest gap.
+  //  - test_order_by.test 27/0/1/3 -> 29/0/0/2 is `SET order_by_non_integer_literal`. It is a
+  //    real session setting, so it is carried in both states instead of being accepted as a
+  //    no-op: by default a non-integer literal ORDER BY key is the Binder rejection the
+  //    corpus's `statement error` step names ("ORDER BY non-integer literal has no effect.",
+  //    also for 1.5, true and NULL -- a string literal is NOT looked up as a column), and with
+  //    the setting on the same key is a constant with no effect, so the remaining keys decide
+  //    the order. The plan and reference routes share one helper, RESET restores the default,
+  //    and the value forms (true, 1, 'true') are the ones 2.0.1 accepts. The one step that was
+  //    skipped behind the SET's failure is now judged and passes, so judged moves 2635 -> 2636.
+  //  - test_setops.test 17/0/2/0 -> 18/0/1/0 is VARCHAR absorbing a SCALAR branch in a set
+  //    operation: `typeof(x)` is VARCHAR for `SELECT 1 AS x UNION ALL SELECT 'asdf'` and the
+  //    rows are '1' and 'asdf', with the same rule for DOUBLE, BOOLEAN and DATE and for
+  //    INTERSECT/EXCEPT. A NESTED branch is not absorbed -- `SELECT [1] UNION ALL SELECT 'a'`
+  //    is an INTEGER[] result on 2.0.1 whose VARCHAR branch then fails to cast -- so that pair
+  //    stays refused by name.
+  //  - CASE INTEGER branch widening is IMPLEMENTED and unlocks NOTHING, which is why the
+  //    approx_top_k bucket did not fall to zero: `CASE WHEN ... THEN 0 ELSE i // 100000 END`
+  //    now promotes INTEGER with BIGINT to BIGINT (2.0.1's typeof for the pair), and the
+  //    corpus step then reaches the deliberate `range() materialisation` bound instead, because
+  //    its GROUP BY needs all 1,600,000 rows of range(). The widening is exact -- only integer
+  //    pairs, only into an integer promotion, so no value changes -- and it is kept because
+  //    `CASE WHEN c THEN 0 ELSE <bigint>` is an ordinary SQL idiom that used to be refused;
+  //    DECIMAL and floating pairs still refuse by name (they would turn the 1 into 1.0).
+  //  - CREATE TYPE (ENUM) is NOT implemented and its two refusals stand unchanged. A faithful
+  //    ENUM needs a label-ordered value rule, and this engine compares type-erased scalars:
+  //    storing the label as VARCHAR would make `ORDER BY e` sort lexically where DuckDB sorts
+  //    by declaration index ('sad' < 'ok' < 'happy'), which is a plausible wrong answer rather
+  //    than a refusal. Its two corpus steps stay UNSUPPORTED by name.
+  // NO PASS BECAME UNSUPPORTED OR SKIP: unsupported fell by exactly the six new passes and
+  // one step that left `state diverged`, so skip 946 -> 945; mismatch stayed 0 on all four
+  // targets.
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

@@ -262,6 +262,7 @@ pub(all) struct Database {
   vector_size : Int32
   optimize : Bool
   mut regex_match_operator_full : Bool
+  mut order_by_non_integer_literal : Bool
 }
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
