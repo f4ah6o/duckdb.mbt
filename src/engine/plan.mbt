@@ -435,12 +435,17 @@ pub fn materialise_source(source : PlanSource, limit : Int32) -> Relation {
       let total = table.rows.length()
       let count = if limit < total { limit } else { total }
       let width = table.columns.length()
-      let data : Array[Array[Scalar]] = Array::makei(width, fn(_) { [] })
-      for i = 0; i < count; i = i + 1 {
-        let row = table.rows[i]
-        for c = 0; c < width; c = c + 1 {
-          data[c].push(if c < row.length() { row[c] } else { Scalar::Null })
+      // Column by column, so each column is filled by index into a preallocated array. The
+      // row-at-a-time form grew `width` arrays in lockstep, and this transpose is on the path of
+      // every query that reads a table.
+      let data : Array[Array[Scalar]] = []
+      for c = 0; c < width; c = c + 1 {
+        let column : Array[Scalar] = []
+        for i = 0; i < count; i = i + 1 {
+          let row = table.rows[i]
+          column.push(if c < row.length() { row[c] } else { Scalar::Null })
         }
+        data.push(column)
       }
       Relation::from_columns(table.columns, table.types, data)
     }
