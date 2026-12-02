@@ -83,6 +83,19 @@ node scripts/unsupported_report.mjs # regenerates docs/UNSUPPORTED.md
 scripts/test_native_matched.sh      # native suite against matching libduckdb headers
 ```
 
+## Two defects found by scoping item 7 (already fixed, keep them in mind)
+
+**`numeric_rank` returned -1 for HUGEINT and DECIMAL**, so the promotion ladder resolved
+`promote_numeric(HugeInt, Integer)` to `Integer` and `promote_numeric(Decimal(10,2), Integer)` to
+`Integer`. That was live in arithmetic result typing: `SUM(BIGINT) + 1` was typed 32-bit. Fixed in
+#147, with ten assertions that did not exist before -- **no test noticed the bug**, which is why
+the fix ships with tests rather than alone.
+
+**Arithmetic over an aggregate is refused.** `select sum(a) + 1 from t` raises
+`expression must be a grouping key or an aggregate in a grouped query`. DuckDB supports it, so
+this is a real gap, pinned by a test so the boundary is visible. It also blocks the only query
+shape that would verify promotion end to end.
+
 ## Trap: do not reuse `promote_numeric` for binder-side coercion
 
 Item 7 needs the binder to insert implicit casts between mixed-type operands. The obvious
@@ -116,4 +129,3 @@ per operator, with the corpus failing only where a value happens to overflow or 
 
 The order matters: ranks first, coercion second. Doing it the other way round produces a binder
 that is faster and quietly wrong about the two things items 2 and 3 exist to protect.
-
