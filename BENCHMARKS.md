@@ -329,3 +329,21 @@ it where rows are appended made grouped `count(*)` return 1 for every group; the
 `agg_group_count` failed with `expected 2, actual 1` on the first run. A change that makes one
 shape faster must not quietly break another, and this is the test that noticed.
 
+
+## The cost of bind-time coercion, measured
+
+Coercing operands to a common type (round 54) fixes the type system and **costs time**:
+
+| 100 000 rows | Time |
+|---|---|
+| `where a > 2.5` (mixed types, coerced) | 38 226 us |
+| `where a % 3 = 0` (single types) | 8 577 us |
+| `count(*)`, no filter | 6.9 us |
+
+4.5x slower than the homogeneous filter, and the reason is named in item 6: `BCast` builds a
+`Scalar` per row. The coercion replaced a per-row *comparison* with a per-row *cast*, so the typed
+columnar path still cannot engage.
+
+That is the correct trade for now -- a right answer that is slow beats a fast answer that compares
+an integer against a decimal without saying so -- but it is not free, and the next step is a typed
+cast in `eval_bound`, not another binder change.
