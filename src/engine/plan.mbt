@@ -374,7 +374,7 @@ fn keep_true_rows(mask : Column) -> Array[Int32] {
     Flat(ColumnData::Bool(values)) =>
       for i = 0; i < mask.row_count(); i = i + 1 {
         // NULL is not TRUE: only an exactly-true row survives WHERE.
-        if mask.validity.is_valid(i) && values[i.to_int()] {
+        if mask.validity.is_valid(mask.offset + i) && values[mask.offset + i] {
           keep.push(i)
         }
       }

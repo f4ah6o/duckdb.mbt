@@ -46,12 +46,17 @@ pub(all) struct Column {
   logical_type : LogicalType
   kind : ColumnKind
   validity : ValidityBitmap
+  /// First row of the payload this column starts at. A slice is a view: same payload,
+  /// shifted offset, so it costs nothing.
+  offset : Int32
+  /// Number of rows visible, which is not the payload length when offset is non-zero.
+  length : Int32
 }
 
 ///|
 /// Number of rows.
 pub fn Column::row_count(self : Column) -> Int32 {
-  self.validity.length
+  self.length
 }
 
 ///|
@@ -77,6 +82,8 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
     logical_type,
     kind: ColumnKind::Flat(data),
     validity: ValidityBitmap::new(length, false),
+    offset: 0,
+    length,
   }
 }
 
@@ -101,6 +108,8 @@ pub fn Column::from_data(
     logical_type,
     kind: ColumnKind::Flat(data),
     validity: ValidityBitmap::all_valid(length),
+    offset: 0,
+    length,
   }
 }
 
@@ -111,7 +120,13 @@ pub fn Column::from_data_with_validity(
   data : ColumnData,
   validity : ValidityBitmap,
 ) -> Column {
-  { logical_type, kind: ColumnKind::Flat(data), validity, }
+  {
+    logical_type,
+    kind: ColumnKind::Flat(data),
+    validity,
+    offset: 0,
+    length: ColumnKind::Flat(data).row_count(),
+  }
 }
 
 ///|
@@ -140,33 +155,33 @@ pub fn ColumnKind::row_count(self : ColumnKind) -> Int32 {
 /// observable (as a NULL in the comparison) instead of a crash in the middle of a
 /// query.
 pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
-  if row < 0 || row >= self.row_count() || !self.validity.is_valid(row) {
+  if row < 0 || row >= self.length || !self.validity.is_valid(self.offset + row) {
     return Scalar::Null
   }
   match self.kind {
     Flat(data) =>
       match data {
-        Bool(a) => Scalar::Bool(a[row])
+        Bool(a) => Scalar::Bool(a[self.offset + row])
         Int32(a) =>
           match self.logical_type {
-            Date => Scalar::Date(a[row])
-            _ => Scalar::Int(a[row].to_int64())
+            Date => Scalar::Date(a[self.offset + row])
+            _ => Scalar::Int(a[self.offset + row].to_int64())
           }
         Int64(a) =>
           match self.logical_type {
-            Timestamp => Scalar::Timestamp(a[row])
-            _ => Scalar::Int(a[row])
+            Timestamp => Scalar::Timestamp(a[self.offset + row])
+            _ => Scalar::Int(a[self.offset + row])
           }
-        Float(a) => Scalar::Float(a[row])
-        Double(a) => Scalar::Double(a[row])
-        HugeInt(a) => Scalar::HugeInt(a[row])
+        Float(a) => Scalar::Float(a[self.offset + row])
+        Double(a) => Scalar::Double(a[self.offset + row])
+        HugeInt(a) => Scalar::HugeInt(a[self.offset + row])
         Decimal(a) =>
           match self.logical_type {
-            Decimal(_, scale) => Scalar::Decimal(a[row], scale)
+            Decimal(_, scale) => Scalar::Decimal(a[self.offset + row], scale)
             _ => Scalar::Null
           }
-        Varchar(a) => Scalar::String(a[row])
-        Blob(a) => Scalar::Blob(a[row])
+        Varchar(a) => Scalar::String(a[self.offset + row])
+        Blob(a) => Scalar::Blob(a[self.offset + row])
       }
   }
 }
@@ -178,34 +193,15 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
 /// the parent chunk is dropped, which is what makes chunk boundaries safe in a
 /// pull-based pipeline.
 pub fn Column::slice(self : Column, start : Int32, length : Int32) -> Column {
-  let validity = ValidityBitmap::new(length, true)
-  for i = 0; i < length; i = i + 1 {
-    validity.set(i, self.validity.is_valid(start + i))
+  // A view: the payload is shared, only the window moves. Chunk boundaries stay cheap, and a
+  // slice remains valid after the parent is dropped because the payload is reference counted.
+  {
+    logical_type: self.logical_type,
+    kind: self.kind,
+    validity: self.validity,
+    offset: self.offset + start,
+    length,
   }
-  let data = match self.kind {
-    Flat(data) =>
-      match data {
-        Bool(a) =>
-          ColumnData::Bool(FixedArray::makei(length, fn(i) { a[start + i] }))
-        Int32(a) =>
-          ColumnData::Int32(FixedArray::makei(length, fn(i) { a[start + i] }))
-        Int64(a) =>
-          ColumnData::Int64(FixedArray::makei(length, fn(i) { a[start + i] }))
-        Float(a) =>
-          ColumnData::Float(FixedArray::makei(length, fn(i) { a[start + i] }))
-        Double(a) =>
-          ColumnData::Double(FixedArray::makei(length, fn(i) { a[start + i] }))
-        Varchar(a) =>
-          ColumnData::Varchar(Array::makei(length, fn(i) { a[start + i] }))
-        Blob(a) =>
-          ColumnData::Blob(Array::makei(length, fn(i) { a[start + i] }))
-        HugeInt(a) =>
-          ColumnData::HugeInt(Array::makei(length, fn(i) { a[start + i] }))
-        Decimal(a) =>
-          ColumnData::Decimal(Array::makei(length, fn(i) { a[start + i] }))
-      }
-  }
-  { logical_type: self.logical_type, kind: ColumnKind::Flat(data), validity, }
 }
 
 ///|
@@ -219,7 +215,7 @@ pub fn Column::gather(self : Column, indices : Array[Int32]) -> Column {
   let length = indices.length()
   let validity = ValidityBitmap::new(length, true)
   for i = 0; i < length; i = i + 1 {
-    if !self.validity.is_valid(indices[i]) {
+    if !self.validity.is_valid(self.offset + indices[i]) {
       validity.set(i, false)
     }
   }
@@ -227,39 +223,41 @@ pub fn Column::gather(self : Column, indices : Array[Int32]) -> Column {
     Flat(data) =>
       {
         logical_type: self.logical_type,
+        offset: 0,
+        length,
+        validity,
         kind: ColumnKind::Flat(
           match data {
             Bool(a) =>
               ColumnData::Bool(
-                FixedArray::makei(length, fn(i) { a[indices[i]] }),
+                FixedArray::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
             Int32(a) =>
               ColumnData::Int32(
-                FixedArray::makei(length, fn(i) { a[indices[i]] }),
+                FixedArray::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
             Int64(a) =>
               ColumnData::Int64(
-                FixedArray::makei(length, fn(i) { a[indices[i]] }),
+                FixedArray::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
             HugeInt(a) =>
-              ColumnData::HugeInt(Array::makei(length, fn(i) { a[indices[i]] }))
+              ColumnData::HugeInt(Array::makei(length, fn(i) { a[self.offset + indices[i]] }))
             Decimal(a) =>
-              ColumnData::Decimal(Array::makei(length, fn(i) { a[indices[i]] }))
+              ColumnData::Decimal(Array::makei(length, fn(i) { a[self.offset + indices[i]] }))
             Float(a) =>
               ColumnData::Float(
-                FixedArray::makei(length, fn(i) { a[indices[i]] }),
+                FixedArray::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
             Double(a) =>
               ColumnData::Double(
-                FixedArray::makei(length, fn(i) { a[indices[i]] }),
+                FixedArray::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
             Varchar(a) =>
-              ColumnData::Varchar(Array::makei(length, fn(i) { a[indices[i]] }))
+              ColumnData::Varchar(Array::makei(length, fn(i) { a[self.offset + indices[i]] }))
             Blob(a) =>
-              ColumnData::Blob(Array::makei(length, fn(i) { a[indices[i]] }))
+              ColumnData::Blob(Array::makei(length, fn(i) { a[self.offset + indices[i]] }))
           },
         ),
-        validity,
       }
   }
 }

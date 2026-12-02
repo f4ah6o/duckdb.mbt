@@ -69,10 +69,16 @@ fn is_comparison(op : BinaryOp) -> Bool {
 ///|
 /// A row is NULL when either input is NULL.
 fn binary_validity(left : Column, right : Column) -> ValidityBitmap {
-  let n = left.row_count()
+  let n = if left.row_count() < right.row_count() {
+    left.row_count()
+  } else {
+    right.row_count()
+  }
   let validity = ValidityBitmap::new(n, true)
+  // Views share a payload-wide validity, so the row index has to carry the offset.
   for i = 0; i < n; i = i + 1 {
-    if !left.validity.is_valid(i) || !right.validity.is_valid(i) {
+    if !left.validity.is_valid(left.offset + i) ||
+      !right.validity.is_valid(right.offset + i) {
       validity.set(i, false)
     }
   }
@@ -128,26 +134,28 @@ fn int32_binary(
   if is_comparison(op) {
     let data = FixedArray::make(n, false)
     for i = 0; i < n; i = i + 1 {
-      data[i] = int32_compare(op, a[i], b[i])
+      data[left.offset + i] = int32_compare(op, a[left.offset + i], b[right.offset + i])
     }
     {
       logical_type: Boolean,
       kind: ColumnKind::Flat(ColumnData::Bool(data)),
       validity,
+      offset: 0,
+      length: n,
     }
   } else {
     let data = FixedArray::make(n, 0)
     for i = 0; i < n; i = i + 1 {
-      data[i] = match op {
-        Add => a[i] + b[i]
-        Subtract => a[i] - b[i]
-        Multiply => a[i] * b[i]
+      data[left.offset + i] = match op {
+        Add => a[left.offset + i] + b[right.offset + i]
+        Subtract => a[left.offset + i] - b[right.offset + i]
+        Multiply => a[left.offset + i] * b[right.offset + i]
         Modulo =>
-          if b[i] == 0 {
+          if b[right.offset + i] == 0 {
             // Oracle-checked: integer modulo by zero is an error in DuckDB 2.x, not NULL.
             raise EngineError::InvalidInput(message="division by zero")
           } else {
-            a[i] % b[i]
+            a[left.offset + i] % b[right.offset + i]
           }
         _ =>
           raise EngineError::NotSupported(
@@ -160,6 +168,8 @@ fn int32_binary(
       logical_type: Integer,
       kind: ColumnKind::Flat(ColumnData::Int32(data)),
       validity,
+      offset: 0,
+      length: n,
     }
   }
 }
@@ -177,25 +187,27 @@ fn int64_binary(
   if is_comparison(op) {
     let data = FixedArray::make(n, false)
     for i = 0; i < n; i = i + 1 {
-      data[i] = int64_compare(op, a[i], b[i])
+      data[left.offset + i] = int64_compare(op, a[left.offset + i], b[right.offset + i])
     }
     {
       logical_type: Boolean,
       kind: ColumnKind::Flat(ColumnData::Bool(data)),
       validity,
+      offset: 0,
+      length: n,
     }
   } else {
     let data = FixedArray::make(n, 0L)
     for i = 0; i < n; i = i + 1 {
-      data[i] = match op {
-        Add => a[i] + b[i]
-        Subtract => a[i] - b[i]
-        Multiply => a[i] * b[i]
+      data[left.offset + i] = match op {
+        Add => a[left.offset + i] + b[right.offset + i]
+        Subtract => a[left.offset + i] - b[right.offset + i]
+        Multiply => a[left.offset + i] * b[right.offset + i]
         Modulo =>
-          if b[i] == 0L {
+          if b[right.offset + i] == 0L {
             raise EngineError::InvalidInput(message="division by zero")
           } else {
-            a[i] % b[i]
+            a[left.offset + i] % b[right.offset + i]
           }
         _ =>
           raise EngineError::NotSupported(
@@ -208,6 +220,8 @@ fn int64_binary(
       logical_type: BigInt,
       kind: ColumnKind::Flat(ColumnData::Int64(data)),
       validity,
+      offset: 0,
+      length: n,
     }
   }
 }
@@ -225,22 +239,24 @@ fn double_binary(
   if is_comparison(op) {
     let data = FixedArray::make(n, false)
     for i = 0; i < n; i = i + 1 {
-      data[i] = double_compare(op, a[i], b[i])
+      data[left.offset + i] = double_compare(op, a[left.offset + i], b[right.offset + i])
     }
     {
       logical_type: Boolean,
       kind: ColumnKind::Flat(ColumnData::Bool(data)),
       validity,
+      offset: 0,
+      length: n,
     }
   } else {
     let data = FixedArray::make(n, 0.0)
     for i = 0; i < n; i = i + 1 {
-      data[i] = match op {
-        Add => a[i] + b[i]
-        Subtract => a[i] - b[i]
-        Multiply => a[i] * b[i]
+      data[left.offset + i] = match op {
+        Add => a[left.offset + i] + b[right.offset + i]
+        Subtract => a[left.offset + i] - b[right.offset + i]
+        Multiply => a[left.offset + i] * b[right.offset + i]
         // Oracle-checked: floating point division by zero yields infinity, not an error.
-        Divide => a[i] / b[i]
+        Divide => a[left.offset + i] / b[right.offset + i]
         _ =>
           raise EngineError::NotSupported(
             feature="columnar binary operator",
@@ -252,6 +268,8 @@ fn double_binary(
       logical_type: Double,
       kind: ColumnKind::Flat(ColumnData::Double(data)),
       validity,
+      offset: 0,
+      length: n,
     }
   }
 }

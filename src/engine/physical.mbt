@@ -267,7 +267,7 @@ fn rows_where_true(mask : Column) -> Array[Int32] {
   match mask.kind {
     Flat(ColumnData::Bool(values)) =>
       for i = 0; i < mask.row_count(); i = i + 1 {
-        if mask.validity.is_valid(i) && values[i.to_int()] {
+        if mask.validity.is_valid(mask.offset + i) && values[mask.offset + i] {
           keep.push(i)
         }
       }
