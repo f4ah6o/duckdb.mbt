@@ -3,6 +3,7 @@
 pub fn contains_aggregate(expr : Expr) -> Bool {
   match expr {
     Aggregate(..) => true
+    Call(args~, ..) => args.iter().any(fn(a) { contains_aggregate(a) })
     Unary(operand~, ..) => contains_aggregate(operand)
     Binary(left~, right~, ..) =>
       contains_aggregate(left) || contains_aggregate(right)

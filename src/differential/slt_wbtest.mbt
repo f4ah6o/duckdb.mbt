@@ -33,8 +33,18 @@ test "sqllogictest: ingested files are classified" {
   // test files say 27/53. The gap is the honest measure of what is not implemented, and any
   // change to it has to be deliberate.
   inspect(report.passed, content="36")
-  inspect(report.mismatched, content="1")
-  inspect(report.unsupported, content="92")
+  inspect(
+    report.mismatched,
+    content=(
+      #|5
+    ),
+  )
+  inspect(
+    report.unsupported,
+    content=(
+      #|88
+    ),
+  )
   inspect(report.skipped, content="128")
   println(
     "SQLLOGICTEST judged=" +

@@ -771,6 +771,19 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
             Column(name="", qualifier=None)
           }
         }
+      } else if p.at_kind(LParen) {
+        // A name followed by '(' is a call. Without this the name became a column and the
+        // parenthesis was trailing input, which refused every function query.
+        ignore(p.bump())
+        let args : Array[Expr] = []
+        while !p.failed() && !p.at_kind(RParen) {
+          args.push(parse_expr(p))
+          if !p.eat_kind(Comma) {
+            break
+          }
+        }
+        p.expect_kind(RParen, ")")
+        Call(name~, args~)
       } else {
         Column(name~, qualifier=None)
       }

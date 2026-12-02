@@ -58,6 +58,10 @@ pub fn plan_output_types(LogicalPlan) -> Array[LogicalType] raise EngineError
 
 pub fn plan_select(Database, SelectStmt) -> LogicalPlan raise EngineError
 
+pub fn scalar_apply(String, Array[Scalar]) -> Scalar raise EngineError
+
+pub fn scalar_type(String, Array[LogicalType]) -> LogicalType raise EngineError
+
 pub fn tokenize(String) -> Result[Array[Token], EngineError]
 
 // Errors
@@ -108,6 +112,7 @@ pub(all) enum BoundExpr {
   BBinary(BinaryOp, BoundExpr, BoundExpr, LogicalType)
   BCast(BoundExpr, LogicalType)
   BIsNull(BoundExpr, Bool)
+  BCall(String, Array[BoundExpr], LogicalType)
   BAggregate(AggFunc, BoundExpr?, Bool, LogicalType)
 }
 pub fn BoundExpr::bound_type(Self) -> LogicalType
@@ -210,6 +215,7 @@ pub(all) enum Expr {
   Binary(op~ : BinaryOp, left~ : Expr, right~ : Expr)
   Cast(expr~ : Expr, target~ : LogicalType)
   IsNull(expr~ : Expr, negated~ : Bool)
+  Call(name~ : String, args~ : Array[Expr])
   Aggregate(func~ : AggFunc, arg~ : Expr?, distinct~ : Bool)
 }
 

@@ -247,6 +247,8 @@ pub fn infer_expr_type(
 ) -> LogicalType raise EngineError {
   match expr {
     Literal(logical_type~, ..) => logical_type
+    Call(name~, args~) =>
+      scalar_type(name, args.map(a => infer_expr_type(rel, a)))
     Column(name~, ..) =>
       match rel.find_column(name) {
         Some(i) => rel.types[i]
@@ -287,6 +289,8 @@ pub fn infer_expr_type(
 /// Evaluate an expression over every row of `rel`, producing one typed column.
 pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
   match expr {
+    Call(..) =>
+      eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
     Literal(value~, logical_type~) => {
       let type_ = if logical_type == Null {
         infer_expr_type(rel, expr)
