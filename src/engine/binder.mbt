@@ -262,7 +262,7 @@ fn compare_column_int(
   }
   match column.kind {
     Flat(ColumnData::Int32(values)) => {
-      let n = values.length()
+      let n = column.length
       let out = Array::makei(n, fn(_) { false })
       for i = 0; i < n; i = i + 1 {
         let cell = values[i].to_int64()
@@ -280,12 +280,12 @@ fn compare_column_int(
         Column::from_data_with_validity(
           Boolean,
           ColumnData::Bool(FixedArray::from_array(out)),
-          column.validity,
+          window_validity(column, n),
         ),
       )
     }
     Flat(ColumnData::Int64(values)) => {
-      let n = values.length()
+      let n = column.length
       let out = Array::makei(n, fn(_) { false })
       for i = 0; i < n; i = i + 1 {
         let cell = values[i]
@@ -303,7 +303,7 @@ fn compare_column_int(
         Column::from_data_with_validity(
           Boolean,
           ColumnData::Bool(FixedArray::from_array(out)),
-          column.validity,
+          window_validity(column, n),
         ),
       )
     }
@@ -332,7 +332,7 @@ fn arithmetic_column_int(
   }
   match column.kind {
     Flat(ColumnData::Int32(values)) => {
-      let n = values.length()
+      let n = column.length
       let out = Array::makei(n, fn(_) { 0 })
       for i = 0; i < n; i = i + 1 {
         let cell = values[i].to_int64()
@@ -348,10 +348,25 @@ fn arithmetic_column_int(
         Column::from_data_with_validity(
           Integer,
           ColumnData::Int32(FixedArray::from_array(out)),
-          column.validity,
+          window_validity(column, n),
         ),
       )
     }
     _ => None
   }
+}
+
+///|
+/// Validity for a freshly built column of `n` rows taken from the front of `column`.
+///
+/// A view shares its payload validity, which is sized to the whole payload; reusing it directly
+/// would read row i instead of offset + i and misalign every NULL after a slice.
+fn window_validity(column : Column, n : Int32) -> ValidityBitmap {
+  let validity = ValidityBitmap::new(n, true)
+  for i = 0; i < n; i = i + 1 {
+    if !column.validity.is_valid(column.offset + i) {
+      validity.set(i, false)
+    }
+  }
+  validity
 }

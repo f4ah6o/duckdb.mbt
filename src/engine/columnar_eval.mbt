@@ -69,10 +69,16 @@ fn is_comparison(op : BinaryOp) -> Bool {
 ///|
 /// A row is NULL when either input is NULL.
 fn binary_validity(left : Column, right : Column) -> ValidityBitmap {
-  let n = left.row_count()
+  let n = if left.row_count() < right.row_count() {
+    left.row_count()
+  } else {
+    right.row_count()
+  }
   let validity = ValidityBitmap::new(n, true)
+  // Views share a payload-wide validity, so the row index has to carry the offset.
   for i = 0; i < n; i = i + 1 {
-    if !left.validity.is_valid(i) || !right.validity.is_valid(i) {
+    if !left.validity.is_valid(left.offset + i) ||
+      !right.validity.is_valid(right.offset + i) {
       validity.set(i, false)
     }
   }
