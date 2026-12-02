@@ -75,6 +75,44 @@ test "cast and implicit numeric widening" {
 }
 
 ///|
+test "cast: string to integer uses DuckDB's numeric grammar" {
+  let db = Database::new()
+  // Oracle-checked against DuckDB 2.0.1 (test_exponent_in_cast): the exponent form is a
+  // number, and the surrounding whitespace is ignored.
+  inspect(text_of(run(db, "select cast('1e1' as integer) as a")), content="10")
+  inspect(
+    text_of(run(db, "select cast('  1e1  ' as integer) as a")),
+    content="10",
+  )
+  inspect(
+    text_of(run(db, "select cast('1.5e1' as integer) as a")),
+    content="15",
+  )
+  inspect(text_of(run(db, "select cast('1e1' as double) as a")), content="10")
+  // Rounding is half away from zero, and it is decided on the EXACT digits: routing
+  // '9223372036854775807.4' through a Double would overflow or drop the deciding digit.
+  inspect(text_of(run(db, "select cast('1.5' as integer) as a")), content="2")
+  inspect(text_of(run(db, "select cast('-1.5' as integer) as a")), content="-2")
+  inspect(text_of(run(db, "select cast('.5' as integer) as a")), content="1")
+  inspect(
+    text_of(run(db, "select cast('9007199254740993' as bigint) as a")),
+    content="9007199254740993",
+  )
+  inspect(
+    text_of(run(db, "select cast('9223372036854775807.4' as bigint) as a")),
+    content="9223372036854775807",
+  )
+  // Malformed or out-of-range text is a conversion error, not a plausible value.
+  inspect(db.execute("select cast('e1' as integer)") is Err(_), content="true")
+  inspect(db.execute("select cast('1e' as integer)") is Err(_), content="true")
+  inspect(
+    db.execute("select cast('1e100' as bigint)") is Err(_),
+    content="true",
+  )
+  inspect(db.execute("select cast('  E1' as double)") is Err(_), content="true")
+}
+
+///|
 test "create insert and select a table" {
   let db = Database::new()
   ignore(run(db, "create table t (id integer, name varchar)"))

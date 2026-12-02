@@ -59,8 +59,128 @@ fn try_parse_int64(text : String) -> Int64? {
 ///|
 /// Parse a Double, returning `None` on malformed input.
 fn try_parse_double(text : String) -> Double? {
-  Some(@str.parse_double(text)) catch {
+  // DuckDB's string-to-number cast ignores surrounding whitespace
+  // (`CAST('   1e1' AS DOUBLE)` is 10.0), so the same text is trimmed here rather than
+  // only in the integer path.
+  Some(@str.parse_double(text.trim())) catch {
     _ => None
+  }
+}
+
+///|
+/// Parse the text form of a decimal number exactly: optional sign, digits, an optional
+/// fraction, and an optional exponent. Returns the unscaled integer and its scale.
+///
+/// The cast to an integer must not route this through `Double`: `'9223372036854775807.4'`
+/// becomes 9223372036854775808.0 as a Double, which either overflows or loses the only digit
+/// that decides the rounding. Keeping the digits and the scale as integers means the rounding
+/// below is decided on the value the user wrote.
+fn parse_decimal_text(text : String) -> (@big.BigInt, Int32)? {
+  let chars : Array[Char] = []
+  for c in text.trim() {
+    chars.push(c)
+  }
+  let n = chars.length()
+  if n == 0 {
+    return None
+  }
+  let mut i = 0
+  let mut negative = false
+  if chars[i] == '+' || chars[i] == '-' {
+    negative = chars[i] == '-'
+    i = i + 1
+  }
+  let integer_start = i
+  while i < n && chars[i].is_ascii_digit() {
+    i = i + 1
+  }
+  let integer_digits = slice_chars(chars, integer_start, i)
+  let mut fraction_digits = ""
+  if i < n && chars[i] == '.' {
+    i = i + 1
+    let fraction_start = i
+    while i < n && chars[i].is_ascii_digit() {
+      i = i + 1
+    }
+    fraction_digits = slice_chars(chars, fraction_start, i)
+  }
+  let digits = integer_digits + fraction_digits
+  if digits.length() == 0 {
+    return None
+  }
+  let mut exponent = 0
+  if i < n && (chars[i] == 'e' || chars[i] == 'E') {
+    i = i + 1
+    let mut exponent_negative = false
+    if i < n && (chars[i] == '+' || chars[i] == '-') {
+      exponent_negative = chars[i] == '-'
+      i = i + 1
+    }
+    let exponent_start = i
+    while i < n && chars[i].is_ascii_digit() {
+      i = i + 1
+    }
+    if i == exponent_start {
+      return None
+    }
+    let exponent_text = slice_chars(chars, exponent_start, i)
+    let magnitude = match
+      (Some(@str.parse_int(exponent_text, radix=10)) catch { _ => None }) {
+      Some(value) => value
+      None => return None
+    }
+    exponent = if exponent_negative { -magnitude } else { magnitude }
+  }
+  // Anything after the number (including a second sign) is not a number.
+  if i != n {
+    return None
+  }
+  let unprefixed = if negative { "-" + digits } else { digits }
+  let unscaled = match
+    (Some(@str.parse_bigint(unprefixed, radix=10)) catch { _ => None }) {
+    Some(value) => value
+    None => return None
+  }
+  if unscaled.is_zero() {
+    return Some((unscaled, 0))
+  }
+  // The scale is the number of fraction digits minus the exponent. A positive exponent
+  // multiplies the value, so it is folded into the unscaled integer instead of staying a
+  // negative scale. Both extremes are bounded before any power of ten is built, so a
+  // pathological string cannot allocate an enormous BigInt.
+  let scale = fraction_digits.length().to_int() - exponent.to_int()
+  if scale <= 0 {
+    let shift = -scale
+    if shift > 20 {
+      // More than twenty extra decimal digits cannot fit in an Int64; refuse rather than
+      // build the number only to reject it.
+      return None
+    }
+    return Some((unscaled.mul(pow10_decimal(shift)), 0))
+  }
+  if scale > digits.length() + 1 {
+    // |value| < 0.1, so half-away-from-zero rounding gives zero.
+    return Some((@big.BigInt::from_int64(0L), 0))
+  }
+  Some((unscaled, scale))
+}
+
+///|
+/// CAST a string to a BIGINT exactly, using DuckDB's numeric-string grammar.
+///
+/// `CAST('1e1' AS INTEGER)` is 10: the exponent and a fractional part are accepted, and the
+/// value is rounded half away from zero, the same rule the DOUBLE source uses.
+fn string_to_int64(text : String) -> Int64? {
+  match try_parse_int64(text.trim().to_owned()) {
+    Some(value) => Some(value)
+    None =>
+      match parse_decimal_text(text) {
+        Some((unscaled, scale)) =>
+          Some(decimal_to_int64(unscaled, scale)) catch {
+            _ => None
+          }
+        None => None
+      }
   }
 }
 
@@ -160,7 +280,10 @@ fn cast_to_int(value : Scalar) -> Scalar raise EngineError {
         Int(round_half_away_from_zero(d).to_int64())
       }
     String(s) =>
-      match try_parse_int64(s) {
+      // DuckDB parses the whole numeric-string grammar here, not only a plain integer:
+      // exponent notation, a fractional part and surrounding whitespace are all accepted,
+      // and the value is rounded half away from zero.
+      match string_to_int64(s) {
         Some(v) => Int(v)
         None =>
           raise EngineError::Conversion(
