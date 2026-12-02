@@ -7,9 +7,9 @@
   "corpus": {
     "files": 104,
     "judged": 1967,
-    "pass": 1045,
+    "pass": 1056,
     "mismatch": 0,
-    "unsupported": 922,
+    "unsupported": 911,
     "skip": 946
   },
   "rootCauses": [
@@ -2531,140 +2531,6 @@
       ]
     },
     {
-      "feature": "scalar function: trim/pad/translate",
-      "casesUnlocked": 31,
-      "files": [
-        "test_pad.test",
-        "test_translate.test"
-      ],
-      "cases": [
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD(NULL, 7, '-'), LPAD('Base', NULL, '-'), LPAD('Base', 7, NULL), LPAD(NULL, NULL, '-'), LPAD(NULL, 7, NULL), LPAD('Base', NULL, NULL), LPAD(NULL, NULL, NULL)"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD(NULL, 7, '-'), RPAD('Base', NULL, '-'), RPAD('Base', 7, NULL), RPAD(NULL, NULL, '-'), RPAD(NULL, 7, NULL), RPAD('Base', NULL, NULL), RPAD(NULL, NULL, NULL)"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD('Base', 7, '-'), LPAD('Base', 4, '-'), LPAD('Base', 2, ''), LPAD('Base', -1, '-')"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD('Base', 7, '-'), RPAD('Base', 4, '-'), RPAD('Base', 2, ''), RPAD('Base', -1, '-')"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD('Base', 7, '-|'), LPAD('Base', 6, '-|'), LPAD('Base', 5, '-|'), LPAD('Base', 4, '-|')"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD('Base', 7, '-|'), RPAD('Base', 6, '-|'), RPAD('Base', 5, '-|'), RPAD('Base', 4, '-|')"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD('MotörHead', 16, 'RÄcks'), LPAD('MotörHead', 12, 'RÄcks'), LPAD('MotörHead', 10, 'RÄcks')"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD('MotörHead', 16, 'RÄcks'), RPAD('MotörHead', 12, 'RÄcks'), RPAD('MotörHead', 10, 'RÄcks')"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD(a, 16, b), RPAD(a, 16, b) FROM strings"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD(a, 12, b), RPAD(a, 12, b), UCASE(a), LCASE(a) FROM strings WHERE b IS NOT NULL"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD('ab', 7, 'xy😀')"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD('ab', 7, 'xy😀')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('This is the main test string', NULL, 'ALT')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(NULL, 'main', 'ALT')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('This is the main test string', 'main', NULL)"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('12', '2', 'a')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('abcde', 'abcde', 'fghij')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('abcde', 'aabcc', '14235')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('https://dxyzdb.org', 'zyx.orghttps:/', 'kcu')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('12345', '14367', 'ax')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('hacco worcdxxx', 'acx2', 'el')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('hacCo worcd', 'acC', 'ellaabb')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('RÄcks', 'Ä', 'A')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('🦆', '🦆', 'D')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('MotörHeadΩ', 'aeΩ', 'eÄ')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('This is 🐱.', '🐱', '🦆')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('Äañt₡Xá你好世界我', 'ñá世界我xyz', 'naDBá')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(a, 'öHl', 'oA-') FROM strings"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(a, 'loD', '🦆') FROM strings"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(b, 'ÄW🦆l', 'ow🐱') FROM strings"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(a, 'oel', 'OEL') FROM strings WHERE b IS NOT NULL"
-        }
-      ]
-    },
-    {
       "feature": "parse: unexpected character ':'",
       "casesUnlocked": 29,
       "files": [
@@ -3517,6 +3383,91 @@
       ]
     },
     {
+      "feature": "scalar function: trim/pad/translate",
+      "casesUnlocked": 19,
+      "files": [
+        "test_translate.test"
+      ],
+      "cases": [
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('This is the main test string', NULL, 'ALT')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE(NULL, 'main', 'ALT')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('This is the main test string', 'main', NULL)"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('12', '2', 'a')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('abcde', 'abcde', 'fghij')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('abcde', 'aabcc', '14235')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('https://dxyzdb.org', 'zyx.orghttps:/', 'kcu')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('12345', '14367', 'ax')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('hacco worcdxxx', 'acx2', 'el')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('hacCo worcd', 'acC', 'ellaabb')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('RÄcks', 'Ä', 'A')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('🦆', '🦆', 'D')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('MotörHeadΩ', 'aeΩ', 'eÄ')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('This is 🐱.', '🐱', '🦆')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('Äañt₡Xá你好世界我', 'ñá世界我xyz', 'naDBá')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE(a, 'öHl', 'oA-') FROM strings"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE(a, 'loD', '🦆') FROM strings"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE(b, 'ÄW🦆l', 'ow🐱') FROM strings"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE(a, 'oel', 'OEL') FROM strings WHERE b IS NOT NULL"
+        }
+      ]
+    },
+    {
       "feature": "parse: unexpected character '|'",
       "casesUnlocked": 12,
       "files": [
@@ -4256,6 +4207,19 @@
         {
           "file": "test_concat_ws.test",
           "sql": "SELECT CONCAT_WS(sep, l) FROM lists ORDER BY rowid"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: non-ASCII case mapping",
+      "casesUnlocked": 1,
+      "files": [
+        "test_pad.test"
+      ],
+      "cases": [
+        {
+          "file": "test_pad.test",
+          "sql": "select LPAD(a, 12, b), RPAD(a, 12, b), UCASE(a), LCASE(a) FROM strings WHERE b IS NOT NULL"
         }
       ]
     },

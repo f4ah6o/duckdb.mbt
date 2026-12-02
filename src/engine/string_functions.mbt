@@ -93,3 +93,101 @@ fn trim_value(args : Array[Scalar], left : Bool, right : Bool) -> Scalar {
     _ => Scalar::Null
   }
 }
+///|
+/// The largest padded string this engine will materialise, in code points.
+///
+/// DuckDB's own limit is 1 GiB of UTF-8 bytes; a padded result above that is an Out of Range
+/// error there, and the corpus asserts that for 1100000000 and 1073741824. This bound is
+/// deliberately smaller and the refusal says so: materialising a billion code points is not
+/// something this engine can do without exhausting memory, and a REFUSAL is honest where an
+/// allocation failure or a truncated answer would not be.
+let max_padded_string_length : Int64 = 100000000L
+
+///|
+/// LPAD/RPAD(string, count, fill): pad to `count` code points, or truncate to them.
+///
+/// DuckDB 2.0.1 semantics, oracle-checked:
+/// - count < 1 answers the empty string; count <= the string's length truncates to the FIRST
+///   count code points (padding is ignored, even an empty fill);
+/// - otherwise the fill is repeated and its PREFIX is used, so LPAD('Base',7,'-|') is
+///   '-|-Base' and RPAD('Base',7,'-|') is 'Base-|-';
+/// - a NULL string, count or fill answers NULL;
+/// - an empty fill when padding is needed is an Invalid Input error, as in 2.0.1
+///   ('Insufficient padding in LPAD').
+fn pad_value(name : String, args : Array[Scalar], left : Bool) -> Scalar raise EngineError {
+  let text = match args[0] {
+    String(value) => value
+    _ => return Scalar::Null
+  }
+  let count = match args[1] {
+    Int(value) => value
+    _ => return Scalar::Null
+  }
+  let fill = match args[2] {
+    String(value) => value
+    _ => return Scalar::Null
+  }
+  if count > max_padded_string_length {
+    raise EngineError::InvalidInput(
+      message=name +
+        ": result length " +
+        count.to_string() +
+        " exceeds this engine's maximum materialised string size (" +
+        max_padded_string_length.to_string() +
+        " code points)",
+    )
+  }
+  if count <= 0L {
+    return Scalar::String("")
+  }
+  let chars = text.to_array()
+  let length = chars.length().to_int64()
+  if count <= length {
+    let sb = StringBuilder()
+    let kept = count.to_int()
+    for i = 0; i < kept; i = i + 1 {
+      sb.write_char(chars[i])
+    }
+    return Scalar::String(sb.to_string())
+  }
+  let fill_chars = fill.to_array()
+  if fill_chars.length() == 0 {
+    raise EngineError::InvalidInput(
+      message="Insufficient padding in " + name.to_upper() + ".",
+    )
+  }
+  let needed = (count - length).to_int()
+  let padding = StringBuilder()
+  for i = 0; i < needed; i = i + 1 {
+    padding.write_char(fill_chars[i % fill_chars.length()])
+  }
+  let pad = padding.to_string()
+  Scalar::String(if left { pad + text } else { text + pad })
+}
+///|
+/// ASCII-only case conversion, with an explicit refusal for anything else.
+///
+/// MoonBit's String::to_upper/to_lower are ASCII-only (their core implementation says so),
+/// while DuckDB 2.0.1 is Unicode-aware: upper('ö') is 'Ö', upper('ß') is 'ẞ', lower('Ω') is
+/// 'ω'. Returning MoonBit's result for a non-ASCII string would be a WRONG VALUE -- it was,
+/// before this guard: UCASE('MotörHead') answered 'MOTöRHEAD' where DuckDB answers 'MOTÖRHEAD'.
+/// A complete Unicode simple-case table is a feature of its own, so this refuses by name
+/// instead of guessing. Non-ASCII characters with no case mapping (CJK, emoji) are refused too:
+/// the engine cannot distinguish them without the table, and a refusal is not a wrong answer.
+fn ascii_case(text : String, upper : Bool, name : String) -> String raise EngineError {
+  for c in text.to_array() {
+    if c.to_int() > 127 {
+      raise EngineError::NotSupported(
+        feature="scalar function: non-ASCII case mapping",
+        detail=name +
+          " only implements ASCII case; DuckDB's mapping is Unicode-aware, and answering the" +
+          " unmapped character would be a wrong value",
+      )
+    }
+  }
+  if upper {
+    text.to_upper()
+  } else {
+    text.to_lower()
+  }
+}

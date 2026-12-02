@@ -269,10 +269,19 @@ test "sqllogictest: ingested files are classified" {
   // 'Trailing   ' and LTRIM(' Both ') to answer 'Both '. The strip turned seven correct answers
   // into mismatches and removed the trailing spaces from three more. Before: pass 1032,
   // unsupported 935. After: pass 1045, unsupported 922. mismatch stayed 0, skip did not move.
+  //
+  // THE MOVE TO 1056/1967 (pass 1056, mismatch 0, unsupported 911, skip 946) IS LPAD / RPAD
+  // plus the UCASE/LCASE aliases. Eleven of the twelve pad steps pass. The last one
+  // (LPAD/RPAD/UCASE/LCASE over 'MotörHead') exposed that upper/lower were MOONBIT-ASCII-ONLY
+  // and answered 'MOTöRHEAD' where DuckDB answers 'MOTÖRHEAD'; a wrong value is not acceptable,
+  // so non-ASCII case conversion is now refused by name ("scalar function: non-ASCII case
+  // mapping") instead of guessed, and that step is the 1 unsupported. upper(NULL) also became
+  // legal (DuckDB answers NULL). Before: pass 1045, unsupported 922. After: pass 1056,
+  // unsupported 911. mismatch stayed 0, skip did not move.
   inspect(
     report.passed,
     content=(
-      #|1045
+      #|1056
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -292,7 +301,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|922
+      #|911
     ),
   )
   inspect(

@@ -92,7 +92,8 @@ pub fn scalar_type(
 ) -> LogicalType raise EngineError {
   let arity = arg_types.length()
   match name.to_lower() {
-    "upper" | "lower" => {
+    // UCASE/LCASE are DuckDB's SQL-standard spellings of upper/lower.
+    "upper" | "lower" | "ucase" | "lcase" => {
       if arity != 1 {
         raise EngineError::NotSupported(
           feature="scalar function",
@@ -100,7 +101,8 @@ pub fn scalar_type(
         )
       }
       match arg_types[0] {
-        Varchar => Varchar
+        // A NULL literal is a legal VARCHAR argument: DuckDB answers upper(NULL) = NULL.
+        Varchar | Null | Unknown => Varchar
         _ =>
           raise EngineError::NotSupported(
             feature="scalar function",
@@ -249,6 +251,48 @@ pub fn scalar_type(
       }
       Varchar
     }
+    // LPAD/RPAD take exactly three arguments: VARCHAR, INTEGER, VARCHAR. 2.0.1 has no two-argument
+    // overload and casts neither the count nor the fill, so a BIGINT count or an INTEGER fill is
+    // refused rather than coerced.
+    "lpad" | "rpad" => {
+      if arity != 3 {
+        raise EngineError::NotSupported(
+          feature="scalar function: trim/pad/translate",
+          detail=name + " takes exactly three arguments: VARCHAR, INTEGER, VARCHAR",
+        )
+      }
+      match arg_types[0] {
+        Varchar | Null | Unknown => ()
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: trim/pad/translate",
+            detail=name + " takes a VARCHAR string; " + other.sql_name() + " is not implicitly cast",
+          )
+      }
+      match arg_types[1] {
+        Integer | SmallInt | TinyInt | Null | Unknown => ()
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: trim/pad/translate",
+            detail=name +
+              " takes an INTEGER count; " +
+              other.sql_name() +
+              " is not implicitly cast in 2.0.1",
+          )
+      }
+      match arg_types[2] {
+        Varchar | Null | Unknown => ()
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: trim/pad/translate",
+            detail=name +
+              " takes a VARCHAR fill; " +
+              other.sql_name() +
+              " is not implicitly cast in 2.0.1",
+          )
+      }
+      Varchar
+    }
     // CONCAT_WS needs a VARCHAR separator plus at least one string argument. DuckDB 2.0.1 does
     // not implicitly cast the separator (concat_ws(1, 'a') is a binder error), and it flattens a
     // LIST argument one level.
@@ -371,9 +415,9 @@ fn scalar_apply_typed(
             detail="equi_width_bins needs its bound LIST result type",
           )
       }
-    "upper" =>
+    "upper" | "ucase" =>
       match args[0] {
-        String(s) => Scalar::String(s.to_upper())
+        String(s) => Scalar::String(ascii_case(s, true, name))
         _ => Scalar::Null
       }
     "levenshtein" =>
@@ -388,9 +432,9 @@ fn scalar_apply_typed(
           Scalar::Int(damerau_levenshtein_distance(a, b).to_int64())
         (_, _) => Scalar::Null
       }
-    "lower" =>
+    "lower" | "lcase" =>
       match args[0] {
-        String(s) => Scalar::String(s.to_lower())
+        String(s) => Scalar::String(ascii_case(s, false, name))
         _ => Scalar::Null
       }
     "length" | "len" =>
@@ -471,6 +515,8 @@ fn scalar_apply_typed(
     "trim" => trim_value(args, true, true)
     "ltrim" => trim_value(args, true, false)
     "rtrim" => trim_value(args, false, true)
+    "lpad" => pad_value(name, args, true)
+    "rpad" => pad_value(name, args, false)
     "concat_ws" => {
       let rest : Array[Scalar] = []
       for i = 1; i < args.length(); i = i + 1 {
