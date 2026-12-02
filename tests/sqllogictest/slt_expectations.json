@@ -77,7 +77,7 @@
     {"name": "test_insert_query.test", "pass": 4, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "test_is_null.test", "pass": 2, "mismatch": 0, "unsupported": 2, "skip": 0},
     {"name": "test_jaccard.test", "pass": 27, "mismatch": 0, "unsupported": 0, "skip": 5},
-    {"name": "test_least_greatest.test", "pass": 3, "mismatch": 0, "unsupported": 31, "skip": 2},
+    {"name": "test_least_greatest.test", "pass": 29, "mismatch": 0, "unsupported": 5, "skip": 2},
     {"name": "test_levenshtein.test", "pass": 47, "mismatch": 0, "unsupported": 2, "skip": 0},
     {"name": "test_like.test", "pass": 57, "mismatch": 0, "unsupported": 0, "skip": 2},
     {"name": "test_like_escape.test", "pass": 28, "mismatch": 0, "unsupported": 0, "skip": 12},

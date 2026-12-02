@@ -596,6 +596,24 @@ fn scalar_type_for_call(
       }
       list_append_result_type(name, arg_types[0], arg_types[1])
     }
+    // `least`/`greatest` are variadic comparisons that IGNORE NULL arguments: a NULL does not
+    // poison the answer, unlike almost every other function (oracle: least(1, ..., NULL) is the
+    // smallest non-NULL argument). The result is the common type of the non-NULL arguments;
+    // DuckDB refuses a call with no arguments and a set of types it cannot combine.
+    "least" | "greatest" => {
+      if arity == 0 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "()'",
+        )
+      }
+      let mut found : LogicalType = LogicalType::Null
+      for ty in arg_types {
+        found = least_greatest_common_type(found, ty)
+      }
+      found
+    }
     "equi_width_bins" => equi_width_bins_type(arg_types)
     // `list_has_any`/`list_has_all`: one template `(T[], T[]) -> BOOLEAN`, so a wrong arity or
     // a pair of lists whose element types cannot be deduced to one type is a binder error, not
@@ -1277,6 +1295,7 @@ fn scalar_apply_typed(
     "list_prepend" | "array_prepend" =>
       list_append_apply(args, result_type, true, 0)
     "array_push_front" => list_append_apply(args, result_type, true, 1)
+    "least" | "greatest" => least_greatest_apply(name, args)
     "coalesce" => {
       let mut out = Scalar::Null
       let mut taken = false
@@ -1769,4 +1788,89 @@ fn list_element_coerced(
       }
     _ => value
   }
+}
+
+///|
+/// The common type of two `least`/`greatest` arguments, or an explicit binder refusal.
+///
+/// Oracle-checked against 2.0.1. The pair is combined the way DuckDB combines it: equal types
+/// stay, two DECIMALs take the wider one (least(1.0, 10.0) is DECIMAL(3,1)), and the non-decimal
+/// numerics follow the ordinary promotion (least(1, 2::BIGINT) is BIGINT). A DECIMAL mixed with
+/// a non-DECIMAL is a combination this engine does not implement exactly, so it is refused by
+/// name rather than producing a value under a type it would have to guess.
+fn least_greatest_common_type(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType raise EngineError {
+  if left == LogicalType::Null || left == LogicalType::Unknown {
+    return right
+  }
+  if right == LogicalType::Null || right == LogicalType::Unknown {
+    return left
+  }
+  if left == right {
+    return left
+  }
+  match (left, right) {
+    (Decimal(w1, s1), Decimal(w2, s2)) =>
+      if s1 > s2 {
+        left
+      } else if s2 > s1 {
+        right
+      } else if w1 >= w2 {
+        left
+      } else {
+        right
+      }
+    (Decimal(_), _) | (_, Decimal(_)) =>
+      raise EngineError::Binder(
+        message="Cannot combine types of " +
+          left.sql_name() +
+          " and " +
+          right.sql_name() +
+          " - an explicit cast is required",
+      )
+    _ =>
+      if left.is_numeric() && right.is_numeric() {
+        promote_numeric(left, right)
+      } else {
+        raise EngineError::Binder(
+          message="Cannot combine types of " +
+            left.sql_name() +
+            " and " +
+            right.sql_name() +
+            " - an explicit cast is required",
+        )
+      }
+  }
+}
+
+///|
+/// Apply `least`/`greatest`: fold the non-NULL arguments with the engine's own comparison.
+///
+/// The winner is returned as the value that produced it, so a DECIMAL keeps its exact unscaled
+/// integer and no argument is passed through a floating projection. Ties keep the first
+/// argument, which is what DuckDB's fold does and is unobservable for equal values.
+fn least_greatest_apply(
+  name : String,
+  args : Array[Scalar],
+) -> Scalar raise EngineError {
+  let pick_least = name.to_lower() == "least"
+  let mut best = Scalar::Null
+  let mut has_best = false
+  for value in args {
+    if value.is_null() {
+      continue
+    }
+    if !has_best {
+      best = value
+      has_best = true
+    } else {
+      let ordering = compare_scalars(value, best)
+      if (pick_least && ordering < 0) || (!pick_least && ordering > 0) {
+        best = value
+      }
+    }
+  }
+  best
 }

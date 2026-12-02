@@ -840,6 +840,19 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
     (Struct(a), Struct(b)) => compare_struct_values(a, b)
     (Bool(a), Bool(b)) => if a == b { 0 } else if a { 1 } else { -1 }
     (String(a), String(b)) => compare_strings(a, b)
+    // DATE is days since 1970-01-01 and TIMESTAMP is microseconds since the same epoch, so the
+    // stored integer IS the chronological order. Ordering these exactly is what LEAST/GREATEST
+    // and ORDER BY need; routing them through the numeric projection would have answered a
+    // binder error instead.
+    (Date(a), Date(b)) => if a < b { -1 } else if a > b { 1 } else { 0 }
+    (Timestamp(a), Timestamp(b)) =>
+      if a < b {
+        -1
+      } else if a > b {
+        1
+      } else {
+        0
+      }
     _ =>
       // DECIMAL participates in comparisons exactly: the values are aligned at a common
       // scale as integers, so 1 = 1.0 is decided without floating point.

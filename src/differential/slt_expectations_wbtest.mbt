@@ -83,7 +83,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("test_insert_query.test", 4, 0, 0, 0),
     ("test_is_null.test", 2, 0, 2, 0),
     ("test_jaccard.test", 27, 0, 0, 5),
-    ("test_least_greatest.test", 3, 0, 31, 2),
+    ("test_least_greatest.test", 29, 0, 5, 2),
     ("test_levenshtein.test", 47, 0, 2, 0),
     ("test_like.test", 57, 0, 0, 2),
     ("test_like_escape.test", 28, 0, 0, 12),
