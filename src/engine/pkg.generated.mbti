@@ -359,6 +359,7 @@ pub(all) struct Table {
   columns : Array[String]
   types : Array[LogicalType]
   rows : Array[Array[Scalar]]
+  mut typed : Array[Column]?
 }
 
 pub(all) struct Token {

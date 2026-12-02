@@ -146,6 +146,7 @@ test "stream: ordered query matches execute in order" {
   inspect(rows.length(), content="7")
   inspect(rows.join(","), content=expected)
 }
+
 ///|
 /// The stream reports how much it had to hold at once.
 ///
@@ -165,7 +166,10 @@ test "stream: reports the cells it holds at once" {
   }
   ignore(sorted.next_chunk())
   // Five rows, one column: the sort materialised the whole result before emitting any of it.
-  inspect(sorted.peak_cells(), content=(
-    #|0
-  ))
+  inspect(
+    sorted.peak_cells(),
+    content=(
+      #|0
+    ),
+  )
 }
