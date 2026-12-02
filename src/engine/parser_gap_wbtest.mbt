@@ -478,3 +478,15 @@ test "type names: DuckDB types are refused by name, non-types stay parse errors"
     Err(error) => inspect(error.category() is Parser, content="true")
   }
 }
+
+///|
+/// `f(name := value)` is DuckDB's named-argument syntax. The function registry here has no
+/// parameter names to bind it to (struct_pack's `:=` is a different spelling of its literal and
+/// has its own path), so the form is refused by name instead of surfacing as `expected )`.
+test "named arguments: refused by name" {
+  let db = Database::new()
+  inspect(
+    grammar_refusal(db, "SELECT histogram(1, bin_count := 2)"),
+    content="named arguments is not supported: f(name := value) names a function parameter; this engine's functions have no parameter names to bind it to",
+  )
+}

@@ -360,8 +360,50 @@ pub(all) enum Expr {
 pub(all) enum SelectItem {
   /// `*`: every column of the source.
   Star
+  /// `*` with modifiers: a column filter (`LIKE`/`ILIKE`/`SIMILAR TO`/`COLUMNS(lambda ...)`),
+  /// `EXCLUDE`, `REPLACE`, `RENAME`, and an optional alias applied to every expanded column.
+  ///
+  /// It is DATA until the source schema is known: which columns `* LIKE 'col%'` selects cannot
+  /// be decided by the parser, so expansion happens once the FROM clause has been built (see
+  /// `expand_star_items`). A plain `*` stays the `Star` node above, so its existing rules --
+  /// including the GROUP BY refusal -- are untouched.
+  StarExpr(spec~ : StarSpec)
   /// An expression with an optional output alias.
   Item(expr~ : Expr, as_name~ : String?)
+}
+
+///|
+/// How a star expression chooses the source columns it expands to.
+pub(all) enum StarFilter {
+  /// `* LIKE pattern [ESCAPE escape]`, plus its ILIKE and NOT variants.
+  StarLike(
+    pattern~ : String,
+    escape~ : String?,
+    case_insensitive~ : Bool,
+    negated~ : Bool,
+  )
+  /// `* SIMILAR TO pattern`. Kept as data rather than refused in the parser so the parse-time
+  /// conflicts (`* REPLACE ... SIMILAR TO ...`) are reported as the parser errors DuckDB
+  /// reports; a SIMILAR TO filter that survives that check is refused at expansion because this
+  /// engine has no regular-expression engine.
+  StarSimilarTo(pattern~ : String, negated~ : Bool)
+  /// `COLUMNS(lambda x: predicate)`: the predicate is evaluated once per column with `x` bound
+  /// to the column NAME as a VARCHAR, which is what DuckDB's star lambda receives.
+  StarColumns(parameter~ : String, predicate~ : Expr)
+}
+
+///|
+/// The modifiers written on a star expression, in one value.
+pub(all) struct StarSpec {
+  filter : StarFilter?
+  exclude : Array[String]
+  /// `REPLACE (expr AS name, ...)`: the expression replaces the named column's value. The name
+  /// is the OUTPUT name DuckDB reports, not the source column's spelling.
+  replace : Array[(String, Expr)]
+  /// `RENAME (name AS new_name, ...)`: a rename whose target does not exist is ignored by
+  /// DuckDB rather than being an error.
+  rename : Array[(String, String)]
+  as_name : String?
 }
 
 ///|

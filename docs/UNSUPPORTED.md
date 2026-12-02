@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2524 pass=2099 mismatch=0 unsupported=425 skip=1057
+SQLLOGICTEST judged=2524 pass=2133 mismatch=0 unsupported=391 skip=1057
 SLTCORPUS files=123
 ```
 
@@ -18,13 +18,12 @@ SLTCORPUS files=123
 |---|---|---|---|
 | `scalar function` | 100 | 14 | `select min_by(arg, val, NULL) from t1;` |
 | `scalar function: regex` | 52 | 2 | `SELECT regexp_extract('foobarbaz', 'b..')` |
-| `parse: unexpected trailing input` | 34 | 5 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
 | `scalar function: grapheme` | 24 | 2 | `SELECT RIGHT_GRAPHEME('abcd', 0), RIGHT_GRAPHEME('abc', 1), RIGHT_GRAPHEME('abc', 2), RIGHT_GRAPHEME('abc', 3), RIGHT_GRAPHEME('abc', 4)` |
 | `operator: regex match` | 22 | 2 | `SELECT 'abc' ~ 'b'` |
 | `operator: SIMILAR TO` | 19 | 1 | `SELECT 'aaa' SIMILAR TO 'bbb'` |
 | `scalar function: trim/pad/translate` | 17 | 3 | `select LPAD()` |
-| `star expression modifiers` | 14 | 1 | `SELECT * LIKE 'col%' FROM integers` |
 | `type: VARIANT` | 13 | 1 | `SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT sta` |
+| `parse: unexpected trailing input` | 12 | 5 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
 | `type: UUID` | 12 | 1 | `SELECT '00000000-0000-0000-0000-000000000000'::UUID::UHUGEINT;` |
 | `scalar function: non-ASCII case mapping` | 11 | 2 | `select UPPER('áaaá'), UPPER('ö'), LOWER('S̈'), UPPER('ω')` |
 | `rowid` | 8 | 5 | `select i, coalesce(rowid+i, rowid) from tbl ORDER BY rowid;` |
@@ -35,7 +34,6 @@ SLTCORPUS files=123
 | `a window function in a grouped query` | 3 | 1 | `SELECT g, sum(sum(v)) OVER () FROM t GROUP BY ALL ORDER BY g;` |
 | `aggregate state functions` | 3 | 1 | `SELECT finalize(to_aggregate_state(100000000000000000000000000000000000000, 'sum', ['DECIMAL(38,2)']))::DOUBLE;` |
 | `list containment over a non-LIST operand` | 3 | 1 | `select 'hello' && l1 from tbl;` |
-| `parse: expected )` | 3 | 3 | `SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c');` |
 | `qualified star expression` | 3 | 1 | `SELECT t1.* LIKE 'col%' FROM t1, t2` |
 | `scalar function: bitwise` | 3 | 2 | `select bit_count(t), bit_count(s), bit_count(i), bit_count(b), bit_count(h) from bits` |
 | `scalar function: concat_ws` | 3 | 1 | `select CONCAT_WS()` |
@@ -46,9 +44,11 @@ SLTCORPUS files=123
 | `arithmetic and comparison over LIST` | 2 | 2 | `select case when i=[1] then [3] else [4] end from a` |
 | `BLOB literal` | 2 | 2 | `SELECT format('{}', BLOB '\x00hello')` |
 | `CASE with a base expression` | 2 | 2 | `SELECT MIN ( DISTINCT + CAST ( NULL AS INTEGER ) ) * COUNT ( * ) * - + 16 * CASE + + AVG ( ALL 97 ) WHEN ( + NULLIF ( SUM ( CAST ( NULL AS REAL ) ), 6 ) ) THEN ` |
+| `parse: expected )` | 2 | 2 | `SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c');` |
 | `parse: expected a struct field name string` | 2 | 1 | `SELECT list_concat([{a: 1}, {a: 2}], [{a: 3}, {a: 4}])` |
 | `scalar function: edit distance` | 2 | 1 | `SELECT editdist3('hallo', 'hello')` |
 | `SELECT * with GROUP BY` | 2 | 1 | `SELECT * FROM tbl GROUP BY DEFAULT` |
+| `star expression modifiers: SIMILAR TO` | 2 | 1 | `SELECT * SIMILAR TO '.*col.*' FROM integers` |
 | `TIME literal` | 2 | 2 | `SELECT format('{} {} = {}', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')` |
 | `type: TIME` | 2 | 1 | `SELECT list_unique(['14:59:37'::TIME])` |
 | `type: TIME WITH TIME ZONE` | 2 | 1 | `SELECT list_unique(['14:59:37'::TIMETZ])` |
@@ -68,6 +68,7 @@ SLTCORPUS files=123
 | `list of FLOAT` | 1 | 1 | `SELECT list_unique([1::float, 'nan'::float, 'nan'::float]);` |
 | `parenthesised FROM source` | 1 | 1 | `select x, count(*) as c from ((select * from (values(1),(2),(2),(3),(3),(3),(4),(4),(4),(4)) s(x) except all select * from (values(1),(3),(3)) t(x)) intersect a` |
 | `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 1 | 1 | `FROM query('SELECT typeof(1' \|\| repeat('0', 274) \|\| '), typeof(1' \|\| repeat('0', 294) \|\| '), typeof(2' \|\| repeat('0', 294) \|\| '), (1' \|\| repeat('0', 274) \|\| ') ` |
+| `parse: expected an alias name` | 1 | 1 | `SELECT c2, c1 FROM ( SELECT * SIMILAR TO 'number(\d+)' AS 'c\1' FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end) )` |
 | `parse: expected an expression` | 1 | 1 | `SELECT i, COUNT() FROM integers GROUP BY i ORDER BY i` |
 | `parse: expected TABLE` | 1 | 1 | `CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')` |
 | `parse: expected VALUES` | 1 | 1 | `INSERT INTO integers FROM range(127)` |
@@ -83,7 +84,7 @@ SLTCORPUS files=123
 
 ## How to read this
 
-judged=2524, of which 425 were refused. 1057 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2524, of which 391 were refused. 1057 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

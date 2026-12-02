@@ -474,6 +474,7 @@ pub(all) struct Schema {
 
 pub(all) enum SelectItem {
   Star
+  StarExpr(spec~ : StarSpec)
   Item(expr~ : Expr, as_name~ : String?)
 }
 
@@ -510,6 +511,20 @@ pub(all) enum SetOpKind {
   Except
   IntersectAll
   ExceptAll
+}
+
+pub(all) enum StarFilter {
+  StarLike(pattern~ : String, escape~ : String?, case_insensitive~ : Bool, negated~ : Bool)
+  StarSimilarTo(pattern~ : String, negated~ : Bool)
+  StarColumns(parameter~ : String, predicate~ : Expr)
+}
+
+pub(all) struct StarSpec {
+  filter : StarFilter?
+  exclude : Array[String]
+  replace : Array[(String, Expr)]
+  rename : Array[(String, String)]
+  as_name : String?
 }
 
 pub(all) enum Statement {

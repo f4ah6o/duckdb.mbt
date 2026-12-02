@@ -363,6 +363,7 @@ test "binder: comparison operands share a type" {
       let item = match stmt.items[0] {
         Item(expr~, ..) => expr
         Star => fail("unexpected star")
+        StarExpr(..) => fail("unexpected star expression")
       }
       match bind_expr(schema, item) {
         BBinary(_, left, right, _) => {
