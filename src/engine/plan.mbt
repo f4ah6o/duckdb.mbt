@@ -157,10 +157,11 @@ pub fn plan_select(
         Item(expr~, ..) => ignore(bind_expr(source_schema, expr))
       }
     }
-    for group in stmt.group_by {
+    let groups = resolve_group_aliases(stmt.items, stmt.group_by)
+    for group in groups {
       ignore(bind_expr(source_schema, group))
     }
-    PAggregate(filtered, stmt.items, stmt.group_by)
+    PAggregate(filtered, stmt.items, groups)
   } else {
     let items : Array[PlanItem] = []
     let mut position = 0
@@ -442,3 +443,44 @@ pub fn materialise_source(source : PlanSource, limit : Int32) -> Relation {
   }
 }
 
+/// Resolve `GROUP BY` items that name a select alias to the expression they stand for.
+///
+/// `SELECT b % 2 AS f ... GROUP BY f` is accepted by DuckDB: the group key may reference an
+/// output alias, not only an input column. The aliases are resolved here, before binding, so the
+/// aggregate still sees ordinary expressions and nothing downstream needs to know.
+fn resolve_group_aliases(
+  items : Array[SelectItem],
+  group_by : Array[Expr],
+) -> Array[Expr] {
+  let resolved : Array[Expr] = []
+  for group in group_by {
+    let replacement = match group {
+      Column(name~, qualifier~) => {
+        let target = name.to_lower()
+        let mut found : Expr? = None
+        for item in items {
+          match item {
+            Item(expr~, as_name~) =>
+              match as_name {
+                Some(output_name) =>
+                  if found is None &&
+                    output_name.to_lower() == target &&
+                    qualifier is None {
+                    found = Some(expr)
+                  }
+                None => ()
+              }
+            Star => ()
+          }
+        }
+        match found {
+          Some(expr) => expr
+          None => group
+        }
+      }
+      _ => group
+    }
+    resolved.push(replacement)
+  }
+  resolved
+}

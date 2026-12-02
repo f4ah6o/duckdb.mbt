@@ -112,3 +112,57 @@ test "physical: aggregation lowers to a hash aggregate" {
     _ => fail("not a select")
   }
 }
+
+///|
+/// The optimizer must not change any answer, only the work.
+///
+/// This is the test that makes the rewrite falsifiable: the same queries run with the optimizer
+/// on and off, and the rows must be identical. Without a switch, a wrong rewrite and a correct
+/// one look the same.
+test "optimizer: rewriting never changes the answer" {
+  let plain = plan_fixture()
+  let optimized = plain.with_optimizer(false)
+  let queries : Array[String] = [
+    "select a from t limit 2", "select a, b from t limit 3", "select a from t where a > 1 limit 1",
+    "select a from t order by a limit 2", "select count(*) as n from t", "select b, count(*) as n from t group by b",
+    "select a from t",
+  ]
+  for sql in queries {
+    let with_optimizer = match plain.execute(sql) {
+      Ok(value) => value
+      Err(error) => fail(sql + " failed optimized: " + error.message())
+    }
+    let without = match optimized.execute(sql) {
+      Ok(value) => value
+      Err(error) => fail(sql + " failed unoptimized: " + error.message())
+    }
+    inspect(render(with_optimizer), content=render(without))
+  }
+}
+
+///|
+/// The rule fires on the shape it targets, and the plans really differ.
+test "optimizer: limit is pushed below the projection" {
+  let db = plan_fixture()
+  let statement = match parse_sql("select a from t limit 2") {
+    Ok(value) => value
+    Err(_) => fail("parse failed")
+  }
+  match statement {
+    Select(stmt) => {
+      let logical = plan_select(db, stmt) catch { _ => fail("plan failed") }
+      let physical = compile_physical(logical) catch {
+        _ => fail("lowering failed")
+      }
+      inspect(
+        physical.describe(),
+        content="Limit(2, 0, Project(1, Scan(4 rows, 2 cols)))",
+      )
+      inspect(
+        optimize_physical(physical).describe(),
+        content="Project(1, Limit(2, 0, Scan(4 rows, 2 cols)))",
+      )
+    }
+    _ => fail("not a select")
+  }
+}

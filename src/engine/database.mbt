@@ -17,6 +17,12 @@ pub(all) struct Database {
   /// Rows per emitted chunk. Results must not depend on it; the chunk-size independence
   /// test holds that invariant, which is what makes it safe to retune for performance.
   vector_size : Int32
+  /// Whether plan rewrites are applied before execution.
+  ///
+  /// Turned off by `Database::with_optimizer(false)` so the same query can be run with and
+  /// without the rewrites. Optimized-vs-unoptimized verification needs both paths to exist and
+  /// to be executable on demand, not one of them to be a comment.
+  optimize : Bool
 }
 
 ///|
@@ -29,7 +35,7 @@ pub(all) struct QueryOutput {
 
 ///|
 pub fn Database::new() -> Database {
-  { tables: [], vector_size: engine_default_vector_size, }
+  { tables: [], vector_size: engine_default_vector_size, optimize: true, }
 }
 
 ///|
@@ -43,7 +49,16 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
   } else {
     engine_default_vector_size
   }
-  { tables: [], vector_size: size, }
+  { tables: [], vector_size: size, optimize: true, }
+}
+
+///|
+/// A database that runs plans with or without the optimizer.
+///
+/// The unoptimized path is not a debugging leftover: it is the other half of
+/// optimized-vs-unoptimized verification, and a rewrite nobody can turn off cannot be falsified.
+pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
+  { tables: self.tables, vector_size: self.vector_size, optimize: enabled, }
 }
 
 ///|
@@ -251,8 +266,10 @@ fn execute_select(
   db : Database,
   stmt : SelectStmt,
 ) -> QueryOutput raise EngineError {
-  let plan = plan_select(db, stmt)
-  let result = execute_plan(plan)
+  let logical = plan_select(db, stmt)
+  let physical = compile_physical(logical)
+  let plan = if db.optimize { optimize_physical(physical) } else { physical }
+  let result = execute_physical(plan)
   {
     names: result.names,
     types: result.types,

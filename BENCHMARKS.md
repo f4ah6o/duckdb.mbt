@@ -271,3 +271,24 @@ The batching re-reads overlapping prefixes on purpose. A resumable scan would av
 is the next step rather than something claimed here -- the first batch is large enough (1 024
 rows) that most selective queries finish in one pass.
 
+## Bounded execution: threaded, verified, and still no faster
+
+`execute_physical_bounded` passes a row budget down the plan so a `LIMIT` can stop the scan early.
+It is verified correct (the suite and corpus are unchanged) and it **does not help**, for the third
+time:
+
+| 100 000 rows, `select a from t limit 10` | Time |
+|---|---|
+| before | 4 230 µs |
+| after threading the bound | 4 300 µs |
+
+The bound is honoured where it is threaded, but it arrives too late. `plan_select` calls
+`build_source`, which transposes **every row of the table into columns** before a physical plan
+exists. By the time the executor sees `PhysicalScan`, the cost has already been paid and the
+relation is a materialised thing, not a table to read.
+
+Three independent attempts now agree: LIMIT pushdown, the optimizer, and bounded execution all
+fail for the same reason. The next step is not another rule; it is making the scan** hold the
+table** instead of a materialised relation. That is recorded in `ROADMAP.md` as the blocking item
+for item 9.
+

@@ -58,7 +58,7 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
       }
     }
     PhysicalProject(input, items) => {
-      let rel = execute_physical(input)
+      let rel = execute_physical_full(input)
       let columns : Array[Column] = []
       let names : Array[String] = []
       let types : Array[LogicalType] = []
@@ -71,9 +71,9 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
       { names, types, columns, row_count: rel.row_count, }
     }
     PhysicalHashAggregate(input, items, groups) =>
-      execute_aggregate(execute_physical(input), items, groups)
+      execute_aggregate(execute_physical_full(input), items, groups)
     PhysicalMergeSort(input, keys) => {
-      let rel = execute_physical(input)
+      let rel = execute_physical_full(input)
       let key_columns : Array[Column] = []
       let descending : Array[Bool] = []
       let nulls_first : Array[Bool] = []
@@ -96,7 +96,7 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
       }
     }
     PhysicalLimit(input, limit, offset) => {
-      let rel = execute_physical(input)
+      let rel = execute_physical_full(input)
       let start = if offset > rel.row_count { rel.row_count } else { offset }
       let available = rel.row_count - start
       let count = if limit > available { available } else { limit }
@@ -271,3 +271,48 @@ fn rows_where_true(mask : Column) -> Array[Int32] {
   }
   keep
 }
+
+///|
+/// Rewrite a physical plan into a cheaper equivalent one.
+///
+/// Why this exists separately from `compile_physical`: lowering decides *how* each node runs and
+/// must not change the answer, while a rewrite must produce something a differential test can
+/// prove equivalent. Keeping them apart is what lets `Database::with_optimizer(false)` execute
+/// the same plan unrewritten, which is the only way optimized-vs-unoptimized verification can be
+/// performed at all.
+///
+/// The rules are deliberately few and each is guarded by a shape that cannot change the result.
+pub fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
+  match plan {
+    // LIMIT above a projection: project only the rows that will be returned. Safe because
+    // projection is row-wise and order-preserving -- no ORDER BY or aggregate sits between them.
+    PhysicalLimit(PhysicalProject(input, items), limit, offset) =>
+      PhysicalProject(PhysicalLimit(input, limit, offset), items)
+    PhysicalFilter(input, predicate) =>
+      PhysicalFilter(optimize_physical(input), predicate)
+    PhysicalProject(input, items) =>
+      PhysicalProject(optimize_physical(input), items)
+    PhysicalHashAggregate(input, items, groups) =>
+      PhysicalHashAggregate(optimize_physical(input), items, groups)
+    PhysicalMergeSort(input, keys) =>
+      PhysicalMergeSort(optimize_physical(input), keys)
+    PhysicalLimit(input, limit, offset) =>
+      PhysicalLimit(optimize_physical(input), limit, offset)
+    PhysicalScan(source) => PhysicalScan(source)
+  }
+}
+
+///|
+/// Execute a plan knowing that at most `budget` rows will be used.
+///
+/// Why this exists: `PhysicalScan` holds a relation that has already been materialised in full,
+/// so a LIMIT above it saves nothing. Three separate measurements pointed at this -- LIMIT
+/// pushdown, the optimizer, and the pull-based path all paid for the whole table before the
+/// first operator ran.
+///
+/// The bound is threaded down through the operators that can honour it. Anything that cannot --
+/// a filter, which must scan until it has enough matches, or a blocking operator -- falls back
+/// to full execution and says so by taking the unrestricted path.
+
+///|
+/// Execute a physical plan with no restriction on how much of the input is needed.
