@@ -10,13 +10,12 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2524 pass=2133 mismatch=0 unsupported=391 skip=1057
+SQLLOGICTEST judged=2524 pass=2228 mismatch=0 unsupported=296 skip=1057
 SLTCORPUS files=123
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `scalar function` | 100 | 14 | `select min_by(arg, val, NULL) from t1;` |
 | `scalar function: regex` | 52 | 2 | `SELECT regexp_extract('foobarbaz', 'b..')` |
 | `scalar function: grapheme` | 24 | 2 | `SELECT RIGHT_GRAPHEME('abcd', 0), RIGHT_GRAPHEME('abc', 1), RIGHT_GRAPHEME('abc', 2), RIGHT_GRAPHEME('abc', 3), RIGHT_GRAPHEME('abc', 4)` |
 | `operator: regex match` | 22 | 2 | `SELECT 'abc' ~ 'b'` |
@@ -27,6 +26,7 @@ SLTCORPUS files=123
 | `type: UUID` | 12 | 1 | `SELECT '00000000-0000-0000-0000-000000000000'::UUID::UHUGEINT;` |
 | `scalar function: non-ASCII case mapping` | 11 | 2 | `select UPPER('áaaá'), UPPER('ö'), LOWER('S̈'), UPPER('ω')` |
 | `rowid` | 8 | 5 | `select i, coalesce(rowid+i, rowid) from tbl ORDER BY rowid;` |
+| `scalar function` | 5 | 4 | `SELECT regexp_split_to_array('aäb', 'a\C')` |
 | `operator: ILIKE` | 4 | 2 | `SELECT 'MÜHLEISEN' ILIKE 'mühleisen'` |
 | `parse: malformed date or timestamp literal 'infinity'` | 4 | 1 | `SELECT LEAST(DATE '1992-01-01', DATE '1994-02-02', DATE '1991-01-01', DATE 'infinity', DATE '-infinity')` |
 | `ROW constructor` | 4 | 1 | `SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);` |
@@ -37,7 +37,7 @@ SLTCORPUS files=123
 | `qualified star expression` | 3 | 1 | `SELECT t1.* LIKE 'col%' FROM t1, t2` |
 | `scalar function: bitwise` | 3 | 2 | `select bit_count(t), bit_count(s), bit_count(i), bit_count(b), bit_count(h) from bits` |
 | `scalar function: concat_ws` | 3 | 1 | `select CONCAT_WS()` |
-| `scalar function: list functions` | 3 | 1 | `SELECT list_unique()` |
+| `scalar function: hash` | 3 | 1 | `SELECT s, HASH(s) FROM structs` |
 | `scalar function: STATS (VARIANT)` | 3 | 1 | `SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)` |
 | `type: TIMESTAMP_S` | 3 | 2 | `SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WH` |
 | `window function fill` | 3 | 1 | `SELECT i, fill(x) OVER (ORDER BY i) FROM (VALUES (1, 0::HUGEINT), (2, '-85070591730234615865843651857942052864'::HUGEINT), (3, NULL)) t(i, x) ORDER BY i` |
@@ -60,12 +60,12 @@ SLTCORPUS files=123
 | `an aggregate with a second argument` | 1 | 1 | `SELECT AVG(1, 2, 3)` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
 | `CASE branches of different types` | 1 | 1 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
-| `concat with a LIST argument` | 1 | 1 | `SELECT concat([42], [84], 'str')` |
 | `current_setting` | 1 | 1 | `SELECT current_setting('regex_match_operator_semantics')` |
 | `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
 | `equi_width_bins over VARCHAR and VARCHAR` | 1 | 1 | `SELECT equi_width_bins('a'::VARCHAR, 'z'::VARCHAR, 2, true)` |
 | `IN (subquery)` | 1 | 1 | `SELECT s FROM t1 UNION ALL SELECT s FROM t2 ORDER BY s IN (SELECT s FROM t2 WHERE i = 2) DESC, s` |
 | `list of FLOAT` | 1 | 1 | `SELECT list_unique([1::float, 'nan'::float, 'nan'::float]);` |
+| `MAP type` | 1 | 1 | `CREATE TABLE maps AS  SELECT * FROM (VALUES   (MAP([1], ['TGTA'])),   (MAP([1, 2], ['CGGT', 'CCTC'])),   (MAP([], [])),   (MAP([1, 2, 3], ['TCTA', NULL, 'CGGT']` |
 | `parenthesised FROM source` | 1 | 1 | `select x, count(*) as c from ((select * from (values(1),(2),(2),(3),(3),(3),(4),(4),(4),(4)) s(x) except all select * from (values(1),(3),(3)) t(x)) intersect a` |
 | `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 1 | 1 | `FROM query('SELECT typeof(1' \|\| repeat('0', 274) \|\| '), typeof(1' \|\| repeat('0', 294) \|\| '), typeof(2' \|\| repeat('0', 294) \|\| '), (1' \|\| repeat('0', 274) \|\| ') ` |
 | `parse: expected an alias name` | 1 | 1 | `SELECT c2, c1 FROM ( SELECT * SIMILAR TO 'number(\d+)' AS 'c\1' FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end) )` |
@@ -84,7 +84,7 @@ SLTCORPUS files=123
 
 ## How to read this
 
-judged=2524, of which 391 were refused. 1057 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2524, of which 296 were refused. 1057 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

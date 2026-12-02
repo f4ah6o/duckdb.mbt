@@ -7,434 +7,12 @@
   "corpus": {
     "files": 123,
     "judged": 2524,
-    "pass": 2133,
+    "pass": 2228,
     "mismatch": 0,
-    "unsupported": 391,
+    "unsupported": 296,
     "skip": 1057
   },
   "rootCauses": [
-    {
-      "feature": "scalar function",
-      "casesUnlocked": 100,
-      "files": [
-        "arg_min_max_n.test",
-        "hash_func.test",
-        "list_concat.test",
-        "list_has_any_and_has_all.test",
-        "regex_single_byte.test",
-        "test_damerau_levenshtein.test",
-        "test_division_by_zero.test",
-        "test_hugeint_auto_cast.test",
-        "test_least_greatest.test",
-        "test_printf.test",
-        "test_right.test",
-        "test_scalar_executor.test",
-        "test_substring_utf8.test",
-        "test_uhugeint_auto_cast.test"
-      ],
-      "cases": [
-        {
-          "file": "arg_min_max_n.test",
-          "sql": "select min_by(arg, val, NULL) from t1;"
-        },
-        {
-          "file": "arg_min_max_n.test",
-          "sql": "SELECT min_by(arg, val, -1) FROM t1;"
-        },
-        {
-          "file": "arg_min_max_n.test",
-          "sql": "select min_by(arg, val, 1000000) from t1;"
-        },
-        {
-          "file": "arg_min_max_n.test",
-          "sql": "select max_by(arg, val, NULL) from t1;"
-        },
-        {
-          "file": "arg_min_max_n.test",
-          "sql": "SELECT max_by(arg, val, -1) FROM t1;"
-        },
-        {
-          "file": "arg_min_max_n.test",
-          "sql": "select max_by(arg, val, 1000000) from t1;"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT s, HASH(s) FROM structs"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT li, HASH(li) FROM lists"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT lg, HASH(lg) FROM lists"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "CREATE TABLE maps AS  SELECT * FROM (VALUES   (MAP([1], ['TGTA'])),   (MAP([1, 2], ['CGGT', 'CCTC'])),   (MAP([], [])),   (MAP([1, 2, 3], ['TCTA', NULL, 'CGGT'])),   (MAP([1, 2, 3, 4, 5], ['TGTA', 'CGGT', 'CCTC', 'TCTA', 'AGGG'])),   (NULL) ) tbl(m);"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([1, 2], [3, 4])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT array_cat([1, 2], [3, 4])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat(NULL, [3, 4])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([1, 2], NULL)"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([], [])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([], [3, 4])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([1, 2], [])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([1, 2], [3, 4], [5, 6])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([1, 2], [3, 4], [])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([1, 2], [], [5, 6])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([], [3, 4], [5, 6])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([], [], [5, 6])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([1, 2], [3, 4], [5, 6], [7, 8])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([1, 2], 3)"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([1.000000, 2.000000]::float[], [3.000000, 4.000000]::double[])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([1.000000, 2.000000]::double[], [3.000000, 4.000000]::float[])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([NULL], [NULL])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([1, 2], [NULL])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([NULL], [3, 4])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([1, 2], [3, 4], [NULL])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([1, 2], [3, 4], NULL)"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat(NULL, [3, 4], [5, 6])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([[1, 2]], [[3, 4]])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([[1, 2]], [[3, 4]], [[5, 6]])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([[[1], [2]], [[3], [4]]], [[[5], [6]], [[7], [8]]])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([[[1], [2]], [[3], [4]]], [[[5], [6]], [[7], [8]]], [[[9], [10]], [[11], [12]]])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT i, list_concat(j, k) FROM lists"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT i, list_concat(j, k, j, k, j, k) FROM lists"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT i, list_concat(j, cast(k AS VARCHAR)) FROM lists"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_append([1, 2], 3)"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_append([1, 2], NULL)"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_append(NULL, 3)"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT i, list_append(list_concat(j, k), i) FROM lists ORDER BY i;"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_prepend(1, [2, 3])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT array_prepend(1, [2, 3])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT array_push_back([1, 2], 3);"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT array_push_back(NULL, 3);"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT array_push_front([2, 3], 1);"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT array_push_front(NULL, 1);"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(list_intersect(l1, l2), list_intersect(l2, l1)) from tbl;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any(list_intersect(l1, l2), list_intersect(l2, l1)) from tbl;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select array_has_all(list_intersect(l1, l2), list_intersect(l2, l1)) from tbl;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select array_has_any(list_intersect(l1, l2), list_intersect(l2, l1)) from tbl;"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_split_to_array('aäb', 'a\\C')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('one', 'two', 'three')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('one')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein()"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT divide(7, 0)"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT mod(7, 0)"
-        },
-        {
-          "file": "test_hugeint_auto_cast.test",
-          "sql": "SELECT COS(100::HUGEINT)"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(1)"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST('hello world')"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(1, 3)"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(1, 3, 0)"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(1, 3, 0, 2, 7, 8, 10, 11, -100, 30)"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(1, 3, 0, 2, 7, 8, 10, 11, -100, 30, NULL)"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(NULL, 3, 0, 2, 7, 8, 10, 11, -100, 30, 1)"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT GREATEST(NULL, 1.0::FLOAT)"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(1.0, 10.0)"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST('hello', 'world')"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST('hello', 'world', 'blabla', 'tree')"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST('hello', 'world', 'blabla', 'tree')"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(DATE '1992-01-01', DATE '1994-02-02', DATE '1991-01-01')"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(DATE '1992-01-01', DATE '1994-02-02', DATE '1991-01-01', NULL)"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(TIMESTAMP '1992-01-01 13:45:21.890123', TIMESTAMP '1994-02-02 05:43:21', TIMESTAMP '1991-01-01 01:23:45')"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(TIMESTAMP '1992-01-01 13:45:21.890123', TIMESTAMP '1994-02-02 05:43:21', TIMESTAMP '1991-01-01 01:23:45', NULL)"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(DATE '1992-01-01', 'hello', 123)"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(i, j), GREATEST(i, j) FROM t1 ORDER BY i;"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(i, i + 1, j), GREATEST(i, i - 1, j) FROM t1 ORDER BY i;"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(i, 800, i + 1, 1000, j), GREATEST(i, -1000, i - 1, -700, j, -800) FROM t1 ORDER BY i;"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(i, 800, i + 1, 1000, j, NULL), GREATEST(i, -1000, i - 1, -700, j, -800) FROM t1 ORDER BY i;"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(i, j), GREATEST(i, j) FROM t1 WHERE j IS NOT NULL ORDER BY i;"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(REPEAT(i::VARCHAR, 20), j::VARCHAR) FROM t1;"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT greatest(CAST(52392441565678.308 AS DECIMAL(17,3)), CAST(52392441565678.308 AS DECIMAL(17,3)));"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT greatest(nextval('least_greatest_sequence'), nextval('least_greatest_sequence'));"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT least(nextval('least_greatest_sequence'), nextval('least_greatest_sequence'));"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT strip_accents(printf('%c', 255))"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT('abcd', 0), RIGHT('abc', 1), RIGHT('abc', 2), RIGHT('abc', 3), RIGHT('abc', 4)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT('🦆ab', 0), RIGHT('🦆ab', 1), RIGHT('🦆ab', 2), RIGHT('🦆ab', 3), RIGHT('🦆ab', 4)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT('abcd', 0), RIGHT('abc', -1), RIGHT('abc', -2), RIGHT('abc', -3), RIGHT('abc', -4)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT('🦆ab', 0), RIGHT('🦆ab', -1), RIGHT('🦆ab', -2), RIGHT('🦆ab', -3), RIGHT('🦆ab', -4)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT(NULL, 0), RIGHT('abc', NULL), RIGHT(NULL, NULL)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT(NULL, 0), RIGHT('🦆ab', NULL), RIGHT(NULL, NULL)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT(a, b) FROM strings"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT(a, b) FROM strings"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT(a, b) FROM strings"
-        },
-        {
-          "file": "test_scalar_executor.test",
-          "sql": "SELECT try_strptime(s, '%Y-%m-%d') FROM (VALUES ('2024-01-02'), ('invalid'), (NULL)) input(s);"
-        },
-        {
-          "file": "test_scalar_executor.test",
-          "sql": "SELECT make_timestamp(2024, 1, 2, 3, 4, 5);"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT name FROM clusters WHERE length_grapheme(c) <> 1;"
-        },
-        {
-          "file": "test_uhugeint_auto_cast.test",
-          "sql": "SELECT COS(100::UHUGEINT)"
-        }
-      ]
-    },
     {
       "feature": "scalar function: regex",
       "casesUnlocked": 52,
@@ -1300,6 +878,38 @@
       ]
     },
     {
+      "feature": "scalar function",
+      "casesUnlocked": 5,
+      "files": [
+        "regex_single_byte.test",
+        "test_printf.test",
+        "test_scalar_executor.test",
+        "test_substring_utf8.test"
+      ],
+      "cases": [
+        {
+          "file": "regex_single_byte.test",
+          "sql": "SELECT regexp_split_to_array('aäb', 'a\\C')"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT strip_accents(printf('%c', 255))"
+        },
+        {
+          "file": "test_scalar_executor.test",
+          "sql": "SELECT try_strptime(s, '%Y-%m-%d') FROM (VALUES ('2024-01-02'), ('invalid'), (NULL)) input(s);"
+        },
+        {
+          "file": "test_scalar_executor.test",
+          "sql": "SELECT make_timestamp(2024, 1, 2, 3, 4, 5);"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT name FROM clusters WHERE length_grapheme(c) <> 1;"
+        }
+      ]
+    },
+    {
       "feature": "operator: ILIKE",
       "casesUnlocked": 4,
       "files": [
@@ -1528,23 +1138,23 @@
       ]
     },
     {
-      "feature": "scalar function: list functions",
+      "feature": "scalar function: hash",
       "casesUnlocked": 3,
       "files": [
-        "list_unique.test"
+        "hash_func.test"
       ],
       "cases": [
         {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique()"
+          "file": "hash_func.test",
+          "sql": "SELECT s, HASH(s) FROM structs"
         },
         {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([1, 2], 2)"
+          "file": "hash_func.test",
+          "sql": "SELECT li, HASH(li) FROM lists"
         },
         {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(NULL::tinyint)"
+          "file": "hash_func.test",
+          "sql": "SELECT lg, HASH(lg) FROM lists"
         }
       ]
     },
@@ -1925,19 +1535,6 @@
       ]
     },
     {
-      "feature": "concat with a LIST argument",
-      "casesUnlocked": 1,
-      "files": [
-        "list_concat.test"
-      ],
-      "cases": [
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT concat([42], [84], 'str')"
-        }
-      ]
-    },
-    {
       "feature": "current_setting",
       "casesUnlocked": 1,
       "files": [
@@ -1999,6 +1596,19 @@
         {
           "file": "list_unique.test",
           "sql": "SELECT list_unique([1::float, 'nan'::float, 'nan'::float]);"
+        }
+      ]
+    },
+    {
+      "feature": "MAP type",
+      "casesUnlocked": 1,
+      "files": [
+        "hash_func.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_func.test",
+          "sql": "CREATE TABLE maps AS  SELECT * FROM (VALUES   (MAP([1], ['TGTA'])),   (MAP([1, 2], ['CGGT', 'CCTC'])),   (MAP([], [])),   (MAP([1, 2, 3], ['TCTA', NULL, 'CGGT'])),   (MAP([1, 2, 3, 4, 5], ['TGTA', 'CGGT', 'CCTC', 'TCTA', 'AGGG'])),   (NULL) ) tbl(m);"
         }
       ]
     },
