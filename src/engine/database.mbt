@@ -665,12 +665,6 @@ fn execute_reference_relation(
   db : Database,
   stmt : SelectStmt,
 ) -> Relation raise EngineError {
-  if stmt.distinct {
-    raise EngineError::NotSupported(
-      feature="SELECT DISTINCT",
-      detail="set-semantics operators are scheduled for P2",
-    )
-  }
   // This route walks the AST and is the independent witness for the plan. It does not implement
   // set operations, and silently returning the first branch would be a plausible wrong answer,
   // so it refuses them by name instead. The plan path is the implemented route for UNION.
@@ -744,8 +738,66 @@ fn execute_reference_relation(
     Some(all) => expand_order_all(projected.types, all)
     None => stmt.order_by
   }
-  let ordered = apply_order_by(projected, order_by)
+  // DISTINCT removes duplicate values from the projected rows before they are ordered, using
+  // the same all-columns-are-equal rule (NULL equals NULL) the set-operation path uses. The
+  // ORDER BY that DISTINCT allows is narrower than an ordinary one, so the keys are checked
+  // first and a valid-but-unimplemented shape is refused by name.
+  if stmt.distinct {
+    check_distinct_order_by(
+      projected,
+      { names: windowed.names, types: windowed.types, },
+      order_by,
+    )
+  }
+  let deduplicated = if stmt.distinct {
+    dedupe_relation(projected)
+  } else {
+    projected
+  }
+  let ordered = apply_order_by(deduplicated, order_by)
   apply_limit(ordered, stmt.limit, stmt.offset)
+}
+
+///|
+/// Reject an ORDER BY that only `SELECT DISTINCT` makes valid.
+///
+/// With DISTINCT, DuckDB accepts a key over a source column the projection drops: it groups by
+/// the projected values and orders by the FIRST row of each group. This route deduplicates the
+/// projected rows, so it cannot reproduce that rule and refuses the shape by name. A key that
+/// binds to neither the output nor the input stays a binder error, because DuckDB rejects it
+/// too -- calling it unimplemented would claim a capability the oracle does not have.
+fn check_distinct_order_by(
+  projected : Relation,
+  input_schema : Schema,
+  order_by : Array[OrderKey],
+) -> Unit raise EngineError {
+  let output_schema : Schema = {
+    names: projected.names,
+    types: projected.types,
+  }
+  for key in order_by {
+    match key.expr {
+      Literal(value=Scalar::Int(position), ..) => {
+        let index = position.to_int() - 1
+        if index < 0 || index >= projected.types.length() {
+          raise EngineError::Binder(message="ORDER BY position is out of range")
+        }
+      }
+      other =>
+        match (Some(bind_expr(output_schema, other)) catch { _ => None }) {
+          Some(_) => ()
+          None =>
+            match (Some(bind_expr(input_schema, other)) catch { _ => None }) {
+              Some(_) =>
+                raise EngineError::NotSupported(
+                  feature="SELECT DISTINCT with ORDER BY on a column it does not project",
+                  detail="DuckDB groups by the projected values and orders by the first row of each group; this engine deduplicates the projected rows and implements ORDER BY only over them",
+                )
+              None => ()
+            }
+        }
+    }
+  }
 }
 
 ///|

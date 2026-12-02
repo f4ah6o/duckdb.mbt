@@ -328,13 +328,14 @@ fn slt_is_unsupported(error : @engine.EngineError) -> String? {
 /// rejection would turn a refusal into a pass -- the exact defect this harness exists to prevent.
 /// `Internal` is a bug in this engine, never a rejection, so it stays a mismatch.
 ///
-/// `Parser` is deliberately NOT reclassified: this engine reports `unknown type name 'UUID'`
-/// (a type DuckDB has and this engine does not) through the same variant as `expected an
-/// expression` (a statement DuckDB rejects too), so the category cannot separate a refusal from a
-/// real rejection. On this corpus, 5 of the 40 `statement error` steps that land in the category
-/// are such unknown-type refusals and 35 are real rejections. Splitting that belongs in the
-/// parser (an unknown DuckDB type name should raise NotSupported), not in a guess here; a guess
-/// would trade five hidden refusals for a hidden pass.
+/// `Parser` stays a rejection because the refusal/rejection split now happens in the parser
+/// itself. A construct this engine does not implement is raised as `NotSupported` where it is
+/// recognised -- including an unknown DuckDB type name, which is a type the oracle has and this
+/// engine does not (`type: UUID`) -- so a remaining `Parser` failure is SQL DuckDB rejects
+/// too: `expected an expression`, `unknown type name 'NOT_A_TYPE'`, a malformed type. A new
+/// unimplemented construct must be refused by name in the parser; leaving it as a parse error
+/// would make the next `statement error` step a hidden pass, which is the defect this harness
+/// exists to prevent.
 fn slt_error_is_rejection(error : @engine.EngineError) -> Bool {
   match error.category() {
     @engine.ErrorCategory::NotSupported => false

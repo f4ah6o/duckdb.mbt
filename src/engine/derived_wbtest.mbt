@@ -205,13 +205,27 @@ test "derived table: the inner query may aggregate" {
 /// feature name, instead of being swallowed or reworded.
 test "derived table: inner refusals keep their feature name" {
   let db = Database::new()
-  match db.execute("select * from (select distinct 1 as x) t") {
-    Ok(_) => fail("an inner SELECT DISTINCT was accepted")
+  match db.execute("select * from (select 'a' similar to 'b' as x) t") {
+    Ok(_) => fail("an inner SIMILAR TO was accepted")
     Err(error) =>
       match error {
         NotSupported(feature~, ..) =>
-          inspect(feature, content="SELECT DISTINCT")
-        _ => fail("inner DISTINCT failed as " + error.category().name())
+          inspect(feature, content="operator: SIMILAR TO")
+        _ => fail("inner SIMILAR TO failed as " + error.category().name())
       }
   }
+}
+
+///|
+/// A DISTINCT inside a derived table is the same operator at a nested execution boundary: the
+/// inner query deduplicates before the outer one sees its rows, in both routes.
+test "derived table: an inner DISTINCT deduplicates" {
+  let db = Database::new()
+  ignore(run(db, "create table d(i integer)"))
+  ignore(run(db, "insert into d values (1), (1), (2), (null), (null)"))
+  inspect(
+    text_of(run(db, "select i from (select distinct i from d) s order by i")),
+    // DuckDB's default NULL placement is NULLS LAST for ASC.
+    content="1 ; 2 ; NULL",
+  )
 }

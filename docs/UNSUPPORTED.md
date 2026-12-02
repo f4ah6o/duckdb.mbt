@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2478 pass=2057 mismatch=0 unsupported=421 skip=1103
+SQLLOGICTEST judged=2524 pass=2099 mismatch=0 unsupported=425 skip=1057
 SLTCORPUS files=123
 ```
 
@@ -18,15 +18,15 @@ SLTCORPUS files=123
 |---|---|---|---|
 | `scalar function` | 100 | 14 | `select min_by(arg, val, NULL) from t1;` |
 | `scalar function: regex` | 52 | 2 | `SELECT regexp_extract('foobarbaz', 'b..')` |
-| `parse: unexpected trailing input` | 30 | 4 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
+| `parse: unexpected trailing input` | 34 | 5 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
 | `scalar function: grapheme` | 24 | 2 | `SELECT RIGHT_GRAPHEME('abcd', 0), RIGHT_GRAPHEME('abc', 1), RIGHT_GRAPHEME('abc', 2), RIGHT_GRAPHEME('abc', 3), RIGHT_GRAPHEME('abc', 4)` |
 | `operator: regex match` | 22 | 2 | `SELECT 'abc' ~ 'b'` |
 | `operator: SIMILAR TO` | 19 | 1 | `SELECT 'aaa' SIMILAR TO 'bbb'` |
 | `scalar function: trim/pad/translate` | 17 | 3 | `select LPAD()` |
 | `star expression modifiers` | 14 | 1 | `SELECT * LIKE 'col%' FROM integers` |
-| `parse: unknown type name 'VARIANT'` | 13 | 1 | `SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT sta` |
+| `type: VARIANT` | 13 | 1 | `SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT sta` |
+| `type: UUID` | 12 | 1 | `SELECT '00000000-0000-0000-0000-000000000000'::UUID::UHUGEINT;` |
 | `scalar function: non-ASCII case mapping` | 11 | 2 | `select UPPER('áaaá'), UPPER('ö'), LOWER('S̈'), UPPER('ω')` |
-| `parse: unknown type name 'UUID'` | 10 | 1 | `SELECT '00000000-0000-0000-0000-000000000000'::UUID::UHUGEINT;` |
 | `rowid` | 8 | 5 | `select i, coalesce(rowid+i, rowid) from tbl ORDER BY rowid;` |
 | `operator: ILIKE` | 4 | 2 | `SELECT 'MÜHLEISEN' ILIKE 'mühleisen'` |
 | `parse: malformed date or timestamp literal 'infinity'` | 4 | 1 | `SELECT LEAST(DATE '1992-01-01', DATE '1994-02-02', DATE '1991-01-01', DATE 'infinity', DATE '-infinity')` |
@@ -41,16 +41,20 @@ SLTCORPUS files=123
 | `scalar function: concat_ws` | 3 | 1 | `select CONCAT_WS()` |
 | `scalar function: list functions` | 3 | 1 | `SELECT list_unique()` |
 | `scalar function: STATS (VARIANT)` | 3 | 1 | `SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)` |
+| `type: TIMESTAMP_S` | 3 | 2 | `SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WH` |
 | `window function fill` | 3 | 1 | `SELECT i, fill(x) OVER (ORDER BY i) FROM (VALUES (1, 0::HUGEINT), (2, '-85070591730234615865843651857942052864'::HUGEINT), (3, NULL)) t(i, x) ORDER BY i` |
 | `arithmetic and comparison over LIST` | 2 | 2 | `select case when i=[1] then [3] else [4] end from a` |
 | `BLOB literal` | 2 | 2 | `SELECT format('{}', BLOB '\x00hello')` |
 | `CASE with a base expression` | 2 | 2 | `SELECT MIN ( DISTINCT + CAST ( NULL AS INTEGER ) ) * COUNT ( * ) * - + 16 * CASE + + AVG ( ALL 97 ) WHEN ( + NULLIF ( SUM ( CAST ( NULL AS REAL ) ), 6 ) ) THEN ` |
 | `parse: expected a struct field name string` | 2 | 1 | `SELECT list_concat([{a: 1}, {a: 2}], [{a: 3}, {a: 4}])` |
-| `parse: unknown type name 'TIMESTAMP_S'` | 2 | 2 | `SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WH` |
 | `scalar function: edit distance` | 2 | 1 | `SELECT editdist3('hallo', 'hello')` |
 | `SELECT * with GROUP BY` | 2 | 1 | `SELECT * FROM tbl GROUP BY DEFAULT` |
-| `SELECT DISTINCT` | 2 | 2 | `SELECT DISTINCT - col2 AS col2 FROM tab1 WHERE NOT 18 BETWEEN NULL AND ( + col0 * + CAST ( NULL AS INTEGER ) + - 3 / col2 ) OR NOT col0 BETWEEN col2 + + col1 AN` |
 | `TIME literal` | 2 | 2 | `SELECT format('{} {} = {}', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')` |
+| `type: TIME` | 2 | 1 | `SELECT list_unique(['14:59:37'::TIME])` |
+| `type: TIME WITH TIME ZONE` | 2 | 1 | `SELECT list_unique(['14:59:37'::TIMETZ])` |
+| `type: TIMESTAMP WITH TIME ZONE` | 2 | 1 | `SELECT list_unique(['2021-08-20'::TIMESTAMPTZ])` |
+| `type: TIMESTAMP_MS` | 2 | 1 | `SELECT list_unique(['2021-08-20 00:00:00.123'::TIMESTAMP_MS])` |
+| `type: TIMESTAMP_NS` | 2 | 1 | `SELECT list_unique(['2021-08-20 00:00:00.123456'::TIMESTAMP_NS])` |
 | `window function rank` | 2 | 1 | `SELECT g, sum(v), rank() OVER (ORDER BY sum(v)) FROM t GROUP BY ALL ORDER BY g;` |
 | `a two-argument aggregate as a window function` | 1 | 1 | `SELECT id,        approx_top_k(x, k) OVER (          ORDER BY id          ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING          EXCLUDE CURRENT ROW ` |
 | `an aggregate with a second argument` | 1 | 1 | `SELECT AVG(1, 2, 3)` |
@@ -67,30 +71,19 @@ SLTCORPUS files=123
 | `parse: expected an expression` | 1 | 1 | `SELECT i, COUNT() FROM integers GROUP BY i ORDER BY i` |
 | `parse: expected TABLE` | 1 | 1 | `CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')` |
 | `parse: expected VALUES` | 1 | 1 | `INSERT INTO integers FROM range(127)` |
-| `parse: unknown type name 'TIME_NS'` | 1 | 1 | `SELECT id, TRY_CAST(value AS TIME_NS) IS NULL FROM temporal_cast_input WHERE id IN (1, 3) ORDER BY id` |
-| `parse: unknown type name 'time'` | 1 | 1 | `SELECT list_unique([NULL::time])` |
-| `parse: unknown type name 'TIME'` | 1 | 1 | `SELECT list_unique(['14:59:37'::TIME])` |
-| `parse: unknown type name 'timestamp_ms'` | 1 | 1 | `SELECT list_unique([NULL::timestamp_ms])` |
-| `parse: unknown type name 'TIMESTAMP_MS'` | 1 | 1 | `SELECT list_unique(['2021-08-20 00:00:00.123'::TIMESTAMP_MS])` |
-| `parse: unknown type name 'timestamp_ns'` | 1 | 1 | `SELECT list_unique([NULL::timestamp_ns])` |
-| `parse: unknown type name 'TIMESTAMP_NS'` | 1 | 1 | `SELECT list_unique(['2021-08-20 00:00:00.123456'::TIMESTAMP_NS])` |
-| `parse: unknown type name 'timestamp_s'` | 1 | 1 | `SELECT list_unique([NULL::timestamp_s])` |
-| `parse: unknown type name 'TIMESTAMPTZ_NS'` | 1 | 1 | `SELECT TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 2` |
-| `parse: unknown type name 'timestamptz'` | 1 | 1 | `SELECT list_unique([NULL::timestamptz])` |
-| `parse: unknown type name 'TIMESTAMPTZ'` | 1 | 1 | `SELECT list_unique(['2021-08-20'::TIMESTAMPTZ])` |
-| `parse: unknown type name 'timetz'` | 1 | 1 | `SELECT list_unique([NULL::timetz])` |
-| `parse: unknown type name 'TIMETZ'` | 1 | 1 | `SELECT list_unique(['14:59:37'::TIMETZ])` |
 | `range()` | 1 | 1 | `CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)` |
 | `scalar subquery` | 1 | 1 | `SELECT NULLIF(NULLIF ((SELECT a FROM test LIMIT 1 offset 1), a), b) FROM test2` |
 | `SET integer_division` | 1 | 1 | `SET integer_division=true;` |
 | `set operation with different column types` | 1 | 1 | `SELECT 1 UNION ALL SELECT 'asdf'` |
 | `SET order_by_non_integer_literal` | 1 | 1 | `SET order_by_non_integer_literal=true` |
 | `SET regex_match_operator_semantics` | 1 | 1 | `SET regex_match_operator_semantics = 'full'` |
+| `type: TIME_NS` | 1 | 1 | `SELECT id, TRY_CAST(value AS TIME_NS) IS NULL FROM temporal_cast_input WHERE id IN (1, 3) ORDER BY id` |
+| `type: TIMESTAMPTZ_NS` | 1 | 1 | `SELECT TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 2` |
 | `window function lag` | 1 | 1 | `SELECT g, sum(v) AS s, lag(sum(v)) OVER (ORDER BY g) FROM t GROUP BY ALL;` |
 
 ## How to read this
 
-judged=2478, of which 421 were refused. 1103 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2524, of which 425 were refused. 1057 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

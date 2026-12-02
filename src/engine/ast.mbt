@@ -474,7 +474,8 @@ pub(all) struct OrderAll {
 ///|
 /// A SELECT statement.
 pub(all) struct SelectStmt {
-  /// `DISTINCT` requested. P1 reports this as not supported rather than ignoring it.
+  /// `DISTINCT` requested. The planner turns it into a deduplication operator over the
+  /// projected rows, so the rows a query returns are the distinct ones, not one per input row.
   distinct : Bool
   /// Projection list.
   items : Array[SelectItem]

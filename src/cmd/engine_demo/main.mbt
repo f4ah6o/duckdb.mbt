@@ -50,8 +50,10 @@ fn main {
   // A derived table: the inner query is executed and its result is read under the alias. This
   // used to be the "subquery in FROM" refusal.
   run(db, "select s.x from (select 1 as x) as s")
+  // DISTINCT is a real operator: the rows below are deduplicated, not one per input row.
+  run(db, "select distinct id from t")
   // Explicit refusals, so the demo cannot be mistaken for full DuckDB compatibility.
-  run(db, "select distinct 1 as a")
+  run(db, "select 'abc' ~ 'b' as a")
   run(db, "select * from lateral (select 1) as s")
   run(db, "select 1 % 0 as a")
 }
