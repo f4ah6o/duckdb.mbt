@@ -5,6 +5,17 @@ pub fn binary_result_type(
   left : LogicalType,
   right : LogicalType,
 ) -> LogicalType raise EngineError {
+  // LIST equality and ordering are lexicographic in DuckDB. This engine has not implemented
+  // that rule, and a length-only or text-only comparison would be a plausible wrong answer, so
+  // every operator over a LIST is refused by name.
+  match (left, right) {
+    (List(_), _) | (_, List(_)) =>
+      raise EngineError::NotSupported(
+        feature="arithmetic and comparison over LIST",
+        detail="lists are parsed, stored and rendered; operators over them are not implemented",
+      )
+    _ => ()
+  }
   // INTERVAL is stored and rendered, but no operator over it is implemented. Returning
   // `Binder` here would hide a missing feature behind a type error, so the refusal is explicit.
   if left == Interval || right == Interval {
@@ -260,6 +271,10 @@ pub fn infer_expr_type(
         _ => infer_expr_type(rel, results[0])
       }
     Literal(logical_type~, ..) => logical_type
+    ListLiteral(elements~) => {
+      let types = elements.map(e => infer_expr_type(rel, e))
+      LogicalType::List(list_element_type(types))
+    }
     Call(name~, args~) =>
       scalar_type(name, args.map(a => infer_expr_type(rel, a)))
     // A resolved sequence call is BIGINT, like DuckDB's `nextval` and `currval`.
@@ -309,6 +324,8 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
     SequenceCall(..) =>
       eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
     Case(..) =>
+      eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
+    ListLiteral(..) =>
       eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
     Literal(value~, logical_type~) => {
       let type_ = if logical_type == Null {

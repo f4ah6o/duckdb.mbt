@@ -8,19 +8,18 @@ by how many judged steps implementing it would unblock, which is the only rankin
 can actually justify.
 
 ```
-SQLLOGICTEST judged=173 pass=80 mismatch=4 unsupported=89 skip=84
+SQLLOGICTEST judged=173 pass=144 mismatch=0 unsupported=29 skip=84
 ```
 
 | Feature | Steps refused | Representative statement |
 |---|---|---|
-| `scalar function` | 66 | `SELECT list_sort(approx_top_k(even_groups, 10)) FROM integers` |
+| `scalar function` | 7 | `SELECT list_sort(approx_top_k(even_groups, 10)) FROM integers` |
 | `parse: expected )` | 5 | `SELECT arg_max(val, arg, 3 ORDER BY val DESC) FROM t1;` |
 | `parse: unexpected trailing input` | 5 | `SELECT a-10 AS k FROM test UNION SELECT a-10 AS l FROM test ORDER BY k;` |
 | `subquery in FROM` | 3 | `SELECT count(*) FROM (     SELECT g, list_sort(approx_top_k(v, 5 ORDER BY v)) AS ordered,               list_sort(approx_top_k(v, 5)) AS unordered     FROM orde` |
 | `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 2 | `SET threads=4;` |
 | `AVG over INTERVAL` | 2 | `SELECT AVG(itvl), AVG(DISTINCT itvl) FROM intervals` |
 | `approx_quantile with a list of percentiles` | 1 | `SELECT approx_quantile(x, 0.5), typeof(approx_quantile(x, 0.5)), approx_quantile(x, [0.5]), quantile_cont(x, 0.5) FROM (VALUES (1.5::DECIMAL(4,1)), (2.5), (3.5)` |
-| `list literals` | 1 | `SELECT approx_top_k([skewed_groups], 5) FROM integers` |
 | `parse: unexpected character '{'` | 1 | `SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers` |
 | `CASE branches of different types` | 1 | `CREATE TABLE count_validity AS SELECT i,        CASE            WHEN i < 64 THEN i            WHEN i < 128 THEN NULL            WHEN i % 2 = 0 THEN i           ` |
 | `parse: expected TABLE` | 1 | `CREATE OR REPLACE TABLE timestamps AS 	SELECT range AS ts 	FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)` |
@@ -28,7 +27,7 @@ SQLLOGICTEST judged=173 pass=80 mismatch=4 unsupported=89 skip=84
 
 ## How to read this
 
-judged=173, of which 89 were refused. 84 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
+judged=173, of which 29 were refused. 84 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
 excluded from the ratio, not hidden inside it.
 
 A large `parser` cluster usually means one missing construct, not ninety separate gaps: several

@@ -148,6 +148,15 @@ pub fn column_from_scalars(
           }
         }),
       )
+    List(_) =>
+      ColumnData::List(
+        Array::makei(n, fn(i) {
+          match values[i] {
+            List(elements) => elements
+            _ => []
+          }
+        }),
+      )
     Null | Unknown => ColumnData::Bool(FixedArray::make(n, false))
   }
   Column::from_data_with_validity(logical_type, data, validity)

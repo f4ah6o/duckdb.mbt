@@ -32,6 +32,7 @@ Everything here was verified at the commit named at the bottom; nothing is aspir
 | stable merge sort | 283x on the worst case | `BENCHMARKS.md` |
 | table-backed scan | 560x on `LIMIT`, flat in table size | `BENCHMARKS.md` |
 | bounded filter | 528x on `WHERE ... LIMIT` | `BENCHMARKS.md` |
+| LIST type + `equi_width_bins` | SQLLogicTest pass 80 -> 144 of 173 (mismatch 4 -> 0, refused 89 -> 29) | `docs/UNSUPPORTED.md` |
 
 ## The failure that took three rounds, and why it is worth remembering
 
@@ -144,6 +145,15 @@ functions (`approx_quantile`, `quantile_cont`, `log`, `coalesce`, ...), and `COU
 So item 11 cannot be widened by fixing the harness or the parser. It needs SQL functions, which
 the current policy freezes until items 6, 8 and 9 are done -- or a different selection of `.test`
 files that exercises features this engine already has.
+
+**Update: the prediction was right, and one of those functions has landed.** A LIST logical type
+with list literals, typed list storage and DuckDB-compatible rendering made it possible to port
+DuckDB 2.0.1's `equi_width_bins` for INTEGER/BIGINT, DOUBLE, DATE and TIMESTAMP. That moved the
+ingested ratio from 80/173 to 144/173 (mismatch 4 -> 0, refused 89 -> 29). The two
+`unnest(equi_width_bins(...))` steps are the only binning steps still refused, because this
+engine has no set-returning function path; every other refusal is unchanged. The remaining
+`scalar function` bucket is `approx_top_k`/`list_sort`, which need LIST aggregates and sorting
+rather than the type itself.
 
 ### Streaming ORDER BY: attempted, blocked on bound sort keys
 

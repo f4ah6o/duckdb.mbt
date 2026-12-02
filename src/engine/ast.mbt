@@ -92,6 +92,12 @@ pub(all) enum Expr {
   Call(name~ : String, args~ : Array[Expr])
   /// `CASE WHEN cond THEN result ... [ELSE expr] END`, searched form.
   Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
+  /// `[a, b, c]`: a LIST literal.
+  ///
+  /// Elements are expressions rather than literal scalars so that `[v]` can list a column's
+  /// value. The binder decides the element type; a mixture of non-NULL element types is
+  /// refused there rather than coerced, because DuckDB would coerce and this engine does not.
+  ListLiteral(elements~ : Array[Expr])
   /// An aggregate call. `arg` is `None` only for `COUNT(*)`; `extra` is the second
   /// argument of a two-argument aggregate (`arg_max`/`arg_min`) and is `None` otherwise.
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool)

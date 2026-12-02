@@ -32,6 +32,12 @@ pub(all) enum Scalar {
   /// DECIMAL, as an exact unscaled integer plus the scale that interprets it. `2.50` at
   /// scale 2 is the integer 250; the value is never approximated through Double.
   Decimal(@big.BigInt, Int32)
+  /// SQL LIST: the element values in order.
+  ///
+  /// Elements keep their own `Scalar` variant, including `Null`, so `[1, NULL]` is a list of
+  /// two values rather than a list with a missing slot. The element type lives in the
+  /// column's `LogicalType::List`, which is what gives an empty list a declared type.
+  List(Array[Scalar])
 }
 
 ///|
@@ -63,7 +69,154 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
     Interval(iv) => iv.to_text()
     HugeInt(h) => h.to_string()
     Decimal(u, scale) => decimal_canonical_string(u, scale)
+    List(values) =>
+      "[" + values.map(fn(v) { list_element_string(v) }).join(", ") + "]"
   }
+}
+
+///|
+/// Render one element the way DuckDB renders it inside a list.
+///
+/// A list is not a text value: DuckDB writes each element with the element type's own
+/// rendering, separated by `, `, and only a TIMESTAMP element is quoted. That is exactly what
+/// the oracle prints for `[true, false]`, `[a, b]`, `[1, NULL]`, and
+/// `['1996-01-01 00:00:00']`, so the same rules are applied here rather than reusing the
+/// scalar canonical form, which would print `1` where a DOUBLE element must print `1.0`.
+fn list_element_string(value : Scalar) -> String {
+  match value {
+    Null => "NULL"
+    Bool(b) => if b { "true" } else { "false" }
+    Int(i) => i.to_string()
+    Float(f) => duckdb_double_string(Float::to_double(f))
+    Double(d) => duckdb_double_string(d)
+    String(s) => s
+    Blob(b) => b.to_string()
+    Date(d) => date_string(d.to_int64())
+    // Oracle-checked against DuckDB 2.0.1: a TIMESTAMP element is quoted inside a list, while a
+    // DATE or VARCHAR element is not.
+    Timestamp(t) => "'" + timestamp_string(t) + "'"
+    Interval(iv) => iv.to_text()
+    HugeInt(h) => h.to_string()
+    Decimal(u, scale) => decimal_canonical_string(u, scale)
+    List(values) =>
+      "[" + values.map(fn(v) { list_element_string(v) }).join(", ") + "]"
+  }
+}
+
+///|
+/// Render a DOUBLE exactly as DuckDB does, including inside a list.
+///
+/// `Double::to_string` is shortest-round-trip but uses different notation thresholds and never
+/// writes a trailing `.0`, so `1.0` would print as `1` and `0.00001` as `0.00001` where
+/// DuckDB writes `1.0` and `1e-05`. The digits are taken from MoonBit's shortest form and only
+/// the notation is recomputed, so no precision is invented or lost.
+///
+/// DuckDB's rule, checked against 2.0.1: decimal notation for decimal exponents -4 through 15,
+/// scientific notation outside that range, a two-or-more-digit signed exponent, and always at
+/// least one fractional digit in decimal notation.
+fn duckdb_double_string(value : Double) -> String {
+  if value != value {
+    return "nan"
+  }
+  if value == 0.0 {
+    // 0.0 == -0.0; the reciprocal is what distinguishes them. DuckDB prints the sign it stored.
+    return if 1.0 / value < 0.0 { "-0.0" } else { "0.0" }
+  }
+  if value == 1.0 / 0.0 {
+    return "inf"
+  }
+  if value == -1.0 / 0.0 {
+    return "-inf"
+  }
+  let raw = value.to_string()
+  let negative = raw.has_prefix("-")
+  let body = if negative { raw[1:].to_owned() } else { raw }
+  let (mantissa, explicit_exponent) = match body.find("e") {
+    Some(index) => {
+      let exponent_text = body[index + 1:].to_owned()
+      let exponent_negative = exponent_text.has_prefix("-")
+      let digits = if exponent_negative || exponent_text.has_prefix("+") {
+        exponent_text[1:].to_owned()
+      } else {
+        exponent_text
+      }
+      let magnitude = match
+        (Some(@str.parse_int64(digits)) catch { _ => None }) {
+        Some(parsed) => parsed.to_int()
+        None => 0
+      }
+      (
+        body[:index].to_owned(),
+        Some(if exponent_negative { -magnitude } else { magnitude }),
+      )
+    }
+    None => (body, None)
+  }
+  let (integer_part, fraction_part) = match mantissa.find(".") {
+    Some(index) =>
+      (mantissa[:index].to_owned(), mantissa[index + 1:].to_owned())
+    None => (mantissa, "")
+  }
+  let digits = integer_part + fraction_part
+  // The first significant digit fixes the decimal exponent; leading zeros only shift it.
+  let mut first = 0
+  while first < digits.length() && digits[first] == '0' {
+    first = first + 1
+  }
+  if first == digits.length() {
+    return "0.0"
+  }
+  let mut significant = digits[first:].to_owned()
+  // Trailing zeros carry magnitude, not precision, so they are restored by the notation below.
+  let mut end = significant.length()
+  while end > 1 && significant[end - 1] == '0' {
+    end = end - 1
+  }
+  significant = significant[:end].to_owned()
+  let mut exponent = integer_part.length() - 1 - first
+  match explicit_exponent {
+    Some(value) => exponent = exponent + value
+    None => ()
+  }
+  let mut out = if negative { "-" } else { "" }
+  if exponent <= -5 || exponent >= 16 {
+    out = out + significant[:1].to_owned()
+    let rest = significant[1:].to_owned()
+    if rest.length() > 0 {
+      out = out + "." + rest
+    }
+    let magnitude = if exponent < 0 { -exponent } else { exponent }
+    let mut exponent_digits = magnitude.to_string()
+    while exponent_digits.length() < 2 {
+      exponent_digits = "0" + exponent_digits
+    }
+    out = out + "e" + (if exponent < 0 { "-" } else { "+" }) + exponent_digits
+  } else if exponent >= 0 {
+    let integer_digits = exponent + 1
+    if significant.length() <= integer_digits {
+      out = out + significant
+      let mut written = significant.length()
+      while written < integer_digits {
+        out = out + "0"
+        written = written + 1
+      }
+      out = out + ".0"
+    } else {
+      out = out +
+        significant[:integer_digits].to_owned() +
+        "." +
+        significant[integer_digits:].to_owned()
+    }
+  } else {
+    out = out + "0."
+    let mut leading_zeros = -exponent - 1
+    while leading_zeros > 0 {
+      out = out + "0"
+      leading_zeros = leading_zeros - 1
+    }
+    out = out + significant
+  }
+  out
 }
 
 ///|

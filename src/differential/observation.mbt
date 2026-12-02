@@ -118,6 +118,17 @@ fn scalar_key(value : @engine.Scalar) -> String {
     // An interval is a three-field value, not a number; the tag keeps it out of the numeric
     // namespaces and the canonical text keeps the fields distinguishable.
     @engine.Scalar::Interval(iv) => "V" + iv.to_text()
+    // A list is a value of values. Length-prefixing each element's key keeps a list of strings
+    // containing separators from colliding with a different list.
+    @engine.Scalar::List(values) =>
+      "L[" +
+      values
+      .map(fn(v) {
+        let key = scalar_key(v)
+        key.length().to_string() + ":" + key
+      })
+      .join(";") +
+      "]"
   }
 }
 

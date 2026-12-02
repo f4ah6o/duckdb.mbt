@@ -564,6 +564,20 @@ fn parse_insert(p : Parser) -> Statement {
 
 ///|
 fn parse_type(p : Parser) -> LogicalType {
+  let mut logical_type = parse_base_type(p)
+  // DuckDB spells a list type with a suffix: `INTEGER[]`, `DECIMAL(2,1)[]`, `INTEGER[][]`. Only
+  // the suffix form is parsed; the `LIST(...)` alias is a separate spelling that no query in the
+  // corpus uses, and guessing it would add a second grammar for one type.
+  while !p.failed() && p.at_kind(LBracket) {
+    ignore(p.bump())
+    p.expect_kind(RBracket, "]")
+    logical_type = LogicalType::List(logical_type)
+  }
+  logical_type
+}
+
+///|
+fn parse_base_type(p : Parser) -> LogicalType {
   match p.peek().kind {
     Ident(word) => {
       ignore(p.bump())
@@ -722,6 +736,25 @@ fn parse_multiplicative(p : Parser) -> Expr {
 ///|
 fn parse_unary(p : Parser) -> Expr {
   if p.eat_kind(Minus) {
+    // `-9223372036854775808` is BIGINT's minimum and DuckDB types it BIGINT. The lexer keeps the
+    // sign separate, so the positive literal 9223372036854775808 is what gets parsed, and it does
+    // not fit in Int64. Folding the sign back is done only for that out-of-range case: folding it
+    // for every number would re-type `-2147483648` as INTEGER, while DuckDB calls it BIGINT.
+    match p.peek().kind {
+      Number(text) =>
+        match (Some(@str.parse_int64(text)) catch { _ => None }) {
+          Some(_) => ()
+          None =>
+            match (Some(@str.parse_int64("-" + text)) catch { _ => None }) {
+              Some(value) => {
+                ignore(p.bump())
+                return Literal(value=Scalar::Int(value), logical_type=BigInt)
+              }
+              None => ()
+            }
+        }
+      _ => ()
+    }
     let operand = parse_unary(p)
     Unary(op=Negate, operand~)
   } else if p.eat_kind(Plus) {
@@ -767,18 +800,16 @@ fn parse_primary(p : Parser) -> Expr {
     }
     Ident(_) => parse_ident_or_keyword_primary(p)
     LBracket => {
-      // The engine has no LIST type, so a list literal is refused by name instead of surfacing as
-      // "unexpected character '['" from the lexer. Every query that needs one --
-      // `approx_quantile(x, [0.5, 0.9])`, `approx_top_k([v], 5)` -- is a LIST consumer, and the
-      // generated refusal list should say that rather than blame the grammar.
       ignore(p.bump())
-      p.fail(
-        EngineError::NotSupported(
-          feature="list literals",
-          detail="`[a, b]` is a LIST value and the engine has no LIST type yet",
-        ),
-      )
-      Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+      let elements : Array[Expr] = []
+      while !p.failed() && !p.at_kind(RBracket) {
+        elements.push(parse_expr(p))
+        if !p.eat_kind(Comma) {
+          break
+        }
+      }
+      p.expect_kind(RBracket, "]")
+      ListLiteral(elements~)
     }
     _ => {
       p.fail(EngineError::parse_at("expected an expression", p.peek().offset))

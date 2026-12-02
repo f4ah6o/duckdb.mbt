@@ -43,27 +43,37 @@ test "sqllogictest: ingested files are classified" {
   // plus a bind-time `typeof`: the five steps of approx_quantile_decimal_scalar.test that do not
   // also ask for a LIST now pass, and the sixth is refused by name
   // (`approx_quantile with a list of percentiles`) instead of as "unexpected character '['".
-  // Mismatch is unchanged at 4, so nothing that used to pass regressed. Five steps left the
-  // `scalar function` bucket (71 -> 66 here; 65 -> 60 on main before the parent commit's
-  // timestamp fix). It reads 66 rather than 60 because the parent commit's timestamp-fraction
-  // fix moved six `equi_width_bins(timestamp ...)` steps into it from four parse buckets. See
-  // docs/HANDOFF.md for the exact-quantile deviation.
+  //
+  // The move to 80/173 (pass 80, mismatch 0, unsupported 93, skip 84) was the LIST type alone:
+  // its parser no longer refuses `[a, b]`, and `-9223372036854775808` binds as BIGINT's minimum
+  // instead of overflowing as a positive literal. That fixed the four
+  // `equi_width_bins(-9223372036854775808, ...)` steps, which were the entire mismatch count, but
+  // the LIST type by itself unblocked no step: every refused list step also needs a function that
+  // returns a list. That is why the pass count stayed at 80 there, and it is the honest measurement.
+  //
+  // The move to 144/173 (pass 144, mismatch 0, unsupported 29, skip 84) is `equi_width_bins`, the
+  // function the binning queries need. 64 of the 66 steps in binning.test now pass: 46 numeric,
+  // 14 DATE/TIMESTAMP and the 4 BIGINT-extreme steps that used to be the whole mismatch count.
+  // The two `unnest(equi_width_bins(...))` steps are still refused in the `scalar function`
+  // bucket, because this engine has no set-returning function path; the other five there are
+  // `approx_top_k`/`list_sort`. The LIST type is required for the result, which is why both
+  // changes are one increment.
   inspect(
     report.passed,
     content=(
-      #|80
+      #|144
     ),
   )
   inspect(
     report.mismatched,
     content=(
-      #|4
+      #|0
     ),
   )
   inspect(
     report.unsupported,
     content=(
-      #|89
+      #|29
     ),
   )
   inspect(
