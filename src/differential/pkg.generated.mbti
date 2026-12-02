@@ -102,6 +102,7 @@ pub(all) struct SltReport {
   mut features : Map[String, Int32]
   mut samples : Array[String]
   mut feature_samples : Map[String, String]
+  mut skip_reasons : Map[String, Int32]
 }
 pub fn SltReport::judged(Self) -> Int32
 pub fn SltReport::new() -> Self

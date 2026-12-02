@@ -40,6 +40,12 @@ fn main {
     " skip=" +
     report.skipped.to_string(),
   )
+  // A bare skip count hides its contents. Printing the reasons turns 128 into named buckets,
+  // which is how the 80-step parse bucket turned out to be one missing AST node.
+  for entry in report.skip_reasons {
+    let (reason, count) = entry
+    println("SKIPREASON " + count.to_string() + "  " + reason)
+  }
   // One line per refused feature, with a representative statement: the input to an
   // auto-generated task list rather than a bare count.
   for entry in report.features {
