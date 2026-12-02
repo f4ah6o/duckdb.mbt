@@ -69,7 +69,11 @@ fn decimal_magnitude_at_most(digits : String, limit : String) -> Bool {
 /// DuckDB 2.0.1 would type a wider literal as UHUGEINT or BIGNUM, which this engine does not
 /// implement, and silently wrapping it would turn a missing feature into a wrong answer.
 pub fn parse_hugeint_literal(text : String, negative : Bool) -> Scalar? {
-  let limit = if negative { hugeint_min_magnitude } else { hugeint_max_magnitude }
+  let limit = if negative {
+    hugeint_min_magnitude
+  } else {
+    hugeint_max_magnitude
+  }
   if !decimal_magnitude_at_most(text, limit) {
     return None
   }

@@ -251,7 +251,7 @@ fn sort_grouped_output(
     let bound : PlanSortKey? = if contains_aggregate(key.expr) {
       None
     } else {
-      let schema : Schema = { names, types }
+      let schema : Schema = { names, types, }
       let single : Array[OrderKey] = [key]
       match bind_sort_keys(schema, single) {
         Some(value) => Some(value[0])
@@ -298,9 +298,15 @@ fn sort_grouped_output(
   // Project the visible columns back out, so the hidden sort keys never reach the caller.
   let visible_items : Array[PlanItem] = []
   for i = 0; i < visible_names.length(); i = i + 1 {
-    visible_items.push({ bound: BColumn(i, visible_types[i]), name: visible_names[i] })
+    visible_items.push({
+      bound: BColumn(i, visible_types[i]),
+      name: visible_names[i],
+    })
   }
-  PProject(PSort(PAggregate(input, extended_items, groups), keys), visible_items)
+  PProject(
+    PSort(PAggregate(input, extended_items, groups), keys),
+    visible_items,
+  )
 }
 
 ///|
@@ -360,8 +366,9 @@ fn plan_resolved_select(
         // the output schema can "succeed" -- BAggregate is a bindable node -- but the sort's
         // evaluator cannot run an aggregate per row, so it is routed to a hidden aggregate
         // item instead of being handed to the sort.
-        let direct = if
-          order_by.iter().any(fn(key) { contains_aggregate(key.expr) }) {
+        let direct = if order_by
+          .iter()
+          .any(fn(key) { contains_aggregate(key.expr) }) {
           None
         } else {
           bind_sort_keys(projected_schema, order_by)
@@ -375,7 +382,8 @@ fn plan_resolved_select(
         match bind_sort_keys(projected_schema, order_by) {
           Some(keys) => PSort(shaped, keys)
           None => {
-            let input_keys = match bind_sort_keys(body.source_schema, order_by) {
+            let input_keys = match
+              bind_sort_keys(body.source_schema, order_by) {
               Some(keys) => keys
               None =>
                 raise EngineError::Binder(
@@ -1053,16 +1061,14 @@ pub fn materialise_source(source : PlanSource, limit : Int32) -> Relation {
 fn expr_without_qualifiers(expr : Expr) -> Expr {
   match expr {
     Column(name~, ..) => Column(name~, qualifier=None)
-    Unary(op~, operand~) =>
-      Unary(op~, operand=expr_without_qualifiers(operand))
+    Unary(op~, operand~) => Unary(op~, operand=expr_without_qualifiers(operand))
     Binary(op~, left~, right~) =>
       Binary(
         op~,
         left=expr_without_qualifiers(left),
         right=expr_without_qualifiers(right),
       )
-    Cast(expr~, target~) =>
-      Cast(expr=expr_without_qualifiers(expr), target~)
+    Cast(expr~, target~) => Cast(expr=expr_without_qualifiers(expr), target~)
     IsNull(expr~, negated~) =>
       IsNull(expr=expr_without_qualifiers(expr), negated~)
     IsDistinct(expr~, other~, negated~) =>
@@ -1085,9 +1091,9 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
         },
       )
     ListLiteral(elements~) =>
-      ListLiteral(elements=elements.map(fn(element) {
-        expr_without_qualifiers(element)
-      }))
+      ListLiteral(
+        elements=elements.map(fn(element) { expr_without_qualifiers(element) }),
+      )
     Unnest(operand~) => Unnest(operand=expr_without_qualifiers(operand))
     Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
       Aggregate(
@@ -1170,9 +1176,7 @@ fn expr_mentions_column(expr : Expr, name : String) -> Bool {
       in_else
     }
     ListLiteral(elements~) =>
-      elements.iter().any(fn(element) {
-        expr_mentions_column(element, name)
-      })
+      elements.iter().any(fn(element) { expr_mentions_column(element, name) })
     Unnest(operand~) => expr_mentions_column(operand, name)
     Aggregate(arg~, extra~, order_by~, ..) => {
       let in_arg = match arg {
@@ -1198,9 +1202,7 @@ fn expr_mentions_column(expr : Expr, name : String) -> Bool {
       }
       in_arg ||
       in_filter ||
-      partition_by.iter().any(fn(value) {
-        expr_mentions_column(value, name)
-      }) ||
+      partition_by.iter().any(fn(value) { expr_mentions_column(value, name) }) ||
       order_by.iter().any(fn(key) { expr_mentions_column(key.expr, name) })
     }
     Literal(..) | Column(..) | SequenceCall(..) => false
@@ -1249,9 +1251,10 @@ fn substitute_select_aliases(
         negated~,
       )
     Call(name~, args~) =>
-      Call(name~, args=args.map(fn(arg) {
-        substitute_select_aliases(arg, aliases)
-      }))
+      Call(
+        name~,
+        args=args.map(fn(arg) { substitute_select_aliases(arg, aliases) }),
+      )
     Case(conditions~, results~, else_~) =>
       Case(
         conditions=conditions.map(fn(condition) {
@@ -1266,9 +1269,11 @@ fn substitute_select_aliases(
         },
       )
     ListLiteral(elements~) =>
-      ListLiteral(elements=elements.map(fn(element) {
-        substitute_select_aliases(element, aliases)
-      }))
+      ListLiteral(
+        elements=elements.map(fn(element) {
+          substitute_select_aliases(element, aliases)
+        }),
+      )
     Unnest(operand~) =>
       Unnest(operand=substitute_select_aliases(operand, aliases))
     Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
@@ -1336,8 +1341,9 @@ fn resolve_select_aliases(
       Item(expr~, as_name~) => {
         match as_name {
           Some(own_name) =>
-            if
-              aliases.iter().any(fn(entry) {
+            if aliases
+              .iter()
+              .any(fn(entry) {
                 let (alias_name, _) = entry
                 alias_name.to_lower() == own_name.to_lower()
               }) &&

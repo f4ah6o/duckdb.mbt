@@ -1019,19 +1019,31 @@ test "hugeint: minimum literal, typing, and exact ordering" {
   // Oracle-checked against DuckDB 2.0.1 (hugeint_order_by_extremes): the minimum literal is
   // HUGEINT, while the minimum BIGINT stays BIGINT because its magnitude fits in 64 bits.
   inspect(
-    text_of(run(db, "select (-170141183460469231731687303715884105728)::hugeint as h")),
+    text_of(
+      run(db, "select (-170141183460469231731687303715884105728)::hugeint as h"),
+    ),
     content="-170141183460469231731687303715884105728",
   )
   inspect(
-    text_of(run(db, "select typeof(-170141183460469231731687303715884105728) as t")),
+    text_of(
+      run(db, "select typeof(-170141183460469231731687303715884105728) as t"),
+    ),
     content="HUGEINT",
   )
   inspect(
-    text_of(run(db, "select typeof(9223372036854775808) as t, typeof(-9223372036854775809) as u")),
+    text_of(
+      run(
+        db, "select typeof(9223372036854775808) as t, typeof(-9223372036854775809) as u",
+      ),
+    ),
     content="HUGEINT|HUGEINT",
   )
   inspect(
-    text_of(run(db, "select -9223372036854775808 as a, typeof(-9223372036854775808) as t")),
+    text_of(
+      run(
+        db, "select -9223372036854775808 as a, typeof(-9223372036854775808) as t",
+      ),
+    ),
     content="-9223372036854775808|BIGINT",
   )
   // Past HUGEINT the literal is refused: DuckDB 2.0.1 would type it UHUGEINT or BIGNUM, which
@@ -1080,10 +1092,7 @@ test "select list: an alias is visible to later expressions" {
   inspect(text_of(run(db, "select 1 as a, 2 as a, a + 1")), content="1|2|3")
   // Referencing the item's OWN alias is only an error when that name was already defined;
   // otherwise the name is the input column and the query is valid.
-  inspect(
-    db.execute("select 1 as a, a + 1 as a") is Err(_),
-    content="true",
-  )
+  inspect(db.execute("select 1 as a, a + 1 as a") is Err(_), content="true")
   inspect(
     text_of(run(db, "select a + 1 as a from (values (5)) t(a)")),
     content="6",
@@ -1098,14 +1107,10 @@ test "group by: ORDER BY resolves GROUP BY expressions, projected or not" {
   // Oracle-checked: test_group_on_expression exercises all nine spellings of the same query,
   // with and without the table qualifier on each clause. DuckDB treats them as one expression.
   let spellings : Array[String] = [
-    "select j * 2 from g group by j * 2 order by j * 2",
-    "select g.j * 2 from g group by j * 2 order by j * 2",
-    "select j * 2 from g group by g.j * 2 order by j * 2",
-    "select j * 2 from g group by j * 2 order by g.j * 2",
-    "select g.j * 2 from g group by j * 2 order by g.j * 2",
-    "select j * 2 from g group by g.j * 2 order by g.j * 2",
-    "select g.j * 2 from g group by g.j * 2 order by j * 2",
-    "select g.j * 2 from g group by g.j * 2 order by g.j * 2",
+    "select j * 2 from g group by j * 2 order by j * 2", "select g.j * 2 from g group by j * 2 order by j * 2",
+    "select j * 2 from g group by g.j * 2 order by j * 2", "select j * 2 from g group by j * 2 order by g.j * 2",
+    "select g.j * 2 from g group by j * 2 order by g.j * 2", "select j * 2 from g group by g.j * 2 order by g.j * 2",
+    "select g.j * 2 from g group by g.j * 2 order by j * 2", "select g.j * 2 from g group by g.j * 2 order by g.j * 2",
     "select j * 2 as i from g group by j * 2 order by i",
   ]
   for sql in spellings {
