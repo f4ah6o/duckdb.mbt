@@ -8,27 +8,29 @@ by how many judged steps implementing it would unblock, which is the only rankin
 can actually justify.
 
 ```
-SQLLOGICTEST judged=154 pass=53 mismatch=5 unsupported=96 skip=103
+SQLLOGICTEST judged=154 pass=55 mismatch=5 unsupported=94 skip=103
 ```
 
 | Feature | Steps refused | Representative statement |
 |---|---|---|
-| `scalar function` | 58 | `SELECT approx_quantile(x, 0.5) FROM (VALUES (0.25::DECIMAL(18,2)), (0.25), (0.25)) v(x);` |
-| `date and timestamp literals` | 14 | `SELECT equi_width_bins(date '1992-01-01', date '2000-01-01', 2, true)` |
+| `scalar function` | 68 | `SELECT approx_quantile(x, 0.5) FROM (VALUES (0.25::DECIMAL(18,2)), (0.25), (0.25)) v(x);` |
 | `parse: unexpected trailing input` | 6 | `CREATE TABLE count_validity AS SELECT i,        CASE            WHEN i < 64 THEN i            WHEN i < 128 THEN NULL            WHEN i % 2 = 0 THEN i           ` |
 | `parse: expected )` | 4 | `SELECT arg_max(val, arg, 3 ORDER BY val DESC) FROM t1;` |
 | `subquery in FROM` | 3 | `SELECT count(*) FROM (     SELECT g, list_sort(approx_top_k(v, 5 ORDER BY v)) AS ordered,               list_sort(approx_top_k(v, 5)) AS unordered     FROM orde` |
 | `parse: unexpected character '['` | 2 | `SELECT approx_quantile(x, 0.5), typeof(approx_quantile(x, 0.5)), approx_quantile(x, [0.5]), quantile_cont(x, 0.5) FROM (VALUES (1.5::DECIMAL(4,1)), (2.5), (3.5)` |
 | `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 2 | `SET threads=4;` |
-| `DISTINCT inside an aggregate` | 2 | `SELECT COUNT(*), COUNT(1), COUNT(100), COUNT(NULL), COUNT(DISTINCT 1)` |
 | `GROUP BY expression` | 2 | `SELECT b % 2 AS f, SUM(a) FROM test GROUP BY f ORDER BY f;` |
 | `parse: unexpected character '{'` | 1 | `SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers` |
+| `parse: malformed date or timestamp literal '1992-01-01'` | 1 | `SELECT equi_width_bins(timestamp '1992-01-01', timestamp '2000-01-01', 2, true)` |
+| `parse: malformed date or timestamp literal '2024-06-22 9:00:00'` | 1 | `select equi_width_bins(timestamp '2024-06-21 15:00:00', timestamp '2024-06-22 9:00:00', 4, true);` |
+| `parse: malformed date or timestamp literal '2024-07-21 9:00:00'` | 1 | `select equi_width_bins(timestamp '2024-06-21 15:00:00', timestamp '2024-07-21 9:00:00', 4, true);` |
+| `parse: malformed date or timestamp literal '2000-01-01'` | 1 | `SELECT equi_width_bins(TIMESTAMP '2000-01-01', TIMESTAMP '2000-01-01 00:00:00.000001', 1000000, false)` |
 | `parse: expected TABLE` | 1 | `CREATE SEQUENCE seq;` |
 | `range()` | 1 | `INSERT INTO integers SELECT * FROM range(0, -1000, -1);` |
 
 ## How to read this
 
-judged=154, of which 96 were refused. 103 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
+judged=154, of which 94 were refused. 103 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
 excluded from the ratio, not hidden inside it.
 
 A large `parser` cluster usually means one missing construct, not ninety separate gaps: several
