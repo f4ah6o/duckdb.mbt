@@ -47,6 +47,20 @@ Each of the first three threaded a bound that arrived after the cost was already
 The negative results were kept in `BENCHMARKS.md` rather than deleted, and the third one named the
 cause precisely enough for the fourth to know where to look.
 
+### Correction: batching the scan saves memory, not time
+
+It is tempting to assume that streaming a filter over batches of a table scan would be faster,
+because rows the predicate rejects would never be materialised. **It would not**, and the reason
+matters for how item 9 is scoped:
+
+evaluating the predicate requires the columns of the batch, so every row must be transposed to be
+*tested*, whether or not it survives. Batching bounds peak memory; it does not skip work on a
+full scan. `filter_count` at 100 000 rows is already about as fast as this design allows.
+
+So item 9's remaining value is correctness under a memory budget, not throughput. Anyone who
+starts it expecting a speedup will measure no change and conclude it failed, exactly as three
+earlier LIMIT attempts did for a different reason.
+
 ## Do these next, in this order
 
 1. **Resumable scan.** The bounded filter re-reads overlapping prefixes because the scan cannot
