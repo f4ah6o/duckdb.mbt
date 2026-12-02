@@ -354,6 +354,19 @@ Corollary for the remaining work: when `arg_max` or `nextval` is implemented, th
 SQLLogicTest numbers are the check that matters, not a hand-written test that covers the cases the
 author happened to think of.
 
+## The context-threading change cannot land on its own
+
+`--deny-warn` treats an unused parameter as a warning, and CI fails on warnings. So threading `rel`
+into `eval_aggregate` as a standalone prerequisite refactor **breaks the build**: nothing consumes
+it yet.
+
+The change must therefore land together with `arg_max` -- one commit that adds the parameter, the
+consumer, and the tests. Anyone planning this as two easy steps will hit a red build on the first
+one and conclude the gate is in the way, when the gate is correctly insisting that a parameter
+exists only when something uses it.
+
+Same for the database handle that `nextval` needs: it lands with `nextval`, not before.
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,
