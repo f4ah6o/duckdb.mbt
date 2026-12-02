@@ -246,3 +246,18 @@ test "scalar functions: unknown name is refused, not guessed" {
       inspect(error.message().contains("not implemented"), content="true")
   }
 }
+
+///|
+/// `range()` is desugared into a VALUES source at parse time, so it needs no planner support.
+test "range() yields integers" {
+  let db = Database::new()
+  inspect(text_of(run(db, "select i from range(3) t(i)")), content="0 ; 1 ; 2")
+  inspect(
+    text_of(run(db, "select i from range(2, 5) t(i)")),
+    content="2 ; 3 ; 4",
+  )
+  inspect(
+    text_of(run(db, "select i from range(0, 6, 2) t(i)")),
+    content="0 ; 2 ; 4",
+  )
+}
