@@ -363,20 +363,68 @@ test "case when" {
 }
 
 ///|
-/// `arg_max`/`arg_min` are not implemented, and that must stay an explicit refusal.
+/// `arg_max`/`arg_min` return the value from the row whose key is extreme.
 ///
-/// Pinned deliberately: these are the functions most likely to be implemented next, and a partial
-/// implementation that answers plausibly rather than correctly is the failure mode this project has
-/// hit three times. If this test starts failing because the functions now work, delete it and add a
-/// real assertion -- do not update it to accept whatever comes back.
-test "arg_max is refused rather than answered wrongly" {
+/// This replaces the old explicit-refusal test, as its comment instructed: the function now
+/// works, so the coverage asserts real answers instead of the absence of an answer. NULLs on
+/// either side are ignored, no qualifying row yields NULL, and a tie keeps the earliest row so
+/// the answer is deterministic rather than an accident of scan order.
+test "arg_max and arg_min pick the row with the extreme key" {
   let db = Database::new()
   ignore(run(db, "create table t(v integer, k integer)"))
-  ignore(run(db, "insert into t values (10, 1), (20, 2)"))
-  match db.execute("select arg_max(v, k) from t") {
-    Ok(output) => fail("arg_max must not be answered yet: " + text_of(output))
+  ignore(run(db, "insert into t values (10, 1), (20, 2), (30, 3)"))
+  inspect(text_of(run(db, "select arg_max(v, k) from t")), content="30")
+  inspect(text_of(run(db, "select arg_min(v, k) from t")), content="10")
+  // The key is an arbitrary expression, not only a column reference.
+  inspect(text_of(run(db, "select arg_max(v, k * -1) from t")), content="10")
+  inspect(text_of(run(db, "select arg_min(v, k * -1) from t")), content="30")
+  // Grouped aggregation evaluates the key inside each group.
+  ignore(run(db, "create table g(p integer, v integer, k integer)"))
+  ignore(
+    run(
+      db, "insert into g values (1, 10, 1), (1, 20, 2), (2, 30, 1), (2, 40, 2)",
+    ),
+  )
+  inspect(
+    text_of(run(db, "select p, arg_max(v, k) from g group by p order by p")),
+    content="1|20 ; 2|40",
+  )
+  // A NULL key or a NULL value disqualifies the row, as in DuckDB.
+  ignore(run(db, "create table u(v integer, k integer)"))
+  ignore(run(db, "insert into u values (1, null), (null, 2), (3, 4)"))
+  inspect(text_of(run(db, "select arg_max(v, k) from u")), content="3")
+  inspect(text_of(run(db, "select arg_min(v, k) from u")), content="3")
+  // No qualifying row is NULL, not the first row of the table.
+  inspect(
+    text_of(run(db, "select arg_max(v, k) from u where v > 100")),
+    content="NULL",
+  )
+  // A tie keeps the first row, deterministically.
+  ignore(run(db, "create table tied(v integer, k integer)"))
+  ignore(run(db, "insert into tied values (5, 1), (7, 1)"))
+  inspect(text_of(run(db, "select arg_max(v, k) from tied")), content="5")
+  inspect(text_of(run(db, "select arg_min(v, k) from tied")), content="5")
+  // Both the value and the key may be expressions, not only column references.
+  inspect(text_of(run(db, "select arg_max(v + 100, k) from t")), content="130")
+  // The result type follows the value, so a VARCHAR value comes back as VARCHAR.
+  ignore(run(db, "create table s(v varchar, k integer)"))
+  ignore(run(db, "insert into s values ('a', 1), ('b', 2)"))
+  inspect(text_of(run(db, "select arg_max(v, k) from s")), content="b")
+  // DISTINCT on the keyed pair is refused explicitly rather than given a guessed meaning.
+  match db.execute("select arg_max(distinct v, k) from t") {
+    Ok(_) => fail("arg_max(distinct v, k) must not be answered")
     Err(error) =>
-      inspect(error.message().contains("not implemented"), content="true")
+      inspect(error.message().contains("not supported"), content="true")
+  }
+  // The arity is enforced: neither the one-argument nor the three-argument form may be
+  // accepted and answered with one of the two arguments silently ignored.
+  match db.execute("select arg_max(v) from t") {
+    Ok(_) => fail("arg_max(v) must not be accepted")
+    Err(error) => inspect(error.category().name(), content="parser")
+  }
+  match db.execute("select arg_max(v, k, 3) from t") {
+    Ok(_) => fail("arg_max(v, k, 3) must not be accepted")
+    Err(error) => inspect(error.category().name(), content="parser")
   }
 }
 
@@ -393,6 +441,7 @@ test "timestamp literal accepts date-only and one-digit hour" {
     content="2024-06-22 09:00:00",
   )
 }
+
 ///|
 /// `CREATE SEQUENCE` and `nextval` are not implemented, and that must stay an explicit refusal.
 ///

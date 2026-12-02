@@ -13,9 +13,9 @@ SQLLOGICTEST judged=154 pass=58 mismatch=4 unsupported=92 skip=103
 
 | Feature | Steps refused | Representative statement |
 |---|---|---|
-| `scalar function` | 66 | `SELECT approx_quantile(x, 0.5) FROM (VALUES (0.25::DECIMAL(18,2)), (0.25), (0.25)) v(x);` |
+| `scalar function` | 65 | `SELECT approx_quantile(x, 0.5) FROM (VALUES (0.25::DECIMAL(18,2)), (0.25), (0.25)) v(x);` |
+| `parse: expected )` | 5 | `SELECT arg_max(val, arg, 3 ORDER BY val DESC) FROM t1;` |
 | `parse: unexpected trailing input` | 5 | `SELECT a-10 AS k FROM test UNION SELECT a-10 AS l FROM test ORDER BY k;` |
-| `parse: expected )` | 4 | `SELECT arg_max(val, arg, 3 ORDER BY val DESC) FROM t1;` |
 | `subquery in FROM` | 3 | `SELECT count(*) FROM (     SELECT g, list_sort(approx_top_k(v, 5 ORDER BY v)) AS ordered,               list_sort(approx_top_k(v, 5)) AS unordered     FROM orde` |
 | `parse: unexpected character '['` | 2 | `SELECT approx_quantile(x, 0.5), typeof(approx_quantile(x, 0.5)), approx_quantile(x, [0.5]), quantile_cont(x, 0.5) FROM (VALUES (1.5::DECIMAL(4,1)), (2.5), (3.5)` |
 | `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 2 | `SET threads=4;` |

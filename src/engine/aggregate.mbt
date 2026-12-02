@@ -36,6 +36,7 @@ priv struct GroupState {
 /// Evaluate one aggregate over one group.
 fn eval_aggregate(
   argument : Column?,
+  key : Column?,
   func : AggFunc,
   rows : Array[Int32],
   size : Int32,
@@ -79,6 +80,57 @@ fn eval_aggregate(
           }
         }
       }
+    AggFunc::ArgMax | AggFunc::ArgMin => {
+      // `arg_max(value, key)` returns the value from the row with the greatest key; both
+      // columns were evaluated once over the input relation. Rows where either side is NULL
+      // are ignored, and no qualifying row yields NULL, as in DuckDB.
+      let value_column = argument.unwrap()
+      let key_column = match key {
+        Some(column) => column
+        None =>
+          raise EngineError::Binder(
+            message="arg_max/arg_min requires a value and a key argument",
+          )
+      }
+      let want_max = func == AggFunc::ArgMax
+      let mut found = false
+      let mut best_value = Scalar::Null
+      let mut best_key = Scalar::Null
+      // Only a strictly better key replaces the incumbent, so equal keys keep the earliest
+      // row instead of depending on which tie the scan happens to visit last.
+      for row in rows {
+        let candidate_key = key_column.value_at(row)
+        if candidate_key.is_null() {
+          continue
+        }
+        let candidate_value = value_column.value_at(row)
+        if candidate_value.is_null() {
+          continue
+        }
+        if !found {
+          found = true
+          best_key = candidate_key
+          best_value = candidate_value
+          continue
+        }
+        let ordering = compare_scalars(candidate_key, best_key) catch {
+          _ =>
+            raise EngineError::NotSupported(
+              feature="arg_max/arg_min over this key type",
+              detail="only ordered scalar key types are implemented",
+            )
+        }
+        if (want_max && ordering > 0) || (!want_max && ordering < 0) {
+          best_key = candidate_key
+          best_value = candidate_value
+        }
+      }
+      if found {
+        best_value
+      } else {
+        Scalar::Null
+      }
+    }
     AggFunc::Count =>
       match argument {
         None => Scalar::Int(size.to_int64())
@@ -328,11 +380,18 @@ pub fn execute_aggregate(
           None => default_output_name(expr, position)
         }
         match expr {
-          Aggregate(func~, arg~, distinct~) => {
+          Aggregate(func~, arg~, extra~, distinct~) => {
             // The argument column is evaluated once per query, not once per group. It used to be
             // re-evaluated inside the group loop, so 97 groups over 100 000 rows evaluated the
             // whole column 97 times -- the dominant cost of every grouped aggregate.
             let argument_column : Column? = match arg {
+              Some(inner) => Some(eval_expr(rel, inner))
+              None => None
+            }
+            // `arg_max`/`arg_min` compare a second expression, so it is evaluated once here
+            // for the same reason: the key does not depend on the group, only the chosen row
+            // does. One-argument aggregates leave this `None` and pay nothing.
+            let key_column : Column? = match extra {
               Some(inner) => Some(eval_expr(rel, inner))
               None => None
             }
@@ -361,11 +420,23 @@ pub fn execute_aggregate(
                   None => ()
                 }
                 values.push(
-                  eval_aggregate(argument_column, func, kept, kept.length()),
+                  eval_aggregate(
+                    argument_column,
+                    key_column,
+                    func,
+                    kept,
+                    kept.length(),
+                  ),
                 )
               } else {
                 values.push(
-                  eval_aggregate(argument_column, func, group.rows, group.size),
+                  eval_aggregate(
+                    argument_column,
+                    key_column,
+                    func,
+                    group.rows,
+                    group.size,
+                  ),
                 )
               }
             }

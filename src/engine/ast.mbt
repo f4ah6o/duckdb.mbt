@@ -58,6 +58,10 @@ pub(all) enum AggFunc {
   Avg
   /// `quantile_cont(expr, p)`, exact: sort the group and interpolate at `p`.
   QuantileCont(Double)
+  /// `arg_max(value, key)`: the `value` from the row whose `key` is greatest.
+  ArgMax
+  /// `arg_min(value, key)`: the `value` from the row whose `key` is least.
+  ArgMin
 }
 
 ///|
@@ -78,10 +82,11 @@ pub(all) enum Expr {
   /// A scalar function call. Names are resolved by the binder, so an unknown one is an explicit
   /// error rather than a column reference with a stray parenthesis.
   Call(name~ : String, args~ : Array[Expr])
-  /// An aggregate call. `arg` is `None` only for `COUNT(*)`.
   /// `CASE WHEN cond THEN result ... [ELSE expr] END`, searched form.
   Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
-  Aggregate(func~ : AggFunc, arg~ : Expr?, distinct~ : Bool)
+  /// An aggregate call. `arg` is `None` only for `COUNT(*)`; `extra` is the second
+  /// argument of a two-argument aggregate (`arg_max`/`arg_min`) and is `None` otherwise.
+  Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool)
 }
 
 ///|

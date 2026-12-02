@@ -83,6 +83,7 @@ test "binder: aggregate types are decided at bind time" {
   let expr = Aggregate(
     func=AggFunc::Sum,
     arg=Some(Column(name="a", qualifier=None)),
+    extra=None,
     distinct=false,
   )
   let bound = bind_expr(binder_schema(), expr) catch {

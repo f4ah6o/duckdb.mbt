@@ -288,7 +288,7 @@ constructs the engine still lacks. Before starting the next function, ask which 
 
 | Item | Size | Note |
 |---|---|---|
-| `arg_max` / `approx_top_k` | large | need an `ORDER BY` inside the call, which `quantile_cont` avoided |
+| `approx_top_k` | large | needs an `ORDER BY` inside the call; `arg_max`/`arg_min` landed on the two-argument route |
 | `CREATE SEQUENCE` + `nextval` | medium | 31 skips; `nextval` is per-row stateful, the registry is pure |
 | `GROUP BY <expr>` | medium | planner work, not a function |
 
@@ -305,6 +305,12 @@ Attempting `arg_max` established this, and it cost a round to learn:
 The first two are the same missing thing: an evaluation context threaded explicitly instead of each path
 receiving only the pieces it happened to need. `quantile_cont` worked because it needed only the
 argument column, which is why it landed while these did not.
+
+**Update:** `arg_max`/`arg_min` landed without threading the relation into `eval_aggregate`.
+`execute_aggregate` already held the relation, so it evaluates the key expression once there --
+exactly as it already evaluated the argument column -- and threads the resulting key *column* in.
+The payload sits on `Aggregate.extra`, not on `AggFunc`. `approx_top_k` remains open because it
+needs `ORDER BY` inside the call, which this route does not add.
 
 Also established: `AggFunc::ArgMax(Expr)` does **not** compile -- an `Expr` payload inside the `Expr`
 enum needs a trait the enum does not carry. `quantile_cont` sidestepped this by carrying a `Double`
@@ -337,6 +343,11 @@ The alternatives, with their real cost:
 The first is the honest one: one field, and the compiler enumerates the sites. It is also what the
 `quantile_cont` shortcut avoided rather than solved -- that function needed a scalar, not an
 expression, so a payload was enough.
+
+**Update:** that approach was taken, with `extra~ : Expr?` rather than `Array[Expr]` because
+`arg_max`/`arg_min` take exactly one extra expression. It touched 5 construction sites and 2
+exhaustive patterns, not 28: the compiler enumerated them. `AggFunc::ArgMax(Expr)` is still
+impossible, exactly as this section says; the expression sits on `Aggregate` instead.
 
 ## Tests written beside an implementation only test that implementation
 

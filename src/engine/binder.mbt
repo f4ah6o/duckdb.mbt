@@ -26,7 +26,7 @@ pub(all) enum BoundExpr {
   /// A scalar call with resolved arguments and a decided result type.
   BCall(String, Array[BoundExpr], LogicalType)
   /// Aggregates bind for typing, but are executed by the aggregate path.
-  BAggregate(AggFunc, BoundExpr?, Bool, LogicalType)
+  BAggregate(AggFunc, BoundExpr?, BoundExpr?, Bool, LogicalType)
 }
 
 ///|
@@ -41,7 +41,7 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BIsNull(_, _) => Boolean
     BCall(_, _, type_) => type_
     BCase(_, _, _, type_) => type_
-    BAggregate(_, _, _, type_) => type_
+    BAggregate(_, _, _, _, type_) => type_
   }
 }
 
@@ -108,7 +108,7 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       let types = bound.map(b => b.bound_type())
       BCall(name, bound, scalar_type(name, types))
     }
-    Aggregate(func~, arg~, distinct~) => {
+    Aggregate(func~, arg~, extra~, distinct~) => {
       // DuckDB rejects `COUNT(DISTINCT *)`: DISTINCT needs a value to be distinct about.
       if distinct && arg is None {
         raise EngineError::Binder(
@@ -119,8 +119,12 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         Some(inner) => Some(bind_expr(schema, inner))
         None => None
       }
+      let bound_extra = match extra {
+        Some(inner) => Some(bind_expr(schema, inner))
+        None => None
+      }
       let result_type = aggregate_result_type(func, bound_arg)
-      BAggregate(func, bound_arg, distinct, result_type)
+      BAggregate(func, bound_arg, bound_extra, distinct, result_type)
     }
   }
 }
@@ -279,7 +283,7 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
         }
       }
     }
-    BAggregate(_, _, _, _) =>
+    BAggregate(_, _, _, _, _) =>
       raise EngineError::Binder(
         message="aggregate functions are only allowed in the select list of an aggregated query",
       )
