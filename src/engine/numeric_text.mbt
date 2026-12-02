@@ -19,6 +19,12 @@ fn hugeint_max_value() -> @big.BigInt {
 }
 
 ///|
+/// 2^64-1: UBIGINT's maximum.
+fn ubigint_max_value() -> @big.BigInt {
+  @big.BigInt::from_int64(1L).shl(64).sub(@big.BigInt::from_int64(1L))
+}
+
+///|
 /// Number of decimal digits in the magnitude of `value` (0 for zero).
 fn decimal_digit_count(value : @big.BigInt) -> Int32 {
   if value.is_zero() {

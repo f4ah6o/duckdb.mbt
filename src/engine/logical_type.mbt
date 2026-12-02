@@ -10,12 +10,26 @@ pub(all) enum LogicalType {
   Boolean
   /// SQL TINYINT (8-bit signed).
   TinyInt
+  /// SQL UTINYINT (8-bit unsigned, 0..255).
+  ///
+  /// The unsigned widths are separate logical types rather than a TINYINT with a flag: the
+  /// range, the overflow direction and the casts differ, and storing 255 in a TINYINT-typed
+  /// column would make every existing TINYINT rule silently wrong. They share physical storage
+  /// with the signed type of the same width instead (Int32/Int64/HugeInt payloads), exactly as
+  /// UHUGEINT shares HUGEINT's 128-bit payload.
+  UTinyInt
   /// SQL SMALLINT (16-bit signed).
   SmallInt
+  /// SQL USMALLINT (16-bit unsigned, 0..65535).
+  USmallInt
   /// SQL INTEGER (32-bit signed).
   Integer
+  /// SQL UINTEGER (32-bit unsigned, 0..4294967295).
+  UInteger
   /// SQL BIGINT (64-bit signed).
   BigInt
+  /// SQL UBIGINT (64-bit unsigned, 0..2^64-1), stored in the 128-bit payload.
+  UBigInt
   /// SQL HUGEINT (128-bit signed).
   HugeInt
   /// SQL UHUGEINT (128-bit unsigned).
@@ -59,9 +73,13 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
   match self {
     Boolean => "BOOLEAN"
     TinyInt => "TINYINT"
+    UTinyInt => "UTINYINT"
     SmallInt => "SMALLINT"
+    USmallInt => "USMALLINT"
     Integer => "INTEGER"
+    UInteger => "UINTEGER"
     BigInt => "BIGINT"
+    UBigInt => "UBIGINT"
     HugeInt => "HUGEINT"
     UHugeInt => "UHUGEINT"
     Decimal(width, scale) =>
@@ -94,9 +112,13 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
 pub fn LogicalType::is_numeric(self : LogicalType) -> Bool {
   match self {
     TinyInt
+    | UTinyInt
     | SmallInt
+    | USmallInt
     | Integer
+    | UInteger
     | BigInt
+    | UBigInt
     | HugeInt
     | UHugeInt
     | Float
@@ -111,7 +133,16 @@ pub fn LogicalType::is_numeric(self : LogicalType) -> Bool {
 /// promotion rules and by integer division.
 pub fn LogicalType::is_integer(self : LogicalType) -> Bool {
   match self {
-    TinyInt | SmallInt | Integer | BigInt | HugeInt | UHugeInt => true
+    TinyInt
+    | UTinyInt
+    | SmallInt
+    | USmallInt
+    | Integer
+    | UInteger
+    | BigInt
+    | UBigInt
+    | HugeInt
+    | UHugeInt => true
     _ => false
   }
 }

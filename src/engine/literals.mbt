@@ -9,9 +9,15 @@ pub fn logical_type_from_keyword(word : String) -> LogicalType? {
   match word.to_lower() {
     "boolean" | "bool" => Some(Boolean)
     "tinyint" | "int1" => Some(TinyInt)
+    // Unsigned widths. DuckDB's uint8/uint16/uint32/uint64 aliases are the same types; the
+    // parser lowercases the word, so the lowercase spellings in the corpus match here too.
+    "utinyint" | "uint8" => Some(UTinyInt)
     "smallint" | "int2" => Some(SmallInt)
+    "usmallint" | "uint16" => Some(USmallInt)
     "integer" | "int" | "int4" | "signed" => Some(Integer)
+    "uinteger" | "uint32" => Some(UInteger)
     "bigint" | "int8" | "long" => Some(BigInt)
+    "ubigint" | "uint64" => Some(UBigInt)
     "hugeint" | "int16" | "int128" => Some(HugeInt)
     // UHUGEINT is a real unsigned 128-bit type in DuckDB (as is UBIGINT at 64 bits). Only
     // the 128-bit one is implemented here; its aliases are DuckDB's own.

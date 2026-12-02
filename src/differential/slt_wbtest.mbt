@@ -529,10 +529,58 @@ test "sqllogictest: ingested files are classified" {
   // corpus3's `CREATE TABLE obj AS SELECT {'a': range, ...}`, which needs STRUCT literals -- so
   // 25 - 2 - 11 = 12 are judged and all 12 pass. That STRUCT literal is corpus3's own file; this
   // merge only makes it reachable, and it stays a counted skip, never a mismatch.
+  //
+  // THE MOVE TO 1372/1995 (pass 1372, mismatch 0, unsupported 623, skip 908) IS THIS BRANCH
+  // ON MAIN ALONE: LIST_VALUE / LIST_WHERE (9 steps), the four unsigned types (7
+  // `parse: unknown type name` steps), `TRY(expr)` with typed range checks (9 + 3), and
+  // `string_split` (1) plus exact SUM over DECIMAL (2). Deltas measured one commit at a time:
+  // 1341 -> 1350 -> 1357 -> 1369 -> 1372. Each is kept below as the branch wrote it.
+  // The move to 1350/1995 (pass 1350, mismatch 0, unsupported 645, skip 908) is LIST_VALUE and
+  // LIST_WHERE, plus nested NULL-typed list unification: 9 steps that the list-functions bucket
+  // refused now pass (5 LIST_VALUE, 4 LIST_WHERE), and `[[1], [NULL]]` is INTEGER[][] instead of
+  // a mixed-type refusal. The tenth former list-functions case, `string_split`, stays refused.
+  // Before: pass 1341, mismatch 0, unsupported 654, skip 908 (judged 1995).
+  //
+  // The move to 1357/1995 (pass 1357, mismatch 0, unsupported 638, skip 908) is UTINYINT,
+  // USMALLINT, UINTEGER and UBIGINT as real logical types: all 7 `parse: unknown type name`
+  // steps in test_printf and test_format_extensions now pass (4 uppercase, 3 lowercase).
+  // Before: pass 1350, mismatch 0, unsupported 645, skip 908 (judged 1995).
+  //
+  // The move to 1369/1995 (pass 1369, mismatch 0, unsupported 626, skip 908) is `TRY(expr)`,
+  // which needed typed integer range checks to be honest (+9 steps: the whole TRY bucket except
+  // `TRY(10.0 % 0.0)`, whose decimal modulo is still refused by name, so that step moved INTO
+  // the arithmetic bucket), and checked HUGEINT arithmetic (+3: the two modulo-minimum handoff
+  // queries and one more step that no longer refuses on HUGEINT). TRY catches only
+  // Conversion/InvalidInput, so an unimplemented inner construct still refuses. Before: pass
+  // 1357, mismatch 0, unsupported 638, skip 908 (judged 1995).
+  //
+  // The move to 1372/1995 (pass 1372, mismatch 0, unsupported 623, skip 908) is `string_split`
+  // (+1, the last step the list-functions bucket refused) and SUM over DECIMAL (+2, the two
+  // exact sums that fit in DECIMAL(38,s); the overflow sums were already refused and still
+  // refuse, now as an arithmetic overflow). Before: pass 1369, mismatch 0, unsupported 626,
+  // skip 908 (judged 1995).
+  //
+  // THE MOVE TO 1934/2487 (pass 1934, mismatch 0, unsupported 553, skip 1094) IS MERGE 3 OF
+  // THE TRAIN: values-agent (PR #253) onto merge 2. Measured, not added: on main's 104-file
+  // corpus the branch closed 31 refusals (1341 -> 1372); on the merged 123-file corpus it closes
+  // 74 (1860 -> 1934), because corpus3's new files exercise the same features in more places --
+  // LIST_VALUE / LIST_WHERE and string_split (-10 in "scalar function: list functions"), the
+  // four unsigned types (-28 across their "unknown type name" buckets), TRY(expr) (-11, plus the
+  // checked HUGEINT arithmetic behind it) and exact SUM over DECIMAL (-2 "SUM over non-numeric
+  // values", and part of the -23 in "arithmetic over HUGEINT or DECIMAL"). unsupported fell by
+  // exactly the same 74 that pass gained, skip did not move, and mismatch stayed 0: every gained
+  // step is a refusal that now runs, none left PASS.
+  //
+  // Five steps changed refusal BUCKET and that is the honest outcome, not a regression: the four
+  // decimal_division cases (SELECT decimal_division(1::UTINYINT, 4.00) and the USMALLINT /
+  // UINTEGER / UBIGINT spellings) used to stop at "parse: unknown type name" and now reach the
+  // function they really need, and TRY(10.0 % 0.0) moved from the TRY bucket to the DECIMAL
+  // arithmetic bucket because TRY now runs and the modulo is what refuses. No case was added to
+  // or removed from the refusal list.
   inspect(
     report.passed,
     content=(
-      #|1860
+      #|1934
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -552,7 +600,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|627
+      #|553
     ),
   )
   inspect(

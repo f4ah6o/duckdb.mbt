@@ -34,24 +34,129 @@ fn promote_numeric(left : LogicalType, right : LogicalType) -> LogicalType {
     (UHugeInt, UHugeInt) => UHugeInt
     (UHugeInt, _) => Double
     (_, UHugeInt) => Double
-    _ => {
-      let a = left.numeric_rank()
-      let b = right.numeric_rank()
-      let rank = if a > b { a } else { b }
-      if rank <= 0 {
-        TinyInt
-      } else if rank == 1 {
-        SmallInt
-      } else if rank == 2 {
-        Integer
-      } else if rank == 3 {
-        BigInt
-      } else if rank == 4 {
-        Float
-      } else {
-        Double
+    _ =>
+      match promote_unsigned_integer(left, right) {
+        Some(promoted) => promoted
+        None => {
+          let a = left.numeric_rank()
+          let b = right.numeric_rank()
+          let rank = if a > b { a } else { b }
+          if rank <= 0 {
+            TinyInt
+          } else if rank == 1 {
+            SmallInt
+          } else if rank == 2 {
+            Integer
+          } else if rank == 3 {
+            BigInt
+          } else if rank == 4 {
+            Float
+          } else {
+            Double
+          }
+        }
       }
-    }
+  }
+}
+
+///|
+/// The width in bits of an unsigned integer logical type, or `None`.
+fn unsigned_width(type_ : LogicalType) -> Int32? {
+  match type_ {
+    UTinyInt => Some(8)
+    USmallInt => Some(16)
+    UInteger => Some(32)
+    UBigInt => Some(64)
+    _ => None
+  }
+}
+
+///|
+/// The width in bits of a signed integer logical type, or `None`.
+fn signed_int_width(type_ : LogicalType) -> Int32? {
+  match type_ {
+    TinyInt => Some(8)
+    SmallInt => Some(16)
+    Integer => Some(32)
+    BigInt => Some(64)
+    _ => None
+  }
+}
+
+///|
+/// The unsigned logical type of a width in bits.
+fn unsigned_type_of_width(width : Int32) -> LogicalType {
+  if width <= 8 {
+    UTinyInt
+  } else if width <= 16 {
+    USmallInt
+  } else if width <= 32 {
+    UInteger
+  } else {
+    UBigInt
+  }
+}
+
+///|
+/// The signed logical type of a width in bits.
+fn signed_type_of_width(width : Int32) -> LogicalType {
+  if width <= 8 {
+    TinyInt
+  } else if width <= 16 {
+    SmallInt
+  } else if width <= 32 {
+    Integer
+  } else {
+    BigInt
+  }
+}
+
+///|
+/// DuckDB's arithmetic promotion when at least one operand is an unsigned width.
+///
+/// Oracle-checked pair by pair against 2.0.1:
+/// - two unsigned operands keep the wider unsigned type (`UTINYINT + USMALLINT` is USMALLINT),
+///   and the arithmetic is range-checked against it rather than wrapped;
+/// - a signed type strictly wider than the unsigned one is the result
+///   (`UTINYINT + SMALLINT` is SMALLINT, `UTINYINT + BIGINT` is BIGINT);
+/// - otherwise the pair widens to BIGINT, and to HUGEINT once UBIGINT is involved
+///   (`UTINYINT + TINYINT` and `UINTEGER + INTEGER` are BIGINT, `UBIGINT + INTEGER` is
+///   HUGEINT). These are the engine's own answers, not a guess: a same-width signed result
+///   could not hold the unsigned range, so DuckDB widens further than a minimal fit.
+fn promote_unsigned_integer(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType? {
+  let left_unsigned = unsigned_width(left)
+  let right_unsigned = unsigned_width(right)
+  match (left_unsigned, right_unsigned) {
+    (Some(a), Some(b)) =>
+      Some(unsigned_type_of_width(if a >= b { a } else { b }))
+    (Some(uw), None) =>
+      match signed_int_width(right) {
+        Some(sw) => Some(promote_unsigned_with_signed(uw, sw))
+        None => None
+      }
+    (None, Some(uw)) =>
+      match signed_int_width(left) {
+        Some(sw) => Some(promote_unsigned_with_signed(uw, sw))
+        None => None
+      }
+    (None, None) => None
+  }
+}
+
+///|
+fn promote_unsigned_with_signed(
+  unsigned_bits : Int32,
+  signed_bits : Int32,
+) -> LogicalType {
+  if signed_bits > unsigned_bits {
+    signed_type_of_width(signed_bits)
+  } else if unsigned_bits >= 64 {
+    HugeInt
+  } else {
+    BigInt
   }
 }
 
@@ -230,6 +335,30 @@ fn checked_mul(a : Int64, b : Int64) -> Int64 raise EngineError {
     raise EngineError::InvalidInput(message="BIGINT out of range")
   }
   r
+}
+
+///|
+/// Check an integer arithmetic result against the DESTINATION type's range.
+///
+/// DuckDB's arithmetic is typed: TINYINT + TINYINT is a TINYINT and 127 + 1 is an out-of-range
+/// error, not a widened 128. The 64-bit helpers above catch the BIGINT boundary; this catches
+/// the narrower ones. It is InvalidInput (an arithmetic range error), not Conversion.
+fn integer_range_checked(
+  value : Int64,
+  target : LogicalType,
+) -> Int64 raise EngineError {
+  let (minimum, maximum) = match target {
+    TinyInt => (-128L, 127L)
+    SmallInt => (-32768L, 32767L)
+    Integer => (-2147483648L, 2147483647L)
+    _ => (-9223372036854775808L, 9223372036854775807L)
+  }
+  if value < minimum || value > maximum {
+    raise EngineError::InvalidInput(
+      message="out of range: integer arithmetic on " + target.sql_name(),
+    )
+  }
+  value
 }
 
 ///|
@@ -510,6 +639,15 @@ pub fn cast_scalar(
       detail="only VARCHAR to INTERVAL is implemented; other conversions need calendar rules",
     )
   }
+  // An unsigned source is range-checked against the destination, never relabelled: its values
+  // are stored non-negative in a signed physical payload, so routing 255::UTINYINT through the
+  // plain Int arm would answer a TINYINT 255 instead of DuckDB's conversion error.
+  if is_unsigned_type(from) {
+    if target == from {
+      return value
+    }
+    return cast_from_unsigned(value, target)
+  }
   if !logical_type_is_supported(target) || !logical_type_is_supported(from) {
     reject_temporal(target)
   } else if logical_type_is_supported(target) {
@@ -520,6 +658,8 @@ pub fn cast_scalar(
       Double => cast_to_double(value)
       HugeInt => cast_to_hugeint(value)
       UHugeInt => cast_to_uhugeint(value)
+      UTinyInt | USmallInt | UInteger | UBigInt =>
+        cast_to_unsigned(value, target)
       Decimal(width, scale) => cast_to_decimal(value, width, scale)
       Varchar => cast_to_varchar(value)
       Interval => cast_to_interval(value)
@@ -640,7 +780,10 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
 fn numeric_value(value : Scalar) -> Double? {
   match value {
     Int(i) => Some(i.to_double())
+    HugeInt(v) => Some(v.to_double())
     UHugeInt(v) => Some(v.to_double())
+    Decimal(unscaled, scale) =>
+      Some(unscaled.to_double() / pow10_decimal(scale).to_double())
     Float(x) => Some(Float::to_double(x))
     Double(d) => Some(d)
     Bool(b) => Some(if b { 1.0 } else { 0.0 })
@@ -983,4 +1126,128 @@ fn uhugeint_range_checked(value : @big.BigInt) -> @big.BigInt raise EngineError 
     )
   }
   value
+}
+
+///|
+/// Whether a logical type is one of the unsigned widths.
+fn is_unsigned_type(type_ : LogicalType) -> Bool {
+  match type_ {
+    UTinyInt | USmallInt | UInteger | UBigInt => true
+    _ => false
+  }
+}
+
+///|
+/// The largest value an unsigned logical type can hold, exactly.
+fn unsigned_type_max(target : LogicalType) -> @big.BigInt {
+  match target {
+    UTinyInt => @big.BigInt::from_int64(255L)
+    USmallInt => @big.BigInt::from_int64(65535L)
+    UInteger => @big.BigInt::from_int64(4294967295L)
+    // 2^64-1, the largest UBIGINT.
+    _ => ubigint_max_value()
+  }
+}
+
+///|
+/// CAST to one of the unsigned widths, exactly and range-checked.
+///
+/// Every source first goes through the UHUGEINT conversion, which already implements DuckDB's
+/// rules for text, decimal, floating (half to even), boolean and signed sources, and then is
+/// checked against the DESTINATION width. Nothing wraps: 256::INTEGER::UTINYINT is a
+/// conversion error, as is -1::INTEGER::UBIGINT.
+fn cast_to_unsigned(
+  value : Scalar,
+  target : LogicalType,
+) -> Scalar raise EngineError {
+  let exact = match cast_to_uhugeint(value) {
+    Null => return Null
+    UHugeInt(v) => v
+    _ =>
+      raise EngineError::Internal(
+        message="cast to UHUGEINT did not produce an unsigned value",
+      )
+  }
+  let limit = unsigned_type_max(target)
+  if exact.compare(limit) > 0 {
+    raise EngineError::Conversion(
+      message="value " +
+        exact.to_string() +
+        " is out of range for the destination type " +
+        target.sql_name(),
+    )
+  }
+  if target == UBigInt {
+    UHugeInt(exact)
+  } else {
+    match (Some(@str.parse_int64(exact.to_string())) catch { _ => None }) {
+      Some(v) => Int(v)
+      None =>
+        raise EngineError::Conversion(
+          message="value is out of range for the destination type " +
+            target.sql_name(),
+        )
+    }
+  }
+}
+
+///|
+/// CAST from an unsigned width to any other target, exact and range-checked.
+///
+/// The identity cast is handled by the caller. Every arm converts from the exact integer value,
+/// so `18446744073709551615::UBIGINT::BIGINT` is a conversion error rather than -1, and
+/// `18446744073709551615::UBIGINT::VARCHAR` keeps all twenty digits.
+fn cast_from_unsigned(
+  value : Scalar,
+  target : LogicalType,
+) -> Scalar raise EngineError {
+  let exact = match value {
+    Null => return Null
+    Int(v) =>
+      if v < 0L {
+        raise EngineError::Internal(
+          message="an unsigned value was stored negative",
+        )
+      } else {
+        @big.BigInt::from_int64(v)
+      }
+    UHugeInt(v) => v
+    _ =>
+      raise EngineError::Internal(
+        message="an unsigned value used an unexpected physical representation",
+      )
+  }
+  match target {
+    Boolean => cast_to_bool(value)
+    TinyInt | SmallInt | Integer | BigInt =>
+      Int(checked_int_of_bigint(exact, target))
+    HugeInt => HugeInt(checked_hugeint_size(exact))
+    UHugeInt => UHugeInt(exact)
+    UTinyInt | USmallInt | UInteger | UBigInt => cast_to_unsigned(value, target)
+    Decimal(width, scale) =>
+      Decimal(
+        checked_decimal_size(exact.mul(pow10_decimal(scale)), width, scale),
+        scale,
+      )
+    Float => Float(Float::from_double(exact.to_double()))
+    Double => Double(exact.to_double())
+    Varchar => String(exact.to_string())
+    Date | Timestamp => reject_temporal(target)
+    Blob =>
+      raise EngineError::NotSupported(
+        feature="CAST to BLOB",
+        detail="string-to-blob encoding arrives with the BLOB work in P3",
+      )
+    Interval =>
+      raise EngineError::NotSupported(
+        feature="CAST to INTERVAL",
+        detail="an interval cannot be derived from an integer without choosing units",
+      )
+    List(_) =>
+      raise EngineError::NotSupported(
+        feature="CAST to LIST",
+        detail="only the identity cast is implemented",
+      )
+    Null | Unknown => reject_temporal(target)
+  }
 }

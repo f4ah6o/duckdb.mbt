@@ -581,6 +581,76 @@ pub fn scalar_type(
           )
       }
     }
+    // LIST_VALUE is variadic: every argument becomes one element of a LIST. The element type
+    // is the common type of the arguments, with the untyped NULL adopting the others. Nested
+    // lists unify their element types the same way, so `LIST_VALUE([1], [NULL])` is
+    // INTEGER[][] rather than a refusal -- oracle-checked against DuckDB 2.0.1.
+    "list_value" => LogicalType::List(list_value_element_type(arg_types))
+    // STRING_SPLIT / STR_SPLIT: a VARCHAR split on a literal separator, as a VARCHAR LIST.
+    // DuckDB has a two-argument VARCHAR overload; anything else is refused rather than
+    // coerced. An empty separator splits into characters; a NULL separator answers the whole
+    // string as the only element (oracle-checked, `string_split('abc', NULL)` is `[abc]`).
+    "string_split" | "str_split" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function: list functions",
+          detail=name + " takes exactly two VARCHAR arguments",
+        )
+      }
+      match arg_types[0] {
+        Varchar | Null | Unknown => ()
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail=name +
+              " takes a VARCHAR string; " +
+              other.sql_name() +
+              " is not one",
+          )
+      }
+      match arg_types[1] {
+        Varchar | Null | Unknown => List(Varchar)
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail=name +
+              " takes a VARCHAR separator; " +
+              other.sql_name() +
+              " is not one",
+          )
+      }
+    }
+    // LIST_WHERE(list, mask): the mask selects positions, so the result keeps the list's own
+    // element type (its length is the MASK's length, not the list's). DuckDB types either
+    // untyped-NULL argument as the NULL logical type and answers NULL.
+    "list_where" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function: list functions",
+          detail=name + " takes exactly two arguments: LIST, LIST",
+        )
+      }
+      match (arg_types[0], arg_types[1]) {
+        (Null | Unknown, _) | (_, Null | Unknown) => Null
+        (List(inner), List(Boolean)) | (List(inner), List(Null)) => List(inner)
+        (List(_), other) =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail=name +
+              " takes a BOOLEAN mask; " +
+              other.sql_name() +
+              " is not one",
+          )
+        (other, _) =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail=name +
+              " takes a LIST as its first argument; " +
+              other.sql_name() +
+              " is not one",
+          )
+      }
+    }
     // LPAD/RPAD take exactly three arguments: VARCHAR, INTEGER, VARCHAR. 2.0.1 has no two-argument
     // overload and casts neither the count nor the fill, so a BIGINT count or an INTEGER fill is
     // refused rather than coerced.
@@ -1040,6 +1110,12 @@ fn scalar_apply_typed(
         }
       }
     }
+    // LIST_VALUE collects its already-evaluated arguments as one LIST. The binder has already
+    // decided the element type, so no coercion happens here; a mixed-type call was refused
+    // there rather than being silently stored under one element type.
+    "list_value" => Scalar::List(args)
+    "list_where" => list_where_apply(args)
+    "string_split" | "str_split" => string_split_apply(args)
     // `list_has_any`/`list_has_all`: a NULL list answers NULL; otherwise the elements are
     // matched as values, never through `=`, so NULL elements never match.
     "list_has_any" | "array_has_any" =>
@@ -1109,5 +1185,87 @@ fn character_at(text : String, index : Int64) -> String raise EngineError {
     ""
   } else {
     characters[position.to_int()].to_string()
+  }
+}
+
+///|
+/// The element type of `LIST_VALUE(...)`: the common type of every argument.
+///
+/// The untyped NULL contributes nothing, and two LIST types unify their element types instead
+/// of being refused, which is what makes `LIST_VALUE([1], [NULL])` INTEGER[][]. A pair with no
+/// common type is refused by name: DuckDB coerces (e.g. INTEGER and DECIMAL), and this engine
+/// would rather say so than silently store a value under a type it does not have.
+fn list_value_element_type(
+  types : Array[LogicalType],
+) -> LogicalType raise EngineError {
+  let mut found = LogicalType::Null
+  for type_ in types {
+    found = unify_list_value_element(found, type_)
+  }
+  found
+}
+
+///|
+fn unify_list_value_element(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType raise EngineError {
+  if left == LogicalType::Null {
+    return right
+  }
+  if right == LogicalType::Null {
+    return left
+  }
+  if left == right {
+    return left
+  }
+  match (left, right) {
+    (List(left_inner), List(right_inner)) =>
+      LogicalType::List(unify_list_value_element(left_inner, right_inner))
+    _ =>
+      raise EngineError::NotSupported(
+        feature="scalar function: list functions",
+        detail="LIST_VALUE arguments must share one element type; DuckDB coerces " +
+          left.sql_name() +
+          " and " +
+          right.sql_name() +
+          " to a common type and this engine refuses rather than coerce",
+      )
+  }
+}
+
+///|
+/// `list_where(list, mask)`: the elements of `list` whose position the mask selects.
+///
+/// Oracle-checked against DuckDB 2.0.1. The MASK decides the result length: it is walked from
+/// its first element, a selected position beyond the end of the list contributes NULL, and an
+/// unselected position contributes nothing -- so a shorter mask truncates the list and a longer
+/// one can extend it with NULL. A NULL mask element is an invalid-input error (DuckDB: "NULLs
+/// are not allowed as list elements in the second input parameter"); a NULL list or mask
+/// answers NULL. A non-BOOLEAN mask was refused at bind time.
+fn list_where_apply(args : Array[Scalar]) -> Scalar raise EngineError {
+  match (args[0], args[1]) {
+    (List(values), List(mask)) => {
+      let out : Array[Scalar] = []
+      let mut i = 0
+      while i < mask.length() {
+        match mask[i] {
+          Bool(true) =>
+            out.push(if i < values.length() { values[i] } else { Scalar::Null })
+          Bool(false) => ()
+          Null =>
+            raise EngineError::InvalidInput(
+              message="NULLs are not allowed as list elements in the second input parameter.",
+            )
+          _ =>
+            raise EngineError::InvalidInput(
+              message="list_where requires a BOOLEAN mask",
+            )
+        }
+        i = i + 1
+      }
+      Scalar::List(out)
+    }
+    _ => Scalar::Null
   }
 }

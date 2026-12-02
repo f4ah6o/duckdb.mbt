@@ -69,14 +69,15 @@ pub fn Column::row_count(self : Column) -> Int32 {
 pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
   let data = match logical_type {
     Boolean => ColumnData::Bool(FixedArray::make(length, false))
-    TinyInt | SmallInt | Integer | Date =>
+    TinyInt | UTinyInt | SmallInt | USmallInt | Integer | Date =>
       ColumnData::Int32(FixedArray::make(length, 0))
-    BigInt | Timestamp => ColumnData::Int64(FixedArray::make(length, 0L))
+    BigInt | UInteger | Timestamp =>
+      ColumnData::Int64(FixedArray::make(length, 0L))
     Float => ColumnData::Float(FixedArray::make(length, 0.0F))
     Double => ColumnData::Double(FixedArray::make(length, 0.0))
     Varchar => ColumnData::Varchar(Array::make(length, ""))
     Blob => ColumnData::Blob(Array::make(length, Bytes::make(length, b'\x00')))
-    HugeInt | UHugeInt =>
+    HugeInt | UHugeInt | UBigInt =>
       ColumnData::HugeInt(Array::make(length, @big.BigInt::from_int64(0L)))
     Decimal(_, _) =>
       ColumnData::Decimal(Array::make(length, @big.BigInt::from_int64(0L)))
@@ -187,7 +188,7 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
         Double(a) => Scalar::Double(a[self.offset + row])
         HugeInt(a) =>
           match self.logical_type {
-            UHugeInt => Scalar::UHugeInt(a[self.offset + row])
+            UHugeInt | UBigInt => Scalar::UHugeInt(a[self.offset + row])
             _ => Scalar::HugeInt(a[self.offset + row])
           }
         Decimal(a) =>

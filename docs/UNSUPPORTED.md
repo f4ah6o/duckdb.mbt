@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2487 pass=1860 mismatch=0 unsupported=627 skip=1094
+SQLLOGICTEST judged=2487 pass=1934 mismatch=0 unsupported=553 skip=1094
 SLTCORPUS files=123
 ```
 
@@ -18,8 +18,8 @@ SLTCORPUS files=123
 |---|---|---|---|
 | `scalar function: path parsing` | 116 | 3 | `SELECT * FROM (VALUES (parse_path('path/to/file.csv', 'system')), (parse_path('path/to/file.csv\file2.csv', 'both_slash')), (parse_path('path/to/file.csv', 'for` |
 | `scalar function` | 80 | 8 | `SELECT list_concat([1, 2], [3, 4])` |
-| `arithmetic over HUGEINT or DECIMAL` | 58 | 10 | `SELECT '0.1'::DECIMAL + '0.1'::DECIMAL` |
-| `scalar function: decimal division` | 37 | 1 | `SELECT decimal_division(10.00, 4.00);` |
+| `scalar function: decimal division` | 41 | 1 | `SELECT decimal_division(10.00, 4.00);` |
+| `arithmetic over HUGEINT or DECIMAL` | 35 | 6 | `SELECT '0.1'::DECIMAL + '0.1'::DECIMAL` |
 | `parse: unexpected character ':'` | 29 | 4 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
 | `scalar function: regex` | 29 | 2 | `SELECT regexp_extract('foobarbaz', 'b..')` |
 | `scalar function: grapheme` | 24 | 2 | `SELECT RIGHT_GRAPHEME('abcd', 0), RIGHT_GRAPHEME('abc', 1), RIGHT_GRAPHEME('abc', 2), RIGHT_GRAPHEME('abc', 3), RIGHT_GRAPHEME('abc', 4)` |
@@ -28,24 +28,15 @@ SLTCORPUS files=123
 | `operator: SIMILAR TO` | 18 | 1 | `SELECT 'aaa' SIMILAR TO 'bbb'` |
 | `scalar function: non-ASCII case mapping` | 11 | 2 | `select UPPER('áaaá'), UPPER('ö'), LOWER('S̈'), UPPER('ω')` |
 | `star expression modifiers` | 11 | 1 | `SELECT * LIKE 'col%' FROM integers` |
-| `TRY(expr) error handling` | 11 | 4 | `SELECT TRY(10.0 % 0.0)` |
 | `parse: unknown type name 'UUID'` | 10 | 1 | `SELECT '00000000-0000-0000-0000-000000000000'::UUID::UHUGEINT;` |
-| `scalar function: list functions` | 10 | 3 | `SELECT LIST_VALUE([1, 7], [2], [3]);` |
 | `parse: unexpected trailing input` | 8 | 4 | `SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)` |
 | `parse: unknown type name 'bignum'` | 8 | 1 | `select '100'::bignum::double` |
-| `parse: unknown type name 'UTINYINT'` | 8 | 3 | `SELECT decimal_division(1::UTINYINT, 4.00);` |
 | `rowid` | 8 | 5 | `select i, coalesce(rowid+i, rowid) from tbl ORDER BY rowid;` |
-| `parse: unknown type name 'UBIGINT'` | 6 | 5 | `SELECT decimal_division(1::UBIGINT, 4.00);` |
 | `integer literal wider than UHUGEINT (BIGNUM)` | 5 | 4 | `select 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537` |
 | `parse: unexpected character '{'` | 5 | 4 | `SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers` |
 | `operator: ILIKE` | 4 | 2 | `SELECT 'MÜHLEISEN' ILIKE 'mühleisen'` |
 | `parse: malformed date or timestamp literal 'infinity'` | 4 | 1 | `SELECT LEAST(DATE '1992-01-01', DATE '1994-02-02', DATE '1991-01-01', DATE 'infinity', DATE '-infinity')` |
-| `parse: unknown type name 'UINTEGER'` | 4 | 4 | `SELECT TRY_CAST('+' \|\| chr(9) AS UINTEGER), TRY_CAST('+ ' AS UHUGEINT), TRY_CAST('- ' AS DECIMAL(4,2)), TRY_CAST('+ ' AS DECIMAL(38,3))` |
 | `temporal cast` | 4 | 1 | `SELECT list_unique(['2021-08-20'::DATE])` |
-| `parse: unknown type name 'ubigint'` | 3 | 2 | `SELECT list_unique([1::ubigint, NULL, 1::ubigint])` |
-| `parse: unknown type name 'uinteger'` | 3 | 2 | `SELECT list_unique([1::uinteger, NULL, 1::uinteger])` |
-| `parse: unknown type name 'usmallint'` | 3 | 2 | `SELECT list_unique([1::usmallint, NULL, 1::usmallint])` |
-| `parse: unknown type name 'utinyint'` | 3 | 2 | `SELECT list_unique([1::utinyint, NULL, 1::utinyint])` |
 | `qualified star expression` | 3 | 1 | `SELECT t1.* LIKE 'col%' FROM t1, t2` |
 | `ROW constructor` | 3 | 1 | `SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);` |
 | `scalar function: bitwise` | 3 | 2 | `select bit_count(t), bit_count(s), bit_count(i), bit_count(b), bit_count(h) from bits` |
@@ -54,11 +45,9 @@ SLTCORPUS files=123
 | `BLOB literal` | 2 | 2 | `SELECT format('{}', BLOB '\x00hello')` |
 | `CASE with a base expression` | 2 | 2 | `SELECT MIN ( DISTINCT + CAST ( NULL AS INTEGER ) ) * COUNT ( * ) * - + 16 * CASE + + AVG ( ALL 97 ) WHEN ( + NULLIF ( SUM ( CAST ( NULL AS REAL ) ), 6 ) ) THEN ` |
 | `parse: unknown type name 'TIMESTAMP_S'` | 2 | 2 | `SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WH` |
-| `parse: unknown type name 'USMALLINT'` | 2 | 2 | `SELECT decimal_division(1::USMALLINT, 4.00);` |
 | `scalar function: edit distance` | 2 | 1 | `SELECT editdist3('hallo', 'hello')` |
 | `scalar function: STRUCT-returning` | 2 | 1 | `SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)` |
 | `SELECT DISTINCT` | 2 | 2 | `SELECT DISTINCT - col2 AS col2 FROM tab1 WHERE NOT 18 BETWEEN NULL AND ( + col0 * + CAST ( NULL AS INTEGER ) + - 3 / col2 ) OR NOT col0 BETWEEN col2 + + col1 AN` |
-| `SUM over non-numeric values` | 2 | 1 | `SELECT sum(d), sum(d4) FROM decimals WHERE i = 1;` |
 | `TIME literal` | 2 | 2 | `SELECT format('{} {} = {}', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')` |
 | `window function fill` | 2 | 1 | `SELECT i, fill(x) OVER (ORDER BY i) FROM (VALUES (1, 0::HUGEINT), (2, '-85070591730234615865843651857942052864'::HUGEINT), (3, NULL)) t(i, x) ORDER BY i` |
 | `aggregate state functions` | 1 | 1 | `SELECT finalize(to_aggregate_state(99999999999999999999999999999999999999, 'sum', ['DECIMAL(38,2)']));` |
@@ -97,7 +86,7 @@ SLTCORPUS files=123
 
 ## How to read this
 
-judged=2487, of which 627 were refused. 1094 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2487, of which 553 were refused. 1094 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

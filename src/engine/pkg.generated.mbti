@@ -155,6 +155,7 @@ pub(all) enum BoundExpr {
   BBinary(BinaryOp, BoundExpr, BoundExpr, LogicalType)
   BCast(BoundExpr, LogicalType)
   BTryCast(BoundExpr, LogicalType)
+  BTry(BoundExpr, LogicalType)
   BIsNull(BoundExpr, Bool)
   BIsDistinct(BoundExpr, BoundExpr, Bool)
   BNullIf(BoundExpr, BoundExpr, LogicalType)
@@ -324,9 +325,13 @@ pub fn LogicalPlan::describe(Self) -> String
 pub(all) enum LogicalType {
   Boolean
   TinyInt
+  UTinyInt
   SmallInt
+  USmallInt
   Integer
+  UInteger
   BigInt
+  UBigInt
   HugeInt
   UHugeInt
   Decimal(Int32, Int32)

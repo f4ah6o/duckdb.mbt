@@ -363,7 +363,9 @@ fn eval_arith_scalar(
       Add => a + b
       Subtract => a - b
       Multiply => a * b
-      // IEEE-754 division: 1.0 / 0.0 is infinity, not an error; DuckDB agrees.
+      // IEEE-754 division: 1.0 / 0.0 is infinity, not an error; DuckDB agrees for both floating
+      // and DECIMAL operands (oracle-checked: `(1.00/0.00)::varchar` is `inf`). Integer `//` and
+      // `%` by zero are a different operator and do raise.
       Divide => a / b
       Modulo =>
         if b == 0.0 {
@@ -381,6 +383,14 @@ fn eval_arith_scalar(
     }
   } else if result_type == UHugeInt {
     eval_arith_uhugeint(op, left, right)
+  } else if result_type == HugeInt {
+    eval_arith_hugeint(op, left, right)
+  } else if result_type == UBigInt {
+    eval_arith_ubigint(op, left, right)
+  } else if result_type == UTinyInt ||
+    result_type == USmallInt ||
+    result_type == UInteger {
+    eval_arith_unsigned_narrow(op, left, right, result_type)
   } else {
     // Only 64-bit integers have an arithmetic path here. The values that reach this branch are
     // the exact ones the engine refuses to approximate: SUM over an integer column is HUGEINT,
@@ -438,7 +448,7 @@ fn eval_arith_scalar(
       _ =>
         raise EngineError::Internal(message="unreachable arithmetic operator")
     }
-    Int(value)
+    Int(integer_range_checked(value, result_type))
   }
 }
 
@@ -570,11 +580,17 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
     }
     Unary(op~, operand~) => {
       let inner = eval_expr(rel, operand)
+      let result_type = infer_expr_type(rel, expr)
+      if op == Negate && is_unsigned_type(result_type) {
+        raise EngineError::InvalidInput(
+          message="out of range: negation of an unsigned value",
+        )
+      }
       let values : Array[Scalar] = []
       for i = 0; i < rel.row_count; i = i + 1 {
         values.push(eval_unary_scalar(op, inner.value_at(i)))
       }
-      column_from_scalars(infer_expr_type(rel, expr), values)
+      column_from_scalars(result_type, values)
     }
     Binary(op~, left~, right~) => {
       let l = eval_expr(rel, left)
@@ -591,7 +607,7 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
       // Typed fast path first: no Scalar is constructed per cell. It declines any shape it
       // does not cover, and the generic path below stays for exactly those shapes rather than
       // being deleted -- an honest fallback, not a forgotten one.
-      match binary_column_fast(op, l, r) {
+      match binary_column_fast(op, l, r, result_type) {
         Some(column) => column
         None => {
           let values : Array[Scalar] = []
@@ -698,6 +714,217 @@ fn uhugeint_operand(value : Scalar) -> @big.BigInt raise EngineError {
 }
 
 ///|
+/// Exact checked 128-bit signed arithmetic on HUGEINT.
+///
+/// DuckDB raises an out-of-range error instead of wrapping, so every result is checked against
+/// [-2^127, 2^127-1]. `(-2^127) % -1` is 0: the modulo is computed without forming the
+/// overflowing quotient, which is the same rule the 32- and 64-bit paths implement.
+fn eval_arith_hugeint(
+  op : BinaryOp,
+  left : Scalar,
+  right : Scalar,
+) -> Scalar raise EngineError {
+  let a = hugeint_operand(left)
+  let b = hugeint_operand(right)
+  let zero = @big.BigInt::from_int64(0L)
+  let value = match op {
+    Add => a.add(b)
+    Subtract => a.sub(b)
+    Multiply => a.mul(b)
+    IntDivide =>
+      if b.compare(zero) == 0 {
+        raise EngineError::InvalidInput(message="division by zero")
+      } else {
+        a.div(b)
+      }
+    Modulo =>
+      if b.compare(zero) == 0 {
+        raise EngineError::InvalidInput(message="division by zero")
+      } else {
+        a.mod(b)
+      }
+    _ =>
+      raise EngineError::Internal(
+        message="unreachable signed 128-bit arithmetic operator",
+      )
+  }
+  if value.compare(hugeint_min_value()) < 0 ||
+    value.compare(hugeint_max_value()) > 0 {
+    raise EngineError::InvalidInput(
+      message="out of range: overflow in HUGEINT arithmetic",
+    )
+  }
+  HugeInt(value)
+}
+
+///|
+/// The exact integer a HUGEINT arithmetic operand contributes.
+fn hugeint_operand(value : Scalar) -> @big.BigInt raise EngineError {
+  match value {
+    HugeInt(v) => v
+    Int(i) => @big.BigInt::from_int64(i)
+    UHugeInt(v) =>
+      if v.compare(hugeint_max_value()) > 0 {
+        raise EngineError::InvalidInput(
+          message="out of range: unsigned value above HUGEINT's maximum in signed arithmetic",
+        )
+      } else {
+        v
+      }
+    _ =>
+      raise EngineError::Binder(
+        message="arithmetic on a non-integer value in a HUGEINT expression",
+      )
+  }
+}
+
+///|
+/// Exact checked arithmetic on a narrow unsigned width (UTINYINT/USMALLINT/UINTEGER).
+///
+/// The value is computed in 64 bits and then checked against the DESTINATION range: DuckDB
+/// raises an out-of-range error on overflow or underflow instead of wrapping (255::UTINYINT + 1
+/// is an error, and so is 1::UTINYINT - 2). Division and modulo by zero are invalid input.
+fn eval_arith_unsigned_narrow(
+  op : BinaryOp,
+  left : Scalar,
+  right : Scalar,
+  target : LogicalType,
+) -> Scalar raise EngineError {
+  let a = match left {
+    Int(v) =>
+      if v < 0L {
+        raise EngineError::Internal(
+          message="an unsigned value was stored negative",
+        )
+      } else {
+        v
+      }
+    _ =>
+      raise EngineError::Binder(
+        message="arithmetic on a non-integer value in an unsigned expression",
+      )
+  }
+  let b = match right {
+    Int(v) =>
+      if v < 0L {
+        raise EngineError::Internal(
+          message="an unsigned value was stored negative",
+        )
+      } else {
+        v
+      }
+    _ =>
+      raise EngineError::Binder(
+        message="arithmetic on a non-integer value in an unsigned expression",
+      )
+  }
+  let value = match op {
+    Add => checked_add(a, b)
+    Subtract => checked_sub(a, b)
+    Multiply => checked_mul(a, b)
+    IntDivide =>
+      if b == 0L {
+        raise EngineError::InvalidInput(message="division by zero")
+      } else {
+        a / b
+      }
+    Modulo =>
+      if b == 0L {
+        raise EngineError::InvalidInput(message="division by zero")
+      } else {
+        a % b
+      }
+    _ =>
+      raise EngineError::Internal(
+        message="unreachable unsigned arithmetic operator",
+      )
+  }
+  let max = match target {
+    UTinyInt => 255L
+    USmallInt => 65535L
+    _ => 4294967295L
+  }
+  if value < 0L || value > max {
+    raise EngineError::InvalidInput(
+      message="out of range: overflow in " +
+        "unsigned arithmetic on " +
+        target.sql_name(),
+    )
+  }
+  Int(value)
+}
+
+///|
+/// Exact checked arithmetic on UBIGINT (0 .. 2^64-1), stored in the 128-bit payload.
+///
+/// Every operation is checked against UBIGINT's range, not UHUGEINT's: DuckDB raises an
+/// out-of-range error instead of wrapping (2^64-1 + 1 is an error), and a negative result from
+/// subtraction is the same error.
+fn eval_arith_ubigint(
+  op : BinaryOp,
+  left : Scalar,
+  right : Scalar,
+) -> Scalar raise EngineError {
+  let a = ubigint_operand(left)
+  let b = ubigint_operand(right)
+  let zero = @big.BigInt::from_int64(0L)
+  let value = match op {
+    Add => a.add(b)
+    Subtract =>
+      if a.compare(b) < 0 {
+        raise EngineError::InvalidInput(
+          message="out of range: overflow in subtraction of UBIGINT",
+        )
+      } else {
+        a.sub(b)
+      }
+    Multiply => a.mul(b)
+    IntDivide =>
+      if b.compare(zero) == 0 {
+        raise EngineError::InvalidInput(message="division by zero")
+      } else {
+        a.div(b)
+      }
+    Modulo =>
+      if b.compare(zero) == 0 {
+        raise EngineError::InvalidInput(message="division by zero")
+      } else {
+        a.mod(b)
+      }
+    _ =>
+      raise EngineError::Internal(
+        message="unreachable unsigned arithmetic operator",
+      )
+  }
+  if value.compare(unsigned_type_max(UBigInt)) > 0 {
+    raise EngineError::InvalidInput(
+      message="out of range: overflow in UBIGINT arithmetic",
+    )
+  }
+  UHugeInt(value)
+}
+
+///|
+/// The exact non-negative integer a UBIGINT operand contributes.
+fn ubigint_operand(value : Scalar) -> @big.BigInt raise EngineError {
+  match value {
+    UHugeInt(v) => v
+    Int(i) =>
+      if i < 0L {
+        raise EngineError::Internal(
+          message="an unsigned value was stored negative",
+        )
+      } else {
+        @big.BigInt::from_int64(i)
+      }
+    _ =>
+      raise EngineError::Binder(
+        message="arithmetic on a non-integer value in an unsigned expression",
+      )
+  }
+}
+
+///|
 /// The arithmetic range check for UHUGEINT.
 ///
 /// It is InvalidInput, not Conversion: nothing was cast, an addition or multiplication simply
@@ -763,9 +990,13 @@ fn decimal_operand_size(type_ : LogicalType) -> (Int32, Int32) {
   match type_ {
     Decimal(width, scale) => (width, scale)
     TinyInt => (3, 0)
+    UTinyInt => (3, 0)
     SmallInt => (5, 0)
+    USmallInt => (5, 0)
     Integer => (10, 0)
+    UInteger => (10, 0)
     BigInt => (19, 0)
+    UBigInt => (20, 0)
     HugeInt | UHugeInt => (38, 0)
     _ => (38, 0)
   }
