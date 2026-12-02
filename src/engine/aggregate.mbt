@@ -22,6 +22,14 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
       contains_aggregate(expr) || contains_aggregate(other)
     ListLiteral(elements~) =>
       elements.iter().any(fn(e) { contains_aggregate(e) })
+    StructLiteral(fields~) =>
+      fields
+      .iter()
+      .any(fn(field) {
+        let (_, value) = field
+        contains_aggregate(value)
+      })
+    FieldAccess(expr~, ..) => contains_aggregate(expr)
     Unnest(operand~) => contains_aggregate(operand)
     // A window call is not an aggregate: it does not collapse the relation into groups, and the
     // planner lifts it into its own operator before this question is asked. An aggregate inside
@@ -524,6 +532,13 @@ fn eval_aggregate(
       // associative, so the order is part of the question. Sorting first is what makes
       // `sum(n ORDER BY ABS(n))` answer what it asks; see `ordered_group_rows`.
       let rows = ordered_group_rows(rows, order)
+      // DECIMAL SUM is exact: the unscaled integers are added and the scale is unchanged.
+      // DuckDB declares the result DECIMAL(38,s) and raises an overflow error when the exact sum
+      // needs more than 38 digits; the corpus asks for both behaviours.
+      match column.logical_type {
+        Decimal(_, scale) => return sum_decimal_exact(column, rows, scale)
+        _ => ()
+      }
       // Typed fast path: integer sums are the common case and the generic path builds a Scalar
       // for every row only to add it up and discard it.
       match column.kind {
@@ -1189,6 +1204,15 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
     }
     ListLiteral(elements~) =>
       ListLiteral(elements=elements.map(fn(e) { lift_aggregates(e, found) }))
+    StructLiteral(fields~) =>
+      StructLiteral(
+        fields=fields.map(fn(field) {
+          let (name, value) = field
+          (name, lift_aggregates(value, found))
+        }),
+      )
+    FieldAccess(expr~, field~) =>
+      FieldAccess(expr=lift_aggregates(expr, found), field~)
     Unnest(operand~) => Unnest(operand=lift_aggregates(operand, found))
     // A window call is lifted by the planner, not here. Leaving the node in place means the
     // grouped path binds it and `bind_expr` refuses it by name, instead of this pass silently
@@ -1439,6 +1463,44 @@ fn sum_int32_exact(
     }
   }
   Some(Scalar::HugeInt(wide))
+}
+
+///|
+/// SUM over a DECIMAL column: the unscaled integers are added exactly and the scale is carried
+/// unchanged, which is DuckDB's rule (SUM(DECIMAL(p,s)) is DECIMAL(38,s)). An exact sum that
+/// needs more than 38 digits is an overflow error, never a truncated or rounded value; SUM over
+/// no rows, or only NULLs, is NULL.
+fn sum_decimal_exact(
+  column : Column,
+  rows : Array[Int32],
+  scale : Int32,
+) -> Scalar raise EngineError {
+  let mut total = @big.BigInt::from_int64(0L)
+  let mut any = false
+  for row in rows {
+    match column.value_at(row) {
+      Decimal(unscaled, _) => {
+        any = true
+        total = total.add(unscaled)
+      }
+      Null => ()
+      _ =>
+        raise EngineError::NotSupported(
+          feature="SUM over non-numeric values",
+          detail="only integer, double and decimal sums are implemented",
+        )
+    }
+  }
+  if !any {
+    Scalar::Null
+  } else {
+    if decimal_digit_count(total) > 38 {
+      raise EngineError::InvalidInput(
+        message="Overflow in SUM of DECIMAL: the exact sum needs more than 38 digits",
+      )
+    }
+    Scalar::Decimal(total, scale)
+  }
 }
 
 ///|

@@ -175,9 +175,10 @@ fn execute_statement(
           )
         }
       } else {
-        if existing {
-          ignore(forget_table(db, name))
-        }
+        // Validate the replacement schema BEFORE the old table is dropped. `CREATE OR REPLACE`
+        // used to forget the table first, so an unsupported column type destroyed the table it
+        // was supposed to replace -- a partial catalog write. DuckDB leaves the old table in
+        // place when the statement fails.
         let names : Array[String] = []
         let types : Array[LogicalType] = []
         for column in columns {
@@ -190,6 +191,9 @@ fn execute_statement(
           }
           names.push(column_name)
           types.push(column_type)
+        }
+        if existing {
+          ignore(forget_table(db, name))
         }
         db.tables.push({
           name,
@@ -251,14 +255,50 @@ fn execute_statement(
           )
       }
       let output = execute_select(db, query)
+      // DuckDB binds the INSERT before running the query, so a width mismatch is an error even
+      // though the query itself would succeed. Storing the shorter rows would pad the missing
+      // columns with NULL, which is a partial row masquerading as data.
+      if output.names.length() != target.columns.length() {
+        raise EngineError::Binder(
+          message="table '" +
+            table +
+            "' has " +
+            target.columns.length().to_string() +
+            " columns but " +
+            output.names.length().to_string() +
+            " values were supplied",
+        )
+      }
+      // DuckDB casts every source column to the target column type as part of the INSERT, and a
+      // single uncastable value fails the whole statement. This used to append the query's raw
+      // values without casting, so `insert into t select 'bad' from s` stored a VARCHAR value
+      // in an INTEGER column -- a wrong state that no later statement could detect.
+      //
+      // The rows are staged and appended only after every cast has succeeded, so a failure
+      // leaves the table exactly as it was, which is what DuckDB does.
+      let staged : Array[Array[Scalar]] = []
       for chunk in output.chunks {
         for r = 0; r < chunk.row_count; r = r + 1 {
           let row : Array[Scalar] = []
           for c = 0; c < output.names.length(); c = c + 1 {
-            row.push(chunk.value_at(r, c))
+            let from = output.types[c]
+            let to = target.types[c]
+            let value = chunk.value_at(r, c)
+            // An identity cast is not a cast: routing it through `cast_scalar` would refuse a
+            // LIST of the same type, whose values are already exact.
+            row.push(
+              if from == to {
+                value
+              } else {
+                cast_scalar(value, from, to)
+              },
+            )
           }
-          target.pending.push(row)
+          staged.push(row)
         }
+      }
+      for row in staged {
+        target.pending.push(row)
       }
       target.typed_dirty = true
       QueryOutput::empty()
@@ -280,25 +320,26 @@ fn execute_statement(
             message="table '" + table + "' does not exist",
           )
       }
+      let width = if columns.length() == 0 {
+        target.columns.length()
+      } else {
+        columns.length()
+      }
+      // DuckDB leaves the table unchanged when any row of an INSERT fails, so the statement is
+      // staged in a local buffer and appended only after every row has passed its cast. The
+      // earlier code pushed each row as it went, which kept the rows before a failing one -- a
+      // wrong state that outlives the statement.
+      let staged : Array[Array[Scalar]] = []
+      let unit = Relation::unit(1)
       for row in rows {
-        if row.length() !=
-          (if columns.length() == 0 {
-            target.columns.length()
-          } else {
-            columns.length()
-          }) {
+        if row.length() != width {
           raise EngineError::Binder(
             message="INSERT has " +
               row.length().to_string() +
               " values but the table expects " +
-              (if columns.length() == 0 {
-                target.columns.length()
-              } else {
-                columns.length()
-              }).to_string(),
+              width.to_string(),
           )
         }
-        let unit = Relation::unit(1)
         let stored : Array[Scalar] = Array::make(
           target.columns.length(),
           Scalar::Null,
@@ -339,6 +380,9 @@ fn execute_statement(
             target.types[target_index],
           )
         }
+        staged.push(stored)
+      }
+      for stored in staged {
         target.pending.push(stored)
       }
       // Rebuilding here made every INSERT statement O(table), so a batched load was
@@ -823,12 +867,23 @@ fn unify_types(types : Array[LogicalType]) -> LogicalType raise EngineError {
     } else if unified.is_numeric() && t.is_numeric() {
       unified = promote_numeric(unified, t)
     } else {
-      raise EngineError::Binder(
-        message="VALUES column mixes " +
-          unified.sql_name() +
-          " with " +
-          t.sql_name(),
-      )
+      match (unified, t) {
+        (Struct(left), Struct(right)) =>
+          unified = unify_struct_types(left, right)
+        // A LIST unifies the same way, element type by element type: ([1], []) in one column is
+        // INTEGER[], because the empty list's element type is NULL and adopts INTEGER. Without
+        // this, the same VALUES statement that works for structs would still refuse the list
+        // spelling of the same idea.
+        (List(left), List(right)) =>
+          unified = LogicalType::List(unify_field_types(left, right))
+        _ =>
+          raise EngineError::Binder(
+            message="VALUES column mixes " +
+              unified.sql_name() +
+              " with " +
+              t.sql_name(),
+          )
+      }
     }
   }
   unified
@@ -859,6 +914,80 @@ fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError 
     types: rel.types,
     columns: gathered,
     row_count: keep.length(),
+  }
+}
+
+///|
+/// The common type of two STRUCT types that appear in one VALUES column.
+///
+/// DuckDB unifies a struct whose field is NULL with a struct whose field is concrete:
+/// ({'i': 1, 's': 'x'}, {'i': 2, 's': NULL}) is one column of STRUCT(i INTEGER, s VARCHAR), and
+/// that is what CREATE TABLE ... AS VALUES ... stores. The rule here is deliberately narrow:
+/// the same number of fields, the same names in the same order, and every field pair unifiable
+/// by the ordinary rule (NULL adopts the concrete type, equal types stay, numerics promote).
+/// Anything else stays refused by name rather than guessed -- DuckDB also aligns fields BY NAME
+/// in some cases, and that alignment is not implemented here.
+fn unify_struct_types(
+  left : Array[StructField],
+  right : Array[StructField],
+) -> LogicalType raise EngineError {
+  if left.length() != right.length() {
+    raise EngineError::Binder(
+      message="VALUES column mixes STRUCT with " +
+        left.length().to_string() +
+        " fields and STRUCT with " +
+        right.length().to_string() +
+        " fields",
+    )
+  }
+  let fields : Array[StructField] = []
+  for i = 0; i < left.length(); i = i + 1 {
+    if left[i].name.to_lower() != right[i].name.to_lower() {
+      raise EngineError::Binder(
+        message="VALUES column mixes STRUCT field '" +
+          left[i].name +
+          "' with STRUCT field '" +
+          right[i].name +
+          "' in the same position",
+      )
+    }
+    fields.push({
+      name: left[i].name,
+      type_: unify_field_types(left[i].type_, right[i].type_),
+    })
+  }
+  LogicalType::Struct(fields)
+}
+
+///|
+/// Unify two field types inside a struct that is being unified.
+///
+/// Only the rules stated in unify_struct_types apply; a pair with no rule is refused by name,
+/// so a struct column never acquires a field type that no value could have.
+fn unify_field_types(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType raise EngineError {
+  if left == right {
+    left
+  } else if left == LogicalType::Null {
+    right
+  } else if right == LogicalType::Null {
+    left
+  } else if left.is_numeric() && right.is_numeric() {
+    promote_numeric(left, right)
+  } else {
+    match (left, right) {
+      (Struct(a), Struct(b)) => unify_struct_types(a, b)
+      (List(a), List(b)) => LogicalType::List(unify_field_types(a, b))
+      _ =>
+        raise EngineError::Binder(
+          message="VALUES column mixes STRUCT field type " +
+            left.sql_name() +
+            " with " +
+            right.sql_name(),
+        )
+    }
   }
 }
 

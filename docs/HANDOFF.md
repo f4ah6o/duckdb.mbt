@@ -911,3 +911,89 @@ The audit also corrected one measurement rule: a BOOLEAN result is compared as a
 and `true`/`false` are the same answer), matching DuckDB's own runner
 (`test/sqlite/result_helper.cpp`). Eight false mismatches disappeared; no file became ingestable
 because of it, so it did not move the corpus. The whitebox test pins the rule.
+
+## Third expansion: the template-placeholder defect, and 104 -> 123 files (2026-12-02)
+
+The third round re-audited the 93 candidate files round 2 left out (66 mismatching, 27 clean with
+no PASS). The audit exposed a **harness defect** in the corpus, not a corpus question: 27 of the
+31 `parse: unexpected character '{'` refusals were unsubstituted template placeholders --
+`{type}`, `{FUN}`, `{val}`, `{datatype}` -- copied out of a `loop`/`foreach` body. DuckDB's runner
+expands a loop by substituting `{name}` in the statement text once per iteration
+(`LoopReplacement` in `test/sqlite/sqllogic_test_runner.cpp`); the generator had copied the
+template line, so the engine was asked a question no engine can answer and the refusal was
+counted as a missing feature. **This correction moves a published number**: the
+`parse: unexpected character '{'` root cause in `docs/UNSUPPORTED.md` was published as 31 cases
+and is now 4. The 27 cases were never real refusals; they were never real steps either.
+
+`scripts/generate_slt_corpus.py` now expands `loop name start end` (`start .. end-1`) and
+`foreach name v1 v2 ...` (comma tuples included) the way the runner does, and keeps an
+unexpandable loop -- a `<alltypes>`-style collection token, an `!` removal, a variable reference
+-- as SKIP steps carrying the reason, because that value list lives in DuckDB's runner source and
+not in the file. No placeholder reaches the engine: the only `{...}` left in the generated
+corpus is `format('{L}', 123456789)`, which is a string literal upstream too. Expansion is
+measured on its own, with no new files:
+
+| Metric | Before (104 files) | After expansion (104 files) |
+|---|---|---|
+| SQLLogicTest judged | 1995 | 2123 |
+| PASS | 1341 | 1419 |
+| MISMATCH | 0 | 0 |
+| UNSUPPORTED | 654 | 704 |
+| SKIP | 908 | 965 |
+| `parse: unexpected character '{'` cases | 31 | 4 |
+
+Expansion also exposed a real wrong answer, which is the point of judging the real statements.
+`test_top_n_nulls_small.test`'s `loop i 0 2` runs the same statements twice against two physical
+layouts; the second pass rebuilds the table with `SELECT NULL i, i j FROM range(1000) tbl(i)`,
+and this engine answers `j` as NULL because a select-list alias shadows a FROM column of the
+same name (`fixed/06-select-alias-in-list` closed only the case where the name is not in FROM).
+It is minimised as `docs/handoffs/38-select-alias-shadows-input.sql`; the loop's later
+iterations stay unjudged through an explicit `LOOP_HOLDS` entry in the generator that names the
+handoff and emits counted SKIP steps, because a mismatch is a defect rather than a tolerance.
+The first iteration -- the coverage the corpus already had -- still runs, so the hold cannot lose
+a step that was previously judged.
+
+The 19 files that now audit clean with at least one PASS are ingested through the same provenance,
+hash and append-only guards. `float_integer_cast.test` alone contributes 77 passes (the loop
+over integer widths is the file's method, and it was previously collapsed into one template
+line); `test_hugeint_conversion.test` contributes 39. The four "rowid" files the previous section
+recorded as not ingestable now audit clean and are ingested: their rowid steps are honest
+refusals, and the rest of each file passes, so the earlier note is superseded rather than
+forgotten.
+
+| Outcome | Files |
+|---|---|
+| re-audited | 93 |
+| ingested (mismatch 0, >= 1 PASS) | 19 |
+| clean but no PASS (nothing to evidence) | 26 |
+| still mismatching (excluded) | 48 |
+
+| Metric | Before (104 files) | After (123 files) |
+|---|---|---|
+| SQLLogicTest judged | 2123 | 2475 |
+| PASS | 1419 | 1610 |
+| MISMATCH | 0 | 0 |
+| UNSUPPORTED | 704 | 865 |
+| SKIP | 965 | 1106 |
+| Compatibility (PASS / judged) | 66.8% | 65.1% |
+| Execution (judged / steps) | 68.8% | 69.1% |
+| Recorded regression corpus | 71/71 | 71/71 |
+
+The compatibility dip is the honest measurement of 161 newly judged refusals in the new files:
+the engine still does not implement UHUGEINT/BIGNUM arithmetic, DECIMAL range checks, interval
+parsing, or much of the string family, and a refusal is not a pass. The 48 files that still
+mismatch are the round-2 defect classes plus the newly exposed alias defect; they stay out, and
+none of their expectations was edited.
+
+The round also minimised seven defects the excluded files expose, each validated against DuckDB
+2.0.1 by `scripts/check_handoffs.mjs`: FLOAT arithmetic overflowing in single precision
+(`39-float-overflow`), a hex integer string being range-checked (`40-hex-string-cast`), DECIMAL
+text keeping the declared scale (`41-decimal-text-scale`), AND/OR coercing an integer operand
+(`42-logical-operand-coercion`), CAST to DECIMAL rounding before the range check
+(`43-decimal-cast-rounding`), HUGEINT SUM/AVG overflow raising instead of answering NULL
+(`44-hugeint-sum-overflow`), and ORDER BY resolving an ordinal against the select list
+(`45-order-by-ordinal-out-of-range`). One more defect is stateful and therefore not expressible
+as a one-query handoff: after `CREATE TABLE t(a UHUGEINT, b UHUGEINT)` and two separate INSERTs,
+`SELECT a - b FROM t` answers 0, 0, 0 where DuckDB raises Out of Range -- the subtraction is
+range-checked on the literal path but not over stored columns. The upstream file is
+`test/sql/types/uhugeint/uhugeint_subtract_overflow.test`; it stays out.

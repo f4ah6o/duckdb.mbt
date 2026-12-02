@@ -23,6 +23,10 @@ pub(all) enum TokenKind {
   LBracket
   /// `]`
   RBracket
+  /// `{`, which opens a STRUCT literal: {'a': 1}.
+  LBrace
+  /// `}`
+  RBrace
   /// `.`
   Dot
   /// `*`
@@ -41,6 +45,35 @@ pub(all) enum TokenKind {
   Eq
   /// `<>` or `!=`
   NotEq
+  /// `||`, DuckDB's string and list concatenation.
+  Concat
+  /// `&`, bitwise AND.
+  Amp
+  /// `&&`, the LIST "overlaps" operator. It shares no meaning with `&`.
+  AmpAmp
+  /// `|`, bitwise OR.
+  Pipe
+  /// `<<`, bitwise shift left.
+  ShiftLeft
+  /// `>>`, bitwise shift right.
+  ShiftRight
+  /// `~`, prefix bitwise NOT or infix regular-expression match. Which one it is is the
+  /// parser's decision, because the token itself carries no position of its own.
+  Tilde
+  /// `~*`, case-insensitive regular-expression match.
+  TildeStar
+  /// `!~`, negated regular-expression match.
+  NotTilde
+  /// `!~*`, negated case-insensitive regular-expression match.
+  NotTildeStar
+  /// `<@`, LIST "is contained in".
+  LtAt
+  /// `@>`, LIST "contains".
+  AtGt
+  /// `->`, JSON extraction (DuckDB's `json_extract`).
+  Arrow
+  /// `->>`, JSON text extraction (DuckDB's `json_extract_string`).
+  ArrowText
   /// `<`
   Lt
   /// `<=`
@@ -51,6 +84,10 @@ pub(all) enum TokenKind {
   GtEq
   /// `::`
   Cast
+  /// `:` inside a STRUCT literal: {'a': 1}.
+  Colon
+  /// `:=`, the named-argument separator: struct_pack(a := 1).
+  ColonEq
   /// `;`
   Semicolon
   /// End of input.
@@ -185,6 +222,14 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
           i = i + 1
           RBracket
         }
+        '{' => {
+          i = i + 1
+          LBrace
+        }
+        '}' => {
+          i = i + 1
+          RBrace
+        }
         '.' => {
           i = i + 1
           Dot
@@ -197,10 +242,21 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
           i = i + 1
           Plus
         }
-        '-' => {
-          i = i + 1
-          Minus
-        }
+        '-' =>
+          // `->` and `->>` are DuckDB's JSON extraction operators. They are lexed as one token
+          // so the parser can refuse them by name instead of reporting a bare `>` character.
+          if i + 1 < n && chars[i + 1] == '>' {
+            if i + 2 < n && chars[i + 2] == '>' {
+              i = i + 3
+              ArrowText
+            } else {
+              i = i + 2
+              Arrow
+            }
+          } else {
+            i = i + 1
+            Minus
+          }
         '/' =>
           if i + 1 < n && chars[i + 1] == '/' {
             // `//` is integer division, not a comment: DuckDB's line comment is `--`, and its
@@ -230,6 +286,12 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
           } else if i + 1 < n && chars[i + 1] == '>' {
             i = i + 2
             NotEq
+          } else if i + 1 < n && chars[i + 1] == '<' {
+            i = i + 2
+            ShiftLeft
+          } else if i + 1 < n && chars[i + 1] == '@' {
+            i = i + 2
+            LtAt
           } else {
             i = i + 1
             Lt
@@ -238,6 +300,9 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
           if i + 1 < n && chars[i + 1] == '=' {
             i = i + 2
             GtEq
+          } else if i + 1 < n && chars[i + 1] == '>' {
+            i = i + 2
+            ShiftRight
           } else {
             i = i + 1
             Gt
@@ -246,15 +311,60 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
           if i + 1 < n && chars[i + 1] == '=' {
             i = i + 2
             NotEq
+          } else if i + 1 < n && chars[i + 1] == '~' {
+            if i + 2 < n && chars[i + 2] == '*' {
+              i = i + 3
+              NotTildeStar
+            } else {
+              i = i + 2
+              NotTilde
+            }
           } else {
             return Err(EngineError::parse_at("unexpected character '!'", start))
+          }
+        '|' =>
+          if i + 1 < n && chars[i + 1] == '|' {
+            i = i + 2
+            Concat
+          } else {
+            i = i + 1
+            Pipe
+          }
+        '&' =>
+          if i + 1 < n && chars[i + 1] == '&' {
+            i = i + 2
+            AmpAmp
+          } else {
+            i = i + 1
+            Amp
+          }
+        '~' =>
+          if i + 1 < n && chars[i + 1] == '*' {
+            i = i + 2
+            TildeStar
+          } else {
+            i = i + 1
+            Tilde
+          }
+        '@' =>
+          if i + 1 < n && chars[i + 1] == '>' {
+            i = i + 2
+            AtGt
+          } else {
+            return Err(EngineError::parse_at("unexpected character '@'", start))
           }
         ':' =>
           if i + 1 < n && chars[i + 1] == ':' {
             i = i + 2
             Cast
+          } else if i + 1 < n && chars[i + 1] == '=' {
+            // The named-argument separator. It is its own token, not ':' followed by '=', so a
+            // struct literal's ':' and struct_pack's ':=' cannot be confused by the parser.
+            i = i + 2
+            ColonEq
           } else {
-            return Err(EngineError::parse_at("unexpected character ':'", start))
+            i = i + 1
+            Colon
           }
         _ =>
           return Err(

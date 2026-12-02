@@ -436,6 +436,45 @@ fn parse_select_core(p : Parser) -> SelectStmt {
 fn parse_select_item(p : Parser) -> SelectItem {
   if p.at_kind(Star) {
     ignore(p.bump())
+    // DuckDB's star expressions select COLUMNS by pattern (`* LIKE 'col%'`, `* EXCLUDE (x)`,
+    // `* ~ 'regex'`). They are legal SQL this engine does not expand, so they are refused by
+    // name instead of leaving the modifier as trailing input.
+    if p.at_kind(Tilde) ||
+      p.at_kind(TildeStar) ||
+      p.at_kind(NotTilde) ||
+      p.at_kind(NotTildeStar) {
+      p.fail(
+        EngineError::NotSupported(
+          feature="operator: regex match",
+          detail="DuckDB's ~, ~*, !~ and !~* select columns by regular expression; this engine has no regular-expression engine",
+        ),
+      )
+      return Star
+    }
+    let negated_modifier = p.at_keyword("not") &&
+      (match p.peek_at(1).kind {
+        Ident(word) =>
+          match word.to_lower() {
+            "like" | "ilike" | "similar" => true
+            _ => false
+          }
+        _ => false
+      })
+    if p.at_keyword("like") ||
+      p.at_keyword("ilike") ||
+      p.at_keyword("similar") ||
+      p.at_keyword("exclude") ||
+      p.at_keyword("rename") ||
+      p.at_keyword("replace") ||
+      negated_modifier {
+      p.fail(
+        EngineError::NotSupported(
+          feature="star expression modifiers",
+          detail="* LIKE / ILIKE / SIMILAR TO / EXCLUDE / RENAME / REPLACE select columns by pattern or name; this engine expands only a bare *",
+        ),
+      )
+      return Star
+    }
     return Star
   }
   // A qualified star (`t.*`) is accepted syntactically and expanded by the binder,
@@ -778,6 +817,12 @@ fn parse_base_type(p : Parser) -> LogicalType {
       if lower == "decimal" || lower == "numeric" {
         return parse_decimal_type(p)
       }
+      // STRUCT(a INTEGER, b VARCHAR) names the fields and their types in order. DuckDB's ROW
+      // type is the same type under another name -- DESCRIBE reports STRUCT for a column
+      // declared ROW(a INTEGER) -- so both spellings build the same LogicalType.
+      if lower == "struct" || lower == "row" {
+        return parse_struct_type(p)
+      }
       match logical_type_from_keyword(word) {
         Some(t) => t
         None => {
@@ -835,7 +880,7 @@ fn parse_not(p : Parser) -> Expr {
 
 ///|
 fn parse_comparison(p : Parser) -> Expr {
-  let left = parse_additive(p)
+  let left = parse_concat(p)
   let op = match p.peek().kind {
     Eq => Some(BinaryOp::Eq)
     NotEq => Some(BinaryOp::NotEq)
@@ -843,42 +888,81 @@ fn parse_comparison(p : Parser) -> Expr {
     LtEq => Some(BinaryOp::LtEq)
     Gt => Some(BinaryOp::Gt)
     GtEq => Some(BinaryOp::GtEq)
+    // The LIST containment operators return BOOLEAN and bind like a comparison, which is
+    // what makes `[1,2] || [3] @> [3]` group as `([1,2] || [3]) @> [3]`.
+    AtGt => Some(BinaryOp::ListContains)
+    LtAt => Some(BinaryOp::ListContainedBy)
+    AmpAmp => Some(BinaryOp::ListOverlaps)
     _ => None
   }
   match op {
     Some(op) => {
       ignore(p.bump())
-      let right = parse_additive(p)
+      let right = parse_concat(p)
       Binary(op~, left~, right~)
     }
     None =>
       // Each of these binds like a comparison operator, so they are all handled here rather
       // than at a lower precedence level.
-      if p.eat_keyword("is") {
+      if p.at_kind(Tilde) ||
+        p.at_kind(TildeStar) ||
+        p.at_kind(NotTilde) ||
+        p.at_kind(NotTildeStar) {
+        // DuckDB's `~`, `~*`, `!~` and `!~*` are regular-expression matches.
+        p.fail(
+          EngineError::NotSupported(
+            feature="operator: regex match",
+            detail="DuckDB's ~, ~*, !~ and !~* operators need a regular-expression engine; this engine has none",
+          ),
+        )
+        left
+      } else if p.at_kind(Arrow) || p.at_kind(ArrowText) {
+        // `->` and `->>` extract from a JSON value. The engine has no JSON type, so the
+        // operator is refused by name rather than as an unexpected character.
+        p.fail(
+          EngineError::NotSupported(
+            feature="operator: JSON extraction",
+            detail="-> and ->> extract from a JSON value, and this engine has no JSON type",
+          ),
+        )
+        left
+      } else if p.at_keyword("like") ||
+        p.at_keyword("ilike") ||
+        p.at_keyword("glob") {
+        parse_like_tail(p, left, false)
+      } else if p.at_keyword("similar") {
+        parse_similar_to_refusal(p)
+      } else if p.eat_keyword("is") {
         let negated = p.eat_keyword("not")
         // IS [NOT] DISTINCT FROM binds like a comparison and is a total predicate: it is
         // never NULL, which is the whole reason it is a separate node rather than `=`.
         if p.eat_keyword("distinct") {
           p.expect_keyword("from")
-          let other = parse_additive(p)
+          let other = parse_concat(p)
           IsDistinct(expr=left, other~, negated~)
         } else {
           p.expect_keyword("null")
           IsNull(expr=left, negated~)
         }
       } else if p.eat_keyword("between") {
-        let low = parse_additive(p)
+        let low = parse_concat(p)
         p.expect_keyword("and")
-        let high = parse_additive(p)
+        let high = parse_concat(p)
         desugar_between(left, low, high, false)
       } else if p.at_keyword("not") {
         // After a complete operand, NOT must introduce NOT BETWEEN or NOT IN.
         ignore(p.bump())
         if p.eat_keyword("between") {
-          let low = parse_additive(p)
+          let low = parse_concat(p)
           p.expect_keyword("and")
-          let high = parse_additive(p)
+          let high = parse_concat(p)
           desugar_between(left, low, high, true)
+        } else if p.at_keyword("like") ||
+          p.at_keyword("ilike") ||
+          p.at_keyword("glob") {
+          parse_like_tail(p, left, true)
+        } else if p.at_keyword("similar") {
+          parse_similar_to_refusal(p)
         } else if p.eat_keyword("in") {
           desugar_in(p, left, true)
         } else {
@@ -896,6 +980,106 @@ fn parse_comparison(p : Parser) -> Expr {
         left
       }
   }
+}
+
+///|
+/// `left [NOT] LIKE|ILIKE pattern [ESCAPE escape]` and `left [NOT] GLOB pattern`.
+///
+/// The keyword forms become calls to internal operator names ("like operator", "ilike
+/// operator", "glob operator") that cannot be written as identifiers. That keeps the
+/// semantics in the scalar registry without inventing a name a user could call as a function:
+/// DuckDB has no `like(...)` function either.
+fn parse_like_tail(p : Parser, left : Expr, negated : Bool) -> Expr {
+  let keyword = match p.upper_keyword() {
+    Some(word) => word
+    None => ""
+  }
+  ignore(p.bump())
+  let pattern = parse_concat(p)
+  let name = if keyword == "glob" {
+    "glob operator"
+  } else if keyword == "ilike" {
+    "ilike operator"
+  } else {
+    "like operator"
+  }
+  let args : Array[Expr] = [left, pattern]
+  // GLOB has no ESCAPE clause in DuckDB; LIKE and ILIKE do.
+  if keyword != "glob" && p.eat_keyword("escape") {
+    args.push(parse_concat(p))
+  }
+  let call = Call(name~, args~)
+  if negated {
+    Unary(op=Not, operand=call)
+  } else {
+    call
+  }
+}
+
+///|
+/// `SIMILAR TO` is a regular-expression match. There is no regular-expression engine here, so
+/// it is refused by name rather than left as the generic `expected BETWEEN or IN after NOT`.
+fn parse_similar_to_refusal(p : Parser) -> Expr {
+  ignore(p.bump())
+  p.expect_keyword("to")
+  p.fail(
+    EngineError::NotSupported(
+      feature="operator: SIMILAR TO",
+      detail="SIMILAR TO is a regular-expression match; this engine has no regular-expression engine",
+    ),
+  )
+  Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+}
+
+///|
+/// `||`, string concatenation and LIST concatenation. It binds looser than the bitwise
+/// operators and tighter than a comparison, which oracle-checked grouping confirms:
+/// `1 & 2 || 'x'` is `'0x'`, and `'a' || 'b' = 'ab'` is true.
+fn parse_concat(p : Parser) -> Expr {
+  let mut left = parse_bitwise(p)
+  while !p.failed() && p.at_kind(Concat) {
+    ignore(p.bump())
+    let right = parse_bitwise(p)
+    left = Binary(op=Concat, left~, right~)
+  }
+  left
+}
+
+///|
+/// `&` and `|`. DuckDB gives both the SAME precedence and left associativity:
+/// `4 | 1 & 3` is `(4 | 1) & 3` = 1, not `4 | (1 & 3)` = 5. They bind tighter than `||`
+/// and looser than a shift.
+fn parse_bitwise(p : Parser) -> Expr {
+  let mut left = parse_shift(p)
+  while !p.failed() && (p.at_kind(Amp) || p.at_kind(Pipe)) {
+    let op = if p.eat_kind(Amp) {
+      BitAnd
+    } else {
+      ignore(p.bump())
+      BitOr
+    }
+    let right = parse_shift(p)
+    left = Binary(op~, left~, right~)
+  }
+  left
+}
+
+///|
+/// `<<` and `>>`. A shift binds looser than arithmetic — `8 >> 1 + 1` is `8 >> 2` — and
+/// tighter than the bitwise operators.
+fn parse_shift(p : Parser) -> Expr {
+  let mut left = parse_additive(p)
+  while !p.failed() && (p.at_kind(ShiftLeft) || p.at_kind(ShiftRight)) {
+    let op = if p.eat_kind(ShiftLeft) {
+      BinaryOp::ShiftLeft
+    } else {
+      ignore(p.bump())
+      BinaryOp::ShiftRight
+    }
+    let right = parse_additive(p)
+    left = Binary(op~, left~, right~)
+  }
+  left
 }
 
 ///|
@@ -955,7 +1139,14 @@ fn parse_unary(p : Parser) -> Expr {
             match (Some(@str.parse_int64("-" + text)) catch { _ => None }) {
               Some(value) => {
                 ignore(p.bump())
-                return Literal(value=Scalar::Int(value), logical_type=BigInt)
+                // The folded literal is a complete operand, so any `::` casts that follow it
+                // still belong to it. Returning the bare literal here used to leave
+                // `-9223372036854775808::DOUBLE` with a trailing `::DOUBLE`, which surfaced as
+                // `expected AS` in `CAST(... AS BIGINT)` and as `expected )` inside a call.
+                return parse_cast_tail(
+                  p,
+                  Literal(value=Scalar::Int(value), logical_type=BigInt),
+                )
               }
               None =>
                 // Neither sign fits in 64 bits, but the negated value may still be exactly
@@ -966,7 +1157,10 @@ fn parse_unary(p : Parser) -> Expr {
                 match parse_hugeint_literal(text, true) {
                   Some(value) => {
                     ignore(p.bump())
-                    return Literal(value~, logical_type=HugeInt)
+                    return parse_cast_tail(
+                      p,
+                      Literal(value~, logical_type=HugeInt),
+                    )
                   }
                   None => ()
                 }
@@ -979,6 +1173,11 @@ fn parse_unary(p : Parser) -> Expr {
   } else if p.eat_kind(Plus) {
     let operand = parse_unary(p)
     Unary(op=Plus, operand~)
+  } else if p.eat_kind(Tilde) {
+    // Prefix `~` is bitwise NOT; the infix form is a regex match and is refused in
+    // parse_comparison, where an infix operator is the only thing it can be.
+    let operand = parse_unary(p)
+    Unary(op=BitNot, operand~)
   } else {
     parse_postfix(p)
   }
@@ -986,10 +1185,45 @@ fn parse_unary(p : Parser) -> Expr {
 
 ///|
 fn parse_postfix(p : Parser) -> Expr {
-  let mut expr = parse_primary(p)
-  while !p.failed() && p.eat_kind(Cast) {
-    let target = parse_type(p)
-    expr = Cast(expr~, target~)
+  parse_cast_tail(p, parse_primary(p))
+}
+
+///|
+/// Consume any `::type` casts and `.field` reads that follow an already-parsed operand.
+///
+/// Split out of `parse_postfix` because a sign-folded numeric literal is produced by
+/// `parse_unary` and still needs its casts parsed (parse-grammar), and because a struct
+/// literal or a qualified field chain is an operand with postfix operators attached too
+/// (feat/struct-type). Both features share this one tail loop instead of two paths.
+fn parse_cast_tail(p : Parser, initial : Expr) -> Expr {
+  let mut expr = initial
+  while !p.failed() {
+    if p.eat_kind(Cast) {
+      let target = parse_type(p)
+      expr = Cast(expr~, target~)
+    } else if p.eat_kind(Dot) {
+      // A field read written after a value: {'a': 1}.a, or the second step of s.child_stats.min.
+      // The first step, a bare name followed by one dot, is parsed in the primary path as a
+      // qualified column reference, because table.column must keep meaning what it did.
+      let field = match p.peek().kind {
+        Ident(name) => {
+          ignore(p.bump())
+          name
+        }
+        _ => {
+          p.fail(
+            EngineError::parse_at(
+              "expected a field name after '.'",
+              p.peek().offset,
+            ),
+          )
+          ""
+        }
+      }
+      expr = FieldAccess(expr~, field~)
+    } else {
+      break
+    }
   }
   expr
 }
@@ -1013,6 +1247,18 @@ fn parse_primary(p : Parser) -> Expr {
     }
     LParen => {
       ignore(p.bump())
+      // `(SELECT ...)` is a scalar subquery. It is legal SQL this engine does not execute, so
+      // it is refused by name instead of being reported as the keyword SELECT where an
+      // expression was expected.
+      if p.at_keyword("select") {
+        p.fail(
+          EngineError::NotSupported(
+            feature="scalar subquery",
+            detail="(SELECT ...) used as an expression needs a subquery execution path, which this engine does not have",
+          ),
+        )
+        return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+      }
       let inner = parse_expr(p)
       p.expect_kind(RParen, ")")
       inner
@@ -1029,6 +1275,37 @@ fn parse_primary(p : Parser) -> Expr {
       }
       p.expect_kind(RBracket, "]")
       ListLiteral(elements~)
+    }
+    LBrace => {
+      ignore(p.bump())
+      let fields : Array[(String, Expr)] = []
+      while !p.failed() && !p.at_kind(RBrace) {
+        // A field name is a STRING literal in this syntax, not an identifier: {'a': 1}. DuckDB
+        // accepts only the string form, so an identifier here is a parse error rather than a
+        // silently accepted second spelling.
+        let name = match p.peek().kind {
+          String(text) => {
+            ignore(p.bump())
+            text
+          }
+          _ => {
+            p.fail(
+              EngineError::parse_at(
+                "expected a struct field name string",
+                p.peek().offset,
+              ),
+            )
+            ""
+          }
+        }
+        p.expect_kind(Colon, ":")
+        fields.push((name, parse_expr(p)))
+        if !p.eat_kind(Comma) {
+          break
+        }
+      }
+      p.expect_kind(RBrace, "}")
+      StructLiteral(fields~)
     }
     _ => {
       p.fail(EngineError::parse_at("expected an expression", p.peek().offset))
@@ -1104,6 +1381,23 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
     )
     return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
   }
+  // `TIME '12:01:00'` and `BLOB '\x00'` are typed literals this engine does not have. The
+  // lookahead keeps a column named `time` or `blob` readable; when a string DOES follow, the
+  // refusal names the missing literal instead of letting the string surface as `expected )`.
+  if (lower == "time" || lower == "blob") && follows_string {
+    ignore(p.bump())
+    let (feature, detail) = if lower == "time" {
+      (
+        "TIME literal", "this engine has no TIME type, so TIME '...' has no value to produce",
+      )
+    } else {
+      (
+        "BLOB literal", "BLOB is stored and rendered, but its literal escape syntax is not parsed",
+      )
+    }
+    p.fail(EngineError::NotSupported(feature~, detail~))
+    return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+  }
   if (lower == "date" || lower == "timestamp") && follows_string {
     let text = match p.peek_at(1).kind {
       String(t) => t
@@ -1137,6 +1431,16 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       ),
     )
     return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+  }
+  // `OVERLAY(string PLACING replacement FROM start [FOR count])` and
+  // `SUBSTRING(string FROM start [FOR count])` are spelled with keywords, not commas. The
+  // standard forms desugar onto the ordinary calls `overlay(s, r, start[, count])` and
+  // `substring(s, start[, count])`, so the scalar registry owns the semantics and the
+  // parser only owns the spelling.
+  if (lower == "overlay" || lower == "substring") && p.peek_at(1).kind == LParen {
+    ignore(p.bump())
+    ignore(p.bump())
+    return parse_standard_string_call(p, lower)
   }
   match lower {
     "true" => {
@@ -1193,6 +1497,13 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
         ignore(p.bump())
         return parse_window_tail(p, parse_approx_top_k(p))
       }
+      // struct_pack(a := 1, b := 'x') is the same constructor as {'a': 1, 'b': 'x'}, and DuckDB
+      // treats the two as one function: both are named-argument calls to struct_pack. Parsing
+      // it into the literal node keeps one binder rule for both spellings.
+      if lower == "struct_pack" && p.peek_at(1).kind == LParen {
+        ignore(p.bump())
+        return parse_struct_pack(p)
+      }
       // `quantile_cont(expr, p)` and `approx_quantile(expr, p)` take a second argument, so they
       // parse on their own path: the percentile is carried in the aggregate itself, which keeps
       // one argument slot.
@@ -1230,6 +1541,17 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       let name = word
       // Qualified reference: `table.column`.
       if p.eat_kind(Dot) {
+        // `t.*` projects every column of `t`. Only a bare `*` is expanded by this engine, so
+        // the qualified form is refused by name rather than as a missing column name.
+        if p.at_kind(Star) {
+          p.fail(
+            EngineError::NotSupported(
+              feature="qualified star expression",
+              detail="t.* projects one table's columns; this engine expands only a bare * in the select list",
+            ),
+          )
+          return Column(name="", qualifier=None)
+        }
         match p.peek().kind {
           Ident(column) => {
             ignore(p.bump())
@@ -1280,6 +1602,34 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       }
     }
   }
+}
+
+///|
+/// `OVERLAY(...)` and `SUBSTRING(...)` after their opening parenthesis has been consumed.
+///
+/// Both have a keyword form in SQL and a comma form as an ordinary call. The keyword form is
+/// rewritten into the comma form so there is exactly one implementation of each function.
+fn parse_standard_string_call(p : Parser, name : String) -> Expr {
+  let args : Array[Expr] = [parse_expr(p)]
+  if name == "overlay" && p.eat_keyword("placing") {
+    args.push(parse_expr(p))
+    p.expect_keyword("from")
+    args.push(parse_expr(p))
+    if p.eat_keyword("for") {
+      args.push(parse_expr(p))
+    }
+  } else if name == "substring" && p.eat_keyword("from") {
+    args.push(parse_expr(p))
+    if p.eat_keyword("for") {
+      args.push(parse_expr(p))
+    }
+  } else {
+    while !p.failed() && p.eat_kind(Comma) {
+      args.push(parse_expr(p))
+    }
+  }
+  p.expect_kind(RParen, ")")
+  Call(name~, args~)
 }
 
 ///|
@@ -2417,4 +2767,70 @@ fn parse_case(p : Parser) -> Expr {
   }
   p.expect_keyword("end")
   Case(conditions~, results~, else_~)
+}
+
+///|
+/// Parse struct_pack's argument list: `name := expr` pairs separated by commas.
+///
+/// Only the named form is accepted. DuckDB's positional form is a different constructor with
+/// generated field names, and inventing those names here would be a plausible wrong type.
+fn parse_struct_pack(p : Parser) -> Expr {
+  p.expect_kind(LParen, "(")
+  let fields : Array[(String, Expr)] = []
+  while !p.failed() && !p.at_kind(RParen) {
+    let name = match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        name
+      }
+      _ => {
+        p.fail(
+          EngineError::parse_at(
+            "struct_pack requires named arguments (name := value)",
+            p.peek().offset,
+          ),
+        )
+        ""
+      }
+    }
+    p.expect_kind(ColonEq, ":=")
+    fields.push((name, parse_expr(p)))
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  StructLiteral(fields~)
+}
+
+///|
+/// Parse `STRUCT(name type, ...)`, the type spelling of a struct.
+///
+/// DuckDB's `ROW(a INTEGER, b INTEGER)` type is the same type: a column declared ROW(...) is
+/// reported by DESCRIBE as STRUCT(a INTEGER, b INTEGER), so the two spellings share this parse
+/// and produce one LogicalType.
+fn parse_struct_type(p : Parser) -> LogicalType {
+  p.expect_kind(LParen, "(")
+  let fields : Array[StructField] = []
+  while !p.failed() && !p.at_kind(RParen) {
+    let name = match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        name
+      }
+      _ => {
+        p.fail(
+          EngineError::parse_at("expected a struct field name", p.peek().offset),
+        )
+        ""
+      }
+    }
+    let type_ = parse_type(p)
+    fields.push({ name, type_, })
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  LogicalType::Struct(fields)
 }

@@ -1,4 +1,17 @@
 ///|
+/// One field of a STRUCT: an ordered name plus the field's own type.
+///
+/// The ORDER is part of the type rather than an implementation detail. DuckDB renders a struct
+/// in declaration order, typeof lists the fields in that order, and two structs compare field by
+/// field, so a map keyed by name would lose information the type is supposed to carry.
+#derive(Eq, Debug)
+pub(all) struct StructField {
+  name : String
+  /// The field's own type, which may itself be a STRUCT or a LIST.
+  type_ : LogicalType
+}
+
+///|
 /// SQL logical types supported by the Pure engine.
 ///
 /// The subset is deliberate: P1 implements what the binder, cast rules, and
@@ -10,12 +23,26 @@ pub(all) enum LogicalType {
   Boolean
   /// SQL TINYINT (8-bit signed).
   TinyInt
+  /// SQL UTINYINT (8-bit unsigned, 0..255).
+  ///
+  /// The unsigned widths are separate logical types rather than a TINYINT with a flag: the
+  /// range, the overflow direction and the casts differ, and storing 255 in a TINYINT-typed
+  /// column would make every existing TINYINT rule silently wrong. They share physical storage
+  /// with the signed type of the same width instead (Int32/Int64/HugeInt payloads), exactly as
+  /// UHUGEINT shares HUGEINT's 128-bit payload.
+  UTinyInt
   /// SQL SMALLINT (16-bit signed).
   SmallInt
+  /// SQL USMALLINT (16-bit unsigned, 0..65535).
+  USmallInt
   /// SQL INTEGER (32-bit signed).
   Integer
+  /// SQL UINTEGER (32-bit unsigned, 0..4294967295).
+  UInteger
   /// SQL BIGINT (64-bit signed).
   BigInt
+  /// SQL UBIGINT (64-bit unsigned, 0..2^64-1), stored in the 128-bit payload.
+  UBigInt
   /// SQL HUGEINT (128-bit signed).
   HugeInt
   /// SQL UHUGEINT (128-bit unsigned).
@@ -47,6 +74,13 @@ pub(all) enum LogicalType {
   /// The element type is carried by the type, never inferred from a value, so an empty list
   /// still has a declared type. Nested lists are lists of lists and need no separate variant.
   List(LogicalType)
+  /// SQL STRUCT: an ordered sequence of named fields, each with its own type.
+  ///
+  /// Nested structs and lists are spelled by nesting this variant, so there is no separate
+  /// nested-type family: STRUCT(a STRUCT(b INTEGER), c INTEGER[]) applies it twice. A row is
+  /// positional -- field values in field order -- while the names live here in the type, which
+  /// is what keeps one chunk from repeating every field name for every row.
+  Struct(Array[StructField])
   /// The type of the untyped NULL literal.
   Null
   /// A type the binder could not determine yet.
@@ -59,9 +93,13 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
   match self {
     Boolean => "BOOLEAN"
     TinyInt => "TINYINT"
+    UTinyInt => "UTINYINT"
     SmallInt => "SMALLINT"
+    USmallInt => "USMALLINT"
     Integer => "INTEGER"
+    UInteger => "UINTEGER"
     BigInt => "BIGINT"
+    UBigInt => "UBIGINT"
     HugeInt => "HUGEINT"
     UHugeInt => "UHUGEINT"
     Decimal(width, scale) =>
@@ -83,8 +121,31 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
       } else {
         inner.sql_name() + "[]"
       }
+    // DuckDB spells a struct's type by naming every field and its type, in declaration order:
+    // STRUCT(i INTEGER, s VARCHAR). A NULL field type is quoted, like a NULL list element,
+    // which is why the field type goes through nested_name rather than sql_name.
+    Struct(fields) =>
+      "STRUCT(" +
+      fields
+      .map(fn(field) { field.name + " " + field.type_.nested_name() })
+      .join(", ") +
+      ")"
     Null => "NULL"
     Unknown => "UNKNOWN"
+  }
+}
+
+///|
+/// The spelling of a type when it appears INSIDE another type.
+///
+/// DuckDB quotes the untyped-NULL type there: typeof([]) is "NULL"[] and typeof({'a': NULL}) is
+/// STRUCT(a "NULL"), while a top-level NULL is spelled NULL. A struct field type is the case
+/// this exists for; the LIST arm states the same rule inline, and both must keep agreeing.
+pub fn LogicalType::nested_name(self : LogicalType) -> String {
+  if self == LogicalType::Null {
+    "\"NULL\""
+  } else {
+    self.sql_name()
   }
 }
 
@@ -94,9 +155,13 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
 pub fn LogicalType::is_numeric(self : LogicalType) -> Bool {
   match self {
     TinyInt
+    | UTinyInt
     | SmallInt
+    | USmallInt
     | Integer
+    | UInteger
     | BigInt
+    | UBigInt
     | HugeInt
     | UHugeInt
     | Float
@@ -111,7 +176,16 @@ pub fn LogicalType::is_numeric(self : LogicalType) -> Bool {
 /// promotion rules and by integer division.
 pub fn LogicalType::is_integer(self : LogicalType) -> Bool {
   match self {
-    TinyInt | SmallInt | Integer | BigInt | HugeInt | UHugeInt => true
+    TinyInt
+    | UTinyInt
+    | SmallInt
+    | USmallInt
+    | Integer
+    | UInteger
+    | BigInt
+    | UBigInt
+    | HugeInt
+    | UHugeInt => true
     _ => false
   }
 }

@@ -398,6 +398,66 @@ test "sqllogictest: ingested files are classified" {
   // Before: pass 1238, unsupported 757, skip 908, judged 1995. After: pass 1255, unsupported
   // 740, skip 908, judged 1995. mismatch stayed 0 and no step changed bucket.
   //
+  // THE MOVE TO 1576/2007 (pass 1576, mismatch 0, unsupported 431, skip 896) IS THE LIKE
+  // FAMILY plus chr/repeat. Measured by diffing the refusal list before and after this
+  // branch's second commit (160 UNSUPPORTED -> PASS, 4 steps newly judged as refusals):
+  //  - test_like.test 54, test_glob.test 52, test_ilike.test 22, test_like_escape.test 16,
+  //    test_ilike_escape.test 13. LIKE and ILIKE share one `%`/`_`/ESCAPE matcher over code
+  //    points; GLOB has its own matcher for `*`/`?`/`[...]`/`\`. Both are iterative with one
+  //    backtrack point, so the corpus's many-`%` patterns cannot blow up.
+  //  - cast_sign_only_whitespace.test 2 and test_substring_utf8.test 1 are `chr` and
+  //    `repeat`, landed because the LIKE-escape files are written with `chr(0)` escapes and
+  //    the substring file creates its table with `repeat`; without them those setups would
+  //    refuse and hide the rest of each file.
+  //  - the trailing-escape error is raised LAZILY, matching the oracle: `'xyz' LIKE 'abc#'
+  //    ESCAPE '#'` is false (the literal mismatch is found first) while `'abcd' LIKE 'abc#'
+  //    ESCAPE '#'` errors.
+  //  - ILIKE folds Unicode case in DuckDB, but this engine only has an ASCII mapping, so an
+  //    ILIKE with a non-ASCII operand is REFUSED BY NAME (operator: ILIKE) rather than
+  //    answered with a rule DuckDB does not use. SIMILAR TO is refused by name too (operator:
+  //    SIMILAR TO): it is a regular expression and there is no regex engine here. Neither
+  //    refusal is a pass, and both are listed in docs/UNSUPPORTED.md as their own buckets.
+  //  - star expressions (`* LIKE 'col%'`, `* EXCLUDE (x)`, `* ~ 'regex'`) and qualified
+  //    stars (`t.*`) are now refused BY NAME instead of surfacing as trailing input / a
+  //    missing column name. They add no passes.
+  // Before: pass 1413, unsupported 587, skip 903, judged 2000.
+  // After: pass 1576, unsupported 431, skip 896, judged 2007. mismatch stayed 0.
+  //
+  // THE MOVE TO 1413/2000 (pass 1413, mismatch 0, unsupported 587, skip 903) IS THE
+  // PARSER-GRAMMAR WORK: OVERLAY, SUBSTRING ... FROM ... FOR, `||`, the bitwise operators
+  // (&, |, ~, <<, >>), the LIST operators (@>, <@, &&), and three named refusals.
+  // Measured by diffing the refusal list before and after (71 UNSUPPORTED -> PASS), not
+  // estimated:
+  //  - overlay.test 31: 29 grammar steps (`expected )`) plus the 2 comma-form calls that were
+  //    already parsed but refused as "scalar function: overlay".
+  //  - test_hugeint_bitwise.test 26: 20 `expected an expression` (the shifts), 4 `&`/`|`, 2 `~`.
+  //    The shift, mask and complement values for HUGEINT are exact through BigInt and are
+  //    asserted against the corpus's own recorded values in parser_gap_wbtest.mbt.
+  //  - list_has_any_and_has_all.test 7: the `&&` (3) and `@>`/`<@` (4) steps, which reuse the
+  //    `list_has_any`/`list_has_all` element rules rather than a second comparison rule.
+  //  - test_substring_utf8.test 3: `substring(s FROM a FOR b)` is the standard spelling and
+  //    desugars onto `substring(s, a, b)`, whose value rule landed with it.
+  //  - test_concat_function.test 1 (`||`), test_format_extensions.test 1 and
+  //    test_hugeint_cast_from_floating_bounds.test 1: the last two are the sign-folded
+  //    literal fix -- `-123...::HUGEINT` and `-9223372036854775808::DOUBLE` lost their `::`
+  //    cast because folding the sign returned early, which surfaced as `expected )` and
+  //    `expected AS`.
+  //  - the three named refusals (TIME literal, BLOB literal, scalar subquery) add NO passes.
+  //    Those steps stay UNSUPPORTED; they are only no longer bare parse errors.
+  //  - `judged` +5 and `skip` -5 is not a second pass count: variant_cast_stats' setup
+  //    `CREATE TABLE s AS SELECT 'val_' || range ...` now succeeds, so five steps that were
+  //    skipped behind `state diverged` are judged; one passes and four are named refusals
+  //    (three `parse: unexpected trailing input`, one `{` placeholder).
+  // Before: pass 1341, unsupported 654, skip 908, judged 1995.
+  // After: pass 1413, unsupported 587, skip 903, judged 2000. mismatch stayed 0.
+  //
+  // THE `rowsort` DIRECTIVE: the comparator used to ignore `query ... rowsort` and compare
+  // row by row, so `SELECT overlay(s PLACING '__' FROM 2 FOR 2) FROM t` (declared rowsort)
+  // became the corpus's first mismatch once OVERLAY executed. Both sides are now sorted
+  // before comparison when the directive is present, which is what SQLLogicTest defines the
+  // directive to mean. It cannot hide an ordering defect: the file itself says the order is
+  // not part of the expected answer. Before the fix: mismatch 1 in overlay.test. After: 0.
+  //
   // THE MOVE TO 1341/1995 (pass 1341, mismatch 0, unsupported 654, skip 908) IS THIS BRANCH'S
   // THREE FEATURES MERGED ONTO MAIN 713825f: `printf`/`format`, `list_has_any`/`list_has_all`,
   // and `round(x, precision)`. Each delta below was measured ONE AT A TIME on the merged tree
@@ -429,10 +489,164 @@ test "sqllogictest: ingested files are classified" {
   //    written (string_to_int64 -> parse_decimal_text -> decimal_to_int64);
   //  - `round(x, precision)` is DuckDB's scalar, whose rule is half away from zero as well,
   //    but it is computed from the DOUBLE's exact binary value, not from decimal digits.
+  //
+  // THE MOVE TO 1610/2475 (pass 1610, mismatch 0, unsupported 865, skip 1106) IS CORPUS GROWTH
+  // IN TWO MEASURED STEPS ON TOP OF 1341/1995.
+  //
+  // 1. The generator now expands a `loop`/`foreach` body the way DuckDB's runner does instead of
+  //    copying the template line. Before: pass 1341, unsupported 654, skip 908 (judged 1995).
+  //    After: pass 1419, unsupported 704, skip 965 (judged 2123). The statements that carried an
+  //    unexpanded `{type}`/`{FUN}`/`{val}`/`{datatype}` placeholder -- and were counted as
+  //    refused with `parse: unexpected character '{'` -- were never questions any engine could
+  //    answer; the real per-type statements now run, so their passes and their honest refusals
+  //    both replace the placeholder refusals. That bucket moves 31 -> 4; the four that remain
+  //    are genuine STRUCT literals (`{'i': 5}`), not placeholders. `test_top_n_nulls_small.test`'s `loop i 0 2` keeps
+  //    its first iteration (LOOP_HOLDS in the generator): the second pass rebuilds the table with
+  //    `SELECT NULL i, i j`, which exposes a select-list alias shadowing the FROM column,
+  //    minimised as docs/handoffs/38-select-alias-shadows-input.sql and held as counted skips
+  //    rather than counted as a mismatch.
+  // 2. Nineteen previously rejected candidate files now audit clean with at least one PASS and
+  //    are ingested (re-audited from tests/sqllogictest/audit-round2.txt). Before: pass 1419,
+  //    unsupported 704, skip 965 (judged 2123, 104 files). After: pass 1610, unsupported 865,
+  //    skip 1106 (judged 2475, 123 files). mismatch stayed 0 at every step.
+  //
+  // THE MOVE TO 1860/2487 (pass 1860, mismatch 0, unsupported 627, skip 1094) IS MERGE 2 OF THE
+  // TRAIN: parse-grammar (PR #252) onto the 123-file corpus that merge 1 (corpus3-expansion)
+  // installed. Each side was measured on its own base first -- corpus3 alone pass 1610,
+  // unsupported 865, skip 1106 (judged 2475); parse-grammar on main's 104-file corpus pass 1576,
+  // unsupported 431, skip 896 (judged 2007) -- and the merged tree is MEASURED, not summed. 238
+  // of the 865 refusals now pass (OVERLAY, `||`, the bitwise shifts/masks, the LIST operators
+  // and the LIKE family: exactly the constructs the branch implemented) and 12 previously
+  // skipped steps are judged because the same grammar work un-diverged their setup statements.
+  // Both deltas are passes, which is why pass rose by 250 = 238 + 12 and unsupported fell by
+  // exactly 238: no step moved from PASS to UNSUPPORTED, and mismatch stayed 0.
+  //
+  // The 12 newly judged steps were skipped as `state diverged` behind three setup statements
+  // that now run: `INSERT INTO nul_escapes ... chr(0) ...` (5 skips), `CREATE TABLE clusters AS
+  // SELECT repeat('🦆' || chr(8205), 20) ...` (4) and `CREATE TABLE s AS SELECT 'val_' || range
+  // ...` (16). Of those 25 freed steps, 2 land in the directive / expected-error buckets
+  // (`----`, one `<REGEX>:.*Syntax`) and 11 sit behind a LATER setup that still diverges --
+  // corpus3's `CREATE TABLE obj AS SELECT {'a': range, ...}`, which needs STRUCT literals -- so
+  // 25 - 2 - 11 = 12 are judged and all 12 pass. That STRUCT literal is corpus3's own file; this
+  // merge only makes it reachable, and it stays a counted skip, never a mismatch.
+  //
+  // THE MOVE TO 1372/1995 (pass 1372, mismatch 0, unsupported 623, skip 908) IS THIS BRANCH
+  // ON MAIN ALONE: LIST_VALUE / LIST_WHERE (9 steps), the four unsigned types (7
+  // `parse: unknown type name` steps), `TRY(expr)` with typed range checks (9 + 3), and
+  // `string_split` (1) plus exact SUM over DECIMAL (2). Deltas measured one commit at a time:
+  // 1341 -> 1350 -> 1357 -> 1369 -> 1372. Each is kept below as the branch wrote it.
+  // The move to 1350/1995 (pass 1350, mismatch 0, unsupported 645, skip 908) is LIST_VALUE and
+  // LIST_WHERE, plus nested NULL-typed list unification: 9 steps that the list-functions bucket
+  // refused now pass (5 LIST_VALUE, 4 LIST_WHERE), and `[[1], [NULL]]` is INTEGER[][] instead of
+  // a mixed-type refusal. The tenth former list-functions case, `string_split`, stays refused.
+  // Before: pass 1341, mismatch 0, unsupported 654, skip 908 (judged 1995).
+  //
+  // The move to 1357/1995 (pass 1357, mismatch 0, unsupported 638, skip 908) is UTINYINT,
+  // USMALLINT, UINTEGER and UBIGINT as real logical types: all 7 `parse: unknown type name`
+  // steps in test_printf and test_format_extensions now pass (4 uppercase, 3 lowercase).
+  // Before: pass 1350, mismatch 0, unsupported 645, skip 908 (judged 1995).
+  //
+  // The move to 1369/1995 (pass 1369, mismatch 0, unsupported 626, skip 908) is `TRY(expr)`,
+  // which needed typed integer range checks to be honest (+9 steps: the whole TRY bucket except
+  // `TRY(10.0 % 0.0)`, whose decimal modulo is still refused by name, so that step moved INTO
+  // the arithmetic bucket), and checked HUGEINT arithmetic (+3: the two modulo-minimum handoff
+  // queries and one more step that no longer refuses on HUGEINT). TRY catches only
+  // Conversion/InvalidInput, so an unimplemented inner construct still refuses. Before: pass
+  // 1357, mismatch 0, unsupported 638, skip 908 (judged 1995).
+  //
+  // The move to 1372/1995 (pass 1372, mismatch 0, unsupported 623, skip 908) is `string_split`
+  // (+1, the last step the list-functions bucket refused) and SUM over DECIMAL (+2, the two
+  // exact sums that fit in DECIMAL(38,s); the overflow sums were already refused and still
+  // refuse, now as an arithmetic overflow). Before: pass 1369, mismatch 0, unsupported 626,
+  // skip 908 (judged 1995).
+  //
+  // THE MOVE TO 1934/2487 (pass 1934, mismatch 0, unsupported 553, skip 1094) IS MERGE 3 OF
+  // THE TRAIN: values-agent (PR #253) onto merge 2. Measured, not added: on main's 104-file
+  // corpus the branch closed 31 refusals (1341 -> 1372); on the merged 123-file corpus it closes
+  // 74 (1860 -> 1934), because corpus3's new files exercise the same features in more places --
+  // LIST_VALUE / LIST_WHERE and string_split (-10 in "scalar function: list functions"), the
+  // four unsigned types (-28 across their "unknown type name" buckets), TRY(expr) (-11, plus the
+  // checked HUGEINT arithmetic behind it) and exact SUM over DECIMAL (-2 "SUM over non-numeric
+  // values", and part of the -23 in "arithmetic over HUGEINT or DECIMAL"). unsupported fell by
+  // exactly the same 74 that pass gained, skip did not move, and mismatch stayed 0: every gained
+  // step is a refusal that now runs, none left PASS.
+  //
+  // Five steps changed refusal BUCKET and that is the honest outcome, not a regression: the four
+  // decimal_division cases (SELECT decimal_division(1::UTINYINT, 4.00) and the USMALLINT /
+  // UINTEGER / UBIGINT spellings) used to stop at "parse: unknown type name" and now reach the
+  // function they really need, and TRY(10.0 % 0.0) moved from the TRY bucket to the DECIMAL
+  // arithmetic bucket because TRY now runs and the modulo is what refuses. No case was added to
+  // or removed from the refusal list.
+  // MOVE TO 1345/2001 (pass 1345, mismatch 0, unsupported 656, skip 902), from pass 1341,
+  // mismatch 0, unsupported 654, skip 908. THE STRUCT LANDING. Its three measured effects,
+  // taken one at a time by diffing the refusal list rather than by reading a total:
+  //  - three steps leave the refusal list and PASS: `approx_top_k({'i': skewed_groups}, 5)`
+  //    (a struct value is a grouping key, and the aggregate then answers exactly),
+  //    `CREATE TABLE struct_table(a ROW(a INTEGER, b INTEGER)[])` (DuckDB's ROW type IS its
+  //    STRUCT type), and the `hash_func.test` struct CTAS.
+  //  - one step that was SKIPPED is now judged and passes: the `hash_func.test` list CTAS.
+  //    It needs VALUES to unify `"NULL"[]` with `INTEGER[]`, which this landing also added
+  //    because otherwise the struct CTAS one line above became a MISMATCH -- a StatementOk step
+  //    answered with a binder error. `"NULL"[]` beside `INTEGER[]` is one `INTEGER[]` column:
+  //    an empty list has no elements to convert. A LIST-typed struct field needed the same rule
+  //    one level down, so the field-type unification and the field-wise struct cast are one
+  //    rule, not two.
+  //  - five steps that were SKIPPED are now judged and REFUSED by name: three `HASH(struct)`/
+  //    `HASH(list)` steps, the `MAP(...)` CTAS (no MAP type), and the `ROW(...)` INSERT (ROW is
+  //    a TUPLE value, not a STRUCT). They were unreachable while the setup statement before
+  //    them was refused, so this is the corpus seeing further, not a regression: 654 - 3 + 5 =
+  //    656 refused. The refusal FEATURES move too: the `parse: unexpected character '{'` and
+  //    `':'` buckets disappear because those characters now tokenise; their steps are refused
+  //    later and more sharply (`expected a struct field name string`, `expected )`), so no
+  //    judged step changed bucket into a pass by accident.
+  //
+  // THE MOVE TO 1940/2504 (pass 1940, mismatch 0, unsupported 564, skip 1077) IS MERGE 4 OF
+  // THE TRAIN: feat/struct-type (PR #249) onto merge 3. Measured, not added. On main alone the
+  // branch measured pass 1345 (+4), unsupported 656 (+2), skip 902 (-6); on the merged corpus it
+  // passes 6 more and judges 17 more, and those are not the same steps:
+  //  - FOUR refusals become passes: SELECT approx_top_k({'i': skewed_groups}, 5) and the two
+  //    corpus3 CTAS setups that had to become reachable first -- CREATE TABLE structs AS SELECT *
+  //    FROM (VALUES ({'i': 5, ...})) and CREATE TABLE obj AS SELECT {'a': range, ...}, the
+  //    11-step divergence merge 2 could not get past -- plus CREATE TABLE struct_table(a ROW(a
+  //    INTEGER, b INTEGER)[]), because DuckDB's ROW type IS its STRUCT type.
+  //  - SEVENTEEN steps that were SKIPPED behind those same setups are judged now: 2 pass (one is
+  //    the hash_func.test list CTAS, which needs VALUES to unify "NULL"[] with INTEGER[];
+  //    without that rule the struct CTAS one line above is a MISMATCH, a StatementOk answered
+  //    with a binder error) and 15 are refused by name. So unsupported RISES 553 -> 564 and that
+  //    is the honest direction, not a regression: the 15 are 4 more refusals in `scalar function`
+  //    (HASH over a struct, HASH over two lists, and the MAP(...) CTAS), 9 casts that now reach
+  //    the VARIANT type stats() exposes, the ROW(...) INSERT (ROW is a TUPLE value) and one
+  //    `expected )`. A further 39 steps of the same files sit behind the MAP and ROW setups
+  //    (13 + 26 skips), counted as skips and never as mismatches.
+  // Total steps did not move (3581), mismatch stayed 0, and no PASS became UNSUPPORTED: the four
+  // lost refusals are the only refusals that changed side. The refusal FEATURES move with them,
+  // which is the corpus seeing further rather than a regression: `unexpected character '{'`
+  // (5) and `':'` (29) fall to 0 because those characters now tokenise, `unknown type name
+  // ROW` (1) and `scalar function: STRUCT-returning` (2) fall to 0, and the steps behind them are
+  // refused later and more sharply (the new 13-case VARIANT bucket, 8 more in `unexpected
+  // trailing input`, 3 `expected )`, 2 `expected a struct field name string`).
+  //
+  // One HELPER conflict had to be decided, not merged: values-agent's string_split snapshot
+  // recorded a nested empty element as bare ([a, , b]) while feat/struct-type's
+  // nested_string_text quotes it. The 2.0.1 oracle decides it: CAST(str_split('a,,b', ',') AS
+  // VARCHAR) is [a, '', b], and the same function quotes commas, apostrophes and colons
+  // correctly ([[a, '']] and {'a': ''}). struct-type's renderer is kept -- it is the
+  // oracle-measured one and it also covers STRUCT -- and the single stale snapshot was
+  // corrected to the oracle's text, not relaxed: it is still an exact-text assertion.
+  //
+  // MERGE 5 OF THE TRAIN, fix/insert-atomicity (PR #251), moves NO counter: measured pass 1940,
+  // mismatch 0, unsupported 564, skip 1077 (judged 2504), identical to merge 4. That is the
+  // honest measurement, not a missing measurement: the branch fixes a STATE defect, not a
+  // coverage gap -- a failing INSERT used to append the rows that preceded the failure, and
+  // CREATE OR REPLACE dropped the old table before validating the replacement's schema -- so
+  // every corpus step it touches already had its answer classified. The guard is still asserted
+  // at these numbers so that a future change which moves them has to say why. exec_wbtest.mbt
+  // pins the atomicity directly (a failed INSERT leaves the table byte-identical, a failed
+  // CREATE OR REPLACE leaves the old table in place), which is where the behaviour is verified.
   inspect(
     report.passed,
     content=(
-      #|1341
+      #|1940
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -452,13 +666,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|654
+      #|564
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|908
+      #|1077
     ),
   )
   println(

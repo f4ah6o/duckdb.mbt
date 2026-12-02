@@ -408,3 +408,40 @@ fn list_unique_value(args : Array[Scalar]) -> Scalar {
     _ => Scalar::Null
   }
 }
+
+///|
+/// STRING_SPLIT / STR_SPLIT: a VARCHAR split on a literal separator, as a VARCHAR LIST.
+///
+/// Oracle-checked against DuckDB 2.0.1: an empty separator splits into characters, a NULL
+/// separator returns the whole string as the only element (it does not answer NULL), a NULL
+/// string answers NULL, and consecutive or trailing separators produce empty elements
+/// (`string_split('a,,b', ',')` is `[a, '', b]`: an empty element is quoted inside a list, which is DuckDB's nested rendering rule for VARCHAR).
+fn string_split_apply(args : Array[Scalar]) -> Scalar {
+  match (args[0], args[1]) {
+    (String(text), String(separator)) =>
+      if separator == "" {
+        Scalar::List(
+          text.to_array().map(fn(c) { Scalar::String(c.to_string()) }),
+        )
+      } else {
+        let parts : Array[Scalar] = []
+        let mut rest = text
+        let mut done = false
+        while !done {
+          match rest.find(separator) {
+            Some(index) => {
+              parts.push(Scalar::String(rest[:index].to_owned()))
+              rest = rest[index + separator.length():].to_owned()
+            }
+            None => {
+              parts.push(Scalar::String(rest))
+              done = true
+            }
+          }
+        }
+        Scalar::List(parts)
+      }
+    (String(text), Null) => Scalar::List([Scalar::String(text)])
+    _ => Scalar::Null
+  }
+}

@@ -64,7 +64,7 @@ pub fn column_from_scalars(
           }
         }),
       )
-    TinyInt | SmallInt | Integer | Date =>
+    TinyInt | UTinyInt | SmallInt | USmallInt | Integer | Date =>
       ColumnData::Int32(
         FixedArray::makei(n, fn(i) {
           match values[i] {
@@ -74,7 +74,7 @@ pub fn column_from_scalars(
           }
         }),
       )
-    BigInt | Timestamp =>
+    BigInt | UInteger | Timestamp =>
       ColumnData::Int64(
         FixedArray::makei(n, fn(i) {
           match values[i] {
@@ -120,7 +120,7 @@ pub fn column_from_scalars(
           }
         }),
       )
-    HugeInt | UHugeInt =>
+    HugeInt | UHugeInt | UBigInt =>
       // UHUGEINT shares HUGEINT's 128-bit physical payload: the logical type distinguishes the
       // two ranges, exactly as Int32 stores TINYINT through INTEGER. No value is ever stored
       // outside its logical type's range, because every constructor is a range-checked cast or a
@@ -162,6 +162,10 @@ pub fn column_from_scalars(
           }
         }),
       )
+    // A struct row is stored positional; the field names already live in the column's type, so
+    // repeating them per row would be a second copy of the schema that could drift.
+    Struct(_) =>
+      ColumnData::Struct(Array::makei(n, fn(i) { values[i].struct_values() }))
     Null | Unknown => ColumnData::Bool(FixedArray::make(n, false))
   }
   Column::from_data_with_validity(logical_type, data, validity)

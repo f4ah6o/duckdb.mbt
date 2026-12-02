@@ -48,7 +48,7 @@ fn missing_scalar_feature(name : String) -> String {
     "overlay" => "scalar function: overlay"
     "xor" | "bit_count" => "scalar function: bitwise"
     "right_grapheme" | "substring_grapheme" => "scalar function: grapheme"
-    "stats" => "scalar function: STRUCT-returning"
+    "stats" => "scalar function: STATS (VARIANT)"
     // These four are not string/number scalar functions at all: a call is the syntax they are
     // written with, not their implementation cost, so they get their own root causes.
     "try" => "TRY(expr) error handling"
@@ -65,9 +65,16 @@ fn missing_scalar_feature(name : String) -> String {
 /// "write the function body" say what is actually absent.
 fn missing_scalar_detail(name : String) -> String {
   match name {
+    // Oracle-checked against 2.0.1, which corrects an earlier note here: parse_path returns
+    // VARCHAR[] (a LIST of path components -- `SELECT parse_path('/a/b.csv')` is `[/, a, b.csv]`),
+    // and parse_filename/parse_dirname/parse_dirpath return VARCHAR. The missing capability is
+    // therefore NOT a STRUCT type; it is the path-splitting rules themselves (the
+    // system/forward_slash/backslash/both_slash separator sets, the Windows-vs-POSIX default,
+    // and filename trimming).
     "parse_path" | "parse_filename" | "parse_dirname" | "parse_dirpath" =>
       name +
-      " returns a STRUCT, and this engine has no STRUCT type; it is not a missing string body"
+      " needs the path-splitting rules (separator sets, the platform default, filename" +
+      " trimming); its result types are LIST(VARCHAR) and VARCHAR, which this engine has"
     "regexp_extract"
     | "regexp_replace"
     | "regexp_matches"
@@ -77,9 +84,17 @@ fn missing_scalar_detail(name : String) -> String {
     "right_grapheme" | "substring_grapheme" =>
       name +
       " needs Unicode grapheme-cluster segmentation; this engine counts code points only"
-    "stats" => "stats returns a STRUCT, and this engine has no STRUCT type"
+    // Oracle-checked against 2.0.1: stats does NOT return a STRUCT, it returns VARIANT, a
+    // dynamically typed value. Its field set depends on the ARGUMENT's type -- a list argument
+    // gets child_stats, a string argument gets min_string_length/max_string_length, a plain
+    // integer argument has neither -- so a fixed struct type could not describe it.
+    "stats" =>
+      "stats returns a VARIANT in DuckDB 2.0.1, whose field set depends on the argument's type (a list argument gets child_stats, a string argument gets min_string_length, and so on); this engine has no dynamically typed value"
+    // Corrected against 2.0.1: ROW(...) as a VALUE is a TUPLE, not a STRUCT
+    // (typeof(ROW(1, 2)) is TUPLE(INTEGER, INTEGER) and it displays as [1, 2]), so the missing
+    // type is TUPLE, not STRUCT. The ROW(...) TYPE spelling is a STRUCT and is implemented.
     "row" =>
-      "the ROW constructor produces a STRUCT, and this engine has no STRUCT type"
+      "the ROW constructor produces a TUPLE value (typeof is TUPLE(INTEGER, INTEGER) and it displays as [1, 2]); this engine implements the ROW type spelling as STRUCT but has no TUPLE value type"
     "try" =>
       "TRY(expr) needs error interception on a sub-expression; this engine has no such node"
     "to_aggregate_state" =>
@@ -252,6 +267,128 @@ pub fn scalar_type(
             )
           }
       }
+    }
+    // `overlay(string PLACING replacement FROM start [FOR count])` and
+    // `substring(string FROM start [FOR count])`. Their keyword spellings are rewritten into
+    // these calls by the parser, so one type rule covers both spellings.
+    "overlay" => {
+      if arity != 3 && arity != 4 {
+        raise EngineError::NotSupported(
+          feature="scalar function: overlay",
+          detail="overlay takes three or four arguments",
+        )
+      }
+      if !varchar_argument(arg_types[0]) || !varchar_argument(arg_types[1]) {
+        raise EngineError::NotSupported(
+          feature="scalar function: overlay",
+          detail="overlay takes a VARCHAR string and a VARCHAR replacement",
+        )
+      }
+      if !integer_argument_type(arg_types[2]) ||
+        (arity == 4 && !integer_argument_type(arg_types[3])) {
+        raise EngineError::NotSupported(
+          feature="scalar function: overlay",
+          detail="overlay's start and count must be integers",
+        )
+      }
+      Varchar
+    }
+    "substring" | "substr" => {
+      if arity != 2 && arity != 3 {
+        raise EngineError::NotSupported(
+          feature="scalar function: substring",
+          detail="substring takes two or three arguments",
+        )
+      }
+      if !varchar_argument(arg_types[0]) {
+        raise EngineError::NotSupported(
+          feature="scalar function: substring",
+          detail="substring takes a VARCHAR source",
+        )
+      }
+      if !integer_argument_type(arg_types[1]) ||
+        (arity == 3 && !integer_argument_type(arg_types[2])) {
+        raise EngineError::NotSupported(
+          feature="scalar function: substring",
+          detail="substring's start and count must be integers",
+        )
+      }
+      Varchar
+    }
+    // LIKE / ILIKE / GLOB. The parser rewrites the infix operators into these calls; the
+    // names contain a space so they cannot be written as identifiers, which is why a user
+    // cannot call them as functions (DuckDB exposes no such functions either).
+    "like operator" | "ilike operator" => {
+      if arity != 2 && arity != 3 {
+        raise EngineError::NotSupported(
+          feature="operator: LIKE",
+          detail="LIKE takes a pattern and an optional escape argument",
+        )
+      }
+      if !varchar_argument(arg_types[0]) || !varchar_argument(arg_types[1]) {
+        raise EngineError::NotSupported(
+          feature="operator: LIKE",
+          detail="LIKE requires VARCHAR operands; DuckDB binds no implicit cast to VARCHAR here",
+        )
+      }
+      if arity == 3 && !varchar_argument(arg_types[2]) {
+        raise EngineError::NotSupported(
+          feature="operator: LIKE",
+          detail="LIKE's ESCAPE argument must be VARCHAR",
+        )
+      }
+      Boolean
+    }
+    "glob operator" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="operator: GLOB",
+          detail="GLOB takes exactly two arguments",
+        )
+      }
+      if !varchar_argument(arg_types[0]) || !varchar_argument(arg_types[1]) {
+        raise EngineError::NotSupported(
+          feature="operator: GLOB",
+          detail="GLOB requires VARCHAR operands",
+        )
+      }
+      Boolean
+    }
+    "chr" => {
+      if arity != 1 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="chr takes exactly one argument",
+        )
+      }
+      if !integer_argument_type(arg_types[0]) {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="chr takes an integer code point",
+        )
+      }
+      Varchar
+    }
+    "repeat" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="repeat takes exactly two arguments",
+        )
+      }
+      if !varchar_argument(arg_types[0]) {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="repeat takes a VARCHAR string",
+        )
+      }
+      if !integer_argument_type(arg_types[1]) {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="repeat's count must be an integer",
+        )
+      }
+      Varchar
     }
     "typeof" => Varchar
     // Fuzzy string distance. DuckDB 2.0.1 binds these only for VARCHAR arguments -- an INTEGER
@@ -456,6 +593,76 @@ pub fn scalar_type(
           raise EngineError::NotSupported(
             feature="scalar function: list functions",
             detail=name + " takes a LIST; " + other.sql_name() + " is not one",
+          )
+      }
+    }
+    // LIST_VALUE is variadic: every argument becomes one element of a LIST. The element type
+    // is the common type of the arguments, with the untyped NULL adopting the others. Nested
+    // lists unify their element types the same way, so `LIST_VALUE([1], [NULL])` is
+    // INTEGER[][] rather than a refusal -- oracle-checked against DuckDB 2.0.1.
+    "list_value" => LogicalType::List(list_value_element_type(arg_types))
+    // STRING_SPLIT / STR_SPLIT: a VARCHAR split on a literal separator, as a VARCHAR LIST.
+    // DuckDB has a two-argument VARCHAR overload; anything else is refused rather than
+    // coerced. An empty separator splits into characters; a NULL separator answers the whole
+    // string as the only element (oracle-checked, `string_split('abc', NULL)` is `[abc]`).
+    "string_split" | "str_split" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function: list functions",
+          detail=name + " takes exactly two VARCHAR arguments",
+        )
+      }
+      match arg_types[0] {
+        Varchar | Null | Unknown => ()
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail=name +
+              " takes a VARCHAR string; " +
+              other.sql_name() +
+              " is not one",
+          )
+      }
+      match arg_types[1] {
+        Varchar | Null | Unknown => List(Varchar)
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail=name +
+              " takes a VARCHAR separator; " +
+              other.sql_name() +
+              " is not one",
+          )
+      }
+    }
+    // LIST_WHERE(list, mask): the mask selects positions, so the result keeps the list's own
+    // element type (its length is the MASK's length, not the list's). DuckDB types either
+    // untyped-NULL argument as the NULL logical type and answers NULL.
+    "list_where" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function: list functions",
+          detail=name + " takes exactly two arguments: LIST, LIST",
+        )
+      }
+      match (arg_types[0], arg_types[1]) {
+        (Null | Unknown, _) | (_, Null | Unknown) => Null
+        (List(inner), List(Boolean)) | (List(inner), List(Null)) => List(inner)
+        (List(_), other) =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail=name +
+              " takes a BOOLEAN mask; " +
+              other.sql_name() +
+              " is not one",
+          )
+        (other, _) =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail=name +
+              " takes a LIST as its first argument; " +
+              other.sql_name() +
+              " is not one",
           )
       }
     }
@@ -806,6 +1013,13 @@ fn scalar_apply_typed(
       }
       Scalar::String(out)
     }
+    "like operator" => like_value(args, false, "operator: LIKE")
+    "ilike operator" => like_value(args, true, "operator: ILIKE")
+    "glob operator" => glob_value(args)
+    "chr" => chr_value(args)
+    "repeat" => repeat_value(args)
+    "overlay" => overlay_value(args)
+    "substring" | "substr" => substring_value(args)
     "trim" => trim_value(args, true, true)
     "ltrim" => trim_value(args, true, false)
     "rtrim" => trim_value(args, false, true)
@@ -911,6 +1125,12 @@ fn scalar_apply_typed(
         }
       }
     }
+    // LIST_VALUE collects its already-evaluated arguments as one LIST. The binder has already
+    // decided the element type, so no coercion happens here; a mixed-type call was refused
+    // there rather than being silently stored under one element type.
+    "list_value" => Scalar::List(args)
+    "list_where" => list_where_apply(args)
+    "string_split" | "str_split" => string_split_apply(args)
     // `list_has_any`/`list_has_all`: a NULL list answers NULL; otherwise the elements are
     // matched as values, never through `=`, so NULL elements never match.
     "list_has_any" | "array_has_any" =>
@@ -980,5 +1200,87 @@ fn character_at(text : String, index : Int64) -> String raise EngineError {
     ""
   } else {
     characters[position.to_int()].to_string()
+  }
+}
+
+///|
+/// The element type of `LIST_VALUE(...)`: the common type of every argument.
+///
+/// The untyped NULL contributes nothing, and two LIST types unify their element types instead
+/// of being refused, which is what makes `LIST_VALUE([1], [NULL])` INTEGER[][]. A pair with no
+/// common type is refused by name: DuckDB coerces (e.g. INTEGER and DECIMAL), and this engine
+/// would rather say so than silently store a value under a type it does not have.
+fn list_value_element_type(
+  types : Array[LogicalType],
+) -> LogicalType raise EngineError {
+  let mut found = LogicalType::Null
+  for type_ in types {
+    found = unify_list_value_element(found, type_)
+  }
+  found
+}
+
+///|
+fn unify_list_value_element(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType raise EngineError {
+  if left == LogicalType::Null {
+    return right
+  }
+  if right == LogicalType::Null {
+    return left
+  }
+  if left == right {
+    return left
+  }
+  match (left, right) {
+    (List(left_inner), List(right_inner)) =>
+      LogicalType::List(unify_list_value_element(left_inner, right_inner))
+    _ =>
+      raise EngineError::NotSupported(
+        feature="scalar function: list functions",
+        detail="LIST_VALUE arguments must share one element type; DuckDB coerces " +
+          left.sql_name() +
+          " and " +
+          right.sql_name() +
+          " to a common type and this engine refuses rather than coerce",
+      )
+  }
+}
+
+///|
+/// `list_where(list, mask)`: the elements of `list` whose position the mask selects.
+///
+/// Oracle-checked against DuckDB 2.0.1. The MASK decides the result length: it is walked from
+/// its first element, a selected position beyond the end of the list contributes NULL, and an
+/// unselected position contributes nothing -- so a shorter mask truncates the list and a longer
+/// one can extend it with NULL. A NULL mask element is an invalid-input error (DuckDB: "NULLs
+/// are not allowed as list elements in the second input parameter"); a NULL list or mask
+/// answers NULL. A non-BOOLEAN mask was refused at bind time.
+fn list_where_apply(args : Array[Scalar]) -> Scalar raise EngineError {
+  match (args[0], args[1]) {
+    (List(values), List(mask)) => {
+      let out : Array[Scalar] = []
+      let mut i = 0
+      while i < mask.length() {
+        match mask[i] {
+          Bool(true) =>
+            out.push(if i < values.length() { values[i] } else { Scalar::Null })
+          Bool(false) => ()
+          Null =>
+            raise EngineError::InvalidInput(
+              message="NULLs are not allowed as list elements in the second input parameter.",
+            )
+          _ =>
+            raise EngineError::InvalidInput(
+              message="list_where requires a BOOLEAN mask",
+            )
+        }
+        i = i + 1
+      }
+      Scalar::List(out)
+    }
+    _ => Scalar::Null
   }
 }

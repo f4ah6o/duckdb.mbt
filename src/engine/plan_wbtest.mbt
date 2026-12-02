@@ -232,28 +232,19 @@ test "promotion: wide and scaled types are not narrowed" {
 }
 
 ///|
-/// Arithmetic over an aggregate is refused, explicitly.
+/// Arithmetic over an aggregate is evaluated on the aggregate's result.
 ///
-/// `SUM(a) + 1` is not implemented: the aggregate path accepts bare aggregates and grouping keys,
-/// not expressions over them. DuckDB supports it, so this is a real gap -- and it must be a
-/// structured error, not a silently wrong answer.
-///
-/// Found while trying to assert the promotion fix end to end: the query that would have proved it
-/// cannot run yet, which is worth recording as the gap it is.
-test "aggregate expression is refused rather than answered wrongly" {
+/// `SUM(a) + 1` lifts the aggregate out of the expression and runs the arithmetic on its result.
+/// This used to be an explicit refusal: SUM over an integer column is HUGEINT, and only 64-bit
+/// integer arithmetic existed. HUGEINT arithmetic is now checked 128-bit arithmetic, so the
+/// query answers 7 (3 + 1 + 2, NULL excluded, +1) instead of refusing.
+test "aggregate expression is evaluated on the aggregate's result" {
   let db = plan_fixture()
   match db.execute("select sum(a) + 1 as total from t") {
-    Ok(_) => fail("an unsupported aggregate expression was accepted")
-    // The aggregate is now lifted out of the expression (so `abs(SUM(a))` answers), which leaves
-    // the real gap exposed: SUM over an integer column is HUGEINT, and only 64-bit integer
-    // arithmetic is implemented. The refusal names that instead of blaming the aggregate's
-    // position in the select list, which was never the problem.
+    Ok(output) => inspect(render(output), content="7")
     Err(error) =>
-      inspect(
-        error.message(),
-        content=(
-          #|arithmetic over HUGEINT or DECIMAL is not supported: only 64-bit integer arithmetic is implemented; this operand is an exact 128-bit or fixed-point value and is never routed through DOUBLE
-        ),
+      fail(
+        "an implemented aggregate expression was refused: " + error.message(),
       )
   }
 }

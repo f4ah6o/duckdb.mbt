@@ -23,6 +23,8 @@ pub(all) enum BoundExpr {
   BCast(BoundExpr, LogicalType)
   /// `TRY_CAST`: a cast that answers NULL where the conversion fails.
   BTryCast(BoundExpr, LogicalType)
+  /// `TRY(expr)`: the inner expression's value, or NULL where a runtime value error occurred.
+  BTry(BoundExpr, LogicalType)
   BIsNull(BoundExpr, Bool)
   /// `a IS [NOT] DISTINCT FROM b`. The flag is true for the NOT spelling, matching IsNull's.
   BIsDistinct(BoundExpr, BoundExpr, Bool)
@@ -34,6 +36,14 @@ pub(all) enum BoundExpr {
   BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
   /// A LIST literal: element expressions and the LIST type they produce.
   BList(Array[BoundExpr], LogicalType)
+  /// A STRUCT literal: field names, their bound values, and the STRUCT type they produce.
+  ///
+  /// Both `{'a': 1}` and `struct_pack(a := 1)` arrive here, so the two spellings cannot end up
+  /// with different field order or different types.
+  BStruct(Array[(String, BoundExpr)], LogicalType)
+  /// A field read from a STRUCT value: the base expression, the field INDEX, and the field's
+  /// type. The index is resolved here, so execution never searches by name.
+  BStructField(BoundExpr, Int32, LogicalType)
   /// A scalar call with resolved arguments and a decided result type.
   BCall(String, Array[BoundExpr], LogicalType)
   /// `unnest(list)`: bound for its TYPE, but expanded by the unnest operator and never by
@@ -69,12 +79,15 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BBinary(_, _, _, type_) => type_
     BCast(_, type_) => type_
     BTryCast(_, type_) => type_
+    BTry(_, type_) => type_
     BIsNull(_, _) => Boolean
     BIsDistinct(_, _, _) => Boolean
     BNullIf(_, _, type_) => type_
     BCall(_, _, type_) => type_
     BCase(_, _, _, type_) => type_
     BList(_, type_) => type_
+    BStruct(_, type_) => type_
+    BStructField(_, _, type_) => type_
     BAggregate(_, _, _, _, _, type_) => type_
     BUnnest(_, type_) => type_
     BSequenceNext(_, type_) => type_
@@ -88,25 +101,32 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
   match expr {
     Literal(value~, logical_type~) =>
       BLiteral(value, if logical_type == Null { Null } else { logical_type })
-    Column(name~, ..) =>
+    Column(name~, qualifier~) =>
       match find_in_schema(schema, name) {
         Some(index) => BColumn(index, schema.types[index])
         None =>
-          // DuckDB exposes a hidden per-table rowid that this engine does not track. It is a
-          // real feature DuckDB has, so it is a named refusal rather than "no such column" --
-          // and it must not be answered with the scan position, which is not the row's identity
-          // after a DELETE or UPDATE.
-          if name.to_lower() == "rowid" {
-            raise EngineError::NotSupported(
-              feature="rowid",
-              detail="implicit row identifiers are not implemented; a table's internal row id is not tracked",
-            )
-          } else {
-            raise EngineError::Binder(
-              message="column '" +
-                name +
-                "' does not exist in the current scope",
-            )
+          // `s.child_stats`: when the name after the dot is not a column, DuckDB reads the name
+          // BEFORE the dot as a value and the one after it as a STRUCT field. Trying the plain
+          // column first is what keeps `t.col` meaning a qualified column reference.
+          match qualify_struct_field(schema, qualifier, name) {
+            Some(field) => field
+            None =>
+              // DuckDB exposes a hidden per-table rowid that this engine does not track. It is
+              // a real feature DuckDB has, so it is a named refusal rather than "no such
+              // column" -- and it must not be answered with the scan position, which is not
+              // the row's identity after a DELETE or UPDATE.
+              if name.to_lower() == "rowid" {
+                raise EngineError::NotSupported(
+                  feature="rowid",
+                  detail="implicit row identifiers are not implemented; a table's internal row id is not tracked",
+                )
+              } else {
+                raise EngineError::Binder(
+                  message="column '" +
+                    name +
+                    "' does not exist in the current scope",
+                )
+              }
           }
       }
     Unary(op~, operand~) => {
@@ -117,6 +137,15 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
           Boolean
         } else {
           raise EngineError::Binder(message="NOT requires a BOOLEAN operand")
+        }
+      } else if op == BitNot {
+        if integer_bit_width(inner_type) > 0 || inner_type == Null {
+          inner_type
+        } else {
+          raise EngineError::NotSupported(
+            feature="bitwise NOT over a non-integer",
+            detail=inner_type.sql_name() + " has no bitwise representation here",
+          )
         }
       } else {
         inner_type
@@ -137,8 +166,10 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         op,
         l.bound_type(),
         unsigned_integer_literal(l),
+        integer_literal_bound(l),
         r.bound_type(),
         unsigned_integer_literal(r),
+        integer_literal_bound(r),
       )
       let (left, right) = coerce_pair(op, l, r)
       BBinary(op, left, right, result_type)
@@ -201,7 +232,66 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       let inner = list_element_type(bound.map(b => b.bound_type()))
       BList(bound, LogicalType::List(inner))
     }
+    StructLiteral(fields~) => {
+      // Duplicate names are refused here, which is where DuckDB refuses them and with the same
+      // reason: two fields of one name would make rendering, typeof and field access disagree
+      // about which value a name means.
+      let seen : Array[String] = []
+      let bound : Array[(String, BoundExpr)] = []
+      let field_types : Array[StructField] = []
+      for field in fields {
+        let (name, expr) = field
+        let lower = name.to_lower()
+        if seen.contains(lower) {
+          raise EngineError::Binder(
+            message="Duplicate named argument \"" +
+              name +
+              "\" in function call to \"struct_pack\"",
+          )
+        }
+        seen.push(lower)
+        let value = bind_expr(schema, expr)
+        field_types.push({ name, type_: value.bound_type(), })
+        bound.push((name, value))
+      }
+      BStruct(bound, LogicalType::Struct(field_types))
+    }
+    FieldAccess(expr~, field~) => {
+      let base = bind_expr(schema, expr)
+      match base.bound_type() {
+        Struct(fields) =>
+          match struct_field_index(fields, field) {
+            Some(index) => BStructField(base, index, fields[index].type_)
+            None =>
+              raise EngineError::Binder(
+                message="Could not find key \"" + field + "\" in struct",
+              )
+          }
+        other =>
+          raise EngineError::Binder(
+            message="field access '.' requires a STRUCT value, got " +
+              other.sql_name(),
+          )
+      }
+    }
     Call(name~, args~) => {
+      // `TRY(expr)` is an error-to-NULL wrapper, not a scalar function: it needs the inner
+      // expression's runtime failures, which only an execution node can intercept. Catching
+      // here also keeps the refusal for an unimplemented inner construct honest -- TRY must
+      // never turn a missing feature into a plausible NULL.
+      if name.to_lower() == "try" {
+        if args.length() != 1 {
+          raise EngineError::Binder(message="try takes exactly one argument")
+        }
+        let inner = bind_expr(schema, args[0])
+        if inner.contains_sequence() {
+          raise EngineError::NotSupported(
+            feature="TRY(expr) over a sequence-advancing expression",
+            detail="TRY evaluates its argument per row, and re-evaluating nextval/currval would advance the sequence a different number of times than DuckDB",
+          )
+        }
+        return BTry(inner, inner.bound_type())
+      }
       // `NULLIF(a, b)` is defined as `CASE WHEN a = b THEN NULL ELSE a END`, but the
       // comparison is the ordinary three-valued equality, so `NULLIF(1, NULL)` is 1 and
       // `NULLIF(NULL, 1)` is NULL without a second rule. Its result type is the FIRST
@@ -280,6 +370,31 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
                 ),
                 HugeInt,
               ),
+              Boolean,
+            )
+          // The unsigned types use their own maximum as the sentinel, oracle-checked:
+          // is_histogram_other_bin(255::UTINYINT) is true.
+          UTinyInt =>
+            BBinary(Eq, inner, BLiteral(Scalar::Int(255L), UTinyInt), Boolean)
+          USmallInt =>
+            BBinary(
+              Eq,
+              inner,
+              BLiteral(Scalar::Int(65535L), USmallInt),
+              Boolean,
+            )
+          UInteger =>
+            BBinary(
+              Eq,
+              inner,
+              BLiteral(Scalar::Int(4294967295L), UInteger),
+              Boolean,
+            )
+          UBigInt =>
+            BBinary(
+              Eq,
+              inner,
+              BLiteral(Scalar::UHugeInt(ubigint_max_value()), UBigInt),
               Boolean,
             )
           Decimal(width, scale) => {
@@ -431,7 +546,9 @@ fn case_result_type(
 ///
 /// DuckDB would coerce `[1, 2.5]` to a DECIMAL list. This engine has no coercion rule for list
 /// literals and will not invent one, so a mixture of two non-NULL types is refused. NULL
-/// elements adopt the other elements' type, which is what makes `[1, NULL]` well typed.
+/// elements adopt the other elements' type, which is what makes `[1, NULL]` well typed, and two
+/// nested LIST types unify their own element types, which is what makes `[[1], [NULL]]` an
+/// INTEGER[][] rather than a refusal (DuckDB 2.0.1 answers INTEGER[][]).
 fn list_element_type(
   types : Array[LogicalType],
 ) -> LogicalType raise EngineError {
@@ -443,14 +560,21 @@ fn list_element_type(
     if found == LogicalType::Null {
       found = type_
     } else if found != type_ {
-      raise EngineError::NotSupported(
-        feature="list literal with mixed element types",
-        detail="every element must have the same type; DuckDB coerces " +
-          found.sql_name() +
-          " and " +
-          type_.sql_name() +
-          " to a common type and this engine refuses rather than coerce",
-      )
+      match (found, type_) {
+        (List(left_inner), List(right_inner)) =>
+          found = LogicalType::List(
+            list_element_type([left_inner, right_inner]),
+          )
+        _ =>
+          raise EngineError::NotSupported(
+            feature="list literal with mixed element types",
+            detail="every element must have the same type; DuckDB coerces " +
+              found.sql_name() +
+              " and " +
+              type_.sql_name() +
+              " to a common type and this engine refuses rather than coerce",
+          )
+      }
     }
   }
   // A list of FLOAT would need DuckDB's shortest-FLOAT rendering, which is not the same as the
@@ -564,6 +688,8 @@ fn aggregate_result_type_from(
         Some(type_) =>
           match type_ {
             TinyInt | SmallInt | Integer | BigInt | HugeInt => HugeInt
+            // Oracle-checked: SUM(DECIMAL(p,s)) is DECIMAL(38,s), not the argument's width.
+            Decimal(_, scale) => Decimal(38, scale)
             other => other
           }
         None => BigInt
@@ -792,6 +918,44 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       })
       column_from_scalars(type_, out)
     }
+    BStruct(fields, type_) => {
+      let columns = fields.map(fn(field) raise EngineError {
+        let (_, expr) = field
+        eval_bound(rel, expr)
+      })
+      let names = fields.map(fn(field) {
+        let (name, _) = field
+        name
+      })
+      let rows = rel.row_count
+      let out : Array[Scalar] = Array::makei(rows, fn(i) {
+        Scalar::Struct(
+          Array::makei(names.length(), fn(k) {
+            (names[k], columns[k].value_at(i))
+          }),
+        )
+      })
+      column_from_scalars(type_, out)
+    }
+    BStructField(base, index, type_) => {
+      let column = eval_bound(rel, base)
+      let values : Array[Scalar] = Array::makei(rel.row_count, fn(i) {
+        // The field order in the value is the declared type's order, so the stored index is the
+        // whole lookup. A non-struct value or a short row answers NULL rather than inventing a
+        // field; neither can be produced by the binder.
+        match column.value_at(i) {
+          Struct(fields) =>
+            if index < fields.length() {
+              let (_, value) = fields[index]
+              value
+            } else {
+              Scalar::Null
+            }
+          _ => Scalar::Null
+        }
+      })
+      column_from_scalars(type_, values)
+    }
     BColumn(index, _) => rel.columns[index]
     BCall(name, args, type_) => {
       let columns = args.map(a => eval_bound(rel, a))
@@ -879,7 +1043,50 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       }
       column_from_scalars(target, values)
     }
+    BTry(inner, type_) => {
+      let rows = rel.row_count
+      let out : Array[Scalar] = Array::make(rows, Scalar::Null)
+      // Evaluate the inner expression ONE ROW AT A TIME so an error on one row does not NULL the
+      // others: in test_try_filter the erroring BIGINT row must be filtered out while the NULL
+      // rows remain NULL. A single-row relation reuses the ordinary evaluator instead of a
+      // second per-row expression walker, which keeps TRY's value semantics identical to the
+      // un-wrapped expression's.
+      for i = 0; i < rows; i = i + 1 {
+        let columns : Array[Column] = Array::makei(rel.columns.length(), fn(c) {
+          column_from_scalars(rel.types[c], [rel.columns[c].value_at(i)])
+        })
+        // Built as a struct rather than through Relation::from_columns: a query with no FROM
+        // has no columns but still has one row, and from_columns would derive row_count 0.
+        let single : Relation = {
+          names: rel.names,
+          types: rel.types,
+          columns,
+          row_count: 1,
+        }
+        // Only a runtime VALUE failure becomes NULL. NotSupported/Internal/Binder propagate:
+        // answering NULL for an unimplemented construct would dress a missing feature as a
+        // value, which is exactly what TRY_CAST already refuses to do.
+        let value : Scalar? = Some(eval_bound(single, inner).value_at(0)) catch {
+          EngineError::Conversion(_) => None
+          EngineError::InvalidInput(_) => None
+          error => raise error
+        }
+        match value {
+          Some(v) => out[i] = v
+          None => ()
+        }
+      }
+      column_from_scalars(type_, out)
+    }
     BUnary(op, operand, type_) => {
+      // DuckDB refuses to negate an unsigned value even when it is zero: the result would leave
+      // the type's range, and there is no negative zero in an integer type. This is a value
+      // error (InvalidInput), not a missing feature.
+      if op == Negate && is_unsigned_type(type_) {
+        raise EngineError::InvalidInput(
+          message="out of range: negation of an unsigned value",
+        )
+      }
       let column = eval_bound(rel, operand)
       let values : Array[Scalar] = []
       for i = 0; i < rel.row_count; i = i + 1 {
@@ -898,6 +1105,7 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
             eval_bound(rel, left),
             value,
             true,
+            type_,
           )
           match constant {
             Some(column) => Some(column)
@@ -913,7 +1121,7 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
         None => {
           let l = eval_bound(rel, left)
           let r = eval_bound(rel, right)
-          match binary_column_fast(op, l, r) {
+          match binary_column_fast(op, l, r, type_) {
             Some(column) => column
             None => {
               let values : Array[Scalar] = []
@@ -959,6 +1167,21 @@ fn coerce_pair(
   if lt == rt || lt == Null || rt == Null {
     return (l, r)
   }
+  // Two structs that differ only in a NULL field type compare after the narrower one adopts the
+  // wider type. The cast changes no value (type_cast_is_exact), which is what makes the pair
+  // comparable at all; any other struct pair falls through and the result type refuses it.
+  match (lt, rt) {
+    (Struct(_), Struct(_)) =>
+      if type_cast_is_exact(lt, rt) {
+        // The LEFT side is the narrower one, so it adopts the right's type.
+        return (BCast(l, rt), r)
+      } else if type_cast_is_exact(rt, lt) {
+        return (l, BCast(r, lt))
+      } else {
+        return (l, r)
+      }
+    _ => ()
+  }
   if !(lt.is_numeric() && rt.is_numeric()) {
     return (l, r)
   }
@@ -991,6 +1214,22 @@ fn coerce_pair(
   let left = if lt == common { l } else { BCast(l, common) }
   let right = if rt == common { r } else { BCast(r, common) }
   (left, right)
+}
+
+///|
+/// Whether a bound expression is an integer literal of any sign. The bitwise operators bind
+/// such a literal as the other operand's integer type, so `1::TINYINT | 1` stays TINYINT.
+fn integer_literal_bound(expr : BoundExpr) -> Bool {
+  match expr {
+    BLiteral(value, _) =>
+      match value {
+        Scalar::Int(_) => true
+        Scalar::HugeInt(_) => true
+        Scalar::UHugeInt(_) => true
+        _ => false
+      }
+    _ => false
+  }
 }
 
 ///|
@@ -1092,7 +1331,8 @@ fn arithmetic_column_int(
   column : Column,
   literal : Int64,
   literal_on_right : Bool,
-) -> Column? {
+  result_type : LogicalType,
+) -> Column? raise EngineError {
   if !literal_on_right {
     // Integer subtraction, division and modulo are not commutative, and a left-hand literal is
     // rare enough that the general path can keep it.
@@ -1108,17 +1348,20 @@ fn arithmetic_column_int(
       let out = Array::makei(n, fn(_) { 0 })
       for i = 0; i < n; i = i + 1 {
         let cell = values[i].to_int64()
-        out[i] = match op {
-          Add => (cell + literal).to_int()
-          Subtract => (cell - literal).to_int()
-          Multiply => (cell * literal).to_int()
-          Modulo => (cell % literal).to_int()
+        // The constant path must apply the same range check as the general path: a wrapped
+        // INT32 result here would be a plausible wrong value (and TRY would not see an error).
+        let value = match op {
+          Add => checked_add(cell, literal)
+          Subtract => checked_sub(cell, literal)
+          Multiply => checked_mul(cell, literal)
+          Modulo => if literal == 0L { return None } else { cell % literal }
           _ => return None
         }
+        out[i] = integer_range_checked(value, result_type).to_int()
       }
       Some(
         Column::from_data_with_validity(
-          Integer,
+          result_type,
           ColumnData::Int32(FixedArray::from_array(out)),
           window_validity(column, n),
         ),
@@ -1159,6 +1402,7 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
     BBinary(_, left, right, _) =>
       left.contains_sequence() || right.contains_sequence()
     BCast(inner, _) | BTryCast(inner, _) => inner.contains_sequence()
+    BTry(inner, _) => inner.contains_sequence()
     BIsNull(inner, _) => inner.contains_sequence()
     BIsDistinct(left, right, _) =>
       left.contains_sequence() || right.contains_sequence()
@@ -1174,6 +1418,14 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
       in_else
     }
     BList(elements, _) => elements.iter().any(fn(e) { e.contains_sequence() })
+    BStruct(fields, _) =>
+      fields
+      .iter()
+      .any(fn(field) {
+        let (_, value) = field
+        value.contains_sequence()
+      })
+    BStructField(base, _, _) => base.contains_sequence()
     BCall(_, args, _) => args.iter().any(fn(a) { a.contains_sequence() })
     BUnnest(operand, _) => operand.contains_sequence()
     BAggregate(_, arg, extra, _, order_by, _) => {
@@ -1190,5 +1442,61 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
         .any(fn(key) { key.bound.contains_sequence() })
       in_arg || in_extra || in_order
     }
+  }
+}
+
+///|
+/// The index of `name` among a struct type's fields, matched case-insensitively.
+///
+/// DuckDB matches identifiers case-insensitively, and a field name is an identifier for this
+/// purpose: {'A': 1}.a reads the same field as .A (oracle-checked against 2.0.1). The index is
+/// what the bound node stores, so execution never compares names per row.
+fn struct_field_index(fields : Array[StructField], name : String) -> Int32? {
+  let lower = name.to_lower()
+  for i = 0; i < fields.length(); i = i + 1 {
+    if fields[i].name.to_lower() == lower {
+      return Some(i)
+    }
+  }
+  None
+}
+
+///|
+/// Resolve `base.field` as a STRUCT field read when `base` is a column of STRUCT type.
+///
+/// Answers None when `base` is not a column, or is a column of another type, so the caller can
+/// report the ordinary missing-column error. A base that IS a struct but has no such field is a
+/// different error -- the key is missing from a type that exists -- and it is raised here with
+/// DuckDB's own wording rather than flattened into "no such column".
+fn qualify_struct_field(
+  schema : Schema,
+  qualifier : String?,
+  name : String,
+) -> BoundExpr? raise EngineError {
+  let base_name = match qualifier {
+    Some(value) => value
+    None => return None
+  }
+  let index = match find_in_schema(schema, base_name) {
+    Some(found) => found
+    None => return None
+  }
+  match schema.types[index] {
+    Struct(fields) =>
+      match struct_field_index(fields, name) {
+        Some(field) =>
+          Some(
+            BStructField(
+              BColumn(index, schema.types[index]),
+              field,
+              fields[field].type_,
+            ),
+          )
+        None =>
+          raise EngineError::Binder(
+            message="Could not find key \"" + name + "\" in struct",
+          )
+      }
+    _ => None
   }
 }

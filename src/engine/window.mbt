@@ -92,6 +92,14 @@ fn contains_window(expr : Expr) -> Bool {
       in_else
     }
     ListLiteral(elements~) => elements.iter().any(fn(e) { contains_window(e) })
+    StructLiteral(fields~) =>
+      fields
+      .iter()
+      .any(fn(field) {
+        let (_, value) = field
+        contains_window(value)
+      })
+    FieldAccess(expr~, ..) => contains_window(expr)
     Unnest(operand~) => contains_window(operand)
     Aggregate(arg~, extra~, order_by~, ..) => {
       let in_arg = match arg {
@@ -183,6 +191,15 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
     }
     ListLiteral(elements~) =>
       ListLiteral(elements=elements.map(fn(e) { lift_window_expr(e, found) }))
+    StructLiteral(fields~) =>
+      StructLiteral(
+        fields=fields.map(fn(field) {
+          let (name, value) = field
+          (name, lift_window_expr(value, found))
+        }),
+      )
+    FieldAccess(expr~, field~) =>
+      FieldAccess(expr=lift_window_expr(expr, found), field~)
     Unnest(operand~) => Unnest(operand=lift_window_expr(operand, found))
     Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
       let lifted_arg = match arg {

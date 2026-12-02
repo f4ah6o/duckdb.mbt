@@ -5,684 +5,14 @@
     "commit": "8d78114e90a53823803660bf821f6073ac87da8c"
   },
   "corpus": {
-    "files": 104,
-    "judged": 1995,
-    "pass": 1341,
+    "files": 123,
+    "judged": 2504,
+    "pass": 1940,
     "mismatch": 0,
-    "unsupported": 654,
-    "skip": 908
+    "unsupported": 564,
+    "skip": 1077
   },
   "rootCauses": [
-    {
-      "feature": "parse: unexpected trailing input",
-      "casesUnlocked": 163,
-      "files": [
-        "list_stats.test",
-        "list_where.test",
-        "select_star_like.test",
-        "test_glob.test",
-        "test_ilike.test",
-        "test_ilike_escape.test",
-        "test_like.test",
-        "test_like_escape.test",
-        "test_similar_to.test",
-        "variant_cast_stats.test"
-      ],
-      "cases": [
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(i, j) FROM integers, selections order by all"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "select g, list_where(l, s) l from lists, bools"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * LIKE 'col%' FROM integers"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * NOT LIKE 'col%' FROM integers"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * ILIKE 'COL%' FROM integers"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * SIMILAR TO '.*col.*' FROM integers"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * EXCLUDE (col1) SIMILAR TO '.*col.*' FROM integers"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * LIKE '\\_%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * NOT LIKE '\\_%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * ILIKE '\\_NUM%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * NOT ILIKE '\\_NUM%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'aaa' GLOB 'bbb'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'aaa' GLOB 'aaa'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'aaa' GLOB '*'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'aaa' GLOB '*a'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'aaa' GLOB '*b'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'aaa' GLOB 'a*'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'aaa' GLOB 'b*'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'aaa' GLOB 'a?a'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'aaa' GLOB 'a?'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'aaa' GLOB '??*'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'aaa' GLOB '????*'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'ababac' GLOB '*abac'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '3' GLOB '[0-9]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'a' GLOB '[0-9]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'a' GLOB '[a-]', '-' GLOB '[a-]', 'b' GLOB '[a-]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '012' GLOB '[0-9][0-9][0-9]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '012' GLOB '[0-9][0-9][0-9]a'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '012a' GLOB '[0-9][0-9][0-9]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'b3' GLOB '[abc0-9][abc0-9]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'd3' GLOB '[abc0-9][abc0-9]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'a' GLOB '[!0-9]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '1' GLOB '[!0-9]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '*' GLOB '\\*'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'a' GLOB '\\*'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '\\' GLOB '\\\\'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'a' GLOB '\\\\'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '3]' GLOB '[]3][]]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '3]' GLOB '[]3][]]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '3' GLOB '[3'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '3' GLOB '[3-'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '3' GLOB '\\\\'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '3' GLOB '\\'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '3' GLOB '3***'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '1245' GLOB '**1***2*******4*5***'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'aaaaaaaaaaaaaaaaaaaaaaa' GLOB '*a'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '?' GLOB '[?]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '3' GLOB '[?]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '*' GLOB '[*]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '3' GLOB '[*]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '6' GLOB '[1-35-7]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '4' GLOB '[1-35-7]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT '4' GLOB '['"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'abac' GLOB '*a[bc]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'abad' GLOB '*a[bc]'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'xx*' GLOB '*\\*'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'xxa' GLOB '*\\*'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'ab' GLOB '*?'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT 'abc' GLOB '*['"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT s FROM strings WHERE s GLOB 'ab*'"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT s FROM strings WHERE 'aba' GLOB pat"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT s FROM strings WHERE s GLOB pat"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'aaa' ILIKE 'bbb'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'aaa' ILIKE 'aAa'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'aaa' ILIKE '%'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'aaa' ILIKE '%A'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'aaa' ILIKE '%b'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'aaa' ILIKE 'A%'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'aaa' ILIKE 'b%'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'aaa' ILIKE 'A_a'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'aaa' ILIKE 'a_'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'aaa' ILIKE '__%'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'aaa' ILIKE '____%'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'ababac' ILIKE '%abac'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'ababac' ILIKE '%%%aBac'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'ababac' ILIKE 'abab%%%%%'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'ababac' ILIKE '%%%a%%%b%%a%b%%%%%a%c%%'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'ababac' ILIKE '%%%a%%%b%%a%b%%%%%a%d%%'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT s FROM strings WHERE s LIKE 'ab%'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT s FROM strings WHERE 'aba' ILIKE pat"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT s FROM strings WHERE s ILIKE pat"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'MÜHLEISEN' ILIKE 'mühleisen'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT s FROM unicode_strings WHERE s ILIKE pat"
-        },
-        {
-          "file": "test_ilike_escape.test",
-          "sql": "select 'a%c' ilike 'a$%C' escape '$';"
-        },
-        {
-          "file": "test_ilike_escape.test",
-          "sql": "select 'A%C' ilike 'a$%c' escape '$';"
-        },
-        {
-          "file": "test_ilike_escape.test",
-          "sql": "select 'a%c' ilike 'a$%C' escape '/';"
-        },
-        {
-          "file": "test_ilike_escape.test",
-          "sql": "select NULL ilike 'a$%C' escape '/';"
-        },
-        {
-          "file": "test_ilike_escape.test",
-          "sql": "select 'a%c' ilike NULL escape '$';"
-        },
-        {
-          "file": "test_ilike_escape.test",
-          "sql": "select 'a%c' ilike 'a$%C' escape NULL;"
-        },
-        {
-          "file": "test_ilike_escape.test",
-          "sql": "SELECT str ILIKE pat ESCAPE '$' FROM tbl"
-        },
-        {
-          "file": "test_ilike_escape.test",
-          "sql": "SELECT NULL ILIKE pat ESCAPE '$' FROM tbl"
-        },
-        {
-          "file": "test_ilike_escape.test",
-          "sql": "SELECT str ILIKE NULL ESCAPE '$' FROM tbl"
-        },
-        {
-          "file": "test_ilike_escape.test",
-          "sql": "SELECT str ILIKE pat ESCAPE NULL FROM tbl"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'aaa' LIKE 'bbb'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'aaa' LIKE 'abab'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'aaa' LIKE 'aaa'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'aaa' LIKE '%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'aaa' LIKE '%a'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'aaa' LIKE '%b'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'aaa' LIKE 'a%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'aaa' LIKE 'b%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'aaa' LIKE 'a_a'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'aaa' LIKE 'a_'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'aaa' LIKE '__%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'aaa' LIKE '____%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'ababac' LIKE '%abac'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'ababac' LIKE '%%%abac'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'ababac' LIKE 'abab%%%%%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'ababac' LIKE '%%%a%%%b%%a%b%%%%%a%c%%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'ababac' LIKE '%%%a%%%b%%a%b%%%%%a%d%%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'aabbccc' LIKE '%aa%bb%cc'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE ''"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE '%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE 'zebra'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE 'zebra elephant tiger horse'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE 'zebra elephant tiger horse%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE '%zebra elephant tiger horse%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE '%zebra elephant tiger horse blabla'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE 'zebra elephant tiger horse blabla%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE 'zebra%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE '%horse'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE 'zebra%elephant%horse'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE 'zebra%elephant%tiger%horse'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE '%zebra%elephant%tiger%horse'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE 'zebra%elephant%tiger%horse%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE '%zebra%elephant%tiger%horse%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE '%%zebra %%%ele%phan%t t%ig%er% horse%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE 'zebra%tiger%horse'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' LIKE 'zebra%tiger%elephant%horse'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT s FROM strings WHERE s LIKE 'ab%'"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT s FROM strings WHERE 'aba' LIKE pat"
-        },
-        {
-          "file": "test_like.test",
-          "sql": "SELECT s FROM strings WHERE s LIKE pat"
-        },
-        {
-          "file": "test_like_escape.test",
-          "sql": "SELECT '%++' LIKE '*%++' ESCAPE '*';"
-        },
-        {
-          "file": "test_like_escape.test",
-          "sql": "SELECT '\\' LIKE '\\\\' ESCAPE '\\';"
-        },
-        {
-          "file": "test_like_escape.test",
-          "sql": "SELECT '\\\\' LIKE '\\\\' ESCAPE '\\';"
-        },
-        {
-          "file": "test_like_escape.test",
-          "sql": "SELECT '%' LIKE '*%' ESCAPE '*';"
-        },
-        {
-          "file": "test_like_escape.test",
-          "sql": "SELECT '_ ' LIKE '*_ ' ESCAPE '*';"
-        },
-        {
-          "file": "test_like_escape.test",
-          "sql": "SELECT ' a ' LIKE '*_ ' ESCAPE '*';"
-        },
-        {
-          "file": "test_like_escape.test",
-          "sql": "SELECT '%_' LIKE '%_' ESCAPE '';"
-        },
-        {
-          "file": "test_like_escape.test",
-          "sql": "SELECT s FROM strings WHERE pat LIKE 'a*%' ESCAPE '*';"
-        },
-        {
-          "file": "test_like_escape.test",
-          "sql": "SELECT s FROM strings WHERE 'aba' LIKE pat ESCAPE '*';"
-        },
-        {
-          "file": "test_like_escape.test",
-          "sql": "SELECT s FROM strings WHERE s LIKE pat ESCAPE '*';"
-        },
-        {
-          "file": "test_like_escape.test",
-          "sql": "select 'a' like 'a' escape NULL;"
-        },
-        {
-          "file": "test_like_escape.test",
-          "sql": "SELECT 'abc' LIKE 'abc%%' ESCAPE '%', 'abc%' LIKE 'abc%%' ESCAPE '%'"
-        },
-        {
-          "file": "test_like_escape.test",
-          "sql": "SELECT 'xyz' LIKE 'abc#' ESCAPE '#'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'bbb'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'aaa'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '.*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'a.*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '.*a'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '.*b'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'b.*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'a[a-z]a'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'a[a-z]{2}'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'a[a-z].*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '[a-z][a-z].*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '[a-z]{3}'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '^a'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT s FROM strings WHERE s SIMILAR TO 'ab.*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT s FROM strings WHERE 'aba' SIMILAR TO p"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT s FROM strings WHERE s SIMILAR TO p"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT stats(n::VARIANT) s FROM t LIMIT 1);"
-        }
-      ]
-    },
     {
       "feature": "scalar function: path parsing",
       "casesUnlocked": 116,
@@ -1159,320 +489,361 @@
       ]
     },
     {
-      "feature": "parse: expected )",
-      "casesUnlocked": 39,
+      "feature": "scalar function",
+      "casesUnlocked": 84,
       "files": [
-        "overlay.test",
-        "select_star_like.test",
-        "test_format.test",
-        "test_format_extensions.test",
-        "test_printf.test",
-        "test_substring_utf8.test"
-      ],
-      "cases": [
-        {
-          "file": "overlay.test",
-          "sql": "SELECT OVERLAY('abcdef' PLACING 'XX' FROM 3)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('abcdef' PLACING 'XXX' FROM 2)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('abcdef' PLACING 'XX' FROM 3 FOR 2)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('abcdef' PLACING 'XX' FROM 3 FOR 0)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('abcdef' PLACING 'Z' FROM 3 FOR 10)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay(NULL PLACING 'XX' FROM 2)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('abcdef' PLACING NULL FROM 2)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('33333rce' placing 'resou' from 1);"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('33333rce' placing 'resou' from 0);"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('33333rce' placing 'resou' from -1);"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('33333rce' placing 'resou' from -100);"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('33333rce' placing 'resou' from 1 FOR -1);"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('33333rce' placing 'resou' from 1 FOR -100);"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('café' placing 'X' from 4)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('café' placing 'X' from 4 for 1)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('hello🌍world' placing 'X' from 6)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('hello🌍world' placing 'X' from 6 for 1)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('日本語テスト' placing 'XX' from 3)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('日本語テスト' placing 'XX' from 3 for 2)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('' placing 'abc' from 1)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('hello' placing '' from 3)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('' placing '' from 1)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('abc' placing 'X' from 10)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('abc' placing 'XY' from 5)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('abc' placing 'X' from 4)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('abc' placing 'X' from 2 for cast(null as bigint))"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('abcdef' placing 'XY' from 0 for 2)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('abcdef' placing 'XY' from -1 for 2)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay(s PLACING '__' FROM 2 FOR 2) FROM t"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT c2, c1 FROM ( SELECT * SIMILAR TO 'number(\\d+)' AS 'c\\1' FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end) )"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT val FROM ( SELECT * NOT LIKE '%number%' AS val FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end) )"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{} {} = {}', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{}', BLOB '\\x00hello')"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%.d', -123456789123456789123456789::HUGEINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%s %s = %s', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%s', BLOB '\\x01\\xa0')"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring(s from 1 for 7) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring(s from 10 for 7) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring(s from 15 for 7) FROM strings"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected character '{'",
-      "casesUnlocked": 31,
-      "files": [
-        "approx_top_k.test",
-        "decimal_division.test",
         "hash_func.test",
+        "list_concat.test",
         "list_has_any_and_has_all.test",
-        "list_unique.test",
-        "test_division_by_zero.test",
-        "test_format_extensions.test",
-        "test_hugeint_cast_from_floating_bounds.test",
+        "test_hugeint_auto_cast.test",
+        "test_least_greatest.test",
         "test_right.test",
-        "test_substring_utf8.test"
+        "test_scalar_executor.test",
+        "test_substring_utf8.test",
+        "test_uhugeint_auto_cast.test"
       ],
       "cases": [
         {
-          "file": "approx_top_k.test",
-          "sql": "SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::{type}, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(10::{type}, 4::DECIMAL(1,0), 0), typeof(decimal_division(10::{type}, 4::DECIMAL(1,0), 0));"
+          "file": "hash_func.test",
+          "sql": "SELECT s, HASH(s) FROM structs"
         },
         {
           "file": "hash_func.test",
-          "sql": "SELECT HASH(NULL::{datatype});"
+          "sql": "SELECT li, HASH(li) FROM lists"
         },
         {
           "file": "hash_func.test",
-          "sql": "CREATE TABLE structs AS  SELECT * FROM (VALUES   ({'i': 5, 's': 'string'}),   ({'i': -2, 's': NULL}),   ({'i': NULL, 's': 'not null'}),   ({'i': NULL, 's': NULL}),   (NULL) ) tbl(s);"
+          "sql": "SELECT lg, HASH(lg) FROM lists"
+        },
+        {
+          "file": "hash_func.test",
+          "sql": "CREATE TABLE maps AS  SELECT * FROM (VALUES   (MAP([1], ['TGTA'])),   (MAP([1, 2], ['CGGT', 'CCTC'])),   (MAP([], [])),   (MAP([1, 2, 3], ['TCTA', NULL, 'CGGT'])),   (MAP([1, 2, 3, 4, 5], ['TGTA', 'CGGT', 'CCTC', 'TCTA', 'AGGG'])),   (NULL) ) tbl(m);"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([1, 2], [3, 4])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT array_cat([1, 2], [3, 4])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat(NULL, [3, 4])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([1, 2], NULL)"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([], [])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([], [3, 4])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([1, 2], [])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([1, 2], [3, 4], [5, 6])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([1, 2], [3, 4], [])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([1, 2], [], [5, 6])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([], [3, 4], [5, 6])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([], [], [5, 6])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([1, 2], [3, 4], [5, 6], [7, 8])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([1.000000, 2.000000]::float[], [3.000000, 4.000000]::double[])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([1.000000, 2.000000]::double[], [3.000000, 4.000000]::float[])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([NULL], [NULL])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([1, 2], [NULL])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([NULL], [3, 4])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([1, 2], [3, 4], [NULL])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([1, 2], [3, 4], NULL)"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat(NULL, [3, 4], [5, 6])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([[1, 2]], [[3, 4]])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([[1, 2]], [[3, 4]], [[5, 6]])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([[[1], [2]], [[3], [4]]], [[[5], [6]], [[7], [8]]])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([[[1], [2]], [[3], [4]]], [[[5], [6]], [[7], [8]]], [[[9], [10]], [[11], [12]]])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT i, list_concat(j, k) FROM lists"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT i, list_concat(j, k, j, k, j, k) FROM lists"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_append([1, 2], 3)"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_append([1, 2], NULL)"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_append(NULL, 3)"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT i, list_append(list_concat(j, k), i) FROM lists ORDER BY i;"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_prepend(1, [2, 3])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT array_prepend(1, [2, 3])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT array_push_back([1, 2], 3);"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT array_push_back(NULL, 3);"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT array_push_front([2, 3], 1);"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT array_push_front(NULL, 1);"
         },
         {
           "file": "list_has_any_and_has_all.test",
-          "sql": "select {f}(list_intersect(l1, l2), list_intersect(l2, l1)) from tbl;"
+          "sql": "select list_has_all(list_intersect(l1, l2), list_intersect(l2, l1)) from tbl;"
         },
         {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([1::{type}, NULL, 1::{type}])"
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_any(list_intersect(l1, l2), list_intersect(l2, l1)) from tbl;"
         },
         {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::{type}])"
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select array_has_all(list_intersect(l1, l2), list_intersect(l2, l1)) from tbl;"
         },
         {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([1::{type}])"
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select array_has_any(list_intersect(l1, l2), list_intersect(l2, l1)) from tbl;"
         },
         {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::{type} // 2::{type}, 7::{type} % 2::{type}"
+          "file": "test_hugeint_auto_cast.test",
+          "sql": "SELECT COS(100::HUGEINT)"
         },
         {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::{type} % 2::{type}"
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(1)"
         },
         {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT TRY(7::{type} // 0::{type}), TRY(7::{type} % 0::{type})"
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST('hello world')"
         },
         {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%,.f', {val}::double) = printf('%,d', {val}::bigint);"
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(1, 3)"
         },
         {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT TRY_CAST('{value}'::{type} AS {target})"
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(1, 3, 0)"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(1, 3, 0, 2, 7, 8, 10, 11, -100, 30)"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(1, 3, 0, 2, 7, 8, 10, 11, -100, 30, NULL)"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(NULL, 3, 0, 2, 7, 8, 10, 11, -100, 30, 1)"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT GREATEST(NULL, 1.0::FLOAT)"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(1.0, 10.0)"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST('hello', 'world')"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST('hello', 'world', 'blabla', 'tree')"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST('hello', 'world', 'blabla', 'tree')"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(DATE '1992-01-01', DATE '1994-02-02', DATE '1991-01-01')"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(DATE '1992-01-01', DATE '1994-02-02', DATE '1991-01-01', NULL)"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(TIMESTAMP '1992-01-01 13:45:21.890123', TIMESTAMP '1994-02-02 05:43:21', TIMESTAMP '1991-01-01 01:23:45')"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(TIMESTAMP '1992-01-01 13:45:21.890123', TIMESTAMP '1994-02-02 05:43:21', TIMESTAMP '1991-01-01 01:23:45', NULL)"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(i, j), GREATEST(i, j) FROM t1 ORDER BY i;"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(i, i + 1, j), GREATEST(i, i - 1, j) FROM t1 ORDER BY i;"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(i, 800, i + 1, 1000, j), GREATEST(i, -1000, i - 1, -700, j, -800) FROM t1 ORDER BY i;"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(i, 800, i + 1, 1000, j, NULL), GREATEST(i, -1000, i - 1, -700, j, -800) FROM t1 ORDER BY i;"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(i, j), GREATEST(i, j) FROM t1 WHERE j IS NOT NULL ORDER BY i;"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(REPEAT(i::VARCHAR, 20), j::VARCHAR) FROM t1;"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT greatest(CAST(52392441565678.308 AS DECIMAL(17,3)), CAST(52392441565678.308 AS DECIMAL(17,3)));"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT greatest(nextval('least_greatest_sequence'), nextval('least_greatest_sequence'));"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT least(nextval('least_greatest_sequence'), nextval('least_greatest_sequence'));"
         },
         {
           "file": "test_right.test",
-          "sql": "SELECT {FUN}('abcd', 0), {FUN}('abc', 1), {FUN}('abc', 2), {FUN}('abc', 3), {FUN}('abc', 4)"
+          "sql": "SELECT RIGHT('abcd', 0), RIGHT('abc', 1), RIGHT('abc', 2), RIGHT('abc', 3), RIGHT('abc', 4)"
         },
         {
           "file": "test_right.test",
-          "sql": "SELECT {FUN}('🦆ab', 0), {FUN}('🦆ab', 1), {FUN}('🦆ab', 2), {FUN}('🦆ab', 3), {FUN}('🦆ab', 4)"
+          "sql": "SELECT RIGHT('🦆ab', 0), RIGHT('🦆ab', 1), RIGHT('🦆ab', 2), RIGHT('🦆ab', 3), RIGHT('🦆ab', 4)"
         },
         {
           "file": "test_right.test",
-          "sql": "SELECT {FUN}('abcd', 0), {FUN}('abc', -1), {FUN}('abc', -2), {FUN}('abc', -3), {FUN}('abc', -4)"
+          "sql": "SELECT RIGHT('abcd', 0), RIGHT('abc', -1), RIGHT('abc', -2), RIGHT('abc', -3), RIGHT('abc', -4)"
         },
         {
           "file": "test_right.test",
-          "sql": "SELECT {FUN}('🦆ab', 0), {FUN}('🦆ab', -1), {FUN}('🦆ab', -2), {FUN}('🦆ab', -3), {FUN}('🦆ab', -4)"
+          "sql": "SELECT RIGHT('🦆ab', 0), RIGHT('🦆ab', -1), RIGHT('🦆ab', -2), RIGHT('🦆ab', -3), RIGHT('🦆ab', -4)"
         },
         {
           "file": "test_right.test",
-          "sql": "SELECT {FUN}(NULL, 0), {FUN}('abc', NULL), {FUN}(NULL, NULL)"
+          "sql": "SELECT RIGHT(NULL, 0), RIGHT('abc', NULL), RIGHT(NULL, NULL)"
         },
         {
           "file": "test_right.test",
-          "sql": "SELECT {FUN}(NULL, 0), {FUN}('🦆ab', NULL), {FUN}(NULL, NULL)"
+          "sql": "SELECT RIGHT(NULL, 0), RIGHT('🦆ab', NULL), RIGHT(NULL, NULL)"
         },
         {
           "file": "test_right.test",
-          "sql": "SELECT {FUN}(a, b) FROM strings"
+          "sql": "SELECT RIGHT(a, b) FROM strings"
         },
         {
           "file": "test_right.test",
-          "sql": "SELECT {FUN}(a, b) FROM strings"
+          "sql": "SELECT RIGHT(a, b) FROM strings"
         },
         {
           "file": "test_right.test",
-          "sql": "SELECT {FUN}(a, b) FROM strings"
+          "sql": "SELECT RIGHT(a, b) FROM strings"
+        },
+        {
+          "file": "test_scalar_executor.test",
+          "sql": "SELECT try_strptime(s, '%Y-%m-%d') FROM (VALUES ('2024-01-02'), ('invalid'), (NULL)) input(s);"
+        },
+        {
+          "file": "test_scalar_executor.test",
+          "sql": "SELECT make_timestamp(2024, 1, 2, 3, 4, 5);"
         },
         {
           "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, -4, 4) FROM strings"
+          "sql": "SELECT name FROM clusters WHERE length_grapheme(c) <> 1;"
         },
         {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, -1, -4) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, 0, -4) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, 0, 5) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, 5, -5) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, 5) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, -12345678, 12) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, -2147483648, 2) FROM strings"
+          "file": "test_uhugeint_auto_cast.test",
+          "sql": "SELECT COS(100::UHUGEINT)"
         }
       ]
     },
     {
       "feature": "scalar function: decimal division",
-      "casesUnlocked": 31,
+      "casesUnlocked": 41,
       "files": [
         "decimal_division.test"
       ],
@@ -1583,6 +954,46 @@
         },
         {
           "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1::TINYINT, 4.00);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1::SMALLINT, 4.00);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1::INTEGER, 4.00);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1::BIGINT, 4.00);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1::UTINYINT, 4.00);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1::USMALLINT, 4.00);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1::UINTEGER, 4.00);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1::UBIGINT, 4.00);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(10::HUGEINT, 4::DECIMAL(1,0), 0), typeof(decimal_division(10::HUGEINT, 4::DECIMAL(1,0), 0));"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(10::UHUGEINT, 4::DECIMAL(1,0), 0), typeof(decimal_division(10::UHUGEINT, 4::DECIMAL(1,0), 0));"
+        },
+        {
+          "file": "decimal_division.test",
           "sql": "SELECT decimal_division(x, y), typeof(decimal_division(x, y)), decimal_division(dx, dy), decimal_division(y, x) FROM cross_tier;"
         },
         {
@@ -1604,13 +1015,167 @@
       ]
     },
     {
-      "feature": "parse: unexpected character ':'",
-      "casesUnlocked": 29,
+      "feature": "arithmetic over HUGEINT or DECIMAL",
+      "casesUnlocked": 35,
+      "files": [
+        "decimal_arithmetic.test",
+        "decimal_mod.test",
+        "decimal_overflow_table.test",
+        "decimal_promotion.test",
+        "test_hugeint_auto_cast.test",
+        "test_uhugeint_auto_cast.test"
+      ],
+      "cases": [
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.1'::DECIMAL + '0.1'::DECIMAL"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.1'::DECIMAL + 1::INTEGER"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.5'::DECIMAL(4,4) + '0.5'::DECIMAL(4,4)"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.5'::DECIMAL(1,1) + '100.0'::DECIMAL(3,0)"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT ('0.5'::DECIMAL(1,1) + 10000)::VARCHAR,        ('0.54321'::DECIMAL(5,5) + 10000)::VARCHAR,        ('0.5432154321'::DECIMAL(10,10) + 10000)::VARCHAR,        ('0.543215432154321'::DECIMAL(15,15) + 10000::DECIMAL(20,15))::VARCHAR,        ('0.54321543215432154321'::DECIMAL(20,20) + 10000)::VARCHAR,        ('0.5432154321543215432154321'::DECIMAL(25,25) + 10000)::VARCHAR"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.5'::DECIMAL(1,1) + 1::TINYINT,        '0.5'::DECIMAL(1,1) + 1::SMALLINT,        '0.5'::DECIMAL(1,1) + 1::INTEGER,        '0.5'::DECIMAL(1,1) + 1::BIGINT,        '0.5'::DECIMAL(1,1) + 1::HUGEINT"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.5'::DECIMAL(1,1) + -1::TINYINT,        '0.5'::DECIMAL(1,1) + -1::SMALLINT,        '0.5'::DECIMAL(1,1) + -1::INTEGER,        '0.5'::DECIMAL(1,1) + -1::BIGINT,        '0.5'::DECIMAL(1,1) + -1::HUGEINT"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.5'::DECIMAL(1,1) - 1::TINYINT,        '0.5'::DECIMAL(1,1) - 1::SMALLINT,        '0.5'::DECIMAL(1,1) - 1::INTEGER,        '0.5'::DECIMAL(1,1) - 1::BIGINT,        '0.5'::DECIMAL(1,1) - 1::HUGEINT"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.5'::DECIMAL(1,1) - -1::TINYINT,        '0.5'::DECIMAL(1,1) - -1::SMALLINT,        '0.5'::DECIMAL(1,1) - -1::INTEGER,        '0.5'::DECIMAL(1,1) - -1::BIGINT,        '0.5'::DECIMAL(1,1) - -1::HUGEINT"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT d + 10000 FROM decimals;"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT d + '0.1'::DECIMAL, d + 10000 FROM decimals;"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.1'::DECIMAL * '10.0'::DECIMAL"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.1'::DECIMAL * '0.1'::DECIMAL"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.1'::DECIMAL * 10::INTEGER"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '5.0'::DECIMAL(4,3) * '5.0'::DECIMAL(4,3)"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '-5.0'::DECIMAL(4,3) * '5.0'::DECIMAL(4,3)"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT ('18.25'::DECIMAL(4,2) * '17.25'::DECIMAL(4,2))::VARCHAR"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.001'::DECIMAL * 100::TINYINT,        '0.001'::DECIMAL * 10000::SMALLINT,        '0.001'::DECIMAL * 1000000::INTEGER,        '0.001'::DECIMAL * 100000000::BIGINT,        '0.001'::DECIMAL * 10000000000::HUGEINT"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT 2.0 + 1.0,        2.0000 + 1.0000,        2.000000000000 + 1.000000000000,        2.00000000000000000000 + 1.00000000000000000000"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT 2.0 - 1.0,        2.0000 - 1.0000,        2.000000000000 - 1.000000000000,        2.00000000000000000000 - 1.00000000000000000000"
+        },
+        {
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT 2.0 * 1.0,        2.0000 * 1.0000"
+        },
+        {
+          "file": "decimal_mod.test",
+          "sql": "SELECT 10 % 2.4, -10 % 2.4"
+        },
+        {
+          "file": "decimal_mod.test",
+          "sql": "SELECT 10.0 % 2.4, -10.0 % 2.4"
+        },
+        {
+          "file": "decimal_mod.test",
+          "sql": "SELECT 12345678901111111 % 2.0;"
+        },
+        {
+          "file": "decimal_mod.test",
+          "sql": "SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004"
+        },
+        {
+          "file": "decimal_mod.test",
+          "sql": "SELECT TRY(10.0 % 0.0)"
+        },
+        {
+          "file": "decimal_overflow_table.test",
+          "sql": "SELECT d+1 FROM decimals"
+        },
+        {
+          "file": "decimal_overflow_table.test",
+          "sql": "SELECT d+1000000000000000.0 FROM decimals"
+        },
+        {
+          "file": "decimal_overflow_table.test",
+          "sql": "SELECT -1-d FROM decimals"
+        },
+        {
+          "file": "decimal_overflow_table.test",
+          "sql": "SELECT -1000000000000000.0-d FROM decimals"
+        },
+        {
+          "file": "decimal_overflow_table.test",
+          "sql": "SELECT 1*d FROM decimals"
+        },
+        {
+          "file": "decimal_promotion.test",
+          "sql": "SELECT typeof(99999999999999.9999::DECIMAL(18,4) + 0.0001::DECIMAL(5,4)),        99999999999999.9999::DECIMAL(18,4) + 0.0001::DECIMAL(5,4)"
+        },
+        {
+          "file": "decimal_promotion.test",
+          "sql": "SELECT typeof(1::DECIMAL(18,0) + 0.1::DECIMAL(18,18)),        1::DECIMAL(18,0) + 0.1::DECIMAL(18,18),        typeof(0.1::DECIMAL(18,18) - 1::DECIMAL(18,0)),        0.1::DECIMAL(18,18) - 1::DECIMAL(18,0)"
+        },
+        {
+          "file": "test_hugeint_auto_cast.test",
+          "sql": "SELECT 100::HUGEINT + 0.5"
+        },
+        {
+          "file": "test_uhugeint_auto_cast.test",
+          "sql": "SELECT 100::UHUGEINT + 0.5"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unexpected trailing input",
+      "casesUnlocked": 30,
       "files": [
         "histogram_table_function.test",
-        "path_join.test",
-        "select_star_like.test",
-        "test_string_slice.test"
+        "list_where.test",
+        "test_string_slice.test",
+        "test_substring_utf8.test"
       ],
       "cases": [
         {
@@ -1618,12 +1183,12 @@
           "sql": "SELECT * FROM histogram_values(integers, i, bin_count := 2)"
         },
         {
-          "file": "path_join.test",
-          "sql": "SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c');"
+          "file": "list_where.test",
+          "sql": "SELECT list_where(i, j) FROM integers, selections order by all"
         },
         {
-          "file": "select_star_like.test",
-          "sql": "SELECT COLUMNS(lambda x: x LIKE 'col%') FROM integers"
+          "file": "list_where.test",
+          "sql": "select g, list_where(l, s) l from lists, bools"
         },
         {
           "file": "test_string_slice.test",
@@ -1728,6 +1293,10 @@
         {
           "file": "test_string_slice.test",
           "sql": "SELECT s[(-2147483646-1):-2147483647] FROM strings"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT name, template, o, l FROM clusters, windows WHERE substring_grapheme(replace(template, 'C', c), o, l) <> replace(expected, 'C', c);"
         }
       ]
     },
@@ -1858,344 +1427,126 @@
       ]
     },
     {
-      "feature": "arithmetic over HUGEINT or DECIMAL",
-      "casesUnlocked": 28,
-      "files": [
-        "decimal_arithmetic.test",
-        "decimal_mod.test",
-        "test_mod_min_negative_one.test",
-        "test_modulo_min_by_minus_one.test"
-      ],
-      "cases": [
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.1'::DECIMAL + '0.1'::DECIMAL"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.1'::DECIMAL + 1::INTEGER"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.5'::DECIMAL(4,4) + '0.5'::DECIMAL(4,4)"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.5'::DECIMAL(1,1) + '100.0'::DECIMAL(3,0)"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT ('0.5'::DECIMAL(1,1) + 10000)::VARCHAR,        ('0.54321'::DECIMAL(5,5) + 10000)::VARCHAR,        ('0.5432154321'::DECIMAL(10,10) + 10000)::VARCHAR,        ('0.543215432154321'::DECIMAL(15,15) + 10000::DECIMAL(20,15))::VARCHAR,        ('0.54321543215432154321'::DECIMAL(20,20) + 10000)::VARCHAR,        ('0.5432154321543215432154321'::DECIMAL(25,25) + 10000)::VARCHAR"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.5'::DECIMAL(1,1) + 1::TINYINT,        '0.5'::DECIMAL(1,1) + 1::SMALLINT,        '0.5'::DECIMAL(1,1) + 1::INTEGER,        '0.5'::DECIMAL(1,1) + 1::BIGINT,        '0.5'::DECIMAL(1,1) + 1::HUGEINT"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.5'::DECIMAL(1,1) + -1::TINYINT,        '0.5'::DECIMAL(1,1) + -1::SMALLINT,        '0.5'::DECIMAL(1,1) + -1::INTEGER,        '0.5'::DECIMAL(1,1) + -1::BIGINT,        '0.5'::DECIMAL(1,1) + -1::HUGEINT"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.5'::DECIMAL(1,1) - 1::TINYINT,        '0.5'::DECIMAL(1,1) - 1::SMALLINT,        '0.5'::DECIMAL(1,1) - 1::INTEGER,        '0.5'::DECIMAL(1,1) - 1::BIGINT,        '0.5'::DECIMAL(1,1) - 1::HUGEINT"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.5'::DECIMAL(1,1) - -1::TINYINT,        '0.5'::DECIMAL(1,1) - -1::SMALLINT,        '0.5'::DECIMAL(1,1) - -1::INTEGER,        '0.5'::DECIMAL(1,1) - -1::BIGINT,        '0.5'::DECIMAL(1,1) - -1::HUGEINT"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT d + 10000 FROM decimals;"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT d + '0.1'::DECIMAL, d + 10000 FROM decimals;"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.1'::DECIMAL * '10.0'::DECIMAL"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.1'::DECIMAL * '0.1'::DECIMAL"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.1'::DECIMAL * 10::INTEGER"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '5.0'::DECIMAL(4,3) * '5.0'::DECIMAL(4,3)"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '-5.0'::DECIMAL(4,3) * '5.0'::DECIMAL(4,3)"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT ('18.25'::DECIMAL(4,2) * '17.25'::DECIMAL(4,2))::VARCHAR"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.001'::DECIMAL * 100::TINYINT,        '0.001'::DECIMAL * 10000::SMALLINT,        '0.001'::DECIMAL * 1000000::INTEGER,        '0.001'::DECIMAL * 100000000::BIGINT,        '0.001'::DECIMAL * 10000000000::HUGEINT"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT 2.0 + 1.0,        2.0000 + 1.0000,        2.000000000000 + 1.000000000000,        2.00000000000000000000 + 1.00000000000000000000"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT 2.0 - 1.0,        2.0000 - 1.0000,        2.000000000000 - 1.000000000000,        2.00000000000000000000 - 1.00000000000000000000"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT 2.0 * 1.0,        2.0000 * 1.0000"
-        },
-        {
-          "file": "decimal_mod.test",
-          "sql": "SELECT 10 % 2.4, -10 % 2.4"
-        },
-        {
-          "file": "decimal_mod.test",
-          "sql": "SELECT 10.0 % 2.4, -10.0 % 2.4"
-        },
-        {
-          "file": "decimal_mod.test",
-          "sql": "SELECT 12345678901111111 % 2.0;"
-        },
-        {
-          "file": "decimal_mod.test",
-          "sql": "select 12345678901234567890 % 123;"
-        },
-        {
-          "file": "decimal_mod.test",
-          "sql": "SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004"
-        },
-        {
-          "file": "test_mod_min_negative_one.test",
-          "sql": "SELECT (-128)::TINYINT % (-1)::TINYINT, (-32768)::SMALLINT % (-1)::SMALLINT, (-2147483648)::INTEGER % (-1)::INTEGER,        (-9223372036854775808)::BIGINT % (-1)::BIGINT, (-170141183460469231731687303715884105728)::HUGEINT % (-1)::HUGEINT"
-        },
-        {
-          "file": "test_modulo_min_by_minus_one.test",
-          "sql": "SELECT (-170141183460469231731687303715884105728)::HUGEINT % (-1)::HUGEINT;"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected BETWEEN or IN after NOT",
+      "feature": "scalar function: grapheme",
       "casesUnlocked": 24,
       "files": [
-        "test_ilike.test",
-        "test_ilike_escape.test",
-        "test_like.test",
-        "test_like_escape.test",
-        "test_similar_to.test"
+        "test_right.test",
+        "test_substring_utf8.test"
       ],
       "cases": [
         {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'ababac' NOT ILIKE '%Abac'"
+          "file": "test_right.test",
+          "sql": "SELECT RIGHT_GRAPHEME('abcd', 0), RIGHT_GRAPHEME('abc', 1), RIGHT_GRAPHEME('abc', 2), RIGHT_GRAPHEME('abc', 3), RIGHT_GRAPHEME('abc', 4)"
         },
         {
-          "file": "test_ilike.test",
-          "sql": "SELECT s FROM strings WHERE 'aba' NOT ILIKE pat"
+          "file": "test_right.test",
+          "sql": "SELECT RIGHT_GRAPHEME('🦆ab', 0), RIGHT_GRAPHEME('🦆ab', 1), RIGHT_GRAPHEME('🦆ab', 2), RIGHT_GRAPHEME('🦆ab', 3), RIGHT_GRAPHEME('🦆ab', 4)"
         },
         {
-          "file": "test_ilike.test",
-          "sql": "SELECT s FROM strings WHERE s NOT ILIKE pat"
+          "file": "test_right.test",
+          "sql": "SELECT RIGHT_GRAPHEME('abcd', 0), RIGHT_GRAPHEME('abc', -1), RIGHT_GRAPHEME('abc', -2), RIGHT_GRAPHEME('abc', -3), RIGHT_GRAPHEME('abc', -4)"
         },
         {
-          "file": "test_ilike.test",
-          "sql": "SELECT s FROM unicode_strings WHERE s NOT ILIKE pat"
+          "file": "test_right.test",
+          "sql": "SELECT RIGHT_GRAPHEME('🦆ab', 0), RIGHT_GRAPHEME('🦆ab', -1), RIGHT_GRAPHEME('🦆ab', -2), RIGHT_GRAPHEME('🦆ab', -3), RIGHT_GRAPHEME('🦆ab', -4)"
         },
         {
-          "file": "test_ilike_escape.test",
-          "sql": "SELECT str NOT ILIKE pat ESCAPE '$' FROM tbl"
+          "file": "test_right.test",
+          "sql": "SELECT RIGHT_GRAPHEME(NULL, 0), RIGHT_GRAPHEME('abc', NULL), RIGHT_GRAPHEME(NULL, NULL)"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'ababac' NOT LIKE '%abac'"
+          "file": "test_right.test",
+          "sql": "SELECT RIGHT_GRAPHEME(NULL, 0), RIGHT_GRAPHEME('🦆ab', NULL), RIGHT_GRAPHEME(NULL, NULL)"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' NOT LIKE ''"
+          "file": "test_right.test",
+          "sql": "SELECT RIGHT_GRAPHEME(a, b) FROM strings"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' NOT LIKE '%'"
+          "file": "test_right.test",
+          "sql": "SELECT RIGHT_GRAPHEME(a, b) FROM strings"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' NOT LIKE 'zebra'"
+          "file": "test_right.test",
+          "sql": "SELECT RIGHT_GRAPHEME(a, b) FROM strings"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' NOT LIKE 'zebra elephant tiger horse'"
+          "file": "test_right.test",
+          "sql": "SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', 1), RIGHT_GRAPHEME('🦆🤦S̈', 2), RIGHT_GRAPHEME('🦆🤦S̈', 3)"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' NOT LIKE 'zebra%'"
+          "file": "test_right.test",
+          "sql": "SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', -1), RIGHT_GRAPHEME('🦆🤦S̈', -2), RIGHT_GRAPHEME('🦆🤦S̈', -3)"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' NOT LIKE '%horse'"
+          "file": "test_right.test",
+          "sql": "SELECT right_grapheme('a', -9223372036854775808);"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' NOT LIKE 'zebra%elephant%horse'"
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT substring_grapheme(s, -4, 4) FROM strings"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' NOT LIKE 'zebra%elephant%tiger%horse'"
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT substring_grapheme(s, -1, -4) FROM strings"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' NOT LIKE '%zebra%elephant%tiger%horse'"
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT substring_grapheme(s, 0, -4) FROM strings"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' NOT LIKE 'zebra%elephant%tiger%horse%'"
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT substring_grapheme(s, 0, 5) FROM strings"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' NOT LIKE '%zebra%elephant%tiger%horse%'"
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT substring_grapheme(s, 5, -5) FROM strings"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' NOT LIKE '%%zebra %%%ele%phan%t t%ig%er% horse%'"
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT substring_grapheme(s, 5) FROM strings"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' NOT LIKE 'zebra%tiger%horse'"
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT substring_grapheme(s, -12345678, 12) FROM strings"
         },
         {
-          "file": "test_like.test",
-          "sql": "SELECT 'zebra elephant tiger horse' NOT LIKE 'zebra%tiger%elephant%horse'"
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT substring_grapheme(s, -2147483648, 2) FROM strings"
         },
         {
-          "file": "test_like_escape.test",
-          "sql": "SELECT '%++' NOT LIKE '*%++' ESCAPE '*';"
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT substring_grapheme('ääääää', -10, 2), substring_grapheme('ääääää', -10, 5), substring_grapheme('ääääää', -10, 6)"
         },
         {
-          "file": "test_like_escape.test",
-          "sql": "SELECT '*%' NOT LIKE '*%' ESCAPE '*';"
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT substring_grapheme('xyé', -4, 1), substring_grapheme('xyé', -3, -1), substring_grapheme('xyzwé', -5, 1),        substring_grapheme('xyzwé', -5, 2), substring_grapheme('xyzwé', -6, 2), substring('xyzwé', -5, 2);"
         },
         {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' NOT SIMILAR TO '[b-z]{3}'"
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT o, l FROM (VALUES (-6, 3), (-5, 1), (-4, 2), (-2, -2), (-1, 1), (-7, 4)) t(o, l) WHERE substring_grapheme('abcdé', o, l) <> substring('abcdé', o, l);"
         },
         {
-          "file": "test_similar_to.test",
-          "sql": "SELECT s FROM strings WHERE s NOT SIMILAR TO p"
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT substring_grapheme(s, -3), substring_grapheme(s, -4, 1), substring_grapheme(s, -5, 1),        substring_grapheme(s, -5, 2) FROM (SELECT 'x' || repeat('🇳', 7) || 'abc' AS s);"
         }
       ]
     },
     {
-      "feature": "parse: expected an expression",
-      "casesUnlocked": 21,
-      "files": [
-        "test_count_star.test",
-        "test_hugeint_bitwise.test"
-      ],
-      "cases": [
-        {
-          "file": "test_count_star.test",
-          "sql": "SELECT i, COUNT() FROM integers GROUP BY i ORDER BY i"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "SELECT 1::HUGEINT << 3"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "SELECT 27::HUGEINT << 0"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select 1::HUGEINT << 50, 1::HUGEINT << 100;"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select (((((1::HUGEINT << 50) << 50) << 2) << 3) << 8), (1::HUGEINT)<<50<<20<<7<<18<<3<<6<<9"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select 1::HUGEINT << 64;"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "SELECT 8::HUGEINT >> 3"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "SELECT 27::HUGEINT >> 0"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "SELECT -27::HUGEINT >> 1"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "SELECT 27::HUGEINT >> -1"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select (1::HUGEINT << 100) >> 50, (1::HUGEINT << 120)>>108;"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "SELECT '1329227995784915872903807060280344576'::HUGEINT >> 200"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select -11367237885269962203896920952509169001 >> 200;"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "SELECT '1329227995784915872903807060280344576'::HUGEINT >> 64"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select -11367237885269962203896920952509169001 >> 64;"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "SELECT '1329227995784915872903807060280344576'::HUGEINT >> 96"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select -11367237885269962203896920952509169001 >> 96;"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "SELECT '1329227995784915872903807060280344576'::HUGEINT >> 4 >> 5 >> 7 >> 9 >> 12 >> 13"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "SELECT -11367237885269962203896920952509169001 >> 4 >> 5 >> 7 >> 9 >> 12 >> 13"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select 1::hugeint >> 1000;"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select 1 >> 170141183460469231731687303715884105727::hugeint;"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected character '~'",
-      "casesUnlocked": 20,
+      "feature": "operator: regex match",
+      "casesUnlocked": 22,
       "files": [
         "regex_operators.test",
-        "test_hugeint_bitwise.test",
         "test_similar_to.test"
       ],
       "cases": [
         {
           "file": "regex_operators.test",
           "sql": "SELECT 'abc' ~ 'b'"
+        },
+        {
+          "file": "regex_operators.test",
+          "sql": "SELECT 'abc' !~ 'b'"
         },
         {
           "file": "regex_operators.test",
@@ -2215,6 +1566,10 @@
         },
         {
           "file": "regex_operators.test",
+          "sql": "SELECT 'ABC' !~* 'a'"
+        },
+        {
+          "file": "regex_operators.test",
           "sql": "SELECT * ~ 'b' FROM regex_columns_partial"
         },
         {
@@ -2228,6 +1583,10 @@
         {
           "file": "regex_operators.test",
           "sql": "SELECT 'abc' ~* ANY(['Z', 'B'])"
+        },
+        {
+          "file": "regex_operators.test",
+          "sql": "SELECT 'abc' !~* ALL(['z', 'y'])"
         },
         {
           "file": "regex_operators.test",
@@ -2246,16 +1605,12 @@
           "sql": "SELECT 'abc' ~ ALL([]::VARCHAR[])"
         },
         {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select ~(1::HUGEINT)"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select ~(4923847238975289723895239078235::HUGEINT)"
+          "file": "test_similar_to.test",
+          "sql": "SELECT 'aaa' ~ 'aaa'"
         },
         {
           "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' ~ 'aaa'"
+          "sql": "SELECT 'aaa' !~ 'bbb'"
         },
         {
           "file": "test_similar_to.test",
@@ -2361,288 +1716,547 @@
       ]
     },
     {
-      "feature": "parse: unexpected character '|'",
-      "casesUnlocked": 12,
+      "feature": "operator: SIMILAR TO",
+      "casesUnlocked": 18,
       "files": [
-        "cast_sign_only_whitespace.test",
-        "test_concat_function.test",
-        "test_glob.test",
-        "test_hugeint_bitwise.test",
-        "test_ilike_escape.test",
-        "test_like_escape.test",
-        "test_substring_utf8.test",
-        "variant_cast_stats.test"
-      ],
-      "cases": [
-        {
-          "file": "cast_sign_only_whitespace.test",
-          "sql": "SELECT TRY_CAST('- ' AS BIGINT), TRY_CAST('+ ' AS INTEGER), TRY_CAST('-' || chr(9) AS SMALLINT), TRY_CAST('-  ' AS HUGEINT)"
-        },
-        {
-          "file": "cast_sign_only_whitespace.test",
-          "sql": "SELECT TRY_CAST('+' || chr(9) AS UINTEGER), TRY_CAST('+ ' AS UHUGEINT), TRY_CAST('- ' AS DECIMAL(4,2)), TRY_CAST('+ ' AS DECIMAL(38,3))"
-        },
-        {
-          "file": "cast_sign_only_whitespace.test",
-          "sql": "SELECT TRY_CAST('1e ' AS INTEGER), TRY_CAST('1e+ ' AS BIGINT), TRY_CAST('1e-' || chr(9) AS HUGEINT)"
-        },
-        {
-          "file": "test_concat_function.test",
-          "sql": "select '1234567890' || '1234567890', '1234567890' || NULL"
-        },
-        {
-          "file": "test_glob.test",
-          "sql": "SELECT repeat('a', 35) || 'c' GLOB '*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b'"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select 1::HUGEINT | 2::HUGEINT"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select 51290852742897895128414::HUGEINT | 4923847238975289723895239078235::HUGEINT"
-        },
-        {
-          "file": "test_ilike_escape.test",
-          "sql": "SELECT '%' ILIKE (chr(0) || '%') ESCAPE chr(0),        '%' NOT ILIKE (chr(0) || '%') ESCAPE chr(0),        '%' ILIKE (chr(0) || '%') ESCAPE '',        (chr(0) || '%') ILIKE (chr(0) || '%') ESCAPE ''"
-        },
-        {
-          "file": "test_ilike_escape.test",
-          "sql": "INSERT INTO nul_escapes VALUES  ('A%', 'a' || chr(0) || '%', chr(0)),  ('A%', 'a' || chr(0) || '%', '');"
-        },
-        {
-          "file": "test_like_escape.test",
-          "sql": "SELECT '%' LIKE (chr(0) || '%') ESCAPE chr(0),        '%' LIKE (chr(0) || '%') ESCAPE '',        (chr(0) || 'abc') LIKE (chr(0) || '%') ESCAPE ''"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "CREATE TABLE clusters AS SELECT * FROM (VALUES  ('zwj', repeat('🦆' || chr(8205), 20) || '🦆'),  ('family', '👨‍👩‍👧‍👦'),  ('flag', '🇳🇱'),  ('combining', 'e' || repeat(chr(769), 30)),  ('hangul', chr(4352) || chr(4449) || chr(4520)),  ('indic', chr(2325) || chr(2381) || chr(2359)),  ('spacing_mark', 'a' || chr(2366)),  ('prepend', chr(1536) || chr(1537) || 'x') ) t(name, c);"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "CREATE TABLE s AS SELECT 'val_' || range AS v FROM range(10);"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: list functions",
-      "casesUnlocked": 10,
-      "files": [
-        "list_value_nested_lists.test",
-        "list_where.test",
-        "regex_single_byte.test"
-      ],
-      "cases": [
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], [3], NULL);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], NULL, [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [NULL], [2], [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE(c1, c2, c3) FROM test_table;"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([0, 1, 2], [true, false, false])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(i, [true, false, true]) FROM integers"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([1,2,3], [True, True, False, False]);"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([1,2,3], [True, False]);"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT string_split('aäb', 'a\\C')"
-        }
-      ]
-    },
-    {
-      "feature": "TRY(expr) error handling",
-      "casesUnlocked": 10,
-      "files": [
-        "decimal_mod.test",
-        "test_try_filter_doesnt_mutate_columns.test",
-        "test_uhugeint_arithmetic.test"
-      ],
-      "cases": [
-        {
-          "file": "decimal_mod.test",
-          "sql": "SELECT TRY(10.0 % 0.0)"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT t0.c1, t0.c0 FROM t0 WHERE TRY(t0.c1 - t0.c0) IS NULL ORDER BY t0.c0;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t1 WHERE TRY(c1 - c0) IS NULL ORDER BY c0 NULLS LAST;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1, TRY(c1 - c0) FROM t1 WHERE TRY(c1 - c0) IS NOT NULL ORDER BY c0;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t_big WHERE TRY(c1 - c0) IS NULL ORDER BY c0 NULLS LAST;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t_double WHERE TRY(c1 - c0) IS NULL ORDER BY c0 NULLS LAST;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t_decimal WHERE TRY(c1 / c0) IS NULL ORDER BY c0 NULLS LAST;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t_varchar WHERE TRY(c1::INTEGER - c0::INTEGER) IS NULL ORDER BY c0 NULLS LAST;"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT TRY(100::UHUGEINT // 0::UHUGEINT)"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT TRY(100::UHUGEINT % 0::UHUGEINT)"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: grapheme",
-      "casesUnlocked": 6,
-      "files": [
-        "test_right.test",
-        "test_substring_utf8.test"
-      ],
-      "cases": [
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', 1), RIGHT_GRAPHEME('🦆🤦S̈', 2), RIGHT_GRAPHEME('🦆🤦S̈', 3)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', -1), RIGHT_GRAPHEME('🦆🤦S̈', -2), RIGHT_GRAPHEME('🦆🤦S̈', -3)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT right_grapheme('a', -9223372036854775808);"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme('ääääää', -10, 2), substring_grapheme('ääääää', -10, 5), substring_grapheme('ääääää', -10, 6)"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme('xyé', -4, 1), substring_grapheme('xyé', -3, -1), substring_grapheme('xyzwé', -5, 1),        substring_grapheme('xyzwé', -5, 2), substring_grapheme('xyzwé', -6, 2), substring('xyzwé', -5, 2);"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT o, l FROM (VALUES (-6, 3), (-5, 1), (-4, 2), (-2, -2), (-1, 1), (-7, 4)) t(o, l) WHERE substring_grapheme('abcdé', o, l) <> substring('abcdé', o, l);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected character '&'",
-      "casesUnlocked": 5,
-      "files": [
-        "list_has_any_and_has_all.test",
-        "test_hugeint_bitwise.test"
-      ],
-      "cases": [
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select l1 && l2 from tbl;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select NULL && [NULL];"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select l1 && NULL from tbl;"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select 1::HUGEINT & 3::HUGEINT"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select 51290852742897895128414::HUGEINT & 4923847238975289723895239078235::HUGEINT"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected character '!'",
-      "casesUnlocked": 4,
-      "files": [
-        "regex_operators.test",
         "test_similar_to.test"
       ],
       "cases": [
         {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' !~ 'b'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'ABC' !~* 'a'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' !~* ALL(['z', 'y'])"
+          "file": "test_similar_to.test",
+          "sql": "SELECT 'aaa' SIMILAR TO 'bbb'"
         },
         {
           "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' !~ 'bbb'"
+          "sql": "SELECT 'aaa' SIMILAR TO 'aaa'"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT 'aaa' SIMILAR TO '.*'"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT 'aaa' SIMILAR TO 'a.*'"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT 'aaa' SIMILAR TO '.*a'"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT 'aaa' SIMILAR TO '.*b'"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT 'aaa' SIMILAR TO 'b.*'"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT 'aaa' SIMILAR TO 'a[a-z]a'"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT 'aaa' SIMILAR TO 'a[a-z]{2}'"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT 'aaa' SIMILAR TO 'a[a-z].*'"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT 'aaa' SIMILAR TO '[a-z][a-z].*'"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT 'aaa' SIMILAR TO '[a-z]{3}'"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT 'aaa' NOT SIMILAR TO '[b-z]{3}'"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT 'aaa' SIMILAR TO '^a'"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT s FROM strings WHERE s SIMILAR TO 'ab.*'"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT s FROM strings WHERE 'aba' SIMILAR TO p"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT s FROM strings WHERE s SIMILAR TO p"
+        },
+        {
+          "file": "test_similar_to.test",
+          "sql": "SELECT s FROM strings WHERE s NOT SIMILAR TO p"
         }
       ]
     },
     {
-      "feature": "parse: unexpected character '@'",
-      "casesUnlocked": 4,
+      "feature": "parse: unknown type name 'VARIANT'",
+      "casesUnlocked": 13,
       "files": [
-        "list_has_any_and_has_all.test"
+        "variant_cast_stats.test"
       ],
       "cases": [
         {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select l1 @> l2 from tbl;"
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT stats(n::VARIANT) s FROM t LIMIT 1);"
         },
         {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select l1 <@ l2 from tbl;"
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT stats(v::VARIANT) s FROM s LIMIT 1);"
         },
         {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select l1 @> NULL from tbl;"
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.has_null, s.fully_shredded.stats.has_null FROM (SELECT stats(c::VARIANT) s FROM nn LIMIT 1);"
         },
         {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select l1 <@ NULL from tbl;"
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.has_null, s.fully_shredded.stats.has_null FROM (SELECT stats(TRY_CAST(n AS VARIANT)) s FROM t LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.a.type, s.fully_shredded.b.type FROM (SELECT stats(o::VARIANT) s FROM obj LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((o::VARIANT).a) s FROM obj LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((o::VARIANT).b) s FROM obj LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((l::VARIANT)[1]) s FROM obj LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT count(*) FROM big WHERE m::VARIANT = 50::BIGINT::VARIANT;"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT count(*) FROM big WHERE m::VARIANT = 5000::BIGINT::VARIANT;"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT count(*) FROM big WHERE m::VARIANT > 90::BIGINT::VARIANT;"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT count(*) FROM obj WHERE (o::VARIANT).a::BIGINT = 9999;"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT count(*) FROM obj WHERE (o::VARIANT).a::BIGINT = 25;"
         }
       ]
     },
     {
-      "feature": "parse: expected a column name after '.'",
+      "feature": "scalar function: non-ASCII case mapping",
+      "casesUnlocked": 11,
+      "files": [
+        "test_caseconvert.test",
+        "test_pad.test"
+      ],
+      "cases": [
+        {
+          "file": "test_caseconvert.test",
+          "sql": "select UPPER('áaaá'), UPPER('ö'), LOWER('S̈'), UPPER('ω')"
+        },
+        {
+          "file": "test_caseconvert.test",
+          "sql": "SELECT UPPER('Αα Ββ Γγ Δδ Εε Ζζ  Ηη Θθ Ιι Κκ Λλ Μμ Νν Ξξ Οο Ππ Ρρ Σσς Ττ Υυ Φφ Χχ Ψψ Ωω'), LOWER('Αα Ββ Γγ Δδ Εε Ζζ  Ηη Θθ Ιι Κκ Λλ Μμ Νν Ξξ Οο Ππ Ρρ Σσς Ττ Υυ Φφ Χχ Ψψ Ωω')"
+        },
+        {
+          "file": "test_caseconvert.test",
+          "sql": "select UPPER(''), UPPER('hello'), UPPER('MotörHead'), UPPER(NULL)"
+        },
+        {
+          "file": "test_caseconvert.test",
+          "sql": "select LOWER(''), LOWER('hello'), LOWER('MotörHead'), LOWER(NULL)"
+        },
+        {
+          "file": "test_caseconvert.test",
+          "sql": "select UCASE(''), UCASE('hello'), UCASE('MotörHead'), UCASE(NULL)"
+        },
+        {
+          "file": "test_caseconvert.test",
+          "sql": "select LCASE(''), LCASE('hello'), LCASE('MotörHead'), LCASE(NULL)"
+        },
+        {
+          "file": "test_caseconvert.test",
+          "sql": "select UPPER(a), UCASE(a)  FROM strings"
+        },
+        {
+          "file": "test_caseconvert.test",
+          "sql": "select LOWER(a), LCASE(a) FROM strings"
+        },
+        {
+          "file": "test_caseconvert.test",
+          "sql": "select LOWER(b), LCASE(b) FROM strings"
+        },
+        {
+          "file": "test_caseconvert.test",
+          "sql": "select UPPER(a), LOWER(a), UCASE(a), LCASE(a) FROM strings WHERE b IS NOT NULL"
+        },
+        {
+          "file": "test_pad.test",
+          "sql": "select LPAD(a, 12, b), RPAD(a, 12, b), UCASE(a), LCASE(a) FROM strings WHERE b IS NOT NULL"
+        }
+      ]
+    },
+    {
+      "feature": "star expression modifiers",
+      "casesUnlocked": 11,
+      "files": [
+        "select_star_like.test"
+      ],
+      "cases": [
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT * LIKE 'col%' FROM integers"
+        },
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT * NOT LIKE 'col%' FROM integers"
+        },
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT * ILIKE 'COL%' FROM integers"
+        },
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT * SIMILAR TO '.*col.*' FROM integers"
+        },
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT * EXCLUDE (col1) SIMILAR TO '.*col.*' FROM integers"
+        },
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT c2, c1 FROM ( SELECT * SIMILAR TO 'number(\\d+)' AS 'c\\1' FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end) )"
+        },
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT val FROM ( SELECT * NOT LIKE '%number%' AS val FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end) )"
+        },
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT * LIKE '\\_%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)"
+        },
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT * NOT LIKE '\\_%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)"
+        },
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT * ILIKE '\\_NUM%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)"
+        },
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT * NOT ILIKE '\\_NUM%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unknown type name 'UUID'",
+      "casesUnlocked": 10,
+      "files": [
+        "test_uuid_uhugeint_cast.test"
+      ],
+      "cases": [
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT '00000000-0000-0000-0000-000000000000'::UUID::UHUGEINT;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT 0::UHUGEINT::UUID;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT '00112233-4455-6677-8899-aabbccddeeff'::UUID::UHUGEINT::UUID;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT 123456789::UHUGEINT::UUID::UHUGEINT;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT 340282366920938463463374607431768211455::UHUGEINT::UUID::UHUGEINT;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff'::UUID::UHUGEINT;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT NULL::UUID::UHUGEINT;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT NULL::UHUGEINT::UUID;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT try_cast(try_cast('12345678-1234-5678-1234-567812345678'::UUID AS UHUGEINT) as uuid);"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT '12345678-9abc-def0-1234-56789abcdef0'::UUID::UHUGEINT::UUID;"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unknown type name 'bignum'",
+      "casesUnlocked": 8,
+      "files": [
+        "test_bignum_double.test"
+      ],
+      "cases": [
+        {
+          "file": "test_bignum_double.test",
+          "sql": "select '100'::bignum::double"
+        },
+        {
+          "file": "test_bignum_double.test",
+          "sql": "select '100000'::bignum::double"
+        },
+        {
+          "file": "test_bignum_double.test",
+          "sql": "select '1000000000000000'::bignum::double"
+        },
+        {
+          "file": "test_bignum_double.test",
+          "sql": "select '340282366920938463463374607431768211455'::bignum::double"
+        },
+        {
+          "file": "test_bignum_double.test",
+          "sql": "select '-100'::bignum::double"
+        },
+        {
+          "file": "test_bignum_double.test",
+          "sql": "select '-100000'::bignum::double"
+        },
+        {
+          "file": "test_bignum_double.test",
+          "sql": "select '-1000000000000000'::bignum::double"
+        },
+        {
+          "file": "test_bignum_double.test",
+          "sql": "select '-340282366920938463463374607431768211455'::bignum::double"
+        }
+      ]
+    },
+    {
+      "feature": "rowid",
+      "casesUnlocked": 8,
+      "files": [
+        "coalesce_rowid.test",
+        "test_concat_ws.test",
+        "test_is_null.test",
+        "test_least_greatest.test",
+        "test_scalar_executor.test"
+      ],
+      "cases": [
+        {
+          "file": "coalesce_rowid.test",
+          "sql": "select i, coalesce(rowid+i, rowid) from tbl ORDER BY rowid;"
+        },
+        {
+          "file": "coalesce_rowid.test",
+          "sql": "select i, rowid, rowid+i, COALESCE(rowid+i, NULL) IS NULL OR rowid+3=6 from tbl ORDER BY rowid;"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "SELECT CONCAT_WS(sep, l) FROM lists ORDER BY rowid"
+        },
+        {
+          "file": "test_is_null.test",
+          "sql": "SELECT a IS NULL, a IS NOT NULL, rowid IS NULL, (a = NULL) IS NULL FROM test ORDER BY b"
+        },
+        {
+          "file": "test_is_null.test",
+          "sql": "SELECT a IS NULL, a IS NOT NULL, rowid IS NULL, (a = NULL) IS NULL FROM test WHERE b != 1 ORDER BY b"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(rowid + 10, i, j), GREATEST(i, rowid + 4, j) FROM t1 WHERE j IS NOT NULL ORDER BY i;"
+        },
+        {
+          "file": "test_scalar_executor.test",
+          "sql": "SELECT abs(i), upper(s), i + 10 FROM executor_input ORDER BY rowid;"
+        },
+        {
+          "file": "test_scalar_executor.test",
+          "sql": "SELECT replace(s, 'a', 'x') FROM executor_input ORDER BY rowid;"
+        }
+      ]
+    },
+    {
+      "feature": "integer literal wider than UHUGEINT (BIGNUM)",
+      "casesUnlocked": 5,
+      "files": [
+        "test_bignum_double.test",
+        "test_hugeint_conversion.test",
+        "test_uhugeint_conversion.test",
+        "uhugeint_literal.test"
+      ],
+      "cases": [
+        {
+          "file": "test_bignum_double.test",
+          "sql": "select 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368::bignum::double"
+        },
+        {
+          "file": "test_hugeint_conversion.test",
+          "sql": "SELECT typeof(10), typeof(10000000000), typeof(170141183460469231731687303715884105727), typeof(170141183460469231731687303715884105728), typeof(170141183460469231731687303715884105728000)"
+        },
+        {
+          "file": "test_uhugeint_conversion.test",
+          "sql": "SELECT typeof(10), typeof(10000000000), typeof(170141183460469231731687303715884105727), typeof(170141183460469231731687303715884105728), typeof(170141183460469231731687303715884105728000)"
+        },
+        {
+          "file": "uhugeint_literal.test",
+          "sql": "select 340282366920938463463374607431768211456"
+        },
+        {
+          "file": "uhugeint_literal.test",
+          "sql": "select typeof(340282366920938463463374607431768211456)"
+        }
+      ]
+    },
+    {
+      "feature": "operator: ILIKE",
+      "casesUnlocked": 4,
+      "files": [
+        "test_ilike.test",
+        "test_ilike_escape.test"
+      ],
+      "cases": [
+        {
+          "file": "test_ilike.test",
+          "sql": "SELECT 'MÜHLEISEN' ILIKE 'mühleisen'"
+        },
+        {
+          "file": "test_ilike.test",
+          "sql": "SELECT s FROM unicode_strings WHERE s ILIKE pat"
+        },
+        {
+          "file": "test_ilike.test",
+          "sql": "SELECT s FROM unicode_strings WHERE s NOT ILIKE pat"
+        },
+        {
+          "file": "test_ilike_escape.test",
+          "sql": "SELECT str ILIKE ('a' || chr(0) || '%') ESCAPE chr(0),        str ILIKE ('a' || chr(0) || '%') ESCAPE '' FROM (VALUES ('A%'), ('🦆')) t(str) ORDER BY str"
+        }
+      ]
+    },
+    {
+      "feature": "parse: malformed date or timestamp literal 'infinity'",
+      "casesUnlocked": 4,
+      "files": [
+        "test_least_greatest.test"
+      ],
+      "cases": [
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(DATE '1992-01-01', DATE '1994-02-02', DATE '1991-01-01', DATE 'infinity', DATE '-infinity')"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT GREATEST(DATE '1992-01-01', DATE '1994-02-02', DATE '1991-01-01', DATE 'infinity', DATE '-infinity')"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT LEAST(TIMESTAMP '1992-01-01 13:45:21.890123', TIMESTAMP '1994-02-02 05:43:21', TIMESTAMP '1991-01-01 01:23:45', TIMESTAMP 'infinity', TIMESTAMP '-infinity')"
+        },
+        {
+          "file": "test_least_greatest.test",
+          "sql": "SELECT GREATEST(TIMESTAMP '1992-01-01 13:45:21.890123', TIMESTAMP '1994-02-02 05:43:21', TIMESTAMP '1991-01-01 01:23:45', TIMESTAMP 'infinity', TIMESTAMP '-infinity')"
+        }
+      ]
+    },
+    {
+      "feature": "ROW constructor",
+      "casesUnlocked": 4,
+      "files": [
+        "list_value_nested_lists.test"
+      ],
+      "cases": [
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3), NULL]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(NULL, 2)], [NULL], [ROW(3, 3)]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "INSERT INTO STRUCT_TABLE VALUES ([ROW(1, 1), ROW(2, 2)], [ROW(3, 3), ROW(4, 4)], [ROW(5, 5), ROW(6, 6)]);"
+        }
+      ]
+    },
+    {
+      "feature": "temporal cast",
+      "casesUnlocked": 4,
+      "files": [
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20'::DATE])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMP])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::date])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp])"
+        }
+      ]
+    },
+    {
+      "feature": "parse: expected )",
+      "casesUnlocked": 3,
+      "files": [
+        "path_join.test",
+        "select_star_like.test",
+        "variant_cast_stats.test"
+      ],
+      "cases": [
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c');"
+        },
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT COLUMNS(lambda x: x LIKE 'col%') FROM integers"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state FROM (SELECT stats(MAP {'k': n}::VARIANT) s FROM t LIMIT 1);"
+        }
+      ]
+    },
+    {
+      "feature": "qualified star expression",
       "casesUnlocked": 3,
       "files": [
         "select_star_like.test"
@@ -2659,49 +2273,6 @@
         {
           "file": "select_star_like.test",
           "sql": "SELECT t1.* LIKE 'col%', t2.* LIKE 'col%' FROM t1, t2"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'UBIGINT'",
-      "casesUnlocked": 3,
-      "files": [
-        "test_format_extensions.test",
-        "test_printf.test"
-      ],
-      "cases": [
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%,.0f', 9007199254740993::BIGINT), printf('%,.0f', 18446744073709551615::UBIGINT)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%+,.0f / %,.0f / %,.0f', -5::BIGINT, 9007199254740993::BIGINT, 5::UBIGINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', 18446744073709551615::UBIGINT);"
-        }
-      ]
-    },
-    {
-      "feature": "ROW constructor",
-      "casesUnlocked": 3,
-      "files": [
-        "list_value_nested_lists.test"
-      ],
-      "cases": [
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3), NULL]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(NULL, 2)], [NULL], [ROW(3, 3)]);"
         }
       ]
     },
@@ -2728,6 +2299,27 @@
       ]
     },
     {
+      "feature": "scalar function: STATS (VARIANT)",
+      "casesUnlocked": 3,
+      "files": [
+        "list_stats.test"
+      ],
+      "cases": [
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT STATS(['hello', 'world'])"
+        }
+      ]
+    },
+    {
       "feature": "a window function in a grouped query",
       "casesUnlocked": 2,
       "files": [
@@ -2741,6 +2333,42 @@
         {
           "file": "group_by_all_window.test",
           "sql": "SELECT g, count(*) OVER () FROM t GROUP BY ALL ORDER BY g;"
+        }
+      ]
+    },
+    {
+      "feature": "arithmetic and comparison over LIST",
+      "casesUnlocked": 2,
+      "files": [
+        "list_case.test",
+        "list_concat.test"
+      ],
+      "cases": [
+        {
+          "file": "list_case.test",
+          "sql": "select case when i=[1] then [3] else [4] end from a"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT [1, 2] + [3, 4]"
+        }
+      ]
+    },
+    {
+      "feature": "BLOB literal",
+      "casesUnlocked": 2,
+      "files": [
+        "test_format.test",
+        "test_printf.test"
+      ],
+      "cases": [
+        {
+          "file": "test_format.test",
+          "sql": "SELECT format('{}', BLOB '\\x00hello')"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%s', BLOB '\\x01\\xa0')"
         }
       ]
     },
@@ -2763,6 +2391,41 @@
       ]
     },
     {
+      "feature": "parse: expected a struct field name string",
+      "casesUnlocked": 2,
+      "files": [
+        "list_concat.test"
+      ],
+      "cases": [
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([{a: 1}, {a: 2}], [{a: 3}, {a: 4}])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([{a: 1}, {a: 2}], [{a: 3}, {a: 4}], [{a: 5}, {a: 6}])"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unknown type name 'TIMESTAMP_S'",
+      "casesUnlocked": 2,
+      "files": [
+        "common_operator_coverage.test",
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "common_operator_coverage.test",
+          "sql": "SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 1"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMP_S])"
+        }
+      ]
+    },
+    {
       "feature": "scalar function: edit distance",
       "casesUnlocked": 2,
       "files": [
@@ -2776,40 +2439,6 @@
         {
           "file": "test_levenshtein.test",
           "sql": "SELECT editdist3(s, 'hello') FROM strings"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: overlay",
-      "casesUnlocked": 2,
-      "files": [
-        "overlay.test"
-      ],
-      "cases": [
-        {
-          "file": "overlay.test",
-          "sql": "SELECT OVERLAY('abcdef', 'XX', 3)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('abcdef', 'XX', 3, 0)"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: STRUCT-returning",
-      "casesUnlocked": 2,
-      "files": [
-        "list_stats.test"
-      ],
-      "cases": [
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)"
-        },
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT STATS(['hello', 'world'])"
         }
       ]
     },
@@ -2832,19 +2461,20 @@
       ]
     },
     {
-      "feature": "SUM over non-numeric values",
+      "feature": "TIME literal",
       "casesUnlocked": 2,
       "files": [
-        "test_sum_decimal_overflow.test"
+        "test_format.test",
+        "test_printf.test"
       ],
       "cases": [
         {
-          "file": "test_sum_decimal_overflow.test",
-          "sql": "SELECT sum(d), sum(d4) FROM decimals WHERE i = 1;"
+          "file": "test_format.test",
+          "sql": "SELECT format('{} {} = {}', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')"
         },
         {
-          "file": "test_sum_decimal_overflow.test",
-          "sql": "SELECT sum(x) FROM (VALUES (99999999999999999999999999999999999999::DECIMAL(38,0)), (-1::DECIMAL(38,0))) t(x);"
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%s %s = %s', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')"
         }
       ]
     },
@@ -2892,19 +2522,6 @@
       ]
     },
     {
-      "feature": "arithmetic and comparison over LIST",
-      "casesUnlocked": 1,
-      "files": [
-        "list_case.test"
-      ],
-      "cases": [
-        {
-          "file": "list_case.test",
-          "sql": "select case when i=[1] then [3] else [4] end from a"
-        }
-      ]
-    },
-    {
       "feature": "CASE branches of different types",
       "casesUnlocked": 1,
       "files": [
@@ -2944,15 +2561,15 @@
       ]
     },
     {
-      "feature": "integer literal wider than UHUGEINT (BIGNUM)",
+      "feature": "list of FLOAT",
       "casesUnlocked": 1,
       "files": [
-        "test_uhugeint_conversion.test"
+        "list_unique.test"
       ],
       "cases": [
         {
-          "file": "test_uhugeint_conversion.test",
-          "sql": "SELECT typeof(10), typeof(10000000000), typeof(170141183460469231731687303715884105727), typeof(170141183460469231731687303715884105728), typeof(170141183460469231731687303715884105728000)"
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([1::float, 'nan'::float, 'nan'::float]);"
         }
       ]
     },
@@ -2970,15 +2587,41 @@
       ]
     },
     {
-      "feature": "parse: expected AS",
+      "feature": "parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)",
       "casesUnlocked": 1,
       "files": [
-        "test_hugeint_cast_from_floating_bounds.test"
+        "test_hugeint_conversion.test"
       ],
       "cases": [
         {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT CAST(-9223372036854775808::DOUBLE AS BIGINT), CAST(-2147483648::DOUBLE AS INTEGER)"
+          "file": "test_hugeint_conversion.test",
+          "sql": "FROM query('SELECT typeof(1' || repeat('0', 274) || '), typeof(1' || repeat('0', 294) || '), typeof(2' || repeat('0', 294) || '), (1' || repeat('0', 274) || ') = 1e274')"
+        }
+      ]
+    },
+    {
+      "feature": "parse: expected an expression",
+      "casesUnlocked": 1,
+      "files": [
+        "test_count_star.test"
+      ],
+      "cases": [
+        {
+          "file": "test_count_star.test",
+          "sql": "SELECT i, COUNT() FROM integers GROUP BY i ORDER BY i"
+        }
+      ]
+    },
+    {
+      "feature": "parse: expected TABLE",
+      "casesUnlocked": 1,
+      "files": [
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
         }
       ]
     },
@@ -2996,80 +2639,171 @@
       ]
     },
     {
-      "feature": "parse: unexpected keyword 'SELECT' where an expression was expected",
+      "feature": "parse: unknown type name 'TIME_NS'",
       "casesUnlocked": 1,
       "files": [
-        "test_null_if.test"
+        "common_operator_coverage.test"
       ],
       "cases": [
         {
-          "file": "test_null_if.test",
-          "sql": "SELECT NULLIF(NULLIF ((SELECT a FROM test LIMIT 1 offset 1), a), b) FROM test2"
+          "file": "common_operator_coverage.test",
+          "sql": "SELECT id, TRY_CAST(value AS TIME_NS) IS NULL FROM temporal_cast_input WHERE id IN (1, 3) ORDER BY id"
         }
       ]
     },
     {
-      "feature": "parse: unknown type name 'ROW'",
+      "feature": "parse: unknown type name 'time'",
       "casesUnlocked": 1,
       "files": [
-        "list_value_nested_lists.test"
+        "list_unique.test"
       ],
       "cases": [
         {
-          "file": "list_value_nested_lists.test",
-          "sql": "CREATE TABLE struct_table(a ROW(a INTEGER, b INTEGER)[], b ROW(a INTEGER, b INTEGER)[], c ROW(a INTEGER, b INTEGER)[]);"
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::time])"
         }
       ]
     },
     {
-      "feature": "parse: unknown type name 'ubigint'",
+      "feature": "parse: unknown type name 'TIME'",
       "casesUnlocked": 1,
       "files": [
-        "test_printf.test"
+        "list_unique.test"
       ],
       "cases": [
         {
-          "file": "test_printf.test",
-          "sql": "select printf('%x', 18446744073709551615::ubigint);"
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['14:59:37'::TIME])"
         }
       ]
     },
     {
-      "feature": "parse: unknown type name 'uinteger'",
+      "feature": "parse: unknown type name 'timestamp_ms'",
       "casesUnlocked": 1,
       "files": [
-        "test_printf.test"
+        "list_unique.test"
       ],
       "cases": [
         {
-          "file": "test_printf.test",
-          "sql": "select printf('%x', 4294967295::uinteger);"
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp_ms])"
         }
       ]
     },
     {
-      "feature": "parse: unknown type name 'usmallint'",
+      "feature": "parse: unknown type name 'TIMESTAMP_MS'",
       "casesUnlocked": 1,
       "files": [
-        "test_printf.test"
+        "list_unique.test"
       ],
       "cases": [
         {
-          "file": "test_printf.test",
-          "sql": "select printf('%x', 65535::usmallint);"
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123'::TIMESTAMP_MS])"
         }
       ]
     },
     {
-      "feature": "parse: unknown type name 'utinyint'",
+      "feature": "parse: unknown type name 'timestamp_ns'",
       "casesUnlocked": 1,
       "files": [
-        "test_printf.test"
+        "list_unique.test"
       ],
       "cases": [
         {
-          "file": "test_printf.test",
-          "sql": "select printf('%x', 255::utinyint);"
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp_ns])"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unknown type name 'TIMESTAMP_NS'",
+      "casesUnlocked": 1,
+      "files": [
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123456'::TIMESTAMP_NS])"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unknown type name 'timestamp_s'",
+      "casesUnlocked": 1,
+      "files": [
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp_s])"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unknown type name 'TIMESTAMPTZ_NS'",
+      "casesUnlocked": 1,
+      "files": [
+        "common_operator_coverage.test"
+      ],
+      "cases": [
+        {
+          "file": "common_operator_coverage.test",
+          "sql": "SELECT TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 2"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unknown type name 'timestamptz'",
+      "casesUnlocked": 1,
+      "files": [
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamptz])"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unknown type name 'TIMESTAMPTZ'",
+      "casesUnlocked": 1,
+      "files": [
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMPTZ])"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unknown type name 'timetz'",
+      "casesUnlocked": 1,
+      "files": [
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timetz])"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unknown type name 'TIMETZ'",
+      "casesUnlocked": 1,
+      "files": [
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['14:59:37'::TIMETZ])"
         }
       ]
     },
@@ -3100,28 +2834,15 @@
       ]
     },
     {
-      "feature": "rowid",
+      "feature": "scalar subquery",
       "casesUnlocked": 1,
       "files": [
-        "test_concat_ws.test"
+        "test_null_if.test"
       ],
       "cases": [
         {
-          "file": "test_concat_ws.test",
-          "sql": "SELECT CONCAT_WS(sep, l) FROM lists ORDER BY rowid"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: non-ASCII case mapping",
-      "casesUnlocked": 1,
-      "files": [
-        "test_pad.test"
-      ],
-      "cases": [
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD(a, 12, b), RPAD(a, 12, b), UCASE(a), LCASE(a) FROM strings WHERE b IS NOT NULL"
+          "file": "test_null_if.test",
+          "sql": "SELECT NULLIF(NULLIF ((SELECT a FROM test LIMIT 1 offset 1), a), b) FROM test2"
         }
       ]
     },

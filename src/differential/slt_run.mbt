@@ -280,6 +280,34 @@ fn format_three_decimals(value : Double) -> String {
 }
 
 ///|
+/// Indices of `rows` ordered by their rendered text. Only `rowsort` queries use it: the
+/// directive says the row order is not part of the expected answer.
+fn row_order_by_text(rows : Array[Array[String]]) -> Array[Int32] {
+  let order = Array::makei(rows.length(), fn(i) { i })
+  order.sort_by(fn(a, b) { compare_rows_by_text(rows[a], rows[b]) })
+  order
+}
+
+///|
+/// Lexicographic comparison of two rendered rows: cell by cell, then by cell count.
+fn compare_rows_by_text(left : Array[String], right : Array[String]) -> Int32 {
+  let shared = if left.length() < right.length() {
+    left.length()
+  } else {
+    right.length()
+  }
+  let mut i = 0
+  while i < shared {
+    let ordering = left[i].compare(right[i])
+    if ordering != 0 {
+      return ordering
+    }
+    i = i + 1
+  }
+  left.length().compare(right.length())
+}
+
+///|
 /// Whether an error means "not implemented" rather than "wrong answer".
 fn slt_is_unsupported(error : @engine.EngineError) -> String? {
   match error {
@@ -418,6 +446,23 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                 }
                 normalised.push(row)
               }
+              // SQLLogicTest's `rowsort` directive says the row ORDER is not significant.
+              // The comparator used to ignore the directive and compare row by row, so a
+              // correct answer returned in a different order was counted as a mismatch
+              // (`query I rowsort` in overlay.test is exactly that shape). Sorting both sides
+              // is what the directive asks for; it cannot hide an ordering defect, because the
+              // file itself declares the order meaningless.
+              let rowsort = types.contains("rowsort")
+              let actual_order = if rowsort {
+                row_order_by_text(actual)
+              } else {
+                Array::makei(actual.length(), fn(i) { i })
+              }
+              let expected_order = if rowsort {
+                row_order_by_text(normalised)
+              } else {
+                Array::makei(normalised.length(), fn(i) { i })
+              }
               if actual.length() != normalised.length() {
                 report.record(
                   Mismatched(
@@ -431,12 +476,14 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                 )
               } else {
                 let mut same = true
-                for i = 0; i < normalised.length(); i = i + 1 {
-                  if actual[i].length() != normalised[i].length() {
+                for k = 0; k < normalised.length(); k = k + 1 {
+                  let i = actual_order[k]
+                  let j = expected_order[k]
+                  if actual[i].length() != normalised[j].length() {
                     same = false
                   } else {
-                    for c = 0; c < normalised[i].length(); c = c + 1 {
-                      if actual[i][c] != normalised[i][c] {
+                    for c = 0; c < normalised[j].length(); c = c + 1 {
+                      if actual[i][c] != normalised[j][c] {
                         // A BOOLEAN cell is compared by value, not by spelling: DuckDB's own
                         // SQLLogicTest runner renders it as 1/0 and accepts true/false/1/0 on
                         // the expected side (test/sqlite/result_helper.cpp). Comparing the
@@ -444,11 +491,11 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                         if !(actual_bool[i][c] &&
                           slt_boolean_cell_matches(
                             actual[i][c],
-                            normalised[i][c],
+                            normalised[j][c],
                           )) &&
                           !slt_numeric_cell_matches(
                             actual_values[i][c],
-                            normalised[i][c],
+                            normalised[j][c],
                           ) {
                           same = false
                         }
@@ -462,23 +509,25 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                   // Name the first differing cell: "rows differ" is a symptom, not a diagnosis.
                   let mut detail = sql + ": rows differ"
                   let mut reported = false
-                  for i = 0; i < normalised.length() && !reported; i = i + 1 {
-                    if actual[i].length() == normalised[i].length() {
-                      for c = 0; c < normalised[i].length(); c = c + 1 {
+                  for k = 0; k < normalised.length() && !reported; k = k + 1 {
+                    let i = actual_order[k]
+                    let j = expected_order[k]
+                    if actual[i].length() == normalised[j].length() {
+                      for c = 0; c < normalised[j].length(); c = c + 1 {
                         if !reported &&
-                          actual[i][c] != normalised[i][c] &&
+                          actual[i][c] != normalised[j][c] &&
                           !(actual_bool[i][c] &&
                           slt_boolean_cell_matches(
                             actual[i][c],
-                            normalised[i][c],
+                            normalised[j][c],
                           )) {
                           detail = sql +
                             ": row " +
-                            (i + 1).to_string() +
+                            (k + 1).to_string() +
                             " column " +
                             (c + 1).to_string() +
                             " expected " +
-                            normalised[i][c] +
+                            normalised[j][c] +
                             ", got " +
                             actual[i][c]
                           reported = true
