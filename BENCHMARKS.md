@@ -404,3 +404,24 @@ three conversions, no gather for a count, and no column materialised for a liter
 The path here is worth recording because three of the four were found by measuring something that
 did *not* work: a typed-column cache returned 1-2% and was reverted, which is what ruled out the
 read path and pointed at the predicate.
+
+## After keeping typed columns per table
+
+A full projection with no predicate cost 3 381 us while a filtered count cost 3 135 us, which
+located the scan cost: materialising rows into columns, not evaluating the predicate. Building
+those columns once and keeping them per table moved that work off every read.
+
+| 100 000 rows, native | Before | After |
+|---|---|---|
+| `count(*) WHERE a > 50000` | 3 135 us | **1 033 us** |
+| `count(*) WHERE a % 3 = 0` | 4 021 us | **1 908 us** |
+| `GROUP BY` aggregate | 10 183 us | **6 226 us** |
+| load 100 000 rows | tens of ms | **194 582 us** |
+
+The load figure is the price and it is not small. The first version rebuilt the cache after every
+INSERT statement, costing 387 945 us; rebuilding once on the first read halved it and left the
+read numbers unchanged, because the rebuild is cheap relative to the predicate.
+
+Two earlier attempts at this cache reported 1-2% and were reverted. The patch that produced those
+numbers never reached the materialisation path -- a scripted replacement silently did nothing --
+so both rejections rested on an experiment that had not run.
