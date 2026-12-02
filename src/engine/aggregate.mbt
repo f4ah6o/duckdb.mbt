@@ -214,6 +214,14 @@ fn eval_aggregate(
         Scalar::Null
       }
     }
+    AggFunc::MinN(count) =>
+      extreme_n_values(argument.unwrap(), true, count, rows)
+    AggFunc::MaxN(count) =>
+      extreme_n_values(argument.unwrap(), false, count, rows)
+    AggFunc::ArgMaxN(count) =>
+      arg_extreme_n_values(argument.unwrap(), key, true, count, rows)
+    AggFunc::ArgMinN(count) =>
+      arg_extreme_n_values(argument.unwrap(), key, false, count, rows)
     AggFunc::ApproxTopK => {
       // SEMANTIC DEVIATION, stated loudly on purpose:
       //
@@ -450,6 +458,120 @@ fn eval_aggregate(
       }
       best
     }
+  }
+}
+
+///|
+/// `min(value, n)` / `max(value, n)`: the `n` smallest (or largest) non-NULL values as a
+/// LIST.
+///
+/// The answer was checked against DuckDB 2.0.1: ascending for `min`, descending for `max`,
+/// every value when the group holds fewer than `n`, and NULL (not an empty list) when the
+/// group holds no non-NULL value. Equal values are indistinguishable in the output, so no tie
+/// rule is needed here -- unlike `arg_max_n`/`arg_min_n`, which rank by a separate key.
+fn extreme_n_values(
+  column : Column,
+  want_min : Bool,
+  count : Int32,
+  rows : Array[Int32],
+) -> Scalar raise EngineError {
+  let values : Array[Scalar] = []
+  for row in rows {
+    let value = column.value_at(row)
+    if !value.is_null() {
+      values.push(value)
+    }
+  }
+  if values.is_empty() {
+    return Scalar::Null
+  }
+  scalar_sort(values)
+  let available = values.length()
+  let take = if count.to_int() < available { count.to_int() } else { available }
+  let out : Array[Scalar] = []
+  if want_min {
+    for i = 0; i < take; i = i + 1 {
+      out.push(values[i])
+    }
+  } else {
+    for i = 0; i < take; i = i + 1 {
+      out.push(values[available - 1 - i])
+    }
+  }
+  Scalar::List(out)
+}
+
+///|
+/// `arg_max(value, key, n)` / `arg_min(value, key, n)`: the `n` values whose keys rank
+/// highest (lowest).
+///
+/// The group's rows are ordered by `key` (descending for `arg_max`), rows with a NULL key or
+/// value are dropped, and the first `n` values are the answer -- the same "earliest row wins"
+/// rule the two-argument form documents, applied to a stable sort.
+///
+/// TIES ARE REFUSED, on purpose. DuckDB's output order for rows whose keys are equal is an
+/// artifact of its internal heap, not a documented rule: against DuckDB 2.0.1, `arg_max(v, k,
+/// 2)` over `(10, 9), (20, 9), (30, 9)` returned `[20, 10]`, the same call over four rows with
+/// a key of 8 appended returned `[10, 20, 30]`, and `arg_max(v, k, 4)` over six equal-key rows
+/// returned `[30, 40, 20, 10]`. No rule this engine could state reproduces that sequence, so a
+/// group whose `n` selected keys are not distinct is refused by name instead of answered in a
+/// guessed order.
+fn arg_extreme_n_values(
+  value_column : Column,
+  key : Column?,
+  want_max : Bool,
+  count : Int32,
+  rows : Array[Int32],
+) -> Scalar raise EngineError {
+  let key_column = match key {
+    Some(column) => column
+    None =>
+      raise EngineError::Binder(
+        message="arg_max/arg_min requires a value and a key argument",
+      )
+  }
+  // `sort_index_array` is the stable merge sort the aggregate's own ORDER BY uses, so the
+  // earliest row wins a tie exactly as it does for the two-argument form.
+  let ordered = rows.copy()
+  sort_index_array(ordered, [key_column], [want_max], [false])
+  let out : Array[Scalar] = []
+  let mut previous : Scalar = Scalar::Null
+  let mut have_previous = false
+  for row in ordered {
+    if out.length() >= count.to_int() {
+      break
+    }
+    let candidate_key = key_column.value_at(row)
+    if candidate_key.is_null() {
+      continue
+    }
+    let candidate_value = value_column.value_at(row)
+    if candidate_value.is_null() {
+      continue
+    }
+    if have_previous {
+      let ordering = compare_scalars(candidate_key, previous) catch {
+        _ =>
+          raise EngineError::NotSupported(
+            feature="arg_max/arg_min over this key type",
+            detail="only ordered scalar key types are implemented",
+          )
+      }
+      if ordering == 0 {
+        raise EngineError::NotSupported(
+          feature="arg_max/arg_min with a count over tied keys",
+          detail="the output order for equal keys is an artifact of DuckDB's internal heap; only a group whose n selected keys are distinct is answered",
+        )
+      }
+    }
+    previous = candidate_key
+    have_previous = true
+    out.push(candidate_value)
+  }
+  if out.is_empty() {
+    Scalar::Null
+  } else {
+    Scalar::List(out)
   }
 }
 
@@ -1219,7 +1341,7 @@ fn exact_quantile_scalar(
   logical_type : LogicalType,
 ) -> Scalar raise EngineError {
   let sorted = values.copy()
-  quantile_sort(sorted)
+  scalar_sort(sorted)
   let n = sorted.length()
   let position = percentile * (n - 1).to_double()
   let low = position.to_int()
@@ -1261,7 +1383,7 @@ fn exact_quantile_scalar(
 /// A sort that quietly treated an incomparable pair as equal would make the quantile depend on the
 /// order the rows happened to arrive in, so the error is propagated instead of swallowed. Merge
 /// sort rather than insertion sort because one group can hold a whole table.
-fn quantile_sort(values : Array[Scalar]) -> Unit raise EngineError {
+fn scalar_sort(values : Array[Scalar]) -> Unit raise EngineError {
   let n = values.length()
   if n <= 1 {
     return

@@ -85,10 +85,20 @@ test "sqllogictest: ingested files are classified" {
   // `CREATE OR REPLACE TABLE` also landed, but it only relabels the temporal CTAS refusal from
   // `parse: expected TABLE` to `range()`: that statement still needs a DATE range with an
   // INTERVAL step, so no counter moved for it.
+  //
+  // The move to 174/188 (pass 174, mismatch 0, unsupported 14, skip 69) is the counted-aggregate
+  // increment: `min(v, n)` / `max(v, n)` return a LIST of the n smallest (largest) values and
+  // `arg_max(v, k, n)` / `arg_min(v, k, n)` return the n values whose keys rank highest
+  // (lowest). Three of the four refused steps pass; the fourth -- `arg_max(arg, val, 2 ORDER BY
+  // arg)`, where every key in the group is equal -- is still refused, under a sharper name than
+  // the old bucket (`arg_max/arg_min with a count over tied keys`). That refusal is deliberate:
+  // DuckDB's output order for equal keys is an artifact of its internal heap (against DuckDB
+  // 2.0.1 the same tie returned `[20, 10]` at n = 2 and `[10, 20]` at n = 3), so a group with a
+  // tie among the selected keys is named rather than guessed.
   inspect(
     report.passed,
     content=(
-      #|171
+      #|174
     ),
   )
   inspect(
@@ -100,7 +110,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|17
+      #|14
     ),
   )
   inspect(

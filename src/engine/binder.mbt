@@ -327,9 +327,14 @@ fn aggregate_result_type_from(
           }
         None => BigInt
       }
-    // `approx_top_k` returns a LIST of the argument's own type: `INTEGER` in, `INTEGER[]` out.
-    // The element type comes from the argument, never from the values that happened to win.
-    AggFunc::ApproxTopK =>
+    // `approx_top_k` and the counted aggregates return a LIST of the argument's own type:
+    // `INTEGER` in, `INTEGER[]` out. The element type comes from the argument, never from the
+    // values that happened to win -- a group whose answer is the empty list still has a type.
+    AggFunc::ApproxTopK
+    | AggFunc::MinN(_)
+    | AggFunc::MaxN(_)
+    | AggFunc::ArgMaxN(_)
+    | AggFunc::ArgMinN(_) =>
       match arg_type {
         Some(type_) => List(type_)
         None => List(LogicalType::Null)
@@ -436,6 +441,8 @@ fn bind_aggregate_order_by(
     AggFunc::Count
     | AggFunc::Min
     | AggFunc::Max
+    | AggFunc::MinN(_)
+    | AggFunc::MaxN(_)
     | AggFunc::QuantileCont(_)
     | AggFunc::ApproxQuantile(_) => ()
     AggFunc::ArgMax | AggFunc::ArgMin =>
@@ -443,6 +450,12 @@ fn bind_aggregate_order_by(
         feature="ORDER BY inside arg_max/arg_min",
         detail="equal keys keep the first row in scan order, so an input ORDER BY would change which row is returned; that tie rule is not implemented",
       )
+    // The counted forms select by KEY, and the executor only answers a group whose n selected
+    // keys are distinct. With distinct keys the input order cannot change which rows are kept
+    // nor the order they are returned in, so the clause is provably a no-op here -- the same
+    // reason COUNT/MIN/MAX above accept it. A group with a repeated key is refused at
+    // execution, by name.
+    AggFunc::ArgMaxN(_) | AggFunc::ArgMinN(_) => ()
     AggFunc::Sum | AggFunc::Avg =>
       match arg_type {
         Some(TinyInt)

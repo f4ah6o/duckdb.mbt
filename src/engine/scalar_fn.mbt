@@ -323,7 +323,7 @@ fn scalar_apply_typed(
               non_null.push(value)
             }
           }
-          quantile_sort(non_null)
+          scalar_sort(non_null)
           for value in nulls {
             non_null.push(value)
           }

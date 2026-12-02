@@ -99,11 +99,15 @@ pub(all) enum AggFunc {
   Sum
   Min
   Max
+  MinN(Int32)
+  MaxN(Int32)
   Avg
   QuantileCont(Double)
   ApproxQuantile(Double)
   ArgMax
   ArgMin
+  ArgMaxN(Int32)
+  ArgMinN(Int32)
   ApproxTopK
 }
 

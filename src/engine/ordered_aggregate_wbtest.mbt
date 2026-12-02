@@ -231,3 +231,151 @@ test "an aggregate inside a scalar expression is evaluated on its result" {
       )
   }
 }
+
+///|
+/// `min(v, n)` / `max(v, n)` return a LIST of the n smallest (largest) values.
+///
+/// The order is DuckDB's, checked against DuckDB 2.0.1: ascending for `min`, descending for
+/// `max`, every value when the group holds fewer than n, and NULL for a group with no non-NULL
+/// value. Equal values are indistinguishable in the output, so no tie rule is needed.
+test "min and max with a count return a LIST in DuckDB's order" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select min(v, 2), max(v, 2) from (values (1),(4),(1),(null)) t(v)",
+      ),
+    ),
+    content="[1, 1]|[4, 1]",
+  )
+  // Distinct values fix the direction unambiguously: min ascends, max descends.
+  inspect(
+    text_of(
+      run(db, "select min(v, 3), max(v, 3) from (values (3),(1),(2)) t(v)"),
+    ),
+    content="[1, 2, 3]|[3, 2, 1]",
+  )
+  // Fewer values than requested: every value, not NULL and not a padded list.
+  inspect(
+    text_of(run(db, "select min(v, 5), max(v, 5) from (values (3),(1)) t(v)")),
+    content="[1, 3]|[3, 1]",
+  )
+  // The result type comes from the argument, never from the values that won.
+  inspect(
+    text_of(run(db, "select typeof(min(v, 2)) from (values (1)) t(v)")),
+    content="INTEGER[]",
+  )
+  // A group with no non-NULL value is NULL, not an empty list -- DuckDB's answer.
+  // `where false` is how this engine spells an empty input: an all-NULL VALUES list is a
+  // separate gap (its column has type NULL, which a cast to NULL refuses).
+  inspect(
+    text_of(
+      run(db, "select min(v, 2), max(v, 2) from (values (1)) t(v) where false"),
+    ),
+    content="NULL|NULL",
+  )
+  // NULLs never become elements.
+  inspect(
+    text_of(run(db, "select min(v, 2) from (values (2),(null),(1)) t(v)")),
+    content="[1, 2]",
+  )
+}
+
+///|
+/// The count is DuckDB's: a positive integer below 1,000,000, refused rather than rounded.
+///
+/// DuckDB 2.0.1 rejects `min(v, 0)`, `min(v, 1000000)` and `min(v, 1.5)`; the same three
+/// shapes are refused here at parse time, so no count reaches the aggregate that DuckDB would
+/// not have accepted.
+test "a count outside DuckDB's range is refused" {
+  let db = Database::new()
+  for
+    sql in [
+      "select min(v, 0) from (values (1),(2)) t(v)", "select max(v, 1000000) from (values (1),(2)) t(v)",
+      "select min(v, 1.5) from (values (1),(2)) t(v)", "select arg_max(v, k, 0) from (values (1, 2)) t(v, k)",
+    ] {
+    match db.execute(sql) {
+      Ok(_) => fail(sql + " must not be answered")
+      Err(_) => ()
+    }
+  }
+}
+
+///|
+/// `arg_max(v, k, n)` returns the n values whose keys rank highest; `arg_min` the lowest.
+///
+/// The rows are ordered by key -- not by the value -- and the aggregate's own ORDER BY cannot
+/// change the answer once the keys are distinct, which is exactly the case that is answered.
+test "arg_max and arg_min with a count rank by key" {
+  let db = Database::new()
+  ignore(run(db, "create table t1 (val varchar, arg int)"))
+  ignore(
+    run(
+      db, "insert into t1 values ('a', 2), ('a', 1), ('b', 5), ('b', 4), ('a', 3), ('b', 6)",
+    ),
+  )
+  inspect(
+    text_of(run(db, "select arg_max(val, arg, 3 order by val desc) from t1")),
+    content="[b, b, b]",
+  )
+  // Distinct keys in an ungrouped aggregate: the top two keys are 6 and 5.
+  inspect(
+    text_of(run(db, "select arg_max(val, arg, 2) from t1")),
+    content="[b, b]",
+  )
+  // The result type is a LIST of the VALUE argument, not of the key.
+  inspect(
+    text_of(run(db, "select typeof(arg_max(val, arg, 2)) from t1")),
+    content="VARCHAR[]",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select arg_max(g, i, 3) from (select i % 5 as g, i from range(10000) t(i)) s",
+      ),
+    ),
+    content="[4, 3, 2]",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select arg_min(v, k, 2) from (values (10, 3), (20, 1), (30, 2)) t(v, k)",
+      ),
+    ),
+    content="[20, 30]",
+  )
+}
+
+///|
+/// Equal keys are REFUSED rather than ordered by a guessed rule.
+///
+/// DuckDB's output order for equal keys is an artifact of its internal heap, and it does not
+/// follow the input order: against DuckDB 2.0.1, `arg_max(v, k, 2)` over three rows with equal
+/// keys returned `[20, 10]`, and `arg_max(v, k, 3)` over rows with keys 9, 9, 8, 8 returned
+/// `[10, 20, 30]` -- opposite orders for the same tie. No rule this engine could state
+/// reproduces that, so the tie is refused by name -- and the refusal only fires when a tie is
+/// among the rows actually selected, so a tie below the cut is still answered.
+test "arg_max with a count refuses a tie among the selected keys" {
+  let db = Database::new()
+  match
+    db.execute(
+      "select arg_max(v, k, 2) from (values (10, 9), (20, 9), (30, 9)) t(v, k)",
+    ) {
+    Ok(_) => fail("a tie among the selected keys must not be answered")
+    Err(error) =>
+      inspect(
+        error.message().contains("arg_max/arg_min with a count over tied keys"),
+        content="true",
+      )
+  }
+  // A tie BELOW the cut does not reach the answer: keys 9 and 8 are the top two, and only one
+  // of the two 8s is selected.
+  inspect(
+    text_of(
+      run(
+        db, "select arg_max(v, k, 2) from (values (10, 9), (20, 8), (30, 8), (40, 7)) t(v, k)",
+      ),
+    ),
+    content="[10, 20]",
+  )
+}

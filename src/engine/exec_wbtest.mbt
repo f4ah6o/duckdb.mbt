@@ -422,12 +422,13 @@ test "arg_max and arg_min pick the row with the extreme key" {
     Ok(_) => fail("arg_max(v) must not be accepted")
     Err(error) => inspect(error.category().name(), content="parser")
   }
-  // The three-argument form is still refused, but by name rather than as "expected )": it is a
-  // feature this engine does not implement (a LIST-returning arg_max), not a syntax error.
-  match db.execute("select arg_max(v, k, 3) from t") {
-    Ok(_) => fail("arg_max(v, k, 3) must not be accepted")
-    Err(error) => inspect(error.category().name(), content="not_supported")
-  }
+  // The three-argument form returns a LIST of the values whose keys rank highest, and it is
+  // implemented rather than refused: the count is part of the function, and the ORDER BY that
+  // DuckDB accepts after it is a no-op once the selected keys are distinct.
+  inspect(
+    text_of(run(db, "select arg_max(v, k, 3) from t")),
+    content="[30, 20, 10]",
+  )
 }
 
 ///|
