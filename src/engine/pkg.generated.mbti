@@ -72,7 +72,7 @@ pub fn plan_output_types(LogicalPlan) -> Array[LogicalType] raise EngineError
 
 pub fn plan_select(Database, SelectStmt) -> LogicalPlan raise EngineError
 
-pub fn range_column_name(String?, Array[String]) -> String raise EngineError
+pub fn range_column_name(String?, Array[String]) -> String
 
 pub fn range_relation(RangeSource) -> Relation raise EngineError
 

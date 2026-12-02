@@ -23,13 +23,10 @@ pub(all) struct RangeSource {
 pub fn range_column_name(
   as_name : String?,
   column_names : Array[String],
-) -> String raise EngineError {
-  if column_names.length() > 1 {
-    raise EngineError::Binder(
-      message="range() has one column; the alias takes at most one column name",
-    )
-  }
-  if column_names.length() == 1 {
+) -> String {
+  // DuckDB 2.0.1 uses the FIRST column alias and ignores any extras (`range(3) r(i, j)` reports
+  // `i` and answers 0,1,2); matching that keeps this a naming rule rather than a new refusal.
+  if column_names.length() >= 1 {
     return column_names[0]
   }
   match as_name {

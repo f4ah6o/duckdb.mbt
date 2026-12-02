@@ -2202,14 +2202,6 @@ fn parse_range_ref(p : Parser) -> FromSource {
       ),
     )
   }
-  if column_names.length() > 1 {
-    p.fail(
-      EngineError::parse_at(
-        "range() has one column; the alias takes at most one column name",
-        p.peek().offset,
-      ),
-    )
-  }
   let count = range_count(start, stop, step)
   if count.compare(@big.BigInt::from_int64(2147483647L)) > 0 {
     p.fail(

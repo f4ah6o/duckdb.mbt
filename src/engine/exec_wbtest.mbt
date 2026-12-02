@@ -403,9 +403,14 @@ test "range() streams a prefix and refuses a large materialisation by name" {
     ),
     content="true",
   )
+  // DuckDB 2.0.1 takes the FIRST column alias and ignores extras, and so does this.
   inspect(
-    refusal_of(db, "select * from range(3) r(i, j)").contains("one column"),
-    content="true",
+    run(db, "select * from range(3) r(i, j)").names.join(","),
+    content="i",
+  )
+  inspect(
+    text_of(run(db, "select i from range(3) r(i, j)")),
+    content="0 ; 1 ; 2",
   )
 }
 
