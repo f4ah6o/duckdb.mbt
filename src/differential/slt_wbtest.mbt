@@ -7,8 +7,27 @@
 /// improve the ratio.
 test "sqllogictest: ingested files are classified" {
   let report = SltReport::new()
+  // Per-file classification, recorded while the corpus runs ONCE. The counters only ever
+  // increase, so the difference around one file is that file's own classification; running
+  // each file into a separate report would classify the corpus twice for the same evidence.
+  let classified : Array[(String, (Int32, Int32, Int32, Int32))] = []
   for file in slt_files() {
+    let before_pass = report.passed
+    let before_mismatch = report.mismatched
+    let before_unsupported = report.unsupported
+    let before_skip = report.skipped
     run_slt_file(file, report)
+    classified.push(
+      (
+        file.name,
+        (
+          report.passed - before_pass,
+          report.mismatched - before_mismatch,
+          report.unsupported - before_unsupported,
+          report.skipped - before_skip,
+        ),
+      ),
+    )
   }
   let total = report.passed +
     report.mismatched +
@@ -640,15 +659,10 @@ test "sqllogictest: ingested files are classified" {
   // coverage gap -- a failing INSERT used to append the rows that preceded the failure, and
   // CREATE OR REPLACE dropped the old table before validating the replacement's schema -- so
   // every corpus step it touches already had its answer classified. The guard is still asserted
-  // at these numbers so that a future change which moves them has to say why. exec_wbtest.mbt
-  // pins the atomicity directly (a failed INSERT leaves the table byte-identical, a failed
-  // CREATE OR REPLACE leaves the old table in place), which is where the behaviour is verified.
-  inspect(
-    report.passed,
-    content=(
-      #|1940
-    ),
-  )
+  // exactly, now as one generated row per file, so that a future change which moves a number has
+  // to say why. `exec_wbtest.mbt` pins the atomicity directly (a failed INSERT leaves the table
+  // byte-identical, a failed CREATE OR REPLACE leaves the old table in place), which is where
+  // the behaviour is verified.
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
   // pass 178, mismatch 0, unsupported 13, skip 66 (judged 191). The merged tree measures pass
   // 179, mismatch 0, unsupported 12, skip 66 (judged 191). The one judgeable step the branch
@@ -657,24 +671,135 @@ test "sqllogictest: ingested files are classified" {
   // a 1.6M-row `range()` and a LIST comparison. The branch's CASE NULL-arm widening and ordered
   // floating `SUM` were independently implemented on main too, so main's implementation of each
   // was kept rather than landing two.
-  inspect(
-    report.mismatched,
-    content=(
-      #|0
-    ),
-  )
-  inspect(
-    report.unsupported,
-    content=(
-      #|564
-    ),
-  )
-  inspect(
-    report.skipped,
-    content=(
-      #|1077
-    ),
-  )
+  //
+  // THE EXPECTATIONS BELOW ARE GENERATED, AND STILL EXACT. They live as one row per ingested
+  // file in `tests/sqllogictest/slt_expectations.json`, rendered into the test-only
+  // `slt_expectations_wbtest.mbt` by `node scripts/slt_expectations.mjs`. They used to be
+  // four snapshot literals here, so every feature branch rewrote these same lines and every
+  // parallel merge conflicted on them; a per-file pin lets two branches that move different
+  // files merge without touching this test at all.
+  //
+  // Strictness is unchanged: each file's four counters are compared EXACTLY, the corpus total
+  // is compared exactly, the pin must cover every ingested file and no other, and mismatch is
+  // asserted to be 0 independently of the pin. A regression cannot be silently pinned: the
+  // recorder refuses a nonzero mismatch and a per-file pass drop, and `moon test --update`
+  // cannot rewrite these values because they are not snapshot literals.
+  let expected_files = slt_expected_files()
+  let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
+  for pin in expected_files {
+    let (name, pass, mismatch, unsupported, skip) = pin
+    if pins.contains(name) {
+      fail("duplicate sqllogictest expectation for " + name)
+    }
+    pins.set(name, (pass, mismatch, unsupported, skip))
+  }
+  let mut matched_pins = 0
+  let mut expected_pass = 0
+  let mut expected_mismatch = 0
+  let mut expected_unsupported = 0
+  let mut expected_skip = 0
+  for entry in classified {
+    let (name, counters) = entry
+    let (pass, mismatched, unsupported, skipped) = counters
+    match pins.get(name) {
+      None =>
+        fail(
+          "no recorded sqllogictest expectation for " +
+          name +
+          "; run `node scripts/slt_expectations.mjs --record` and commit the per-file diff",
+        )
+      Some(counters) => {
+        let (pin_pass, pin_mismatch, pin_unsupported, pin_skip) = counters
+        matched_pins = matched_pins + 1
+        expected_pass = expected_pass + pin_pass
+        expected_mismatch = expected_mismatch + pin_mismatch
+        expected_unsupported = expected_unsupported + pin_unsupported
+        expected_skip = expected_skip + pin_skip
+        if pass != pin_pass {
+          fail(
+            name +
+            ": expected " +
+            pin_pass.to_string() +
+            " passing steps, got " +
+            pass.to_string(),
+          )
+        }
+        if mismatched != pin_mismatch {
+          fail(
+            name +
+            ": expected " +
+            pin_mismatch.to_string() +
+            " mismatching steps, got " +
+            mismatched.to_string(),
+          )
+        }
+        if unsupported != pin_unsupported {
+          fail(
+            name +
+            ": expected " +
+            pin_unsupported.to_string() +
+            " refused steps, got " +
+            unsupported.to_string(),
+          )
+        }
+        if skipped != pin_skip {
+          fail(
+            name +
+            ": expected " +
+            pin_skip.to_string() +
+            " skipped steps, got " +
+            skipped.to_string(),
+          )
+        }
+      }
+    }
+  }
+  if matched_pins != expected_files.length() {
+    fail(
+      "sqllogictest expectations pin " +
+      expected_files.length().to_string() +
+      " files but only " +
+      matched_pins.to_string() +
+      " are ingested; a dropped file cannot improve the ratio",
+    )
+  }
+  if report.passed != expected_pass {
+    fail(
+      "sqllogictest pass total: expected " +
+      expected_pass.to_string() +
+      ", got " +
+      report.passed.to_string(),
+    )
+  }
+  if report.mismatched != expected_mismatch {
+    fail(
+      "sqllogictest mismatch total: expected " +
+      expected_mismatch.to_string() +
+      ", got " +
+      report.mismatched.to_string(),
+    )
+  }
+  if report.unsupported != expected_unsupported {
+    fail(
+      "sqllogictest unsupported total: expected " +
+      expected_unsupported.to_string() +
+      ", got " +
+      report.unsupported.to_string(),
+    )
+  }
+  if report.skipped != expected_skip {
+    fail(
+      "sqllogictest skip total: expected " +
+      expected_skip.to_string() +
+      ", got " +
+      report.skipped.to_string(),
+    )
+  }
+  if expected_mismatch != 0 {
+    fail(
+      "the sqllogictest expectation pins a nonzero mismatch; mismatch must stay 0",
+    )
+  }
   println(
     "SQLLOGICTEST judged=" +
     report.judged().to_string() +
