@@ -425,6 +425,17 @@ fn parse_create_table(p : Parser) -> Statement {
       ""
     }
   }
+  // `CREATE TABLE name AS SELECT ...` derives its schema from the query. Upstream's files open
+  // with exactly this statement, and without it the harness skips the rest of the file.
+  let is_as = match p.peek().kind {
+    Ident(word) => word.to_lower() == "as"
+    _ => false
+  }
+  if is_as {
+    ignore(p.bump())
+    let query = parse_select(p)
+    return CreateTableAs(name~, query~)
+  }
   let columns : Array[(String, LogicalType)] = []
   p.expect_kind(LParen, "(")
   while !p.failed() && !p.at_kind(RParen) {

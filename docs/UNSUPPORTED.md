@@ -8,16 +8,15 @@ by how many judged steps implementing it would unblock, which is the only rankin
 can actually justify.
 
 ```
-SQLLOGICTEST judged=129 pass=36 mismatch=5 unsupported=88 skip=128
+SQLLOGICTEST judged=137 pass=43 mismatch=5 unsupported=89 skip=120
 ```
 
 | Feature | Steps refused | Representative statement |
 |---|---|---|
-| `scalar function` | 54 | `SELECT approx_quantile(x, 0.5) FROM (VALUES (0.25::DECIMAL(18,2)), (0.25), (0.25)) v(x);` |
+| `scalar function` | 56 | `SELECT approx_quantile(x, 0.5) FROM (VALUES (0.25::DECIMAL(18,2)), (0.25), (0.25)) v(x);` |
 | `date and timestamp literals` | 14 | `SELECT equi_width_bins(date '1992-01-01', date '2000-01-01', 2, true)` |
-| `parse: unexpected trailing input` | 5 | `SELECT a-10 AS k FROM test UNION SELECT a-10 AS l FROM test ORDER BY k;` |
-| `parse: expected (` | 3 | `CREATE TABLE integers AS SELECT i%5 as even_groups, log(1 + i*i)::int as skewed_groups  FROM range(10000) t(i);` |
-| `parse: expected )` | 3 | `SELECT arg_max(val, arg, 3 ORDER BY val DESC) FROM t1;` |
+| `parse: unexpected trailing input` | 6 | `CREATE TABLE count_validity AS SELECT i,        CASE            WHEN i < 64 THEN i            WHEN i < 128 THEN NULL            WHEN i % 2 = 0 THEN i           ` |
+| `parse: expected )` | 4 | `SELECT arg_max(val, arg, 3 ORDER BY val DESC) FROM t1;` |
 | `DISTINCT inside an aggregate` | 2 | `SELECT COUNT(*), COUNT(1), COUNT(100), COUNT(NULL), COUNT(DISTINCT 1)` |
 | `GROUP BY expression` | 2 | `SELECT b % 2 AS f, SUM(a) FROM test GROUP BY f ORDER BY f;` |
 | `parse: unexpected character '['` | 1 | `SELECT approx_quantile(x, 0.5), typeof(approx_quantile(x, 0.5)), approx_quantile(x, [0.5]), quantile_cont(x, 0.5) FROM (VALUES (1.5::DECIMAL(4,1)), (2.5), (3.5)` |
@@ -28,7 +27,7 @@ SQLLOGICTEST judged=129 pass=36 mismatch=5 unsupported=88 skip=128
 
 ## How to read this
 
-judged=129, of which 88 were refused. 128 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
+judged=137, of which 89 were refused. 120 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
 excluded from the ratio, not hidden inside it.
 
 A large `parser` cluster usually means one missing construct, not ninety separate gaps: several
