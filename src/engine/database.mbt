@@ -251,14 +251,50 @@ fn execute_statement(
           )
       }
       let output = execute_select(db, query)
+      // DuckDB binds the INSERT before running the query, so a width mismatch is an error even
+      // though the query itself would succeed. Storing the shorter rows would pad the missing
+      // columns with NULL, which is a partial row masquerading as data.
+      if output.names.length() != target.columns.length() {
+        raise EngineError::Binder(
+          message="table '" +
+            table +
+            "' has " +
+            target.columns.length().to_string() +
+            " columns but " +
+            output.names.length().to_string() +
+            " values were supplied",
+        )
+      }
+      // DuckDB casts every source column to the target column type as part of the INSERT, and a
+      // single uncastable value fails the whole statement. This used to append the query's raw
+      // values without casting, so `insert into t select 'bad' from s` stored a VARCHAR value
+      // in an INTEGER column -- a wrong state that no later statement could detect.
+      //
+      // The rows are staged and appended only after every cast has succeeded, so a failure
+      // leaves the table exactly as it was, which is what DuckDB does.
+      let staged : Array[Array[Scalar]] = []
       for chunk in output.chunks {
         for r = 0; r < chunk.row_count; r = r + 1 {
           let row : Array[Scalar] = []
           for c = 0; c < output.names.length(); c = c + 1 {
-            row.push(chunk.value_at(r, c))
+            let from = output.types[c]
+            let to = target.types[c]
+            let value = chunk.value_at(r, c)
+            // An identity cast is not a cast: routing it through `cast_scalar` would refuse a
+            // LIST of the same type, whose values are already exact.
+            row.push(
+              if from == to {
+                value
+              } else {
+                cast_scalar(value, from, to)
+              },
+            )
           }
-          target.pending.push(row)
+          staged.push(row)
         }
+      }
+      for row in staged {
+        target.pending.push(row)
       }
       target.typed_dirty = true
       QueryOutput::empty()
@@ -280,25 +316,26 @@ fn execute_statement(
             message="table '" + table + "' does not exist",
           )
       }
+      let width = if columns.length() == 0 {
+        target.columns.length()
+      } else {
+        columns.length()
+      }
+      // DuckDB leaves the table unchanged when any row of an INSERT fails, so the statement is
+      // staged in a local buffer and appended only after every row has passed its cast. The
+      // earlier code pushed each row as it went, which kept the rows before a failing one -- a
+      // wrong state that outlives the statement.
+      let staged : Array[Array[Scalar]] = []
+      let unit = Relation::unit(1)
       for row in rows {
-        if row.length() !=
-          (if columns.length() == 0 {
-            target.columns.length()
-          } else {
-            columns.length()
-          }) {
+        if row.length() != width {
           raise EngineError::Binder(
             message="INSERT has " +
               row.length().to_string() +
               " values but the table expects " +
-              (if columns.length() == 0 {
-                target.columns.length()
-              } else {
-                columns.length()
-              }).to_string(),
+              width.to_string(),
           )
         }
-        let unit = Relation::unit(1)
         let stored : Array[Scalar] = Array::make(
           target.columns.length(),
           Scalar::Null,
@@ -339,6 +376,9 @@ fn execute_statement(
             target.types[target_index],
           )
         }
+        staged.push(stored)
+      }
+      for stored in staged {
         target.pending.push(stored)
       }
       // Rebuilding here made every INSERT statement O(table), so a batched load was

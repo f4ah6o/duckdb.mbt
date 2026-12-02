@@ -438,6 +438,67 @@ test "insert into select" {
 }
 
 ///|
+/// INSERT is all-or-nothing. Oracle-checked against DuckDB 2.0.1 (node-api): both
+/// `insert into t values (1), ('bad')` and an `insert into t select ...` with an uncastable
+/// value fail with a Conversion Error and leave the table unchanged, including rows
+/// committed by earlier statements. This engine used to keep the rows before the failing one,
+/// which is a wrong database state -- worse than a wrong value, because it survives the
+/// statement.
+test "a failed insert leaves the table unchanged" {
+  let db = Database::new()
+  ignore(run(db, "create table t(i integer)"))
+  match db.execute("insert into t values (1), ('bad')") {
+    Ok(_) => fail("a failing cast must fail the whole INSERT")
+    Err(error) => inspect(error.category() is Conversion, content="true")
+  }
+  inspect(text_of(run(db, "select * from t")), content="")
+  // A later failure must not discard rows an earlier statement committed either.
+  ignore(run(db, "insert into t values (7)"))
+  match db.execute("insert into t values (2), ('bad')") {
+    Ok(_) => fail("a failing cast must fail the whole INSERT")
+    Err(_) => ()
+  }
+  inspect(text_of(run(db, "select * from t")), content="7")
+  // A later row with the wrong width is the same kind of failure.
+  match db.execute("insert into t values (8), (9, 10)") {
+    Ok(_) => fail("a width mismatch must fail the whole INSERT")
+    Err(_) => ()
+  }
+  inspect(text_of(run(db, "select * from t")), content="7")
+  // INSERT ... SELECT casts every source column and is all-or-nothing the same way.
+  ignore(run(db, "create table s(v varchar)"))
+  ignore(run(db, "insert into s values ('2'), ('bad')"))
+  match db.execute("insert into t select v from s") {
+    Ok(_) => fail("a failing cast must fail the whole INSERT ... SELECT")
+    Err(error) => inspect(error.category() is Conversion, content="true")
+  }
+  inspect(text_of(run(db, "select * from t")), content="7")
+}
+
+///|
+/// `INSERT INTO t SELECT ...` casts every source column to the target column type, as DuckDB
+/// does. Oracle-checked against DuckDB 2.0.1: `insert into t select v from s`, with `v`
+/// VARCHAR and `i` INTEGER, stores 2 and 3; a width mismatch is a Binder Error that inserts
+/// nothing. Before this, the query's raw values were appended without casting, so a VARCHAR
+/// value landed in an INTEGER column and read back as 0.
+test "insert into select casts to the target type and checks the width" {
+  let db = Database::new()
+  ignore(run(db, "create table t(i integer)"))
+  ignore(run(db, "create table s(v varchar)"))
+  ignore(run(db, "insert into s values ('2'), ('3')"))
+  ignore(run(db, "insert into t select v from s"))
+  inspect(text_of(run(db, "select * from t order by i")), content="2 ; 3")
+  // A short query row must be refused, not padded with NULL: before the width check the
+  // missing columns were stored as NULLs.
+  ignore(run(db, "create table wide(a integer, b integer)"))
+  match db.execute("insert into wide select 1") {
+    Ok(_) => fail("a width mismatch must be refused")
+    Err(error) => inspect(error.category() is Binder, content="true")
+  }
+  inspect(text_of(run(db, "select * from wide")), content="")
+}
+
+///|
 /// Dates and timestamps render as ISO text, not as their internal counts.
 ///
 /// They used to print the raw day and microsecond counts, which is a plausible-looking wrong answer
