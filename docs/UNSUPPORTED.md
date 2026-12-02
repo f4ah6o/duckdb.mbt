@@ -10,16 +10,15 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=373 pass=356 mismatch=0 unsupported=17 skip=94
+SQLLOGICTEST judged=373 pass=359 mismatch=0 unsupported=14 skip=94
 SLTCORPUS files=41
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `scalar function` | 3 | 2 | `SELECT COUNT(*), COUNT(i), STDDEV_SAMP(i), SUM(i), SUM(DISTINCT i), FIRST(i), LAST(i), MAX(i), MIN(i) FROM integers WHERE i > 100` |
-| `range()` | 2 | 2 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
 | `arithmetic and comparison over LIST` | 1 | 1 | `select case when i=[1] then [3] else [4] end from a` |
+| `CASE branches of different types` | 1 | 1 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `CASE with a base expression` | 1 | 1 | `SELECT MIN ( DISTINCT + CAST ( NULL AS INTEGER ) ) * COUNT ( * ) * - + 16 * CASE + + AVG ( ALL 97 ) WHEN ( + NULLIF ( SUM ( CAST ( NULL AS REAL ) ), 6 ) ) THEN ` |
 | `IN (subquery)` | 1 | 1 | `SELECT s FROM t1 UNION ALL SELECT s FROM t2 ORDER BY s IN (SELECT s FROM t2 WHERE i = 2) DESC, s` |
 | `parenthesised FROM source` | 1 | 1 | `select x, count(*) as c from ((select * from (values(1),(2),(2),(3),(3),(3),(4),(4),(4),(4)) s(x) except all select * from (values(1),(3),(3)) t(x)) intersect a` |
@@ -27,13 +26,14 @@ SLTCORPUS files=41
 | `parse: unexpected character '{'` | 1 | 1 | `SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers` |
 | `parse: unexpected character '\|'` | 1 | 1 | `select '1234567890' \|\| '1234567890', '1234567890' \|\| NULL` |
 | `parse: unexpected keyword 'SELECT' where an expression was expected` | 1 | 1 | `SELECT NULLIF(NULLIF ((SELECT a FROM test LIMIT 1 offset 1), a), b) FROM test2` |
+| `range()` | 1 | 1 | `CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)` |
 | `SELECT DISTINCT` | 1 | 1 | `SELECT DISTINCT - col2 AS col2 FROM tab1 WHERE NOT 18 BETWEEN NULL AND ( + col0 * + CAST ( NULL AS INTEGER ) + - 3 / col2 ) OR NOT col0 BETWEEN col2 + + col1 AN` |
 | `set operation with different column types` | 1 | 1 | `SELECT 1 UNION ALL SELECT 'asdf'` |
 | `SET order_by_non_integer_literal` | 1 | 1 | `SET order_by_non_integer_literal=true` |
 
 ## How to read this
 
-judged=373, of which 17 were refused. 94 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=373, of which 14 were refused. 94 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

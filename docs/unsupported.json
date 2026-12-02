@@ -7,52 +7,12 @@
   "corpus": {
     "files": 41,
     "judged": 373,
-    "pass": 356,
+    "pass": 359,
     "mismatch": 0,
-    "unsupported": 17,
+    "unsupported": 14,
     "skip": 94
   },
   "rootCauses": [
-    {
-      "feature": "scalar function",
-      "casesUnlocked": 3,
-      "files": [
-        "test_empty_aggregate.test",
-        "test_null_if.test"
-      ],
-      "cases": [
-        {
-          "file": "test_empty_aggregate.test",
-          "sql": "SELECT COUNT(*), COUNT(i), STDDEV_SAMP(i), SUM(i), SUM(DISTINCT i), FIRST(i), LAST(i), MAX(i), MIN(i) FROM integers WHERE i > 100"
-        },
-        {
-          "file": "test_null_if.test",
-          "sql": "SELECT NULLIF(NULLIF ('hello', 'world'), 'blabla');"
-        },
-        {
-          "file": "test_null_if.test",
-          "sql": "SELECT NULLIF(CAST(a AS VARCHAR), '11') FROM test3;"
-        }
-      ]
-    },
-    {
-      "feature": "range()",
-      "casesUnlocked": 2,
-      "files": [
-        "approx_top_k.test",
-        "test_avg.test"
-      ],
-      "cases": [
-        {
-          "file": "approx_top_k.test",
-          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
-        },
-        {
-          "file": "test_avg.test",
-          "sql": "CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)"
-        }
-      ]
-    },
     {
       "feature": "arg_max/arg_min with a count over tied keys",
       "casesUnlocked": 1,
@@ -76,6 +36,19 @@
         {
           "file": "list_case.test",
           "sql": "select case when i=[1] then [3] else [4] end from a"
+        }
+      ]
+    },
+    {
+      "feature": "CASE branches of different types",
+      "casesUnlocked": 1,
+      "files": [
+        "approx_top_k.test"
+      ],
+      "cases": [
+        {
+          "file": "approx_top_k.test",
+          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
         }
       ]
     },
@@ -167,6 +140,19 @@
         {
           "file": "test_null_if.test",
           "sql": "SELECT NULLIF(NULLIF ((SELECT a FROM test LIMIT 1 offset 1), a), b) FROM test2"
+        }
+      ]
+    },
+    {
+      "feature": "range()",
+      "casesUnlocked": 1,
+      "files": [
+        "test_avg.test"
+      ],
+      "cases": [
+        {
+          "file": "test_avg.test",
+          "sql": "CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)"
         }
       ]
     },

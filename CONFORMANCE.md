@@ -41,10 +41,10 @@ suite that protects it.
 
 | Target | Judged | PASS | MISMATCH | UNSUPPORTED | SKIP |
 |---|---|---|---|---|---|
-| `js` | 373 | 356 | 0 | 17 | 94 |
-| `wasm-gc` | 373 | 356 | 0 | 17 | 94 |
-| `wasm` | 373 | 356 | 0 | 17 | 94 |
-| `native` | 373 | 356 | 0 | 17 | 94 |
+| `js` | 373 | 359 | 0 | 14 | 94 |
+| `wasm-gc` | 373 | 359 | 0 | 14 | 94 |
+| `wasm` | 373 | 359 | 0 | 14 | 94 |
+| `native` | 373 | 359 | 0 | 14 | 94 |
 
 Upstream corpus: 41 files pinned to DuckDB v2.0.1 (commit `8d78114e90a5`), additive and independent of the fixed 71-case regression corpus above. Provenance and the append-only file list live in `tests/sqllogictest/provenance.json` and `tests/sqllogictest/cumulative.json`.
 <!-- conformance:end -->
