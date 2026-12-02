@@ -7,9 +7,9 @@
   "corpus": {
     "files": 104,
     "judged": 1967,
-    "pass": 912,
+    "pass": 948,
     "mismatch": 0,
-    "unsupported": 1055,
+    "unsupported": 1019,
     "skip": 946
   },
   "rootCauses": [
@@ -1160,7 +1160,7 @@
     },
     {
       "feature": "scalar function: edit distance",
-      "casesUnlocked": 107,
+      "casesUnlocked": 71,
       "files": [
         "test_damerau_levenshtein.test",
         "test_jaccard.test",
@@ -1445,155 +1445,11 @@
         },
         {
           "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hallo', 'hallo')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hallo', 'hello')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hello', 'hallo')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('lawn', 'flaw')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('flaw', 'lawn')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('kitten', 'sitting')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('sitting', 'kitten')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hallo', 'hoi')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hoi', 'hallo')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(NULL, 'hi')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hi', NULL)"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(NULL, NULL)"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('', NULL)"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(NULL, '')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('', 'hi')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hi', '')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('', '')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, 'hallo') FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hallo', s) FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(NULL, s) FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(NULL, s) FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('', s) FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, '') FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, NULL) from strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(NULL, s) from strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hi', s) from strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, 'hi') from strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('', s)  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, '')  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(NULL, s)  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, NULL)  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, '')  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('', s)  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, 'hi')  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hi', s)  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
           "sql": "SELECT editdist3('hallo', 'hello')"
         },
         {
           "file": "test_levenshtein.test",
           "sql": "SELECT editdist3(s, 'hello') FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, t) ld FROM strings"
         }
       ]
     },

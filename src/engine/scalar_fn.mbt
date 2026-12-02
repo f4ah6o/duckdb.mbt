@@ -175,6 +175,31 @@ pub fn scalar_type(
       }
     }
     "typeof" => Varchar
+    // Fuzzy string distance. DuckDB 2.0.1 binds these only for VARCHAR arguments -- an INTEGER
+    // argument is a binder error, not an implicit cast -- and its answer is BIGINT counted in
+    // Unicode code points (oracle: levenshtein('🦆','a') = 1).
+    "levenshtein" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail=name + " takes exactly two VARCHAR arguments",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          Varchar | Null | Unknown => ()
+          _ =>
+            raise EngineError::NotSupported(
+              feature="scalar function",
+              detail=name +
+                " takes VARCHAR arguments; " +
+                ty.sql_name() +
+                " is not implicitly cast in 2.0.1",
+            )
+        }
+      }
+      BigInt
+    }
     // `list_sort(list)` sorts the elements of a LIST and keeps its type: the result is the same
     // LIST type the argument had, so `list_sort([3,1])` is still `INTEGER[]`.
     "list_sort" => {
@@ -304,6 +329,12 @@ fn scalar_apply_typed(
       match args[0] {
         String(s) => Scalar::String(s.to_upper())
         _ => Scalar::Null
+      }
+    "levenshtein" =>
+      match (args[0], args[1]) {
+        (String(a), String(b)) =>
+          Scalar::Int(levenshtein_distance(a, b).to_int64())
+        (_, _) => Scalar::Null
       }
     "lower" =>
       match args[0] {

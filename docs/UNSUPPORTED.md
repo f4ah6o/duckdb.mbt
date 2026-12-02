@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=1967 pass=912 mismatch=0 unsupported=1055 skip=946
+SQLLOGICTEST judged=1967 pass=948 mismatch=0 unsupported=1019 skip=946
 SLTCORPUS files=104
 ```
 
@@ -18,7 +18,7 @@ SLTCORPUS files=104
 |---|---|---|---|
 | `parse: unexpected trailing input` | 163 | 10 | `SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)` |
 | `scalar function: path parsing` | 116 | 3 | `SELECT * FROM (VALUES (parse_path('path/to/file.csv', 'system')), (parse_path('path/to/file.csv\file2.csv', 'both_slash')), (parse_path('path/to/file.csv', 'for` |
-| `scalar function: edit distance` | 107 | 3 | `SELECT damerau_levenshtein('out', 'out')` |
+| `scalar function: edit distance` | 71 | 3 | `SELECT damerau_levenshtein('out', 'out')` |
 | `scalar function: printf/format` | 58 | 3 | `SELECT format('hello'), format(NULL)` |
 | `parse: unknown type name 'UHUGEINT'` | 54 | 7 | `SELECT format('{}', 120381902481294715712::UHUGEINT)` |
 | `scalar function: list functions` | 51 | 6 | `select list_has_any([1,2,3], [2,3,4]);` |
@@ -80,7 +80,7 @@ SLTCORPUS files=104
 
 ## How to read this
 
-judged=1967, of which 1055 were refused. 946 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=1967, of which 1019 were refused. 946 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several
