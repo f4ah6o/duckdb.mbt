@@ -1085,3 +1085,109 @@ DELETE and UPDATE are still not statements in this engine. That is why the stora
 pinned by `src/engine/rowid_wbtest.mbt`, which performs those two mutations directly on the
 storage layer: the statements, when they land, can only be added on top of the stored identity,
 and a scan counter substituted for it fails the tests that already exist.
+
+## Fourth expansion: 567 candidates, 243 ingested, and 26 minimised defects (2026-12-03)
+
+The engine grew by set operations, derived tables, windows (rank/lag/fill/GROUP BY ALL),
+LIST/STRUCT/TUPLE/VARIANT/UUID/BIGNUM/unsigned/temporal types, a regex engine, Unicode
+case/grapheme/strip_accents tables, BLOB, sequences, CTAS, `INSERT ... SELECT`, `rowid`,
+`SELECT DISTINCT`, star modifiers and slices. The fourth round therefore re-audited every
+candidate the third round had left out against the current engine, and added the candidate
+files in the same 23 directories that no earlier round had ever covered.
+
+| Outcome | Files |
+|---|---|
+| re-audited | 567 (74 previously rejected + 493 new) |
+| ingested (mismatch 0, >= 1 PASS) | 243 (17 previously rejected + 226 new) |
+| clean but no PASS (nothing to evidence) | 242 |
+| still mismatching (excluded) | 80 files, 429 steps |
+| rejected by the generator's own whole-row guard | 1 |
+| rejected for a basename collision (the corpus is flat) | 1 |
+
+| Metric | Before (123 files) | After (366 files) |
+|---|---|---|
+| SQLLogicTest judged | 2636 | 7638 |
+| PASS | 2598 | 4353 |
+| MISMATCH | 0 | 0 |
+| UNSUPPORTED | 38 | 3285 |
+| SKIP | 945 | 3219 |
+| Compatibility (PASS / judged) | 98.6% | 57.0% |
+| Execution (judged / steps) | 73.6% | 70.3% |
+| Recorded regression corpus | 71/71 | 71/71 |
+
+The compatibility drop is the honest measurement of 3247 newly judged refusals, not a
+regression: the new files exercise DuckDB's list operators (`<->`, `<<`, `>>`), DISTINCT
+aggregates, MAP/UNION/BIT types, `$` parameters, named arguments and the rest of the string
+family, none of which this engine implements. A refusal is not a pass, and the new files were
+not filtered by their refusal count. The fixed regression corpus is untouched and stays 71/71
+on js, wasm-gc, wasm and native.
+
+At 366 files the generated `src/differential/slt_corpus.mbt` outgrew MoonBit's per-segment line
+limit and `moon check --deny-warn` refused it (`text_segment_excceed`). The generator now emits
+the steps in chunks, one top-level function each, with `slt_files()` unchanged as the entry
+point. The split is lexical: no file changes order, no step is dropped, and the totals above are
+the same before and after it. `--deny-warn` is clean on js, wasm-gc, wasm and native again.
+
+The 17 previously rejected files that are now ingestible are the ones the intervening engine
+work unblocked: the three BIGNUM files (61 passes), `test_overflow.test`, `test_top_n_lists.test`,
+`test_insert_invalid.test`, the two `group_by_all_*` files, `bit_count_hugeint`,
+`test_division_overflow`, `test_null`, `boolean_to_decimal_cast`, `cardinality_list`,
+`list_position_null_needle`, `list_value_arrays`, `test_jaro_winkler` and
+`test_string_array_slice`. Each was re-audited, not assumed.
+
+Every one of the 429 mismatching steps stays out of the corpus. Twenty-six distinct engine
+defects are minimised under `docs/handoffs/` (`49-*` through `75-*`, with `56` withdrawn below
+because it turned out to be a harness escaping rule rather than an engine answer), each
+recorded from DuckDB 2.0.1 by `scripts/check_handoffs.mjs`: qualified stars as function arguments (`count(a.*)`),
+BOOLEAN autocast and BOOLEAN text cast, DECIMAL to integer range checks, the HUGEINT-literal
+modulo, untyped NULL comparison, `ARRAY[...]` literals, DOUBLE exponent rendering, DECIMAL to
+DOUBLE conversion and literal parsing off by one ulp, `round` over UHUGEINT, substring argument
+range checks, duplicate STRUCT fields, integer WHERE truthiness, fractional LIMIT, single-list
+`concat`, invalid `\x{...}` regex escapes, struct-star expansion, `* EXCLUDE` over duplicate
+column names, fractional interval units, signed binary literals, `REPLACE` arity, `1e1000`
+parsing to infinity, the nested-list histogram sentinel, the `col0` name of a VALUES CTAS, and
+`AVG` over VARCHAR/BOOLEAN.
+
+Four mismatch classes are not engine defects and are recorded here instead of as handoffs:
+
+- **The file's expectation is platform-conditional and the oracle does not reproduce it.**
+  `test_bigint_avg.test` says `require longdouble`, which this harness records as one skip and
+  then judges the query anyway; on this arm64 oracle DuckDB itself answers -0.5, not the file's
+  0, so the step is a mismatch against an expectation no build here can satisfy. The engine's
+  answer equals the oracle's.
+- **DuckDB's runner compares numerically where this corpus compares text.** `group_by_limits.test`
+  writes ` 1` (one leading space) and DuckDB's `Value::ValuesAreEqual` accepts it; the documented
+  exact-text rule does not. `null_byte.test` writes `goo\0se` as an escape, and the engine's value
+  is a real NUL byte; DuckDB's own writer escapes it, this harness does not. Neither is an engine
+  answer, and no expectation was relaxed to hide either.
+- **An unmodelled runner capability.** `arg_min_max_n_tpch.test` needs `require tpch` and its
+  `lineitem` data, and `regex_operators_v1_5_view.test` needs `unzip`/`load` directives this
+  harness does not model. Their later steps run against a database the file never created, so
+  they are refused rather than ingested.
+- **A stateful or non-SELECT defect, which a one-query handoff cannot express.** UPDATE of list
+  elements (`list_updates.test`, `list_updates_varchar.test`, `nested_list_updates.test`),
+  `INSERT ... RETURNING` and the affected-row count returned by an INSERT used as a query
+  (`insert_query_node.test`, `test_simple_projection.test`), qualified `rowid` over a self join
+  (`test_row_id_expression.test`), and the already-recorded UHUGEINT column subtraction.
+  `list_updates.test` answers four rows where the file has three, and `nested_list_updates.test`
+  returns the pre-update list, so the UPDATE path itself is wrong; that is the first thing to
+  attack next.
+
+One rejection is not a defect. `test_weighted_avg.test` has an expected result whose cells do
+not form whole rows of its declared width, which `scripts/generate_slt_corpus.py` rejects for
+the whole file; and `test/sql/function/list/list_distinct.test` was clean with four passes but
+cannot be ingested because `test/sql/types/list/list_distinct.test` (eight passes) already owns
+that basename in the flat corpus.
+
+Eight handoffs that were open before this round now pass through the engine and were left in
+place rather than moved: `04-list-comparison`, `10-group-by-all`, `12-null-arithmetic`,
+`16-replace-all`, `24-list-ordering`, `27-values-list-inference`, `34-order-by-non-ordinal` and
+`37-concat-list-type-error`. They are regression evidence already; moving them to `fixed/` is a
+ledger cleanup that this round did not do.
+
+The new root-cause ranking, recomputed from the corpus, is led by `parse: expected an
+expression` (1690 cases, 7 files -- mostly the list operators), `scalar function` (740 cases,
+82 files), `parse: unexpected character '$'` (111), `parse: unexpected trailing input` (72),
+`CAST to or from LIST` (58), `parse: expected a statement` (49), `parse: expected )` (45) and
+`parse: expected ]` (41). `docs/UNSUPPORTED.md` carries the full table.
+
