@@ -138,6 +138,14 @@ pub(all) enum BinaryOp {
   GtEq
   And
   Or
+  Concat
+  BitAnd
+  BitOr
+  ShiftLeft
+  ShiftRight
+  ListContains
+  ListContainedBy
+  ListOverlaps
 }
 
 pub(all) enum BoundExpr {
@@ -528,6 +536,20 @@ pub(all) enum TokenKind {
   Percent
   Eq
   NotEq
+  Concat
+  Amp
+  AmpAmp
+  Pipe
+  ShiftLeft
+  ShiftRight
+  Tilde
+  TildeStar
+  NotTilde
+  NotTildeStar
+  LtAt
+  AtGt
+  Arrow
+  ArrowText
   Lt
   LtEq
   Gt
@@ -542,6 +564,7 @@ pub(all) enum UnaryOp {
   Negate
   Plus
   Not
+  BitNot
 }
 
 pub(all) struct ValidityBitmap {

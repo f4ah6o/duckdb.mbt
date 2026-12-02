@@ -118,6 +118,15 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         } else {
           raise EngineError::Binder(message="NOT requires a BOOLEAN operand")
         }
+      } else if op == BitNot {
+        if integer_bit_width(inner_type) > 0 || inner_type == Null {
+          inner_type
+        } else {
+          raise EngineError::NotSupported(
+            feature="bitwise NOT over a non-integer",
+            detail=inner_type.sql_name() + " has no bitwise representation here",
+          )
+        }
       } else {
         inner_type
       }
@@ -137,8 +146,10 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         op,
         l.bound_type(),
         unsigned_integer_literal(l),
+        integer_literal_bound(l),
         r.bound_type(),
         unsigned_integer_literal(r),
+        integer_literal_bound(r),
       )
       let (left, right) = coerce_pair(op, l, r)
       BBinary(op, left, right, result_type)
@@ -991,6 +1002,22 @@ fn coerce_pair(
   let left = if lt == common { l } else { BCast(l, common) }
   let right = if rt == common { r } else { BCast(r, common) }
   (left, right)
+}
+
+///|
+/// Whether a bound expression is an integer literal of any sign. The bitwise operators bind
+/// such a literal as the other operand's integer type, so `1::TINYINT | 1` stays TINYINT.
+fn integer_literal_bound(expr : BoundExpr) -> Bool {
+  match expr {
+    BLiteral(value, _) =>
+      match value {
+        Scalar::Int(_) => true
+        Scalar::HugeInt(_) => true
+        Scalar::UHugeInt(_) => true
+        _ => false
+      }
+    _ => false
+  }
 }
 
 ///|

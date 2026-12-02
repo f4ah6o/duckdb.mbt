@@ -398,6 +398,66 @@ test "sqllogictest: ingested files are classified" {
   // Before: pass 1238, unsupported 757, skip 908, judged 1995. After: pass 1255, unsupported
   // 740, skip 908, judged 1995. mismatch stayed 0 and no step changed bucket.
   //
+  // THE MOVE TO 1576/2007 (pass 1576, mismatch 0, unsupported 431, skip 896) IS THE LIKE
+  // FAMILY plus chr/repeat. Measured by diffing the refusal list before and after this
+  // branch's second commit (160 UNSUPPORTED -> PASS, 4 steps newly judged as refusals):
+  //  - test_like.test 54, test_glob.test 52, test_ilike.test 22, test_like_escape.test 16,
+  //    test_ilike_escape.test 13. LIKE and ILIKE share one `%`/`_`/ESCAPE matcher over code
+  //    points; GLOB has its own matcher for `*`/`?`/`[...]`/`\`. Both are iterative with one
+  //    backtrack point, so the corpus's many-`%` patterns cannot blow up.
+  //  - cast_sign_only_whitespace.test 2 and test_substring_utf8.test 1 are `chr` and
+  //    `repeat`, landed because the LIKE-escape files are written with `chr(0)` escapes and
+  //    the substring file creates its table with `repeat`; without them those setups would
+  //    refuse and hide the rest of each file.
+  //  - the trailing-escape error is raised LAZILY, matching the oracle: `'xyz' LIKE 'abc#'
+  //    ESCAPE '#'` is false (the literal mismatch is found first) while `'abcd' LIKE 'abc#'
+  //    ESCAPE '#'` errors.
+  //  - ILIKE folds Unicode case in DuckDB, but this engine only has an ASCII mapping, so an
+  //    ILIKE with a non-ASCII operand is REFUSED BY NAME (operator: ILIKE) rather than
+  //    answered with a rule DuckDB does not use. SIMILAR TO is refused by name too (operator:
+  //    SIMILAR TO): it is a regular expression and there is no regex engine here. Neither
+  //    refusal is a pass, and both are listed in docs/UNSUPPORTED.md as their own buckets.
+  //  - star expressions (`* LIKE 'col%'`, `* EXCLUDE (x)`, `* ~ 'regex'`) and qualified
+  //    stars (`t.*`) are now refused BY NAME instead of surfacing as trailing input / a
+  //    missing column name. They add no passes.
+  // Before: pass 1413, unsupported 587, skip 903, judged 2000.
+  // After: pass 1576, unsupported 431, skip 896, judged 2007. mismatch stayed 0.
+  //
+  // THE MOVE TO 1413/2000 (pass 1413, mismatch 0, unsupported 587, skip 903) IS THE
+  // PARSER-GRAMMAR WORK: OVERLAY, SUBSTRING ... FROM ... FOR, `||`, the bitwise operators
+  // (&, |, ~, <<, >>), the LIST operators (@>, <@, &&), and three named refusals.
+  // Measured by diffing the refusal list before and after (71 UNSUPPORTED -> PASS), not
+  // estimated:
+  //  - overlay.test 31: 29 grammar steps (`expected )`) plus the 2 comma-form calls that were
+  //    already parsed but refused as "scalar function: overlay".
+  //  - test_hugeint_bitwise.test 26: 20 `expected an expression` (the shifts), 4 `&`/`|`, 2 `~`.
+  //    The shift, mask and complement values for HUGEINT are exact through BigInt and are
+  //    asserted against the corpus's own recorded values in parser_gap_wbtest.mbt.
+  //  - list_has_any_and_has_all.test 7: the `&&` (3) and `@>`/`<@` (4) steps, which reuse the
+  //    `list_has_any`/`list_has_all` element rules rather than a second comparison rule.
+  //  - test_substring_utf8.test 3: `substring(s FROM a FOR b)` is the standard spelling and
+  //    desugars onto `substring(s, a, b)`, whose value rule landed with it.
+  //  - test_concat_function.test 1 (`||`), test_format_extensions.test 1 and
+  //    test_hugeint_cast_from_floating_bounds.test 1: the last two are the sign-folded
+  //    literal fix -- `-123...::HUGEINT` and `-9223372036854775808::DOUBLE` lost their `::`
+  //    cast because folding the sign returned early, which surfaced as `expected )` and
+  //    `expected AS`.
+  //  - the three named refusals (TIME literal, BLOB literal, scalar subquery) add NO passes.
+  //    Those steps stay UNSUPPORTED; they are only no longer bare parse errors.
+  //  - `judged` +5 and `skip` -5 is not a second pass count: variant_cast_stats' setup
+  //    `CREATE TABLE s AS SELECT 'val_' || range ...` now succeeds, so five steps that were
+  //    skipped behind `state diverged` are judged; one passes and four are named refusals
+  //    (three `parse: unexpected trailing input`, one `{` placeholder).
+  // Before: pass 1341, unsupported 654, skip 908, judged 1995.
+  // After: pass 1413, unsupported 587, skip 903, judged 2000. mismatch stayed 0.
+  //
+  // THE `rowsort` DIRECTIVE: the comparator used to ignore `query ... rowsort` and compare
+  // row by row, so `SELECT overlay(s PLACING '__' FROM 2 FOR 2) FROM t` (declared rowsort)
+  // became the corpus's first mismatch once OVERLAY executed. Both sides are now sorted
+  // before comparison when the directive is present, which is what SQLLogicTest defines the
+  // directive to mean. It cannot hide an ordering defect: the file itself says the order is
+  // not part of the expected answer. Before the fix: mismatch 1 in overlay.test. After: 0.
+  //
   // THE MOVE TO 1341/1995 (pass 1341, mismatch 0, unsupported 654, skip 908) IS THIS BRANCH'S
   // THREE FEATURES MERGED ONTO MAIN 713825f: `printf`/`format`, `list_has_any`/`list_has_all`,
   // and `round(x, precision)`. Each delta below was measured ONE AT A TIME on the merged tree
@@ -432,7 +492,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.passed,
     content=(
-      #|1341
+      #|1576
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -452,13 +512,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|654
+      #|431
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|908
+      #|896
     ),
   )
   println(

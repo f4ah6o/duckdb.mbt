@@ -5,16 +5,24 @@ pub fn binary_result_type(
   left : LogicalType,
   right : LogicalType,
 ) -> LogicalType raise EngineError {
+  // The operators that ARE defined over LISTs: concatenation and the three containment
+  // predicates. Every other operator over a LIST is refused below.
+  let list_operator = match op {
+    Concat | ListContains | ListContainedBy | ListOverlaps => true
+    _ => false
+  }
   // LIST equality and ordering are lexicographic in DuckDB. This engine has not implemented
   // that rule, and a length-only or text-only comparison would be a plausible wrong answer, so
-  // every operator over a LIST is refused by name.
-  match (left, right) {
-    (List(_), _) | (_, List(_)) =>
-      raise EngineError::NotSupported(
-        feature="arithmetic and comparison over LIST",
-        detail="lists are parsed, stored and rendered; operators over them are not implemented",
-      )
-    _ => ()
+  // every other operator over a LIST is refused by name.
+  if !list_operator {
+    match (left, right) {
+      (List(_), _) | (_, List(_)) =>
+        raise EngineError::NotSupported(
+          feature="arithmetic and comparison over LIST",
+          detail="lists are parsed, stored and rendered; operators over them are not implemented",
+        )
+      _ => ()
+    }
   }
   // INTERVAL is stored and rendered, but no operator over it is implemented. Returning
   // `Binder` here would hide a missing feature behind a type error, so the refusal is explicit.
@@ -92,6 +100,14 @@ pub fn binary_result_type(
             right.sql_name(),
         )
       }
+    Concat => concat_result_type(left, right)
+    BitAnd | BitOr =>
+      // The literal-aware rule is applied by `binary_result_type_with_literals`, which every
+      // caller in this engine uses; the plain entry point can only promote.
+      bitwise_result_type(left, right, false, false)
+    ShiftLeft | ShiftRight => bitwise_result_type(left, right, false, false)
+    ListContains | ListContainedBy | ListOverlaps =>
+      list_operator_result_type(left, right)
   }
 }
 
@@ -114,8 +130,10 @@ fn binary_result_type_exprs(
     op,
     left_type,
     integer_literal_is_unsigned(left),
+    integer_literal_is_integer(left),
     right_type,
     integer_literal_is_unsigned(right),
+    integer_literal_is_integer(right),
   )
 }
 
@@ -128,9 +146,21 @@ fn binary_result_type_with_literals(
   op : BinaryOp,
   left_type : LogicalType,
   left_is_unsigned_literal : Bool,
+  left_is_integer_literal : Bool,
   right_type : LogicalType,
   right_is_unsigned_literal : Bool,
+  right_is_integer_literal : Bool,
 ) -> LogicalType raise EngineError {
+  // The bitwise operators and shifts follow a different rule from arithmetic: an untyped
+  // integer literal is bound as the OTHER operand's integer type (DuckDB keeps
+  // `typeof(1::TINYINT | 1)` as TINYINT), so the literal flags are the ones that decide.
+  match op {
+    BitAnd | BitOr | ShiftLeft | ShiftRight =>
+      return bitwise_result_type(
+        left_type, right_type, left_is_integer_literal, right_is_integer_literal,
+      )
+    _ => ()
+  }
   let arithmetic = match op {
     Add | Subtract | Multiply | Divide | IntDivide | Modulo => true
     _ => false
@@ -155,6 +185,22 @@ fn integer_literal_is_unsigned(expr : Expr) -> Bool {
       match (value, logical_type) {
         (Int(v), TinyInt | SmallInt | Integer | BigInt) => v >= 0L
         (UHugeInt(_), _) => true
+        _ => false
+      }
+    _ => false
+  }
+}
+
+///|
+/// Whether this expression is an integer LITERAL of any sign. The bitwise rule binds such a
+/// literal as the other operand's integer type, which is why `1::TINYINT | 1` stays TINYINT.
+fn integer_literal_is_integer(expr : Expr) -> Bool {
+  match expr {
+    Literal(value~, ..) =>
+      match value {
+        Int(_) => true
+        HugeInt(_) => true
+        UHugeInt(_) => true
         _ => false
       }
     _ => false
@@ -212,6 +258,7 @@ fn eval_unary_scalar(op : UnaryOp, value : Scalar) -> Scalar raise EngineError {
   match op {
     Plus => value
     Not => not_scalar(value)
+    BitNot => eval_bit_not_scalar(value)
     Negate =>
       match value {
         Int(v) =>
@@ -280,6 +327,12 @@ pub fn eval_binary_scalar(
           }
           Add | Subtract | Multiply | Divide | IntDivide | Modulo =>
             eval_arith_scalar(op, left, right, result_type)
+          Concat => eval_concat_scalar(left, right)
+          BitAnd | BitOr => eval_bitwise_scalar(op, left, right)
+          ShiftLeft | ShiftRight =>
+            eval_shift_scalar(op, left, right, result_type)
+          ListContains | ListContainedBy | ListOverlaps =>
+            eval_list_operator_scalar(op, left, right)
           _ =>
             raise EngineError::Internal(message="unreachable binary operator")
         }
@@ -431,6 +484,15 @@ pub fn infer_expr_type(
           Boolean
         } else {
           raise EngineError::Binder(message="NOT requires a BOOLEAN operand")
+        }
+      } else if op == BitNot {
+        if integer_bit_width(inner) > 0 || inner == Null {
+          inner
+        } else {
+          raise EngineError::NotSupported(
+            feature="bitwise NOT over a non-integer",
+            detail=inner.sql_name() + " has no bitwise representation here",
+          )
         }
       } else {
         inner
