@@ -21,7 +21,7 @@ either backed by a test or marked as not done.
 | 8 | Logical and physical plans | **partial** | `LogicalPlan` lowered by `compile_physical`; the AST path survives as `execute_reference`. No optimizer, so optimized-vs-unoptimized verification is not meaningful yet |
 | 9 | Pull-based vectorised execution | **partial** | `Database::stream` + `next_chunk()` for scan/filter/limit. GROUP BY consumes its input whole then emits in chunks; ORDER BY, DISTINCT and OFFSET still refuse |
 | 10 | O(n log n) sort | **done** | stable merge sort; 283x on the previous worst case |
-| 11 | SQLLogicTest ingestion | **partial** | 10 DuckDB files ingested and classified; both ratios published; task list generated. Coverage is small and `SKIP` is large |
+| 11 | SQLLogicTest ingestion | **partial** | 10 DuckDB files ingested and classified; both ratios published; task list generated. Widening needs SQL functions, not parser work: 80 of the 92 refusals are unknown function calls such as `approx_quantile`, not the derived table they appear inside |
 | 13 | CI stabilization | **done** | the four native failures were investigated and proved a header mismatch; browser lanes promoted to required; the macOS gap is declared |
 | 14 | Documentation and implementation alignment | **in progress** | dashboards, benchmark tables and the unsupported list are generated; this file and `ARCHITECTURE.md` are maintained by hand and drift |
 
