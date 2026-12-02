@@ -66,6 +66,12 @@ pub(all) enum LogicalPlan {
   /// Aggregate. The group keys remain AST because the aggregate path still binds them itself;
   /// that is the next piece of binder work, not a hidden shortcut.
   PAggregate(LogicalPlan, Array[SelectItem], Array[Expr])
+  /// Compute one window column per call, appending them to the input's columns.
+  ///
+  /// Its own node because a window function is not a per-row projection: it reads the whole
+  /// relation (the ordering, the frames) before it can answer any single row. The select list
+  /// that follows refers to the appended columns by placeholder name.
+  PWindow(LogicalPlan, Array[WindowSpec])
   /// Sort by bound keys.
   PSort(LogicalPlan, Array[PlanSortKey])
   /// OFFSET then LIMIT.
@@ -119,6 +125,8 @@ pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
       " groups, " +
       input.describe() +
       ")"
+    PWindow(input, specs) =>
+      "Window(" + specs.length().to_string() + ", " + input.describe() + ")"
     PSort(input, keys) =>
       "Sort(" + keys.length().to_string() + ", " + input.describe() + ")"
     PLimit(input, limit, offset) =>
@@ -180,6 +188,10 @@ fn contains_unnest(expr : Expr) -> Bool {
       in_extra ||
       order_by.iter().any(fn(k) { contains_unnest(k.expr) })
     }
+    // A window call is lifted out of the select list before the plan is built, so an `unnest`
+    // inside one is not an expanding projection here: it binds to `BUnnest`, whose evaluation
+    // refuses it by name rather than expanding rows inside a window argument.
+    Window(..) => false
     Literal(..) | Column(..) | SequenceCall(..) => false
   }
 }
@@ -256,13 +268,16 @@ fn plan_resolved_select(
         }
         // Reuse the projection that was already bound rather than binding it twice.
         match shaped {
+          // `sortable` is the filter, or the window node above it when the body has one: a
+          // window's frames are defined by its own ORDER BY, so sorting its input relation
+          // changes no frame and leaves the output rows in the requested order.
           PProject(_, plan_items) =>
-            PProject(PSort(body.filtered, input_keys), plan_items)
+            PProject(PSort(body.sortable, input_keys), plan_items)
           // The same rule for an expanding projection: sorting the input rows before they are
           // expanded orders the output the same way as sorting it afterwards would, and keeps
           // the expansion one operator instead of two.
           PUnnest(_, plan_items) =>
-            PUnnest(PSort(body.filtered, input_keys), plan_items)
+            PUnnest(PSort(body.sortable, input_keys), plan_items)
           _ =>
             raise EngineError::Binder(
               message="ORDER BY references a column that is not in scope",
@@ -289,7 +304,12 @@ fn plan_resolved_select(
 /// has to be bound below the projection; the set-operation path does not use them.
 priv struct SelectBody {
   plan : LogicalPlan
-  filtered : LogicalPlan
+  /// The node an input-scope ORDER BY may wrap: the filter, or the window node above it.
+  ///
+  /// Sorting above the window operator is correct because a window's frames are defined by its
+  /// OWN `ORDER BY`, and the sort keys were bound against the input schema, whose columns keep
+  /// their positions in the window's output.
+  sortable : LogicalPlan
   source_schema : Schema
 }
 
@@ -320,23 +340,59 @@ fn plan_select_body(
     }
     None => PScan(source)
   }
-  let aggregated = stmt.group_by.length() > 0 ||
-    items_have_aggregate(stmt.items)
+  // Window calls are lifted out of the select list BEFORE anything else looks at it: the
+  // projection that remains refers to a placeholder column, and the window operator below
+  // computes it. This is why the rest of this function works on `items` rather than
+  // `stmt.items` -- every later step (grouping, unnest, binding) must see the rewritten list.
+  let window_calls : Array[WindowCall] = []
+  let items = lift_windows(stmt.items, window_calls)
+  let aggregated = stmt.group_by.length() > 0 || items_have_aggregate(items)
   // `unnest` changes the number of result rows, so it becomes its own node. DuckDB expands
   // AFTER the grouping step; this engine does not implement that combination, so it refuses it
   // by name instead of dropping the expansion or expanding before the aggregate.
-  let expanding = items_have_unnest(stmt.items)
+  let expanding = items_have_unnest(items)
   if aggregated && expanding {
     raise EngineError::NotSupported(
       feature="unnest with GROUP BY or an aggregate",
       detail="unnest expands rows after the grouping step, which this engine does not implement; it is implemented only in a plain select list",
     )
   }
+  // A window reads a FRAME of the whole relation, while an aggregate reduces a group to one
+  // value. DuckDB evaluates windows after grouping, over the grouped rows; this engine has no
+  // such operator, so the combination is refused rather than computed over the wrong rows.
+  if aggregated && window_calls.length() > 0 {
+    raise EngineError::NotSupported(
+      feature="a window function in a grouped query",
+      detail="DuckDB evaluates window functions after grouping, over the grouped rows; this engine implements windows only over the query's input rows, so the combination is refused rather than computed over the wrong set",
+    )
+  }
+  if expanding && window_calls.length() > 0 {
+    raise EngineError::NotSupported(
+      feature="unnest with a window function",
+      detail="unnest changes the number of rows a window would be computed over; this engine implements the two separately",
+    )
+  }
+  let window_specs = bind_windows(source_schema, window_calls)
+  let windowed : LogicalPlan = if window_specs.length() > 0 {
+    PWindow(filtered, window_specs)
+  } else {
+    filtered
+  }
+  // The projection binds against the window operator's output, which is the input's columns
+  // followed by one placeholder per window call.
+  let item_schema : Schema = if window_specs.length() > 0 {
+    {
+      names: source_schema.names + window_names(window_specs),
+      types: source_schema.types + window_types(window_specs),
+    }
+  } else {
+    source_schema
+  }
   let plan = if aggregated {
     // Bind the aggregate items and the group keys while planning, so an unknown column is
     // reported before the hash table is built rather than during it. The "column must appear
     // in GROUP BY" rule still belongs to the aggregate path, which knows the group list.
-    for item in stmt.items {
+    for item in items {
       match item {
         Star =>
           raise EngineError::NotSupported(
@@ -346,19 +402,19 @@ fn plan_select_body(
         Item(expr~, ..) => ignore(bind_expr(source_schema, expr))
       }
     }
-    let groups = resolve_group_aliases(stmt.items, stmt.group_by)
+    let groups = resolve_group_aliases(items, stmt.group_by)
     for group in groups {
       ignore(bind_expr(source_schema, group))
     }
-    PAggregate(filtered, stmt.items, groups)
+    PAggregate(filtered, items, groups)
   } else {
-    let items : Array[PlanItem] = []
+    let plan_items : Array[PlanItem] = []
     let mut position = 0
-    for item in stmt.items {
+    for item in items {
       match item {
         Star =>
           for c = 0; c < source_schema.names.length(); c = c + 1 {
-            items.push({
+            plan_items.push({
               bound: BColumn(c, source_schema.types[c]),
               name: source_schema.names[c],
             })
@@ -368,18 +424,18 @@ fn plan_select_body(
             Some(value) => value
             None => default_output_name(expr, position)
           }
-          items.push({ bound: bind_expr(source_schema, expr), name, })
+          plan_items.push({ bound: bind_expr(item_schema, expr), name, })
         }
       }
       position = position + 1
     }
     if expanding {
-      PUnnest(filtered, items)
+      PUnnest(windowed, plan_items)
     } else {
-      PProject(filtered, items)
+      PProject(windowed, plan_items)
     }
   }
-  { plan, filtered, source_schema, }
+  { plan, sortable: windowed, source_schema, }
 }
 
 ///|
@@ -585,6 +641,13 @@ pub fn plan_output_names(plan : LogicalPlan) -> Array[String] raise EngineError 
       }
       names
     }
+    PWindow(input, specs) => {
+      let names = plan_output_names(input)
+      for i = 0; i < specs.length(); i = i + 1 {
+        names.push(window_placeholder(i))
+      }
+      names
+    }
     PSort(input, _) => plan_output_names(input)
     PLimit(input, _, _) => plan_output_names(input)
     // The combined output is named by the LEFT branch, as DuckDB does. The right branch's
@@ -620,6 +683,13 @@ pub fn plan_output_types(
             )
           Item(expr~, ..) => types.push(bind_expr(schema, expr).bound_type())
         }
+      }
+      types
+    }
+    PWindow(input, specs) => {
+      let types = plan_output_types(input)
+      for spec in specs {
+        types.push(spec.out_type)
       }
       types
     }

@@ -20,6 +20,12 @@ pub(all) enum PhysicalPlan {
   PhysicalUnnest(PhysicalPlan, Array[PlanItem])
   /// Group with a hash table over the group keys.
   PhysicalHashAggregate(PhysicalPlan, Array[SelectItem], Array[Expr])
+  /// Compute window columns over the whole input and append them.
+  ///
+  /// A blocking operator: a frame cannot be decided until the window's ordering is known, which
+  /// needs every row. It appends columns rather than replacing them, so the projection above
+  /// can read both the input's columns and the window results.
+  PhysicalWindow(PhysicalPlan, Array[WindowSpec])
   /// Sort with a stable merge sort.
   PhysicalMergeSort(PhysicalPlan, Array[PlanSortKey])
   /// OFFSET then LIMIT over sliced columns.
@@ -47,6 +53,7 @@ pub fn compile_physical(plan : LogicalPlan) -> PhysicalPlan raise EngineError {
     PUnnest(input, items) => PhysicalUnnest(compile_physical(input), items)
     PAggregate(input, items, groups) =>
       PhysicalHashAggregate(compile_physical(input), items, groups)
+    PWindow(input, specs) => PhysicalWindow(compile_physical(input), specs)
     PSort(input, keys) => PhysicalMergeSort(compile_physical(input), keys)
     PLimit(input, limit, offset) =>
       PhysicalLimit(compile_physical(input), limit, offset)
@@ -101,6 +108,8 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
           )
         None => execute_aggregate(execute_physical_full(input), items, groups)
       }
+    PhysicalWindow(input, specs) =>
+      with_window_columns(execute_physical_full(input), specs)
     PhysicalMergeSort(input, keys) => {
       let rel = execute_physical_full(input)
       let key_columns : Array[Column] = []
@@ -264,6 +273,8 @@ pub fn PhysicalPlan::describe(self : PhysicalPlan) -> String {
       " groups, " +
       input.describe() +
       ")"
+    PhysicalWindow(input, specs) =>
+      "Window(" + specs.length().to_string() + ", " + input.describe() + ")"
     PhysicalMergeSort(input, keys) =>
       "MergeSort(" + keys.length().to_string() + ", " + input.describe() + ")"
     PhysicalLimit(input, limit, offset) =>
@@ -475,6 +486,8 @@ pub fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
       PhysicalUnnest(optimize_physical(input), items)
     PhysicalHashAggregate(input, items, groups) =>
       PhysicalHashAggregate(optimize_physical(input), items, groups)
+    PhysicalWindow(input, specs) =>
+      PhysicalWindow(optimize_physical(input), specs)
     PhysicalMergeSort(input, keys) =>
       PhysicalMergeSort(optimize_physical(input), keys)
     PhysicalLimit(input, limit, offset) =>

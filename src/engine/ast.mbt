@@ -108,6 +108,101 @@ pub(all) enum AggFunc {
   /// function of the input rows alone. A caller depending on DuckDB's sketch values, or on its
   /// tie order, must not assume they match. Recorded in docs/HANDOFF.md.
   ApproxTopK
+  /// `list(expr)`: every value in the group, as a LIST in the group's row order.
+  ///
+  /// Oracle-checked against DuckDB 2.0.1: a NULL row contributes a NULL ELEMENT (it is not
+  /// skipped), the element order is the group's row order (or the aggregate's own `ORDER BY`
+  /// when one is given), and an empty group answers NULL rather than an empty list.
+  ///
+  /// `list(DISTINCT x)` is refused by name rather than implemented: DuckDB answers it in its
+  /// hash table's order (`list(DISTINCT x)` over (1),(1),(2) is `[2, 1]`, not `[1, 2]`), and
+  /// that is an artifact of its internal table, not a defined ordering to reproduce.
+  List
+}
+
+///|
+/// The function a window call computes.
+///
+/// Two shapes are implemented: `row_number()`, and the aggregates that can be recomputed over
+/// an arbitrary frame (`count`, `sum`, `min`, `max`, `avg`). Every other function DuckDB
+/// accepts after `OVER` is refused by name at parse time, because a window function that
+/// silently computes over the wrong frame is worse than one that says no.
+#derive(Eq, Debug)
+pub(all) enum WindowFunc {
+  /// `row_number()`: the 1-based position of the row within its PARTITION, in the window's
+  /// ordering. DuckDB returns BIGINT, and the frame clause is ignored by definition: a rank
+  /// cannot depend on which neighbours a frame would have included.
+  RowNumber
+  /// An aggregate recomputed over each row's frame instead of over a whole group.
+  ///
+  /// Named `FrameAggregate` rather than `Aggregate` because an enum constructor and
+  /// `Expr::Aggregate` in one package make every bare `Aggregate(...)` ambiguous.
+  FrameAggregate(AggFunc)
+}
+
+///|
+/// How a frame's bounds are measured.
+///
+/// The mode is DATA rather than a parse-time decision so a refusal can name exactly what is
+/// missing, and so implementing RANGE later cannot accidentally change what ROWS means.
+#derive(Eq, Debug)
+pub(all) enum WindowFrameMode {
+  /// `ROWS`: the bounds count ROWS before and after the current row. Implemented.
+  Rows
+  /// `RANGE`: the bounds are VALUES of the window's ORDER BY expression, so rows that tie with
+  /// the current one are in the frame together. Implemented as a refusal: it needs peer groups.
+  Range
+  /// `GROUPS`: the bounds count PEER GROUPS. Implemented as a refusal: it needs peer groups.
+  Groups
+}
+
+///|
+/// One bound of a window frame.
+#derive(Eq, Debug)
+pub(all) enum FrameBound {
+  /// `UNBOUNDED PRECEDING`.
+  UnboundedPreceding
+  /// `<n> PRECEDING`.
+  Preceding(Int32)
+  /// `CURRENT ROW`.
+  CurrentRow
+  /// `<n> FOLLOWING`.
+  Following(Int32)
+  /// `UNBOUNDED FOLLOWING`.
+  UnboundedFollowing
+}
+
+///|
+/// Which rows a frame leaves out of the bounds it computed.
+#derive(Eq, Debug)
+pub(all) enum WindowExclusion {
+  /// `EXCLUDE NO OTHERS`, and the default when no EXCLUDE clause is written: nothing is
+  /// removed.
+  NoOthers
+  /// `EXCLUDE CURRENT ROW`: the frame keeps its bounds but drops the row being computed.
+  CurrentRow
+  /// `EXCLUDE GROUP`: the current row and its PEER GROUP (the rows equal to it on the window's
+  /// ORDER BY) are removed. Refused: it needs peer groups.
+  Group
+  /// `EXCLUDE TIES`: the current row's peers are removed but the current row stays. Refused:
+  /// it needs peer groups.
+  Ties
+}
+
+///|
+/// A window frame, as data: how the bounds are measured, where they start and end, and what
+/// the frame then excludes.
+///
+/// Keeping the four parts separate is what lets the executor have ONE frame rule: it turns
+/// (mode, start, end) into a position range and then applies the exclusion. A frame mode this
+/// engine does not implement is refused by name before execution rather than approximated
+/// with another mode's arithmetic.
+#derive(Eq, Debug)
+pub(all) struct WindowFrame {
+  mode : WindowFrameMode
+  start : FrameBound
+  end : FrameBound
+  exclusion : WindowExclusion
 }
 
 ///|
@@ -165,6 +260,26 @@ pub(all) enum Expr {
     extra~ : Expr?,
     distinct~ : Bool,
     order_by~ : Array[OrderKey],
+  )
+  /// A window call: `func(...) [FILTER (WHERE ...)] OVER (...)`.
+  ///
+  /// It is its own node rather than a flag on `Aggregate` because it changes what the
+  /// expression is computed over: an aggregate reduces a GROUP to one value, while a window
+  /// call reads, for every row, a FRAME of the whole relation. The planner lifts every window
+  /// call out of the select list into a window node that appends one column per call, and the
+  /// select list then refers to that column; `bind_expr` refuses the node anywhere else, so a
+  /// window in WHERE, GROUP BY or ORDER BY is a named error rather than a per-row evaluation.
+  ///
+  /// Every part of the clause is DATA here, so execution has one rule per part: `partition_by`
+  /// (which rows share a window), `order_by` (the order frames are measured in), `frame`
+  /// (mode, bounds and exclusion), and `filter` (which of a frame's rows the aggregate reads).
+  Window(
+    func~ : WindowFunc,
+    arg~ : Expr?,
+    filter~ : Expr?,
+    partition_by~ : Array[Expr],
+    order_by~ : Array[OrderKey],
+    frame~ : WindowFrame?,
   )
   /// A sequence call resolved against the catalog: `nextval('name')` when `advance` is true,
   /// `currval('name')` when it is false.

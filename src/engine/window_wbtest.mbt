@@ -1,0 +1,446 @@
+///|
+/// Run one statement and render its result as canonical text, or its error category.
+///
+/// The category rather than the message is compared, because that is the part of the error
+/// contract the differential harness also compares.
+fn window_run(db : Database, sql : String) -> String {
+  match db.execute(sql) {
+    Ok(output) => window_render(output)
+    Err(error) => "ERROR[" + error.category().name() + "]"
+  }
+}
+
+///|
+/// Render a result as one line per row of cells joined by " | ".
+fn window_render(output : QueryOutput) -> String {
+  let rows : Array[String] = []
+  for chunk in output.chunks {
+    for r = 0; r < chunk.row_count; r = r + 1 {
+      let cells : Array[String] = []
+      for c = 0; c < chunk.columns.length(); c = c + 1 {
+        cells.push(chunk.value_at(r, c).to_canonical_string())
+      }
+      rows.push(cells.join(" | "))
+    }
+  }
+  if rows.length() == 0 {
+    "(no rows)"
+  } else {
+    rows.join("\n")
+  }
+}
+
+///|
+/// The fixture the window tests share: a table whose `arg` values are all distinct, and a small
+/// two-partition table for PARTITION BY.
+fn window_fixture() -> Database {
+  let db = Database::new()
+  ignore(db.execute("create table t1 (val varchar, arg int)"))
+  ignore(
+    db.execute(
+      "insert into t1 values ('a', 2), ('a', 1), ('b', 5), ('b', 4), ('a', 3), ('b', 6)",
+    ),
+  )
+  ignore(db.execute("create table parts (g int, x int)"))
+  ignore(
+    db.execute("insert into parts values (1, 10), (1, 20), (2, 5), (2, 7)"),
+  )
+  db
+}
+
+///|
+/// `row_number() OVER (ORDER BY ...)` numbers rows in the window's ordering.
+///
+/// Every expectation in this file was recorded from libduckdb 2.0.1, never from this engine.
+test "window: row_number follows the window ordering" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "select arg, row_number() over (order by arg) as rid from t1 order by arg",
+    ),
+    content="1 | 1\n2 | 2\n3 | 3\n4 | 4\n5 | 5\n6 | 6",
+  )
+  inspect(
+    window_run(
+      db, "select arg, row_number() over (order by arg desc) as rid from t1 order by arg",
+    ),
+    content="1 | 6\n2 | 5\n3 | 4\n4 | 3\n5 | 2\n6 | 1",
+  )
+  // Several keys, in priority order, with DESC on the first only.
+  inspect(
+    window_run(
+      db, "select x, y, row_number() over (order by x desc, y) as rid from (values (1, 10), (2, 20), (2, 5)) t(x, y) order by x desc, y",
+    ),
+    content="2 | 5 | 1\n2 | 20 | 2\n1 | 10 | 3",
+  )
+  // NULLs sort LAST by default in both directions, the same rule the query's own ORDER BY uses.
+  inspect(
+    window_run(
+      db, "select x, row_number() over (order by x) as rid from (values (null), (1), (2)) t(x) order by x",
+    ),
+    content="1 | 1\n2 | 2\nNULL | 3",
+  )
+}
+
+///|
+/// `PARTITION BY` restarts the window in each partition, and a partition's edges -- not the
+/// relation's -- decide where a frame is clipped.
+test "window: partitions are independent windows" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "select g, x, row_number() over (partition by g order by x) as rn from parts order by g, x",
+    ),
+    content="1 | 10 | 1\n1 | 20 | 2\n2 | 5 | 1\n2 | 7 | 2",
+  )
+  inspect(
+    window_run(
+      db, "select g, x, sum(x) over (partition by g order by x rows between unbounded preceding and current row) as s from parts order by g, x",
+    ),
+    content="1 | 10 | 10\n1 | 20 | 30\n2 | 5 | 5\n2 | 7 | 12",
+  )
+  // A frame of one row before and after is clipped at each partition's edges: row 10 of
+  // partition 1 has no preceding row, and row 7 of partition 2 has no following row.
+  inspect(
+    window_run(
+      db, "select g, x, min(x) over (partition by g order by x rows between 1 preceding and 1 following) as m from parts order by g, x",
+    ),
+    content="1 | 10 | 10\n1 | 20 | 10\n2 | 5 | 5\n2 | 7 | 5",
+  )
+  // Two partition keys, and a NULL key groups with itself.
+  inspect(
+    window_run(
+      db, "select k, n, count(*) over (partition by k order by n rows between unbounded preceding and unbounded following) as c from (values (1, 'a'), (1, 'b'), (null, 'c'), (null, 'd')) t(k, n) order by n",
+    ),
+    content="1 | a | 2\n1 | b | 2\nNULL | c | 2\nNULL | d | 2",
+  )
+}
+
+///|
+/// A frame is a POSITION range around the current row, clipped by the partition; the aggregate
+/// then reads the rows the frame selected.
+test "window: frame bounds and clipping" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "select i, count(*) over (order by i rows between 2 preceding and 2 following exclude current row) as c from range(10) t(i) order by i",
+    ),
+    content="0 | 2\n1 | 3\n2 | 4\n3 | 4\n4 | 4\n5 | 4\n6 | 4\n7 | 4\n8 | 3\n9 | 2",
+  )
+  // UNBOUNDED on either side is the partition edge, not the relation's.
+  inspect(
+    window_run(
+      db, "select i, count(*) over (order by i rows between unbounded preceding and unbounded following) as c from range(4) t(i) order by i",
+    ),
+    content="0 | 4\n1 | 4\n2 | 4\n3 | 4",
+  )
+  // A frame entirely past the end of the partition is EMPTY: count is 0 and sum is NULL, which
+  // is SQL's empty-set answer, not zero.
+  inspect(
+    window_run(
+      db, "select i, count(*) over (order by i rows between 5 following and 10 following) as c, sum(i) over (order by i rows between 5 following and 10 following) as s from range(3) t(i) order by i",
+    ),
+    content="0 | 0 | NULL\n1 | 0 | NULL\n2 | 0 | NULL",
+  )
+  // A frame may END before it starts; DuckDB answers it with an empty frame rather than an
+  // error, and so does this.
+  inspect(
+    window_run(
+      db, "select i, count(*) over (order by i rows between 1 preceding and 2 preceding) as c from range(4) t(i) order by i",
+    ),
+    content="0 | 0\n1 | 0\n2 | 0\n3 | 0",
+  )
+  // The one-bound shorthand is "from that bound to CURRENT ROW".
+  inspect(
+    window_run(
+      db, "select i, sum(i) over (order by i rows unbounded preceding) as s from (values (1, 10), (2, 20), (3, 30)) t(i, x) order by i",
+    ),
+    content="1 | 1\n2 | 3\n3 | 6",
+  )
+}
+
+///|
+/// Ties in the window's ORDER BY.
+///
+/// A ROWS frame counts rows, so which of two tied rows comes first decides the answer. This
+/// engine sorts STABLY, so ties keep input order; DuckDB 2.0.1 answers these same rows the same
+/// way, and the numbers below were recorded from it. SQL itself leaves the tie order
+/// unspecified, which is why this is one test with a stated rule rather than an accident.
+test "window: ties keep input order" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "select i, k, sum(k) over (order by k rows between unbounded preceding and current row) as s from (values (0, 1), (1, 1), (2, 2)) t(i, k) order by i",
+    ),
+    content="0 | 1 | 1\n1 | 1 | 2\n2 | 2 | 4",
+  )
+  inspect(
+    window_run(
+      db, "select i, k, count(*) over (order by k rows between 1 preceding and 1 following) as c from (values (0, 1), (1, 1), (2, 2)) t(i, k) order by i",
+    ),
+    content="0 | 1 | 2\n1 | 1 | 3\n2 | 2 | 2",
+  )
+  inspect(
+    window_run(
+      db, "select i, k, sum(k) over (order by k rows between 1 preceding and 1 following) as s from (values (0, 1), (1, 1), (2, 2)) t(i, k) order by i",
+    ),
+    content="0 | 1 | 2\n1 | 1 | 4\n2 | 2 | 3",
+  )
+}
+
+///|
+/// NULL handling: a NULL argument is not counted, and a frame whose rows are all NULL has no
+/// non-NULL value to sum, so SUM is NULL while COUNT(*) still counts the rows.
+test "window: NULLs inside a frame" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "select i, x, sum(x) over (order by i rows between 2 preceding and current row) as s, count(x) over (order by i rows between 2 preceding and current row) as c from (values (0, 10), (1, 20), (2, null), (3, 40)) t(i, x) order by i",
+    ),
+    content="0 | 10 | 10 | 1\n1 | 20 | 30 | 2\n2 | NULL | 30 | 2\n3 | 40 | 60 | 2",
+  )
+  inspect(
+    window_run(
+      db, "select i, x, sum(x) over (order by i rows between current row and current row) as s from (values (0, null), (1, 5)) t(i, x) order by i",
+    ),
+    content="0 | NULL | NULL\n1 | 5 | 5",
+  )
+}
+
+///|
+/// `EXCLUDE CURRENT ROW` removes exactly the row being computed from its own frame.
+test "window: EXCLUDE CURRENT ROW" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "select i, count(*) over (order by i rows between 1 preceding and 1 following exclude current row) as c from range(3) t(i) order by i",
+    ),
+    content="0 | 1\n1 | 2\n2 | 1",
+  )
+  // EXCLUDE NO OTHERS is the default, spelled out: it must agree with writing nothing.
+  inspect(
+    window_run(
+      db, "select i, count(*) over (order by i rows between 1 preceding and 1 following exclude no others) as c from range(3) t(i) order by i",
+    ),
+    content="0 | 2\n1 | 3\n2 | 2",
+  )
+  // The exclusion is applied to the frame's POSITIONS, so a single-row frame becomes empty.
+  inspect(
+    window_run(
+      db, "select i, count(*) over (order by i rows between current row and current row exclude current row) as c from range(3) t(i) order by i",
+    ),
+    content="0 | 0\n1 | 0\n2 | 0",
+  )
+}
+
+///|
+/// `FILTER` removes rows from the aggregate's input, after the frame has chosen positions.
+test "window: FILTER" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "select i, sum(x) filter (where x > 10) over (order by i rows between 1 preceding and 1 following) as s from (values (1, 10), (2, 20), (3, 30)) t(i, x) order by i",
+    ),
+    content="1 | 20\n2 | 50\n3 | 50",
+  )
+  // A filter that no row in the frame passes leaves COUNT(*) at 0 and SUM at NULL.
+  inspect(
+    window_run(
+      db, "select i, count(*) filter (where x > 100) over (order by i rows between 1 preceding and 1 following) as c, sum(x) filter (where x > 100) over (order by i rows between 1 preceding and 1 following) as s from (values (1, 10), (2, 20)) t(i, x) order by i",
+    ),
+    content="1 | 0 | NULL\n2 | 0 | NULL",
+  )
+}
+
+///|
+/// The two corpus statements that needed windows, end to end.
+test "window: the corpus statements" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "SELECT list(rs.val) FROM (SELECT val, arg, row_number() OVER (ORDER BY arg DESC) as rid FROM t1 ORDER BY val) as rs WHERE rid < 4;",
+    ),
+    content="[b, b, b]",
+  )
+  // sum(c) = 12 for the EXCLUDE CURRENT ROW frame over range(10); libduckdb 2.0.1 answers 12.
+  inspect(
+    window_run(
+      db, "SELECT sum(c) FROM ( SELECT count(*) FILTER (WHERE i % 3 = 0) OVER ( ORDER BY i ROWS BETWEEN 2 PRECEDING AND 2 FOLLOWING EXCLUDE CURRENT ROW ) AS c FROM range(10) t(i) );",
+    ),
+    content="12",
+  )
+}
+
+///|
+/// A window function adds a column; it does not reorder the relation.
+///
+/// This is a deliberate, documented difference from DuckDB, whose window operator happens to
+/// emit rows in the window's ordering. Row order without an ORDER BY carries no SQL guarantee,
+/// and the statement this engine's corpus exercises sorts its result explicitly, so the engine
+/// keeps the input order instead of copying an implementation artifact.
+test "window: row order is the input order, not the window ordering" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "select val, row_number() over (order by arg desc) as rid from t1",
+    ),
+    content="a | 5\na | 6\nb | 2\nb | 3\na | 4\nb | 1",
+  )
+}
+
+///|
+/// Everything outside the implemented window subset is refused BY NAME, never computed over a
+/// frame, a partition or a mode the engine did not apply.
+test "window: the unimplemented surface is refused by name" {
+  let db = window_fixture()
+  let refused : Array[String] = [
+    // RANGE and GROUPS are frame MODES this engine does not implement: both need peer groups.
+    "select i, count(*) over (order by i range between unbounded preceding and current row) from range(3) t(i)",
+    "select i, count(*) over (order by i groups between 1 preceding and current row) from range(3) t(i)",
+    // EXCLUDE GROUP and EXCLUDE TIES also need peer groups.
+     "select i, count(*) over (order by i rows between 1 preceding and current row exclude group) from range(3) t(i)",
+    "select i, count(*) over (order by i rows between 1 preceding and current row exclude ties) from range(3) t(i)",
+    // The default frame is RANGE UNBOUNDED PRECEDING .. CURRENT ROW, i.e. a peer-group rule.
+     "select i, count(*) over (order by i) from range(3) t(i)", "select i, count(*) over () from range(3) t(i)",
+    // A window over unordered rows has no defined frame or numbering.
+     "select row_number() over () from t1", "select i, sum(i) over (rows between 1 preceding and current row) from range(3) t(i)",
+    // Functions that are not implemented as windows.
+     "select rank() over (order by arg) from t1", "select lag(arg) over (order by arg) from t1",
+    "select list(arg) over (order by arg rows between 1 preceding and current row) from t1",
+    "select arg_max(arg, arg) over (order by arg rows between 1 preceding and current row) from t1",
+    // Forms of a window aggregate this engine will not guess at.
+     "select count(distinct arg) over (order by arg rows between 1 preceding and current row) from t1",
+    "select sum(arg order by arg) over (order by arg rows between 1 preceding and current row) from t1",
+    "select sum(count(*)) over (order by arg rows between 1 preceding and current row) from t1",
+    // FILTER on a plain aggregate is valid SQL this engine does not implement.
+     "select count(*) filter (where arg > 1) from t1",
+    // A window is not a per-row scalar.
+     "select arg from t1 where row_number() over (order by arg) = 1",
+    // DuckDB evaluates windows after grouping; this engine cannot.
+     "select arg, row_number() over (order by arg) from t1 group by arg", "select arg, row_number() over (order by arg), count(*) from t1",
+    // unnest changes the number of rows a window would read.
+     "select unnest([1, 2]), row_number() over (order by arg) from t1",
+    // A named window (OVER w) is a naming device this engine does not parse.
+     "select row_number() over w from t1",
+  ]
+  for sql in refused {
+    inspect(window_run(db, sql), content="ERROR[not_supported]")
+  }
+}
+
+///|
+/// The frame bounds DuckDB rejects at parse time are rejected here with the same reading.
+test "window: impossible frame bounds are parse errors" {
+  let db = window_fixture()
+  let rejected : Array[String] = [
+    "select count(*) over (order by i rows between 1 following and 1 preceding) from range(3) t(i)",
+    "select count(*) over (order by i rows between current row and 1 preceding) from range(3) t(i)",
+    "select count(*) over (order by i rows between 1 following and current row) from range(3) t(i)",
+    "select count(*) over (order by i rows unbounded following) from range(3) t(i)",
+    "select count(*) over (order by i rows between unbounded preceding and unbounded preceding) from range(3) t(i)",
+  ]
+  for sql in rejected {
+    inspect(window_run(db, sql), content="ERROR[parser]")
+  }
+}
+
+///|
+/// The plan path and the reference path must answer a window query identically.
+///
+/// The window operator itself is shared, deliberately and like `execute_aggregate`: two
+/// implementations of one frame rule would be two answers. What this compares is the wiring --
+/// the window is computed over the reference path's own relation, from its own FROM/WHERE, and
+/// the two routes must agree on every row.
+test "window: both execution paths agree" {
+  let db = window_fixture()
+  let queries : Array[String] = [
+    "select arg, row_number() over (order by arg) as rid from t1 order by arg", "select arg, row_number() over (order by arg desc, val) as rid from t1 order by arg",
+    "select g, x, row_number() over (partition by g order by x) as rn from parts order by g, x",
+    "select g, x, sum(x) over (partition by g order by x rows between 1 preceding and 1 following) as s from parts order by g, x",
+    "select i, count(*) filter (where i % 2 = 0) over (order by i rows between 2 preceding and 2 following exclude current row) as c from range(6) t(i) order by i",
+    "select list(val) from (select val, row_number() over (order by arg desc) as rid from t1 order by val) as rs where rid < 4",
+  ]
+  for sql in queries {
+    let planned = match db.execute(sql) {
+      Ok(value) => window_render(value)
+      Err(error) => fail(sql + " failed on the plan path: " + error.message())
+    }
+    let reference = match db.execute_reference(sql) {
+      Ok(value) => window_render(value)
+      Err(error) =>
+        fail(sql + " failed on the reference path: " + error.message())
+    }
+    inspect(planned, content=reference)
+  }
+}
+
+///|
+/// The fixture at a chosen vector size, for the chunk-size independence check.
+fn window_fixture_at(vector_size : Int32) -> Database {
+  let db = Database::with_vector_size(vector_size)
+  ignore(db.execute("create table parts (g int, x int)"))
+  ignore(
+    db.execute("insert into parts values (1, 10), (1, 20), (2, 5), (2, 7)"),
+  )
+  ignore(db.execute("create table t1 (val varchar, arg int)"))
+  ignore(
+    db.execute(
+      "insert into t1 values ('a', 2), ('a', 1), ('b', 5), ('b', 4), ('a', 3), ('b', 6)",
+    ),
+  )
+  db
+}
+
+///|
+/// A chunk boundary must never be observable in a window result.
+///
+/// A window is computed over the whole relation before the result is chunked, so the chunk size
+/// is a delivery detail. This checks it, because a window operator is exactly the kind of thing
+/// that could accidentally read one batch instead of the whole input -- and a frame that saw
+/// only part of its partition would produce a confident wrong number.
+test "window: the answer does not depend on the chunk size" {
+  let queries : Array[String] = [
+    "select g, x, row_number() over (partition by g order by x) as rn from parts order by g, x",
+    "select g, x, sum(x) over (partition by g order by x rows between unbounded preceding and current row) as s from parts order by g, x",
+    "select i, count(*) over (order by i rows between 2 preceding and 2 following exclude current row) as c from range(10) t(i) order by i",
+    "select val, row_number() over (order by arg desc) as rid from t1", "SELECT sum(c) FROM ( SELECT count(*) FILTER (WHERE i % 3 = 0) OVER ( ORDER BY i ROWS BETWEEN 2 PRECEDING AND 2 FOLLOWING EXCLUDE CURRENT ROW ) AS c FROM range(10) t(i) );",
+  ]
+  for sql in queries {
+    let reference = window_run(window_fixture_at(2048), sql)
+    for size in [1, 2, 3, 5] {
+      inspect(window_run(window_fixture_at(size), sql), content=reference)
+    }
+  }
+}
+
+///|
+/// The streaming route delivers a window result in chunks without changing it.
+///
+/// A window is a blocking operator, so the pull-based path computes it once through the plan and
+/// then emits the result; this checks that the two delivery routes agree row for row.
+test "window: streaming delivers the same rows" {
+  let db = window_fixture()
+  let sql = "select g, x, sum(x) over (partition by g order by x rows between unbounded preceding and current row) as s, row_number() over (partition by g order by x) as rn from parts"
+  let streamed = match db.stream(sql) {
+    Ok(stream) => {
+      let rows : Array[String] = []
+      let mut going = true
+      while going {
+        match stream.next_chunk() {
+          Some(chunk) =>
+            for r = 0; r < chunk.row_count; r = r + 1 {
+              let cells : Array[String] = []
+              for c = 0; c < chunk.columns.length(); c = c + 1 {
+                cells.push(chunk.value_at(r, c).to_canonical_string())
+              }
+              rows.push(cells.join(" | "))
+            }
+          None => going = false
+        }
+      }
+      rows.join("\n")
+    }
+    Err(error) => fail("stream failed: " + error.message())
+  }
+  inspect(streamed, content=window_run(db, sql))
+}

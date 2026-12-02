@@ -178,6 +178,84 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         let inner = bind_expr(schema, args[0])
         return BLiteral(Scalar::String(inner.bound_type().sql_name()), Varchar)
       }
+      // `is_histogram_other_bin(x)`: whether x is the sentinel value histogram() uses for its
+      // "other" bucket. Oracle-checked against DuckDB 2.0.1, the sentinel is the type's MAXIMUM
+      // for the integral types and for DECIMAL(p,s) (10^p-1 at scale s); FLOAT/DOUBLE, DATE,
+      // TIMESTAMP, VARCHAR, BOOLEAN, BLOB, INTERVAL and LIST have no sentinel and always answer
+      // false; a NULL value answers NULL. The rule is DESUGARED into an equality against the
+      // sentinel rather than evaluated in the scalar registry, because the registry sees boxed
+      // values (127 is an Int whether it came from a TINYINT or a BIGINT) while the binder is
+      // where the argument's type is known. Three-valued equality then gives the NULL answer
+      // for free instead of as a second rule.
+      if name.to_lower() == "is_histogram_other_bin" {
+        if args.length() != 1 {
+          raise EngineError::Binder(
+            message="is_histogram_other_bin takes exactly one argument",
+          )
+        }
+        let inner = bind_expr(schema, args[0])
+        return match inner.bound_type() {
+          Null => BLiteral(Scalar::Null, Boolean)
+          TinyInt =>
+            BBinary(Eq, inner, BLiteral(Scalar::Int(127L), TinyInt), Boolean)
+          SmallInt =>
+            BBinary(Eq, inner, BLiteral(Scalar::Int(32767L), SmallInt), Boolean)
+          Integer =>
+            BBinary(
+              Eq,
+              inner,
+              BLiteral(Scalar::Int(2147483647L), Integer),
+              Boolean,
+            )
+          BigInt =>
+            BBinary(
+              Eq,
+              inner,
+              BLiteral(Scalar::Int(9223372036854775807L), BigInt),
+              Boolean,
+            )
+          HugeInt =>
+            BBinary(
+              Eq,
+              inner,
+              BLiteral(
+                Scalar::hugeint_of_text(
+                  "170141183460469231731687303715884105727",
+                ),
+                HugeInt,
+              ),
+              Boolean,
+            )
+          Decimal(width, scale) => {
+            // The sentinel of DECIMAL(p,s) is the largest value the precision can hold: p
+            // nines, read at scale s (DuckDB answers true for 999.9::DECIMAL(4,1)).
+            let mut digits = ""
+            for i = 0; i < width; i = i + 1 {
+              let _ = i
+              digits = digits + "9"
+            }
+            BBinary(
+              Eq,
+              inner,
+              BLiteral(
+                Scalar::decimal_of_text(digits, scale),
+                Decimal(width, scale),
+              ),
+              Boolean,
+            )
+          }
+          // Every other type has no sentinel value, so no VALUE is the other bin -- but a NULL
+          // value still answers NULL (DuckDB: is_histogram_other_bin(NULL::VARCHAR) is NULL),
+          // which is why this is a CASE over NULL-ness rather than a plain `false`.
+          _ =>
+            BCase(
+              [BIsNull(inner, true)],
+              [BLiteral(Scalar::Bool(false), Boolean)],
+              Some(BLiteral(Scalar::Null, Boolean)),
+              Boolean,
+            )
+        }
+      }
       let bound = args.map(a => bind_expr(schema, a))
       let types = bound.map(b => b.bound_type())
       BCall(name, bound, scalar_type(name, types))
@@ -193,7 +271,26 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       let inner = bind_expr(schema, operand)
       BUnnest(inner, unnest_element_type(inner.bound_type()))
     }
+    // A window call is computed over the whole relation, not per input row, so it cannot be
+    // bound as a scalar over the row it appears in. The planner lifts every window out of a
+    // select list before binding; reaching this node means the call sits somewhere the operator
+    // cannot serve, and it is refused by name rather than evaluated once per row.
+    Window(..) =>
+      raise EngineError::NotSupported(
+        feature="a window function in this position",
+        detail="window functions are implemented only in the select list of a query that does not group, where the planner computes them over the whole input once; in WHERE, GROUP BY or a grouped select list they would need a value per row or per group that no operator here produces",
+      )
     Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
+      // `list(DISTINCT x)` is refused by name. DuckDB answers it in its hash table's order --
+      // `list(DISTINCT x)` over (1), (1), (2) is `[2, 1]`, not `[1, 2]`, checked against
+      // 2.0.1 -- and that order is an artifact of the table, not a defined ordering. Answering
+      // `[1, 2]` would be a plausible wrong value that no rule produces.
+      if distinct && func == AggFunc::List {
+        raise EngineError::NotSupported(
+          feature="list(DISTINCT x)",
+          detail="DuckDB returns the distinct values in its hash table's order, which is an artifact of that table rather than a defined ordering; this engine will not guess it",
+        )
+      }
       // DuckDB rejects `COUNT(DISTINCT *)`: DISTINCT needs a value to be distinct about.
       if distinct && arg is None {
         raise EngineError::Binder(
@@ -422,7 +519,10 @@ fn aggregate_result_type_from(
     | AggFunc::MinN(_)
     | AggFunc::MaxN(_)
     | AggFunc::ArgMaxN(_)
-    | AggFunc::ArgMinN(_) =>
+    | AggFunc::ArgMinN(_)
+    // `list(expr)` keeps the argument's exact type: `list(INTEGER)` is `INTEGER[]`, which is
+    // what DuckDB reports, so a group whose answer is NULL still has a declared type.
+    | AggFunc::List =>
       match arg_type {
         Some(type_) => List(type_)
         None => List(LogicalType::Null)
@@ -547,6 +647,9 @@ fn bind_aggregate_order_by(
     // Honoured, not ignored: the group is sorted by these keys before it is accumulated, in
     // `eval_aggregate`. See `ordered_group_rows`.
     AggFunc::Sum | AggFunc::Avg => ()
+    // `list(x ORDER BY x)` changes the ELEMENT order, which is part of the answer, so the clause
+    // is honoured exactly like SUM's: the group's rows are sorted before they are collected.
+    AggFunc::List => ()
   }
   let keys : Array[PlanSortKey] = []
   for key in order_by {

@@ -617,6 +617,92 @@ moved 5 -> 8. Ordered aggregates are **not** implemented at this commit, so the 
 statements were blocked only by the derived table was wrong. They are now refused for what they
 actually need, which is the honest ordering for the next increment.
 
+## Window functions: the architecture, the subset, and the refusals
+
+Window functions are implemented as ONE operator with the clause modelled as data, not as
+special cases for the two statements that needed them.
+
+**What the window node carries.** `Expr::Window` holds `func` (`row_number` or an aggregate),
+`arg`, `filter`, `partition_by`, `order_by` and `frame`. `frame` is a `WindowFrame` struct with
+four separate parts -- `mode` (`ROWS`/`RANGE`/`GROUPS`), `start` and `end` `FrameBound`
+(`UNBOUNDED PRECEDING`, `n PRECEDING`, `CURRENT ROW`, `n FOLLOWING`, `UNBOUNDED FOLLOWING`) and
+`exclusion` (`NO OTHERS`, `CURRENT ROW`, `GROUP`, `TIES`). The parser reads every one of those
+into data; the binder refuses the parts this engine cannot compute, naming them; the executor
+has exactly one rule per part.
+
+**The two routes.** The planner lifts every window call out of the select list into a
+`PWindow` node that appends one column per call (the select list then refers to that column by
+a placeholder name), and `PhysicalWindow` computes it. The AST-walking reference path lifts the
+same calls with the same rewrite and computes them with the same operator over the relation IT
+built. Sharing the operator is deliberate, like `execute_aggregate`: two implementations of one
+frame rule would be two answers, and the witness needs the reference path's own rows and order,
+not a second frame rule. Everything around the operator -- FROM, WHERE, projection, ORDER BY,
+streaming -- stays independent.
+
+**The semantics, as implemented.**
+
+| Part | Implemented | Rule |
+|---|---|---|
+| Partition | yes | one window per distinct `PARTITION BY` key; NULL keys group together; frames never cross a partition boundary. No clause means one partition over the whole input. |
+| Ordering | required | frames and numbering are measured in the window's `ORDER BY`; the sort is the stable merge sort the query's own ORDER BY uses, so ties keep input order. |
+| Frame mode | `ROWS` only | bounds count rows around the current row. |
+| Frame bounds | all five forms | positions are computed as offsets from the current row and CLIPPED by the partition's edges -- `5 FOLLOWING AND 10 FOLLOWING` near the end of a partition is EMPTY, not one row. A frame may end before it starts (empty), which DuckDB also answers. |
+| Exclusion | `CURRENT ROW` only | removes the row being computed from its own frame; it removes the POSITION, so it applies even when FILTER would have dropped that row anyway. |
+| FILTER | yes | removes rows from the aggregate's input after the frame selected positions. |
+| row_number | yes | partition-relative, 1-based, BIGINT; the frame clause is accepted and ignored, which is what SQL defines and what DuckDB answers. |
+| Window aggregates | `count`, `sum`, `min`, `max`, `avg` | computed by the same `eval_aggregate` the grouped path uses, over the frame's row indices, so an empty frame gives COUNT 0 and SUM/MIN/MAX/AVG NULL. |
+
+**Refused by name, never guessed at** (all checked by tests, with the error category):
+
+| Form | Why |
+|---|---|
+| `RANGE` and `GROUPS` frame modes | both are defined by PEER GROUPS -- rows equal on the window's ORDER BY -- and this engine implements neither peer groups nor their edge rules. |
+| `EXCLUDE GROUP`, `EXCLUDE TIES` | need peer groups for the same reason. |
+| a window aggregate with no explicit `ROWS` frame | DuckDB's default frame ends at the current row's PEER GROUP, which is the rule above. |
+| a window function with no `ORDER BY` | without one, frames and numbering would follow whatever order the scan returned. |
+| `PARTITION BY`… is implemented; `OVER <name>` | a named window abbreviates clauses this engine already accepts written out; treating it as empty would compute over every row. |
+| `rank`, `lag`, `lead`, `list`, `arg_max`, … over a window | not implemented as window functions; the refusal names the function. |
+| `DISTINCT` inside a window aggregate, `ORDER BY` inside a window aggregate, an aggregate inside one, a two-argument aggregate as one | each would add a second ordering or a second level of aggregation this operator does not have. |
+| `FILTER` on a plain aggregate (no `OVER`) | valid SQL, but the grouped aggregate path has no slot for it; the refusal says so instead of dropping the predicate. |
+| a window in WHERE / GROUP BY, beside an aggregate, or beside `unnest` | a window is computed over the whole input, not per row or per group; the planner and the reference path use the same refusal. |
+| impossible frame bounds (`UNBOUNDED FOLLOWING` as a start, `1 FOLLOWING AND 1 PRECEDING`, …) | rejected at parse time with DuckDB's reading and the same Parser category. |
+
+**Two visible differences from DuckDB, both deliberate.**
+
+1. **Row order.** A window adds a column; it does not reorder the relation. DuckDB's window
+   operator happens to emit rows in the window's ordering, so its output order differs. Row order
+   without an `ORDER BY` carries no SQL guarantee, and both corpus statements sort explicitly.
+   The consequence worth knowing: `... LIMIT n` with no `ORDER BY` can select a different
+   (equally arbitrary) subset than DuckDB. Pinned by a test.
+2. **Ties.** A stable sort means ties in the window's ORDER BY keep input order. DuckDB 2.0.1
+   answers the differential cases the same way, but SQL leaves tie order unspecified, so the
+   corpus cases use small inputs whose expected value also follows from the stable rule.
+
+**Measured.** `SQLLOGICTEST` before windows: judged 191, pass 183, mismatch 0, unsupported 8.
+After: judged 191, pass 185, mismatch 0, unsupported 6 -- the two statements that were refused
+as `parse: expected )` now run and both answer what libduckdb 2.0.1 answers (`[b, b, b]` and
+`12`). The hand-written differential corpus grew 61 -> 71 cases with ten window cases whose
+rows were recorded from pinned libduckdb 2.0.1 (C API, not the CLI, because the installed CLI is
+2.0.0), and all 71 pass. The chunk-size independence test runs every corpus case at vector
+sizes 1, 3, 7 and 64 against 2048, and a window-specific test does the same for partitions,
+frames and EXCLUDE CURRENT ROW.
+
+### `is_histogram_other_bin`: what the sentinel is
+
+One more refusal was reachable and is now implemented. Against libduckdb 2.0.1 the function
+answers whether a value is the sentinel `histogram()` uses for its "other" bucket, and the
+sentinel is the **type's maximum**: 127 for TINYINT, 32767 for SMALLINT, 2147483647 for
+INTEGER, 9223372036854775807 for BIGINT, 170141183460469231731687303715884105727 for HUGEINT,
+18446744073709551615 for UBIGINT, and for DECIMAL(p,s) the largest value the precision holds
+(`999.9` for DECIMAL(4,1)). FLOAT and DOUBLE have no sentinel -- even the maximum DOUBLE answers
+false -- and neither do VARCHAR, BOOLEAN, DATE, TIMESTAMP, INTERVAL, BLOB or LIST: no value of
+those types is the other bin. A NULL value answers NULL.
+
+The rule is desugared in the binder into an equality against the sentinel, because the scalar
+registry receives boxed values (127 is an Int whether it came from a TINYINT or a BIGINT) and
+the ARGUMENT'S TYPE is what decides the sentinel. SQL's three-valued equality then supplies the
+NULL answer, instead of that being a second rule to keep in step.
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,
@@ -713,40 +799,3 @@ coercion was therefore asking the evaluator for a cast the engine explicitly ref
 binder-side coercion between ordinary integers and decimal or huge literals will turn working
 queries into errors. That is a real dependency, not a detail: it means item 7 cannot land before
 item 2's cast coverage is complete, even though item 2's values are already exact.
-
-The lesson is the same one the LIMIT work taught: the change that looks like plumbing depends on
-something underneath it, and the corpus finds out in one run.
-
-## Trap: do not reuse `promote_numeric` for binder-side coercion
-
-Item 7 needs the binder to insert implicit casts between mixed-type operands. The obvious
-implementation reuses `promote_numeric`, which already exists and is used by
-`binary_result_type`. **Do not do that yet.**
-
-`LogicalType::numeric_rank` covers only TinyInt through Double:
-
-```
-TinyInt 0, SmallInt 1, Integer 2, BigInt 3, Float 4, Double 5, _ => -1
-```
-
-`HugeInt` and `Decimal` fall into the `_ => -1` branch, so:
-
-| Call | Result | Consequence |
-|---|---|---|
-| `promote_numeric(HugeInt, Integer)` | `Integer` | a HUGEINT operand would be **narrowed** to 32 bits |
-| `promote_numeric(Decimal, Double)` | `Double` | an exact decimal would become a float |
-
-Inserting casts from that result would undo item 2 -- exact HUGEINT and DECIMAL -- silently,
-per operator, with the corpus failing only where a value happens to overflow or lose scale.
-
-### What to do instead
-
-1. Extend `numeric_rank` so `HugeInt` ranks above `BigInt` and `Decimal` ranks as itself, and
-   make `promote_numeric` return a decimal type (not a float) when either side is decimal,
-   combining width and scale rather than picking a rank.
-2. Only then add `coerce_pair` in the binder's `Binary` arm.
-3. Add corpus cases that would catch the narrowing: a HUGEINT comparison against an INT, and a
-   DECIMAL comparison against a DOUBLE, each with a value that changes answer if coerced wrongly.
-
-The order matters: ranks first, coercion second. Doing it the other way round produces a binder
-that is faster and quietly wrong about the two things items 2 and 3 exist to protect.

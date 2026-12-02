@@ -207,5 +207,41 @@ pub fn p1_corpus() -> Array[DiffCase] {
     // DuckDB types the 2.5 literal as DECIMAL(2,1). The comparator cannot represent a
     // DECIMAL exactly, so this case must be UNSUPPORTED, never a pass.
     case_of("decimal_literal_column", "select 2.5 as b"),
+    // Window functions. Each case is small enough that its correct answer can be reasoned by
+    // hand, which is the point: the two upstream statements that needed windows exercise two
+    // shapes, and these cover the dimensions around them -- partitions, frame bounds and
+    // clipping, EXCLUDE CURRENT ROW, FILTER, NULLs inside a frame, empty frames, ties, and a
+    // whole-partition frame. The recorded rows came from pinned libduckdb 2.0.1 (see
+    // tests/differential/recorded/duckdb-2.0.1-cli.json), never from this engine.
+    case_of(
+      "window_frame_exclude_current_row", "select i, count(*) over (order by i rows between 2 preceding and 2 following exclude current row) as c from range(8) t(i) order by i",
+    ),
+    case_of(
+      "window_partition_running_sum", "select g, x, sum(cast(x as double)) over (partition by g order by x rows between unbounded preceding and current row) as s from (values (1, 10), (1, 20), (2, 5), (2, 7)) t(g, x) order by g, x",
+    ),
+    case_of(
+      "window_partition_row_number", "select g, x, row_number() over (partition by g order by x) as rn from (values (1, 10), (1, 20), (2, 5), (2, 7)) t(g, x) order by g, x",
+    ),
+    case_of(
+      "window_partition_frame_clip", "select g, x, min(x) over (partition by g order by x rows between 1 preceding and 1 following) as m from (values (1, 10), (1, 20), (2, 5), (2, 7)) t(g, x) order by g, x",
+    ),
+    case_of(
+      "window_filter_over_frame", "select i, count(*) filter (where i % 3 = 0) over (order by i rows between 1 preceding and 1 following) as c from range(6) t(i) order by i",
+    ),
+    case_of(
+      "window_filter_and_exclude", "select i, count(*) filter (where i % 2 = 0) over (order by i rows between 2 preceding and 2 following exclude current row) as c from range(6) t(i) order by i",
+    ),
+    case_of(
+      "window_empty_frame", "select i, count(*) over (order by i rows between 5 following and 10 following) as c, sum(cast(i as double)) over (order by i rows between 5 following and 10 following) as s from range(3) t(i) order by i",
+    ),
+    case_of(
+      "window_nulls_in_frame", "select i, x, count(*) over (order by i rows between 1 preceding and 1 following) as c, count(x) over (order by i rows between 1 preceding and 1 following) as cx, avg(x) over (order by i rows between 1 preceding and 1 following) as a from (values (0, 10), (1, null), (2, 30)) t(i, x) order by i",
+    ),
+    case_of(
+      "window_ties_in_order_by", "select i, k, sum(cast(k as double)) over (order by k rows between unbounded preceding and current row) as s, count(*) over (order by k rows between 1 preceding and 1 following) as c from (values (0, 1), (1, 1), (2, 2)) t(i, k) order by i",
+    ),
+    case_of(
+      "window_whole_partition", "select i, count(*) over (order by i rows between unbounded preceding and unbounded following) as c from range(4) t(i) order by i",
+    ),
   ]
 }

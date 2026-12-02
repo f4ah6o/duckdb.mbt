@@ -172,9 +172,13 @@ pub fn Database::stream(
       // the plan path once, then emitted in chunks, so a streamed derived table returns exactly
       // the rows `execute` would return instead of being refused for how it is delivered.
       let from_is_derived = stmt.from is Some(SubqueryRef(..))
+      // A window is blocking for the same reason ORDER BY is: a frame cannot be decided until
+      // the window's ordering is known, which needs every row. Computing it once here and
+      // emitting the result in chunks returns exactly the rows `execute` would return.
       let blocking = stmt.order_by.length() > 0 ||
         stmt.offset is Some(_) ||
-        from_is_derived
+        from_is_derived ||
+        items_have_window(stmt.items)
       let sorted : Relation? = if blocking {
         let logical = plan_select(self, stmt) catch {
           error => return Err(error)

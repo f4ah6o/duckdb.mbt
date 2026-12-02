@@ -23,6 +23,10 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
     ListLiteral(elements~) =>
       elements.iter().any(fn(e) { contains_aggregate(e) })
     Unnest(operand~) => contains_aggregate(operand)
+    // A window call is not an aggregate: it does not collapse the relation into groups, and the
+    // planner lifts it into its own operator before this question is asked. An aggregate inside
+    // a window's argument is refused at parse time, so there is nothing to find here.
+    Window(..) => false
     Literal(..) | Column(..) | SequenceCall(..) => false
   }
 }
@@ -394,6 +398,26 @@ fn eval_aggregate(
           out.push(values[index])
         }
         Scalar::List(out)
+      }
+    }
+    AggFunc::List => {
+      let column = argument.unwrap()
+      // The aggregate's own ORDER BY orders its INPUT, and for `list` that order IS the answer
+      // (the element order), so it is honoured here rather than accepted as a no-op.
+      let ordered = ordered_group_rows(rows, order)
+      let values : Array[Scalar] = []
+      for row in ordered {
+        // A NULL row contributes a NULL ELEMENT. DuckDB 2.0.1 answers `[1, NULL, 3]` for
+        // `list(x)` over (1), (NULL), (3) -- it does not skip NULLs -- and `[NULL]` for a group
+        // whose only row is NULL.
+        values.push(column.value_at(row))
+      }
+      // An empty group answers NULL, not an empty list: oracle-checked, `SELECT list(x) ... WHERE
+      // false` is NULL.
+      if values.is_empty() {
+        Scalar::Null
+      } else {
+        Scalar::List(values)
       }
     }
     AggFunc::Count =>
@@ -1079,6 +1103,10 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
     ListLiteral(elements~) =>
       ListLiteral(elements=elements.map(fn(e) { lift_aggregates(e, found) }))
     Unnest(operand~) => Unnest(operand=lift_aggregates(operand, found))
+    // A window call is lifted by the planner, not here. Leaving the node in place means the
+    // grouped path binds it and `bind_expr` refuses it by name, instead of this pass silently
+    // rewriting it into a column reference the aggregate could not produce.
+    Window(..) => expr
     Literal(..) | Column(..) | SequenceCall(..) => expr
   }
 }

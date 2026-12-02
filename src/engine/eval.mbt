@@ -350,6 +350,12 @@ pub fn infer_expr_type(
       raise EngineError::Binder(
         message="aggregate functions are only allowed in the select list of an aggregated query",
       )
+    // A window call is computed by the window operator over the whole input, never per row.
+    Window(..) =>
+      raise EngineError::NotSupported(
+        feature="a window function in this position",
+        detail="window functions are implemented only in the select list of a query that does not group",
+      )
   }
 }
 
@@ -430,6 +436,12 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
     Aggregate(..) =>
       raise EngineError::Binder(
         message="aggregate functions are only allowed in the select list of an aggregated query",
+      )
+    // A window call is computed by the window operator over the whole input, never per row.
+    Window(..) =>
+      raise EngineError::NotSupported(
+        feature="a window function in this position",
+        detail="window functions are implemented only in the select list of a query that does not group",
       )
     // The shape-changing operator is executed by the projections that expand rows, never per
     // row: evaluating it here would have to answer one value for one row and drop the rest.

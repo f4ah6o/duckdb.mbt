@@ -110,6 +110,7 @@ pub(all) enum AggFunc {
   ArgMaxN(Int32)
   ArgMinN(Int32)
   ApproxTopK
+  List
 }
 
 #derive(Eq, @debug.Debug)
@@ -256,7 +257,17 @@ pub(all) enum Expr {
   Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
   ListLiteral(elements~ : Array[Expr])
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool, order_by~ : Array[OrderKey])
+  Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?)
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FrameBound {
+  UnboundedPreceding
+  Preceding(Int32)
+  CurrentRow
+  Following(Int32)
+  UnboundedFollowing
 }
 
 pub(all) enum FromSource {
@@ -281,6 +292,7 @@ pub(all) enum LogicalPlan {
   PProject(LogicalPlan, Array[PlanItem])
   PUnnest(LogicalPlan, Array[PlanItem])
   PAggregate(LogicalPlan, Array[SelectItem], Array[Expr])
+  PWindow(LogicalPlan, Array[WindowSpec])
   PSort(LogicalPlan, Array[PlanSortKey])
   PLimit(LogicalPlan, Int32, Int32)
   PSetOp(LogicalPlan, LogicalPlan, SetOpKind)
@@ -331,6 +343,7 @@ pub(all) enum PhysicalPlan {
   PhysicalProject(PhysicalPlan, Array[PlanItem])
   PhysicalUnnest(PhysicalPlan, Array[PlanItem])
   PhysicalHashAggregate(PhysicalPlan, Array[SelectItem], Array[Expr])
+  PhysicalWindow(PhysicalPlan, Array[WindowSpec])
   PhysicalMergeSort(PhysicalPlan, Array[PlanSortKey])
   PhysicalLimit(PhysicalPlan, Int32, Int32)
   PhysicalSetOp(PhysicalPlan, PhysicalPlan, SetOpKind)
@@ -509,6 +522,54 @@ pub fn ValidityBitmap::is_valid(Self, Int32) -> Bool
 pub fn ValidityBitmap::new(Int32, Bool) -> Self
 pub fn ValidityBitmap::set(Self, Int32, Bool) -> Unit
 pub fn ValidityBitmap::set_all(Self, Bool) -> Unit
+
+pub(all) struct WindowCall {
+  func : WindowFunc
+  arg : Expr?
+  filter : Expr?
+  partition_by : Array[Expr]
+  order_by : Array[OrderKey]
+  frame : WindowFrame?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WindowExclusion {
+  NoOthers
+  CurrentRow
+  Group
+  Ties
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WindowFrame {
+  mode : WindowFrameMode
+  start : FrameBound
+  end : FrameBound
+  exclusion : WindowExclusion
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WindowFrameMode {
+  Rows
+  Range
+  Groups
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WindowFunc {
+  RowNumber
+  FrameAggregate(AggFunc)
+}
+
+pub(all) struct WindowSpec {
+  func : WindowFunc
+  arg : BoundExpr?
+  filter : BoundExpr?
+  partition_by : Array[BoundExpr]
+  order_by : Array[PlanSortKey]
+  frame : WindowFrame?
+  out_type : LogicalType
+}
 
 // Type aliases
 
