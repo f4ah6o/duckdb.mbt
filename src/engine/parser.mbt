@@ -857,9 +857,16 @@ fn parse_additive(p : Parser) -> Expr {
 fn parse_multiplicative(p : Parser) -> Expr {
   let mut left = parse_unary(p)
   while !p.failed() &&
-        (p.at_kind(Star) || p.at_kind(Slash) || p.at_kind(Percent)) {
+        (
+          p.at_kind(Star) ||
+          p.at_kind(DoubleSlash) ||
+          p.at_kind(Slash) ||
+          p.at_kind(Percent)
+        ) {
     let op = if p.eat_kind(Star) {
       Multiply
+    } else if p.eat_kind(DoubleSlash) {
+      IntDivide
     } else if p.eat_kind(Slash) {
       Divide
     } else {

@@ -117,6 +117,7 @@ pub(all) enum BinaryOp {
   Subtract
   Multiply
   Divide
+  IntDivide
   Modulo
   Eq
   NotEq
@@ -470,6 +471,7 @@ pub(all) enum TokenKind {
   Star
   Plus
   Minus
+  DoubleSlash
   Slash
   Percent
   Eq

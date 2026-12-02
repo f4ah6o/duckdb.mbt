@@ -806,3 +806,49 @@ test "SET accepts threads as a no-op and refuses every other setting by name" {
     Err(error) => inspect(error.category().name(), content="parser")
   }
 }
+
+///|
+test "integer division is //, not a comment" {
+  let db = Database::new()
+  // Oracle-checked against DuckDB 2.0: integer division truncates toward zero, so
+  // -7 // 2 is -3 (not floor -4) and the result keeps an integer type.
+  inspect(
+    text_of(
+      run(db, "select 7 // 2 as a, -7 // 2 as b, 7 // -2 as c, -7 // -2 as d"),
+    ),
+    content="3|-3|-3|3",
+  )
+  // The result type is the promoted integer type, and never DOUBLE.
+  inspect(
+    text_of(run(db, "select typeof(7 // 2) as t, typeof(7::bigint // 2) as u")),
+    content="INTEGER|BIGINT",
+  )
+  // `//` binds like `*` and `/`: 2 + 7 // 2 is 2 + 3, and 7 // 2 * 3 is (7 // 2) * 3.
+  inspect(
+    text_of(run(db, "select 2 + 7 // 2 as a, 7 // 2 * 3 as b")),
+    content="5|9",
+  )
+  // Comments still work: `--` to end of line and `/* */`, and a single `/` is still division.
+  inspect(
+    text_of(
+      run(db, "select 1 -- two slashes in a comment are not an operator\n"),
+    ),
+    content="1",
+  )
+  inspect(text_of(run(db, "select /* 7 // 2 */ 8 / 2 as a")), content="4")
+  // Division by zero and BIGINT overflow are errors, as DuckDB reports them.
+  match db.execute("select 7 // 0 as a") {
+    Err(error) => inspect(error.category() is InvalidInput, content="true")
+    Ok(_) => fail("expected a division-by-zero error")
+  }
+  match db.execute("select (-9223372036854775808)::bigint // (-1) as a") {
+    Err(error) => inspect(error.category() is InvalidInput, content="true")
+    Ok(_) => fail("expected an overflow error")
+  }
+  // A non-integer operand is refused by name: DuckDB applies ordinary division there, and
+  // this engine does not implement that as a verified rule.
+  match db.execute("select 7.5 // 2 as a") {
+    Ok(_) => fail("// on a decimal must be refused")
+    Err(error) => inspect(error.category() is NotSupported, content="true")
+  }
+}

@@ -22,6 +22,9 @@ pub(all) enum BinaryOp {
   Multiply
   /// `/`
   Divide
+  /// `//`: DuckDB's integer division. Integer operands truncate toward zero and keep an
+  /// integer type; a non-integer operand is refused rather than silently treated as `/`.
+  IntDivide
   /// `%`
   Modulo
   /// `=`

@@ -48,12 +48,26 @@ pub fn binary_result_type(
             right.sql_name(),
         )
       }
-    Add | Subtract | Multiply | Divide | Modulo =>
+    Add | Subtract | Multiply | Divide | IntDivide | Modulo =>
       if left.is_numeric() && right.is_numeric() {
         // DuckDB's `/` always produces a floating result; the integer-preserving
         // division operator is a separate feature scheduled for P2.
         if op == Divide {
           Double
+        } else if op == IntDivide {
+          // `//` is DuckDB's integer division. It is defined only where both operands are
+          // integer types: the result is the promoted integer type, truncated toward zero.
+          // DuckDB applies ordinary division when an operand is floating or decimal, but this
+          // engine's `/` has its own result-type rule, so guessing that equivalence is a
+          // plausible wrong type rather than a verified one. Refuse by name.
+          if left.is_integer() && right.is_integer() {
+            promote_numeric(left, right)
+          } else {
+            raise EngineError::NotSupported(
+              feature="`//` with a non-integer operand",
+              detail="integer division is implemented for integer operands only; DuckDB falls back to ordinary division for floating and decimal operands, which this engine does not implement as an exact rule",
+            )
+          }
         } else {
           promote_numeric(left, right)
         }
@@ -175,7 +189,7 @@ pub fn eval_binary_scalar(
             }
             Bool(holds)
           }
-          Add | Subtract | Multiply | Divide | Modulo =>
+          Add | Subtract | Multiply | Divide | IntDivide | Modulo =>
             eval_arith_scalar(op, left, right, result_type)
           _ =>
             raise EngineError::Internal(message="unreachable binary operator")
@@ -251,6 +265,17 @@ fn eval_arith_scalar(
       Divide =>
         if b == 0L {
           raise EngineError::InvalidInput(message="division by zero")
+        } else {
+          a / b
+        }
+      IntDivide =>
+        // Integer division truncates toward zero, which is what MoonBit's Int64 `/` does.
+        // BIGINT's minimum over -1 overflows and would wrap silently, so it is refused the way
+        // DuckDB refuses it instead of returning a plausible wrong value.
+        if b == 0L {
+          raise EngineError::InvalidInput(message="division by zero")
+        } else if a == -9223372036854775808L && b == -1L {
+          raise EngineError::InvalidInput(message="BIGINT out of range")
         } else {
           a / b
         }
