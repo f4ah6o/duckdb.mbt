@@ -67,6 +67,38 @@ test "plan: agrees with the reference path" {
 }
 
 ///|
+/// An interval average must agree between the plan path and the reference path too.
+///
+/// The two routes already share `execute_aggregate`, so this is not a second implementation to
+/// compare; it is the witness that the interval branch did not acquire a dependency on which
+/// route reached it (a plan binds the aggregate, the reference path evaluates it directly).
+test "plan: interval average agrees with the reference path" {
+  let db = Database::new()
+  ignore(db.execute("create table intervals (itvl interval)"))
+  ignore(
+    db.execute(
+      "insert into intervals values ('1 day'), ('30 days'), ('30 days'), ('30 days'), ('30 days'), (null)",
+    ),
+  )
+  let queries : Array[String] = [
+    "select avg(itvl), avg(distinct itvl) from intervals", "select avg(x) from (values (cast('1 second' as interval)), (cast('0 second' as interval)), (cast('0 second' as interval)), (cast('0 second' as interval)), (cast('0 second' as interval)), (cast('0 second' as interval))) t(x)",
+    "select avg(x) from (values (cast('12 months' as interval)), (cast('11 days' as interval)), (cast('4 seconds' as interval))) t(x)",
+  ]
+  for sql in queries {
+    let planned = match db.execute(sql) {
+      Ok(value) => render(value)
+      Err(error) => fail(sql + " failed on the plan path: " + error.message())
+    }
+    let reference = match db.execute_reference(sql) {
+      Ok(value) => render(value)
+      Err(error) =>
+        fail(sql + " failed on the reference path: " + error.message())
+    }
+    inspect(planned, content=reference)
+  }
+}
+
+///|
 /// The physical plan names the algorithm, which is what makes the split visible.
 test "physical: lowering names the algorithm" {
   let db = plan_fixture()

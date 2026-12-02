@@ -8,7 +8,7 @@ by how many judged steps implementing it would unblock, which is the only rankin
 can actually justify.
 
 ```
-SQLLOGICTEST judged=191 pass=179 mismatch=0 unsupported=12 skip=66
+SQLLOGICTEST judged=191 pass=181 mismatch=0 unsupported=10 skip=66
 ```
 
 | Feature | Steps refused | Representative statement |
@@ -16,14 +16,13 @@ SQLLOGICTEST judged=191 pass=179 mismatch=0 unsupported=12 skip=66
 | `scalar function` | 3 | `SELECT unnest(equi_width_bins(0.0, 9.0, 7, false));` |
 | `range()` | 2 | `SELECT count(*) FROM ( 	SELECT g, approx_top_k(v, 1) a 	FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `parse: expected )` | 2 | `SELECT list(rs.val) FROM (SELECT val, arg, row_number() OVER (ORDER BY arg DESC) as rid FROM t1 ORDER BY val) as rs WHERE rid < 4;` |
-| `AVG over INTERVAL` | 2 | `SELECT AVG(itvl), AVG(DISTINCT itvl) FROM intervals` |
 | `parse: unexpected character '{'` | 1 | `SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers` |
 | `arg_max/arg_min with a count over tied keys` | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
 | `SET order_by_non_integer_literal` | 1 | `SET order_by_non_integer_literal=true` |
 
 ## How to read this
 
-judged=191, of which 12 were refused. 66 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
+judged=191, of which 10 were refused. 66 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
 excluded from the ratio, not hidden inside it.
 
 A large `parser` cluster usually means one missing construct, not ninety separate gaps: several

@@ -39,6 +39,7 @@ Everything here was verified at the commit named at the bottom; nothing is aspir
 | `SET threads` as a documented no-op, every other setting refused by name | pass 174 -> 175, judged 188 -> 189, skip 69 -> 68; the refusal count stayed at 14 because the step the accepted `SET` unblocked (`//` integer division in approx_top_k.test) is itself refused, by name, as `parse: expected an expression` | `docs/UNSUPPORTED.md` |
 | `CASE` branch widening (NULL arm adopts the concrete arm type) + the ELSE arm is now type-checked | pass 175 -> 177, judged 189 -> 191, skip 68 -> 66, refused 14 -> 14; the ELSE arm was previously unchecked, so `CASE WHEN c THEN 1 ELSE 'x' END` stored 0 -- now refused by name | `docs/UNSUPPORTED.md` |
 | `ORDER BY` inside `SUM`/`AVG` is honoured (group sorted, then accumulated) | pass 177 -> 178, refused 14 -> 13; the difference is measurable, not cosmetic: over (9007199254740992, 1, 1, 0) the ordered sum is 9007199254740994 and the scan-order sum 9007199254740992 | `docs/UNSUPPORTED.md` |
+| `AVG(INTERVAL)` (DuckDB's fieldwise division, derived and verified) | pass 179 -> 181, refused 12 -> 10, mismatch 0 throughout; the `AVG over INTERVAL` bucket is gone | `docs/UNSUPPORTED.md` |
 
 ### Three rules the refusal reduction measured
 
@@ -61,6 +62,29 @@ rather than reproduce an unspecified layout; a tie below the cut is still answer
 start of a comment, which is why accepting `SET threads=4` unblocked a step that is refused as
 `parse: expected an expression` instead of passing. It is one step and one token: the first
 thing to look at if the `parse:` bucket is attacked next.
+
+**An interval average is fieldwise, and its microsecond remainder is ADDED, not dropped.** The
+rule was measured once before and never derived, which is why `AVG(INTERVAL)` stayed refused. It
+is derived now, against the 2.0.1 library, and the odd part is real: months, days and micros
+divide fieldwise; a month remainder becomes 30 days and a day remainder becomes microseconds; and
+the micros remainder is added back (`micros / n + micros % n`) rather than dropped or rounded. Six
+rows summing to one second average to 166670 microseconds, where truncation gives 166666 and
+rounding gives 166667. The fields are not renormalised afterwards either, so an average can print
+`27 days 36:55:23.408616`. Forty random (months, days, micros, n) combinations agree field for
+field. A caller who assumes "divide and round" will be wrong by a few microseconds, which is
+exactly the kind of plausible wrong value this project refuses to ship.
+
+**`unnest` is implemented but NOT merged, and the reason is a corpus artifact worth recording.**
+Both executors were built (a plan operator and an independent AST-walking expansion) and agree on
+17 shapes, and one of the two judged steps it unblocks passes. The other cannot:
+`SELECT unnest(equi_width_bins(-1e308, 1e308, 5, true))` expects `-5e+307` / `-0.0` / `5e+307` /
+`1e+308` / `1.5e+308`, but DuckDB 2.0.1 itself answers -4.999999999999999e307, -0.0,
+4.999999999999999e307, 9.999999999999998e307 and 1.4999999999999998e308 -- `x = 5e307` is FALSE
+for every row in DuckDB 2.0.1. The upstream file passes because DuckDB's own sqllogictest
+compares FLOAT/DOUBLE results through `Value::ValuesAreEqual` (test/sqlite/result_helper.cpp),
+i.e. approximately, while this harness compares `I` columns as exact text. Landing `unnest`
+therefore moves that step from UNSUPPORTED to MISMATCH. The work is parked on
+`feat/slt-unnest-blocked` pending an owner decision on how a DOUBLE column should be compared.
 
 ## The failure that took three rounds, and why it is worth remembering
 

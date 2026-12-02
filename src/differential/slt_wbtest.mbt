@@ -120,10 +120,22 @@ test "sqllogictest: ingested files are classified" {
   // rather than refused. It cannot be treated as a no-op -- over (9007199254740992, 1, 1, 0)
   // the ordered sum is 9007199254740994 and the scan-order sum is 9007199254740992 -- so the
   // one refused step is now a pass and the refusal bucket is gone.
+  // THE MOVE TO 181/191 (pass 181, mismatch 0, unsupported 10, skip 66) IS `AVG(INTERVAL)`,
+  // and it is a measurement, not a relabelling: two steps in test_avg.test that were refused
+  // by name are now answerable, and both answer exactly what the file records (`24 days
+  // 04:48:00` / `15 days 12:00:00` and `4 years 1 month 10 days 04:18:23`). The rule was
+  // DERIVED before it was implemented, against the 2.0.1 library rather than guessed: months,
+  // days and micros divide fieldwise, a month remainder is 30 days, a day remainder becomes
+  // microseconds, and the micros field keeps its own remainder (`micros / n + micros % n`)
+  // instead of dropping it -- DuckDB answers 166670 for six rows summing to one second, where
+  // truncation gives 166666 and rounding gives 166667. Forty random combinations agree field
+  // for field, and the field is deliberately not renormalised. Before: pass 179, unsupported
+  // 12, judged 191. After: pass 181, unsupported 10, judged 191. The `AVG over INTERVAL`
+  // feature bucket is gone; skip did not move.
   inspect(
     report.passed,
     content=(
-      #|179
+      #|181
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -143,7 +155,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|12
+      #|10
     ),
   )
   inspect(

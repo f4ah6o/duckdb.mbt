@@ -720,12 +720,24 @@ test "interval values are stored, rendered and refused where unimplemented" {
     Ok(_) => fail("unparseable interval text must not be inserted")
     Err(error) => inspect(error.category() is Conversion, content="true")
   }
+  // `AVG` over an interval is implemented, so it moved out of the refusal list below and into
+  // this answer. It is asserted as a VALUE, not as "no longer refused": the fieldwise division
+  // rule is the whole feature, and 20 days 04:20:00 is what DuckDB 2.0.1 answers for the same
+  // six rows (checked with the 2.0.1 library).
+  inspect(
+    text_of(run(db, "select avg(itvl) from intervals")),
+    content="20 days 04:20:00",
+  )
+  inspect(
+    text_of(run(db, "select typeof(avg(itvl)) from intervals")),
+    content="INTERVAL",
+  )
   // Arithmetic, comparison and casts are not implemented, and each says so instead of returning
   // a value computed by some invented rule.
   let refused : Array[String] = [
     "select interval '1 day' + interval '1 day'", "select interval '1 day' = interval '1 day'",
-    "select cast(interval '1 day' as varchar)", "select cast(1 as interval)", "select avg(itvl) from intervals",
-    "select sum(itvl) from intervals", "select min(itvl) from intervals",
+    "select cast(interval '1 day' as varchar)", "select cast(1 as interval)", "select sum(itvl) from intervals",
+    "select min(itvl) from intervals",
   ]
   for sql in refused {
     match db.execute(sql) {
@@ -737,6 +749,86 @@ test "interval values are stored, rendered and refused where unimplemented" {
   ignore(run(db, "create table named(interval integer)"))
   ignore(run(db, "insert into named values (7)"))
   inspect(text_of(run(db, "select interval from named")), content="7")
+}
+
+///|
+/// `AVG` over an INTERVAL is DuckDB's fieldwise division, not a conversion to one unit.
+///
+/// Every expectation below is what DuckDB 2.0.1 answered for the same rows. The odd-looking ones
+/// exist because the rule is NOT "divide and round": six rows summing to one second average to
+/// 166670 microseconds, where truncation gives 166666 and rounding gives 166667; a month remainder
+/// becomes 30 days; a day remainder becomes microseconds; and the micros field is never
+/// renormalised back into days, which is why the last case has a 36-hour time part.
+test "avg over interval follows duckdb fieldwise division" {
+  let db = Database::new()
+  ignore(run(db, "create table iv(x interval)"))
+  ignore(
+    run(
+      db, "insert into iv values ('1 second'), ('0 second'), ('0 second'), ('0 second'), ('0 second'), ('0 second')",
+    ),
+  )
+  inspect(
+    text_of(run(db, "select avg(x), typeof(avg(x)) from iv")),
+    content="00:00:00.16667|INTERVAL",
+  )
+  ignore(run(db, "create or replace table iv(x interval)"))
+  ignore(
+    run(
+      db, "insert into iv values ('1 second'), ('0 second'), ('0 second'), ('0 second'), ('0 second'), ('0 second'), ('0 second')",
+    ),
+  )
+  inspect(text_of(run(db, "select avg(x) from iv")), content="00:00:00.142858")
+  // A month remainder becomes 30 days before the day division runs.
+  ignore(run(db, "create or replace table iv(x interval)"))
+  ignore(run(db, "insert into iv values ('1 month'), ('0 month'), ('0 month')"))
+  inspect(text_of(run(db, "select avg(x) from iv")), content="10 days")
+  ignore(run(db, "create or replace table iv(x interval)"))
+  ignore(run(db, "insert into iv values ('1 month'), ('1 day'), ('0 day')"))
+  inspect(text_of(run(db, "select avg(x) from iv")), content="10 days 08:00:00")
+  // A day remainder becomes microseconds with its own integer division, so it does not have to
+  // fill a whole day -- and the interval keeps a zero day field.
+  ignore(run(db, "create or replace table iv(x interval)"))
+  ignore(
+    run(
+      db, "insert into iv values ('2 days'), ('0 day'), ('0 day'), ('0 day'), ('0 day'), ('0 day'), ('0 day')",
+    ),
+  )
+  inspect(text_of(run(db, "select avg(x) from iv")), content="06:51:25.714285")
+  // Division truncates toward zero, which is what makes a negative interval split symmetrically.
+  ignore(run(db, "create or replace table iv(x interval)"))
+  ignore(
+    run(db, "insert into iv values ('-1 second'), ('0 second'), ('0 second')"),
+  )
+  inspect(text_of(run(db, "select avg(x) from iv")), content="-00:00:00.333334")
+  // AVG(DISTINCT) divides by the number of distinct non-NULL values, as DuckDB does.
+  ignore(run(db, "create or replace table iv(x interval)"))
+  ignore(
+    run(db, "insert into iv values ('1 second'), ('0 second'), ('1 second')"),
+  )
+  inspect(
+    text_of(run(db, "select avg(distinct x) from iv")),
+    content="00:00:00.5",
+  )
+  // The micros field is not renormalised into days: 13 rows summing to 12 months, 11 days and
+  // 4 seconds average to a 36-hour time part, which is DuckDB's own answer.
+  ignore(run(db, "create or replace table iv(x interval)"))
+  ignore(
+    run(
+      db, "insert into iv values ('12 months'), ('11 days'), ('4 seconds'), ('0 second'), ('0 second'), ('0 second'), ('0 second'), ('0 second'), ('0 second'), ('0 second'), ('0 second'), ('0 second'), ('0 second')",
+    ),
+  )
+  inspect(
+    text_of(run(db, "select avg(x) from iv")),
+    content="27 days 36:55:23.384619",
+  )
+  // No non-NULL value is NULL, not the zero interval, for an empty group as well.
+  ignore(run(db, "create or replace table iv(x interval)"))
+  ignore(run(db, "insert into iv values (null), (null)"))
+  inspect(text_of(run(db, "select avg(x) from iv")), content="NULL")
+  inspect(
+    text_of(run(db, "select avg(x) from iv where x is not null")),
+    content="NULL",
+  )
 }
 
 ///|

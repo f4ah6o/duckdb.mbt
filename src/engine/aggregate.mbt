@@ -484,14 +484,10 @@ fn eval_aggregate(
       // (checked against 2.0.1: the ordered average over (1e16, 1, 1, -1e16) is 0.5, the
       // unordered one is 0).
       let rows = ordered_group_rows(rows, order)
-      // DuckDB averages the three fields with its own remainder rules (a month remainder is
-      // 30 days, a day remainder becomes microseconds). That rule has not been verified for
-      // the general case, so an interval average is refused instead of approximated.
+      // An interval average is DuckDB's fieldwise division. The rule was derived from, and
+      // verified against, DuckDB 2.0.1 before it was implemented; see `avg_interval`.
       if column.logical_type == Interval {
-        raise EngineError::NotSupported(
-          feature="AVG over INTERVAL",
-          detail="interval averages need DuckDB's fieldwise division rules, which are not implemented",
-        )
+        return avg_interval(column, rows)
       }
       match column.kind {
         Flat(ColumnData::Int32(values)) =>
@@ -564,6 +560,124 @@ fn eval_aggregate(
       }
       best
     }
+  }
+}
+
+///|
+/// `AVG(interval)`: DuckDB's fieldwise division, derived from and verified against DuckDB 2.0.1.
+///
+/// The sum keeps DuckDB's three independent fields, and the division is NOT a conversion to one
+/// unit. A month remainder becomes 30 days and a day remainder becomes microseconds, each with its
+/// own integer division, and the micros field keeps its own remainder instead of dropping it.
+/// Written out, with `n` the number of non-NULL rows and all divisions truncating toward zero:
+///
+/// - `months_out = months / n`, `months_remainder = months % n`
+/// - `days_out = days / n + (months_remainder * 30) / n`
+/// - `days_remainder = days % n + (months_remainder * 30) % n`
+/// - `micros_out = (days_remainder * 86400000000) / n + micros / n + micros % n`
+///
+/// Every term is a separate integer division, which is why a negative interval divides
+/// symmetrically: DuckDB 2.0.1 answers `AVG` of (-1s, 0, 0) as `-00:00:00.333334`.
+///
+/// The `micros / n + micros % n` term is not a transcription error. DuckDB 2.0.1 answers `AVG` of
+/// six rows summing to 1 second as `00:00:00.16667` -- 166670 microseconds, where correct
+/// truncation gives 166666 and rounding gives 166667 -- and seven rows summing to 10 microseconds
+/// as `00:00:00.000004`. Forty random (months, days, micros, n) combinations, including negative
+/// fields, agree with the rule above field for field, and so do both interval steps of DuckDB's
+/// own `test_avg.test`.
+///
+/// The micros field is deliberately NOT renormalised into days, because DuckDB does not
+/// renormalise it either: `AVG` of 13 rows summing to 12 months 11 days 4.311985 seconds answers
+/// `27 days 36:55:23.408616`, with a time part larger than a day.
+fn avg_interval(
+  column : Column,
+  rows : Array[Int32],
+) -> Scalar raise EngineError {
+  let mut months : Int64 = 0L
+  let mut days : Int64 = 0L
+  let mut micros : Int64 = 0L
+  let mut count : Int64 = 0L
+  for row in rows {
+    match column.value_at(row) {
+      Interval(value) => {
+        months = interval_sum_field(months, value.months.to_int64(), "month")
+        days = interval_sum_field(days, value.days.to_int64(), "day")
+        micros = interval_sum_field(micros, value.micros, "microsecond")
+        count = count + 1L
+      }
+      Null => ()
+      _ =>
+        raise EngineError::Internal(
+          message="AVG over INTERVAL read a value that is not an interval",
+        )
+    }
+  }
+  if count == 0L {
+    return Scalar::Null
+  }
+  let months_out = months / count
+  let months_remainder = months % count
+  let carried_days = interval_product(months_remainder, 30L, "month remainder")
+  let days_out = days / count + carried_days / count
+  let days_remainder = days % count + carried_days % count
+  let carried_micros = interval_product(
+    days_remainder, 86400000000L, "day remainder",
+  )
+  let micros_out = carried_micros / count + micros / count + micros % count
+  // The output has to fit the storage fields DuckDB uses; a sum that does not is refused rather
+  // than wrapped into a plausible interval.
+  if months_out < -2147483648L || months_out > 2147483647L {
+    raise EngineError::NotSupported(
+      feature="AVG over INTERVAL",
+      detail="the averaged month field does not fit DuckDB's 32-bit interval field",
+    )
+  }
+  if days_out < -2147483648L || days_out > 2147483647L {
+    raise EngineError::NotSupported(
+      feature="AVG over INTERVAL",
+      detail="the averaged day field does not fit DuckDB's 32-bit interval field",
+    )
+  }
+  Scalar::Interval({
+    months: months_out.to_int(),
+    days: days_out.to_int(),
+    micros: micros_out,
+  })
+}
+
+///|
+/// Add one interval field to a running sum, refusing rather than wrapping on overflow.
+fn interval_sum_field(
+  total : Int64,
+  value : Int64,
+  field : String,
+) -> Int64 raise EngineError {
+  match interval_checked_add(total, value) {
+    Some(sum) => sum
+    None =>
+      raise EngineError::NotSupported(
+        feature="AVG over INTERVAL",
+        detail="the interval sum overflows the " + field + " field",
+      )
+  }
+}
+
+///|
+/// Multiply an interval-field remainder, refusing rather than wrapping on overflow.
+fn interval_product(
+  value : Int64,
+  factor : Int64,
+  what : String,
+) -> Int64 raise EngineError {
+  match interval_checked_mul(value, factor) {
+    Some(product) => product
+    None =>
+      raise EngineError::NotSupported(
+        feature="AVG over INTERVAL",
+        detail="the " +
+          what +
+          " overflows before it can be carried into the next field",
+      )
   }
 }
 
