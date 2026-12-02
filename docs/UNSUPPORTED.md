@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=1967 pass=1075 mismatch=0 unsupported=892 skip=946
+SQLLOGICTEST judged=1967 pass=1083 mismatch=0 unsupported=884 skip=946
 SLTCORPUS files=104
 ```
 
@@ -29,11 +29,11 @@ SLTCORPUS files=104
 | `scalar function: regex` | 29 | 2 | `SELECT regexp_extract('foobarbaz', 'b..')` |
 | `scalar function: bar` | 28 | 1 | `select bar(x * x, 0, 100) from range(0, 11) t(x)` |
 | `parse: expected BETWEEN or IN after NOT` | 24 | 5 | `SELECT 'ababac' NOT ILIKE '%Abac'` |
-| `scalar function: edit distance` | 22 | 2 | `SELECT jaccard('hello', 'hello')` |
 | `parse: expected an expression` | 21 | 2 | `SELECT i, COUNT() FROM integers GROUP BY i ORDER BY i` |
 | `parse: unexpected character '~'` | 20 | 3 | `SELECT 'abc' ~ 'b'` |
 | `parse: unknown type name 'BIGNUM'` | 19 | 1 | `select '-0'::BIGNUM` |
 | `parse: unexpected character '\|'` | 12 | 8 | `SELECT TRY_CAST('- ' AS BIGINT), TRY_CAST('+ ' AS INTEGER), TRY_CAST('-' \|\| chr(9) AS SMALLINT), TRY_CAST('-  ' AS HUGEINT)` |
+| `scalar function: round/precision` | 12 | 1 | `SELECT round(jaccard('ab', 'aabbcc'), 3)` |
 | `TRY(expr) error handling` | 8 | 2 | `SELECT TRY(10.0 % 0.0)` |
 | `arithmetic over HUGEINT or DECIMAL` | 7 | 3 | `SELECT 10 % 2.4, -10 % 2.4` |
 | `scalar function: grapheme` | 6 | 2 | `SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', 1), RIGHT_GRAPHEME('🦆🤦S̈', 2), RIGHT_GRAPHEME('🦆🤦S̈', 3)` |
@@ -47,6 +47,7 @@ SLTCORPUS files=104
 | `scalar function: bitwise` | 3 | 2 | `select bit_count(t), bit_count(s), bit_count(i), bit_count(b), bit_count(h) from bits` |
 | `a window function in a grouped query` | 2 | 1 | `SELECT g, sum(sum(v)) OVER () FROM t GROUP BY ALL ORDER BY g;` |
 | `CASE with a base expression` | 2 | 2 | `SELECT MIN ( DISTINCT + CAST ( NULL AS INTEGER ) ) * COUNT ( * ) * - + 16 * CASE + + AVG ( ALL 97 ) WHEN ( + NULLIF ( SUM ( CAST ( NULL AS REAL ) ), 6 ) ) THEN ` |
+| `scalar function: edit distance` | 2 | 1 | `SELECT editdist3('hallo', 'hello')` |
 | `scalar function: overlay` | 2 | 1 | `SELECT OVERLAY('abcdef', 'XX', 3)` |
 | `scalar function: STRUCT-returning` | 2 | 1 | `SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)` |
 | `SELECT DISTINCT` | 2 | 2 | `SELECT DISTINCT - col2 AS col2 FROM tab1 WHERE NOT 18 BETWEEN NULL AND ( + col0 * + CAST ( NULL AS INTEGER ) + - 3 / col2 ) OR NOT col0 BETWEEN col2 + + col1 AN` |
@@ -80,7 +81,7 @@ SLTCORPUS files=104
 
 ## How to read this
 
-judged=1967, of which 892 were refused. 946 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=1967, of which 884 were refused. 946 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

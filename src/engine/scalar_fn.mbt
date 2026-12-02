@@ -40,6 +40,10 @@ fn missing_scalar_feature(name : String) -> String {
     | "list_extract"
     | "string_split" => "scalar function: list functions"
     "decimal_division" => "scalar function: decimal division"
+    // round(x) had a type rule but no application rule, so every call was refused at
+    // evaluation with the generic key. It is its own root cause: round(x, precision) is the
+    // form the corpus asks for, and the single-argument form is not implemented either.
+    "round" => "scalar function: round/precision"
     "bar" => "scalar function: bar"
     "overlay" => "scalar function: overlay"
     "xor" | "bit_count" => "scalar function: bitwise"
@@ -160,22 +164,6 @@ pub fn scalar_type(
         )
       }
     }
-    "round" => {
-      if arity != 1 {
-        raise EngineError::NotSupported(
-          feature="scalar function",
-          detail=name + " takes exactly one argument",
-        )
-      }
-      if arg_types[0].is_numeric() {
-        arg_types[0]
-      } else {
-        raise EngineError::NotSupported(
-          feature="scalar function",
-          detail="round takes a numeric argument",
-        )
-      }
-    }
     "typeof" => Varchar
     // Fuzzy string distance. DuckDB 2.0.1 binds these only for VARCHAR arguments -- an INTEGER
     // argument is a binder error, not an implicit cast -- and its answer is BIGINT counted in
@@ -273,6 +261,28 @@ pub fn scalar_type(
       }
       Varchar
     }
+    // JACCARD takes two VARCHAR arguments and answers DOUBLE; 2.0.1 does not implicitly cast.
+    "jaccard" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function: edit distance",
+          detail="jaccard takes exactly two VARCHAR arguments",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          Varchar | Null | Unknown => ()
+          _ =>
+            raise EngineError::NotSupported(
+              feature="scalar function: edit distance",
+              detail="jaccard takes VARCHAR arguments; " +
+                ty.sql_name() +
+                " is not implicitly cast in 2.0.1",
+            )
+        }
+      }
+      Double
+    }
     // LPAD/RPAD take exactly three arguments: VARCHAR, INTEGER, VARCHAR. 2.0.1 has no two-argument
     // overload and casts neither the count nor the fill, so a BIGINT count or an INTEGER fill is
     // refused rather than coerced.
@@ -280,7 +290,8 @@ pub fn scalar_type(
       if arity != 3 {
         raise EngineError::NotSupported(
           feature="scalar function: trim/pad/translate",
-          detail=name + " takes exactly three arguments: VARCHAR, INTEGER, VARCHAR",
+          detail=name +
+            " takes exactly three arguments: VARCHAR, INTEGER, VARCHAR",
         )
       }
       match arg_types[0] {
@@ -288,7 +299,10 @@ pub fn scalar_type(
         other =>
           raise EngineError::NotSupported(
             feature="scalar function: trim/pad/translate",
-            detail=name + " takes a VARCHAR string; " + other.sql_name() + " is not implicitly cast",
+            detail=name +
+              " takes a VARCHAR string; " +
+              other.sql_name() +
+              " is not implicitly cast",
           )
       }
       match arg_types[1] {
@@ -538,6 +552,7 @@ fn scalar_apply_typed(
     "ltrim" => trim_value(args, true, false)
     "rtrim" => trim_value(args, false, true)
     "translate" => translate_value(args)
+    "jaccard" => jaccard_value(args)
     "lpad" => pad_value(name, args, true)
     "rpad" => pad_value(name, args, false)
     "concat_ws" => {

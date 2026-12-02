@@ -285,10 +285,23 @@ test "sqllogictest: ingested files are classified" {
   // 'aabcc','14235') is '123de'), Unicode code points as the unit, NULL in any position is
   // NULL. Before: pass 1056, unsupported 911. After: pass 1075, unsupported 892. mismatch
   // stayed 0, skip did not move.
+  //
+  // THE MOVE TO 1083/1967 (pass 1083, mismatch 0, unsupported 884, skip 946) IS JACCARD.
+  // It is the similarity of the two strings' CHARACTER SETS (not bigrams): jaccard('hello',
+  // 'hallo') = 3/5, duplicates do not matter, non-ASCII uses code points, an empty argument is
+  // an Invalid Input error, and NULL answers NULL. Eight of the twenty steps pass directly; the
+  // other twelve are round(jaccard(...), n), which needs round(x, precision) -- a separate root
+  // cause that now carries that name instead of the generic "scalar function" key.
+  // Landing jaccard also required the harness to compare a numeric cell BY VALUE, as DuckDB's
+  // runner does (result_helper.cpp CompareValues): the files write "1" where a DOUBLE renders
+  // "1.0". DECIMAL is compared as normalized exact decimal text, FLOAT after rounding the
+  // expected text to FLOAT, DOUBLE by value; a VARCHAR cell is still compared as text.
+  // Before: pass 1075, unsupported 892. After: pass 1083, unsupported 884. mismatch stayed 0,
+  // skip did not move.
   inspect(
     report.passed,
     content=(
-      #|1075
+      #|1083
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -308,7 +321,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|892
+      #|884
     ),
   )
   inspect(
@@ -433,4 +446,27 @@ test "sqllogictest: an expected (empty) cell is the empty string" {
   run_slt_file(file, report)
   inspect(report.passed, content="2")
   inspect(report.mismatched, content="1")
+}
+
+///|
+/// SQLLogicTest compares a numeric result by VALUE when its text does not match, because
+/// DuckDB's runner casts both sides to the column's type (test/sqlite/result_helper.cpp,
+/// CompareValues). The jaccard files write integral results as "1" while CAST(double AS VARCHAR)
+/// is "1.0"; without this rule every integral jaccard step would be a false mismatch.
+test "sqllogictest: numeric cells compare by value when the text differs" {
+  let report = SltReport::new()
+  let file : SltFile = {
+    name: "numeric.test",
+    steps: [
+      // 1.0 renders as "1.0" but equals the expected "1".
+      Query("SELECT 1.0", "I", [["1"]]),
+      // Not numerically equal: still a mismatch.
+      Query("SELECT 0.5", "I", [["1"]]),
+      // A VARCHAR cell is not numeric: "1" and "1.0" stay different text.
+      Query("SELECT '1'", "I", [["1.0"]]),
+    ],
+  }
+  run_slt_file(file, report)
+  inspect(report.passed, content="1")
+  inspect(report.mismatched, content="2")
 }

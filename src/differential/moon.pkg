@@ -8,4 +8,9 @@ warnings = "-result_error_return"
 
 import {
   "f4ah6o/duckdb/engine",
+  // DuckDB compares a numeric cell by VALUE when its text does not match ((result_helper.cpp,
+  // CompareValues): both sides are cast to the column's type and compared). Parsing the
+  // expected text is how this harness reproduces that; there is no floating point parser in
+  // the differential package otherwise.
+  "moonbitlang/core/string" @str,
 }

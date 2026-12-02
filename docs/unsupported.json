@@ -7,9 +7,9 @@
   "corpus": {
     "files": 104,
     "judged": 1967,
-    "pass": 1075,
+    "pass": 1083,
     "mismatch": 0,
-    "unsupported": 892,
+    "unsupported": 884,
     "skip": 946
   },
   "rootCauses": [
@@ -3015,104 +3015,6 @@
       ]
     },
     {
-      "feature": "scalar function: edit distance",
-      "casesUnlocked": 22,
-      "files": [
-        "test_jaccard.test",
-        "test_levenshtein.test"
-      ],
-      "cases": [
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('hello', 'hello')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('hello', NULL)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard(NULL, 'hello')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard(NULL, NULL)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('ab', 'aabb')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('aabb', 'ab')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('ab', 'cd')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('cd', 'ab')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ab', 'aabbcc'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('aabbcc', 'ab'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('aabbccddeeff', 'ab'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ab', 'aabbccddeeff'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('aabbccddeeffg', 'ab'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ab', 'aaaabbbccddeeffgabcccc'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ababababababba', 'aaaabbbccddeeffgabcccc'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(s, t), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(s, 'hallo'), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard('hallo', t), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(NULL, t), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(s, NULL), 1) from strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT editdist3('hallo', 'hello')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT editdist3(s, 'hello') FROM strings"
-        }
-      ]
-    },
-    {
       "feature": "parse: expected an expression",
       "casesUnlocked": 21,
       "files": [
@@ -3443,6 +3345,63 @@
         {
           "file": "variant_cast_stats.test",
           "sql": "CREATE TABLE s AS SELECT 'val_' || range AS v FROM range(10);"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: round/precision",
+      "casesUnlocked": 12,
+      "files": [
+        "test_jaccard.test"
+      ],
+      "cases": [
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('ab', 'aabbcc'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('aabbcc', 'ab'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('aabbccddeeff', 'ab'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('ab', 'aabbccddeeff'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('aabbccddeeffg', 'ab'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('ab', 'aaaabbbccddeeffgabcccc'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('ababababababba', 'aaaabbbccddeeffgabcccc'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard(s, t), 1) from strings"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard(s, 'hallo'), 1) from strings"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard('hallo', t), 1) from strings"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard(NULL, t), 1) from strings"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard(s, NULL), 1) from strings"
         }
       ]
     },
@@ -3789,6 +3748,23 @@
         {
           "file": "test_scalar_projection.test",
           "sql": "SELECT + CASE WHEN NOT + 84 NOT BETWEEN - 78 + 98 * 51 AND - ( ( - 28 ) ) * COUNT ( * ) + + - 65 THEN NULL ELSE 16 // + 34 + + - 98 END // + 70 - ( - - CASE - COALESCE ( + 73, + - 66 * - 89 * - 72 ) WHEN COUNT ( * ) // + 4 * CAST ( - - 18 AS INTEGER ) + + + COUNT ( * ) - - 88 THEN NULL WHEN 92 THEN NULL ELSE COUNT ( * ) END ) AS col0"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: edit distance",
+      "casesUnlocked": 2,
+      "files": [
+        "test_levenshtein.test"
+      ],
+      "cases": [
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT editdist3('hallo', 'hello')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT editdist3(s, 'hello') FROM strings"
         }
       ]
     },

@@ -14,7 +14,10 @@
 ///
 /// The separator's declared type is checked by scalar_type: 2.0.1 has
 /// concat_ws(separator VARCHAR, string ANY, *args ANY) and does not cast an INTEGER separator.
-fn concat_ws_value(separator : Scalar, args : Array[Scalar]) -> Scalar raise EngineError {
+fn concat_ws_value(
+  separator : Scalar,
+  args : Array[Scalar],
+) -> Scalar raise EngineError {
   match separator {
     Null => Scalar::Null
     String(sep) => {
@@ -43,13 +46,19 @@ fn concat_ws_value(separator : Scalar, args : Array[Scalar]) -> Scalar raise Eng
     _ => Scalar::Null
   }
 }
+
 ///|
 /// Strip every character of `characters` from the given ends of `text`.
 ///
 /// DuckDB's one-argument TRIM/LTRIM/RTRIM strips SPACES only, not general whitespace: checked
 /// on the 2.0.1 oracle, TRIM(chr(9) || ' x ' || chr(9)) keeps both tabs. The two-argument form
 /// trims a SET of characters, not a substring: TRIM('xyx','xy') is the empty string.
-fn trim_ends(text : String, characters : String, left : Bool, right : Bool) -> String {
+fn trim_ends(
+  text : String,
+  characters : String,
+  left : Bool,
+  right : Bool,
+) -> String {
   let s = text.to_array()
   let trim_set : Map[Char, Unit] = Map([])
   for c in characters.to_array() {
@@ -93,6 +102,7 @@ fn trim_value(args : Array[Scalar], left : Bool, right : Bool) -> Scalar {
     _ => Scalar::Null
   }
 }
+
 ///|
 /// The largest padded string this engine will materialise, in code points.
 ///
@@ -114,7 +124,11 @@ let max_padded_string_length : Int64 = 100000000L
 /// - a NULL string, count or fill answers NULL;
 /// - an empty fill when padding is needed is an Invalid Input error, as in 2.0.1
 ///   ('Insufficient padding in LPAD').
-fn pad_value(name : String, args : Array[Scalar], left : Bool) -> Scalar raise EngineError {
+fn pad_value(
+  name : String,
+  args : Array[Scalar],
+  left : Bool,
+) -> Scalar raise EngineError {
   let text = match args[0] {
     String(value) => value
     _ => return Scalar::Null
@@ -164,6 +178,7 @@ fn pad_value(name : String, args : Array[Scalar], left : Bool) -> Scalar raise E
   let pad = padding.to_string()
   Scalar::String(if left { pad + text } else { text + pad })
 }
+
 ///|
 /// ASCII-only case conversion, with an explicit refusal for anything else.
 ///
@@ -174,7 +189,11 @@ fn pad_value(name : String, args : Array[Scalar], left : Bool) -> Scalar raise E
 /// A complete Unicode simple-case table is a feature of its own, so this refuses by name
 /// instead of guessing. Non-ASCII characters with no case mapping (CJK, emoji) are refused too:
 /// the engine cannot distinguish them without the table, and a refusal is not a wrong answer.
-fn ascii_case(text : String, upper : Bool, name : String) -> String raise EngineError {
+fn ascii_case(
+  text : String,
+  upper : Bool,
+  name : String,
+) -> String raise EngineError {
   for c in text.to_array() {
     if c.to_int() > 127 {
       raise EngineError::NotSupported(
@@ -191,6 +210,7 @@ fn ascii_case(text : String, upper : Bool, name : String) -> String raise Engine
     text.to_lower()
   }
 }
+
 ///|
 /// TRANSLATE(string, from, to): map each character of `from` to the same position in `to`.
 ///
@@ -207,7 +227,7 @@ fn translate_value(args : Array[Scalar]) -> Scalar {
     (String(text), String(from), String(to)) => {
       let from_chars = from.to_array()
       let to_chars = to.to_array()
-      let mapping : Map[Char, Int] = Map([])
+      let mapping : Map[Char, Int32] = Map([])
       for i = 0; i < from_chars.length(); i = i + 1 {
         // First mapping wins; a later duplicate must not overwrite it.
         if !mapping.contains(from_chars[i]) {
@@ -227,5 +247,45 @@ fn translate_value(args : Array[Scalar]) -> Scalar {
       Scalar::String(sb.to_string())
     }
     (_, _, _) => Scalar::Null
+  }
+}
+
+///|
+/// JACCARD(s1, s2): |intersection| / |union| of the two strings' CHARACTER SETS.
+///
+/// DuckDB 2.0.1 (extension/core_functions/scalar/string/jaccard.cpp) builds a set of the
+/// characters -- code points for non-ASCII, bytes for pure-ASCII strings, which is the same
+/// set -- and answers a DOUBLE. It refuses an empty argument with Invalid Input
+/// ('Jaccard Function: An argument too short!'), and NULL on either side answers NULL. The
+/// oracle values are checked in the tests: jaccard('hello','hallo') = 0.6,
+/// jaccard('ab','aabbcc') = 2/3, jaccard('日本','本') = 0.5.
+fn jaccard_value(args : Array[Scalar]) -> Scalar raise EngineError {
+  match (args[0], args[1]) {
+    (String(left), String(right)) => {
+      let left_chars = left.to_array()
+      let right_chars = right.to_array()
+      if left_chars.length() == 0 || right_chars.length() == 0 {
+        raise EngineError::InvalidInput(
+          message="Jaccard Function: An argument too short!",
+        )
+      }
+      let left_set : Map[Char, Unit] = Map([])
+      let right_set : Map[Char, Unit] = Map([])
+      for c in left_chars {
+        left_set.set(c, ())
+      }
+      for c in right_chars {
+        right_set.set(c, ())
+      }
+      let mut intersection = 0
+      for entry in left_set {
+        if right_set.contains(entry.0) {
+          intersection = intersection + 1
+        }
+      }
+      let union = left_set.length() + right_set.length() - intersection
+      Scalar::Double(intersection.to_double() / union.to_double())
+    }
+    (_, _) => Scalar::Null
   }
 }
