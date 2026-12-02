@@ -36,7 +36,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("list_concat.test", 46, 0, 3, 9),
     ("list_constant_reference.test", 2, 0, 0, 0),
     ("list_has_any_and_has_all.test", 66, 0, 3, 10),
-    ("list_stats.test", 2, 0, 3, 22),
+    ("list_stats.test", 21, 0, 6, 0),
     ("list_storage.test", 9, 0, 0, 0),
     ("list_unique.test", 42, 0, 18, 13),
     ("list_value_nested_lists.test", 12, 0, 4, 26),

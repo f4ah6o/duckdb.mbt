@@ -45,7 +45,17 @@ pub fn binary_result_type(
             right.sql_name(),
         )
       }
-    Eq | NotEq | Lt | LtEq | Gt | GtEq =>
+    Eq | NotEq | Lt | LtEq | Gt | GtEq => {
+      // VARIANT comparison is a DuckDB FEATURE this engine does not implement (the oracle
+      // answers 1::VARIANT = 1::VARIANT as true). It is a named refusal rather than a binder
+      // error, because a binder error would make a `statement error` step look like a correct
+      // rejection of invalid SQL.
+      if left == LogicalType::Variant || right == LogicalType::Variant {
+        raise EngineError::NotSupported(
+          feature="comparison over VARIANT",
+          detail="VARIANT values compare through DuckDB's typed variant order, which this engine does not implement",
+        )
+      }
       if comparable(left, right) {
         Boolean
       } else {
@@ -56,6 +66,7 @@ pub fn binary_result_type(
             right.sql_name(),
         )
       }
+    }
     Add | Subtract | Multiply | Divide | IntDivide | Modulo => {
       // BIGNUM is stored, printed and compared exactly, but no operator over it is implemented.
       // Refused by name: BIGNUM is not in the numeric family, and routing it through promotion

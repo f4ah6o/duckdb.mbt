@@ -44,6 +44,13 @@ pub(all) enum BoundExpr {
   /// A field read from a STRUCT value: the base expression, the field INDEX, and the field's
   /// type. The index is resolved here, so execution never searches by name.
   BStructField(BoundExpr, Int32, LogicalType)
+  /// A field read from a VARIANT value: the base expression, the field NAME, and the result type,
+  /// which is always VARIANT.
+  ///
+  /// The name cannot be resolved to an index at bind time, because the field set belongs to the
+  /// value's run-time type rather than to a declared STRUCT. A key the value does not have is
+  /// NULL (measured against 2.0.1), so this node never raises for a missing field.
+  BVariantField(BoundExpr, String, LogicalType)
   /// A scalar call with resolved arguments and a decided result type.
   BCall(String, Array[BoundExpr], LogicalType)
   /// `unnest(list)`: bound for its TYPE, but expanded by the unnest operator and never by
@@ -88,6 +95,7 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BList(_, type_) => type_
     BStruct(_, type_) => type_
     BStructField(_, _, type_) => type_
+    BVariantField(_, _, type_) => type_
     BAggregate(_, _, _, _, _, type_) => type_
     BUnnest(_, type_) => type_
     BSequenceNext(_, type_) => type_
@@ -135,6 +143,72 @@ fn bound_scalar_arg(expr : BoundExpr) -> ScalarCallArg {
     _ => None
   }
   { type_: expr.bound_type(), literal, }
+}
+
+///|
+/// Evaluate a constant bound expression at bind time, or answer None when it is not a constant
+/// this binder can read.
+///
+/// STATS needs the VALUE of its argument, not only its type, and only a value decided before
+/// execution has statistics independent of the scan. The accepted forms are the ones
+/// bound_scalar_arg reads, plus a cast: a literal, a signed integer literal, a list of constants,
+/// and a CAST of any of those -- the cast is what gives a NULL::INT[] argument the declared
+/// element type its child statistics need. A non-constant expression answers None so the caller
+/// can refuse it by name; nothing here guesses a value.
+fn bound_constant_value(
+  expr : BoundExpr,
+) -> (Scalar, LogicalType)? raise EngineError {
+  match expr {
+    BLiteral(value, type_) => Some((value, type_))
+    BCast(inner, target) =>
+      match bound_constant_value(inner) {
+        Some(pair) => {
+          let (value, from) = pair
+          Some((cast_scalar(value, from, target), target))
+        }
+        None => None
+      }
+    BList(elements, type_) => {
+      let values : Array[Scalar] = []
+      let mut constant = true
+      for element in elements {
+        match bound_constant_value(element) {
+          Some(pair) => {
+            let (value, _) = pair
+            values.push(value)
+          }
+          None => constant = false
+        }
+      }
+      if constant {
+        Some((Scalar::List(values), type_))
+      } else {
+        None
+      }
+    }
+    // The lexer keeps a sign separate from a number, so -3 is a negation of the literal 3 and
+    // -1.5 of the DECIMAL 1.5. Folding the sign here uses the engine's own unary rule, so the
+    // folded value is exactly the value the evaluator would produce (including an out-of-range
+    // BIGINT refusal). Other unary operators are not folded: STATS over them is refused by name.
+    BUnary(op, inner, type_) => {
+      let signed = match op {
+        Negate | Plus => true
+        _ => false
+      }
+      if !signed {
+        None
+      } else {
+        match bound_constant_value(inner) {
+          Some(pair) => {
+            let (value, _) = pair
+            Some((eval_unary_scalar(op, value), type_))
+          }
+          None => None
+        }
+      }
+    }
+    _ => None
+  }
 }
 
 ///|
@@ -309,6 +383,10 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
                 message="Could not find key \"" + field + "\" in struct",
               )
           }
+        // A VARIANT's field set is not in its type, so every name is bound and resolved against
+        // the value at run time; a key the value does not have is NULL (measured against 2.0.1),
+        // which is why this arm never raises for an unknown name.
+        Variant => BVariantField(base, field, LogicalType::Variant)
         other =>
           raise EngineError::Binder(
             message="field access '.' requires a STRUCT value, got " +
@@ -365,6 +443,27 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         }
         let inner = bind_expr(schema, args[0])
         return BLiteral(Scalar::String(inner.bound_type().sql_name()), Varchar)
+      }
+      // STATS(expr) reports DuckDB's statistics for the expression as a VARIANT. DuckDB reads
+      // them off the scan's zonemaps AFTER filter propagation, which this engine has no machinery
+      // for; only a CONSTANT argument has statistics that are a property of the value itself, so
+      // that is the one shape answered here. Everything else is refused by name rather than
+      // answered with a plausible-looking guess.
+      if name.to_lower() == "stats" {
+        if args.length() != 1 {
+          raise EngineError::Binder(message="stats takes exactly one argument")
+        }
+        let inner = bind_expr(schema, args[0])
+        let constant = match bound_constant_value(inner) {
+          Some(pair) => pair
+          None =>
+            raise EngineError::NotSupported(
+              feature="scalar function: STATS over a non-constant expression",
+              detail="DuckDB computes stats(expr) from the scan's zonemaps after filter propagation; this engine has no statistics propagator, so only a constant argument (a literal, a cast of one, or a list of them) has statistics it can answer exactly",
+            )
+        }
+        let (value, type_) = constant
+        return BLiteral(stats_of_constant(value, type_), LogicalType::Variant)
       }
       // `is_histogram_other_bin(x)`: whether x is the sentinel value histogram() uses for its
       // "other" bucket. Oracle-checked against DuckDB 2.0.1, the sentinel is the type's MAXIMUM
@@ -1011,6 +1110,18 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       })
       column_from_scalars(type_, values)
     }
+    BVariantField(base, field, type_) => {
+      let column = eval_bound(rel, base)
+      let values : Array[Scalar] = Array::makei(rel.row_count, fn(i) {
+        // A field read on a VARIANT answers a VARIANT, at every depth; a missing key or a
+        // non-STRUCT variant answers NULL rather than raising, which is what the oracle does.
+        match column.value_at(i) {
+          Variant(inner) => variant_field(inner, field)
+          _ => Scalar::Null
+        }
+      })
+      column_from_scalars(type_, values)
+    }
     BColumn(index, _) => rel.columns[index]
     BCall(name, args, type_) => {
       let columns = args.map(a => eval_bound(rel, a))
@@ -1481,6 +1592,7 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
         value.contains_sequence()
       })
     BStructField(base, _, _) => base.contains_sequence()
+    BVariantField(base, _, _) => base.contains_sequence()
     BCall(_, args, _) => args.iter().any(fn(a) { a.contains_sequence() })
     BUnnest(operand, _) => operand.contains_sequence()
     BAggregate(_, arg, extra, _, order_by, _) => {
@@ -1537,6 +1649,16 @@ fn qualify_struct_field(
     None => return None
   }
   match schema.types[index] {
+    // A VARIANT's field set lives in the VALUE, not in the type, so a name after the dot is
+    // always a field read and never a missing-key error.
+    Variant =>
+      Some(
+        BVariantField(
+          BColumn(index, schema.types[index]),
+          name,
+          LogicalType::Variant,
+        ),
+      )
     Struct(fields) =>
       match struct_field_index(fields, name) {
         Some(field) =>
