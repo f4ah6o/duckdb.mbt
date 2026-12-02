@@ -223,4 +223,51 @@ because producing the mask was already cheap — the waste was entirely in readi
 
 `NULL` is still not `TRUE`: a row survives `WHERE` only when its predicate is exactly true and
 valid, which the typed loop checks explicitly rather than relying on a default.
+## After making the scan table-backed
+
+The scan used to hold a relation that `build_source` had already transposed in full. It now holds
+the table and materialises only the rows the plan asks for.
+
+| `select a from t limit 10` | Before | After |
+|---|---|---|
+| 1 000 rows | 160 µs | **18 µs** |
+| 10 000 rows | 630 µs | **8.6 µs** |
+| 100 000 rows | 4 300 µs | **7.7 µs** |
+
+560x at 100 000 rows, and more importantly the cost is now **flat in table size** rather than
+linear. That is what a LIMIT is supposed to mean.
+
+### Three failed attempts, one root cause
+
+| Attempt | Round | Result |
+|---|---|---|
+| LIMIT pushdown rule | 28 | no change |
+| Optimizer with off-switch | 28 | no change |
+| Bounded execution | 30 | no change |
+| **Table-backed scan** | 31 | **560x** |
+
+Every earlier attempt threaded a bound that arrived after the cost was already paid: the
+materialisation happened in `plan_select`, before a physical plan existed. Only moving the table
+into the plan made the bound matter. Two of those three attempts were kept as groundwork and are
+now load-bearing; the optimizer's rule still has no measurable effect of its own, because this
+change subsumes it.
+
+## After extending the bound through the filter
+
+A filter cannot honour a row budget directly: it does not know how many rows it must read to find
+`n` matches. It now reads in batches and doubles until it has enough or the input runs out.
+
+| `select a from t where a % 3 = 0 limit 10` | Time |
+|---|---|
+| 1 000 rows | 60 µs |
+| 10 000 rows | 22 µs |
+| 100 000 rows | **16 µs** |
+| the same filter **without** `LIMIT` | 8 577 µs |
+
+528x for the limited case, and flat in table size. The unlimited query is unchanged, which is
+correct: it has to look at every row.
+
+The batching re-reads overlapping prefixes on purpose. A resumable scan would avoid that, and it
+is the next step rather than something claimed here -- the first batch is large enough (1 024
+rows) that most selective queries finish in one pass.
 

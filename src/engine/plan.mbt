@@ -1,6 +1,43 @@
 ///|
+/// Where a plan reads its rows from.
+pub(all) enum PlanSource {
+  /// A table, read lazily in whatever quantity the plan needs.
+  SourceTable(Table)
+  /// An already-materialised relation: `VALUES`, or `SELECT` without `FROM`.
+  SourceRelation(Relation)
+}
+
+///|
+/// Column names of a source, without reading any rows.
+pub fn PlanSource::names(self : PlanSource) -> Array[String] {
+  match self {
+    SourceTable(table) => table.columns
+    SourceRelation(relation) => relation.names
+  }
+}
+
+///|
+/// Column types of a source, without reading any rows.
+pub fn PlanSource::types(self : PlanSource) -> Array[LogicalType] {
+  match self {
+    SourceTable(table) => table.types
+    SourceRelation(relation) => relation.types
+  }
+}
+
+///|
+/// Row count of a source, without materialising it.
+pub fn PlanSource::row_count(self : PlanSource) -> Int32 {
+  match self {
+    SourceTable(table) => table.rows.length()
+    SourceRelation(relation) => relation.row_count
+  }
+}
+
+///|
 /// A logical plan: what to compute, with every expression already bound.
-///
+
+///|
 /// Why this exists: `execute_select` walked the AST directly, so the shape of the computation
 /// and the act of computing it were the same code. There was nothing to inspect before running,
 /// nothing to compare against an alternative, and nowhere to put an optimizer. P0 item 8 asks
@@ -9,8 +46,12 @@
 /// The plan carries `BoundExpr`, not `Expr`: names are resolved and types are decided when the
 /// plan is built, so execution cannot discover a binder error halfway through a scan.
 pub(all) enum LogicalPlan {
-  /// A materialised source relation (table scan or VALUES).
-  PScan(Relation)
+  /// The input: either a table to read or an already-materialised relation (`VALUES`).
+  ///
+  /// A table is carried, not materialised. Transposing every row into columns before the plan
+  /// exists was the reason three separate LIMIT optimisations could not help: by the time the
+  /// executor saw the scan, the work was already done.
+  PScan(PlanSource)
   /// Keep rows whose predicate is exactly TRUE.
   PFilter(LogicalPlan, BoundExpr)
   /// Evaluate the select list.
@@ -46,11 +87,11 @@ pub(all) struct PlanSortKey {
 /// silently lost a filter would still return plausible rows for many inputs.
 pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
   match self {
-    PScan(relation) =>
+    PScan(source) =>
       "Scan(" +
-      relation.row_count.to_string() +
+      source.row_count().to_string() +
       " rows, " +
-      relation.names.length().to_string() +
+      source.names().length().to_string() +
       " cols)"
     PFilter(input, _) => "Filter(" + input.describe() + ")"
     PProject(input, items) =>
@@ -88,8 +129,8 @@ pub fn plan_select(
       detail="set-semantics operators are scheduled for P2",
     )
   }
-  let source = build_source(db, stmt.from)
-  let source_schema : Schema = { names: source.names, types: source.types, }
+  let source = build_plan_source(db, stmt.from)
+  let source_schema : Schema = { names: source.names(), types: source.types(), }
   let filtered = match stmt.where_ {
     Some(predicate) => {
       let bound = bind_expr(source_schema, predicate)
@@ -126,10 +167,10 @@ pub fn plan_select(
     for item in stmt.items {
       match item {
         Star =>
-          for c = 0; c < source.names.length(); c = c + 1 {
+          for c = 0; c < source_schema.names.length(); c = c + 1 {
             items.push({
-              bound: BColumn(c, source.types[c]),
-              name: source.names[c],
+              bound: BColumn(c, source_schema.types[c]),
+              name: source_schema.names[c],
             })
           }
         Item(expr~, as_name~) => {
@@ -192,7 +233,7 @@ pub fn plan_select(
 /// The column names a plan node produces, known without executing it.
 pub fn plan_output_names(plan : LogicalPlan) -> Array[String] raise EngineError {
   match plan {
-    PScan(source) => source.names
+    PScan(source) => source.names()
     PFilter(input, _) => plan_output_names(input)
     PProject(_, items) => items.map(fn(item) { item.name })
     PAggregate(_, items, _) => {
@@ -228,7 +269,7 @@ pub fn plan_output_types(
   plan : LogicalPlan,
 ) -> Array[LogicalType] raise EngineError {
   match plan {
-    PScan(source) => source.types
+    PScan(source) => source.types()
     PFilter(input, _) => plan_output_types(input)
     PProject(_, items) => items.map(fn(item) { item.bound.bound_type() })
     PAggregate(input, items, _) => {
@@ -346,3 +387,58 @@ fn keep_true_rows(mask : Column) -> Array[Int32] {
   }
   keep
 }
+///|
+/// Resolve the FROM clause into something a plan can read.
+///
+/// A table stays a table: only its name and schema are consulted here, so no rows are read until
+/// an operator asks for them. `VALUES` is not stored anywhere, so it is materialised as before.
+pub fn build_plan_source(db : Database, from : FromSource?) -> PlanSource raise EngineError {
+  match from {
+    None => SourceRelation(Relation::unit(1))
+    Some(TableRef(name~, ..)) =>
+      match db.find_table(name) {
+        Some(table) => SourceTable(table)
+        None =>
+          raise EngineError::Catalog(
+            message="table '" + name + "' does not exist",
+          )
+      }
+    Some(ValuesRef(rows~, column_names~, ..)) =>
+      SourceRelation(eval_values(rows, column_names))
+  }
+}
+
+///|
+/// Materialise the first `limit` rows of a source.
+///
+/// This is what makes a LIMIT cheap: only the rows the caller asked for are transposed, instead
+/// of every row of the table.
+pub fn materialise_source(source : PlanSource, limit : Int32) -> Relation {
+  match source {
+    SourceRelation(relation) =>
+      if relation.row_count > limit {
+        {
+          names: relation.names,
+          types: relation.types,
+          columns: relation.columns.map(fn(column) { column.slice(0, limit) }),
+          row_count: limit,
+        }
+      } else {
+        relation
+      }
+    SourceTable(table) => {
+      let total = table.rows.length()
+      let count = if limit < total { limit } else { total }
+      let width = table.columns.length()
+      let data : Array[Array[Scalar]] = Array::makei(width, fn(_) { [] })
+      for i = 0; i < count; i = i + 1 {
+        let row = table.rows[i]
+        for c = 0; c < width; c = c + 1 {
+          data[c].push(if c < row.length() { row[c] } else { Scalar::Null })
+        }
+      }
+      Relation::from_columns(table.columns, table.types, data)
+    }
+  }
+}
+
