@@ -205,6 +205,54 @@ pub fn scalar_type(
         )
       }
     }
+    "round" => {
+      if arity != 1 && arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail=name + " takes one or two arguments",
+        )
+      }
+      if arity == 2 {
+        // DuckDB binds the precision parameter as INTEGER and does not accept a BIGINT there
+        // (the narrowing is lossy), so `round(1.5, 3::BIGINT)` is a binder error.
+        match arg_types[1] {
+          TinyInt | SmallInt | Integer | Null => ()
+          _ =>
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(x, " +
+                arg_types[1].sql_name() +
+                ")'",
+            )
+        }
+      }
+      match arg_types[0] {
+        // Rounding a DECIMAL without a precision is exact and its result scale is 0. With a
+        // precision the result *type* depends on the value of the precision argument, which
+        // DuckDB reads at bind time; this registry cannot, so that form is refused by name.
+        Decimal(width, _) =>
+          if arity == 1 {
+            Decimal(width, 0)
+          } else {
+            raise EngineError::NotSupported(
+              feature="round over DECIMAL with a precision",
+              detail="the result scale is derived from the constant precision at bind time",
+            )
+          }
+        // `round(NULL)` resolves to BIGINT, the default integer type, like the oracle.
+        Null => BigInt
+        ty =>
+          if ty.is_numeric() {
+            ty
+          } else {
+            raise EngineError::NotSupported(
+              feature="scalar function",
+              detail="round takes a numeric argument",
+            )
+          }
+      }
+    }
     "typeof" => Varchar
     // Fuzzy string distance. DuckDB 2.0.1 binds these only for VARCHAR arguments -- an INTEGER
     // argument is a binder error, not an implicit cast -- and its answer is BIGINT counted in
@@ -231,6 +279,28 @@ pub fn scalar_type(
       }
       BigInt
     }
+    // `printf` and `format` take a format string and any number of arguments. DuckDB binds
+    // the first parameter as VARCHAR and refuses a call whose first argument is not
+    // implicitly castable to it, so the same rule is stated here rather than discovered
+    // during evaluation.
+    "printf" | "format" =>
+      if arity < 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "()'",
+        )
+      } else {
+        match arg_types[0] {
+          Varchar | Null => Varchar
+          _ =>
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(...)': the first argument must be VARCHAR",
+            )
+        }
+      }
     // `list_sort(list)` sorts the elements of a LIST and keeps its type: the result is the same
     // LIST type the argument had, so `list_sort([3,1])` is still `INTEGER[]`.
     "list_sort" => {
@@ -255,6 +325,27 @@ pub fn scalar_type(
       }
     }
     "equi_width_bins" => equi_width_bins_type(arg_types)
+    // `list_has_any`/`list_has_all`: one template `(T[], T[]) -> BOOLEAN`, so a wrong arity or
+    // a pair of lists whose element types cannot be deduced to one type is a binder error, not
+    // a NULL answer.
+    "list_has_any" | "list_has_all" | "array_has_any" | "array_has_all" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message=name + " takes exactly two list arguments",
+        )
+      }
+      let ok = match (arg_types[0], arg_types[1]) {
+        (List(left), List(right)) => list_has_element_types_ok(left, right)
+        (List(_), Null) | (Null, List(_)) | (Null, Null) => true
+        _ => false
+      }
+      if !ok {
+        raise EngineError::Binder(
+          message="Cannot deduce template type for " + name,
+        )
+      }
+      Boolean
+    }
     "concat" => Varchar
     // TRIM/LTRIM/RTRIM take one VARCHAR, or a VARCHAR and a VARCHAR set of characters.
     // DuckDB 2.0.1 does not implicitly cast any of them.
@@ -621,6 +712,72 @@ fn scalar_apply_typed(
         Some(v) => Scalar::Double(@math.ceil(v))
         None => Scalar::Null
       }
+    // `round(x)` and `round(x, precision)`. The one-argument form is a no-op for integers, a
+    // half-away-from-zero rounding for FLOAT/DOUBLE (NULL when the value is not finite), and
+    // an exact scale-0 rounding for DECIMAL.
+    "round" =>
+      if args[0].is_null() || (args.length() == 2 && args[1].is_null()) {
+        Scalar::Null
+      } else {
+        let precision = if args.length() == 2 {
+          match args[1] {
+            Int(v) => Some(v)
+            _ => None
+          }
+        } else {
+          None
+        }
+        match args[0] {
+          Int(v) =>
+            match precision {
+              None => Scalar::Int(v)
+              Some(d) => Scalar::Int(round_int64_checked(v, d, result_type))
+            }
+          HugeInt(v) =>
+            match precision {
+              None => Scalar::HugeInt(v)
+              Some(d) => Scalar::HugeInt(round_hugeint_checked(v, d))
+            }
+          Float(f) =>
+            match precision {
+              None =>
+                match round_double_unary(Float::to_double(f)) {
+                  Some(rounded) => Scalar::Float(Float::from_double(rounded))
+                  None => Scalar::Null
+                }
+              Some(d) =>
+                match round_double_precision(Float::to_double(f), d) {
+                  Some(rounded) => Scalar::Float(Float::from_double(rounded))
+                  None => Scalar::Null
+                }
+            }
+          Double(x) =>
+            match precision {
+              None =>
+                match round_double_unary(x) {
+                  Some(rounded) => Scalar::Double(rounded)
+                  None => Scalar::Null
+                }
+              Some(d) =>
+                match round_double_precision(x, d) {
+                  Some(rounded) => Scalar::Double(rounded)
+                  None => Scalar::Null
+                }
+            }
+          Decimal(unscaled, scale) =>
+            match precision {
+              None => Scalar::Decimal(round_decimal_unary(unscaled, scale), 0)
+              // The type rule refuses this form, so reaching it means the registry was
+              // bypassed.
+              Some(_) =>
+                raise EngineError::NotSupported(
+                  feature="round over DECIMAL with a precision",
+                  detail="the result scale is derived at bind time",
+                )
+            }
+          _ => Scalar::Null
+        }
+      }
     "floor" =>
       match numeric_to_double(args[0]) {
         Some(v) => Scalar::Double(@math.floor(v))
@@ -720,6 +877,54 @@ fn scalar_apply_typed(
       }
       out
     }
+    // `printf`/`format`: a NULL format string or NULL argument yields NULL, which is DuckDB's
+    // rule (`PrintfFunction` writes NULL when any argument slot is invalid) and the reason
+    // `format('{}', NULL)` is SQL NULL rather than the text 'NULL'.
+    "printf" | "format" => {
+      let mut any_null = false
+      for value in args {
+        if value.is_null() {
+          any_null = true
+        }
+      }
+      if any_null {
+        Scalar::Null
+      } else {
+        match args[0] {
+          String(text) => {
+            let rest : Array[Scalar] = []
+            let mut i = 1
+            while i < args.length() {
+              rest.push(args[i])
+              i = i + 1
+            }
+            if name.to_lower() == "printf" {
+              Scalar::String(printf_apply(text, rest))
+            } else {
+              Scalar::String(format_apply(text, rest))
+            }
+          }
+          _ =>
+            raise EngineError::Internal(
+              message=name + " was bound without a VARCHAR format string",
+            )
+        }
+      }
+    }
+    // `list_has_any`/`list_has_all`: a NULL list answers NULL; otherwise the elements are
+    // matched as values, never through `=`, so NULL elements never match.
+    "list_has_any" | "array_has_any" =>
+      match (args[0], args[1]) {
+        (List(left), List(right)) =>
+          Scalar::Bool(list_has_apply(false, left, right))
+        _ => Scalar::Null
+      }
+    "list_has_all" | "array_has_all" =>
+      match (args[0], args[1]) {
+        (List(left), List(right)) =>
+          Scalar::Bool(list_has_apply(true, left, right))
+        _ => Scalar::Null
+      }
     "nextval" | "currval" =>
       // Unreachable through the engine, which resolves these calls before evaluation; kept so a
       // direct caller of this registry gets a refusal instead of a value with no state behind it.

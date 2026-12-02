@@ -397,10 +397,42 @@ test "sqllogictest: ingested files are classified" {
   //    literal "(empty)" is distinguishable from "", which the old translation hid.
   // Before: pass 1238, unsupported 757, skip 908, judged 1995. After: pass 1255, unsupported
   // 740, skip 908, judged 1995. mismatch stayed 0 and no step changed bucket.
+  //
+  // THE MOVE TO 1341/1995 (pass 1341, mismatch 0, unsupported 654, skip 908) IS THIS BRANCH'S
+  // THREE FEATURES MERGED ONTO MAIN 713825f: `printf`/`format`, `list_has_any`/`list_has_all`,
+  // and `round(x, precision)`. Each delta below was measured ONE AT A TIME on the merged tree
+  // (make that scalar refuse again, re-run the corpus, diff), not guessed from the branch's
+  // own measurement, which was taken on 0e6de02 where main still lacked the cast work:
+  //  - `printf`/`format` moves 63 judged steps through the shared specifier engine in
+  //    format_spec.mbt (DuckDB routes both through PrintfResolveTypes and duckdb_fmt). On the
+  //    branch's base it moved 53. The other ten are steps that base refused BEFORE printf was
+  //    reached, because the argument's own type or cast was missing: the four `::UHUGEINT`
+  //    arguments and the two `'1.234'::DECIMAL` arguments of the format tests are six of them.
+  //    Main landed UHUGEINT as a real type and the exact VARCHAR->DECIMAL/HUGEINT casts, so
+  //    the merged tree reaches those steps. UHUGEINT formats through FmtArgHuge, the existing
+  //    128-bit path, because DuckDB prints it exactly and refuses a sign flag on it, which is
+  //    what that path already does.
+  //  - `list_has_any`/`list_has_all` moves 11: one `(T[], T[]) -> BOOLEAN` template whose NULL
+  //    rules are not `=`'s rules (a NULL list answers NULL, a NULL element never matches).
+  //  - `round(x, precision)` moves 12. Every round call in the ingested corpus is
+  //    `round(jaccard(...), n)`, so on the branch's base those steps were still refused on
+  //    jaccard; #245 landed jaccard, and round supplies the second half of that unlock.
+  // The branch alone, on 0e6de02, measured pass 1200, unsupported 767, skip 936 (judged 1967).
+  // Main before the merge measured pass 1255, unsupported 740, skip 908 (judged 1995). The
+  // merged tree was compared with main step by step over the refusal list: exactly 86 steps
+  // left UNSUPPORTED for PASS, and no step regressed into UNSUPPORTED from PASS.
+  //
+  // The three rounding rules stay three code paths; the merge did not collapse them:
+  //  - a FLOATING source to an integer CAST rounds half to EVEN (2.5 -> 2), taken from the
+  //    IEEE bits by bigint_of_double_rounded, which is what the UHUGEINT landing established;
+  //  - a VARCHAR source to an integer or DECIMAL rounds half AWAY from zero on the digits as
+  //    written (string_to_int64 -> parse_decimal_text -> decimal_to_int64);
+  //  - `round(x, precision)` is DuckDB's scalar, whose rule is half away from zero as well,
+  //    but it is computed from the DOUBLE's exact binary value, not from decimal digits.
   inspect(
     report.passed,
     content=(
-      #|1255
+      #|1341
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -420,7 +452,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|740
+      #|654
     ),
   )
   inspect(
