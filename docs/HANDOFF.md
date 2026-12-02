@@ -758,7 +758,27 @@ moon test --target js|wasm-gc|wasm|native
 node scripts/conformance.mjs        # regenerates both ratios in CONFORMANCE.md
 node scripts/unsupported_report.mjs # regenerates docs/UNSUPPORTED.md
 scripts/test_native_matched.sh      # native suite against matching libduckdb headers
+node scripts/slt_expectations.mjs --record  # re-pin the per-file SQLLogicTest counts
+node scripts/slt_expectations.mjs --render  # re-render the pin (CI drift-checks this)
 ```
+
+### The SQLLogicTest count pin
+
+The differential test used to assert the corpus counts as four snapshot literals inside
+`src/differential/slt_wbtest.mbt`. Every feature branch rewrote those same lines, so every
+parallel merge conflicted on them. The numbers now live one row per ingested file in
+`tests/sqllogictest/slt_expectations.json`, and `slt_wbtest.mbt` compares them exactly against
+the engine's per-file classification. A branch that moves counts in different files now
+produces non-overlapping diffs, and the hand-written test file does not change at all.
+
+The two modes are a safety property rather than a convenience. `--record` measures the corpus
+on js and rewrites the JSON; it refuses a nonzero mismatch (a wrong answer is a defect, never an
+expectation) and a per-file pass drop (no `PASS` becoming `UNSUPPORTED` has ever been honest in
+this corpus; `--allow-pass-drop=<file>` names the exact exception and belongs in the commit
+message). `--render` is offline: it only renders the JSON, so it cannot invent a number, and
+`moon test --update` cannot rewrite the pin because the values are not snapshot literals. CI
+re-renders the module and fails on a stale copy, while the test matrix on four targets is the
+gate that catches a count that no longer matches the engine.
 
 ## Two defects found by scoping item 7 (already fixed, keep them in mind)
 
