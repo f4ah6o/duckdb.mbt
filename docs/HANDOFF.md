@@ -984,3 +984,16 @@ the engine still does not implement UHUGEINT/BIGNUM arithmetic, DECIMAL range ch
 parsing, or much of the string family, and a refusal is not a pass. The 48 files that still
 mismatch are the round-2 defect classes plus the newly exposed alias defect; they stay out, and
 none of their expectations was edited.
+
+The round also minimised seven defects the excluded files expose, each validated against DuckDB
+2.0.1 by `scripts/check_handoffs.mjs`: FLOAT arithmetic overflowing in single precision
+(`39-float-overflow`), a hex integer string being range-checked (`40-hex-string-cast`), DECIMAL
+text keeping the declared scale (`41-decimal-text-scale`), AND/OR coercing an integer operand
+(`42-logical-operand-coercion`), CAST to DECIMAL rounding before the range check
+(`43-decimal-cast-rounding`), HUGEINT SUM/AVG overflow raising instead of answering NULL
+(`44-hugeint-sum-overflow`), and ORDER BY resolving an ordinal against the select list
+(`45-order-by-ordinal-out-of-range`). One more defect is stateful and therefore not expressible
+as a one-query handoff: after `CREATE TABLE t(a UHUGEINT, b UHUGEINT)` and two separate INSERTs,
+`SELECT a - b FROM t` answers 0, 0, 0 where DuckDB raises Out of Range -- the subtraction is
+range-checked on the literal path but not over stored columns. The upstream file is
+`test/sql/types/uhugeint/uhugeint_subtract_overflow.test`; it stays out.
