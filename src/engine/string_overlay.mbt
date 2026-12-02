@@ -72,6 +72,60 @@ fn integer_argument(value : Scalar) -> Int64? {
 }
 
 ///|
+/// `right(string, count)`: the last `count` Unicode code points, or, for a negative count,
+/// everything after the first `|count|` code points.
+///
+/// Oracle-checked against 2.0.1: right('abc', 1) is 'c', right('abc', 4) is 'abc',
+/// right('abc', -1) is 'bc', right('abc', -4) is '', and right('🦆ab', 1) is 'b' (code
+/// points, not bytes or grapheme clusters). INT64_MIN as the count saturates rather than
+/// overflowing when negated, so it answers the empty string.
+fn right_value(args : Array[Scalar]) -> Scalar raise EngineError {
+  for value in args {
+    if value.is_null() {
+      return Scalar::Null
+    }
+  }
+  match args[0] {
+    String(source) => {
+      let count = match integer_argument(args[1]) {
+        Some(value) => value
+        None =>
+          raise EngineError::Internal(
+            message="right was bound with a non-integer count",
+          )
+      }
+      let chars = source.to_array()
+      let length = chars.length().to_int64()
+      // `start` is the first selected position, 0-based. A non-negative count selects the
+      // suffix of that length; a negative count selects everything after that many leading
+      // code points.
+      let start = if count >= 0L {
+        if count >= length {
+          0L
+        } else {
+          length - count
+        }
+      } else if count == -9223372036854775808L {
+        length
+      } else {
+        -count
+      }
+      let out = StringBuilder()
+      let mut i = start
+      while i < length {
+        out.write_char(chars[i.to_int()])
+        i = i + 1L
+      }
+      Scalar::String(out.to_string())
+    }
+    _ =>
+      raise EngineError::Internal(
+        message="right was bound with a non-VARCHAR source",
+      )
+  }
+}
+
+///|
 /// `overlay(source, replacement, start [, count])`.
 ///
 /// Oracle-checked rules: positions are 1-based Unicode code points; characters before

@@ -96,7 +96,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("test_ordered_aggregate_inner_error.test", 3, 0, 0, 4),
     ("test_pad.test", 20, 0, 9, 20),
     ("test_printf.test", 45, 0, 3, 13),
-    ("test_right.test", 18, 0, 21, 4),
+    ("test_right.test", 27, 0, 12, 4),
     ("test_scalar_executor.test", 3, 0, 4, 0),
     ("test_scalar_projection.test", 10, 0, 1, 4),
     ("test_select_empty_table.test", 2, 0, 0, 0),

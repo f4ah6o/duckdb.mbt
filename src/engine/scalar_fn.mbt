@@ -434,6 +434,31 @@ fn scalar_type_for_call(
       }
       Varchar
     }
+    // `right(string, count)`: the last `count` Unicode CODE POINTS of a VARCHAR, counted
+    // from the end. A negative count drops that many code points from the FRONT
+    // (oracle: right('abc', -1) is 'bc'), and any NULL argument answers NULL.
+    // RIGHT_GRAPHEME is a different function (grapheme clusters) and keeps its own refusal.
+    "right" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="right takes exactly two arguments",
+        )
+      }
+      if !varchar_argument(arg_types[0]) {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="right takes a VARCHAR string",
+        )
+      }
+      if !integer_argument_type(arg_types[1]) {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="right's count must be an integer",
+        )
+      }
+      Varchar
+    }
     "repeat" => {
       if arity != 2 {
         raise EngineError::NotSupported(
@@ -1231,6 +1256,7 @@ fn scalar_apply_typed(
     "ilike operator" => like_value(args, true, "operator: ILIKE")
     "glob operator" => glob_value(args)
     "chr" => chr_value(args)
+    "right" => right_value(args)
     "repeat" => repeat_value(args)
     "overlay" => overlay_value(args)
     "substring" | "substr" => substring_value(args)
