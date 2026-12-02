@@ -95,7 +95,9 @@ fn slt_render_typed(value : @engine.Scalar, type_char : String) -> String {
       if type_char == "R" {
         format_three_decimals(d)
       } else {
-        value.to_canonical_string()
+        // DuckDB's own display text, so an exact-text `I` column says what DuckDB says. The
+        // scalar canonical form prints `9` for an integral DOUBLE; DuckDB prints `9.0`.
+        value.to_duckdb_string()
       }
     @engine.Scalar::Bool(b) => if b { "true" } else { "false" }
     other => other.to_canonical_string()

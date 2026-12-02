@@ -183,3 +183,46 @@ test "sqllogictest: ingested files are classified" {
   features.sort()
   println("SQLLOGICTEST features: " + features.join(", "))
 }
+
+///|
+/// A judged `I` column is compared as exact text, so the engine must write DOUBLE values the
+/// way DuckDB's `CAST(value AS VARCHAR)` does. Before this, `SELECT unnest(...)` over a DOUBLE
+/// list printed `9` where DuckDB prints `9.0` (and `0` for `-0.0`), which was a rendering gap,
+/// not a value difference.
+test "sqllogictest: DOUBLE columns render with DuckDB's text" {
+  inspect(slt_render_typed(@engine.Scalar::Double(9.0), "I"), content="9.0")
+  inspect(slt_render_typed(@engine.Scalar::Double(-0.0), "I"), content="-0.0")
+  inspect(
+    slt_render_typed(@engine.Scalar::Double(1.0e16), "I"),
+    content="1e+16",
+  )
+  inspect(
+    slt_render_typed(@engine.Scalar::Double(1.0 / 3.0), "I"),
+    content="0.3333333333333333",
+  )
+  inspect(
+    slt_render_typed(@engine.Scalar::Double(5.0e-324), "I"),
+    content="5e-324",
+  )
+  inspect(slt_render_typed(@engine.Scalar::Null, "I"), content="NULL")
+  // `R` still rounds to three decimals on both sides; the display change does not touch it.
+  inspect(
+    slt_render_typed(@engine.Scalar::Double(1.0 / 3.0), "R"),
+    content="0.333",
+  )
+  // End to end through the engine: the value a query produces must reach the comparator with
+  // DuckDB's text, not only the scalar constructor used above.
+  let db = @engine.Database::new()
+  match db.execute("select cast(9.0 as double) as d") {
+    Ok(output) =>
+      match output.chunks[0].value_at(0, 0) {
+        @engine.Scalar::Double(_) =>
+          inspect(
+            slt_render_typed(output.chunks[0].value_at(0, 0), "I"),
+            content="9.0",
+          )
+        _ => fail("expected a DOUBLE column")
+      }
+    Err(error) => fail(error.message())
+  }
+}
