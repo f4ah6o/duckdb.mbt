@@ -17,7 +17,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("array_cross_product.test", 4, 0, 8, 8),
     ("array_flatten.test", 1, 0, 1, 2),
     ("array_inner_product.test", 2, 0, 3, 34),
-    ("array_length.test", 7, 0, 2, 2),
+    ("array_length.test", 5, 0, 4, 2),
     ("array_size_mismatch_argument.test", 5, 0, 1, 10),
     ("array_to_string.test", 1, 0, 6, 2),
     ("avg_interval_large_count.test", 1, 0, 4, 0),

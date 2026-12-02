@@ -24,37 +24,42 @@ fn promote_numeric(left : LogicalType, right : LogicalType) -> LogicalType {
     (Decimal(_, s1), Decimal(_, s2)) => if s1 >= s2 { left } else { right }
     (Decimal(_, _), _) => left
     (_, Decimal(_, _)) => right
-    (HugeInt, _) => HugeInt
-    (_, HugeInt) => HugeInt
-    // UHUGEINT only keeps its type against another UHUGEINT. A signed integer operand widens to
-    // DOUBLE, which is DuckDB's rule for every typed pair (oracle-checked:
-    // typeof(1::INTEGER + 1::UHUGEINT) is DOUBLE). An untyped integer LITERAL is a different
-    // case and is coerced to UHUGEINT by the binder instead, which is why
-    // `'340...'::UHUGEINT + 1` stays exact.
-    (UHugeInt, UHugeInt) => UHugeInt
-    (UHugeInt, _) => Double
-    (_, UHugeInt) => Double
+    // Every integer pair is decided by promote_unsigned_integer, which includes the UHUGEINT
+    // case: UHUGEINT beside a signed width has no common integer type (its 128 unsigned bits
+    // would need a 129-bit signed holder), so DuckDB promotes the pair to DOUBLE. Measured on
+    // 2.0.1: typeof(HUGEINT + UHUGEINT), typeof(BIGINT + UHUGEINT) and typeof(INTEGER + UHUGEINT)
+    // are all DOUBLE, and `-2^127 % 2^127` is a DOUBLE modulo (-0.0). A UHUGEINT beside an
+    // untyped integer LITERAL is a different case: the binder coerces the literal to UHUGEINT,
+    // which is why `'340...'::UHUGEINT + 1` stays exact.
     _ =>
       match promote_unsigned_integer(left, right) {
         Some(promoted) => promoted
-        None => {
-          let a = left.numeric_rank()
-          let b = right.numeric_rank()
-          let rank = if a > b { a } else { b }
-          if rank <= 0 {
-            TinyInt
-          } else if rank == 1 {
-            SmallInt
-          } else if rank == 2 {
-            Integer
-          } else if rank == 3 {
-            BigInt
-          } else if rank == 4 {
-            Float
-          } else {
-            Double
+        None =>
+          match (left, right) {
+            // A 128-bit SIGNED value absorbs every narrower integer; numeric_rank has no entry
+            // for HUGEINT, so without this arm the fallback below would resolve HUGEINT against
+            // INTEGER to INTEGER and then fail to fit the value.
+            (HugeInt, _) | (_, HugeInt) => HugeInt
+            (UHugeInt, _) | (_, UHugeInt) => Double
+            _ => {
+              let a = left.numeric_rank()
+              let b = right.numeric_rank()
+              let rank = if a > b { a } else { b }
+              if rank <= 0 {
+                TinyInt
+              } else if rank == 1 {
+                SmallInt
+              } else if rank == 2 {
+                Integer
+              } else if rank == 3 {
+                BigInt
+              } else if rank == 4 {
+                Float
+              } else {
+                Double
+              }
+            }
           }
-        }
       }
   }
 }
@@ -67,6 +72,10 @@ fn unsigned_width(type_ : LogicalType) -> Int32? {
     USmallInt => Some(16)
     UInteger => Some(32)
     UBigInt => Some(64)
+    // UHUGEINT is an unsigned width like the other four. Leaving it out sent its pairs to the
+    // signed fallback, where HUGEINT's arm won and `HUGEINT % UHUGEINT` resolved to HUGEINT
+    // instead of DOUBLE.
+    UHugeInt => Some(128)
     _ => None
   }
 }
@@ -79,6 +88,9 @@ fn signed_int_width(type_ : LogicalType) -> Int32? {
     SmallInt => Some(16)
     Integer => Some(32)
     BigInt => Some(64)
+    // HUGEINT is the 128-bit signed width; its pair with UHUGEINT needs the 129-bit signed
+    // holder that does not exist and so promotes to DOUBLE (see promote_unsigned_with_signed).
+    HugeInt => Some(128)
     _ => None
   }
 }
@@ -92,8 +104,10 @@ fn unsigned_type_of_width(width : Int32) -> LogicalType {
     USmallInt
   } else if width <= 32 {
     UInteger
-  } else {
+  } else if width <= 64 {
     UBigInt
+  } else {
+    UHugeInt
   }
 }
 
@@ -106,8 +120,10 @@ fn signed_type_of_width(width : Int32) -> LogicalType {
     SmallInt
   } else if width <= 32 {
     Integer
-  } else {
+  } else if width <= 64 {
     BigInt
+  } else {
+    HugeInt
   }
 }
 
@@ -153,6 +169,13 @@ fn promote_unsigned_with_signed(
 ) -> LogicalType {
   if signed_bits > unsigned_bits {
     signed_type_of_width(signed_bits)
+  } else if unsigned_bits >= 128 {
+    // UHUGEINT holds 0..2^128-1, whose signed holder would need 129 bits. No signed type holds
+    // both ranges, so DuckDB promotes the pair to DOUBLE -- measured on 2.0.1: typeof(HUGEINT +
+    // UHUGEINT), typeof(BIGINT + UHUGEINT) and typeof(INTEGER + UHUGEINT) are all DOUBLE, and
+    // `-2^127 % 2^127` really is a DOUBLE modulo (-0.0), not a 128-bit one. Resolving the pair
+    // to HUGEINT (the previous rule) both mislabelled the result and then rejected the value.
+    Double
   } else if unsigned_bits >= 64 {
     HugeInt
   } else {
@@ -175,127 +198,10 @@ fn try_parse_double(text : String) -> Double? {
   // DuckDB's string-to-number cast ignores surrounding whitespace
   // (`CAST('   1e1' AS DOUBLE)` is 10.0), so the same text is trimmed here rather than
   // only in the integer path.
-  Some(@str.parse_double(text.trim())) catch {
-    _ => None
-  }
-}
-
-///|
-/// Parse the text form of a decimal number exactly: optional sign, digits, an optional
-/// fraction, and an optional exponent. Returns the unscaled integer and its scale.
-///
-/// The cast to an integer must not route this through `Double`: `'9223372036854775807.4'`
-/// becomes 9223372036854775808.0 as a Double, which either overflows or loses the only digit
-/// that decides the rounding. Keeping the digits and the scale as integers means the rounding
-/// below is decided on the value the user wrote.
-fn parse_decimal_text(text : String) -> (@big.BigInt, Int32)? {
-  let chars : Array[Char] = []
-  for c in text.trim() {
-    chars.push(c)
-  }
-  let n = chars.length()
-  if n == 0 {
-    return None
-  }
-  let mut i = 0
-  let mut negative = false
-  if chars[i] == '+' || chars[i] == '-' {
-    negative = chars[i] == '-'
-    i = i + 1
-  }
-  let integer_start = i
-  while i < n && chars[i].is_ascii_digit() {
-    i = i + 1
-  }
-  let integer_digits = slice_chars(chars, integer_start, i)
-  let mut fraction_digits = ""
-  if i < n && chars[i] == '.' {
-    i = i + 1
-    let fraction_start = i
-    while i < n && chars[i].is_ascii_digit() {
-      i = i + 1
-    }
-    fraction_digits = slice_chars(chars, fraction_start, i)
-  }
-  let digits = integer_digits + fraction_digits
-  if digits.length() == 0 {
-    return None
-  }
-  let mut exponent = 0
-  if i < n && (chars[i] == 'e' || chars[i] == 'E') {
-    i = i + 1
-    let mut exponent_negative = false
-    if i < n && (chars[i] == '+' || chars[i] == '-') {
-      exponent_negative = chars[i] == '-'
-      i = i + 1
-    }
-    let exponent_start = i
-    while i < n && chars[i].is_ascii_digit() {
-      i = i + 1
-    }
-    if i == exponent_start {
-      return None
-    }
-    let exponent_text = slice_chars(chars, exponent_start, i)
-    let magnitude = match
-      (Some(@str.parse_int(exponent_text, radix=10)) catch { _ => None }) {
-      Some(value) => value
-      None => return None
-    }
-    exponent = if exponent_negative { -magnitude } else { magnitude }
-  }
-  // Anything after the number (including a second sign) is not a number.
-  if i != n {
-    return None
-  }
-  let unprefixed = if negative { "-" + digits } else { digits }
-  let unscaled = match
-    (Some(@str.parse_bigint(unprefixed, radix=10)) catch { _ => None }) {
-    Some(value) => value
-    None => return None
-  }
-  if unscaled.is_zero() {
-    return Some((unscaled, 0))
-  }
-  // The scale is the number of fraction digits minus the exponent. A positive exponent
-  // multiplies the value, so it is folded into the unscaled integer instead of staying a
-  // negative scale. Both extremes are bounded before any power of ten is built, so a
-  // pathological string cannot allocate an enormous BigInt.
-  let scale = fraction_digits.length().to_int() - exponent.to_int()
-  if scale <= 0 {
-    let shift = -scale
-    if shift > 20 {
-      // More than twenty extra decimal digits cannot fit in an Int64; refuse rather than
-      // build the number only to reject it.
-      return None
-    }
-    return Some((unscaled.mul(pow10_decimal(shift)), 0))
-  }
-  if scale > digits.length() + 1 {
-    // |value| < 0.1, so half-away-from-zero rounding gives zero.
-    return Some((@big.BigInt::from_int64(0L), 0))
-  }
-  Some((unscaled, scale))
-}
-
-///|
-/// CAST a string to a BIGINT exactly, using DuckDB's numeric-string grammar.
-///
-/// `CAST('1e1' AS INTEGER)` is 10: the exponent and a fractional part are accepted, and the
-/// value is rounded half away from zero. A DOUBLE/FLOAT source differs deliberately: that
-/// path rounds half to even, which is what DuckDB's CAST does for a binary source.
-fn string_to_int64(text : String) -> Int64? {
-  match try_parse_int64(text.trim().to_owned()) {
-    Some(value) => Some(value)
-    None =>
-      match parse_decimal_text(text) {
-        Some((unscaled, scale)) =>
-          Some(decimal_to_int64(unscaled, scale)) catch {
-            _ => None
-          }
-        None => None
-      }
-  }
+  //
+  // `parse_double_text` rather than `parse_double`: DuckDB answers infinity for a literal above
+  // DOUBLE's range (`'1e1000'::DOUBLE` is `Infinity`) where MoonBit's parser raises.
+  parse_double_text(text.trim().to_owned())
 }
 
 ///|
@@ -389,24 +295,41 @@ fn reject_temporal(target : LogicalType) -> Scalar raise EngineError {
 }
 
 ///|
+/// DuckDB's text-to-BOOLEAN rule, measured on 2.0.1.
+///
+/// The accepted spellings are case-insensitive `true`/`t`, `yes`/`y`, `false`/`f`, `no`/`n`, plus
+/// the digits `1` and `0`. Everything else is a conversion error -- `'2'`, `'tr'` and `'1.5'` are
+/// all refused, so the rule is a spelling table rather than "parse a number and test for
+/// zero". Accepting only `true`/`false` (the previous rule) turned `CAST('yes' AS BOOLEAN)` into
+/// an error the oracle does not raise.
+fn bool_of_text(text : String) -> Bool raise EngineError {
+  match text.to_lower() {
+    "true" | "t" | "yes" | "y" | "1" => true
+    "false" | "f" | "no" | "n" | "0" => false
+    _ =>
+      raise EngineError::Conversion(
+        message="Could not convert string '" + text + "' to BOOL",
+      )
+  }
+}
+
+///|
 /// CAST to BOOLEAN.
 fn cast_to_bool(value : Scalar) -> Scalar raise EngineError {
   match value {
     Bool(b) => Bool(b)
+    // Every integer width, DECIMAL and BIGNUM is a numeric cast: zero is false and every other
+    // value is true (`CAST(2::DECIMAL(2,0) AS BOOLEAN)` is true on 2.0.1).
     Int(i) => Bool(i != 0L)
     UHugeInt(v) => Bool(!v.is_zero())
+    HugeInt(v) => Bool(!v.is_zero())
+    Bignum(v) => Bool(!v.is_zero())
     Float(f) => Bool(f != 0.0F)
     Double(d) => Bool(d != 0.0)
-    String(s) =>
-      if s.to_lower() == "true" {
-        Bool(true)
-      } else if s.to_lower() == "false" {
-        Bool(false)
-      } else {
-        raise EngineError::Conversion(
-          message="could not cast '" + s + "' to BOOLEAN",
-        )
-      }
+    // A DECIMAL is true exactly when its exact unscaled value is not zero; routing it through
+    // Double would make a value that is zero at its own scale depend on the conversion.
+    Decimal(unscaled, _) => Bool(!unscaled.is_zero())
+    String(s) => Bool(bool_of_text(s))
     Null => Null
     _ =>
       raise EngineError::Conversion(message="cannot cast this value to BOOLEAN")
@@ -447,7 +370,14 @@ fn cast_to_int(
         ),
       )
     Double(d) => Int(checked_int_of_bigint(bigint_of_double_rounded(d), target))
-    Decimal(unscaled, scale) => Int(decimal_to_int64(unscaled, scale))
+    // A DECIMAL source is exact, so it rounds half away from zero on the digits and is then
+    // checked against the DESTINATION width. Without that check `128::DECIMAL(3,0)::TINYINT`
+    // answered 128 where DuckDB raises a conversion error, and the same hole accepted every
+    // DECIMAL-to-integer value that the destination type cannot hold.
+    Decimal(unscaled, scale) =>
+      Int(
+        checked_int_of_bigint(bigint_of_scaled_rounded(unscaled, scale), target),
+      )
     // A 128-bit source is exact, so it converts exactly or not at all: the destination width is
     // checked and an out-of-range value is a conversion error rather than a wrapped integer.
     UHugeInt(v) => Int(checked_int_of_bigint(v, target))
@@ -456,12 +386,21 @@ fn cast_to_int(
       // DuckDB parses the whole numeric-string grammar here, not only a plain integer:
       // exponent notation, a fractional part and surrounding whitespace are all accepted,
       // and the value is rounded half away from zero.
-      match string_to_int64(s) {
-        Some(v) => Int(v)
+      //
+      // The grammar is DuckDB's, not MoonBit's `parse_int64`: a base prefix may not carry a
+      // sign and `0o` is not a prefix at all, so `'-0b1'::INT` is a conversion error while
+      // `'0b1'::INT` is 1. The result is then range-checked against the destination, which is
+      // what makes `'300'::TINYINT` an error instead of the wrapped value it used to answer.
+      match integer_from_prefixed_text(s) {
+        Some(v) => Int(checked_int_of_bigint(v, target))
         None =>
-          raise EngineError::Conversion(
-            message="could not cast '" + s + "' to BIGINT",
-          )
+          match integer_from_decimal_text(s, 39) {
+            Some(v) => Int(checked_int_of_bigint(v, target))
+            None =>
+              raise EngineError::Conversion(
+                message="could not cast '" + s + "' to BIGINT",
+              )
+          }
       }
     Null => Null
     _ =>
@@ -534,12 +473,18 @@ fn cast_to_float(value : Scalar) -> Scalar raise EngineError {
     // DECIMAL to FLOAT is DECIMAL to DOUBLE followed by the narrowing, which is the same path
     // the DOUBLE cast already takes. Without this arm `10.0::FLOAT` was an error, and a
     // printf case that formats one could never be judged.
+    //
+    // The intermediate DOUBLE must be the correctly rounded one: scaling a doubled unscaled
+    // integer by a doubled power of ten rounds twice, so the value routed to FLOAT could be a
+    // neighbouring double before the narrowing even started.
     Decimal(unscaled, scale) =>
-      Float(
-        Float::from_double(
-          unscaled.to_double() / pow10_decimal(scale).to_double(),
-        ),
-      )
+      match parse_double_text(decimal_canonical_string(unscaled, scale)) {
+        Some(value) => Float(Float::from_double(value))
+        None =>
+          raise EngineError::Conversion(
+            message="could not cast DECIMAL to FLOAT",
+          )
+      }
     String(s) =>
       match try_parse_double(s) {
         Some(v) => Float(Float::from_double(v))
@@ -564,10 +509,20 @@ fn cast_to_double(value : Scalar) -> Scalar raise EngineError {
     HugeInt(v) => Double(v.to_double())
     Float(x) => Double(Float::to_double(x))
     Double(d) => Double(d)
-    // A DECIMAL cast to DOUBLE is lossy by definition, but it must at least apply the scale:
-    // 25 at scale 1 is 2.5, not 25.
+    // A DECIMAL cast to DOUBLE is lossy by definition, but it must be the CORRECTLY ROUNDED
+    // double: 25 at scale 1 is 2.5, and `99999999999999999999.99999` is 1e20, not the next
+    // representable value above it. Scaling a doubled unscaled integer by a doubled power of ten
+    // is two roundings, and that is exactly how it landed one ulp high or low (the DECIMAL text
+    // and the `0.41` literal both did). The canonical decimal text is exact, so parsing it once
+    // applies the single rounding DuckDB applies.
     Decimal(unscaled, scale) =>
-      Double(unscaled.to_double() / pow10_decimal(scale).to_double())
+      match parse_double_text(decimal_canonical_string(unscaled, scale)) {
+        Some(value) => Double(value)
+        None =>
+          raise EngineError::Conversion(
+            message="could not cast DECIMAL to DOUBLE",
+          )
+      }
     // BIGNUM may exceed DOUBLE's range. DuckDB raises a conversion error instead of answering
     // infinity, so the finite check is the observable rule: the max-double literal converts and
     // the next integer up does not.
@@ -602,7 +557,12 @@ fn cast_to_varchar(value : Scalar) -> Scalar raise EngineError {
     Bool(b) => String(if b { "true" } else { "false" })
     Int(i) => String(i.to_string())
     Float(f) => String(f.to_string())
-    Double(d) => String(d.to_string())
+    // A DOUBLE renders through DuckDB's own display rule, not `Double::to_string`: the two
+    // differ in notation threshold and in the always-present fractional digit, so
+    // `CAST(-1.8014398509481988e16 AS VARCHAR)` is `-1.8014398509481988e+16` and not the plain
+    // digit string MoonBit writes. `to_duckdb_string` is that rule, and the renderer already
+    // uses it for a DOUBLE cell -- a CAST is the same conversion.
+    Double(d) => String(duckdb_double_string(d))
     // The exact types render their own digits; routing them through Double would lose them.
     HugeInt(v) => String(v.to_string())
     UHugeInt(v) => String(v.to_string())
@@ -1175,6 +1135,30 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
     // NULL struct value still makes the whole comparison NULL (the caller checks that first).
     (Struct(a), Struct(b)) => compare_struct_values(a, b)
     (Bool(a), Bool(b)) => if a == b { 0 } else if a { 1 } else { -1 }
+    // A BOOLEAN beside a VARCHAR compares by casting the TEXT to BOOLEAN, which is the
+    // direction DuckDB uses: `true = 'yes'` is true and `true = 'x'` is a conversion error
+    // rather than false. The reverse direction (casting the BOOLEAN to text) would answer
+    // `'1'` and `true` as different values, which the oracle does not do.
+    (Bool(a), String(b)) => {
+      let other = bool_of_text(b)
+      if a == other {
+        0
+      } else if a {
+        1
+      } else {
+        -1
+      }
+    }
+    (String(a), Bool(b)) => {
+      let other = bool_of_text(a)
+      if b == other {
+        0
+      } else if b {
+        1
+      } else {
+        -1
+      }
+    }
     (String(a), String(b)) => compare_strings(a, b)
     // BLOBs order bytewise, which is DuckDB's memcmp order: order by payload, never by the
     // rendered text. The element rule is measured on 2.0.1 (see blob_compare).
@@ -1440,34 +1424,6 @@ fn pow10_decimal(scale : Int32) -> @big.BigInt {
     result = result.mul(ten)
   }
   result
-}
-
-///|
-/// Exact DECIMAL -> BIGINT with DuckDB's half-away-from-zero rounding.
-///
-/// Never routes through Double: rounding a value that was never exactly representable is how
-/// `CAST(2.9 AS INTEGER)` silently becomes 2.
-fn decimal_to_int64(
-  unscaled : @big.BigInt,
-  scale : Int32,
-) -> Int64 raise EngineError {
-  let divisor = pow10_decimal(scale)
-  let quotient = unscaled.div(divisor)
-  let remainder = unscaled.sub(quotient.mul(divisor))
-  let twice = remainder.abs().mul(@big.BigInt::from_int64(2L))
-  let rounded = if twice.compare(divisor) >= 0 {
-    if unscaled.compare_int(0) < 0 {
-      quotient.add(@big.BigInt::from_int64(-1L))
-    } else {
-      quotient.add(@big.BigInt::from_int64(1L))
-    }
-  } else {
-    quotient
-  }
-  match (Some(@str.parse_int64(rounded.to_string())) catch { _ => None }) {
-    Some(value) => value
-    None => raise EngineError::Conversion(message="DECIMAL out of BIGINT range")
-  }
 }
 
 ///|

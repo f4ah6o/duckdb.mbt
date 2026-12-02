@@ -99,6 +99,90 @@ fn interval_two_digits(value : Int64) -> String {
 }
 
 ///|
+/// One Int64 as an exact BigInt, for a unit conversion factor.
+fn int64_bigint(value : Int64) -> @big.BigInt {
+  @big.BigInt::from_int64(value)
+}
+
+///|
+/// Convert an exact integer to Int64, or `None` when it does not fit.
+fn interval_bigint_to_int64(value : @big.BigInt) -> Int64? {
+  match (Some(@str.parse_int64(value.to_string())) catch { _ => None }) {
+    Some(parsed) => Some(parsed)
+    None => None
+  }
+}
+
+///|
+/// `quantity / 10^scale` truncated toward zero, or `None` when it does not fit an Int64.
+///
+/// Truncation toward zero is what makes the whole and the fractional part of a negative
+/// component share a sign, which is why `-1.5 DAY` is `-1 day -12:00:00`.
+fn interval_truncated(quantity : @big.BigInt, scale : Int32) -> Int64? {
+  let whole = if scale <= 0 {
+    quantity.mul(pow10_decimal(-scale))
+  } else {
+    quantity.div(pow10_decimal(scale))
+  }
+  interval_bigint_to_int64(whole)
+}
+
+///|
+/// The signed remainder `quantity - whole * 10^scale`: the component's fraction of its unit.
+fn interval_remainder(
+  quantity : @big.BigInt,
+  whole : Int64,
+  scale : Int32,
+) -> @big.BigInt {
+  if scale <= 0 {
+    @big.BigInt::from_int64(0L)
+  } else {
+    quantity.sub(int64_bigint(whole).mul(pow10_decimal(scale)))
+  }
+}
+
+///|
+/// `quantity * factor / 10^scale` rounded half away from zero, or `None` on overflow.
+///
+/// The rounding is exact on the digits the user wrote, and nearest-with-half-away-from-zero is
+/// measured, not assumed: `'1.9999999 SECOND'` is 2 seconds, `'0.0000000009 DAY'` is 78
+/// microseconds (77.76 rounds up) and `'-0.0000006 SECOND'` is -1 microsecond.
+fn interval_scaled_rounded(
+  quantity : @big.BigInt,
+  factor : Int64,
+  scale : Int32,
+) -> Int64? {
+  let scaled = quantity.mul(int64_bigint(factor))
+  let rounded = if scale <= 0 {
+    scaled.mul(pow10_decimal(-scale))
+  } else {
+    bigint_of_scaled_rounded(scaled, scale)
+  }
+  interval_bigint_to_int64(rounded)
+}
+
+///|
+/// A day quantity split into whole days and the microsecond value of its fraction.
+fn interval_split_days(
+  days_quantity : @big.BigInt,
+  scale : Int32,
+) -> (Int64, Int64)? {
+  let whole = match interval_truncated(days_quantity, scale) {
+    Some(value) => value
+    None => return None
+  }
+  let remainder = if scale <= 0 {
+    @big.BigInt::from_int64(0L)
+  } else {
+    days_quantity.sub(int64_bigint(whole).mul(pow10_decimal(scale)))
+  }
+  match interval_scaled_rounded(remainder, 86400000000L, scale) {
+    Some(micros) => Some((whole, micros))
+    None => None
+  }
+}
+
+///|
 /// The fractional-second digits with trailing zeros removed, so `.500000` prints as `.5`.
 fn interval_fraction_text(fraction : Int64) -> String {
   let mut text = fraction.to_string()
@@ -118,14 +202,15 @@ fn interval_fraction_text(fraction : Int64) -> String {
 /// The accepted grammar is deliberately narrower than DuckDB's:
 ///
 /// - an optional leading `@` (the PostgreSQL form DuckDB also accepts),
-/// - one or more `<integer> <unit>` components, where the unit is a year, month, week, day,
-///   hour, minute or second and its common aliases,
+/// - one or more `<quantity> <unit>` components, where the unit is a year, month, week, day,
+///   hour, minute or second and its common aliases, and the quantity may carry a decimal
+///   fraction that is applied to the NEXT SMALLER field (see `interval_split_days`),
 /// - one optional `HH:MM[:SS]` time component, either alone or after the units,
 /// - an optional trailing `ago`, which negates every field.
 ///
-/// Fractional quantities (`1.5 days`), the SQL-standard `1-2` form, and units this engine does
-/// not know are all refused rather than approximated. DuckDB 2.0.1 itself rejects `1-2` when
-/// cast from a string, so accepting it here would be a deviation, not compatibility.
+/// The SQL-standard `1-2` form and units this engine does not know are refused rather than
+/// approximated. DuckDB 2.0.1 itself rejects `1-2` when cast from a string, so accepting it
+/// here would be a deviation, not compatibility.
 pub fn parse_interval_literal(text : String) -> Interval? {
   let n = text.length()
   let mut i = 0
@@ -178,16 +263,31 @@ pub fn parse_interval_literal(text : String) -> Interval? {
     if i == digits_start {
       return None
     }
+    // A fractional quantity is a fraction of that UNIT, and DuckDB applies the fraction to the
+    // next smaller field: `1.5 DAY` is 12 hours, `1.5 MONTH` is 15 days, `1.5 YEAR` is 6 months.
+    // The digits and the scale are kept exactly and only the conversion to a field rounds.
+    let mut decimals = text[digits_start:i].to_owned()
+    let mut scale = 0
     if i < n && text[i] == '.' {
-      // A fractional quantity changes which field receives the remainder; not implemented.
-      return None
+      i = i + 1
+      let fraction_start = i
+      while i < n && is_interval_digit(text[i]) {
+        i = i + 1
+      }
+      let fraction = text[fraction_start:i].to_owned()
+      decimals = decimals + fraction
+      scale = fraction.length().to_int()
     }
-    let number = match
-      interval_try_parse_int64(text[digits_start:i].to_owned()) {
+    let number = match interval_try_parse_int64(decimals) {
       Some(parsed) => parsed
       None => return None
     }
     if i < n && text[i] == ':' {
+      if scale > 0 {
+        // `H:MM` with a fractional hour has no unit for its remainder; refused rather than
+        // guessed at.
+        return None
+      }
       // `HH:MM[:SS]`, with the hour already parsed and the sign not yet applied.
       i = i + 1
       let minute_start = i
@@ -255,7 +355,14 @@ pub fn parse_interval_literal(text : String) -> Interval? {
       components = components + 1
       continue
     }
-    let value = number * sign
+    // The exact quantity the component wrote: `quantity / 10^scale`. Keeping the digits means
+    // the fraction is applied to the value the user wrote, not to a re-parsed Double.
+    let magnitude = match
+      (Some(@str.parse_bigint(decimals, radix=10)) catch { _ => None }) {
+      Some(parsed) => parsed
+      None => return None
+    }
+    let quantity = if sign < 0L { magnitude.neg() } else { magnitude }
     while i < n && is_interval_space(text[i]) {
       i = i + 1
     }
@@ -274,67 +381,106 @@ pub fn parse_interval_literal(text : String) -> Interval? {
       None => return None
     }
     // Years and weeks are folded into the storage fields DuckDB uses: 12 months and 7 days.
+    // Each arm adds one field delta in exact arithmetic and then in the checked Int64 domain.
     match unit {
-      YearUnit => {
-        let scaled = match interval_checked_mul(value, 12L) {
+      YearUnit =>
+        // A fraction of a year becomes MONTHS, rounded to the nearest month; the residual
+        // fraction of that month is dropped (oracle: '1.1 YEAR' is 1 year 1 month with no
+        // days, and '1.9 YEAR' is 1 year 11 months).
+        match interval_scaled_rounded(quantity, 12L, scale) {
+          Some(delta) =>
+            months = match interval_checked_add(months, delta) {
+              Some(total) => total
+              None => return None
+            }
+          None => return None
+        }
+      MonthUnit => {
+        // Whole months stay months; only the FRACTION becomes days, at 30 days per month
+        // (oracle: '1.5 MONTH' is 1 month 15 days, '1.99 MONTH' is 1 month 29 days 16:48:00).
+        let whole = match interval_truncated(quantity, scale) {
+          Some(value) => value
+          None => return None
+        }
+        let remainder = interval_remainder(quantity, whole, scale)
+        months = match interval_checked_add(months, whole) {
           Some(total) => total
           None => return None
         }
-        months = match interval_checked_add(months, scaled) {
-          Some(total) => total
+        match interval_split_days(remainder.mul(int64_bigint(30L)), scale) {
+          Some(pair) => {
+            let (day_part, micros_part) = pair
+            days = match interval_checked_add(days, day_part) {
+              Some(total) => total
+              None => return None
+            }
+            micros = match interval_checked_add(micros, micros_part) {
+              Some(total) => total
+              None => return None
+            }
+          }
           None => return None
         }
       }
-      MonthUnit =>
-        months = match interval_checked_add(months, value) {
-          Some(total) => total
+      WeekUnit =>
+        // A week is seven days, fraction included: '1.5 WEEK' is 10 days 12:00:00.
+        match interval_split_days(quantity.mul(int64_bigint(7L)), scale) {
+          Some(pair) => {
+            let (day_part, micros_part) = pair
+            days = match interval_checked_add(days, day_part) {
+              Some(total) => total
+              None => return None
+            }
+            micros = match interval_checked_add(micros, micros_part) {
+              Some(total) => total
+              None => return None
+            }
+          }
           None => return None
         }
-      WeekUnit => {
-        let scaled = match interval_checked_mul(value, 7L) {
-          Some(total) => total
-          None => return None
-        }
-        days = match interval_checked_add(days, scaled) {
-          Some(total) => total
-          None => return None
-        }
-      }
       DayUnit =>
-        days = match interval_checked_add(days, value) {
-          Some(total) => total
+        // The fraction of a day is time: '0.999 DAY' is 23:58:33.6.
+        match interval_split_days(quantity, scale) {
+          Some(pair) => {
+            let (day_part, micros_part) = pair
+            days = match interval_checked_add(days, day_part) {
+              Some(total) => total
+              None => return None
+            }
+            micros = match interval_checked_add(micros, micros_part) {
+              Some(total) => total
+              None => return None
+            }
+          }
           None => return None
         }
-      HourUnit => {
-        let scaled = match interval_checked_mul(value, 3600000000L) {
-          Some(total) => total
+      HourUnit =>
+        match interval_scaled_rounded(quantity, 3600000000L, scale) {
+          Some(delta) =>
+            micros = match interval_checked_add(micros, delta) {
+              Some(total) => total
+              None => return None
+            }
           None => return None
         }
-        micros = match interval_checked_add(micros, scaled) {
-          Some(total) => total
+      MinuteUnit =>
+        match interval_scaled_rounded(quantity, 60000000L, scale) {
+          Some(delta) =>
+            micros = match interval_checked_add(micros, delta) {
+              Some(total) => total
+              None => return None
+            }
           None => return None
         }
-      }
-      MinuteUnit => {
-        let scaled = match interval_checked_mul(value, 60000000L) {
-          Some(total) => total
+      SecondUnit =>
+        match interval_scaled_rounded(quantity, 1000000L, scale) {
+          Some(delta) =>
+            micros = match interval_checked_add(micros, delta) {
+              Some(total) => total
+              None => return None
+            }
           None => return None
         }
-        micros = match interval_checked_add(micros, scaled) {
-          Some(total) => total
-          None => return None
-        }
-      }
-      SecondUnit => {
-        let scaled = match interval_checked_mul(value, 1000000L) {
-          Some(total) => total
-          None => return None
-        }
-        micros = match interval_checked_add(micros, scaled) {
-          Some(total) => total
-          None => return None
-        }
-      }
     }
     components = components + 1
   }

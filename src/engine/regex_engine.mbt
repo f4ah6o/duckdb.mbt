@@ -708,6 +708,13 @@ fn RePatternParser::parse_hex_escape(
       if digits > 8 {
         re_fail("invalid escape sequence: \\x")
       }
+      // The range is checked as the digits accumulate, not after the loop: eight hexadecimal
+      // digits overflow Int32, so \x{FFFFFFFF} wrapped to -1 and passed a check made on the
+      // final value, and a regular expression DuckDB rejects was accepted here. The first
+      // excess digit is well below the wrap point, so checking inside the loop cannot overflow.
+      if value > re_max_code_point {
+        re_fail("invalid escape sequence: \\x")
+      }
       self.pos = self.pos + 1
     }
     if self.at_end() || digits == 0 {

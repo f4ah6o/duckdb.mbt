@@ -1464,6 +1464,23 @@ fn parse_postfix(p : Parser) -> Expr {
 }
 
 ///|
+/// Parse the elements of a `[...]` / `ARRAY[...]` literal, with the opening bracket consumed.
+///
+/// Shared by both spellings so the two cannot disagree about grouping, nesting or the empty
+/// list. The closing bracket is expected here rather than by the caller.
+fn parse_list_literal_elements(p : Parser) -> Expr {
+  let elements : Array[Expr] = []
+  while !p.failed() && !p.at_kind(RBracket) {
+    elements.push(parse_expr(p))
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RBracket, "]")
+  ListLiteral(elements~)
+}
+
+///|
 /// Consume any `::type` casts and `.field` reads that follow an already-parsed operand.
 ///
 /// Split out of `parse_postfix` because a sign-folded numeric literal is produced by
@@ -1704,18 +1721,22 @@ fn parse_primary(p : Parser) -> Expr {
       p.expect_kind(RParen, ")")
       inner
     }
-    Ident(_) => parse_ident_or_keyword_primary(p)
+    Ident(name) =>
+      // `ARRAY[1, 2]` is DuckDB's second spelling of a list literal, and a bare `array` is a
+      // reserved word there, so the bracket always belongs to the literal: `CREATE TABLE
+      // t(array INTEGER[])` is a syntax error on 2.0.1 while `ARRAY[1] + ARRAY[2]` is
+      // `[1, 2]`. Without this arm `ARRAY` was read as a column name and the statement failed
+      // to parse at the following `[`.
+      if name.to_lower() == "array" && p.peek_at(1).kind == LBracket {
+        ignore(p.bump())
+        ignore(p.bump())
+        parse_list_literal_elements(p)
+      } else {
+        parse_ident_or_keyword_primary(p)
+      }
     LBracket => {
       ignore(p.bump())
-      let elements : Array[Expr] = []
-      while !p.failed() && !p.at_kind(RBracket) {
-        elements.push(parse_expr(p))
-        if !p.eat_kind(Comma) {
-          break
-        }
-      }
-      p.expect_kind(RBracket, "]")
-      ListLiteral(elements~)
+      parse_list_literal_elements(p)
     }
     LBrace => {
       ignore(p.bump())
@@ -2016,19 +2037,16 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       let name = word
       // Qualified reference: `table.column`.
       if p.eat_kind(Dot) {
-        // `t.*` is only meaningful as the root of a select item, and the select-item parser
-        // takes that shape before this expression parser sees it. Reaching here means the star
-        // is nested inside an expression, which DuckDB rejects: "STAR expression is only allowed
-        // as the root element of an expression". That is a binder error in DuckDB, so it is one
-        // here too, rather than a refusal that would turn a correctly rejected statement into a
-        // pass for the wrong reason.
+        // `t.*` is meaningful as the root of a select item, which the select-item parser takes
+        // before this expression parser sees it. It is ALSO legal in exactly one expression
+        // position -- `count(t.*)`, which DuckDB answers as `count(*)` -- so the shape is
+        // carried to the binder as a star-marked column reference rather than rejected here.
+        // Every other nested use is DuckDB's binder error "STAR expression is only allowed as the
+        // root element of an expression", and the binder raises it for this marker, so the
+        // statement is still rejected -- for the right reason and at the right stage.
         if p.at_kind(Star) {
-          p.fail(
-            EngineError::Binder(
-              message="STAR expression is only allowed as the root element of an expression. Use COLUMNS(*) instead.",
-            ),
-          )
-          return Column(name="", qualifier=None)
+          ignore(p.bump())
+          return Column(name="*", qualifier=Some(name))
         }
         match p.peek().kind {
           Ident(column) => {
@@ -3542,6 +3560,12 @@ fn parse_struct_pack(p : Parser) -> Expr {
 fn parse_struct_type(p : Parser) -> LogicalType {
   p.expect_kind(LParen, "(")
   let fields : Array[StructField] = []
+  // DuckDB rejects a repeated field name in the type constructor itself, before any value is
+  // involved (Binder Error: Duplicate type parameter a for type "STRUCT"), and it compares the
+  // names case-insensitively: STRUCT(a INT, A INT) reports the second spelling, A. Accepting the
+  // duplicate left two same-named fields in one type, so a field access could only resolve to
+  // the first -- a plausible wrong value instead of an error.
+  let seen : Array[String] = []
   while !p.failed() && !p.at_kind(RParen) {
     let name = match p.peek().kind {
       Ident(name) => {
@@ -3556,6 +3580,16 @@ fn parse_struct_type(p : Parser) -> LogicalType {
       }
     }
     let type_ = parse_type(p)
+    let folded = name.to_lower()
+    if seen.contains(folded) {
+      p.fail(
+        EngineError::Binder(
+          message="Duplicate type parameter " + name + " for type \"STRUCT\"",
+        ),
+      )
+    } else {
+      seen.push(folded)
+    }
     fields.push({ name, type_, })
     if !p.eat_kind(Comma) {
       break

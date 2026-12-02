@@ -10,14 +10,14 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=7638 pass=4353 mismatch=0 unsupported=3285 skip=3219
+SQLLOGICTEST judged=7638 pass=4351 mismatch=0 unsupported=3287 skip=3219
 SLTCORPUS files=366
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
 | `parse: expected an expression` | 1690 | 7 | `SELECT [1.0, 2.0] <-> [2.0, 4.0];` |
-| `scalar function` | 740 | 82 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
+| `scalar function` | 743 | 82 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
 | `parse: unexpected character '$'` | 111 | 6 | `PREPARE list_distance_operator AS SELECT $1::DOUBLE[] <-> $2::DOUBLE[];` |
 | `parse: unexpected trailing input` | 72 | 30 | `SELECT s COLLATE NOCASE AS s, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1` |
 | `CAST to or from LIST` | 58 | 1 | `SELECT '[12,13,14]'::INT[];` |
@@ -83,7 +83,6 @@ SLTCORPUS files=366
 | `list of FLOAT` | 1 | 1 | `SELECT list_unique([1::float, 'nan'::float, 'nan'::float]);` |
 | `MAP type` | 1 | 1 | `CREATE TABLE maps AS  SELECT * FROM (VALUES   (MAP([1], ['TGTA'])),   (MAP([1, 2], ['CGGT', 'CCTC'])),   (MAP([], [])),   (MAP([1, 2, 3], ['TCTA', NULL, 'CGGT']` |
 | `parse: empty subscript '[]' is not allowed` | 1 | 1 | `SELECT INTEGER[] '[1,2,3]';` |
-| `parse: expected :` | 1 | 1 | `SELECT array_length(ARRAY[1, 2, 3], 1)` |
 | `parse: expected :=` | 1 | 1 | `select (struct_pack(key_A=>'42'::double, key_B=>'DuckDB'::string)::VARCHAR)::STRUCT(key_A INT, key_B VARCHAR);` |
 | `parse: expected BY` | 1 | 1 | `SELECT "dest", mode() WITHIN GROUP (ORDER BY "arr_delay") AS "median_delay" FROM "flights" GROUP BY "dest"` |
 | `parse: expected END` | 1 | 1 | `CREATE TABLE many AS SELECT i % 3 AS g, CASE WHEN i = 1 THEN '-infinity'::TIMESTAMP WHEN i IN (399997, 399998) THEN 'infinity'::TIMESTAMP ELSE TIMESTAMP '2000-0` |
@@ -126,7 +125,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=7638, of which 3285 were refused. 3219 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=7638, of which 3287 were refused. 3219 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

@@ -1105,11 +1105,13 @@ test "interval values are stored, rendered and refused where unimplemented" {
     text_of(run(db, "select f1 from interval_tbl")),
     content="00:01:00 ; 05:00:00 ; 10 days ; 34 years ; 3 months ; -00:00:14 ; 1 day 02:03:04 ; 6 years ; 5 months ; 5 months 12:00:00",
   )
+  // A fractional quantity is a fraction of its unit, applied to the next smaller field; it is
+  // no longer refused. Checked against DuckDB 2.0.1.
+  inspect(
+    text_of(run(db, "select interval '1.5 days'")),
+    content="1 day 12:00:00",
+  )
   // Malformed text is a parse or conversion error, never a zero or a truncated value.
-  match db.execute("select interval '1.5 days'") {
-    Ok(_) => fail("a fractional interval literal must not be accepted")
-    Err(error) => inspect(error.category() is Parser, content="true")
-  }
   match db.execute("select interval '1-2'") {
     Ok(_) => fail("the SQL-standard year-month form must not be accepted")
     Err(error) => inspect(error.category() is Parser, content="true")

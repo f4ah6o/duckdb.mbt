@@ -224,7 +224,15 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
   match expr {
     Literal(value~, logical_type~) =>
       BLiteral(value, if logical_type == Null { Null } else { logical_type })
-    Column(name~, qualifier~) =>
+    Column(name~, qualifier~) => {
+      // A qualified star that reached binding is nested in an expression. `count(a.*)` is the
+      // one position where DuckDB accepts it, and the aggregate arm below handles that case
+      // before calling back here, so reaching this point means a use DuckDB rejects.
+      if name == "*" {
+        raise EngineError::Binder(
+          message="STAR expression is only allowed as the root element of an expression. Use COLUMNS(*) instead.",
+        )
+      }
       match find_in_schema(schema, name, qualifier~) {
         Some(index) => BColumn(index, schema.types[index])
         None =>
@@ -254,6 +262,7 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
               }
           }
       }
+    }
     Unary(op~, operand~) => {
       let inner = bind_expr(schema, operand)
       let inner_type = inner.bound_type()
@@ -483,13 +492,13 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       }
       // `is_histogram_other_bin(x)`: whether x is the sentinel value histogram() uses for its
       // "other" bucket. Oracle-checked against DuckDB 2.0.1, the sentinel is the type's MAXIMUM
-      // for the integral types and for DECIMAL(p,s) (10^p-1 at scale s); FLOAT/DOUBLE, DATE,
-      // TIMESTAMP, VARCHAR, BOOLEAN, BLOB, INTERVAL and LIST have no sentinel and always answer
-      // false; a NULL value answers NULL. The rule is DESUGARED into an equality against the
-      // sentinel rather than evaluated in the scalar registry, because the registry sees boxed
-      // values (127 is an Int whether it came from a TINYINT or a BIGINT) while the binder is
-      // where the argument's type is known. Three-valued equality then gives the NULL answer
-      // for free instead of as a second rule.
+      // for the integral types and for DECIMAL(p,s) (10^p-1 at scale s); a LIST's sentinel is the
+      // empty list; FLOAT/DOUBLE, DATE, TIMESTAMP, VARCHAR, BOOLEAN, BLOB, INTERVAL and STRUCT
+      // have no sentinel and always answer false; a NULL value answers NULL. The rule is
+      // DESUGARED into an equality against the sentinel rather than evaluated in the scalar
+      // registry, because the registry sees boxed values (127 is an Int whether it came from a
+      // TINYINT or a BIGINT) while the binder is where the argument's type is known.
+      // Three-valued equality then gives the NULL answer for free instead of as a second rule.
       if name.to_lower() == "is_histogram_other_bin" {
         if args.length() != 1 {
           raise EngineError::Binder(
@@ -572,6 +581,18 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
               Boolean,
             )
           }
+          // A LIST's sentinel is the EMPTY LIST, at every nesting depth and whatever the element
+          // type: measured on 2.0.1, `is_histogram_other_bin([]::INT[])`, `[]::INT[][]`,
+          // `[]::INT[][][]` and `[]::VARCHAR[][]` are all true, while a list HOLDING the
+          // element sentinel ([127::TINYINT]) is false. Desugared to `length(x) = 0`, whose
+          // three-valued result gives NULL for a NULL list for free.
+          List(_) =>
+            BBinary(
+              Eq,
+              BCall("length", [inner], BigInt),
+              BLiteral(Scalar::Int(0L), BigInt),
+              Boolean,
+            )
           // Every other type has no sentinel value, so no VALUE is the other bin -- but a NULL
           // value still answers NULL (DuckDB: is_histogram_other_bin(NULL::VARCHAR) is NULL),
           // which is why this is a CASE over NULL-ness rather than a plain `false`.
@@ -634,9 +655,55 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
           detail="DISTINCT keeps rows by value in scan order; an aggregate ORDER BY would need a second order, and this engine will not silently drop one",
         )
       }
-      let bound_arg = match arg {
-        Some(inner) => Some(bind_expr(schema, inner))
-        None => None
+      // `count(a.*)` is the ONE expression position where DuckDB accepts a qualified star, and it
+      // answers exactly `count(*)`: measured on 2.0.1, `count(t.*)` over a 1x3 cross join is 3,
+      // not 1, and over `(VALUES (1, NULL)) t(a, b)` it is 1 -- the row count, not a count of
+      // non-NULL columns. The qualifier is still validated, so `count(z.*)` keeps DuckDB's
+      // "Referenced table z not found!". Every other aggregate or modifier is DuckDB's binder
+      // error for a nested star, which is what makes `sum(t.*)` and `count(DISTINCT t.*)` stay
+      // rejected instead of quietly counting rows.
+      let star_qualifier = match arg {
+        Some(Column(name~, qualifier~)) =>
+          if name == "*" {
+            Some(qualifier)
+          } else {
+            None
+          }
+        _ => None
+      }
+      let bound_arg = match star_qualifier {
+        Some(qualifier) =>
+          if func == AggFunc::Count && !distinct {
+            match qualifier {
+              Some(_) =>
+                // The qualifier is validated only where the scope still knows its source names.
+                // The aggregate stage of the plan re-binds each item against a scope built from
+                // the input's column list, which carries no origins, so a missing qualifier is not
+                // observable there; the FROM-scope bind has already run and raised DuckDB's
+                // "Referenced table ... not found!" for an unknown source.
+                match schema.origins {
+                  Some(_) =>
+                    ignore(
+                      star_candidates(schema.names, schema.origins, qualifier),
+                    )
+                  None => ()
+                }
+              None =>
+                raise EngineError::Binder(
+                  message="STAR expression is only allowed as the root element of an expression. Use COLUMNS(*) instead.",
+                )
+            }
+            None
+          } else {
+            raise EngineError::Binder(
+              message="STAR expression is only allowed as the root element of an expression. Use COLUMNS(*) instead.",
+            )
+          }
+        None =>
+          match arg {
+            Some(inner) => Some(bind_expr(schema, inner))
+            None => None
+          }
       }
       let bound_extra = match extra {
         Some(inner) => Some(bind_expr(schema, inner))
@@ -647,6 +714,10 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         // Bound here as well as checked at execution: the binder is where DuckDB reports a
         // non-constant `k`, and it fails before any row is read.
         ignore(approx_top_k_count(approx_top_k_literal(bound_extra)))
+      }
+      match bound_arg {
+        Some(inner) => check_aggregate_argument_type(func, inner.bound_type())
+        None => ()
       }
       let result_type = aggregate_result_type(func, bound_arg)
       BAggregate(
@@ -1011,6 +1082,50 @@ fn aggregate_result_type_from(
         Some(type_) => type_
         None => BigInt
       }
+  }
+}
+
+///|
+/// Whether an aggregate accepts an argument of this type at all.
+///
+/// DuckDB resolves an aggregate by function-candidate lookup, so the argument type decides
+/// whether the call exists: `avg` has overloads for the numeric types and for INTERVAL and no
+/// others, which makes `AVG('hello')` a Binder error ("Could not choose a best candidate
+/// function") and `AVG(TRUE)` a Binder error ("No function matches ... avg(BOOLEAN)"). Binding
+/// a wide-open argument and letting the executor answer NULL or 1.0 turns a rejected query into
+/// a value, which no later check can catch. Types this engine refuses for a different, named
+/// reason (`AVG` over DATE/TIMESTAMP) are left to that refusal so its message is preserved.
+fn aggregate_argument_type_valid(
+  func : AggFunc,
+  arg_type : LogicalType,
+) -> Bool {
+  match func {
+    AggFunc::Avg =>
+      match arg_type {
+        Null | Unknown => true
+        _ =>
+          arg_type == Interval ||
+          is_temporal_type(arg_type) ||
+          arg_type.is_numeric()
+      }
+    _ => true
+  }
+}
+
+///|
+/// Reject an aggregate call whose argument type the aggregate has no overload for.
+fn check_aggregate_argument_type(
+  func : AggFunc,
+  arg_type : LogicalType,
+) -> Unit raise EngineError {
+  if !aggregate_argument_type_valid(func, arg_type) {
+    raise EngineError::Binder(
+      message="No function matches the given name and argument types '" +
+        aggregate_sql_name(func) +
+        "(" +
+        arg_type.sql_name() +
+        ")'. You might need to add explicit type casts.",
+    )
   }
 }
 
@@ -1455,6 +1570,28 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
         detail="unnest changes the NUMBER of result rows, so it is implemented only as a select-list item of its own; DuckDB refuses it anywhere else too, and this engine refuses it rather than expanding rows in a predicate or an expression",
       )
   }
+}
+
+///|
+/// Coerce a bound expression to BOOLEAN, as DuckDB's implicit cast does in a boolean context.
+///
+/// DuckDB accepts any numeric value and any VARCHAR where a condition is required, and the
+/// conversion is the ordinary CAST to BOOLEAN: a non-zero number is true (`WHERE 2` keeps the
+/// row) and a string must be one of the BOOLEAN spellings (`WHERE 'x'` is a conversion error).
+/// Requiring BOOLEAN outright refused `WHERE 1`, which is a legal query. An untyped NULL stays
+/// NULL: the predicate is then NULL and no row is kept, which is what `WHERE NULL` answers.
+fn coerce_to_boolean(
+  bound : BoundExpr,
+  context : String,
+) -> BoundExpr raise EngineError {
+  let ty = bound.bound_type()
+  if ty == Boolean || ty == LogicalType::Null {
+    return bound
+  }
+  if ty.is_numeric() || ty == Varchar {
+    return BCast(bound, Boolean)
+  }
+  raise EngineError::Binder(message=context + " must be BOOLEAN")
 }
 
 ///|

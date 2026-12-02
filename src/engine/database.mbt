@@ -850,6 +850,7 @@ fn execute_reference_relation(
   // as the planner does it: the two routes must turn the same star into the same list.
   let expanded_items = expand_star_items(
     source.names,
+    source.types,
     Some(source_origins),
     stmt.items,
   )
@@ -1152,10 +1153,14 @@ fn eval_values(
     types.push(unified)
     data.push(casted)
   }
+  // DuckDB names an unnamed VALUES column `col0`, `col1`, ... (measured on 2.0.1: `SELECT * FROM
+  // (VALUES (1,2))` reports col0 and col1, and `col0` is readable from a CTAS built that way).
+  // The previous `column1`, `column2` spelling made every query that reads `col0` from a
+  // VALUES-derived CTAS a binder error.
   let names = if column_names.length() == width {
     column_names
   } else {
-    Array::makei(width, fn(i) { "column" + (i + 1).to_string() })
+    Array::makei(width, fn(i) { "col" + i.to_string() })
   }
   Relation::from_columns(names, types, data)
 }
@@ -1202,13 +1207,10 @@ fn unify_types(types : Array[LogicalType]) -> LogicalType raise EngineError {
 fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError {
   // Bind before reading: an unknown column or a non-boolean predicate must fail before a single
   // row is touched, not halfway through a scan.
-  let bound = bind_expr(
-    { names: rel.names, types: rel.types, origins: None, },
-    predicate,
+  let bound = coerce_to_boolean(
+    bind_expr({ names: rel.names, types: rel.types, origins: None, }, predicate),
+    "WHERE condition",
   )
-  if bound.bound_type() != Boolean {
-    raise EngineError::Binder(message="WHERE condition must be BOOLEAN")
-  }
   let mask = eval_bound(rel, bound)
   let keep : Array[Int32] = []
   for i = 0; i < rel.row_count; i = i + 1 {
@@ -1325,7 +1327,7 @@ fn project(
   // answer the same query as the plan path rather than refusing the shape. `origins` is the FROM
   // clause's per-column qualifier, which is what a qualified star expands through; without it the
   // expansion cannot tell which source a column belongs to.
-  let items = expand_star_items(rel.names, origins, items)
+  let items = expand_star_items(rel.names, rel.types, origins, items)
   let schema : Schema = { names: rel.names, types: rel.types, origins, }
   let names : Array[String] = []
   let types : Array[LogicalType] = []
@@ -1380,7 +1382,7 @@ fn project_expanding(
   items : Array[SelectItem],
   origins~ : Array[String]? = None,
 ) -> Relation raise EngineError {
-  let items = expand_star_items(rel.names, origins, items)
+  let items = expand_star_items(rel.names, rel.types, origins, items)
   let schema : Schema = { names: rel.names, types: rel.types, origins, }
   let names : Array[String] = []
   let types : Array[LogicalType] = []
@@ -1513,14 +1515,18 @@ fn apply_limit(
 
 ///|
 /// Evaluate a LIMIT/OFFSET argument, which must be a non-negative integer constant.
+///
+/// A non-integer constant is CAST to BIGINT rather than refused, which is what DuckDB does:
+/// `LIMIT 1.25` keeps one row and `LIMIT 2.5` keeps three, because the literal `2.5` is a
+/// DECIMAL and DECIMAL-to-integer rounds half away from zero. Going through `cast_scalar` means
+/// the LIMIT rule is the CAST rule, so the two cannot drift apart; the previous code refused
+/// every non-INTEGER argument and lost those steps.
 fn const_int(expr : Expr, clause : String) -> Int32 raise EngineError {
   let column = eval_expr(Relation::unit(1), expr)
-  match column.value_at(0) {
+  match cast_scalar(column.value_at(0), column.logical_type, BigInt) {
     Int(i) =>
       if i < 0L {
-        raise EngineError::InvalidInput(
-          message=clause + " must not be negative",
-        )
+        raise EngineError::Binder(message="LIMIT/OFFSET cannot be negative")
       } else {
         i.to_int()
       }

@@ -123,6 +123,11 @@ fn bigint_of_scaled_rounded(
 /// optional decimal point (`.5` and `1.` are both numbers), an optional `e`/`E` exponent with
 /// its own sign and at least one digit, and nothing else. Only ASCII spaces are trimmed; a tab
 /// or newline inside the text makes it not a number (DuckDB rejects `'12\t'::BIGINT`).
+///
+/// A single `_` between two digits is a separator, not a value, and DuckDB accepts it in every
+/// numeric-string form: `'1_0'::DOUBLE` is 10, `'1_0.5'::DECIMAL(3,1)` is 10.5 and
+/// `'1_0e1'::DOUBLE` is 100 (all oracle-checked). A leading, trailing or doubled underscore is
+/// not a number.
 fn parse_decimal_parts(text : String) -> (Bool, @big.BigInt, Int32)? {
   let chars = trim_spaces(text).to_array()
   let n = chars.length()
@@ -136,18 +141,17 @@ fn parse_decimal_parts(text : String) -> (Bool, @big.BigInt, Int32)? {
     i = i + 1
   }
   let integer_start = i
-  while i < n && chars[i].is_ascii_digit() {
-    i = i + 1
-  }
-  let integer_digits = slice_chars(chars, integer_start, i)
+  let (integer_digits, integer_end) = scan_decimal_digits(
+    chars, integer_start, n,
+  )
+  i = integer_end
   let mut fraction_digits = ""
   if i < n && chars[i] == '.' {
     i = i + 1
     let fraction_start = i
-    while i < n && chars[i].is_ascii_digit() {
-      i = i + 1
-    }
-    fraction_digits = slice_chars(chars, fraction_start, i)
+    let (scanned, fraction_end) = scan_decimal_digits(chars, fraction_start, n)
+    fraction_digits = scanned
+    i = fraction_end
   }
   let digits_text = integer_digits + fraction_digits
   if digits_text.length() == 0 {
@@ -191,6 +195,41 @@ fn parse_decimal_parts(text : String) -> (Bool, @big.BigInt, Int32)? {
     return None
   }
   Some((negative, digits, power.to_int()))
+}
+
+///|
+/// Scan a run of ASCII digits that may carry single `_` separators between two digits.
+///
+/// The separator rules are DuckDB's: an underscore is ignored only when a digit precedes it and
+/// a digit follows it, so a leading, trailing or doubled underscore stops the run and leaves the
+/// rest of the text unconsumed -- which makes the whole string "not a number" instead of a
+/// partially read value.
+fn scan_decimal_digits(
+  chars : Array[Char],
+  start : Int32,
+  end : Int32,
+) -> (String, Int32) {
+  let sb = StringBuilder()
+  let mut i = start
+  let mut previous_was_digit = false
+  while i < end {
+    let c = chars[i]
+    if c.is_ascii_digit() {
+      sb.write_char(c)
+      previous_was_digit = true
+      i = i + 1
+      continue
+    }
+    if c == '_' &&
+      previous_was_digit &&
+      i + 1 < end &&
+      chars[i + 1].is_ascii_digit() {
+      i = i + 1
+      continue
+    }
+    break
+  }
+  (sb.to_string(), i)
 }
 
 ///|
@@ -375,5 +414,38 @@ fn decimal_unscaled_from_text(
       }
       Some(if negative { magnitude.neg() } else { magnitude })
     }
+  }
+}
+
+///|
+/// Parse a DOUBLE from DuckDB's numeric-string grammar, saturating where DuckDB saturates.
+///
+/// MoonBit's `parse_double` is correctly rounded inside DOUBLE's finite range and REFUSES an
+/// overflowing literal, while DuckDB turns one into infinity: `1e1000`, `1e309` and
+/// `1.7976931348623159e308` are `Infinity` on 2.0.1, and so is `'1e1000'::DOUBLE`. Refusing them
+/// is a wrong refusal, so the failure is classified instead of propagated.
+///
+/// The classification is not a guess: `parse_double` succeeds for every magnitude at or below
+/// DOUBLE's maximum (measured up to `1.7976931348623158e308`, which rounds to the maximum) and
+/// fails only above it, so a failure whose decimal exponent is at least 308 is an overflow.
+/// Underflow already saturates to zero in `parse_double` (`1e-400` is 0).
+fn parse_double_text(text : String) -> Double? {
+  match (Some(@str.parse_double(text)) catch { _ => None }) {
+    Some(value) => Some(value)
+    None =>
+      match parse_decimal_parts(text) {
+        None => None
+        Some((negative, digits, power)) =>
+          if digits.is_zero() {
+            Some(if negative { -0.0 } else { 0.0 })
+          } else {
+            let decimal_exponent = (decimal_digit_count(digits) + power - 1).to_int64()
+            if decimal_exponent >= 308L {
+              Some(if negative { -1.0 / 0.0 } else { 1.0 / 0.0 })
+            } else {
+              None
+            }
+          }
+      }
   }
 }

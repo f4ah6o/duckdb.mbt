@@ -52,8 +52,21 @@ test "interval text parser matches duckdb for the implemented forms" {
   // DuckDB 2.0.1 rejects this SQL-standard spelling when casting from a string, so accepting
   // it would be a deviation rather than compatibility.
   inspect(parsed_interval_text("1-2"), content="REFUSED")
-  // Fractional quantities need a remainder rule per field; refused rather than truncated.
-  inspect(parsed_interval_text("1.5 days"), content="REFUSED")
+  // A fraction of a unit is applied to the NEXT SMALLER field, in exact decimal arithmetic:
+  // 1.5 days is 12 hours, 1.5 months is 15 days and 1.5 years is 6 months. Every expectation
+  // here was checked against DuckDB 2.0.1, including the rounding direction.
+  inspect(parsed_interval_text("1.5 days"), content="1 day 12:00:00")
+  inspect(parsed_interval_text("1.5 months"), content="1 month 15 days")
+  inspect(parsed_interval_text("1.5 years"), content="1 year 6 months")
+  inspect(parsed_interval_text("1.5 seconds"), content="00:00:01.5")
+  inspect(parsed_interval_text("1.5 weeks"), content="10 days 12:00:00")
+  inspect(parsed_interval_text("1.5 hours"), content="01:30:00")
+  // The whole and the fraction of a negative quantity share a sign.
+  inspect(parsed_interval_text("-1.5 days"), content="-1 day -12:00:00")
+  inspect(parsed_interval_text("-1.5 seconds"), content="-00:00:01.5")
+  // The conversion rounds to the microsecond, half away from zero: 77.76 us becomes 78 us.
+  inspect(parsed_interval_text("0.0000000009 days"), content="00:00:00.000078")
+  inspect(parsed_interval_text("1.9999999 seconds"), content="00:00:02")
   inspect(parsed_interval_text("00:00:00.5"), content="REFUSED")
   inspect(parsed_interval_text("+1 day"), content="REFUSED")
   inspect(parsed_interval_text("1 fortnight"), content="REFUSED")

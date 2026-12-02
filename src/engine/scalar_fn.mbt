@@ -434,6 +434,14 @@ fn scalar_type_for_call(
           }
         // `round(NULL)` resolves to BIGINT, the default integer type, like the oracle.
         Null => BigInt
+        // DuckDB's `round` has signed-integer overloads (TINYINT..HUGEINT) and a DOUBLE one; an
+        // UNSIGNED argument is implicitly cast to a signed width, so its result type is not the
+        // argument's. Measured on 2.0.1: round(UTINYINT|USMALLINT|UINTEGER[, p]) is BIGINT,
+        // round(UBIGINT[, p]) is HUGEINT, and round(UHUGEINT[, p]) is DOUBLE -- there is no
+        // 128-bit unsigned overload at all, so the value converts to DOUBLE and rounds there.
+        UTinyInt | USmallInt | UInteger => BigInt
+        UBigInt => HugeInt
+        UHugeInt => Double
         ty =>
           if ty.is_numeric() {
             ty
@@ -865,24 +873,47 @@ fn scalar_type_for_call(
         _ => List(LogicalType::Null)
       }
     }
-    // CONCAT casts every argument to VARCHAR and ignores NULL. DuckDB has no CONCAT overload
-    // that takes a LIST: `concat([42], [84], 'str')` is rejected AT BIND TIME ("Cannot
-    // concatenate types INTEGER[], INTEGER[] and VARCHAR - an explicit cast is required"), so a
-    // list argument is a binder error rather than a rendered list. The apply arm keeps the same
-    // rejection for a direct caller.
+    // CONCAT has TWO overload families in DuckDB and the arguments select one. Every argument
+    // being a scalar casts it to VARCHAR and ignores NULL; any LIST argument selects the LIST
+    // form, which requires every other argument to be a LIST too (a NULL contributes nothing) and
+    // answers the concatenated list. Measured on 2.0.1: `concat([42])` is `[42]`,
+    // `concat([42], [84])` is `[42, 84]`, `concat([42], NULL)` is `[42]`, while
+    // `concat([42], 'x')` and `concat([42], [84], 'str')` are binder errors ("Cannot concatenate
+    // types INTEGER[], INTEGER[] and VARCHAR - an explicit cast is required"). Refusing every
+    // list argument lost the legal single- and multi-list forms.
     "concat" => {
+      // DuckDB has no zero-argument overload ("No function matches the given name and argument
+      // types 'concat()'"); answering the empty string there was a value the oracle refuses.
+      if arity == 0 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'concat()'. You might need to add explicit type casts.",
+        )
+      }
+      let mut has_list = false
       for ty in arg_types {
         match ty {
-          List(_) =>
-            raise EngineError::Binder(
-              message="Cannot concatenate types " +
-                ty.sql_name() +
-                " and VARCHAR - an explicit cast is required",
-            )
+          List(_) => has_list = true
           _ => ()
         }
       }
-      Varchar
+      if has_list {
+        let elements : Array[LogicalType] = []
+        for ty in arg_types {
+          match ty {
+            List(element) => elements.push(element)
+            Null => ()
+            _ =>
+              raise EngineError::Binder(
+                message="Cannot concatenate types " +
+                  concat_argument_type_list(arg_types) +
+                  " - an explicit cast is required",
+              )
+          }
+        }
+        List(list_element_type(elements))
+      } else {
+        Varchar
+      }
     }
     // TRIM/LTRIM/RTRIM take one VARCHAR, or a VARCHAR and a VARCHAR set of characters.
     // DuckDB 2.0.1 does not implicitly cast any of them.
@@ -1407,7 +1438,32 @@ fn scalar_type_for_call(
           )
       }
     }
-    "replace" => Varchar
+    // `replace(string, source, target)`: exactly THREE VARCHAR arguments. DuckDB has no
+    // one-, two- or four-argument overload and raises a Binder error for each, so answering
+    // NULL for `replace(1)` was a plausible value where the oracle refuses the call. NULL is
+    // accepted in any position (it is implicitly cast to VARCHAR) and the result is NULL.
+    "replace" => {
+      if arity != 3 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'replace(" +
+            "...)' with " +
+            arity.to_string() +
+            " arguments: replace takes a VARCHAR string, a VARCHAR source and a VARCHAR target",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          Varchar | Null | Unknown => ()
+          other =>
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types 'replace(...)': " +
+                other.sql_name() +
+                " is not implicitly cast to VARCHAR",
+            )
+        }
+      }
+      Varchar
+    }
     // `nextval`/`currval` are stateful and are resolved against the sequence catalog before
     // binding. This registry is pure and has no handle, so a call that reaches it unresolved is
     // refused explicitly rather than given a guessed value.
@@ -1756,6 +1812,21 @@ fn scalar_apply_typed(
                   None => Scalar::Null
                 }
             }
+          // UHUGEINT has no 128-bit unsigned `round`: DuckDB converts it to DOUBLE and rounds
+          // there, so `round(1::UHUGEINT, 0)` is the DOUBLE 1.0 ("1.0" as VARCHAR) and not NULL.
+          UHugeInt(v) =>
+            match precision {
+              None =>
+                match round_double_unary(v.to_double()) {
+                  Some(rounded) => Scalar::Double(rounded)
+                  None => Scalar::Null
+                }
+              Some(d) =>
+                match round_double_precision(v.to_double(), d) {
+                  Some(rounded) => Scalar::Double(rounded)
+                  None => Scalar::Null
+                }
+            }
           Decimal(unscaled, scale) =>
             match precision {
               None => Scalar::Decimal(round_decimal_unary(unscaled, scale), 0)
@@ -1778,29 +1849,28 @@ fn scalar_apply_typed(
         Some(v) => Scalar::Double(@math.floor(v))
         None => Scalar::Null
       }
-    "concat" => {
-      // DuckDB casts every argument of concat to VARCHAR and ignores NULL. Appending only the
-      // arguments that were ALREADY strings silently dropped the others: `concat('hello number ',
-      // 100::HUGEINT)` answered "hello number " instead of "hello number 100". The renderer is
-      // the same VARCHAR cast the engine uses elsewhere, so a HUGEINT, an UHUGEINT, a DECIMAL, a
-      // DOUBLE and a BOOLEAN all contribute their display text.
-      let mut out = ""
-      for value in args {
-        match value {
-          Null => ()
-          String(s) => out = out + s
-          // DuckDB has no concat(LIST, ...) overload, so a list argument is a binder error, not
-          // a rendered list. Rendering it would answer where DuckDB refuses.
-          List(_) =>
-            raise EngineError::NotSupported(
-              feature="concat with a LIST argument",
-              detail="DuckDB has no concat overload for LIST arguments",
-            )
-          other => out = out + other.to_duckdb_string()
+    "concat" =>
+      // The LIST overload concatenates the arguments' elements, exactly as `list_concat` does;
+      // the binder decided the result type, so the value follows it.
+      match result_type {
+        List(_) => list_concat_apply(args, result_type)
+        _ => {
+          // DuckDB casts every argument of concat to VARCHAR and ignores NULL. Appending only the
+          // arguments that were ALREADY strings silently dropped the others: `concat('hello number ',
+          // 100::HUGEINT)` answered "hello number " instead of "hello number 100". The renderer is
+          // the same VARCHAR cast the engine uses elsewhere, so a HUGEINT, an UHUGEINT, a DECIMAL, a
+          // DOUBLE and a BOOLEAN all contribute their display text.
+          let mut out = ""
+          for value in args {
+            match value {
+              Null => ()
+              String(s) => out = out + s
+              other => out = out + other.to_duckdb_string()
+            }
+          }
+          Scalar::String(out)
         }
       }
-      Scalar::String(out)
-    }
     "like operator" => like_value(args, false)
     "ilike operator" => like_value(args, true)
     "glob operator" => glob_value(args)
@@ -2325,6 +2395,18 @@ fn list_concat_apply(
         message="list_concat reached evaluation without a LIST result type",
       )
   }
+}
+
+///|
+/// Join a call's argument types the way DuckDB's "Cannot concatenate types ..." message does:
+/// comma-separated with ` and ` before the last.
+fn concat_argument_type_list(types : Array[LogicalType]) -> String {
+  let names = types.map(fn(t) { t.sql_name() })
+  if names.length() == 1 {
+    return names[0]
+  }
+  let head = names[:names.length() - 1].join(", ")
+  head + " and " + names[names.length() - 1]
 }
 
 ///|

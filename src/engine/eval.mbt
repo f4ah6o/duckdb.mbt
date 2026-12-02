@@ -86,6 +86,11 @@ pub fn binary_result_type(
                   "; DuckDB orders same-family elements and, for equality only, compares the rendered lists, which is not implemented",
               )
             }
+          (List(_), Null) | (Null, List(_)) =>
+            // An untyped NULL beside a LIST is SQL's ordinary NULL comparison: DuckDB answers
+            // NULL for both `NULL < [1]` and `[1] = NULL`, and the operand is never cast. The
+            // refusal below is about a CONCRETE non-list operand, which DuckDB rejects.
+            Boolean
           (List(_), _) | (_, List(_)) =>
             // DuckDB tries to cast the other operand to a LIST and fails ("Unimplemented type
             // for cast (INTEGER -> INTEGER[])"), so the statement is invalid rather than
@@ -421,6 +426,16 @@ fn comparable_non_list(left : LogicalType, right : LogicalType) -> Bool {
     true
   } else if left == Boolean && right == Boolean {
     true
+  } else if (left == Boolean && right.is_numeric()) ||
+    (right == Boolean && left.is_numeric()) {
+    // DuckDB casts the BOOLEAN side to the numeric type and compares numbers: `true = 1` is
+    // true, `true = 2` is false and `true = 1.5` is false, all measured on 2.0.1.
+    true
+  } else if (left == Boolean && right == Varchar) ||
+    (right == Boolean && left == Varchar) {
+    // The other direction: DuckDB casts the TEXT to BOOLEAN, so `true = 'yes'` is true and
+    // `true = 'x'` is a conversion error. See compare_scalars for the value rule.
+    true
   } else if left is Struct(_) && right is Struct(_) {
     // DuckDB compares structs field by field. This engine does that for two structs of the same
     // shape, and for the exact widening VALUES unification produces (a NULL field type beside
@@ -629,7 +644,21 @@ fn eval_arith_scalar(
         if b == 0.0 {
           raise EngineError::InvalidInput(message="division by zero")
         } else {
-          a - (a / b).trunc() * b
+          // DuckDB's `%` over DOUBLE is IEEE `fmod`, and fmod keeps the DIVIDEND's sign when
+          // the remainder is zero: `(-1.0) % 1.0` is `-0.0`, not `0.0` (measured on 2.0.1, where
+          // the text is "-0.0" and the value still compares equal to zero). Computing
+          // `a - trunc(a/b) * b` loses that sign because the subtraction of two equal values is
+          // +0.0 in round-to-nearest, so the zero case is restored from the dividend.
+          let remainder = a - (a / b).trunc() * b
+          if remainder == 0.0 {
+            if a < 0.0 || (a == 0.0 && 1.0 / a < 0.0) {
+              -0.0
+            } else {
+              0.0
+            }
+          } else {
+            remainder
+          }
         }
       _ =>
         raise EngineError::Internal(message="unreachable arithmetic operator")

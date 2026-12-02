@@ -612,10 +612,10 @@ fn plan_select_body(
   )
   let filtered = match stmt.where_ {
     Some(predicate) => {
-      let bound = bind_expr(source_schema, predicate)
-      if bound.bound_type() != Boolean {
-        raise EngineError::Binder(message="WHERE condition must be BOOLEAN")
-      }
+      let bound = coerce_to_boolean(
+        bind_expr(source_schema, predicate),
+        "WHERE condition",
+      )
       PFilter(PScan(source), bound)
     }
     None => PScan(source)
@@ -630,6 +630,7 @@ fn plan_select_body(
   // below sees ordinary expressions and only the bare `*` keeps its own rules.
   let expanded_items = expand_star_items(
     source_schema.names,
+    source_schema.types,
     source_schema.origins,
     stmt.items,
   )

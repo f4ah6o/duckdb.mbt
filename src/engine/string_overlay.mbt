@@ -278,6 +278,39 @@ fn substring_start_position(start : Int64, length : Int64) -> Int64 {
 }
 
 ///|
+/// DuckDB's own range check on a substring offset, measured on 2.0.1: the accepted offset range
+/// is [-4294967296, 4294967295], and a value outside it is an Out of Range Error rather than a
+/// clipped answer.
+fn substring_check_offset(offset : Int64) -> Unit raise EngineError {
+  if offset > 4294967295L {
+    raise EngineError::InvalidInput(
+      message="Substring offset outside of supported range (> 4294967295)",
+    )
+  }
+  if offset < -4294967296L {
+    raise EngineError::InvalidInput(
+      message="Substring offset outside of supported range (< -4294967296)",
+    )
+  }
+}
+
+///|
+/// DuckDB's own range check on a substring length, measured on 2.0.1: the accepted range is
+/// [-4294967296, 4294967295], checked after the offset.
+fn substring_check_length(length : Int64) -> Unit raise EngineError {
+  if length > 4294967295L {
+    raise EngineError::InvalidInput(
+      message="Substring length outside of supported range (> 4294967295)",
+    )
+  }
+  if length < -4294967296L {
+    raise EngineError::InvalidInput(
+      message="Substring length outside of supported range (< -4294967296)",
+    )
+  }
+}
+
+///|
 /// `substring(source, start [, count])`.
 ///
 /// Oracle-checked: the interval is `[start, start + count)` over 1-based code points when the
@@ -298,6 +331,11 @@ fn substring_value(args : Array[Scalar]) -> Scalar raise EngineError {
             message="substring was bound with a non-integer start",
           )
       }
+      // DuckDB checks both arguments against a 32-bit-signed-byte range before reading the
+      // string: the offset must be in [-2^32, 2^32-1] and so must the length. Outside that the
+      // call is an Out of Range Error, not a clipped answer -- accepting INT64_MIN as a length
+      // silently produced the whole string. The offset is checked first, as DuckDB does.
+      substring_check_offset(raw_start)
       let source_chars = source.to_array()
       let length = source_chars.length().to_int64()
       let position = substring_start_position(raw_start, length)
@@ -309,6 +347,7 @@ fn substring_value(args : Array[Scalar]) -> Scalar raise EngineError {
               message="substring was bound with a non-integer count",
             )
         }
+        substring_check_length(count)
         if count < 0L {
           (sat_add(position, count), position)
         } else {
