@@ -178,7 +178,11 @@ pub fn Database::stream(
       let blocking = stmt.order_by.length() > 0 ||
         stmt.offset is Some(_) ||
         from_is_derived ||
-        items_have_window(stmt.items)
+        items_have_window(stmt.items) ||
+        // A modified star is expanded against the source schema, which this pull-based path
+        // only sees after the scan; the plan path expands it before planning, so computing the
+        // result there and emitting it in chunks is the route that gives the same rows.
+        items_have_modified_star(stmt.items)
       let sorted : Relation? = if blocking {
         let logical = plan_select(self, stmt) catch {
           error => return Err(error)

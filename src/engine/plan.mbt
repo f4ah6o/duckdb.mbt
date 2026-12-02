@@ -219,7 +219,7 @@ fn contains_unnest(expr : Expr) -> Bool {
 fn items_have_unnest(items : Array[SelectItem]) -> Bool {
   for item in items {
     match item {
-      Star => ()
+      Star | StarExpr(..) => ()
       Item(expr~, ..) => if contains_unnest(expr) { return true }
     }
   }
@@ -521,7 +521,11 @@ fn plan_select_body(
   // Select-list aliases are expanded before anything binds the list: DuckDB makes an earlier
   // alias visible to later expressions in the same list, and doing it on the AST keeps every
   // consumer (projection, aggregate, ORDER BY) working with ordinary expressions.
-  let items = resolve_select_aliases(lift_windows(stmt.items, window_calls))
+  // A modified star (`* LIKE ...`, `* EXCLUDE (...)`, `COLUMNS(lambda ...)`) is expanded
+  // against the source schema before any other stage looks at the list, so every consumer
+  // below sees ordinary expressions and only the bare `*` keeps its own rules.
+  let expanded_items = expand_star_items(source_schema.names, stmt.items)
+  let items = resolve_select_aliases(lift_windows(expanded_items, window_calls))
   let aggregated = stmt.group_by.length() > 0 || items_have_aggregate(items)
   // `unnest` changes the number of result rows, so it becomes its own node. DuckDB expands
   // AFTER the grouping step; this engine does not implement that combination, so it refuses it
@@ -570,7 +574,7 @@ fn plan_select_body(
     // in GROUP BY" rule still belongs to the aggregate path, which knows the group list.
     for item in items {
       match item {
-        Star =>
+        Star | StarExpr(..) =>
           raise EngineError::NotSupported(
             feature="SELECT * with GROUP BY",
             detail="list the grouped columns explicitly in P2",
@@ -588,7 +592,7 @@ fn plan_select_body(
     let mut position = 0
     for item in items {
       match item {
-        Star =>
+        Star | StarExpr(..) =>
           for c = 0; c < source_schema.names.length(); c = c + 1 {
             plan_items.push({
               bound: BColumn(c, source_schema.types[c]),
@@ -809,7 +813,7 @@ fn projection_index_in_items(items : Array[SelectItem], expr : Expr) -> Int32? {
         if exprs_equivalent(target, expr) {
           return Some(index)
         }
-      Star => ()
+      Star | StarExpr(..) => ()
     }
     index = index + 1
   }
@@ -829,7 +833,7 @@ pub fn plan_output_names(plan : LogicalPlan) -> Array[String] raise EngineError 
       let mut position = 0
       for item in items {
         match item {
-          Star =>
+          Star | StarExpr(..) =>
             raise EngineError::NotSupported(
               feature="SELECT * with GROUP BY",
               detail="list the grouped columns explicitly in P2",
@@ -881,7 +885,7 @@ pub fn plan_output_types(
       let types : Array[LogicalType] = []
       for item in items {
         match item {
-          Star =>
+          Star | StarExpr(..) =>
             raise EngineError::NotSupported(
               feature="SELECT * with GROUP BY",
               detail="list the grouped columns explicitly in P2",
@@ -1467,7 +1471,7 @@ fn resolve_select_aliases(
   let resolved : Array[SelectItem] = []
   for item in items {
     match item {
-      Star => resolved.push(Star)
+      Star | StarExpr(..) => resolved.push(item)
       Item(expr~, as_name~) => {
         match as_name {
           Some(own_name) =>
@@ -1526,7 +1530,7 @@ fn resolve_group_aliases(
                   }
                 None => ()
               }
-            Star => ()
+            Star | StarExpr(..) => ()
           }
         }
         match found {
@@ -1573,7 +1577,7 @@ fn resolve_order_aliases(
                 }
                 found = Some(Column(name=output_name, qualifier=None))
               }
-            Star => ()
+            Star | StarExpr(..) => ()
           }
           position = position + 1
         }

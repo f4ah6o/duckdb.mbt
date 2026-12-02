@@ -685,8 +685,11 @@ fn execute_reference_relation(
   // refers to a placeholder column. `lift_windows` is a pure rewrite of the select list, not an
   // executor, so sharing it does not make this route depend on the plan.
   let window_calls : Array[WindowCall] = []
-  let items = lift_windows(stmt.items, window_calls)
   let source = build_source(db, stmt.from)
+  // A modified star is expanded against the source schema before windows are lifted, exactly
+  // as the planner does it: the two routes must turn the same star into the same list.
+  let expanded_items = expand_star_items(source.names, stmt.items)
+  let items = lift_windows(expanded_items, window_calls)
   let filtered = match stmt.where_ {
     Some(predicate) => apply_filter(source, predicate)
     None => source
@@ -996,7 +999,7 @@ fn unify_field_types(
 fn items_have_aggregate(items : Array[SelectItem]) -> Bool {
   for item in items {
     match item {
-      Star => ()
+      Star | StarExpr(..) => ()
       Item(expr~, ..) => if contains_aggregate(expr) { return true }
     }
   }
@@ -1009,6 +1012,9 @@ fn project(
   rel : Relation,
   items : Array[SelectItem],
 ) -> Relation raise EngineError {
+  // A modified star is expanded here too: this route is the reference executor, and it must
+  // answer the same query as the plan path rather than refusing the shape.
+  let items = expand_star_items(rel.names, items)
   let names : Array[String] = []
   let types : Array[LogicalType] = []
   // Projection keeps typed columns end to end. A star column is shared, not copied; an
@@ -1023,6 +1029,10 @@ fn project(
           types.push(rel.types[c])
           columns.push(rel.columns[c])
         }
+      StarExpr(..) =>
+        raise EngineError::Internal(
+          message="a modified star reached project() without expansion",
+        )
       Item(expr~, as_name~) => {
         // Bind once here rather than re-resolving names on every evaluation.
         let column = eval_bound(
@@ -1058,6 +1068,7 @@ fn project_expanding(
   rel : Relation,
   items : Array[SelectItem],
 ) -> Relation raise EngineError {
+  let items = expand_star_items(rel.names, items)
   let names : Array[String] = []
   let types : Array[LogicalType] = []
   let columns : Array[Column] = []
@@ -1072,6 +1083,10 @@ fn project_expanding(
           columns.push(rel.columns[c])
           expands.push(false)
         }
+      StarExpr(..) =>
+        raise EngineError::Internal(
+          message="a modified star reached project_expanding() without expansion",
+        )
       Item(expr~, as_name~) => {
         let name = match as_name {
           Some(value) => value

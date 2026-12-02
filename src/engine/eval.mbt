@@ -66,6 +66,28 @@ pub fn binary_result_type(
           detail="BIGNUM values are exact; +, -, *, /, // and % over them are not implemented",
         )
       }
+      // An untyped NULL beside an INTEGER takes the integer's type: oracle-checked against
+      // 2.0.1, typeof(NULL + 1) is INTEGER, typeof(NULL + 1::BIGINT) is BIGINT, and
+      // typeof(NULL + NULL) is BIGINT. Only the TYPE was missing here: eval_binary_scalar
+      // already answers NULL for any NULL operand, so the binder used to reject the legal query
+      // before evaluation. A NULL beside a floating or DECIMAL operand is a different rule --
+      // DuckDB types typeof(NULL + 1.5) as NULL, not as DECIMAL -- so it is refused by name
+      // instead of being given a plausible type this engine cannot justify.
+      if left == Null || right == Null {
+        if left == Null && right == Null {
+          return if op == Divide { Double } else { BigInt }
+        }
+        let other = if left == Null { right } else { left }
+        if other.is_integer() {
+          return if op == Divide { Double } else { other }
+        }
+        raise EngineError::NotSupported(
+          feature="arithmetic with an untyped NULL",
+          detail="an integer beside an untyped NULL is implemented; DuckDB's type rule for a NULL beside a " +
+            other.sql_name() +
+            " operand is not",
+        )
+      }
       if left.is_numeric() && right.is_numeric() {
         // A DECIMAL operand with a non-floating partner fixes the result type by DuckDB's
         // width/scale rules, and the exact value arithmetic lives in eval_arith_decimal.

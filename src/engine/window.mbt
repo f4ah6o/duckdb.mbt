@@ -123,7 +123,7 @@ fn contains_window(expr : Expr) -> Bool {
 fn items_have_window(items : Array[SelectItem]) -> Bool {
   for item in items {
     match item {
-      Star => ()
+      Star | StarExpr(..) => ()
       Item(expr~, ..) => if contains_window(expr) { return true }
     }
   }
@@ -143,7 +143,7 @@ fn lift_windows(
 ) -> Array[SelectItem] {
   items.map(fn(item) {
     match item {
-      Star => Star
+      Star | StarExpr(..) => item
       Item(expr~, as_name~) =>
         Item(expr=lift_window_expr(expr, found), as_name~)
     }
