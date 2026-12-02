@@ -569,6 +569,24 @@ fn execute_reference_select(
   db : Database,
   stmt : SelectStmt,
 ) -> QueryOutput raise EngineError {
+  let limited = execute_reference_relation(db, stmt)
+  {
+    names: limited.names,
+    types: limited.types,
+    chunks: relation_to_chunks(limited, db.vector_size),
+  }
+}
+
+///|
+/// The reference path's SELECT body, returning the relation instead of chunks.
+///
+/// Split out so a derived table is executed through the same AST-walking primitives as the query
+/// around it. Delegating it to the plan path would have made the reference route stop being an
+/// independent witness for exactly the queries that introduce a second execution boundary.
+fn execute_reference_relation(
+  db : Database,
+  stmt : SelectStmt,
+) -> Relation raise EngineError {
   if stmt.distinct {
     raise EngineError::NotSupported(
       feature="SELECT DISTINCT",
@@ -589,12 +607,7 @@ fn execute_reference_select(
   // ORDER BY resolves against the projected scope, so output aliases work. Sorting before
   // LIMIT is what makes `ORDER BY x LIMIT n` return the n smallest, not an arbitrary n.
   let ordered = apply_order_by(projected, stmt.order_by)
-  let limited = apply_limit(ordered, stmt.limit, stmt.offset)
-  {
-    names: limited.names,
-    types: limited.types,
-    chunks: relation_to_chunks(limited, db.vector_size),
-  }
+  apply_limit(ordered, stmt.limit, stmt.offset)
 }
 
 ///|
@@ -629,6 +642,12 @@ fn build_source(
           )
       }
     Some(ValuesRef(rows~, column_names~, ..)) => eval_values(rows, column_names)
+    Some(SubqueryRef(query~, as_name~, column_names~)) =>
+      derived_relation(
+        execute_reference_relation(db, resolve_sequences_in_select(db, query)),
+        as_name,
+        column_names,
+      )
   }
 }
 

@@ -129,6 +129,17 @@ pub(all) enum FromSource {
     as_name~ : String?,
     column_names~ : Array[String],
   )
+  /// A derived table: `( SELECT ... ) [AS] alias [(column, ...)]`.
+  ///
+  /// The inner query is planned and executed once, and its relation is exposed to the outer
+  /// query under `as_name` and `column_names`. It is deliberately **not** correlated: the inner
+  /// query cannot see the outer scope, so a reference to an outer column fails during binding
+  /// rather than being evaluated per outer row. `LATERAL` is refused at parse time by name.
+  SubqueryRef(
+    query~ : SelectStmt,
+    as_name~ : String?,
+    column_names~ : Array[String],
+  )
 }
 
 ///|

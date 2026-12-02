@@ -312,7 +312,7 @@ Attempting `arg_max` established this, and it cost a round to learn:
 |---|---|---|
 | `arg_max` / `approx_top_k` | the **relation**, to evaluate the key expression | `eval_aggregate` receives only the argument column and group rows |
 | `CREATE SEQUENCE` / `nextval` | the **database**, for per-row sequence state | the scalar registry is pure and receives no handle |
-| `subquery in FROM` | a **plan node** for a derived relation | the planner has no derived-relation node |
+| `subquery in FROM` | a **plan node** for a derived relation | the planner has no derived-relation node (landed without one; see below) |
 
 The first two are the same missing thing: an evaluation context threaded explicitly instead of each path
 receiving only the pieces it happened to need. `quantile_cont` worked because it needed only the
@@ -323,6 +323,12 @@ argument column, which is why it landed while these did not.
 exactly as it already evaluated the argument column -- and threads the resulting key *column* in.
 The payload sits on `Aggregate.extra`, not on `AggFunc`. `approx_top_k` remains open because it
 needs `ORDER BY` inside the call, which this route does not add.
+
+**Update:** `subquery in FROM` landed without a new plan node. `PlanSource` already had
+`SourceRelation` -- an already-materialised relation -- so a derived table is planned and executed
+once inside `build_plan_source` and becomes that relation; the outer query then runs unchanged.
+The reference route materialises it the same way through its own primitives, so it still witnesses
+the whole query instead of delegating the inner one to the plan.
 
 Also established: `AggFunc::ArgMax(Expr)` does **not** compile -- an `Expr` payload inside the `Expr`
 enum needs a trait the enum does not carry. `quantile_cont` sidestepped this by carrying a `Double`
@@ -470,6 +476,42 @@ pass 75 -> 80, unsupported 94 -> 89, mismatch 4 -> 4 (unchanged), skip 84 -> 84 
 five steps are the ones in `approx_quantile_decimal_scalar.test` that do not also ask for a LIST;
 `typeof` had to be implemented for two of them, and it is now answered at bind time from the type
 the binder already decided.
+
+## Derived tables: what the refusal was hiding
+
+`FROM ( SELECT ... ) [AS] alias [(col, ...)]` is now `FromSource::SubqueryRef`. It needed no new
+plan node: `PlanSource` already carried `SourceRelation`, so the planner executes the inner SELECT
+once, renames its output columns to the alias list, and the outer query reads it like a table.
+Both the plan route (`build_plan_source`) and the reference route (`build_source`) materialise it
+with their own primitives, so the reference route remains an independent witness. `Database::stream`
+treats it as a blocking source and emits the computed relation in chunks rather than refusing it.
+
+Refused by name, never guessed at:
+
+| Query shape | Why |
+|---|---|
+| `FROM LATERAL (SELECT ...)` | a correlated source: each row may read sources to its left |
+| `FROM ((SELECT ...))` | redundant parentheses; which level owns the alias would be a guess |
+| `t(a)` against a two-column query | the column-alias count must match the inner width |
+
+The inner query is planned against its own FROM clause only, so a reference to an outer column
+fails to bind. That is an explicit error, not one result per outer row; this engine has one FROM
+source per query, so there is no honest correlated case to implement yet.
+
+Measured effect on the ingested ratio, native target:
+
+```
+before  judged=173 pass=144 mismatch=0 unsupported=29 skip=84
+after   judged=173 pass=144 mismatch=0 unsupported=29 skip=84
+```
+
+The `subquery in FROM` bucket (3 steps) is gone, but **pass did not move**, and the reason matters
+more than the count: all three statements now parse their FROM clause and fail on something else
+inside the inner query. Two need `ORDER BY` inside `approx_top_k(...)`; the third needs a window
+function's `OVER (ORDER BY ...)`. Both are the same parser gap, which is why `parse: expected )`
+moved 5 -> 8. Ordered aggregates are **not** implemented at this commit, so the premise that these
+statements were blocked only by the derived table was wrong. They are now refused for what they
+actually need, which is the honest ordering for the next increment.
 
 ## Do these next, in this order
 

@@ -424,6 +424,57 @@ pub fn build_plan_source(
       }
     Some(ValuesRef(rows~, column_names~, ..)) =>
       SourceRelation(eval_values(rows, column_names))
+    // A derived table is computed once, here, and the rest of the plan reads it like any other
+    // materialised relation. It cannot be correlated: the inner query is planned against its own
+    // FROM clause only, so an outer column is an unknown column rather than an error discovered
+    // per row.
+    Some(SubqueryRef(query~, as_name~, column_names~)) =>
+      SourceRelation(
+        derived_relation(
+          execute_plan(plan_select(db, query)),
+          as_name,
+          column_names,
+        ),
+      )
+  }
+}
+
+///|
+/// Rename a materialised derived relation to the names its alias declares.
+///
+/// The parser cannot check the column-alias count: the inner query's width is only known once it
+/// has been planned. Refusing a mismatch here keeps `t(a, b)` from being accepted against a
+/// one-column query and then silently mislabelling it.
+fn derived_relation(
+  inner : Relation,
+  as_name : String?,
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  let width = inner.names.length()
+  let names = if column_names.length() == 0 {
+    inner.names
+  } else if column_names.length() == width {
+    column_names
+  } else {
+    let named = match as_name {
+      Some(name) => " '" + name + "'"
+      None => ""
+    }
+    raise EngineError::Binder(
+      message="derived table" +
+        named +
+        " declares " +
+        column_names.length().to_string() +
+        " column names but its query returns " +
+        width.to_string() +
+        " columns",
+    )
+  }
+  {
+    names,
+    types: inner.types,
+    columns: inner.columns,
+    row_count: inner.row_count,
   }
 }
 

@@ -121,10 +121,10 @@ test "errors are classified, not just text" {
     Err(error) => inspect(error.category() is NotSupported, content="true")
     Ok(_) => fail("expected an unsupported error")
   }
-  match db.execute("select * from (select 1) as s") {
-    Err(error) => inspect(error.category() is NotSupported, content="true")
-    Ok(_) => fail("expected a subquery NotSupported error")
-  }
+  // `FROM (SELECT ...)` used to be refused as "subquery in FROM"; derived tables are
+  // implemented, so this is now an ordinary query over the inner result. The remaining
+  // FROM-clause refusals (LATERAL, redundant parentheses) are covered by derived_wbtest.mbt.
+  inspect(text_of(run(db, "select * from (select 1) as s")), content="1")
 }
 
 ///|

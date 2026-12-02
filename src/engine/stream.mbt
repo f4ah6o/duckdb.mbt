@@ -166,7 +166,15 @@ pub fn Database::stream(
       // ORDER BY and OFFSET are both blocking: neither can decide what to emit until the input is
       // fully known. Both are computed once here through the bound plan path, which already applies
       // LIMIT and OFFSET, and the blocking emitter then slices the result.
-      let blocking = stmt.order_by.length() > 0 || stmt.offset is Some(_)
+      //
+      // A derived table is blocking for a different reason: the pull-based path reads a stored
+      // table row by row, and a derived relation is not stored anywhere. It is computed through
+      // the plan path once, then emitted in chunks, so a streamed derived table returns exactly
+      // the rows `execute` would return instead of being refused for how it is delivered.
+      let from_is_derived = stmt.from is Some(SubqueryRef(..))
+      let blocking = stmt.order_by.length() > 0 ||
+        stmt.offset is Some(_) ||
+        from_is_derived
       let sorted : Relation? = if blocking {
         let logical = plan_select(self, stmt) catch {
           error => return Err(error)
@@ -180,6 +188,8 @@ pub fn Database::stream(
       }
       let table_name = match stmt.from {
         Some(TableRef(name~, ..)) => name
+        // Never read: a derived table forces `blocking` above, so the result is already computed.
+        Some(SubqueryRef(..)) => ""
         Some(ValuesRef(..)) =>
           return Err(
             EngineError::NotSupported(
