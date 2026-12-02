@@ -54,9 +54,13 @@ pub fn materialise_source(PlanSource, Int32) -> Relation
 
 pub fn optimize_physical(PhysicalPlan) -> PhysicalPlan
 
+pub fn parse_date_literal(String) -> Int32?
+
 pub fn parse_numeric_literal(String) -> Result[(Scalar, LogicalType), EngineError]
 
 pub fn parse_sql(String) -> Result[Statement, EngineError]
+
+pub fn parse_timestamp_literal(String) -> Int64?
 
 pub fn plan_output_names(LogicalPlan) -> Array[String] raise EngineError
 

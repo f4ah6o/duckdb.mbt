@@ -303,3 +303,16 @@ test "dates and timestamps render as iso text" {
   inspect(timestamp_string(86400000000L), content="1970-01-02 00:00:00")
   inspect(timestamp_string(-1000000L), content="1969-12-31 23:59:59")
 }
+
+///|
+/// `DATE '...'` and `TIMESTAMP '...'` literals parse to the internal counts and render back as
+/// ISO text. The lookahead keeps `date` usable as a column name.
+test "date and timestamp literals" {
+  let db = Database::new()
+  inspect(text_of(run(db, "select date '1992-01-01'")), content="1992-01-01")
+  inspect(
+    text_of(run(db, "select timestamp '1970-01-02 03:04:05'")),
+    content="1970-01-02 03:04:05",
+  )
+  inspect(text_of(run(db, "select date '2024-02-29'")), content="2024-02-29")
+}
