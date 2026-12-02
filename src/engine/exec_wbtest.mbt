@@ -213,3 +213,29 @@ test "aggregates: counts, empty input, and NULL grouping keys" {
     content="1|3",
   )
 }
+
+///|
+/// Scalar function calls parse as calls rather than as a column plus trailing input.
+///
+/// Before the `Expr::Call` node existed, a name followed by `(` parsed as a column reference and
+/// the parenthesis was left over, which is how every function query was refused with
+/// "unexpected trailing input".
+test "scalar functions: parse, type and evaluate" {
+  let db = Database::new()
+  inspect(text_of(run(db, "select upper('abc')")), content="ABC")
+  inspect(text_of(run(db, "select lower('ABC')")), content="abc")
+  inspect(text_of(run(db, "select length('hello')")), content="5")
+  inspect(text_of(run(db, "select abs(-7)")), content="7")
+  inspect(text_of(run(db, "select coalesce(null, 42)")), content="42")
+}
+
+///|
+/// An unknown function is an explicit refusal that names what is supported.
+test "scalar functions: unknown name is refused, not guessed" {
+  let db = Database::new()
+  match db.execute("select not_a_function(1)") {
+    Ok(_) => fail("an unknown function must not execute")
+    Err(error) =>
+      inspect(error.message().contains("not implemented"), content="true")
+  }
+}

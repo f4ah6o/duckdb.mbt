@@ -1,8 +1,8 @@
 ///|
 /// Scalar function registry.
 ///
-/// Functions are data rather than a growing `match` in the evaluator, so adding one is a typing
-/// rule and an application rule, and an unknown name is an explicit refusal.
+/// Functions are data, not a growing `match` inside the evaluator: a name carries a typing rule
+/// and an application rule, and an unknown name is an explicit refusal rather than a parse error.
 
 ///|
 /// Result type of a scalar call, or an explicit refusal.
@@ -10,18 +10,32 @@ pub fn scalar_type(
   name : String,
   arg_types : Array[LogicalType],
 ) -> LogicalType raise EngineError {
+  let arity = arg_types.length()
   match name.to_lower() {
-    "upper" | "lower" =>
-      match first_arg(arg_types, name) {
+    "upper" | "lower" => {
+      if arity != 1 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="{name} takes exactly one argument",
+        )
+      }
+      match arg_types[0] {
         Varchar => Varchar
         _ =>
           raise EngineError::NotSupported(
             feature="scalar function",
-            detail="upper and lower take a VARCHAR argument",
+            detail="{name} takes a VARCHAR argument",
           )
       }
-    "length" =>
-      match first_arg(arg_types, name) {
+    }
+    "length" => {
+      if arity != 1 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="length takes exactly one argument",
+        )
+      }
+      match arg_types[0] {
         Varchar | Blob => BigInt
         _ =>
           raise EngineError::NotSupported(
@@ -29,43 +43,47 @@ pub fn scalar_type(
             detail="length takes a VARCHAR or BLOB argument",
           )
       }
-    "abs" =>
-      if first_arg(arg_types, name).is_numeric() {
-        first_arg(arg_types, name)
+    }
+    "abs" => {
+      if arity != 1 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="abs takes exactly one argument",
+        )
+      }
+      if arg_types[0].is_numeric() {
+        arg_types[0]
       } else {
         raise EngineError::NotSupported(
           feature="scalar function",
           detail="abs takes a numeric argument",
         )
       }
-    "coalesce" =>
-      let mut found = Null
+    }
+    "coalesce" => {
+      let mut found : LogicalType = LogicalType::Null
       for ty in arg_types {
-        if found == Null && ty != Null {
+        if found == LogicalType::Null && ty != LogicalType::Null {
           found = ty
         }
       }
       found
+    }
     other =>
       raise EngineError::NotSupported(
         feature="scalar function",
-        detail="{other} is not implemented; supported: upper, lower, length, abs, coalesce",
+        detail=other +
+          " is not implemented; supported: upper, lower, length, abs, coalesce",
       )
   }
 }
 
 ///|
-/// First argument type, refusing a call with no arguments.
-fn first_arg(arg_types : Array[LogicalType], name : String) -> LogicalType {
-  if arg_types.length() == 0 {
-    abort("{name} needs at least one argument")
-  }
-  arg_types[0]
-}
-
-///|
 /// Apply a scalar function to one row's already-evaluated arguments.
-pub fn scalar_apply(name : String, args : Array[Scalar]) -> Scalar raise EngineError {
+pub fn scalar_apply(
+  name : String,
+  args : Array[Scalar],
+) -> Scalar raise EngineError {
   match name.to_lower() {
     "upper" =>
       match args[0] {
@@ -90,18 +108,26 @@ pub fn scalar_apply(name : String, args : Array[Scalar]) -> Scalar raise EngineE
         Float(v) => Scalar::Float(if v < 0.0F { -v } else { v })
         _ => Scalar::Null
       }
-    "coalesce" =>
+    "coalesce" => {
+      let mut out = Scalar::Null
+      let mut taken = false
       for value in args {
-        match value {
-          Null => ()
-          _ => return value
+        if !taken {
+          match value {
+            Null => ()
+            _ => {
+              out = value
+              taken = true
+            }
+          }
         }
       }
-      Scalar::Null
+      out
+    }
     other =>
       raise EngineError::NotSupported(
         feature="scalar function",
-        detail="{other} is not implemented",
+        detail=other + " is not implemented",
       )
   }
 }

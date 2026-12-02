@@ -22,6 +22,8 @@ pub(all) enum BoundExpr {
   BBinary(BinaryOp, BoundExpr, BoundExpr, LogicalType)
   BCast(BoundExpr, LogicalType)
   BIsNull(BoundExpr, Bool)
+  /// A scalar call with resolved arguments and a decided result type.
+  BCall(String, Array[BoundExpr], LogicalType)
   /// Aggregates bind for typing, but are executed by the aggregate path.
   BAggregate(AggFunc, BoundExpr?, Bool, LogicalType)
 }
@@ -36,6 +38,7 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BBinary(_, _, _, type_) => type_
     BCast(_, type_) => type_
     BIsNull(_, _) => Boolean
+    BCall(_, _, type_) => type_
     BAggregate(_, _, _, type_) => type_
   }
 }
@@ -77,6 +80,11 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
     }
     Cast(expr~, target~) => BCast(bind_expr(schema, expr), target)
     IsNull(expr~, negated~) => BIsNull(bind_expr(schema, expr), negated)
+    Call(name~, args~) => {
+      let bound = args.map(a => bind_expr(schema, a))
+      let types = bound.map(b => b.bound_type())
+      BCall(name, bound, scalar_type(name, types))
+    }
     Aggregate(func~, arg~, distinct~) => {
       let bound_arg = match arg {
         Some(inner) => Some(bind_expr(schema, inner))
@@ -134,6 +142,19 @@ fn aggregate_result_type(func : AggFunc, arg : BoundExpr?) -> LogicalType {
 pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError {
   match expr {
     BColumn(index, _) => rel.columns[index]
+    BCall(name, args, type_) => {
+      let columns = args.map(a => eval_bound(rel, a))
+      let rows = rel.row_count
+      let out : Array[Scalar] = Array::make(rows, Scalar::Null)
+      for i = 0; i < rows; i = i + 1 {
+        let values : Array[Scalar] = []
+        for c in columns {
+          values.push(c.value_at(i))
+        }
+        out[i] = scalar_apply(name, values)
+      }
+      column_from_scalars(type_, out)
+    }
     BLiteral(value, type_) =>
       column_from_scalars(type_, Array::make(rel.row_count, value))
     BIsNull(inner, negated) => {
