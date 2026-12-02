@@ -85,6 +85,29 @@ The cost is that it means writing a per-type transpose (`Int32`, `Int64`, `Doubl
 cases once. Duplicating them is how two type-switch tables drift apart, so do it by extracting the
 fill logic from `column_from_scalars` rather than writing a second copy.
 
+### The literal is materialised as a full column, and that is the bottleneck
+
+`eval_bound`'s `BLiteral` arm builds
+
+```
+column_from_scalars(type_, Array::make(rel.row_count, value))
+```
+
+so `a > 50000` allocates **100 000 copies of 50000** and fills a typed array from them before
+the comparison runs. `a % 3 = 0` does it twice: once for the 3, once for the 0.
+
+This was found by trying to make the read path cheaper and measuring almost no change (1-2%),
+which ruled out the conversion and pointed here. A cached typed-column experiment was written,
+measured and reverted for that reason.
+
+The fix is to keep the literal a scalar: in `BBinary`, when one operand is `BLiteral`, evaluate
+only the other side and loop over its typed array with the constant, flipping `Lt`/`Gt` when the
+literal is on the left. The existing `binary_column_fast` cannot help, because it runs *after*
+both operands are already columns -- the allocation has happened by then.
+
+Expected gain: the predicate is most of the remaining 4.1 ms, and this removes an allocation per
+literal per query.
+
 ## Do these next, in this order
 
 1. **Resumable scan.** The bounded filter re-reads overlapping prefixes because the scan cannot
