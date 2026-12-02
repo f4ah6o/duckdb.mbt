@@ -449,8 +449,9 @@ fn approx_top_k_literal(extra : BoundExpr?) -> Scalar raise EngineError {
 /// Validate and bind an aggregate's own `ORDER BY`.
 ///
 /// DuckDB accepts `ORDER BY` on every aggregate. This engine accepts it where the answer cannot
-/// depend on it, uses it where it is the point (`approx_top_k`), and refuses it by name where
-/// honouring it is not implemented -- never silently dropping a clause the user wrote:
+/// depend on it, HONOURS it where it changes the answer and can be applied exactly (SUM, AVG and
+/// `approx_top_k`), and refuses it by name where honouring it is not implemented -- never
+/// silently dropping a clause the user wrote:
 ///
 /// - COUNT, MIN, MAX, QUANTILE_CONT and APPROX_QUANTILE are decided by the multiset alone, so the
 ///   clause is provably a no-op and is accepted for compatibility.
