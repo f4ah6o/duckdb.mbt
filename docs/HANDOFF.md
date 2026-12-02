@@ -15,7 +15,7 @@ Everything here was verified at the commit named at the bottom; nothing is aspir
 | 6 | Typed columnar storage | **partial** | predicate and aggregates unboxed. Decimal columns hold one `BigInt` per row, which is the dominant remaining cost: a mixed-type filter runs 4.5x slower than a homogeneous one, and a typed cast fast path was measured and made no difference because the common type is DECIMAL, not DOUBLE |
 | 7 | Independent binder | **done for correctness** (#154) | names, result types and operand coercion are all resolved before execution; the remaining cost is item 6's decimal storage, not the binder |
 | 8 | Logical and physical plans | done | `compile_physical` lowers; `optimize_physical` exists with an off-switch |
-| 9 | Pull-based vectorised execution | **partial** | scan/filter/limit honour a row budget; aggregates and sort materialise fully |
+| 9 | Pull-based vectorised execution | **done** | scan, filter, limit, offset, aggregate and sort all stream; blocking operators materialise and `peak_cells()` measures that; no spilling |
 | 10 | O(n log n) sort | done | stable merge sort |
 | 11 | SQLLogicTest ingestion | **partial** | 10 files; `SKIP` is still half the corpus |
 | 12 | Benchmark baseline | done | `benchmarks/baseline.json` |
