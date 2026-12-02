@@ -52,3 +52,41 @@ test "column: date and timestamp keep their logical identity" {
   )
   inspect(ts.value_at(0) is Timestamp(_), content="true")
 }
+
+///|
+/// Appending to a column must preserve the existing window and place the new values after it.
+///
+/// This is what lets a table keep typed storage as authoritative instead of recording rows that
+/// have to be converted again on every read.
+test "column: append extends a windowed column" {
+  let data = ColumnData::Int32([1, 2, 3, 4])
+  let column = Column::from_data(LogicalType::Integer, data)
+  // Start from a view so the append has to respect an existing offset.
+  let window = column.slice(1, 2)
+  let grown = window.append([Scalar::Int(9L), Scalar::Null])
+  inspect(grown.row_count(), content="4")
+  inspect(grown.value_at(0).to_canonical_string(), content="2")
+  inspect(grown.value_at(1).to_canonical_string(), content="3")
+  inspect(grown.value_at(2).to_canonical_string(), content="9")
+  inspect(grown.value_at(3).is_null(), content="true")
+  // The source window is untouched.
+  inspect(window.row_count(), content="2")
+  inspect(window.value_at(0).to_canonical_string(), content="2")
+}
+
+///|
+/// Appending keeps NULLs where they were, including the ones carried from the window.
+test "column: append keeps earlier nulls" {
+  let validity = ValidityBitmap::all_valid(3)
+  validity.set(1, false)
+  let column = Column::from_data_with_validity(
+    LogicalType::Integer,
+    ColumnData::Int32([5, 6, 7]),
+    validity,
+  )
+  let grown = column.append([Scalar::Int(8L)])
+  inspect(grown.value_at(0).to_canonical_string(), content="5")
+  inspect(grown.value_at(1).is_null(), content="true")
+  inspect(grown.value_at(2).to_canonical_string(), content="7")
+  inspect(grown.value_at(3).to_canonical_string(), content="8")
+}

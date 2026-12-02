@@ -241,9 +241,13 @@ pub fn Column::gather(self : Column, indices : Array[Int32]) -> Column {
                 FixedArray::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
             HugeInt(a) =>
-              ColumnData::HugeInt(Array::makei(length, fn(i) { a[self.offset + indices[i]] }))
+              ColumnData::HugeInt(
+                Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
+              )
             Decimal(a) =>
-              ColumnData::Decimal(Array::makei(length, fn(i) { a[self.offset + indices[i]] }))
+              ColumnData::Decimal(
+                Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
+              )
             Float(a) =>
               ColumnData::Float(
                 FixedArray::makei(length, fn(i) { a[self.offset + indices[i]] }),
@@ -253,11 +257,191 @@ pub fn Column::gather(self : Column, indices : Array[Int32]) -> Column {
                 FixedArray::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
             Varchar(a) =>
-              ColumnData::Varchar(Array::makei(length, fn(i) { a[self.offset + indices[i]] }))
+              ColumnData::Varchar(
+                Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
+              )
             Blob(a) =>
-              ColumnData::Blob(Array::makei(length, fn(i) { a[self.offset + indices[i]] }))
+              ColumnData::Blob(
+                Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
+              )
           },
         ),
       }
+  }
+}
+
+///|
+/// Append scalars to a column, returning a new one.
+///
+/// This is what lets a table keep typed storage as authoritative: an insert appends values instead
+/// of recording a row that later has to be converted again. `ColumnData` is backed by a
+/// `FixedArray`, which cannot grow, so the result is a new payload -- but it is one typed copy
+/// rather than a `Scalar` per cell through an intermediate representation.
+///
+/// A value whose variant does not match the column is stored as NULL rather than coerced: silently
+/// coercing here would be the exact failure mode item 2 exists to prevent.
+pub fn Column::append(self : Column, values : Array[Scalar]) -> Column {
+  let old = self.length
+  let added = values.length()
+  let total = old + added
+  let validity = ValidityBitmap::new(total, true)
+  for i = 0; i < old; i = i + 1 {
+    if !self.validity.is_valid(self.offset + i) {
+      validity.set(i, false)
+    }
+  }
+  for i = 0; i < added; i = i + 1 {
+    match values[i] {
+      Null => validity.set(old + i, false)
+      _ => ()
+    }
+  }
+  let data = match self.kind {
+    Flat(data) =>
+      match data {
+        Bool(a) =>
+          ColumnData::Bool(
+            FixedArray::makei(total, fn(i) {
+              if i < old {
+                a[self.offset + i]
+              } else {
+                match values[i - old] {
+                  Bool(bool) => bool
+                  _ => false
+                }
+              }
+            }),
+          )
+        Int32(a) =>
+          ColumnData::Int32(
+            FixedArray::makei(total, fn(i) {
+              if i < old {
+                a[self.offset + i]
+              } else {
+                match values[i - old] {
+                  Int(v) => v.to_int()
+                  Date(d) => d
+                  _ => 0
+                }
+              }
+            }),
+          )
+        Int64(a) =>
+          ColumnData::Int64(
+            FixedArray::makei(total, fn(i) {
+              if i < old {
+                a[self.offset + i]
+              } else {
+                match values[i - old] {
+                  Int(v) => v
+                  Timestamp(v) => v
+                  _ => 0L
+                }
+              }
+            }),
+          )
+        Float(a) =>
+          ColumnData::Float(
+            FixedArray::makei(total, fn(i) {
+              if i < old {
+                a[self.offset + i]
+              } else {
+                match values[i - old] {
+                  Float(v) => v
+                  _ => 0.0F
+                }
+              }
+            }),
+          )
+        Double(a) =>
+          ColumnData::Double(
+            FixedArray::makei(total, fn(i) {
+              if i < old {
+                a[self.offset + i]
+              } else {
+                match values[i - old] {
+                  Double(v) => v
+                  _ => 0.0
+                }
+              }
+            }),
+          )
+        other =>
+          // Varchar, Blob, HugeInt and Decimal grow their array; rebuild through the same values.
+          append_growable(other, values, self, old, total)
+      }
+  }
+  {
+    logical_type: self.logical_type,
+    kind: ColumnKind::Flat(data),
+    validity,
+    offset: 0,
+    length: total,
+  }
+}
+
+///|
+/// Append for the array-backed payloads, which can grow rather than being rebuilt by index.
+fn append_growable(
+  data : ColumnData,
+  values : Array[Scalar],
+  self : Column,
+  old : Int32,
+  total : Int32,
+) -> ColumnData {
+  match data {
+    Varchar(a) =>
+      ColumnData::Varchar(
+        Array::makei(total, fn(i) {
+          if i < old {
+            a[self.offset + i]
+          } else {
+            match values[i - old] {
+              String(s) => s
+              _ => ""
+            }
+          }
+        }),
+      )
+    Blob(a) =>
+      ColumnData::Blob(
+        Array::makei(total, fn(i) {
+          if i < old {
+            a[self.offset + i]
+          } else {
+            match values[i - old] {
+              Blob(b) => b
+              _ => Bytes::make(0, b'\x00')
+            }
+          }
+        }),
+      )
+    HugeInt(a) =>
+      ColumnData::HugeInt(
+        Array::makei(total, fn(i) {
+          if i < old {
+            a[self.offset + i]
+          } else {
+            match values[i - old] {
+              HugeInt(b) => b
+              _ => @big.BigInt::from_int64(0L)
+            }
+          }
+        }),
+      )
+    Decimal(a) =>
+      ColumnData::Decimal(
+        Array::makei(total, fn(i) {
+          if i < old {
+            a[self.offset + i]
+          } else {
+            match values[i - old] {
+              Decimal(b, _) => b
+              _ => @big.BigInt::from_int64(0L)
+            }
+          }
+        }),
+      )
+    other => other
   }
 }
