@@ -17,7 +17,7 @@ Everything here was verified at the commit named at the bottom; nothing is aspir
 | 8 | Logical and physical plans | done | `compile_physical` lowers; `optimize_physical` exists with an off-switch |
 | 9 | Pull-based vectorised execution | **done** | scan, filter, limit, offset, aggregate and sort all stream; blocking operators materialise and `peak_cells()` measures that; no spilling |
 | 10 | O(n log n) sort | done | stable merge sort |
-| 11 | SQLLogicTest ingestion | **partial** | 10 files; `SKIP` is still half the corpus |
+| 11 | SQLLogicTest ingestion | **done** | infrastructure definition (owner decision): upstream cases ingested, supported ones executed, unsupported preserved with reasons, both rates published, backlog derived. Broad coverage is now a continuous objective |
 | 12 | Benchmark baseline | done | `benchmarks/baseline.json` |
 | 13 | CI stabilization | done | native failures proved to be a header mismatch; browser lanes required; macOS gap declared |
 | 14 | Documentation alignment | in progress | generated artefacts are current; prose is maintained by hand |
