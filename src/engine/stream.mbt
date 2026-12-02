@@ -115,7 +115,7 @@ fn ChunkStream::next_aggregate_chunk(
   let result = match self.result {
     Some(value) => value
     None => {
-      let source = build_source(
+      let (source, _) = build_source(
         self.db,
         Some(TableRef(name=self.table, as_name=None)),
       )

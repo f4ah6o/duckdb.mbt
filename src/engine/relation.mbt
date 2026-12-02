@@ -368,7 +368,9 @@ pub fn column_from_scalars(
       )
     // A struct row is stored positional; the field names already live in the column's type, so
     // repeating them per row would be a second copy of the schema that could drift.
-    Struct(_) =>
+    // A TUPLE row is positional too, so it shares the STRUCT payload and stores the same
+    // field-value arrays; the declared type is what says the fields have no names.
+    Struct(_) | Tuple(_) =>
       ColumnData::Struct(Array::makei(n, fn(i) { values[i].struct_values() }))
     // A VARIANT keeps each row's boxed value: its run-time type is part of the value, so there
     // is no per-column storage class to normalise it into.

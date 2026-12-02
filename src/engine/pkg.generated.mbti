@@ -12,7 +12,7 @@ pub fn binary_result_type(BinaryOp, LogicalType, LogicalType) -> LogicalType rai
 
 pub fn bind_expr(Schema, Expr) -> BoundExpr raise EngineError
 
-pub fn build_plan_source(Database, FromSource?) -> PlanSource raise EngineError
+pub fn build_plan_source(Database, FromSource?) -> (PlanSource, Array[String]) raise EngineError
 
 pub fn cast_scalar(Scalar, LogicalType, LogicalType) -> Scalar raise EngineError
 
@@ -376,6 +376,7 @@ pub(all) enum LogicalType {
   Interval
   List(LogicalType)
   Struct(Array[StructField])
+  Tuple(Array[LogicalType])
   Variant
   Null
   Unknown
@@ -483,6 +484,7 @@ pub(all) enum Scalar {
   List(Array[Scalar])
   Bignum(@bigint.BigInt)
   Struct(Array[(String, Scalar)])
+  Tuple(Array[Scalar])
   Variant(Scalar)
 }
 pub fn Scalar::decimal_of_text(String, Int32) -> Self
@@ -495,6 +497,7 @@ pub fn Scalar::to_duckdb_string(Self) -> String
 pub(all) struct Schema {
   names : Array[String]
   types : Array[LogicalType]
+  origins : Array[String]?
 }
 
 pub(all) enum SelectItem {
@@ -547,6 +550,7 @@ pub(all) enum StarFilter {
 }
 
 pub(all) struct StarSpec {
+  qualifier : String?
   filter : StarFilter?
   exclude : Array[String]
   replace : Array[(String, Expr)]

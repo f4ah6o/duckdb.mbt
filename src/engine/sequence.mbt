@@ -364,6 +364,7 @@ fn resolve_sequences_in_star_spec(
     replace.push((name, resolve_sequence_expr(db, expr)))
   }
   {
+    qualifier: spec.qualifier,
     filter,
     exclude: spec.exclude,
     replace,

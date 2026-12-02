@@ -65,7 +65,6 @@ fn missing_scalar_feature(name : String) -> String {
     // These four are not string/number scalar functions at all: a call is the syntax they are
     // written with, not their implementation cost, so they get their own root causes.
     "try" => "TRY(expr) error handling"
-    "row" => "ROW constructor"
     "current_setting" => "current_setting"
     "to_aggregate_state" => "aggregate state functions"
     _ => "scalar function"
@@ -98,15 +97,21 @@ fn missing_scalar_detail(name : String) -> String {
     // scan's zonemaps after filter propagation, which this engine does not model.
     "stats" =>
       "stats is answered at bind time for a constant argument; this path has no argument value, and DuckDB's statistics for a column come from the scan's zonemaps after filter propagation, which this engine does not model"
-    // Corrected against 2.0.1: ROW(...) as a VALUE is a TUPLE, not a STRUCT
-    // (typeof(ROW(1, 2)) is TUPLE(INTEGER, INTEGER) and it displays as [1, 2]), so the missing
-    // type is TUPLE, not STRUCT. The ROW(...) TYPE spelling is a STRUCT and is implemented.
-    "row" =>
-      "the ROW constructor produces a TUPLE value (typeof is TUPLE(INTEGER, INTEGER) and it displays as [1, 2]); this engine implements the ROW type spelling as STRUCT but has no TUPLE value type"
+    // ROW(...) is implemented (a TUPLE value), so there is no missing-capability sentence for
+    // it; the ROW(...) TYPE spelling stays a STRUCT, exactly as in DuckDB.
     "try" =>
       "TRY(expr) needs error interception on a sub-expression; this engine has no such node"
+    // MEASURED on the pinned 2.0.1 oracle, kept as the evidence for refusing rather than
+    // modelling: typeof(to_aggregate_state(1, 'sum', ['DECIMAL(38,2)'])) is AGGREGATE_STATE, but
+    // the VALUE is the aggregate's own accumulator -- for sum over a DECIMAL it is the unscaled
+    // HUGEINT, which the C API reports as a HUGEINT column -- and finalize divides it by
+    // 10^scale and range-checks it against the DECIMAL width (unscaled 10^38 overflows
+    // DECIMAL(38,2), 38 nines does not). Reproducing that for ONE aggregate and ONE argument
+    // shape would pass the three corpus steps while claiming an aggregate-state TYPE this engine
+    // does not have: every other aggregate's state is its own private memory (a hash table, a
+    // sort buffer, a distinct set), and none of that is modelled here. Refused by name instead.
     "to_aggregate_state" =>
-      "to_aggregate_state produces an aggregate state value; this engine has no state type"
+      "to_aggregate_state produces an aggregate state value; this engine has no state type (measured: typeof is AGGREGATE_STATE, the value is the aggregate's internal accumulator -- a HUGEINT for sum over DECIMAL, which finalize divides by 10^scale and range-checks)"
     // The observed values are kept as evidence for whoever has the 2.0.1 source: hash(NULL) is
     // 13787848793156543929 (= 0xbf58476d1ce4e5b9) for every type; hash(0) and hash(0.0) are 0;
     // hash([1]) equals hash(1) and is 4717996019076358352; hash([]) equals hash(NULL);
@@ -626,6 +631,17 @@ fn scalar_type_for_call(
       Varchar
     }
     "typeof" => Varchar
+    // ROW(...) is DuckDB's TUPLE constructor: an anonymous, positional value whose type names the
+    // ARGUMENT types. There is no name to resolve, so the rule is the argument list itself; a
+    // zero-argument ROW() is a binder error in DuckDB as well.
+    "row" =>
+      if arity == 0 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'row()'",
+        )
+      } else {
+        Tuple(arg_types.copy())
+      }
     // Fuzzy string distance. DuckDB 2.0.1 binds these only for VARCHAR arguments -- an INTEGER
     // argument is a binder error, not an implicit cast -- and its answer is BIGINT counted in
     // Unicode code points (oracle: levenshtein('🦆','a') = 1).
@@ -1581,6 +1597,10 @@ fn scalar_apply_typed(
             detail="equi_width_bins needs its bound LIST result type",
           )
       }
+    // ROW(...) builds a TUPLE from the argument values in order. The binder decided the type, so
+    // the value is just the positional payload -- a NULL argument stays NULL rather than making
+    // the whole tuple NULL, which is what `ROW(NULL, 2)` answers.
+    "row" => Scalar::Tuple(args.copy())
     "upper" | "ucase" =>
       match args[0] {
         String(s) => Scalar::String(case_map_string(s, true))

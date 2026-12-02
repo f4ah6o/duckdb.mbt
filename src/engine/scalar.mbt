@@ -96,6 +96,10 @@ pub(all) enum Scalar {
   /// disagrees with its declared type shows up as a visibly mis-ordered struct instead of
   /// being masked by the value's own names.
   Struct(Array[(String, Scalar)])
+  /// SQL TUPLE: the field values in order, with no names. `ROW(1, 2)` produces one; DuckDB
+  /// displays it as `(1, 2)` and treats it as a distinct type from a STRUCT with the same
+  /// fields, though the two cast to each other positionally.
+  Tuple(Array[Scalar])
   /// SQL VARIANT: a dynamically typed value.
   ///
   /// The engine produces one from `STATS(expr)` (wrapping the statistics it computed for a
@@ -158,6 +162,10 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
       })
       .join(", ") +
       "}"
+    // A tuple renders positionally, with no field names: (1, 2). DuckDB writes a trailing
+    // comma for a one-element tuple (ROW(1)::VARCHAR is "(1,)"), which is what keeps it
+    // distinguishable from a parenthesised scalar.
+    Tuple(values) => tuple_display_string(values)
     Variant(inner) => variant_display_string(inner)
   }
 }
@@ -204,9 +212,25 @@ fn list_element_string(value : Scalar) -> String {
       })
       .join(", ") +
       "}"
+    // A TUPLE element is positional and unquoted, so a list of tuples prints
+    // [(1, 1), (2, 2)] -- the corpus's list_value_nested_lists.test value.
+    Tuple(values) => tuple_display_string(values)
     // A VARIANT element renders as the value it carries, with the variant's own nested rule
     // (sorted keys, quoted temporal elements) applied by variant_nested_string.
     Variant(inner) => variant_nested_string(inner)
+  }
+}
+
+///|
+/// Render a TUPLE value the way DuckDB displays one: positionally, in field order, with the
+/// nested element rules of `list_element_string`, and a trailing comma when there is exactly
+/// one field (`ROW(1)::VARCHAR` is `(1,)` on 2.0.1).
+fn tuple_display_string(values : Array[Scalar]) -> String {
+  let parts = values.map(fn(value) { list_element_string(value) })
+  if parts.length() == 1 {
+    "(" + parts[0] + ",)"
+  } else {
+    "(" + parts.join(", ") + ")"
   }
 }
 
@@ -529,6 +553,10 @@ pub fn struct_row(
 /// of one per row.
 pub fn Scalar::struct_values(self : Scalar) -> Array[Scalar] {
   match self {
+    // A TUPLE is positional with no names, so its field values are exactly what a positional
+    // column payload stores; sharing this accessor is what lets a TUPLE column reuse the STRUCT
+    // payload instead of adding a second row-major nested storage class.
+    Tuple(values) => values
     Struct(fields) => {
       let values : Array[Scalar] = []
       for field in fields {

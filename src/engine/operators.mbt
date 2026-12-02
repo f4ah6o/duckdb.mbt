@@ -295,6 +295,7 @@ fn eval_shift_scalar(
 ///|
 /// Result type of `@>`, `<@` and `&&`, which are BOOLEAN predicates over two LISTs.
 fn list_operator_result_type(
+  op : BinaryOp,
   left : LogicalType,
   right : LogicalType,
 ) -> LogicalType raise EngineError {
@@ -303,14 +304,50 @@ fn list_operator_result_type(
     (List(_), Null) | (Null, List(_)) => Boolean
     (Null, Null) => Boolean
     _ =>
-      raise EngineError::NotSupported(
-        feature="list containment over a non-LIST operand",
-        detail="operands are " +
+      // Measured on 2.0.1: every pair without two LISTs is REJECTED, and DuckDB's own wording
+      // is a binder error -- "No function matches the given name and argument types
+      // '&&(INTEGER_LITERAL, INTEGER[])'" -- including `1 && 2`. A VARCHAR operand reaches a
+      // conversion error instead ("Type VARCHAR with value 'hello' can't be cast to the
+      // destination type INTEGER[]"), which is still an error rather than an answer, so the
+      // binder error is what this engine reports for the whole family. It is a rejection, not
+      // a refusal: claiming the feature is missing would turn `select 'hello' && l1` from a
+      // correctly rejected statement into a pass for the wrong reason.
+      raise EngineError::Binder(
+        message="No function matches the given name and argument types '" +
+          list_operator_symbol(op) +
+          "(" +
           left.sql_name() +
-          " and " +
+          ", " +
           right.sql_name() +
-          "; DuckDB has no overload for this pair",
+          ")'",
       )
+  }
+}
+
+///|
+/// The symbol DuckDB prints for a LIST containment operator, used only in the binder error above.
+fn list_operator_symbol(op : BinaryOp) -> String {
+  match op {
+    ListOverlaps => "&&"
+    ListContains => "@>"
+    ListContainedBy => "<@"
+    _ => "?"
+  }
+}
+
+///|
+/// The symbol DuckDB prints for an arithmetic operator, used only in the binder errors that report
+/// an operator with no overload. It covers every operator that reaches those errors; the fallback
+/// is unreachable because the callers match on the arithmetic operators first.
+fn arithmetic_operator_symbol(op : BinaryOp) -> String {
+  match op {
+    Add => "+"
+    Subtract => "-"
+    Multiply => "*"
+    Divide => "/"
+    IntDivide => "//"
+    Modulo => "%"
+    _ => "?"
   }
 }
 
@@ -355,5 +392,40 @@ fn eval_concat_scalar(left : Scalar, right : Scalar) -> Scalar {
       List(out)
     }
     _ => String(left.to_duckdb_string() + right.to_duckdb_string())
+  }
+}
+
+///|
+/// `list + list`: DuckDB's list concatenation through the `+` operator. It is the same rule as
+/// `||` for two lists, and a NULL side contributes nothing (`[1, 2] + NULL` is `[1, 2]`, which is
+/// what `list_concat` answers too). The binder has already refused every other shape, so a
+/// non-LIST operand here is an internal error rather than a value.
+fn eval_list_plus(left : Scalar, right : Scalar) -> Scalar raise EngineError {
+  match (left, right) {
+    (List(a), List(b)) => {
+      let out : Array[Scalar] = []
+      for value in a {
+        out.push(value)
+      }
+      for value in b {
+        out.push(value)
+      }
+      List(out)
+    }
+    (List(a), Null) => List(a.copy())
+    (Null, List(b)) => List(b.copy())
+    _ =>
+      raise EngineError::Internal(
+        message="list concatenation received an operand that is not a list",
+      )
+  }
+}
+
+///|
+/// Whether a scalar is a LIST value, for the `+` dispatch above.
+fn is_list_value(value : Scalar) -> Bool {
+  match value {
+    List(_) => true
+    _ => false
   }
 }

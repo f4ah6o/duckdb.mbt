@@ -126,6 +126,11 @@ pub(all) enum LogicalType {
   /// positional -- field values in field order -- while the names live here in the type, which
   /// is what keeps one chunk from repeating every field name for every row.
   Struct(Array[StructField])
+  /// SQL TUPLE: an anonymous, positional sequence of types. It is DuckDB's `ROW(...)` VALUE
+  /// type and is NOT a STRUCT: its fields have no names, it spells as TUPLE(INTEGER, INTEGER),
+  /// it renders as (1, 2), and a cast to STRUCT(a ..., b ...) is positional. Field extraction by
+  /// name from a TUPLE is rejected by DuckDB, so there is no name to carry here.
+  Tuple(Array[LogicalType])
   /// SQL VARIANT: DuckDB's dynamically typed value, whose run-time type is part of the VALUE
   /// rather than of this type.
   ///
@@ -199,6 +204,11 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
       .map(fn(field) { field.name + " " + field.type_.nested_name() })
       .join(", ") +
       ")"
+    // A TUPLE names only its ELEMENT types, positionally: typeof(ROW(1, 2)) is
+    // TUPLE(INTEGER, INTEGER). A NULL element type is quoted, exactly as it is inside STRUCT and
+    // LIST (oracle: typeof(ROW(NULL, 2)) is TUPLE("NULL", INTEGER)).
+    Tuple(types) =>
+      "TUPLE(" + types.map(fn(type_) { type_.nested_name() }).join(", ") + ")"
     // DuckDB spells the dynamically typed value's type VARIANT, whatever it holds: typeof of a
     // VARIANT is VARIANT at every level of field extraction.
     Variant => "VARIANT"

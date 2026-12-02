@@ -610,8 +610,9 @@ fn cast_to_varchar(value : Scalar) -> Scalar raise EngineError {
     Decimal(unscaled, scale) =>
       String(decimal_canonical_string(unscaled, scale))
     // A STRUCT becomes exactly the text a struct column displays, which is what DuckDB's
-    // CAST to VARCHAR produces for a nested value: {'a': 1, 'b': x}.
-    Struct(_) => String(value.to_duckdb_string())
+    // CAST to VARCHAR produces for a nested value: {'a': 1, 'b': x}. A TUPLE renders
+    // positionally the same way ((1, 2)), including the one-field trailing comma.
+    Struct(_) | Tuple(_) => String(value.to_duckdb_string())
     // DATE, TIMESTAMP and every unit-specific or zone-aware temporal value render through their
     // own display rule, which is exactly what CAST(value AS VARCHAR) means in DuckDB.
     Date(_) | Timestamp(_) | Temporal(..) => String(value.to_duckdb_string())
@@ -710,6 +711,63 @@ pub fn cast_scalar(
     // (cast_to_varchar), so it falls through to the target dispatch below instead of being
     // refused.
     (Struct(_), Varchar) => ()
+    // A TUPLE casts POSITIONALLY: to another tuple of the same width, or to a STRUCT of the
+    // same width (DuckDB: ROW(1, 2)::STRUCT(a INTEGER, b INTEGER) answers {'a': 1, 'b': 2}).
+    // Every element goes through the scalar cast, so an element conversion this engine refuses
+    // stays refused instead of being approximated.
+    (Tuple(from_types), Tuple(to_types)) =>
+      if from != target {
+        // A NULL tuple stays NULL: a list of ROW(...) may hold NULL elements, and turning one
+        // into an empty value would be a wrong answer.
+        if value is Null {
+          return Null
+        }
+        let values = tuple_cast_values(
+          value,
+          from_types.length(),
+          to_types.length(),
+        )
+        return Scalar::Tuple(
+          Array::makei(values.length(), fn(i) raise EngineError {
+            cast_scalar(values[i], from_types[i], to_types[i])
+          }),
+        )
+      }
+    (Tuple(from_types), Struct(fields)) => {
+      if value is Null {
+        return Null
+      }
+      let values = tuple_cast_values(
+        value,
+        from_types.length(),
+        fields.length(),
+      )
+      return Scalar::Struct(
+        Array::makei(values.length(), fn(i) raise EngineError {
+          let field = fields[i]
+          (field.name, cast_scalar(values[i], from_types[i], field.type_))
+        }),
+      )
+    }
+    (Struct(fields), Tuple(to_types)) => {
+      let values = value.struct_values()
+      if values.length() != to_types.length() {
+        raise tuple_size_mismatch(values.length(), to_types.length())
+      }
+      return Scalar::Tuple(
+        Array::makei(values.length(), fn(i) raise EngineError {
+          cast_scalar(values[i], fields[i].type_, to_types[i])
+        }),
+      )
+    }
+    // A TUPLE to VARCHAR is the display conversion, so it falls through to cast_to_varchar like
+    // a STRUCT does; every other pair is refused by name.
+    (Tuple(_), Varchar) => ()
+    (Tuple(_), _) | (_, Tuple(_)) =>
+      raise EngineError::NotSupported(
+        feature="CAST to or from TUPLE",
+        detail="a tuple casts positionally to another tuple or to a STRUCT of the same width; every other target is not implemented",
+      )
     (Struct(_), _) | (_, Struct(_)) =>
       raise EngineError::NotSupported(
         feature="CAST to or from STRUCT",
@@ -872,8 +930,13 @@ pub fn cast_scalar(
           detail="only the identity cast is implemented; a struct cast would have to align fields by name, which is not implemented",
         )
       // Unreachable: the VARIANT target is decided at the top of cast_scalar, before the
-      // LIST/STRUCT rules. The arm keeps the dispatch total and fails loudly if that invariant
-      // breaks, rather than answering a value that was never encoded.
+      // LIST/STRUCT rules, and every TUPLE target by the positional cast rules there. These
+      // arms keep the dispatch total and fail loudly if that invariant breaks, rather than
+      // answering a value that was never converted.
+      Tuple(_) =>
+        raise EngineError::Internal(
+          message="a CAST to TUPLE bypassed the positional cast rule",
+        )
       Variant =>
         raise EngineError::Internal(
           message="a CAST to VARIANT bypassed the variant cast rule",
@@ -1073,12 +1136,26 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
       raise EngineError::Internal(
         message="a VARIANT operand reached the comparison uncoerced",
       )
-    // DuckDB orders lists lexicographically. That rule is not implemented, and sorting or MIN/MAX
-    // must not fall back to comparing text, so a list operand is refused by name.
+    // Two lists compare lexicographically, with the SAME nested rule STRUCT uses: a NULL element
+    // is equal to another NULL element and sorts after every non-NULL value, and a list that is a
+    // prefix of the other is smaller. Measured on 2.0.1: `[NULL] = [NULL]` is true,
+    // `[NULL] < [1]` is false, `[1] < [NULL]` is true, `[1,2] < [1,2,3]` is true and
+    // `[] < [1]` is true. The comparison of two ELEMENT values is the ordinary scalar rule, so
+    // numeric element types compare exactly across widths.
+    (List(a), List(b)) => compare_list_values(a, b)
+    // A TUPLE compares positionally with the same nested rule: a NULL element equals another
+    // NULL element and sorts after every non-NULL one, and the shorter tuple is smaller
+    // (oracle: ROW(1, 2) < ROW(1, NULL) is true, ROW(1, NULL) = ROW(1, NULL) is true).
+    (Tuple(a), Tuple(b)) => compare_positional_values(a, b)
+    // DuckDB compares a STRUCT with a TUPLE positionally (oracle: {'a': 1} = ROW(1) is true),
+    // which is the same rule with the struct's field values in declaration order.
+    (Struct(_), Tuple(b)) => compare_positional_values(left.struct_values(), b)
+    (Tuple(a), Struct(_)) => compare_positional_values(a, right.struct_values())
+    // A LIST beside a non-LIST value is refused at bind time, so reaching here is a bug rather
+    // than a value this engine could not decide.
     (List(_), _) | (_, List(_)) =>
-      raise EngineError::NotSupported(
-        feature="comparison over LIST",
-        detail="list ordering is not implemented",
+      raise EngineError::Internal(
+        message="a list comparison reached evaluation with a non-list operand",
       )
     // A struct is compared field by field, in declaration order. Measured against 2.0.1: a NULL
     // field is EQUAL to another NULL field and sorts AFTER every non-NULL value, which is why
@@ -1153,6 +1230,54 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
           }
       }
   }
+}
+
+///|
+/// Order two nested VALUES positionally, with the nested rule STRUCT and LIST share: a NULL
+/// field is equal to another NULL field and sorts after every non-NULL value, and the shorter
+/// sequence is smaller. This is the TUPLE and STRUCT-vs-TUPLE comparison.
+fn compare_positional_values(
+  left : Array[Scalar],
+  right : Array[Scalar],
+) -> Int32 raise EngineError {
+  let n = if left.length() < right.length() {
+    left.length()
+  } else {
+    right.length()
+  }
+  for i = 0; i < n; i = i + 1 {
+    let ordering = match (left[i], right[i]) {
+      (Null, Null) => 0
+      (Null, _) => 1
+      (_, Null) => -1
+      _ => compare_scalars(left[i], right[i])
+    }
+    if ordering != 0 {
+      return ordering
+    }
+  }
+  if left.length() == right.length() {
+    0
+  } else if left.length() < right.length() {
+    -1
+  } else {
+    1
+  }
+}
+
+///|
+/// Order two LIST values element by element.
+///
+/// The rule is the nested one measured on DuckDB 2.0.1 and shared with STRUCT: a NULL element is
+/// EQUAL to another NULL element and sorts after every non-NULL value; a list that is a prefix of
+/// the other is smaller. The element comparison is the ordinary scalar comparison, so numeric
+/// element types decide exactly across widths (`[1::INTEGER] < [1::BIGINT]` is false).
+fn compare_list_values(
+  left : Array[Scalar],
+  right : Array[Scalar],
+) -> Int32 raise EngineError {
+  // A list is an ordered sequence of VALUES, so the nested positional rule is the whole rule.
+  compare_positional_values(left, right)
 }
 
 ///|
@@ -1867,6 +1992,13 @@ fn cast_from_unsigned(
         feature="CAST to STRUCT",
         detail="only the identity cast is implemented; a struct cast would have to align fields by name, which is not implemented",
       )
+    // The TUPLE target is reached only through this path's earlier dispatch; a non-positional
+    // cast between a tuple and another type stays refused by name.
+    Tuple(_) =>
+      raise EngineError::NotSupported(
+        feature="CAST to TUPLE",
+        detail="only the positional cast between a tuple and another tuple or struct is implemented",
+      )
     // Unreachable: the variant rules run before the unsigned cast path. Kept explicit so a later
     // entry point cannot fall into a temporal refusal and report the wrong missing feature.
     Variant =>
@@ -1875,6 +2007,44 @@ fn cast_from_unsigned(
       )
     Null | Unknown => reject_temporal(target)
   }
+}
+
+///|
+/// The field values of a TUPLE being cast, after checking the widths agree.
+///
+/// DuckDB's own wording for a width mismatch is "Cannot cast STRUCTs of different size", because
+/// a tuple and a struct share one cast implementation there; the message is kept so a caller
+/// cannot mistake it for a different kind of rejection.
+fn tuple_cast_values(
+  value : Scalar,
+  from_width : Int32,
+  to_width : Int32,
+) -> Array[Scalar] raise EngineError {
+  if from_width != to_width {
+    raise tuple_size_mismatch(from_width, to_width)
+  }
+  match value {
+    Tuple(values) => values
+    _ =>
+      // A NULL tuple element stays NULL. Reaching here with anything but a tuple or a NULL is a
+      // bug in the cast rule, and answering `{}` (the empty struct) would be a plausible wrong
+      // value, so it fails loudly instead.
+      raise EngineError::Internal(
+        message="a TUPLE cast received a value that is not a TUPLE",
+      )
+  }
+}
+
+///|
+/// The conversion error DuckDB reports when two nested types of different arity are cast.
+fn tuple_size_mismatch(from_width : Int32, to_width : Int32) -> EngineError {
+  EngineError::Binder(
+    message="Type of " +
+      from_width.to_string() +
+      " fields does not match with " +
+      to_width.to_string() +
+      " fields. Cannot cast STRUCTs of different size",
+  )
 }
 
 ///|

@@ -53,7 +53,11 @@ fn variant_rank(value : Scalar) -> Int32 {
         TimeTzMicros => 10
       }
     Interval(_) => 11
-    List(_) => 15
+    // Measured on 2.0.1: a TUPLE encodes as a VARIANT(ARRAY) -- ROW(1,2)::VARIANT equals
+    // [1,2]::VARIANT and displays as [1, 2] -- so it shares the ARRAY rank. The encoder
+    // stores a tuple as a List, so a Variant payload never actually holds a Tuple; the arm
+    // keeps the match total.
+    List(_) | Tuple(_) => 15
     Struct(_) => 16
     // Unreachable: callers unwrap first. The arm keeps the match total with the NULL value's
     // rank, which is where a nested NULL belongs.
@@ -358,6 +362,11 @@ fn cast_to_variant(value : Scalar) -> Scalar {
   match value {
     Null => Null
     Variant(_) => value
+    // Measured on 2.0.1: a TUPLE encodes as a VARIANT(ARRAY), not an OBJECT --
+    // ROW(1,2)::VARIANT::VARCHAR is '[1, 2]' and it equals [1,2]::VARIANT -- so the tuple's
+    // values are stored as a list and the existing LIST variant rules decide rank, order and
+    // display. Casting one back to a typed TUPLE stays the LIST refusal.
+    Tuple(values) => Variant(List(values))
     other => Variant(other)
   }
 }
@@ -403,6 +412,9 @@ fn variant_inner_type(value : Scalar) -> LogicalType {
     Decimal(_, scale) => Decimal(38, scale)
     Bignum(_) => Bignum
     List(_) => List(Null)
+    // A tuple is encoded as an ARRAY, so its carried SQL type is a list of an unknown
+    // element type; only the refusal messages read it (a typed cast back is refused).
+    Tuple(_) => List(Null)
     Struct(_) => Struct([])
     Variant(_) => Variant
   }

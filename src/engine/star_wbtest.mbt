@@ -21,6 +21,14 @@ fn star_fixture() -> Database raise {
     run(db, "CREATE TABLE integers(col1 INTEGER, col2 INTEGER, k INTEGER)"),
   )
   ignore(run(db, "INSERT INTO integers VALUES (1, 2, 3)"))
+  // Two tables that share a column name: the fixture for every QUALIFIED star, where the answer
+  // depends on which FROM item a column came from.
+  ignore(run(db, "CREATE TABLE t1(id INTEGER, col1 INTEGER, col2 INTEGER)"))
+  ignore(run(db, "INSERT INTO t1 VALUES (1, 10, 20)"))
+  ignore(
+    run(db, "CREATE TABLE t2(name VARCHAR, category VARCHAR, col2 INTEGER)"),
+  )
+  ignore(run(db, "INSERT INTO t2 VALUES ('foo', 'bar', 30)"))
   db
 }
 
@@ -207,12 +215,31 @@ test "star: refusals are by name and keep mismatch impossible" {
     star_error_category(db, "SELECT * LIKE 'zzz%' FROM integers"),
     content="binder",
   )
-  // A qualified star with a filter still needs a qualifier-aware expansion and a multi-source
-  // FROM; both are absent, so the form is refused by name rather than expanded against the
-  // wrong table.
+  // A qualified star expands against ONE FROM item: with two tables that share `col2`, the
+  // filter over t1 must report t1's columns only (oracle: 10, 20).
   inspect(
-    star_error_category(db, "SELECT t1.* LIKE 'col%' FROM t1, t2"),
-    content="not_supported",
+    text_of(run(db, "SELECT t1.* LIKE 'col%' FROM t1, t2")),
+    content="10|20",
+  )
+  inspect(text_of(run(db, "SELECT t2.* LIKE 'col%' FROM t1, t2")), content="30")
+  inspect(
+    text_of(run(db, "SELECT t1.* LIKE 'col%', t2.* LIKE 'col%' FROM t1, t2")),
+    content="10|20|30",
+  )
+  // A bare star expands to the SOURCE columns, so two columns with the same name are two
+  // distinct references (oracle: 10, 20, 30), and an unqualified reference is still ambiguous.
+  inspect(
+    text_of(run(db, "SELECT * LIKE 'col%' FROM t1, t2")),
+    content="10|20|30",
+  )
+  inspect(star_error_category(db, "SELECT col2 FROM t1, t2"), content="binder")
+  inspect(
+    star_error_category(db, "SELECT t1.* EXCLUDE (name) FROM t1, t2"),
+    content="binder",
+  )
+  inspect(
+    star_error_category(db, "SELECT nope.* FROM t1, t2"),
+    content="binder",
   )
 }
 
@@ -224,6 +251,12 @@ test "star: the plan path and the reference path agree" {
     "SELECT * ILIKE 'COL%' FROM integers", "SELECT * EXCLUDE (col1) LIKE 'col%' FROM integers",
     "SELECT * EXCLUDE (col1) REPLACE (col2 + 1 AS col2) RENAME (k AS kk) FROM integers",
     "SELECT COLUMNS(lambda x: x LIKE 'col%') FROM integers", "SELECT * REPLACE (col1 + col2 AS col1) FROM integers",
+    // Qualified stars go through the same expansion on both routes, and the references they
+    // produce are resolved by the FROM item they came from, so a duplicated column name is not
+    // ambiguous.
+     "SELECT t1.* LIKE 'col%' FROM t1, t2", "SELECT t2.* LIKE 'col%' FROM t1, t2",
+    "SELECT t1.* FROM t1, t2", "SELECT * LIKE 'col%' FROM t1, t2", "SELECT t1.* EXCLUDE (col2) FROM t1, t2",
+    "SELECT t1.* LIKE 'col%' AS x FROM t1, t2",
   ]
   for sql in queries {
     let planned = match db.execute(sql) {

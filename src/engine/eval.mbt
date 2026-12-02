@@ -5,24 +5,27 @@ pub fn binary_result_type(
   left : LogicalType,
   right : LogicalType,
 ) -> LogicalType raise EngineError {
-  // The operators that ARE defined over LISTs: concatenation and the three containment
-  // predicates. Every other operator over a LIST is refused below.
-  let list_operator = match op {
-    Concat | ListContains | ListContainedBy | ListOverlaps => true
-    _ => false
-  }
-  // LIST equality and ordering are lexicographic in DuckDB. This engine has not implemented
-  // that rule, and a length-only or text-only comparison would be a plausible wrong answer, so
-  // every other operator over a LIST is refused by name.
-  if !list_operator {
-    match (left, right) {
-      (List(_), _) | (_, List(_)) =>
-        raise EngineError::NotSupported(
-          feature="arithmetic and comparison over LIST",
-          detail="lists are parsed, stored and rendered; operators over them are not implemented",
-        )
-      _ => ()
-    }
+  // The operators that ARE defined over LISTs: concatenation (`||` and, for two lists, `+`),
+  // the three containment predicates, and the six comparisons. Every other operator over a LIST
+  // has no overload in DuckDB and is a binder error, not a missing feature.
+  match op {
+    Concat | ListContains | ListContainedBy | ListOverlaps => ()
+    Eq | NotEq | Lt | LtEq | Gt | GtEq => ()
+    Add => ()
+    _ =>
+      match (left, right) {
+        (List(_), _) | (_, List(_)) =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              arithmetic_operator_symbol(op) +
+              "(" +
+              left.sql_name() +
+              ", " +
+              right.sql_name() +
+              ")'",
+          )
+        _ => ()
+      }
   }
   // INTERVAL is stored and rendered, but no operator over it is implemented. Returning
   // `Binder` here would hide a missing feature behind a type error, so the refusal is explicit.
@@ -46,20 +49,99 @@ pub fn binary_result_type(
         )
       }
     Eq | NotEq | Lt | LtEq | Gt | GtEq =>
-      // A VARIANT compares through DuckDB's variant order (rank first, value second); the binder
-      // coerces the other operand to VARIANT, so `1::VARIANT = 1` is a comparison of two
-      // variants. comparable() accepts the pair and the evaluator does the rest.
-      if comparable(left, right) {
-        Boolean
+      if left == LogicalType::Variant || right == LogicalType::Variant {
+        // A VARIANT compares through DuckDB's variant order (rank first, value second); the
+        // binder coerces the other operand to VARIANT, so `1::VARIANT = 1` is a comparison of
+        // two variants. comparable() accepts the pair and the evaluator does the rest.
+        if comparable(left, right) {
+          Boolean
+        } else {
+          raise EngineError::Binder(
+            message="cannot compare " +
+              left.sql_name() +
+              " with " +
+              right.sql_name(),
+          )
+        }
       } else {
-        raise EngineError::Binder(
-          message="cannot compare " +
-            left.sql_name() +
-            " with " +
-            right.sql_name(),
-        )
+        // LIST comparison is lexicographic with NULL-element-equals-NULL-element semantics,
+        // which is measured on 2.0.1 and shared with STRUCT (see compare_scalars). It is exact
+        // when the two element types are comparable, which is the same rule the scalar
+        // comparators use, so `[1] = [1.0]`, `[1::INTEGER] < [1::BIGINT]` and
+        // `[[1],[2]] < [[1],[3]]` all decide without a cast. Two lists whose ELEMENT types are
+        // incomparable are refused by name: DuckDB answers `[1] = ['a']` (it compares the
+        // rendered lists) and rejects `[1] < ['a']`, so neither operator can be reproduced from
+        // one rule here.
+        match (left, right) {
+          (List(left_inner), List(right_inner)) =>
+            if list_elements_comparable(left_inner, right_inner) {
+              Boolean
+            } else {
+              raise EngineError::NotSupported(
+                feature="comparison over LISTs of different element types",
+                detail="elements are " +
+                  left_inner.sql_name() +
+                  " and " +
+                  right_inner.sql_name() +
+                  "; DuckDB orders same-family elements and, for equality only, compares the rendered lists, which is not implemented",
+              )
+            }
+          (List(_), _) | (_, List(_)) =>
+            // DuckDB tries to cast the other operand to a LIST and fails ("Unimplemented type
+            // for cast (INTEGER -> INTEGER[])"), so the statement is invalid rather than
+            // unimplemented.
+            raise EngineError::Binder(
+              message="cannot compare " +
+                left.sql_name() +
+                " with " +
+                right.sql_name(),
+            )
+          _ =>
+            if comparable(left, right) {
+              Boolean
+            } else {
+              raise EngineError::Binder(
+                message="cannot compare " +
+                  left.sql_name() +
+                  " with " +
+                  right.sql_name(),
+              )
+            }
+        }
       }
     Add | Subtract | Multiply | Divide | IntDivide | Modulo => {
+      // DuckDB defines exactly one arithmetic operator over two LISTs: `+` is list
+      // concatenation, with the same rules (and the same element-type rule) as `||`. Every
+      // other arithmetic operator over a LIST has no overload at all ("No function matches the
+      // given name and argument types '-(INTEGER[], INTEGER[])'"), so it is a binder error, not
+      // a missing feature.
+      match (left, right) {
+        (List(_), List(_)) | (List(_), Null) | (Null, List(_)) =>
+          if op == Add {
+            return concat_result_type(left, right)
+          } else {
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                arithmetic_operator_symbol(op) +
+                "(" +
+                left.sql_name() +
+                ", " +
+                right.sql_name() +
+                ")'",
+            )
+          }
+        (List(_), _) | (_, List(_)) =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              arithmetic_operator_symbol(op) +
+              "(" +
+              left.sql_name() +
+              ", " +
+              right.sql_name() +
+              ")'",
+          )
+        _ => ()
+      }
       // BIGNUM is stored, printed and compared exactly, but no operator over it is implemented.
       // Refused by name: BIGNUM is not in the numeric family, and routing it through promotion
       // would answer a plausible wrong type.
@@ -151,7 +233,7 @@ pub fn binary_result_type(
       bitwise_result_type(left, right, false, false)
     ShiftLeft | ShiftRight => bitwise_result_type(left, right, false, false)
     ListContains | ListContainedBy | ListOverlaps =>
-      list_operator_result_type(left, right)
+      list_operator_result_type(op, left, right)
   }
 }
 
@@ -264,11 +346,58 @@ fn bignum_comparable(type_ : LogicalType) -> Bool {
 ///|
 fn comparable(left : LogicalType, right : LogicalType) -> Bool {
   if left == LogicalType::Variant || right == LogicalType::Variant {
-    // Every type this engine can represent is encodable as a VARIANT (and a NULL beside one keeps
-    // DuckDB's NULL answer), so a pair with a variant on either side is comparable: the binder
-    // casts the other side to VARIANT and the two values compare dynamically.
+    // Every type this engine can represent is encodable as a VARIANT (and a NULL beside one
+    // keeps DuckDB's NULL answer), so a pair with a variant on either side is comparable: the
+    // binder casts the other side to VARIANT and the two values compare dynamically.
     true
-  } else if left.is_numeric() && right.is_numeric() {
+  } else {
+    // Two list types compare element by element, so the element rule decides whether the pair
+    // is comparable at all. The binding `is` test cannot be used as a boolean here, so the pair
+    // is taken apart by a match and everything else keeps the scalar rule below.
+    match (left, right) {
+      (List(left_inner), List(right_inner)) =>
+        list_elements_comparable(left_inner, right_inner)
+      // A TUPLE compares positionally, so the pair is comparable when every position is. The
+      // same rule lets a STRUCT compare with a TUPLE (DuckDB: {'a': 1} = ROW(1) is true),
+      // which is the pairwise test with the struct's field types in declaration order.
+      (Tuple(left_types), Tuple(right_types)) =>
+        positioned_types_comparable(left_types, right_types)
+      (Struct(fields), Tuple(types)) | (Tuple(types), Struct(fields)) =>
+        positioned_types_comparable(
+          fields.map(fn(field) { field.type_ }),
+          types,
+        )
+      _ => comparable_non_list(left, right)
+    }
+  }
+}
+
+///|
+/// Whether two positional type sequences compare exactly, position by position.
+fn positioned_types_comparable(
+  left : Array[LogicalType],
+  right : Array[LogicalType],
+) -> Bool {
+  if left.length() != right.length() {
+    // DuckDB refuses a comparison between nested values of different arity ("Cannot cast
+    // STRUCTs of different size"), so the pair is not comparable here either.
+    return false
+  }
+  let mut same = true
+  let mut i = 0
+  while same && i < left.length() {
+    if !(left[i] == Null || right[i] == Null || comparable(left[i], right[i])) {
+      same = false
+    }
+    i = i + 1
+  }
+  same
+}
+
+///|
+/// The scalar comparability rule: whether two non-LIST types compare exactly.
+fn comparable_non_list(left : LogicalType, right : LogicalType) -> Bool {
+  if left.is_numeric() && right.is_numeric() {
     true
   } else if left == Bignum || right == Bignum {
     // BIGNUM compares exactly with another BIGNUM or with any integer type: both sides are exact
@@ -304,6 +433,16 @@ fn comparable(left : LogicalType, right : LogicalType) -> Bool {
   } else {
     left == Null || right == Null
   }
+}
+
+///|
+/// Whether two LIST element types compare exactly with the scalar comparison rules.
+///
+/// A NULL element type (an empty list or a list of only NULLs) is comparable with any element
+/// type: DuckDB answers `[NULL] = [1]` as false and `[] < [1]` as true, and both decisions only
+/// need the "NULL equals NULL and sorts last" rule, not a cast.
+fn list_elements_comparable(left : LogicalType, right : LogicalType) -> Bool {
+  left == Null || right == Null || comparable(left, right)
 }
 
 ///|
@@ -399,7 +538,12 @@ pub fn eval_binary_scalar(
     And => and_scalar(left, right)
     Or => or_scalar(left, right)
     _ =>
-      if left is Null || right is Null {
+      // `[1, 2] + NULL` is the list itself, not NULL: DuckDB's list concatenation treats a NULL
+      // side as an empty list (and `NULL + [1, 2]` likewise). The rule is applied before the
+      // generic "a NULL operand answers NULL" one, which still owns every other operator.
+      if op == Add && (is_list_value(left) || is_list_value(right)) {
+        eval_list_plus(left, right)
+      } else if left is Null || right is Null {
         Null
       } else {
         match op {
@@ -716,17 +860,35 @@ pub fn infer_expr_type(
 pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
   match expr {
     Call(..) =>
-      eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
+      eval_bound(
+        rel,
+        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+      )
     SequenceCall(..) =>
-      eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
+      eval_bound(
+        rel,
+        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+      )
     Case(..) =>
-      eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
+      eval_bound(
+        rel,
+        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+      )
     ListLiteral(..) | StructLiteral(..) | FieldAccess(..) =>
-      eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
+      eval_bound(
+        rel,
+        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+      )
     IsDistinct(..) =>
-      eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
+      eval_bound(
+        rel,
+        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+      )
     TryCast(..) =>
-      eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
+      eval_bound(
+        rel,
+        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+      )
     Literal(value~, logical_type~) => {
       let type_ = if logical_type == Null {
         infer_expr_type(rel, expr)
