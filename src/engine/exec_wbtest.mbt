@@ -361,3 +361,23 @@ test "case when" {
   )
   inspect(text_of(run(db, "select case when 1 = 2 then 7 end")), content="NULL")
 }
+///|
+/// `arg_max`/`arg_min` are not implemented, and that must stay an explicit refusal.
+///
+/// Pinned deliberately: these are the functions most likely to be implemented next, and a partial
+/// implementation that answers plausibly rather than correctly is the failure mode this project has
+/// hit three times. If this test starts failing because the functions now work, delete it and add a
+/// real assertion -- do not update it to accept whatever comes back.
+test "arg_max is refused rather than answered wrongly" {
+  let db = Database::new()
+  ignore(run(db, "create table t(v integer, k integer)"))
+  ignore(run(db, "insert into t values (10, 1), (20, 2)"))
+  match db.execute("select arg_max(v, k) from t") {
+    Ok(output) => fail("arg_max must not be answered yet: " + text_of(output))
+    Err(error) =>
+      inspect(
+        error.message().contains("not implemented"),
+        content="true",
+      )
+  }
+}
