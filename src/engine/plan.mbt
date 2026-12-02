@@ -209,6 +209,101 @@ fn items_have_unnest(items : Array[SelectItem]) -> Bool {
 }
 
 ///|
+/// A hidden output name for a GROUP BY key that only ORDER BY needs.
+fn hidden_group_order_name(names : Array[String], index : Int32) -> String {
+  let mut name = "__order_key_" + index.to_string()
+  while names.iter().any(fn(existing) { existing == name }) {
+    name = name + "_"
+  }
+  name
+}
+
+///|
+/// Sort a grouped query by an expression that is not in its select list.
+///
+/// DuckDB resolves ORDER BY against the GROUP BY expressions as well as the output, so
+/// "SELECT sum(j) FROM t GROUP BY j * 2 ORDER BY j * 2" is valid although the key is not
+/// projected. The key is appended to the aggregate as a HIDDEN item: the aggregate path
+/// already evaluates any expression that is constant within a group and refuses one that is
+/// not, so this needs no second evaluation rule. The hidden columns are projected away above
+/// the sort, so the query's own schema is unchanged.
+fn sort_grouped_output(
+  input : LogicalPlan,
+  items : Array[SelectItem],
+  groups : Array[Expr],
+  order_by : Array[OrderKey],
+) -> LogicalPlan raise EngineError {
+  let base = PAggregate(input, items, groups)
+  let visible_names = plan_output_names(base)
+  let visible_types = plan_output_types(base)
+  let names = visible_names.copy()
+  let types = visible_types.copy()
+  let extended_items = items.copy()
+  let input_schema : Schema = {
+    names: plan_output_names(input),
+    types: plan_output_types(input),
+  }
+  let keys : Array[PlanSortKey] = []
+  for key in order_by {
+    // An aggregate key is always a hidden aggregate item. Binding it against the output
+    // schema would "succeed" with a BAggregate node, but the sort's evaluator cannot run an
+    // aggregate per row; it is the aggregate operator that has to compute it.
+    let bound : PlanSortKey? = if contains_aggregate(key.expr) {
+      None
+    } else {
+      let schema : Schema = { names, types }
+      let single : Array[OrderKey] = [key]
+      match bind_sort_keys(schema, single) {
+        Some(value) => Some(value[0])
+        None => None
+      }
+    }
+    let bound = match bound {
+      Some(value) => value
+      None =>
+        match key.expr {
+          // A positional or quoted-literal key that did not bind names no output column; it
+          // must not become a hidden constant sort key.
+          Literal(value=Scalar::Int(_), ..) =>
+            raise EngineError::Binder(
+              message="ORDER BY position is out of range",
+            )
+          Literal(value=Scalar::String(_), ..) =>
+            raise EngineError::Binder(
+              message="ORDER BY string literal does not name an output column",
+            )
+          Literal(..) =>
+            raise EngineError::Binder(
+              message="ORDER BY literal does not name an output column",
+            )
+          expr => {
+            let hidden = hidden_group_order_name(names, types.length())
+            let type_ = bind_expr(input_schema, expr).bound_type()
+            extended_items.push(Item(expr~, as_name=Some(hidden)))
+            names.push(hidden)
+            types.push(type_)
+            {
+              bound: BColumn(types.length() - 1, type_),
+              descending: key.descending,
+              nulls_first: match key.nulls_first {
+                Some(value) => value
+                None => false
+              },
+            }
+          }
+        }
+    }
+    keys.push(bound)
+  }
+  // Project the visible columns back out, so the hidden sort keys never reach the caller.
+  let visible_items : Array[PlanItem] = []
+  for i = 0; i < visible_names.length(); i = i + 1 {
+    visible_items.push({ bound: BColumn(i, visible_types[i]), name: visible_names[i] })
+  }
+  PProject(PSort(PAggregate(input, extended_items, groups), keys), visible_items)
+}
+
+///|
 /// Bind a SELECT into a logical plan. Nothing executes here.
 pub fn plan_select(
   db : Database,
@@ -256,34 +351,56 @@ fn plan_resolved_select(
     // An ORDER BY expression that is exactly the expression behind an output alias resolves
     // to that alias, which is how DuckDB names unnamed outputs.
     let order_by = resolve_order_aliases(stmt.items, stmt.order_by)
-    match bind_sort_keys(projected_schema, order_by) {
-      Some(keys) => PSort(shaped, keys)
-      None => {
-        let input_keys = match bind_sort_keys(body.source_schema, order_by) {
-          Some(keys) => keys
-          None =>
-            raise EngineError::Binder(
-              message="ORDER BY references a column that is not in scope",
-            )
+    match shaped {
+      // A grouped query cannot sort below its aggregate: the group key it orders by is a
+      // property of the RESULT, not of the input rows. DuckDB allows any GROUP BY expression
+      // there even when the select list does not project it.
+      PAggregate(input, agg_items, groups) => {
+        // An aggregate key is always computed by the aggregate operator. Binding one against
+        // the output schema can "succeed" -- BAggregate is a bindable node -- but the sort's
+        // evaluator cannot run an aggregate per row, so it is routed to a hidden aggregate
+        // item instead of being handed to the sort.
+        let direct = if
+          order_by.iter().any(fn(key) { contains_aggregate(key.expr) }) {
+          None
+        } else {
+          bind_sort_keys(projected_schema, order_by)
         }
-        // Reuse the projection that was already bound rather than binding it twice.
-        match shaped {
-          // `sortable` is the filter, or the window node above it when the body has one: a
-          // window's frames are defined by its own ORDER BY, so sorting its input relation
-          // changes no frame and leaves the output rows in the requested order.
-          PProject(_, plan_items) =>
-            PProject(PSort(body.sortable, input_keys), plan_items)
-          // The same rule for an expanding projection: sorting the input rows before they are
-          // expanded orders the output the same way as sorting it afterwards would, and keeps
-          // the expansion one operator instead of two.
-          PUnnest(_, plan_items) =>
-            PUnnest(PSort(body.sortable, input_keys), plan_items)
-          _ =>
-            raise EngineError::Binder(
-              message="ORDER BY references a column that is not in scope",
-            )
+        match direct {
+          Some(keys) => PSort(shaped, keys)
+          None => sort_grouped_output(input, agg_items, groups, order_by)
         }
       }
+      _ =>
+        match bind_sort_keys(projected_schema, order_by) {
+          Some(keys) => PSort(shaped, keys)
+          None => {
+            let input_keys = match bind_sort_keys(body.source_schema, order_by) {
+              Some(keys) => keys
+              None =>
+                raise EngineError::Binder(
+                  message="ORDER BY references a column that is not in scope",
+                )
+            }
+            // Reuse the projection that was already bound rather than binding it twice.
+            match shaped {
+              // `sortable` is the filter, or the window node above it when the body has one: a
+              // window's frames are defined by its own ORDER BY, so sorting its input relation
+              // changes no frame and leaves the output rows in the requested order.
+              PProject(_, plan_items) =>
+                PProject(PSort(body.sortable, input_keys), plan_items)
+              // The same rule for an expanding projection: sorting the input rows before they
+              // are expanded orders the output the same way as sorting it afterwards would, and
+              // keeps the expansion one operator instead of two.
+              PUnnest(_, plan_items) =>
+                PUnnest(PSort(body.sortable, input_keys), plan_items)
+              _ =>
+                raise EngineError::Binder(
+                  message="ORDER BY references a column that is not in scope",
+                )
+            }
+          }
+        }
     }
   }
   let limit = match stmt.limit {
@@ -927,6 +1044,108 @@ pub fn materialise_source(source : PlanSource, limit : Int32) -> Relation {
 }
 
 ///|
+/// The same expression with every table qualifier removed.
+///
+/// DuckDB resolves "j * 2" and "integer.j * 2" to the same column when the FROM source is
+/// unambiguous, so ORDER BY has to compare them as one expression. The set-operation resolver
+/// keeps qualifiers because it has a different job (choosing between branch outputs); this
+/// helper is only for the single-source SELECT path.
+fn expr_without_qualifiers(expr : Expr) -> Expr {
+  match expr {
+    Column(name~, ..) => Column(name~, qualifier=None)
+    Unary(op~, operand~) =>
+      Unary(op~, operand=expr_without_qualifiers(operand))
+    Binary(op~, left~, right~) =>
+      Binary(
+        op~,
+        left=expr_without_qualifiers(left),
+        right=expr_without_qualifiers(right),
+      )
+    Cast(expr~, target~) =>
+      Cast(expr=expr_without_qualifiers(expr), target~)
+    IsNull(expr~, negated~) =>
+      IsNull(expr=expr_without_qualifiers(expr), negated~)
+    IsDistinct(expr~, other~, negated~) =>
+      IsDistinct(
+        expr=expr_without_qualifiers(expr),
+        other=expr_without_qualifiers(other),
+        negated~,
+      )
+    Call(name~, args~) =>
+      Call(name~, args=args.map(fn(arg) { expr_without_qualifiers(arg) }))
+    Case(conditions~, results~, else_~) =>
+      Case(
+        conditions=conditions.map(fn(condition) {
+          expr_without_qualifiers(condition)
+        }),
+        results=results.map(fn(result) { expr_without_qualifiers(result) }),
+        else_=match else_ {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
+      )
+    ListLiteral(elements~) =>
+      ListLiteral(elements=elements.map(fn(element) {
+        expr_without_qualifiers(element)
+      }))
+    Unnest(operand~) => Unnest(operand=expr_without_qualifiers(operand))
+    Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
+      Aggregate(
+        func~,
+        arg=match arg {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
+        extra=match extra {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
+        distinct~,
+        order_by=order_by.map(fn(key) {
+          {
+            expr: expr_without_qualifiers(key.expr),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+      )
+    Window(func~, arg~, filter~, partition_by~, order_by~, frame~) =>
+      Window(
+        func~,
+        arg=match arg {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
+        filter=match filter {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
+        partition_by=partition_by.map(fn(value) {
+          expr_without_qualifiers(value)
+        }),
+        order_by=order_by.map(fn(key) {
+          {
+            expr: expr_without_qualifiers(key.expr),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+        frame~,
+      )
+    Literal(..) | SequenceCall(..) => expr
+  }
+}
+
+///|
+/// Whether two expressions are the same once qualifiers are ignored.
+fn select_exprs_equivalent(left : Expr, right : Expr) -> Bool {
+  exprs_equivalent(
+    expr_without_qualifiers(left),
+    expr_without_qualifiers(right),
+  )
+}
+
+///|
 /// Whether the expression references the unqualified column `name` anywhere.
 fn expr_mentions_column(expr : Expr, name : String) -> Bool {
   let target = name.to_lower()
@@ -1187,11 +1406,14 @@ fn resolve_group_aliases(
 }
 
 ///|
-/// Rewrite `ORDER BY <expr>` to the output alias that names the same expression.
+/// Rewrite an ORDER BY expression to the output column that holds the same expression.
 ///
-/// `SELECT b % 2 AS f ... ORDER BY b % 2` is accepted by DuckDB because an unnamed output column
-/// is named by its expression text, and ORDER BY resolves against output names. The comparison is
-/// textual for that reason, rather than a structural-equality trait invented for one case.
+/// DuckDB resolves an ORDER BY expression against the select list structurally, so
+/// "SELECT b % 2 AS f ... ORDER BY b % 2" and "SELECT j * 2 ... GROUP BY j * 2 ORDER BY j * 2"
+/// both sort by the projected value. Comparing expressions structurally -- ignoring the table
+/// qualifier, because "integer.j" and "j" name the same column -- is what makes the second case
+/// work and also stops the earlier name-based comparison from matching two DIFFERENT expressions
+/// that both defaulted to the placeholder name "column1".
 fn resolve_order_aliases(
   items : Array[SelectItem],
   order_by : Array[OrderKey],
@@ -1201,20 +1423,23 @@ fn resolve_order_aliases(
     let expr = match key.expr {
       Column(..) => key.expr
       other => {
-        let target = default_output_name(other, 0)
         let mut found : Expr? = None
+        let mut position = 0
         for item in items {
           match item {
             Item(expr~, as_name~) =>
-              match as_name {
-                Some(output_name) =>
-                  if found is None && default_output_name(expr, 0) == target {
-                    found = Some(Column(name=output_name, qualifier=None))
-                  }
-                None => ()
+              if found is None && select_exprs_equivalent(expr, other) {
+                let output_name = match as_name {
+                  Some(value) => value
+                  // An unnamed item is named by the planner's positional placeholder, which
+                  // is exactly the column name the projection publishes.
+                  None => default_output_name(expr, position)
+                }
+                found = Some(Column(name=output_name, qualifier=None))
               }
             Star => ()
           }
+          position = position + 1
         }
         match found {
           Some(column) => column

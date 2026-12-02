@@ -1089,3 +1089,69 @@ test "select list: an alias is visible to later expressions" {
     content="6",
   )
 }
+
+///|
+test "group by: ORDER BY resolves GROUP BY expressions, projected or not" {
+  let db = Database::new()
+  ignore(run(db, "create table g (i integer, j integer)"))
+  ignore(run(db, "insert into g values (3, 4), (3, 5), (3, 7)"))
+  // Oracle-checked: test_group_on_expression exercises all nine spellings of the same query,
+  // with and without the table qualifier on each clause. DuckDB treats them as one expression.
+  let spellings : Array[String] = [
+    "select j * 2 from g group by j * 2 order by j * 2",
+    "select g.j * 2 from g group by j * 2 order by j * 2",
+    "select j * 2 from g group by g.j * 2 order by j * 2",
+    "select j * 2 from g group by j * 2 order by g.j * 2",
+    "select g.j * 2 from g group by j * 2 order by g.j * 2",
+    "select j * 2 from g group by g.j * 2 order by g.j * 2",
+    "select g.j * 2 from g group by g.j * 2 order by j * 2",
+    "select g.j * 2 from g group by g.j * 2 order by g.j * 2",
+    "select j * 2 as i from g group by j * 2 order by i",
+  ]
+  for sql in spellings {
+    inspect(text_of(run(db, sql)), content="8 ; 10 ; 14")
+  }
+  // A GROUP BY expression that the select list does NOT project is still a legal ORDER BY key;
+  // it is computed as a hidden aggregate item and projected away after the sort.
+  inspect(
+    text_of(run(db, "select sum(j) from g group by j * 2 order by j * 2")),
+    content="4 ; 5 ; 7",
+  )
+  inspect(
+    text_of(run(db, "select j * 2 + 0 from g group by j * 2 order by j * 2")),
+    content="8 ; 10 ; 14",
+  )
+  // An aggregate key that the select list does not project is computed by the aggregate
+  // operator, never evaluated per output row by the sort.
+  inspect(
+    text_of(run(db, "select count(*) from g group by j order by sum(j)")),
+    content="1 ; 1 ; 1",
+  )
+  inspect(
+    text_of(run(db, "select j from g group by j order by count(*)")),
+    content="4 ; 5 ; 7",
+  )
+  // An input column that is not grouped is refused by name, not sorted by a guessed key.
+  inspect(
+    db.execute("select sum(j) from g group by j * 2 order by j") is Err(_),
+    content="true",
+  )
+  inspect(
+    db.execute("select sum(j) from g group by j * 2 order by 2") is Err(_),
+    content="true",
+  )
+}
+
+///|
+test "order by: an expression is matched structurally, not by a placeholder name" {
+  let db = Database::new()
+  ignore(run(db, "create table s (a integer)"))
+  ignore(run(db, "insert into s values (3), (1), (2)"))
+  // The old resolver compared default output NAMES. Both unnamed expressions default to
+  // "column1", so `order by -a` matched the aliased item `a * 0 as f` and sorted by the
+  // constant. The rows must come out ordered by -a (3, 2, 1), not in insertion order.
+  inspect(
+    text_of(run(db, "select a, a * 0 as f from s order by -a")),
+    content="3|0 ; 2|0 ; 1|0",
+  )
+}
