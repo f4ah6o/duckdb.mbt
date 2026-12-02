@@ -445,6 +445,15 @@ pub(all) enum FromSource {
     as_name~ : String?,
     column_names~ : Array[String],
   )
+  /// `FROM a, b, ...`: SQL's comma-separated FROM, which is the CROSS JOIN of its items.
+  ///
+  /// It is a node of its own rather than a `JoinRef` because nothing about it is conditional:
+  /// every combination of one row from each item is produced, in FROM order, and the output
+  /// columns are the items' columns in that same order, a repeated name kept twice. A reference
+  /// to such a repeated name is then ambiguous, which DuckDB rejects and so does this engine.
+  /// `ON`/`USING` have no meaning here, so `JOIN ... ON` stays unimplemented and is not
+  /// silently parsed as this.
+  CrossRef(items~ : Array[FromSource])
 }
 
 ///|

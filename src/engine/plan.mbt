@@ -1094,6 +1094,25 @@ pub fn build_plan_source(
           column_names,
         ),
       )
+    // `FROM a, b` is a CROSS JOIN. Each item is built as its own source and then materialised;
+    // the product's row count is checked from the SOURCE SCHEMAS first, so a join that is too
+    // large is refused before any item has been read. The cross product is not streamed even
+    // when the sources are tables, because every output row depends on two input rows.
+    Some(CrossRef(items~)) => {
+      let sources = items.map(fn(item) raise EngineError {
+        build_plan_source(db, Some(item))
+      })
+      ignore(
+        cross_join_row_count(sources.map(fn(source) { source.row_count() })),
+      )
+      SourceRelation(
+        cross_relations(
+          sources.map(fn(source) raise EngineError {
+            materialise_source(source, 2147483647)
+          }),
+        ),
+      )
+    }
   }
 }
 

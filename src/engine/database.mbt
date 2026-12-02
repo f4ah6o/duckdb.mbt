@@ -850,6 +850,13 @@ fn build_source(
         as_name,
         column_names,
       )
+    // `FROM a, b` is a CROSS JOIN: each item is materialised through this same route, then every
+    // combination of rows is produced. `cross_relations` refuses a product above its named bound
+    // instead of allocating it.
+    Some(CrossRef(items~)) =>
+      cross_relations(
+        items.map(fn(item) raise EngineError { build_source(db, Some(item)) }),
+      )
   }
 }
 
@@ -1329,13 +1336,16 @@ fn apply_order_by(
   rel : Relation,
   keys : Array[OrderKey],
 ) -> Relation raise EngineError {
-  if keys.length() == 0 || rel.row_count <= 1 {
+  if keys.length() == 0 {
     return rel
   }
-  let key_columns : Array[Column] = []
-  let descending : Array[Bool] = []
-  let nulls_first : Array[Bool] = []
   let sort_schema : Schema = { names: rel.names, types: rel.types, }
+  // The keys are BOUND before the row-count shortcut decides there is nothing to sort. A one-row
+  // (or empty) relation still has to reject an ORDER BY DuckDB rejects: an unknown column, a
+  // position out of range, or a name that more than one source of a comma-separated FROM
+  // provides. Returning early first made `select * from a, b order by x` answer a row on this
+  // route while the plan route rejected it, and an error was never the query's answer.
+  let bounds : Array[BoundExpr] = []
   for key in keys {
     // A bare integer in ORDER BY is a POSITION in the output, as in DuckDB and in the plan
     // path's binder. Reading it as a constant would make `ORDER BY 1` a no-op sort, which is a
@@ -1352,7 +1362,17 @@ fn apply_order_by(
       // sort starts, not during the comparison that first touches it.
       other => bind_expr(sort_schema, other)
     }
-    key_columns.push(eval_bound(rel, bound))
+    bounds.push(bound)
+  }
+  if rel.row_count <= 1 {
+    return rel
+  }
+  let key_columns : Array[Column] = []
+  let descending : Array[Bool] = []
+  let nulls_first : Array[Bool] = []
+  for i = 0; i < keys.length(); i = i + 1 {
+    let key = keys[i]
+    key_columns.push(eval_bound(rel, bounds[i]))
     descending.push(key.descending)
     // DuckDB's default is NULLS LAST in both directions (oracle-checked).
     nulls_first.push(

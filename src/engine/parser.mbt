@@ -483,11 +483,33 @@ fn parse_optional_alias(p : Parser) -> String? {
 }
 
 ///|
+/// Parse the FROM clause: one source, or SQL's comma-separated list of sources.
+///
+/// `FROM a, b` is a CROSS JOIN: every combination of one row from each item, in this order. It
+/// is recorded as one `CrossRef` node so both execution routes join the SAME list, and a parser
+/// bug cannot make the plan and the reference path disagree about which sources are in scope.
+/// `JOIN ... ON` is a different construct: it is left to fail as trailing input rather than
+/// being accepted here without its condition (DuckDB's cross join and its join condition are not
+/// the same query, and answering one for the other would be a wrong answer).
 fn parse_from(p : Parser) -> FromSource {
+  let first = parse_from_item(p)
+  if !p.at_kind(Comma) {
+    return first
+  }
+  let items : Array[FromSource] = [first]
+  while !p.failed() && p.eat_kind(Comma) {
+    items.push(parse_from_item(p))
+  }
+  CrossRef(items~)
+}
+
+///|
+/// Parse ONE FROM source. `parse_from` owns the comma list around it.
+fn parse_from_item(p : Parser) -> FromSource {
   if p.at_keyword("lateral") {
     // A LATERAL source is correlated by definition: each of its rows may read the sources to its
-    // left. This engine has one FROM source per query and no per-outer-row execution, so there is
-    // no honest implementation. Refuse by name instead of parsing it as an ordinary join.
+    // left. This engine materialises every FROM item and has no per-outer-row execution, so there
+    // is no honest implementation. Refuse by name instead of parsing it as an ordinary join.
     p.fail(
       EngineError::NotSupported(
         feature="LATERAL",
