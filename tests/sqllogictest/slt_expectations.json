@@ -13,7 +13,7 @@
     {"name": "common_operator_coverage.test", "pass": 3, "mismatch": 0, "unsupported": 3, "skip": 0},
     {"name": "count_execution_paths.test", "pass": 3, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "decimal_arithmetic.test", "pass": 28, "mismatch": 0, "unsupported": 0, "skip": 4},
-    {"name": "decimal_division.test", "pass": 3, "mismatch": 0, "unsupported": 51, "skip": 22},
+    {"name": "decimal_division.test", "pass": 54, "mismatch": 0, "unsupported": 0, "skip": 22},
     {"name": "decimal_exponent.test", "pass": 49, "mismatch": 0, "unsupported": 0, "skip": 34},
     {"name": "decimal_mod.test", "pass": 7, "mismatch": 0, "unsupported": 1, "skip": 2},
     {"name": "decimal_overflow_table.test", "pass": 9, "mismatch": 0, "unsupported": 0, "skip": 2},

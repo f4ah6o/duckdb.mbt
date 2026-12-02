@@ -38,7 +38,6 @@ fn missing_scalar_feature(name : String) -> String {
     | "array_extract"
     | "list_extract"
     | "string_split" => "scalar function: list functions"
-    "decimal_division" => "scalar function: decimal division"
     // round(x) had a type rule but no application rule, so every call was refused at
     // evaluation with the generic key. It is its own root cause: round(x, precision) is the
     // form the corpus asks for, and the single-argument form is not implemented either.
@@ -96,11 +95,41 @@ fn missing_scalar_detail(name : String) -> String {
 }
 
 ///|
-/// Result type of a scalar call, or an explicit refusal.
+/// One scalar-call argument at bind time: its logical type, plus its value when the argument is
+/// a constant the binder could read.
+///
+/// A function's result TYPE can depend on a constant argument, not only on the argument types:
+/// `decimal_division`'s explicit scale chooses the result scale, so the scale value decides
+/// `DECIMAL(width, scale)`. The binder and the AST type inference both know that literal, so
+/// they pass it here instead of the registry guessing a type it cannot see.
+priv struct ScalarCallArg {
+  type_ : LogicalType
+  literal : Scalar?
+}
+
+///|
+/// Result type of a scalar call from argument TYPES alone, or an explicit refusal.
+///
+/// This is the entry point for callers that know only the types. It is exactly
+/// `scalar_type_for_call` with no literals, so a function that needs one refuses by name rather
+/// than inventing a result type.
 pub fn scalar_type(
   name : String,
   arg_types : Array[LogicalType],
 ) -> LogicalType raise EngineError {
+  scalar_type_for_call(
+    name,
+    arg_types.map(fn(type_) { { type_, literal: None, } }),
+  )
+}
+
+///|
+/// Result type of a scalar call, with each argument's bind-time constant when one exists.
+fn scalar_type_for_call(
+  name : String,
+  args : Array[ScalarCallArg],
+) -> LogicalType raise EngineError {
+  let arg_types = args.map(arg => arg.type_)
   let arity = arg_types.length()
   match name.to_lower() {
     // UCASE/LCASE are DuckDB's SQL-standard spellings of upper/lower.
@@ -260,6 +289,10 @@ pub fn scalar_type(
           }
       }
     }
+    // Decimal division is the first function here whose result WIDTH and SCALE depend on a
+    // constant argument VALUE, not only on the argument types. Its binding rules live in
+    // decimal_division.mbt so the type rule and the value rule stay next to each other.
+    "decimal_division" => decimal_division_type(args)
     // `overlay(string PLACING replacement FROM start [FOR count])` and
     // `substring(string FROM start [FOR count])`. Their keyword spellings are rewritten into
     // these calls by the parser, so one type rule covers both spellings.
@@ -1034,6 +1067,9 @@ fn scalar_apply_typed(
           _ => Scalar::Null
         }
       }
+    // `decimal_division` computes from the BOUND DECIMAL(width, scale): the scale is part of the
+    // result type the binder decided, so execution never re-derives it.
+    "decimal_division" => decimal_division_apply(args, result_type)
     "floor" =>
       match numeric_to_double(args[0]) {
         Some(v) => Scalar::Double(@math.floor(v))

@@ -507,6 +507,31 @@ fn eval_arith_scalar(
 }
 
 ///|
+/// One call argument plus the constant it contributes at bind time.
+///
+/// `infer_expr_type` answers a call's type from the syntax, so it must see the same constant a
+/// literal argument gives the binder. Without it `typeof` and the planner could disagree about
+/// `decimal_division`'s explicit-scale result type depending on which path asked. Only a literal
+/// (optionally signed) is folded; a computed scale is left for the registry to refuse by name.
+fn expr_scalar_arg(
+  rel : Relation,
+  expr : Expr,
+) -> ScalarCallArg raise EngineError {
+  let literal = match expr {
+    Literal(value~, ..) => Some(value)
+    Unary(op=Negate, operand=Literal(value=Int(value), ..)) =>
+      if value == -9223372036854775808L {
+        None
+      } else {
+        Some(Int(-value))
+      }
+    Unary(op=Plus, operand~) => expr_scalar_arg(rel, operand).literal
+    _ => None
+  }
+  { type_: infer_expr_type(rel, expr), literal, }
+}
+
+///|
 /// Infer the logical type of an expression without evaluating it, so that an empty
 /// input still yields a correctly typed result.
 pub fn infer_expr_type(
@@ -549,7 +574,7 @@ pub fn infer_expr_type(
           )
       }
     Call(name~, args~) =>
-      scalar_type(name, args.map(a => infer_expr_type(rel, a)))
+      scalar_type_for_call(name, args.map(arg => expr_scalar_arg(rel, arg)))
     // `unnest` produces its list's element type, which is the type of one expanded row.
     Unnest(operand~) => unnest_element_type(infer_expr_type(rel, operand))
     // A resolved sequence call is BIGINT, like DuckDB's `nextval` and `currval`.
@@ -1260,17 +1285,27 @@ fn decimal_arithmetic_type(
 ///|
 /// A numeric logical type's DECIMAL shape for the arithmetic width rules.
 fn decimal_operand_size(type_ : LogicalType) -> (Int32, Int32) {
+  match decimal_operand_shape(type_) {
+    Some(shape) => shape
+    // The arithmetic rule only runs for a numeric pair; keeping the helper total without
+    // changing that contract is why the old fallback is still here.
+    None => (38, 0)
+  }
+}
+
+///|
+/// The DECIMAL shape of a type: `(width, scale)` for DECIMAL and the integer family, `None` for
+/// a type with no DECIMAL representation. `decimal_division` needs the `None` case to refuse a
+/// DOUBLE, FLOAT, VARCHAR or BIGNUM argument by name instead of typing it as a 38-digit DECIMAL.
+fn decimal_operand_shape(type_ : LogicalType) -> (Int32, Int32)? {
   match type_ {
-    Decimal(width, scale) => (width, scale)
-    TinyInt => (3, 0)
-    UTinyInt => (3, 0)
-    SmallInt => (5, 0)
-    USmallInt => (5, 0)
-    Integer => (10, 0)
-    UInteger => (10, 0)
-    BigInt => (19, 0)
-    UBigInt => (20, 0)
-    HugeInt | UHugeInt => (38, 0)
-    _ => (38, 0)
+    Decimal(width, scale) => Some((width, scale))
+    TinyInt | UTinyInt => Some((3, 0))
+    SmallInt | USmallInt => Some((5, 0))
+    Integer | UInteger => Some((10, 0))
+    BigInt => Some((19, 0))
+    UBigInt => Some((20, 0))
+    HugeInt | UHugeInt => Some((38, 0))
+    _ => None
   }
 }

@@ -96,6 +96,30 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
 }
 
 ///|
+/// One bound call argument plus the constant it contributes at bind time.
+///
+/// The lexer keeps a sign separate from a number, so `-1` is a negation of the literal `1`. It is
+/// folded back here; without it an explicit `decimal_division` scale of `-1` would be reported as
+/// a non-constant expression instead of the out-of-range scale the oracle reports. Only a
+/// literal (optionally signed) is a constant this engine can read: `2 + 0` is constant to DuckDB
+/// because DuckDB folds arithmetic, but this binder does not evaluate expressions, and treating
+/// one as a scale would mean reading a value it never computed.
+fn bound_scalar_arg(expr : BoundExpr) -> ScalarCallArg {
+  let literal = match expr {
+    BLiteral(value, _) => Some(value)
+    BUnary(Negate, BLiteral(Int(value), _), _) =>
+      if value == -9223372036854775808L {
+        None
+      } else {
+        Some(Scalar::Int(-value))
+      }
+    BUnary(Plus, inner, _) => bound_scalar_arg(inner).literal
+    _ => None
+  }
+  { type_: expr.bound_type(), literal, }
+}
+
+///|
 /// Resolve every name and decide every type, before anything executes.
 pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
   match expr {
@@ -428,8 +452,8 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         }
       }
       let bound = args.map(a => bind_expr(schema, a))
-      let types = bound.map(b => b.bound_type())
-      BCall(name, bound, scalar_type(name, types))
+      let call_args = bound.map(bound_scalar_arg)
+      BCall(name, bound, scalar_type_for_call(name, call_args))
     }
     // The call was already resolved against the catalog; binding only decides its type.
     SequenceCall(sequence~, advance~) =>
