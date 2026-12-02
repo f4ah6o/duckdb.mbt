@@ -333,9 +333,12 @@ test "sqllogictest: ingested files are classified" {
   //
   // The judged count moves because 30 steps of test_uhugeint_conversion.test used to be SKIPPED
   // behind `state diverged: SELECT 127::UHUGEINT::TINYINT;`: the setup statement itself refused,
-  // so the rest of that file was not evidence about the engine. It now runs. Of those 30 judged
-  // steps 9 pass and 21 are honest refusals for features this landing did not touch (TRY_CAST,
-  // TRY, printf/format, BIGNUM); no step was relabelled into the pass column.
+  // so the rest of that file was not evidence about the engine. It now runs. Of those 30 steps,
+  // 16 are the generator's own directive skips (the `----` and "Conversion Error" lines of
+  // statement-error blocks, which a diverged file had been counting as "state diverged" instead)
+  // and 14 are judged; all 14 pass. The two refusals still in that file (TRY_CAST on a hex
+  // literal, the BIGNUM typeof) sit BEFORE the diverged statement, so they were already judged
+  // and did not move; no step was relabelled into the pass column.
   //
   // Still refused inside the UHUGEINT bucket after this landing, by name: TRY_CAST (4 steps),
   // TRY(expr) (2), printf/format (4, needs the pending printf branch), a literal wider than
