@@ -630,6 +630,19 @@ pub fn cast_scalar(
   if from == Null && target is Struct(_) {
     return value
   }
+  // VARIANT: only the identity cast exists. Turning a variant into a concrete type needs
+  // DuckDB's variant unwrapping (a typed tag whose mismatch is a run-time error), and building
+  // one from a value needs the variant encoder; this engine has neither, so both directions are
+  // a named refusal instead of a guessed conversion.
+  if from == LogicalType::Variant || target == LogicalType::Variant {
+    if from == target {
+      return value
+    }
+    raise EngineError::NotSupported(
+      feature="CAST to or from VARIANT",
+      detail="this engine has VARIANT only as STATS(...)'s result type; a cast in either direction is not implemented",
+    )
+  }
   // A LIST-to-LIST cast converts every element through the same scalar cast, which is what
   // DuckDB does: the element rule is the scalar rule, applied position by position. A cast the
   // element path refuses stays refused, so nothing is approximated. DuckDB renders a list to
@@ -755,6 +768,14 @@ pub fn cast_scalar(
           feature="CAST to STRUCT",
           detail="only the identity cast is implemented; a struct cast would have to align fields by name, which is not implemented",
         )
+      // Unreachable through the VARIANT check at the top of cast_scalar, and repeated here so a
+      // later path that enters at the target dispatch cannot fall into a temporal refusal and
+      // report the wrong missing feature.
+      Variant =>
+        raise EngineError::NotSupported(
+          feature="CAST to or from VARIANT",
+          detail="only the identity cast is implemented",
+        )
       Blob =>
         match value {
           Blob(b) => Blob(b)
@@ -829,6 +850,14 @@ fn compare_strings(left : String, right : String) -> Int32 {
 /// Compare two non-NULL scalars numerically, as text, or as booleans.
 fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
   match (left, right) {
+    // A VARIANT compares through DuckDB's typed variant order, which is not implemented. Refused
+    // by name instead of falling into the generic "cannot compare these two values" binder error,
+    // which would read as invalid SQL rather than as a missing feature.
+    (Variant(_), _) | (_, Variant(_)) =>
+      raise EngineError::NotSupported(
+        feature="comparison over VARIANT",
+        detail="VARIANT values compare through DuckDB's typed variant order, which this engine does not implement",
+      )
     // DuckDB orders lists lexicographically. That rule is not implemented, and sorting or MIN/MAX
     // must not fall back to comparing text, so a list operand is refused by name.
     (List(_), _) | (_, List(_)) =>
@@ -1567,6 +1596,11 @@ fn cast_from_unsigned(
       raise EngineError::NotSupported(
         feature="CAST to STRUCT",
         detail="only the identity cast is implemented; a struct cast would have to align fields by name, which is not implemented",
+      )
+    Variant =>
+      raise EngineError::NotSupported(
+        feature="CAST to or from VARIANT",
+        detail="only the identity cast is implemented",
       )
     Null | Unknown => reject_temporal(target)
   }

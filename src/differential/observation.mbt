@@ -153,6 +153,10 @@ fn scalar_key(value : @engine.Scalar) -> String {
       })
       .join(";") +
       "}"
+    // A variant is a value of one tag and one value. Its own tag keeps a variant apart from the
+    // plain value it carries, because the two are different types with different typeof, and the
+    // wrapped value's tagged key keeps two variants distinguishable.
+    @engine.Scalar::Variant(inner) => "W{" + scalar_key(inner) + "}"
   }
 }
 

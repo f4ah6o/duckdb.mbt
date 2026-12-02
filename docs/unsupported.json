@@ -6,123 +6,13 @@
   },
   "corpus": {
     "files": 123,
-    "judged": 2587,
-    "pass": 2396,
+    "judged": 2611,
+    "pass": 2443,
     "mismatch": 0,
-    "unsupported": 191,
-    "skip": 994
+    "unsupported": 168,
+    "skip": 970
   },
   "rootCauses": [
-    {
-      "feature": "scalar function: grapheme",
-      "casesUnlocked": 25,
-      "files": [
-        "test_right.test",
-        "test_substring_utf8.test"
-      ],
-      "cases": [
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME('abcd', 0), RIGHT_GRAPHEME('abc', 1), RIGHT_GRAPHEME('abc', 2), RIGHT_GRAPHEME('abc', 3), RIGHT_GRAPHEME('abc', 4)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME('🦆ab', 0), RIGHT_GRAPHEME('🦆ab', 1), RIGHT_GRAPHEME('🦆ab', 2), RIGHT_GRAPHEME('🦆ab', 3), RIGHT_GRAPHEME('🦆ab', 4)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME('abcd', 0), RIGHT_GRAPHEME('abc', -1), RIGHT_GRAPHEME('abc', -2), RIGHT_GRAPHEME('abc', -3), RIGHT_GRAPHEME('abc', -4)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME('🦆ab', 0), RIGHT_GRAPHEME('🦆ab', -1), RIGHT_GRAPHEME('🦆ab', -2), RIGHT_GRAPHEME('🦆ab', -3), RIGHT_GRAPHEME('🦆ab', -4)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME(NULL, 0), RIGHT_GRAPHEME('abc', NULL), RIGHT_GRAPHEME(NULL, NULL)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME(NULL, 0), RIGHT_GRAPHEME('🦆ab', NULL), RIGHT_GRAPHEME(NULL, NULL)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME(a, b) FROM strings"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME(a, b) FROM strings"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME(a, b) FROM strings"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', 1), RIGHT_GRAPHEME('🦆🤦S̈', 2), RIGHT_GRAPHEME('🦆🤦S̈', 3)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', -1), RIGHT_GRAPHEME('🦆🤦S̈', -2), RIGHT_GRAPHEME('🦆🤦S̈', -3)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT right_grapheme('a', -9223372036854775808);"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme(s, -4, 4) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme(s, -1, -4) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme(s, 0, -4) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme(s, 0, 5) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme(s, 5, -5) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme(s, 5) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme(s, -12345678, 12) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme(s, -2147483648, 2) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme('ääääää', -10, 2), substring_grapheme('ääääää', -10, 5), substring_grapheme('ääääää', -10, 6)"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme('xyé', -4, 1), substring_grapheme('xyé', -3, -1), substring_grapheme('xyzwé', -5, 1),        substring_grapheme('xyzwé', -5, 2), substring_grapheme('xyzwé', -6, 2), substring('xyzwé', -5, 2);"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT o, l FROM (VALUES (-6, 3), (-5, 1), (-4, 2), (-2, -2), (-1, 1), (-7, 4)) t(o, l) WHERE substring_grapheme('abcdé', o, l) <> substring('abcdé', o, l);"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT name, template, o, l FROM clusters, windows WHERE substring_grapheme(replace(template, 'C', c), o, l) <> replace(expected, 'C', c);"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme(s, -3), substring_grapheme(s, -4, 1), substring_grapheme(s, -5, 1),        substring_grapheme(s, -5, 2) FROM (SELECT 'x' || repeat('🇳', 7) || 'abc' AS s);"
-        }
-      ]
-    },
     {
       "feature": "type: VARIANT",
       "casesUnlocked": 13,
@@ -383,13 +273,45 @@
       ]
     },
     {
-      "feature": "scalar function",
+      "feature": "scalar function: STATS over a non-constant expression",
       "casesUnlocked": 6,
+      "files": [
+        "list_stats.test"
+      ],
+      "cases": [
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function",
+      "casesUnlocked": 5,
       "files": [
         "regex_single_byte.test",
         "test_printf.test",
-        "test_scalar_executor.test",
-        "test_substring_utf8.test"
+        "test_scalar_executor.test"
       ],
       "cases": [
         {
@@ -411,10 +333,6 @@
         {
           "file": "test_scalar_executor.test",
           "sql": "SELECT make_timestamp(2024, 1, 2, 3, 4, 5);"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT name FROM clusters WHERE length_grapheme(c) <> 1;"
         }
       ]
     },
@@ -800,27 +718,6 @@
         {
           "file": "hash_func.test",
           "sql": "SELECT lg, HASH(lg) FROM lists"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: STATS (VARIANT)",
-      "casesUnlocked": 3,
-      "files": [
-        "list_stats.test"
-      ],
-      "cases": [
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)"
-        },
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)"
-        },
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT STATS(['hello', 'world'])"
         }
       ]
     },

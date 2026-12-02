@@ -39,6 +39,13 @@ pub(all) enum ColumnData {
   /// struct column is not vectorised field-by-field, which is a performance limit, not a
   /// correctness one.
   Struct(Array[Array[Scalar]])
+  /// VARIANT, one boxed value per row.
+  ///
+  /// A VARIANT's run-time type is part of its VALUE, so unlike every other arm this payload
+  /// cannot share one storage class: each row keeps its own `Scalar::Variant`. That is the
+  /// price of a dynamically typed column, and it is paid only by the one function that produces
+  /// one (STATS); the rest of the engine still works on typed columns.
+  Variant(Array[Scalar])
 }
 
 ///|
@@ -97,6 +104,7 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
     Interval => ColumnData::Interval(Array::make(length, Interval::zero()))
     List(_) => ColumnData::List(Array::make(length, []))
     Struct(_) => ColumnData::Struct(Array::make(length, []))
+    Variant => ColumnData::Variant(Array::make(length, Scalar::Null))
     Null => ColumnData::Bool(FixedArray::make(length, false))
     Unknown => ColumnData::Bool(FixedArray::make(length, false))
   }
@@ -129,6 +137,7 @@ pub fn Column::from_data(
     Interval(a) => a.length()
     List(a) => a.length()
     Struct(a) => a.length()
+    Variant(a) => a.length()
   }
   {
     logical_type,
@@ -174,6 +183,7 @@ pub fn ColumnKind::row_count(self : ColumnKind) -> Int32 {
         Interval(a) => a.length()
         List(a) => a.length()
         Struct(a) => a.length()
+        Variant(a) => a.length()
       }
   }
 }
@@ -226,6 +236,8 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
             Struct(fields) => struct_row(fields, a[self.offset + row])
             _ => Scalar::Null
           }
+        // The payload already holds the boxed variant; its run-time type travels with the value.
+        Variant(a) => a[self.offset + row]
       }
   }
 }
@@ -322,6 +334,10 @@ pub fn Column::gather(self : Column, indices : Array[Int32]) -> Column {
               )
             Struct(a) =>
               ColumnData::Struct(
+                Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
+              )
+            Variant(a) =>
+              ColumnData::Variant(
                 Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
           },
@@ -548,6 +564,22 @@ fn append_growable(
             a[self.offset + i]
           } else {
             values[i - old].struct_values()
+          }
+        }),
+      )
+    // A VARIANT column only ever grows with VARIANT values: the cast that would put another
+    // type into one is refused, and a value whose variant does not match its column is stored
+    // as NULL rather than relabelled.
+    Variant(a) =>
+      ColumnData::Variant(
+        Array::makei(total, fn(i) {
+          if i < old {
+            a[self.offset + i]
+          } else {
+            match values[i - old] {
+              Variant(inner) => Scalar::Variant(inner)
+              _ => Scalar::Null
+            }
           }
         }),
       )

@@ -1207,6 +1207,14 @@ fn fmt_coerce(value : Scalar) -> FmtArg raise EngineError {
         feature="printf over STRUCT",
         detail="a struct argument's formatting text is not pinned for the printf path",
       )
+    // A VARIANT has a display form for its wrapped value, but printf's argument coercion is a
+    // separate contract and DuckDB resolves the variant's run-time type there. The two are not
+    // assumed to agree, so the formatting path refuses by name.
+    Variant(_) =>
+      raise EngineError::NotSupported(
+        feature="printf over VARIANT",
+        detail="a variant argument's formatting text is not pinned for the printf path",
+      )
     Null =>
       raise EngineError::Internal(message="NULL reached the formatting engine")
   }

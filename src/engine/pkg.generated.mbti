@@ -169,6 +169,7 @@ pub(all) enum BoundExpr {
   BList(Array[BoundExpr], LogicalType)
   BStruct(Array[(String, BoundExpr)], LogicalType)
   BStructField(BoundExpr, Int32, LogicalType)
+  BVariantField(BoundExpr, String, LogicalType)
   BCall(String, Array[BoundExpr], LogicalType)
   BUnnest(BoundExpr, LogicalType)
   BSequenceNext(Sequence, LogicalType)
@@ -234,6 +235,7 @@ pub(all) enum ColumnData {
   Interval(Array[Interval])
   List(Array[Array[Scalar]])
   Struct(Array[Array[Scalar]])
+  Variant(Array[Scalar])
 }
 
 pub(all) enum ColumnKind {
@@ -360,6 +362,7 @@ pub(all) enum LogicalType {
   Interval
   List(LogicalType)
   Struct(Array[StructField])
+  Variant
   Null
   Unknown
 }
@@ -464,6 +467,7 @@ pub(all) enum Scalar {
   List(Array[Scalar])
   Bignum(@bigint.BigInt)
   Struct(Array[(String, Scalar)])
+  Variant(Scalar)
 }
 pub fn Scalar::decimal_of_text(String, Int32) -> Self
 pub fn Scalar::hugeint_of_text(String) -> Self
