@@ -95,10 +95,20 @@ test "sqllogictest: ingested files are classified" {
   // DuckDB's output order for equal keys is an artifact of its internal heap (against DuckDB
   // 2.0.1 the same tie returned `[20, 10]` at n = 2 and `[10, 20]` at n = 3), so a group with a
   // tie among the selected keys is named rather than guessed.
+  //
+  // The move to 175/189 (pass 175, mismatch 0, unsupported 14, skip 68) is `SET`: `SET threads`
+  // and `SET threads TO n` are accepted as a documented no-op -- every plan here runs on one
+  // thread, so the count cannot change a value -- and every other setting is refused BY NAME
+  // (`SET order_by_non_integer_literal`) instead of landing in the parser bucket. The judged
+  // count rose, rather than only the pass count, because the step after `SET threads=4;` in
+  // approx_top_k.test is no longer skipped behind a diverged setup. That newly judged step is
+  // refused for a real gap the skip had hidden: it uses `//`, DuckDB's integer division, which
+  // this lexer reads as the start of a comment. So one refusal left the parser bucket, one
+  // entered from the skip column, and the refusal count stayed at 14.
   inspect(
     report.passed,
     content=(
-      #|174
+      #|175
     ),
   )
   inspect(
@@ -116,7 +126,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.skipped,
     content=(
-      #|69
+      #|68
     ),
   )
   println(

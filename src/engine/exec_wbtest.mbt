@@ -722,3 +722,42 @@ test "create or replace table replaces, and its CTAS reads the old table" {
     Err(error) => inspect(error.category() is NotSupported, content="true")
   }
 }
+
+///|
+/// `SET` accepts exactly one setting: `threads`, as a documented no-op.
+///
+/// This engine executes every plan on one thread, so `threads` cannot change a value it
+/// computes. Every other setting is refused BY NAME rather than silently ignored, because a
+/// setting such as `order_by_non_integer_literal` or `enable_optimizer` changes what a query
+/// means: accepting and dropping it would report success for a different question.
+test "SET accepts threads as a no-op and refuses every other setting by name" {
+  let db = Database::new()
+  // Both spellings DuckDB accepts, and the name is case-insensitive.
+  inspect(rows_of(run(db, "SET threads = 4")).length(), content="0")
+  ignore(run(db, "SET threads TO 1"))
+  ignore(run(db, "set THREADS=8"))
+  // The no-op really is a no-op: the next query answers exactly as before.
+  inspect(text_of(run(db, "select 1 + 1 as a")), content="2")
+  // A setting that could change the answer is refused by name, not ignored.
+  for
+    (sql, name_) in [
+      (
+        "SET order_by_non_integer_literal = true", "SET order_by_non_integer_literal",
+      ),
+      ("SET enable_optimizer = false", "SET enable_optimizer"),
+      ("SET threads_really = 4", "SET threads_really"),
+    ] {
+    match db.execute(sql) {
+      Ok(_) => fail(sql + " must not be accepted")
+      Err(error) => {
+        inspect(error.category().name(), content="not_supported")
+        inspect(error.message().contains(name_), content="true")
+      }
+    }
+  }
+  // The shape still has to be a SET: a missing value is a parse error, not a silent success.
+  match db.execute("SET threads") {
+    Ok(_) => fail("SET without a value must not be accepted")
+    Err(error) => inspect(error.category().name(), content="parser")
+  }
+}

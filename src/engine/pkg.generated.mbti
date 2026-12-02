@@ -436,6 +436,7 @@ pub(all) enum Statement {
   DropTable(name~ : String, if_exists~ : Bool)
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
   CreateSequence(name~ : String)
+  Set(name~ : String, value~ : Expr)
 }
 
 pub(all) struct Table {

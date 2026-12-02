@@ -272,4 +272,11 @@ pub(all) enum Statement {
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
   /// CREATE SEQUENCE.
   CreateSequence(name~ : String)
+  /// `SET <name> = <value>`.
+  ///
+  /// The name and value are kept rather than acted on here: which settings this engine
+  /// accepts is a semantics decision, and it belongs in the executor next to the reason.
+  /// `threads` is a documented no-op; every other setting is refused by name, because
+  /// ignoring a setting that could change a result would answer a different question.
+  Set(name~ : String, value~ : Expr)
 }

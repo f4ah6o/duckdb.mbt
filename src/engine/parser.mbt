@@ -195,6 +195,41 @@ pub fn parse_sql(sql : String) -> Result[Statement, EngineError] {
 }
 
 ///|
+/// Parse `SET <name> = <value>` / `SET <name> TO <value>`.
+///
+/// Only the shape is parsed here. Which settings this engine accepts is a semantic decision
+/// and lives in the executor, next to the note explaining why `threads` cannot change a
+/// result; the statement keeps the name so a refused setting can be refused BY NAME.
+fn parse_set(p : Parser) -> Statement {
+  ignore(p.bump())
+  let name = match p.peek().kind {
+    Ident(word) => {
+      ignore(p.bump())
+      word
+    }
+    _ => {
+      p.fail(
+        EngineError::parse_at(
+          "expected a setting name after SET",
+          p.peek().offset,
+        ),
+      )
+      ""
+    }
+  }
+  if !p.eat_kind(Eq) && !p.eat_keyword("to") {
+    p.fail(
+      EngineError::parse_at(
+        "expected '=' or TO after the setting name",
+        p.peek().offset,
+      ),
+    )
+  }
+  let value = parse_expr(p)
+  Set(name~, value~)
+}
+
+///|
 fn parse_statement(p : Parser) -> Statement {
   if p.at_keyword("select") {
     Select(parse_select(p))
@@ -228,6 +263,8 @@ fn parse_statement(p : Parser) -> Statement {
     parse_drop_table(p)
   } else if p.at_keyword("insert") {
     parse_insert(p)
+  } else if p.at_keyword("set") {
+    parse_set(p)
   } else {
     p.fail(
       EngineError::parse_at(
