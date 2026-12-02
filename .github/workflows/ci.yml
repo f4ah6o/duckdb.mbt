@@ -385,3 +385,12 @@ jobs:
 
       - name: Fail when CONFORMANCE.md drifted from the corpus run
         run: git diff --exit-code CONFORMANCE.md
+
+      - name: Fail when the generated SQLLogicTest expectations drifted
+        # The per-file pin the differential test asserts is rendered from the committed JSON
+        # ledger by an offline renderer. Re-rendering here catches a stale copy; the exactness
+        # half is the differential test on js, wasm-gc, wasm and native, which compares every
+        # row's four counters against the engine exactly.
+        run: |
+          node scripts/slt_expectations.mjs --render
+          git diff --exit-code src/differential/slt_expectations_wbtest.mbt

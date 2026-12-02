@@ -144,6 +144,15 @@ pub fn column_from_scalars(
           }
         }),
       )
+    Bignum =>
+      ColumnData::Bignum(
+        Array::makei(n, fn(i) {
+          match values[i] {
+            Bignum(u) => u
+            _ => @big.BigInt::from_int64(0L)
+          }
+        }),
+      )
     Interval =>
       ColumnData::Interval(
         Array::makei(n, fn(i) {

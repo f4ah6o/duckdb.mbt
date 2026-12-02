@@ -268,7 +268,7 @@
       "upstream": "test/sql/function/string/parse_path_windows.test",
       "sha256": "bd88f741cc7f9e133556aa3602eb72f063a15d1b418f82ae1bd98d0f410f66d6",
       "steps": 35,
-      "queries": 22
+      "queries": 0
     },
     {
       "name": "path_join.test",

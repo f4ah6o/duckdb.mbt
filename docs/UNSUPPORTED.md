@@ -10,29 +10,24 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2504 pass=1940 mismatch=0 unsupported=564 skip=1077
+SQLLOGICTEST judged=2478 pass=2097 mismatch=0 unsupported=381 skip=1103
 SLTCORPUS files=123
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `scalar function: path parsing` | 116 | 3 | `SELECT * FROM (VALUES (parse_path('path/to/file.csv', 'system')), (parse_path('path/to/file.csv\file2.csv', 'both_slash')), (parse_path('path/to/file.csv', 'for` |
 | `scalar function` | 84 | 9 | `SELECT s, HASH(s) FROM structs` |
 | `scalar function: decimal division` | 41 | 1 | `SELECT decimal_division(10.00, 4.00);` |
-| `arithmetic over HUGEINT or DECIMAL` | 35 | 6 | `SELECT '0.1'::DECIMAL + '0.1'::DECIMAL` |
 | `parse: unexpected trailing input` | 30 | 4 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
 | `scalar function: regex` | 29 | 2 | `SELECT regexp_extract('foobarbaz', 'b..')` |
 | `scalar function: grapheme` | 24 | 2 | `SELECT RIGHT_GRAPHEME('abcd', 0), RIGHT_GRAPHEME('abc', 1), RIGHT_GRAPHEME('abc', 2), RIGHT_GRAPHEME('abc', 3), RIGHT_GRAPHEME('abc', 4)` |
 | `operator: regex match` | 22 | 2 | `SELECT 'abc' ~ 'b'` |
-| `parse: unknown type name 'BIGNUM'` | 19 | 1 | `select '-0'::BIGNUM` |
 | `operator: SIMILAR TO` | 18 | 1 | `SELECT 'aaa' SIMILAR TO 'bbb'` |
 | `parse: unknown type name 'VARIANT'` | 13 | 1 | `SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT sta` |
 | `scalar function: non-ASCII case mapping` | 11 | 2 | `select UPPER('áaaá'), UPPER('ö'), LOWER('S̈'), UPPER('ω')` |
 | `star expression modifiers` | 11 | 1 | `SELECT * LIKE 'col%' FROM integers` |
 | `parse: unknown type name 'UUID'` | 10 | 1 | `SELECT '00000000-0000-0000-0000-000000000000'::UUID::UHUGEINT;` |
-| `parse: unknown type name 'bignum'` | 8 | 1 | `select '100'::bignum::double` |
 | `rowid` | 8 | 5 | `select i, coalesce(rowid+i, rowid) from tbl ORDER BY rowid;` |
-| `integer literal wider than UHUGEINT (BIGNUM)` | 5 | 4 | `select 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537` |
 | `operator: ILIKE` | 4 | 2 | `SELECT 'MÜHLEISEN' ILIKE 'mühleisen'` |
 | `parse: malformed date or timestamp literal 'infinity'` | 4 | 1 | `SELECT LEAST(DATE '1992-01-01', DATE '1994-02-02', DATE '1991-01-01', DATE 'infinity', DATE '-infinity')` |
 | `ROW constructor` | 4 | 1 | `SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);` |
@@ -55,6 +50,7 @@ SLTCORPUS files=123
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
 | `CASE branches of different types` | 1 | 1 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `current_setting` | 1 | 1 | `SELECT current_setting('regex_match_operator_semantics')` |
+| `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
 | `IN (subquery)` | 1 | 1 | `SELECT s FROM t1 UNION ALL SELECT s FROM t2 ORDER BY s IN (SELECT s FROM t2 WHERE i = 2) DESC, s` |
 | `list of FLOAT` | 1 | 1 | `SELECT list_unique([1::float, 'nan'::float, 'nan'::float]);` |
 | `parenthesised FROM source` | 1 | 1 | `select x, count(*) as c from ((select * from (values(1),(2),(2),(3),(3),(3),(4),(4),(4),(4)) s(x) except all select * from (values(1),(3),(3)) t(x)) intersect a` |
@@ -75,7 +71,6 @@ SLTCORPUS files=123
 | `parse: unknown type name 'TIMESTAMPTZ'` | 1 | 1 | `SELECT list_unique(['2021-08-20'::TIMESTAMPTZ])` |
 | `parse: unknown type name 'timetz'` | 1 | 1 | `SELECT list_unique([NULL::timetz])` |
 | `parse: unknown type name 'TIMETZ'` | 1 | 1 | `SELECT list_unique(['14:59:37'::TIMETZ])` |
-| `parse: unknown type name 'VARINT'` | 1 | 1 | `select '+0'::VARINT` |
 | `range()` | 1 | 1 | `CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)` |
 | `scalar subquery` | 1 | 1 | `SELECT NULLIF(NULLIF ((SELECT a FROM test LIMIT 1 offset 1), a), b) FROM test2` |
 | `SET integer_division` | 1 | 1 | `SET integer_division=true;` |
@@ -86,7 +81,7 @@ SLTCORPUS files=123
 
 ## How to read this
 
-judged=2504, of which 564 were refused. 1077 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2478, of which 381 were refused. 1103 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

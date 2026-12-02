@@ -118,6 +118,9 @@ fn scalar_key(value : @engine.Scalar) -> String {
     @engine.Scalar::UHugeInt(h) => "U" + h.to_string()
     @engine.Scalar::Decimal(u, scale) =>
       "M" + scale.to_string() + ":" + u.to_string()
+    // BIGNUM gets its own tag: 10 (INTEGER) and 10 (BIGNUM) are the same number in different
+    // types, and an unbounded value must never collide with the 128-bit namespace.
+    @engine.Scalar::Bignum(v) => "G" + v.to_string()
     // An interval is a three-field value, not a number; the tag keeps it out of the numeric
     // namespaces and the canonical text keeps the fields distinguishable.
     @engine.Scalar::Interval(iv) => "V" + iv.to_text()

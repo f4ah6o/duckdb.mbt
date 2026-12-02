@@ -22,6 +22,9 @@ pub fn logical_type_from_keyword(word : String) -> LogicalType? {
     // UHUGEINT is a real unsigned 128-bit type in DuckDB (as is UBIGINT at 64 bits). Only
     // the 128-bit one is implemented here; its aliases are DuckDB's own.
     "uhugeint" | "uint128" => Some(UHugeInt)
+    // DuckDB's arbitrary-precision integer type. VARINT is its backwards-compatible alias and
+    // the ORACLE agrees: typeof('0'::VARINT) is BIGNUM.
+    "bignum" | "varint" => Some(Bignum)
     "float" | "float4" | "real" => Some(Float)
     "double" | "float8" => Some(Double)
     "varchar" | "text" | "string" | "char" | "bpchar" => Some(Varchar)
@@ -190,14 +193,23 @@ pub fn parse_numeric_literal(
                   )
               }
             } else {
-              // Wider than UHUGEINT: DuckDB types it BIGNUM, which is not implemented. A refusal
-              // by name keeps the gap visible; an out-of-range error would claim DuckDB errors.
-              return Err(
-                EngineError::NotSupported(
-                  feature="integer literal wider than UHUGEINT (BIGNUM)",
-                  detail="integer literal '" + text + "' exceeds 2^128-1",
-                ),
-              )
+              // Wider than UHUGEINT: DuckDB types the literal BIGNUM (oracle-checked:
+              // typeof(340282366920938463463374607431768211456) is BIGNUM) and prints every
+              // digit exactly. The value is exact here too; arithmetic over it is refused by
+              // name rather than wrapped, so a wide literal can never become a wrong number.
+              match
+                (Some(@str.parse_bigint(text, radix=10)) catch { _ => None }) {
+                Some(value) => Ok((Scalar::Bignum(value), Bignum))
+                None =>
+                  return Err(
+                    EngineError::NotSupported(
+                      feature="integer literal wider than UHUGEINT (BIGNUM)",
+                      detail="integer literal '" +
+                        text +
+                        "' could not be parsed as an arbitrary-precision integer",
+                    ),
+                  )
+              }
             }
         }
     }

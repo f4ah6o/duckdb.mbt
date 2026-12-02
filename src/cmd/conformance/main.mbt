@@ -27,7 +27,28 @@ fn main {
   let report = @differential.SltReport::new()
   let files = @differential.slt_files()
   for file in files {
+    // Per-file deltas, printed as data. The counters only ever increase, so the difference
+    // around one file is that file's own classification; the corpus is run once, not twice.
+    // `scripts/slt_expectations.mjs --record` turns these lines into the committed per-file
+    // expectations that `slt_wbtest.mbt` pins, so a count change is attributed to a file
+    // instead of to one aggregate number.
+    let before_pass = report.passed
+    let before_mismatch = report.mismatched
+    let before_unsupported = report.unsupported
+    let before_skip = report.skipped
     @differential.run_slt_file(file, report)
+    println(
+      "SLTFILE\t" +
+      file.name +
+      "\t" +
+      (report.passed - before_pass).to_string() +
+      "\t" +
+      (report.mismatched - before_mismatch).to_string() +
+      "\t" +
+      (report.unsupported - before_unsupported).to_string() +
+      "\t" +
+      (report.skipped - before_skip).to_string(),
+    )
   }
   println("SLTCORPUS files=" + files.length().to_string())
   println(

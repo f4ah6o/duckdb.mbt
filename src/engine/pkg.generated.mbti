@@ -228,6 +228,7 @@ pub(all) enum ColumnData {
   Blob(Array[Bytes])
   HugeInt(Array[@bigint.BigInt])
   Decimal(Array[@bigint.BigInt])
+  Bignum(Array[@bigint.BigInt])
   Interval(Array[Interval])
   List(Array[Array[Scalar]])
   Struct(Array[Array[Scalar]])
@@ -344,6 +345,7 @@ pub(all) enum LogicalType {
   HugeInt
   UHugeInt
   Decimal(Int32, Int32)
+  Bignum
   Float
   Double
   Varchar
@@ -453,6 +455,7 @@ pub(all) enum Scalar {
   UHugeInt(@bigint.BigInt)
   Decimal(@bigint.BigInt, Int32)
   List(Array[Scalar])
+  Bignum(@bigint.BigInt)
   Struct(Array[(String, Scalar)])
 }
 pub fn Scalar::decimal_of_text(String, Int32) -> Self

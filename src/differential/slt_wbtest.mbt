@@ -7,8 +7,27 @@
 /// improve the ratio.
 test "sqllogictest: ingested files are classified" {
   let report = SltReport::new()
+  // Per-file classification, recorded while the corpus runs ONCE. The counters only ever
+  // increase, so the difference around one file is that file's own classification; running
+  // each file into a separate report would classify the corpus twice for the same evidence.
+  let classified : Array[(String, (Int32, Int32, Int32, Int32))] = []
   for file in slt_files() {
+    let before_pass = report.passed
+    let before_mismatch = report.mismatched
+    let before_unsupported = report.unsupported
+    let before_skip = report.skipped
     run_slt_file(file, report)
+    classified.push(
+      (
+        file.name,
+        (
+          report.passed - before_pass,
+          report.mismatched - before_mismatch,
+          report.unsupported - before_unsupported,
+          report.skipped - before_skip,
+        ),
+      ),
+    )
   }
   let total = report.passed +
     report.mismatched +
@@ -640,15 +659,55 @@ test "sqllogictest: ingested files are classified" {
   // coverage gap -- a failing INSERT used to append the rows that preceded the failure, and
   // CREATE OR REPLACE dropped the old table before validating the replacement's schema -- so
   // every corpus step it touches already had its answer classified. The guard is still asserted
-  // at these numbers so that a future change which moves them has to say why. exec_wbtest.mbt
-  // pins the atomicity directly (a failed INSERT leaves the table byte-identical, a failed
-  // CREATE OR REPLACE leaves the old table in place), which is where the behaviour is verified.
-  inspect(
-    report.passed,
-    content=(
-      #|1940
-    ),
-  )
+  // exactly, now as one generated row per file, so that a future change which moves a number has
+  // to say why. `exec_wbtest.mbt` pins the atomicity directly (a failed INSERT leaves the table
+  // byte-identical, a failed CREATE OR REPLACE leaves the old table in place), which is where
+  // the behaviour is verified.
+  //
+  // THE PATH FAMILY (PR #256) MOVES BOTH COUNTERS AND THE SKIP COLUMN. The merged tree measures
+  // pass 1940 -> 2030, mismatch 0, unsupported 564 -> 448, skip 1077 -> 1103 (judged 2504 ->
+  // 2478, total 3581 unchanged). parse_path, parse_filename, parse_dirname, parse_dirpath and
+  // path_join are implemented against the pinned oracle's own source and pinned case by case
+  // in path_wbtest.mbt: 116 refusals in parse_path.test and path_join.test become judged, 112
+  // of them passes (path_join.test keeps one refusal, by name).
+  //
+  // JUDGED FELL BY 26, AND THAT IS A CORRECTION RATHER THAN LOST COVERAGE. parse_path.test
+  // carries `require notwindows` and parse_path_windows.test carries `require windows`, and
+  // the two assert OPPOSITE answers for the same `system` separator because `system` is the
+  // FILE SYSTEM's separator: exactly one of them can hold on a given platform, so judging both
+  // forces rows to be mismatches no implementation can avoid. DuckDB's own runner aborts the
+  // rest of a file at an unmet `require`, and the generator now does the same (unmet_require in
+  // scripts/generate_slt_corpus.py) while keeping every step as a counted SKIP, so the file's
+  // 35 steps are all still present and cumulative.json is unchanged.
+  //
+  // THE 4 PASSES THAT FILE LOSES WERE NEVER EVIDENCE. They are its four zero-argument
+  // `statement error` steps, and this harness counts ANY error as satisfying one (the
+  // StatementError arm of run_slt_file), so a NotSupported refusal of the whole function was
+  // being scored as a passing error. Those steps, the file's 18 passes and the 4 rows that
+  // would have become mismatches are all unattainable on this POSIX platform. The drop is
+  // therefore recorded as the one named exception
+  // (`--allow-pass-drop=parse_path_windows.test`) instead of being hidden by widening the
+  // recorder's rule, which is being corrected separately.
+  //
+  // DECIMAL ARITHMETIC AND BIGNUM (PR #257) MOVE BOTH COUNTERS AGAIN, BY THE SAME 67 STEPS:
+  // pass 2030 -> 2097 (+67), unsupported 448 -> 381 (-67), mismatch 0, skip 1103 unchanged,
+  // total 3581 (judged 2478). The branch measured the same +67 against the pre-train baseline
+  // (1940 -> 2007, 564 -> 497), so the two landings are orthogonal rather than overlapping: no
+  // step is unlocked twice, and 11 files move with every one of them a pass increase.
+  //  - 34 are DECIMAL +, -, * and % with DuckDB's width rules: decimal_arithmetic 7 -> 28,
+  //    decimal_overflow_table 4 -> 9, decimal_mod 3 -> 7, decimal_promotion 6 -> 8 and the
+  //    `100::HUGEINT + 0.5` forms in the two auto-cast files. Each was measured against the
+  //    pinned oracle before the operator landed.
+  //  - 33 are the BIGNUM/VARINT bucket: literal typing and printing, VARCHAR casts (half away
+  //    from zero, malformed strings as conversion errors), DOUBLE casts with the range check,
+  //    equality and the VARINT alias. test_varchar_bignum_unhappy 11 -> 31, test_bignum_double
+  //    2 -> 11, uhugeint_literal 2 -> 4, and one step in each of the two conversion files.
+  // One step is deliberately NOT gained: decimal_mod.test's DECIMAL(38,0) % DECIMAL(35,35)
+  // needs 73 digits, DuckDB answers it in DOUBLE (3.8355203599945277e-35) while the upstream
+  // file records 0.0, and DuckDB's own runner passes that by casting both sides to the column
+  // type, which this comparator does not do. Computing the floating value would be a MISMATCH
+  // and returning 0.0 a wrong value, so the step stays UNSUPPORTED by name. No refusal became a
+  // mismatch or a skip here, and no skip became a pass.
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
   // pass 178, mismatch 0, unsupported 13, skip 66 (judged 191). The merged tree measures pass
   // 179, mismatch 0, unsupported 12, skip 66 (judged 191). The one judgeable step the branch
@@ -657,24 +716,135 @@ test "sqllogictest: ingested files are classified" {
   // a 1.6M-row `range()` and a LIST comparison. The branch's CASE NULL-arm widening and ordered
   // floating `SUM` were independently implemented on main too, so main's implementation of each
   // was kept rather than landing two.
-  inspect(
-    report.mismatched,
-    content=(
-      #|0
-    ),
-  )
-  inspect(
-    report.unsupported,
-    content=(
-      #|564
-    ),
-  )
-  inspect(
-    report.skipped,
-    content=(
-      #|1077
-    ),
-  )
+  //
+  // THE EXPECTATIONS BELOW ARE GENERATED, AND STILL EXACT. They live as one row per ingested
+  // file in `tests/sqllogictest/slt_expectations.json`, rendered into the test-only
+  // `slt_expectations_wbtest.mbt` by `node scripts/slt_expectations.mjs`. They used to be
+  // four snapshot literals here, so every feature branch rewrote these same lines and every
+  // parallel merge conflicted on them; a per-file pin lets two branches that move different
+  // files merge without touching this test at all.
+  //
+  // Strictness is unchanged: each file's four counters are compared EXACTLY, the corpus total
+  // is compared exactly, the pin must cover every ingested file and no other, and mismatch is
+  // asserted to be 0 independently of the pin. A regression cannot be silently pinned: the
+  // recorder refuses a nonzero mismatch and a per-file pass drop, and `moon test --update`
+  // cannot rewrite these values because they are not snapshot literals.
+  let expected_files = slt_expected_files()
+  let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
+  for pin in expected_files {
+    let (name, pass, mismatch, unsupported, skip) = pin
+    if pins.contains(name) {
+      fail("duplicate sqllogictest expectation for " + name)
+    }
+    pins.set(name, (pass, mismatch, unsupported, skip))
+  }
+  let mut matched_pins = 0
+  let mut expected_pass = 0
+  let mut expected_mismatch = 0
+  let mut expected_unsupported = 0
+  let mut expected_skip = 0
+  for entry in classified {
+    let (name, counters) = entry
+    let (pass, mismatched, unsupported, skipped) = counters
+    match pins.get(name) {
+      None =>
+        fail(
+          "no recorded sqllogictest expectation for " +
+          name +
+          "; run `node scripts/slt_expectations.mjs --record` and commit the per-file diff",
+        )
+      Some(counters) => {
+        let (pin_pass, pin_mismatch, pin_unsupported, pin_skip) = counters
+        matched_pins = matched_pins + 1
+        expected_pass = expected_pass + pin_pass
+        expected_mismatch = expected_mismatch + pin_mismatch
+        expected_unsupported = expected_unsupported + pin_unsupported
+        expected_skip = expected_skip + pin_skip
+        if pass != pin_pass {
+          fail(
+            name +
+            ": expected " +
+            pin_pass.to_string() +
+            " passing steps, got " +
+            pass.to_string(),
+          )
+        }
+        if mismatched != pin_mismatch {
+          fail(
+            name +
+            ": expected " +
+            pin_mismatch.to_string() +
+            " mismatching steps, got " +
+            mismatched.to_string(),
+          )
+        }
+        if unsupported != pin_unsupported {
+          fail(
+            name +
+            ": expected " +
+            pin_unsupported.to_string() +
+            " refused steps, got " +
+            unsupported.to_string(),
+          )
+        }
+        if skipped != pin_skip {
+          fail(
+            name +
+            ": expected " +
+            pin_skip.to_string() +
+            " skipped steps, got " +
+            skipped.to_string(),
+          )
+        }
+      }
+    }
+  }
+  if matched_pins != expected_files.length() {
+    fail(
+      "sqllogictest expectations pin " +
+      expected_files.length().to_string() +
+      " files but only " +
+      matched_pins.to_string() +
+      " are ingested; a dropped file cannot improve the ratio",
+    )
+  }
+  if report.passed != expected_pass {
+    fail(
+      "sqllogictest pass total: expected " +
+      expected_pass.to_string() +
+      ", got " +
+      report.passed.to_string(),
+    )
+  }
+  if report.mismatched != expected_mismatch {
+    fail(
+      "sqllogictest mismatch total: expected " +
+      expected_mismatch.to_string() +
+      ", got " +
+      report.mismatched.to_string(),
+    )
+  }
+  if report.unsupported != expected_unsupported {
+    fail(
+      "sqllogictest unsupported total: expected " +
+      expected_unsupported.to_string() +
+      ", got " +
+      report.unsupported.to_string(),
+    )
+  }
+  if report.skipped != expected_skip {
+    fail(
+      "sqllogictest skip total: expected " +
+      expected_skip.to_string() +
+      ", got " +
+      report.skipped.to_string(),
+    )
+  }
+  if expected_mismatch != 0 {
+    fail(
+      "the sqllogictest expectation pins a nonzero mismatch; mismatch must stay 0",
+    )
+  }
   println(
     "SQLLOGICTEST judged=" +
     report.judged().to_string() +
