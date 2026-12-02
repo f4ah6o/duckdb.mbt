@@ -1161,6 +1161,12 @@ fn fmt_coerce(value : Scalar) -> FmtArg raise EngineError {
     Bool(b) => FmtArgBool(b)
     Int(v) => FmtArgInt(v)
     HugeInt(v) => FmtArgHuge(v)
+    // UHUGEINT is a real type since the cast work landed, and DuckDB formats it on the
+    // same 128-bit path: `{}` and `{:d}` print the exact unsigned value, `{:x}` its 128
+    // bits, and a sign flag is refused because the argument is unsigned. FmtArgHuge already
+    // has exactly those properties (it refuses a sign, and its signed and unsigned
+    // conversions agree for a non-negative value), so it is the shared representation.
+    UHugeInt(v) => FmtArgHuge(v)
     Float(f) => FmtArgDouble(Float::to_double(f))
     Double(d) => FmtArgDouble(d)
     Decimal(_, _) =>

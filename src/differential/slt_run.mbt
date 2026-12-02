@@ -400,19 +400,17 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
               for i = 0; i < expected.length(); i = i + 1 {
                 let row : Array[String] = []
                 for c = 0; c < expected[i].length(); c = c + 1 {
-                  // DuckDB's own SQLLogicTest runner writes an empty string as "(empty)" on
-                  // the result side (test/sqlite/result_helper.cpp). The upstream files
-                  // therefore use "(empty)" for the empty string in expected rows; comparing
-                  // it literally turned a correct '' into a mismatch once concat_ws started
-                  // returning empty strings.
-                  let cell = if expected[i][c] == "(empty)" {
-                    ""
-                  } else {
-                    expected[i][c]
-                  }
+                  // The expected cell is already the VALUE: DuckDB spells an empty string
+                  // "(empty)" on the result side, and scripts/generate_slt_corpus.py translates
+                  // that spelling to the empty string once, at intake. The comparator therefore
+                  // carries no "(empty)" rule at all -- one translation, one place, and a
+                  // literal "(empty)" in a file stays distinguishable from the empty string.
+                  let cell = expected[i][c]
                   let is_float = c < type_chars.length() &&
                     type_chars[c].to_string() == "R"
-                  if is_float && cell != "NULL" {
+                  // An empty cell is the empty string, not a float: normalising it would turn
+                  // "" into ".000".
+                  if is_float && cell != "NULL" && cell != "" {
                     row.push(normalise_float_text(cell))
                   } else {
                     row.push(cell)

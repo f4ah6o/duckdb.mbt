@@ -18,6 +18,13 @@ pub(all) enum LogicalType {
   BigInt
   /// SQL HUGEINT (128-bit signed).
   HugeInt
+  /// SQL UHUGEINT (128-bit unsigned).
+  ///
+  /// A separate logical type rather than a HUGEINT with a flag: the range, the comparison
+  /// order above 2^127-1, the overflow direction and the rendering of the name are all
+  /// different, and storing a value above HUGEINT's maximum in a HUGEINT-typed column
+  /// would make every existing HUGEINT rule silently wrong.
+  UHugeInt
   /// SQL DECIMAL: an exact fixed-point number with `width` total digits and `scale`
   /// fractional digits, stored as an unscaled integer.
   Decimal(Int32, Int32)
@@ -56,6 +63,7 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
     Integer => "INTEGER"
     BigInt => "BIGINT"
     HugeInt => "HUGEINT"
+    UHugeInt => "UHUGEINT"
     Decimal(width, scale) =>
       "DECIMAL(" + width.to_string() + "," + scale.to_string() + ")"
     Float => "FLOAT"
@@ -90,6 +98,7 @@ pub fn LogicalType::is_numeric(self : LogicalType) -> Bool {
     | Integer
     | BigInt
     | HugeInt
+    | UHugeInt
     | Float
     | Double
     | Decimal(_, _) => true
@@ -102,7 +111,7 @@ pub fn LogicalType::is_numeric(self : LogicalType) -> Bool {
 /// promotion rules and by integer division.
 pub fn LogicalType::is_integer(self : LogicalType) -> Bool {
   match self {
-    TinyInt | SmallInt | Integer | BigInt | HugeInt => true
+    TinyInt | SmallInt | Integer | BigInt | HugeInt | UHugeInt => true
     _ => false
   }
 }

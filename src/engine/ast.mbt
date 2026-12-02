@@ -244,6 +244,13 @@ pub(all) enum Expr {
   Binary(op~ : BinaryOp, left~ : Expr, right~ : Expr)
   /// `CAST(expr AS type)` and `expr::type`.
   Cast(expr~ : Expr, target~ : LogicalType)
+  /// `TRY_CAST(expr AS type)`: a CAST whose conversion failure answers NULL instead of raising.
+  ///
+  /// A separate node, not a flag on Cast, because the two have different error contracts: CAST
+  /// must surface a conversion error, TRY_CAST must swallow it per row. Both still refuse a
+  /// construct the engine does not implement -- DuckDB's `TRY_CAST` suppresses a cast failure,
+  /// not a binder error.
+  TryCast(expr~ : Expr, target~ : LogicalType)
   /// `expr IS NULL` / `expr IS NOT NULL`.
   IsNull(expr~ : Expr, negated~ : Bool)
   /// `a IS DISTINCT FROM b` / `a IS NOT DISTINCT FROM b`: a total, never-NULL comparison.

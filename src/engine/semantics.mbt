@@ -26,6 +26,14 @@ fn promote_numeric(left : LogicalType, right : LogicalType) -> LogicalType {
     (_, Decimal(_, _)) => right
     (HugeInt, _) => HugeInt
     (_, HugeInt) => HugeInt
+    // UHUGEINT only keeps its type against another UHUGEINT. A signed integer operand widens to
+    // DOUBLE, which is DuckDB's rule for every typed pair (oracle-checked:
+    // typeof(1::INTEGER + 1::UHUGEINT) is DOUBLE). An untyped integer LITERAL is a different
+    // case and is coerced to UHUGEINT by the binder instead, which is why
+    // `'340...'::UHUGEINT + 1` stays exact.
+    (UHugeInt, UHugeInt) => UHugeInt
+    (UHugeInt, _) => Double
+    (_, UHugeInt) => Double
     _ => {
       let a = left.numeric_rank()
       let b = right.numeric_rank()
@@ -253,6 +261,7 @@ fn cast_to_bool(value : Scalar) -> Scalar raise EngineError {
   match value {
     Bool(b) => Bool(b)
     Int(i) => Bool(i != 0L)
+    UHugeInt(v) => Bool(!v.is_zero())
     Float(f) => Bool(f != 0.0F)
     Double(d) => Bool(d != 0.0)
     String(s) =>
@@ -272,20 +281,35 @@ fn cast_to_bool(value : Scalar) -> Scalar raise EngineError {
 }
 
 ///|
-/// CAST to any integer type. Values are stored widened to 64 bits; range checks for the
-/// narrower target types arrive with the integer-width work in P3.
-fn cast_to_int(value : Scalar) -> Scalar raise EngineError {
+/// CAST to one of the signed integer types.
+///
+/// The target matters: DuckDB range-checks a floating or unsigned-128-bit source against the
+/// DESTINATION width, so `1e19::DOUBLE::BIGINT` and `2147483648::UHUGEINT::INTEGER` are
+/// conversion errors rather than wrapped values. Range checks for the narrower targets from an
+/// integer source are a separate, still open gap (P3's integer-width work) and are not widened
+/// here, because changing them would silently alter existing answers.
+fn cast_to_int(
+  value : Scalar,
+  target : LogicalType,
+) -> Scalar raise EngineError {
   match value {
     Bool(b) => Int(if b { 1L } else { 0L })
     Int(i) => Int(i)
-    Float(f) => Int(round_half_away_from_zero(Float::to_double(f)).to_int64())
+    // A floating source rounds half to EVEN and is then checked against the destination range
+    // (oracle-checked: 2.5 -> 2, 3.5 -> 4, 1e19 -> error).
+    Float(f) =>
+      Int(
+        checked_int_of_bigint(
+          bigint_of_double_rounded(Float::to_double(f)),
+          target,
+        ),
+      )
+    Double(d) => Int(checked_int_of_bigint(bigint_of_double_rounded(d), target))
     Decimal(unscaled, scale) => Int(decimal_to_int64(unscaled, scale))
-    Double(d) =>
-      if d != d || d > 9.2233720368547758e18 || d < -9.2233720368547758e18 {
-        raise EngineError::Conversion(message="could not cast DOUBLE to BIGINT")
-      } else {
-        Int(round_half_away_from_zero(d).to_int64())
-      }
+    // A 128-bit source is exact, so it converts exactly or not at all: the destination width is
+    // checked and an out-of-range value is a conversion error rather than a wrapped integer.
+    UHugeInt(v) => Int(checked_int_of_bigint(v, target))
+    HugeInt(v) => Int(checked_int_of_bigint(v, target))
     String(s) =>
       // DuckDB parses the whole numeric-string grammar here, not only a plain integer:
       // exponent notation, a fractional part and surrounding whitespace are all accepted,
@@ -306,11 +330,63 @@ fn cast_to_int(value : Scalar) -> Scalar raise EngineError {
 }
 
 ///|
+/// The exact integer an Int64 can hold for `target`, or an out-of-range conversion error.
+fn checked_int_of_bigint(
+  value : @big.BigInt,
+  target : LogicalType,
+) -> Int64 raise EngineError {
+  if value.compare(int_type_min(target)) < 0 ||
+    value.compare(int_type_max(target)) > 0 {
+    raise EngineError::Conversion(
+      message="value " +
+        value.to_string() +
+        " is out of range for the destination type " +
+        target.sql_name(),
+    )
+  }
+  match (Some(@str.parse_int64(value.to_string())) catch { _ => None }) {
+    Some(v) => v
+    None =>
+      raise EngineError::Conversion(
+        message="value is out of range for the destination type " +
+          target.sql_name(),
+      )
+  }
+}
+
+///|
+/// The smallest value an integer logical type can hold, exactly.
+fn int_type_min(target : LogicalType) -> @big.BigInt {
+  match target {
+    TinyInt => @big.BigInt::from_int64(-128L)
+    SmallInt => @big.BigInt::from_int64(-32768L)
+    Integer => @big.BigInt::from_int64(-2147483648L)
+    _ => @big.BigInt::from_int64(-9223372036854775808L)
+  }
+}
+
+///|
+/// The largest value an integer logical type can hold, exactly.
+fn int_type_max(target : LogicalType) -> @big.BigInt {
+  match target {
+    TinyInt => @big.BigInt::from_int64(127L)
+    SmallInt => @big.BigInt::from_int64(32767L)
+    Integer => @big.BigInt::from_int64(2147483647L)
+    _ => @big.BigInt::from_int64(9223372036854775807L)
+  }
+}
+
+///|
 /// CAST to FLOAT.
 fn cast_to_float(value : Scalar) -> Scalar raise EngineError {
   match value {
     Bool(b) => Float(if b { 1.0F } else { 0.0F })
     Int(i) => Float(Float::from_double(i.to_double()))
+    // A 128-bit source goes through its correctly rounded DOUBLE projection, which is exactly
+    // what DuckDB does: UHUGEINT's maximum casts to `inf` as FLOAT because 2^128-1 is beyond
+    // FLOAT's largest finite value (oracle-checked).
+    UHugeInt(v) => Float(Float::from_double(v.to_double()))
+    HugeInt(v) => Float(Float::from_double(v.to_double()))
     Float(x) => Float(x)
     Double(d) => Float(Float::from_double(d))
     // DECIMAL to FLOAT is DECIMAL to DOUBLE followed by the narrowing, which is the same path
@@ -342,6 +418,8 @@ fn cast_to_double(value : Scalar) -> Scalar raise EngineError {
   match value {
     Bool(b) => Double(if b { 1.0 } else { 0.0 })
     Int(i) => Double(i.to_double())
+    UHugeInt(v) => Double(v.to_double())
+    HugeInt(v) => Double(v.to_double())
     Float(x) => Double(Float::to_double(x))
     Double(d) => Double(d)
     // A DECIMAL cast to DOUBLE is lossy by definition, but it must at least apply the scale:
@@ -371,6 +449,11 @@ fn cast_to_varchar(value : Scalar) -> Scalar raise EngineError {
     Int(i) => String(i.to_string())
     Float(f) => String(f.to_string())
     Double(d) => String(d.to_string())
+    // The exact types render their own digits; routing them through Double would lose them.
+    HugeInt(v) => String(v.to_string())
+    UHugeInt(v) => String(v.to_string())
+    Decimal(unscaled, scale) =>
+      String(decimal_canonical_string(unscaled, scale))
     Null => Null
     _ =>
       raise EngineError::Conversion(message="cannot cast this value to VARCHAR")
@@ -432,10 +515,11 @@ pub fn cast_scalar(
   } else if logical_type_is_supported(target) {
     match target {
       Boolean => cast_to_bool(value)
-      TinyInt | SmallInt | Integer | BigInt => cast_to_int(value)
+      TinyInt | SmallInt | Integer | BigInt => cast_to_int(value, target)
       Float => cast_to_float(value)
       Double => cast_to_double(value)
       HugeInt => cast_to_hugeint(value)
+      UHugeInt => cast_to_uhugeint(value)
       Decimal(width, scale) => cast_to_decimal(value, width, scale)
       Varchar => cast_to_varchar(value)
       Interval => cast_to_interval(value)
@@ -556,6 +640,7 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
 fn numeric_value(value : Scalar) -> Double? {
   match value {
     Int(i) => Some(i.to_double())
+    UHugeInt(v) => Some(v.to_double())
     Float(x) => Some(Float::to_double(x))
     Double(d) => Some(d)
     Bool(b) => Some(if b { 1.0 } else { 0.0 })
@@ -597,6 +682,7 @@ fn values_identical(left : Scalar, right : Scalar) -> Bool raise EngineError {
     (Timestamp(a), Timestamp(b)) => a == b
     (Interval(a), Interval(b)) => a == b
     (HugeInt(a), HugeInt(b)) => a.compare(b) == 0
+    (UHugeInt(a), UHugeInt(b)) => a.compare(b) == 0
     (Decimal(a, sa), Decimal(b, sb)) => {
       // Compare at a common scale as integers, so 2.50 and 2.5 are one value without any
       // floating point in the path.
@@ -668,6 +754,7 @@ fn exact_decimal_parts(value : Scalar) -> (@big.BigInt, Int32)? {
     // raised; the sort swallowed that as "equal", so ORDER BY on a hugeint column silently
     // returned the input order in both directions.
     HugeInt(value) => Some((value, 0))
+    UHugeInt(value) => Some((value, 0))
     Int(i) => Some((@big.BigInt::from_int64(i), 0))
     _ => None
   }
@@ -685,12 +772,63 @@ fn cast_to_hugeint(value : Scalar) -> Scalar raise EngineError {
     Bool(b) => HugeInt(@big.BigInt::from_int64(if b { 1L } else { 0L }))
     Int(i) => HugeInt(@big.BigInt::from_int64(i))
     HugeInt(b) => HugeInt(b)
+    // An unsigned 128-bit value converts only when it also fits the signed range: anything above
+    // 2^127-1 is a conversion error, not a wrap.
+    UHugeInt(v) =>
+      if v.compare(hugeint_max_value()) > 0 {
+        raise EngineError::Conversion(
+          message="value " +
+            v.to_string() +
+            " is out of range for the destination type HUGEINT",
+        )
+      } else {
+        HugeInt(v)
+      }
+    // A floating source rounds half to EVEN and is range-checked against [-2^127, 2^127-1]:
+    // 2^127 itself is one above HUGEINT's maximum and is a conversion error, while the largest
+    // DOUBLE below it converts exactly (oracle-checked, test_hugeint_cast_from_floating_bounds).
+    Float(f) => HugeInt(checked_hugeint_of_double(Float::to_double(f)))
+    Double(d) => HugeInt(checked_hugeint_of_double(d))
+    Decimal(unscaled, scale) =>
+      HugeInt(checked_hugeint_size(bigint_of_scaled_rounded(unscaled, scale)))
+    String(text) =>
+      match integer_from_prefixed_text(text) {
+        Some(v) => HugeInt(checked_hugeint_size(v))
+        None =>
+          match integer_from_decimal_text(text, 39) {
+            Some(v) => HugeInt(checked_hugeint_size(v))
+            None =>
+              raise EngineError::Conversion(
+                message="Could not convert string '" + text + "' to HUGEINT",
+              )
+          }
+      }
     _ =>
       raise EngineError::NotSupported(
         feature="CAST to HUGEINT from this type",
-        detail="only integral sources are converted exactly; scale and rounding rules are pending",
+        detail="only numeric, text and decimal sources are converted exactly",
       )
   }
+}
+
+///|
+/// Check a value against HUGEINT's range, -2^127 .. 2^127-1, and return it.
+fn checked_hugeint_size(value : @big.BigInt) -> @big.BigInt raise EngineError {
+  if value.compare(hugeint_min_value()) < 0 ||
+    value.compare(hugeint_max_value()) > 0 {
+    raise EngineError::Conversion(
+      message="value " +
+        value.to_string() +
+        " is out of range for the destination type HUGEINT",
+    )
+  }
+  value
+}
+
+///|
+/// The exact integer a DOUBLE denotes, rounded half to even, checked against HUGEINT's range.
+fn checked_hugeint_of_double(value : Double) -> @big.BigInt raise EngineError {
+  checked_hugeint_size(bigint_of_double_rounded(value))
 }
 
 ///|
@@ -709,6 +847,11 @@ fn cast_to_decimal(
     Int(i) =>
       Decimal(@big.BigInt::from_int64(i).mul(pow10_decimal(scale)), scale)
     HugeInt(unscaled) => Decimal(unscaled.mul(pow10_decimal(scale)), scale)
+    UHugeInt(unscaled) =>
+      Decimal(
+        checked_decimal_size(unscaled.mul(pow10_decimal(scale)), width, scale),
+        scale,
+      )
     Decimal(unscaled, from_scale) =>
       if from_scale == scale {
         Decimal(unscaled, scale)
@@ -730,10 +873,114 @@ fn cast_to_decimal(
           )
         }
       }
+    // A text source parses DuckDB's numeric grammar and rounds half away from zero at the
+    // destination scale, exactly: 2.345 at scale 2 is 2.35, not 2.34 and not a floating
+    // approximation of either. A value that needs more integer digits than the width allows, or
+    // that is not a number at all, is a conversion error rather than a truncated answer.
+    String(text) =>
+      match decimal_unscaled_from_text(text, width, scale) {
+        Some(unscaled) => Decimal(unscaled, scale)
+        None =>
+          raise EngineError::Conversion(
+            message="Could not convert string '" +
+              text +
+              "' to DECIMAL(" +
+              width.to_string() +
+              "," +
+              scale.to_string() +
+              ")",
+          )
+      }
     _ =>
       raise EngineError::NotSupported(
         feature="CAST to DECIMAL from this type",
-        detail="only integral and decimal sources are converted exactly",
+        detail="only integral, decimal and text sources are converted exactly",
       )
   }
+}
+
+///|
+/// The unscaled integer of a DECIMAL(width, scale), or a conversion error when the value needs
+/// more than `width` digits. DuckDB checks the destination width here too (`2^128-1 as
+/// DECIMAL(38,0)` is a conversion error because it has 39 digits).
+fn checked_decimal_size(
+  unscaled : @big.BigInt,
+  width : Int32,
+  scale : Int32,
+) -> @big.BigInt raise EngineError {
+  let digits = if unscaled.is_zero() {
+    0
+  } else {
+    unscaled.abs().to_string().length().to_int()
+  }
+  if digits > width {
+    raise EngineError::Conversion(
+      message="cannot cast DECIMAL(" +
+        width.to_string() +
+        "," +
+        scale.to_string() +
+        ") without dropping digits",
+    )
+  }
+  unscaled
+}
+
+///|
+/// Cast to UHUGEINT (128-bit unsigned), exactly.
+///
+/// The range is 0 .. 2^128-1. Every source is converted exactly and then range-checked; nothing
+/// wraps. Oracle-checked details:
+/// - a negative signed source is a conversion error, including `-1.5` from a DECIMAL source
+///   (rounded half away from zero to -2) and `'-1'` from a string;
+/// - a floating source rounds half to EVEN before the check, so `-0.5` casts to 0 while
+///   `-0.5000000000000001` is a conversion error;
+/// - a string source uses DuckDB's numeric grammar (spaces, sign, decimal point, exponent) or
+///   the `0x`/`0b` integer notation, rounded half away from zero.
+fn cast_to_uhugeint(value : Scalar) -> Scalar raise EngineError {
+  match value {
+    Null => Null
+    UHugeInt(v) => UHugeInt(v)
+    Bool(b) => UHugeInt(@big.BigInt::from_int64(if b { 1L } else { 0L }))
+    Int(i) => UHugeInt(uhugeint_range_checked(@big.BigInt::from_int64(i)))
+    HugeInt(v) => UHugeInt(uhugeint_range_checked(v))
+    Float(f) =>
+      UHugeInt(
+        uhugeint_range_checked(bigint_of_double_rounded(Float::to_double(f))),
+      )
+    Double(d) => UHugeInt(uhugeint_range_checked(bigint_of_double_rounded(d)))
+    Decimal(unscaled, scale) =>
+      UHugeInt(
+        uhugeint_range_checked(bigint_of_scaled_rounded(unscaled, scale)),
+      )
+    String(text) =>
+      match integer_from_prefixed_text(text) {
+        Some(v) => UHugeInt(uhugeint_range_checked(v))
+        None =>
+          match integer_from_decimal_text(text, 39) {
+            Some(v) => UHugeInt(uhugeint_range_checked(v))
+            None =>
+              raise EngineError::Conversion(
+                message="Could not convert string '" + text + "' to UHUGEINT",
+              )
+          }
+      }
+    _ =>
+      raise EngineError::NotSupported(
+        feature="CAST to UHUGEINT from this type",
+        detail="lists, intervals and blobs have no implemented unsigned conversion",
+      )
+  }
+}
+
+///|
+/// Check a value against UHUGEINT's range, 0 .. 2^128-1, and return it.
+fn uhugeint_range_checked(value : @big.BigInt) -> @big.BigInt raise EngineError {
+  if value.compare_int(0) < 0 || value.compare(uhugeint_max_value()) > 0 {
+    raise EngineError::Conversion(
+      message="value " +
+        value.to_string() +
+        " is out of range for the destination type UHUGEINT",
+    )
+  }
+  value
 }

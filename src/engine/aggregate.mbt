@@ -16,7 +16,7 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
     Unary(operand~, ..) => contains_aggregate(operand)
     Binary(left~, right~, ..) =>
       contains_aggregate(left) || contains_aggregate(right)
-    Cast(expr~, ..) => contains_aggregate(expr)
+    Cast(expr~, ..) | TryCast(expr~, ..) => contains_aggregate(expr)
     IsNull(expr~, ..) => contains_aggregate(expr)
     IsDistinct(expr~, other~, ..) =>
       contains_aggregate(expr) || contains_aggregate(other)
@@ -1164,6 +1164,8 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
         right=lift_aggregates(right, found),
       )
     Cast(expr~, target~) => Cast(expr=lift_aggregates(expr, found), target~)
+    TryCast(expr~, target~) =>
+      TryCast(expr=lift_aggregates(expr, found), target~)
     IsNull(expr~, negated~) =>
       IsNull(expr=lift_aggregates(expr, found), negated~)
     IsDistinct(expr~, other~, negated~) =>

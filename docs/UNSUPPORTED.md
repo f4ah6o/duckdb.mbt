@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=1967 pass=1200 mismatch=0 unsupported=767 skip=936
+SQLLOGICTEST judged=1995 pass=1341 mismatch=0 unsupported=654 skip=908
 SLTCORPUS files=104
 ```
 
@@ -18,22 +18,19 @@ SLTCORPUS files=104
 |---|---|---|---|
 | `parse: unexpected trailing input` | 163 | 10 | `SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)` |
 | `scalar function: path parsing` | 116 | 3 | `SELECT * FROM (VALUES (parse_path('path/to/file.csv', 'system')), (parse_path('path/to/file.csv\file2.csv', 'both_slash')), (parse_path('path/to/file.csv', 'for` |
-| `parse: unknown type name 'UHUGEINT'` | 54 | 7 | `SELECT format('{}', 120381902481294715712::UHUGEINT)` |
-| `parse: expected )` | 49 | 10 | `SELECT TRY_CAST('- ' AS DECIMAL(10,2)), TRY_CAST('+ ' AS DECIMAL(18,3))` |
-| `CAST to DECIMAL from this type` | 47 | 5 | `SELECT '-1 '::BIGINT, '+2  '::INTEGER, '-3.50 '::DECIMAL(10,2)` |
+| `parse: expected )` | 39 | 6 | `SELECT OVERLAY('abcdef' PLACING 'XX' FROM 3)` |
 | `parse: unexpected character '{'` | 31 | 10 | `SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers` |
 | `scalar function: decimal division` | 31 | 1 | `SELECT decimal_division(10.00, 4.00);` |
 | `parse: unexpected character ':'` | 29 | 4 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
 | `scalar function: regex` | 29 | 2 | `SELECT regexp_extract('foobarbaz', 'b..')` |
-| `scalar function: list functions` | 27 | 4 | `SELECT LIST_VALUE([1, 7], [2], [3]);` |
+| `arithmetic over HUGEINT or DECIMAL` | 28 | 4 | `SELECT '0.1'::DECIMAL + '0.1'::DECIMAL` |
 | `parse: expected BETWEEN or IN after NOT` | 24 | 5 | `SELECT 'ababac' NOT ILIKE '%Abac'` |
 | `parse: expected an expression` | 21 | 2 | `SELECT i, COUNT() FROM integers GROUP BY i ORDER BY i` |
 | `parse: unexpected character '~'` | 20 | 3 | `SELECT 'abc' ~ 'b'` |
 | `parse: unknown type name 'BIGNUM'` | 19 | 1 | `select '-0'::BIGNUM` |
 | `parse: unexpected character '\|'` | 12 | 8 | `SELECT TRY_CAST('- ' AS BIGINT), TRY_CAST('+ ' AS INTEGER), TRY_CAST('-' \|\| chr(9) AS SMALLINT), TRY_CAST('-  ' AS HUGEINT)` |
-| `CAST to HUGEINT from this type` | 8 | 2 | `SELECT CAST('-170141183460469231731687303715884105728'::HUGEINT::DOUBLE AS HUGEINT) = '-170141183460469231731687303715884105728'::HUGEINT` |
-| `TRY(expr) error handling` | 8 | 2 | `SELECT TRY(10.0 % 0.0)` |
-| `arithmetic over HUGEINT or DECIMAL` | 7 | 3 | `SELECT 10 % 2.4, -10 % 2.4` |
+| `scalar function: list functions` | 10 | 3 | `SELECT LIST_VALUE([1, 7], [2], [3]);` |
+| `TRY(expr) error handling` | 10 | 3 | `SELECT TRY(10.0 % 0.0)` |
 | `scalar function: grapheme` | 6 | 2 | `SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', 1), RIGHT_GRAPHEME('🦆🤦S̈', 2), RIGHT_GRAPHEME('🦆🤦S̈', 3)` |
 | `parse: unexpected character '&'` | 5 | 2 | `select l1 && l2 from tbl;` |
 | `parse: unexpected character '!'` | 4 | 2 | `SELECT 'abc' !~ 'b'` |
@@ -56,13 +53,13 @@ SLTCORPUS files=104
 | `CASE branches of different types` | 1 | 1 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `current_setting` | 1 | 1 | `SELECT current_setting('regex_match_operator_semantics')` |
 | `IN (subquery)` | 1 | 1 | `SELECT s FROM t1 UNION ALL SELECT s FROM t2 ORDER BY s IN (SELECT s FROM t2 WHERE i = 2) DESC, s` |
+| `integer literal wider than UHUGEINT (BIGNUM)` | 1 | 1 | `SELECT typeof(10), typeof(10000000000), typeof(170141183460469231731687303715884105727), typeof(170141183460469231731687303715884105728), typeof(170141183460469` |
 | `parenthesised FROM source` | 1 | 1 | `select x, count(*) as c from ((select * from (values(1),(2),(2),(3),(3),(3),(4),(4),(4),(4)) s(x) except all select * from (values(1),(3),(3)) t(x)) intersect a` |
 | `parse: expected AS` | 1 | 1 | `SELECT CAST(-9223372036854775808::DOUBLE AS BIGINT), CAST(-2147483648::DOUBLE AS INTEGER)` |
 | `parse: expected VALUES` | 1 | 1 | `INSERT INTO integers FROM range(127)` |
 | `parse: unexpected keyword 'SELECT' where an expression was expected` | 1 | 1 | `SELECT NULLIF(NULLIF ((SELECT a FROM test LIMIT 1 offset 1), a), b) FROM test2` |
 | `parse: unknown type name 'ROW'` | 1 | 1 | `CREATE TABLE struct_table(a ROW(a INTEGER, b INTEGER)[], b ROW(a INTEGER, b INTEGER)[], c ROW(a INTEGER, b INTEGER)[]);` |
 | `parse: unknown type name 'ubigint'` | 1 | 1 | `select printf('%x', 18446744073709551615::ubigint);` |
-| `parse: unknown type name 'uhugeint'` | 1 | 1 | `select printf('%x', '340282366920938463463374607431768211455'::uhugeint);` |
 | `parse: unknown type name 'uinteger'` | 1 | 1 | `select printf('%x', 4294967295::uinteger);` |
 | `parse: unknown type name 'usmallint'` | 1 | 1 | `select printf('%x', 65535::usmallint);` |
 | `parse: unknown type name 'utinyint'` | 1 | 1 | `select printf('%x', 255::utinyint);` |
@@ -78,7 +75,7 @@ SLTCORPUS files=104
 
 ## How to read this
 
-judged=1967, of which 767 were refused. 936 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=1995, of which 654 were refused. 908 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

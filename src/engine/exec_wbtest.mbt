@@ -1206,10 +1206,19 @@ test "hugeint: minimum literal, typing, and exact ordering" {
     ),
     content="-9223372036854775808|BIGINT",
   )
-  // Past HUGEINT the literal is refused: DuckDB 2.0.1 would type it UHUGEINT or BIGNUM, which
-  // this engine does not implement, and wrapping it would be a wrong value.
+  // Past HUGEINT's maximum the literal is UHUGEINT, which is now implemented: DuckDB types it
+  // by the smallest type that holds it, so 2^127 is UHUGEINT rather than an error. The value is
+  // checked exactly, and one more than 2^128-1 is refused by name (DuckDB's BIGNUM).
   inspect(
-    db.execute("select 170141183460469231731687303715884105728") is Err(_),
+    text_of(
+      run(
+        db, "select 170141183460469231731687303715884105728, typeof(170141183460469231731687303715884105728)",
+      ),
+    ),
+    content="170141183460469231731687303715884105728|UHUGEINT",
+  )
+  inspect(
+    db.execute("select 340282366920938463463374607431768211456") is Err(_),
     content="true",
   )
   inspect(

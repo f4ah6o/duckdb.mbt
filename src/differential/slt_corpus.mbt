@@ -2176,7 +2176,7 @@ pub fn slt_files() -> Array[SltFile] {
         ),
         Query("SELECT overlay('' placing 'abc' from 1)", "I", [["abc"]]),
         Query("SELECT overlay('hello' placing '' from 3)", "I", [["hello"]]),
-        Query("SELECT overlay('' placing '' from 1)", "I", [["(empty)"]]),
+        Query("SELECT overlay('' placing '' from 1)", "I", [[""]]),
         Query("SELECT overlay('abc' placing 'X' from 10)", "I", [["abcX"]]),
         Query("SELECT overlay('abc' placing 'XY' from 5)", "I", [["abcXY"]]),
         Query("SELECT overlay('abc' placing 'X' from 4)", "I", [["abcX"]]),
@@ -2265,11 +2265,9 @@ pub fn slt_files() -> Array[SltFile] {
         Query("SELECT parse_dirname('path/to/file.csv\\file2.csv');", "T", [
           ["path"],
         ]),
-        Query("SELECT parse_dirname('file.csv', 'backslash');", "T", [
-          ["(empty)"],
-        ]),
+        Query("SELECT parse_dirname('file.csv', 'backslash');", "T", [[""]]),
         Query("SELECT parse_dirname('\\', 'backslash');", "T", [["\\"]]),
-        Query("SELECT parse_dirname('/', 'backslash');", "T", [["(empty)"]]),
+        Query("SELECT parse_dirname('/', 'backslash');", "T", [[""]]),
         Query(
           "SELECT parse_dirname('/path/to/file.csv', 'forward_slash');",
           "T",
@@ -2278,7 +2276,7 @@ pub fn slt_files() -> Array[SltFile] {
         Query(
           "SELECT parse_dirname('\\path\\to\\file', 'forward_slash');",
           "T",
-          [["(empty)"]],
+          [[""]],
         ),
         Query(
           "SELECT parse_dirname('///path/to//file.csv', 'forward_slash');",
@@ -2294,8 +2292,8 @@ pub fn slt_files() -> Array[SltFile] {
         Query("SELECT parse_dirname('path/to/file.csv', NULL);", "T", [["path"]]),
         Query("SELECT parse_dirname(NULL, NULL);", "T", [["NULL"]]),
         Query("SELECT parse_dirname(NULL, '');", "T", [["NULL"]]),
-        Query("SELECT parse_dirname('');", "T", [["(empty)"]]),
-        Query("SELECT parse_dirname('', '');", "T", [["(empty)"]]),
+        Query("SELECT parse_dirname('');", "T", [[""]]),
+        Query("SELECT parse_dirname('', '');", "T", [[""]]),
         StatementError("SELECT parse_dirname();"),
         Skipped("----"),
         Skipped("Binder"),
@@ -2310,11 +2308,9 @@ pub fn slt_files() -> Array[SltFile] {
         Query("SELECT parse_dirpath('path/to/file.csv\\file2.csv');", "T", [
           ["path/to/file.csv"],
         ]),
-        Query("SELECT parse_dirpath('file.csv', 'backslash');", "T", [
-          ["(empty)"],
-        ]),
+        Query("SELECT parse_dirpath('file.csv', 'backslash');", "T", [[""]]),
         Query("SELECT parse_dirpath('\\', 'backslash');", "T", [["\\"]]),
-        Query("SELECT parse_dirpath('/', 'backslash');", "T", [["(empty)"]]),
+        Query("SELECT parse_dirpath('/', 'backslash');", "T", [[""]]),
         Query(
           "SELECT parse_dirpath('/path/to/file.csv', 'forward_slash');",
           "T",
@@ -2323,7 +2319,7 @@ pub fn slt_files() -> Array[SltFile] {
         Query(
           "SELECT parse_dirpath('\\path\\to\\file', 'forward_slash');",
           "T",
-          [["(empty)"]],
+          [[""]],
         ),
         Query(
           "SELECT parse_dirpath('///path/to//file.csv', 'forward_slash');",
@@ -2343,8 +2339,8 @@ pub fn slt_files() -> Array[SltFile] {
         ]),
         Query("SELECT parse_dirpath(NULL, NULL);", "T", [["NULL"]]),
         Query("SELECT parse_dirpath(NULL, '');", "T", [["NULL"]]),
-        Query("SELECT parse_dirpath('');", "T", [["(empty)"]]),
-        Query("SELECT parse_dirpath('', '');", "T", [["(empty)"]]),
+        Query("SELECT parse_dirpath('');", "T", [[""]]),
+        Query("SELECT parse_dirpath('', '');", "T", [[""]]),
         StatementError("SELECT parse_dirpath();"),
         Skipped("----"),
         Skipped("Binder"),
@@ -2395,19 +2391,15 @@ pub fn slt_files() -> Array[SltFile] {
         Query("SELECT parse_filename('file.csv', true, 'backslash');", "T", [
           ["file"],
         ]),
-        Query("select parse_filename('/');", "T", [["(empty)"]]),
-        Query("select parse_filename('//');", "T", [["(empty)"]]),
+        Query("select parse_filename('/');", "T", [[""]]),
+        Query("select parse_filename('//');", "T", [[""]]),
         Query("select parse_filename('/', 'backslash');", "T", [["/"]]),
-        Query("SELECT parse_filename('/', true, 'forward_slash');", "T", [
-          ["(empty)"],
-        ]),
-        Query("SELECT parse_filename('path/to/', 'forward_slash');", "T", [
-          ["(empty)"],
-        ]),
+        Query("SELECT parse_filename('/', true, 'forward_slash');", "T", [[""]]),
+        Query("SELECT parse_filename('path/to/', 'forward_slash');", "T", [[""]]),
         Query(
           "SELECT parse_filename('path/to///', true, 'forward_slash');",
           "T",
-          [["(empty)"]],
+          [[""]],
         ),
         Query(
           "SELECT parse_filename('wh@t3ve%\\42/12 ch,ars.sth', 'both_slash');",
@@ -2436,8 +2428,8 @@ pub fn slt_files() -> Array[SltFile] {
         ]),
         Query("SELECT parse_filename(NULL, NULL, NULL);", "T", [["NULL"]]),
         Query("SELECT parse_filename(NULL, '');", "T", [["NULL"]]),
-        Query("SELECT parse_filename('', '');", "T", [["(empty)"]]),
-        Query("SELECT parse_filename('');", "T", [["(empty)"]]),
+        Query("SELECT parse_filename('', '');", "T", [[""]]),
+        Query("SELECT parse_filename('');", "T", [[""]]),
         StatementError("SELECT parse_filename(true);"),
         Skipped("----"),
         Skipped("Binder"),
@@ -2501,8 +2493,8 @@ pub fn slt_files() -> Array[SltFile] {
           "T",
           [["/"]],
         ),
-        Query("select parse_dirname('file.csv');", "T", [["(empty)"]]),
-        Query("SELECT parse_dirname('');", "T", [["(empty)"]]),
+        Query("select parse_dirname('file.csv');", "T", [[""]]),
+        Query("SELECT parse_dirname('');", "T", [[""]]),
         StatementError("SELECT parse_dirname();"),
         Skipped("----"),
         Skipped("Binder"),
@@ -2519,8 +2511,8 @@ pub fn slt_files() -> Array[SltFile] {
           "T",
           [["///path/to/"]],
         ),
-        Query("select parse_dirpath('file.csv');", "T", [["(empty)"]]),
-        Query("SELECT parse_dirpath('');", "T", [["(empty)"]]),
+        Query("select parse_dirpath('file.csv');", "T", [[""]]),
+        Query("SELECT parse_dirpath('');", "T", [[""]]),
         StatementError("SELECT parse_dirpath();"),
         Skipped("----"),
         Skipped("Binder"),
@@ -2535,7 +2527,7 @@ pub fn slt_files() -> Array[SltFile] {
           ],
         ),
         Query("SELECT parse_filename('file2.csv/', 'forward_slash');", "T", [
-          ["(empty)"],
+          [""],
         ]),
         Query("SELECT parse_filename('path/to/file.csv\\file2.csv');", "T", [
           ["file2.csv"],
@@ -2550,7 +2542,7 @@ pub fn slt_files() -> Array[SltFile] {
           "T",
           [["file.csv\\file2"]],
         ),
-        Query("SELECT parse_filename('');", "T", [["(empty)"]]),
+        Query("SELECT parse_filename('');", "T", [[""]]),
         StatementError("SELECT parse_filename();"),
         Skipped("----"),
         Skipped("Binder"),
@@ -2636,11 +2628,11 @@ pub fn slt_files() -> Array[SltFile] {
       name: "regex_extract.test",
       steps: [
         Query("SELECT regexp_extract('foobarbaz', 'b..')", "T", [["bar"]]),
-        Query("SELECT regexp_extract('foobarbaz', 'B..')", "T", [["(empty)"]]),
+        Query("SELECT regexp_extract('foobarbaz', 'B..')", "T", [[""]]),
         Query("SELECT regexp_extract('foobarbaz', 'B..', 0, 'i')", "T", [
           ["bar"],
         ]),
-        Query("SELECT regexp_extract('foobarbaz', 'b..', 1)", "T", [["(empty)"]]),
+        Query("SELECT regexp_extract('foobarbaz', 'b..', 1)", "T", [[""]]),
         Query("SELECT regexp_extract('foobarbaz', '(b..)(b..)')", "T", [
           ["barbaz"],
         ]),
@@ -2681,9 +2673,7 @@ pub fn slt_files() -> Array[SltFile] {
         Skipped("----"),
         Skipped("<REGEX>:.*Binder"),
         Query("SELECT regexp_extract('foobarbaz', NULL, 0)", "T", [["NULL"]]),
-        Query("SELECT regexp_extract('foobarbaz', 'b..', NULL)", "T", [
-          ["(empty)"],
-        ]),
+        Query("SELECT regexp_extract('foobarbaz', 'b..', NULL)", "T", [[""]]),
         Query("SELECT regexp_extract(NULL, 'b..')", "T", [["NULL"]]),
         StatementError("SELECT regexp_extract('foobarbaz', 'b..', '1')"),
         Skipped("----"),
@@ -2691,7 +2681,7 @@ pub fn slt_files() -> Array[SltFile] {
         Query(
           "SELECT regexp_extract('I am the DUCKIEST duck to ever duck', 'D..k', 'c')",
           "T",
-          [["(empty)"]],
+          [[""]],
         ),
         Query(
           "SELECT regexp_extract('I am the DUCKIEST duck to ever duck', 'duck', 'il')",
@@ -2756,7 +2746,7 @@ pub fn slt_files() -> Array[SltFile] {
         Query(
           "SELECT regexp_extract(s, pattern, 1) FROM (VALUES ('abc', '(b)'), ('def', '(x)')) t(s, pattern);",
           "T",
-          [["b"], ["(empty)"]],
+          [["b"], [""]],
         ),
       ],
     },
@@ -2869,7 +2859,7 @@ pub fn slt_files() -> Array[SltFile] {
         Skipped("\\C"),
         Query("SELECT regexp_replace('abc', '\\C', 'x')", "I", [["xbc"]]),
         Query("SELECT regexp_replace('äb', '\\C\\C', 'x')", "I", [["xb"]]),
-        Query("SELECT regexp_replace(s, p, '', 'g') FROM t", "I", [["(empty)"]]),
+        Query("SELECT regexp_replace(s, p, '', 'g') FROM t", "I", [[""]]),
         Query("SELECT string_split_regex('ä', '\\C')", "I", [["['', '', '']"]]),
         Query("SELECT regexp_matches('ä', '\\C')", "I", [["true"]]),
         Query("SELECT regexp_extract_all(s2, '([a])\\C|', 1) FROM t", "I", [
@@ -3001,18 +2991,18 @@ pub fn slt_files() -> Array[SltFile] {
         Query(
           "SELECT array_extract('🦆ab', 4), array_extract('abc', 4)",
           "TT",
-          [["(empty)", "(empty)"]],
+          [["", ""]],
         ),
         Query("SELECT array_extract(s, 2) FROM strings", "T", [
           ["e"],
           ["o"],
-          ["(empty)"],
+          [""],
           ["NULL"],
         ]),
         Query("SELECT array_extract(s, 3) FROM strings", "T", [
           ["l"],
           ["r"],
-          ["(empty)"],
+          [""],
           ["NULL"],
         ]),
         Query("SELECT array_extract(s, off) FROM strings", "T", [
@@ -3024,7 +3014,7 @@ pub fn slt_files() -> Array[SltFile] {
         Query("SELECT array_extract(s, 2) FROM strings", "T", [
           ["e"],
           ["o"],
-          ["(empty)"],
+          [""],
           ["NULL"],
         ]),
         Query("SELECT array_extract('hello', off) FROM strings", "T", [
@@ -3076,21 +3066,21 @@ pub fn slt_files() -> Array[SltFile] {
           ["NULL"],
         ]),
         Query("SELECT array_extract(s, 6) FROM strings", "T", [
-          ["(empty)"],
-          ["(empty)"],
-          ["(empty)"],
+          [""],
+          [""],
+          [""],
           ["NULL"],
         ]),
         Query("SELECT array_extract(s, 2147483646) FROM strings", "T", [
-          ["(empty)"],
-          ["(empty)"],
-          ["(empty)"],
+          [""],
+          [""],
+          [""],
           ["NULL"],
         ]),
         Query("SELECT array_extract(s, -2147483647) FROM strings", "T", [
-          ["(empty)"],
-          ["(empty)"],
-          ["(empty)"],
+          [""],
+          [""],
+          [""],
           ["NULL"],
         ]),
         Query("SELECT list_extract('1', -1);", "I", [["1"]]),
@@ -3417,7 +3407,7 @@ pub fn slt_files() -> Array[SltFile] {
         ]),
         Query("select CONCAT_WS(a, b, b) FROM strings", "T", [
           ["WorldHelloWorld"],
-          ["(empty)"],
+          [""],
           ["RÄcksMotörHeadRÄcks"],
         ]),
         Query(
@@ -3441,7 +3431,7 @@ pub fn slt_files() -> Array[SltFile] {
         Skipped("----"),
         Query("select CONCAT_WS(',', 'hello')", "T", [["hello"]]),
         Query("select CONCAT_WS(NULL, 'hello')", "T", [["NULL"]]),
-        Query("select CONCAT_WS(',', NULL)", "T", [["(empty)"]]),
+        Query("select CONCAT_WS(',', NULL)", "T", [[""]]),
         Query("select CONCAT_WS(NULL, b, 'SUFFIX') FROM strings", "T", [
           ["NULL"],
           ["NULL"],
@@ -3454,8 +3444,8 @@ pub fn slt_files() -> Array[SltFile] {
         ]),
         Query("select CONCAT_WS(',', '', '')", "T", [[","]]),
         Query("select CONCAT_WS(',', '', '', '')", "T", [[",,"]]),
-        Query("select CONCAT_WS(',', NULL, NULL)", "T", [["(empty)"]]),
-        Query("select CONCAT_WS(',', NULL, NULL, NULL)", "T", [["(empty)"]]),
+        Query("select CONCAT_WS(',', NULL, NULL)", "T", [[""]]),
+        Query("select CONCAT_WS(',', NULL, NULL, NULL)", "T", [[""]]),
         Query("select CONCAT_WS(',', NULL, NULL, 'hello')", "T", [["hello"]]),
         Query(
           "select CONCAT_WS(a, '', NULL, '') FROM strings ORDER BY a",
@@ -3469,7 +3459,7 @@ pub fn slt_files() -> Array[SltFile] {
         ),
         Query("select CONCAT_WS(a, NULL, b, '') FROM strings ORDER BY a", "T", [
           ["WorldHello"],
-          ["(empty)"],
+          [""],
           ["RÄcksMotörHead"],
         ]),
         Query("select CONCAT_WS(',', ['a', 'b', 'c'])", "T", [["a,b,c"]]),
@@ -3479,7 +3469,7 @@ pub fn slt_files() -> Array[SltFile] {
           ["a,b,c,d"],
         ]),
         Query("select CONCAT_WS(',', ['a', NULL, 'b'])", "T", [["a,b"]]),
-        Query("select CONCAT_WS(',', [])", "T", [["(empty)"]]),
+        Query("select CONCAT_WS(',', [])", "T", [[""]]),
         Query("select CONCAT_WS(',', ['a', ''])", "T", [["a,"]]),
         Query("select CONCAT_WS(',', [1, 2, 3])", "T", [["1,2,3"]]),
         Query("select CONCAT_WS(',', ['a', 'b'], 5)", "T", [["a,b,5"]]),
@@ -3487,7 +3477,7 @@ pub fn slt_files() -> Array[SltFile] {
         Skipped("----"),
         Query("select CONCAT_WS(',', NULL::VARCHAR[], 'a')", "T", [["a"]]),
         Query("select CONCAT_WS(NULL, ['a', 'b'])", "T", [["NULL"]]),
-        Query("select CONCAT_WS(',', [NULL, NULL])", "T", [["(empty)"]]),
+        Query("select CONCAT_WS(',', [NULL, NULL])", "T", [[""]]),
         Query("select CONCAT_WS(',', [], 'a', ['b','c'])", "T", [["a,b,c"]]),
         StatementOk("CREATE TABLE lists(sep VARCHAR, l VARCHAR[]);"),
         StatementOk(
@@ -3496,8 +3486,8 @@ pub fn slt_files() -> Array[SltFile] {
         Query("SELECT CONCAT_WS(sep, l) FROM lists ORDER BY rowid", "T", [
           ["a,b"],
           ["x"],
-          ["(empty)"],
-          ["(empty)"],
+          [""],
+          [""],
           ["p,q,r"],
         ]),
         Query("select CONCAT_WS(',', NULL::VARCHAR[], ['c', 'd'])", "T", [
@@ -5349,12 +5339,12 @@ pub fn slt_files() -> Array[SltFile] {
         Query(
           "select LPAD('Base', 7, '-'), LPAD('Base', 4, '-'), LPAD('Base', 2, ''), LPAD('Base', -1, '-')",
           "TTTT",
-          [["---Base", "Base", "Ba", "(empty)"]],
+          [["---Base", "Base", "Ba", ""]],
         ),
         Query(
           "select RPAD('Base', 7, '-'), RPAD('Base', 4, '-'), RPAD('Base', 2, ''), RPAD('Base', -1, '-')",
           "TTTT",
-          [["Base---", "Base", "Ba", "(empty)"]],
+          [["Base---", "Base", "Ba", ""]],
         ),
         Query(
           "select LPAD('Base', 7, '-|'), LPAD('Base', 6, '-|'), LPAD('Base', 5, '-|'), LPAD('Base', 4, '-|')",
@@ -5603,22 +5593,22 @@ pub fn slt_files() -> Array[SltFile] {
         Query(
           "SELECT {FUN}('abcd', 0), {FUN}('abc', 1), {FUN}('abc', 2), {FUN}('abc', 3), {FUN}('abc', 4)",
           "TTTTT",
-          [["(empty)", "c", "bc", "abc", "abc"]],
+          [["", "c", "bc", "abc", "abc"]],
         ),
         Query(
           "SELECT {FUN}('🦆ab', 0), {FUN}('🦆ab', 1), {FUN}('🦆ab', 2), {FUN}('🦆ab', 3), {FUN}('🦆ab', 4)",
           "TTTTT",
-          [["(empty)", "b", "ab", "🦆ab", "🦆ab"]],
+          [["", "b", "ab", "🦆ab", "🦆ab"]],
         ),
         Query(
           "SELECT {FUN}('abcd', 0), {FUN}('abc', -1), {FUN}('abc', -2), {FUN}('abc', -3), {FUN}('abc', -4)",
           "TTTTT",
-          [["(empty)", "bc", "c", "(empty)", "(empty)"]],
+          [["", "bc", "c", "", ""]],
         ),
         Query(
           "SELECT {FUN}('🦆ab', 0), {FUN}('🦆ab', -1), {FUN}('🦆ab', -2), {FUN}('🦆ab', -3), {FUN}('🦆ab', -4)",
           "TTTTT",
-          [["(empty)", "ab", "b", "(empty)", "(empty)"]],
+          [["", "ab", "b", "", ""]],
         ),
         Query(
           "SELECT {FUN}(NULL, 0), {FUN}('abc', NULL), {FUN}(NULL, NULL)",
@@ -5636,7 +5626,7 @@ pub fn slt_files() -> Array[SltFile] {
           "INSERT INTO STRINGS VALUES ('abcd', 0), ('abc', 1), ('abc', 2), ('abc', 3), ('abc', 4)",
         ),
         Query("SELECT {FUN}(a, b) FROM strings", "T", [
-          ["(empty)"],
+          [""],
           ["c"],
           ["bc"],
           ["abc"],
@@ -5648,11 +5638,11 @@ pub fn slt_files() -> Array[SltFile] {
           "INSERT INTO STRINGS VALUES ('abcd', 0), ('abc', -1), ('abc', -2), ('abc', -3), ('abc', -4)",
         ),
         Query("SELECT {FUN}(a, b) FROM strings", "T", [
-          ["(empty)"],
+          [""],
           ["bc"],
           ["c"],
-          ["(empty)"],
-          ["(empty)"],
+          [""],
+          [""],
         ]),
         StatementOk("DROP TABLE IF EXISTS strings"),
         StatementOk("CREATE TABLE strings(a STRING, b BIGINT)"),
@@ -5668,12 +5658,12 @@ pub fn slt_files() -> Array[SltFile] {
         Query(
           "SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', 1), RIGHT_GRAPHEME('🦆🤦S̈', 2), RIGHT_GRAPHEME('🦆🤦S̈', 3)",
           "TTTT",
-          [["(empty)", "S̈", "🤦S̈", "🦆🤦S̈"]],
+          [["", "S̈", "🤦S̈", "🦆🤦S̈"]],
         ),
         Query(
           "SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', -1), RIGHT_GRAPHEME('🦆🤦S̈', -2), RIGHT_GRAPHEME('🦆🤦S̈', -3)",
           "TTTT",
-          [["(empty)", "🤦S̈", "S̈", "(empty)"]],
+          [["", "🤦S̈", "S̈", ""]],
         ),
         StatementOk("SELECT right_grapheme('a', -9223372036854775808);"),
         StatementOk("SELECT \"right\"('a', -9223372036854775808);"),
@@ -5859,7 +5849,7 @@ pub fn slt_files() -> Array[SltFile] {
         StatementError("SELECT NULL::VARCHAR[NULL:NULL+NULL] FROM strings"),
         Skipped("----"),
         Skipped("Parser"),
-        Query("SELECT '🦆ab'[0:0], 'abc'[0:0]", "II", [["(empty)", "(empty)"]]),
+        Query("SELECT '🦆ab'[0:0], 'abc'[0:0]", "II", [["", ""]]),
         Query("SELECT 'MotörHead'[:5]", "I", [["Motör"]]),
         Query("SELECT s[0:2] FROM strings", "T", [
           ["he"],
@@ -5876,7 +5866,7 @@ pub fn slt_files() -> Array[SltFile] {
         Query("SELECT s[2:3] FROM strings", "T", [
           ["el"],
           ["or"],
-          ["(empty)"],
+          [""],
           ["NULL"],
         ]),
         Query("SELECT s[off:length+off] FROM strings", "T", [
@@ -5961,31 +5951,26 @@ pub fn slt_files() -> Array[SltFile] {
         Query("SELECT s[-4:-2] FROM strings", "T", [
           ["ell"],
           ["orl"],
-          ["(empty)"],
+          [""],
           ["NULL"],
         ]),
-        Query("SELECT s[1:0] FROM strings", "T", [
-          ["(empty)"],
-          ["(empty)"],
-          ["(empty)"],
-          ["NULL"],
-        ]),
+        Query("SELECT s[1:0] FROM strings", "T", [[""], [""], [""], ["NULL"]]),
         Query("SELECT s[2:] FROM strings", "T", [
           ["ello"],
           ["orld"],
-          ["(empty)"],
+          [""],
           ["NULL"],
         ]),
         Query("SELECT s[(2147483647-1):1] FROM strings", "T", [
-          ["(empty)"],
-          ["(empty)"],
-          ["(empty)"],
+          [""],
+          [""],
+          [""],
           ["NULL"],
         ]),
         Query("SELECT s[(2147483647-1):-1] FROM strings", "T", [
-          ["(empty)"],
-          ["(empty)"],
-          ["(empty)"],
+          [""],
+          [""],
+          [""],
           ["NULL"],
         ]),
         Query("SELECT s[(-2147483646-1):-1] FROM strings", "T", [
@@ -5995,9 +5980,9 @@ pub fn slt_files() -> Array[SltFile] {
           ["NULL"],
         ]),
         Query("SELECT s[(-2147483646-1):-2147483647] FROM strings", "T", [
-          ["(empty)"],
-          ["(empty)"],
-          ["(empty)"],
+          [""],
+          [""],
+          [""],
           ["NULL"],
         ]),
       ],
@@ -6019,22 +6004,22 @@ pub fn slt_files() -> Array[SltFile] {
         Skipped("foreach"),
         Query("SELECT {FUN}(s, -4, 4) FROM strings", "T", [["🦆end"]]),
         Query("SELECT {FUN}(s, -1, -4) FROM strings", "T", [["r🦆en"]]),
-        Query("SELECT {FUN}(s, 0, -4) FROM strings", "T", [["(empty)"]]),
+        Query("SELECT {FUN}(s, 0, -4) FROM strings", "T", [[""]]),
         Query("SELECT {FUN}(s, 0, 5) FROM strings", "T", [["twoñ"]]),
         Query("SELECT {FUN}(s, 5, -5) FROM strings", "T", [["twoñ"]]),
         Query("SELECT {FUN}(s, 5) FROM strings", "T", [["three₡four🦆end"]]),
-        Query("SELECT {FUN}(s, -12345678, 12) FROM strings", "T", [["(empty)"]]),
-        Query("SELECT {FUN}(s, -2147483648, 2) FROM strings", "T", [["(empty)"]]),
+        Query("SELECT {FUN}(s, -12345678, 12) FROM strings", "T", [[""]]),
+        Query("SELECT {FUN}(s, -2147483648, 2) FROM strings", "T", [[""]]),
         Skipped("endloop"),
         Query(
           "SELECT substring_grapheme('ääääää', -10, 2), substring_grapheme('ääääää', -10, 5), substring_grapheme('ääääää', -10, 6)",
           "TTT",
-          [["(empty)", "ä", "ää"]],
+          [["", "ä", "ää"]],
         ),
         Query(
           "SELECT substring_grapheme('xyé', -4, 1), substring_grapheme('xyé', -3, -1), substring_grapheme('xyzwé', -5, 1),        substring_grapheme('xyzwé', -5, 2), substring_grapheme('xyzwé', -6, 2), substring('xyzwé', -5, 2);",
           "TTTTTT",
-          [["(empty)", "(empty)", "x", "xy", "x", "xy"]],
+          [["", "", "x", "xy", "x", "xy"]],
         ),
         Query(
           "SELECT o, l FROM (VALUES (-6, 3), (-5, 1), (-4, 2), (-2, -2), (-1, 1), (-7, 4)) t(o, l) WHERE substring_grapheme('abcdé', o, l) <> substring('abcdé', o, l);",
@@ -6463,14 +6448,14 @@ pub fn slt_files() -> Array[SltFile] {
           ["Ae--o"],
           ["AuL-D"],
           ["MotorAead"],
-          ["(empty)"],
+          [""],
           ["Ai"],
         ]),
         Query("select TRANSLATE(a, 'loD', '🦆') FROM strings", "T", [
           ["He🦆🦆"],
           ["HuL🦆"],
           ["MtörHead"],
-          ["(empty)"],
+          [""],
           ["Hi"],
         ]),
         Query("select TRANSLATE(b, 'ÄW🦆l', 'ow🐱') FROM strings", "T", [
@@ -6502,39 +6487,27 @@ pub fn slt_files() -> Array[SltFile] {
         Query(
           "select LTRIM(''), LTRIM('Neither'), LTRIM(' Leading'), LTRIM('Trailing   '), LTRIM(' Both '), LTRIM(NULL), LTRIM('     ')",
           "TTTTTTT",
-          [
-            [
-              "(empty)", "Neither", "Leading", "Trailing   ", "Both ", "NULL", "(empty)",
-            ],
-          ],
+          [["", "Neither", "Leading", "Trailing   ", "Both ", "NULL", ""]],
         ),
         Query(
           "select RTRIM(''), RTRIM('Neither'), RTRIM(' Leading'), RTRIM('Trailing   '), RTRIM(' Both '), RTRIM(NULL), RTRIM('    ')",
           "TTTTTTT",
-          [
-            [
-              "(empty)", "Neither", " Leading", "Trailing", " Both", "NULL", "(empty)",
-            ],
-          ],
+          [["", "Neither", " Leading", "Trailing", " Both", "NULL", ""]],
         ),
         Query(
           "select TRIM(''), TRIM('Neither'), TRIM(' Leading'), TRIM('Trailing   '), TRIM(' Both '), TRIM(NULL), TRIM('     ')",
           "TTTTTTT",
-          [
-            [
-              "(empty)", "Neither", "Leading", "Trailing", "Both", "NULL", "(empty)",
-            ],
-          ],
+          [["", "Neither", "Leading", "Trailing", "Both", "NULL", ""]],
         ),
         StatementOk("CREATE TABLE strings(a STRING, b STRING)"),
         StatementOk(
           "INSERT INTO strings VALUES ('', 'Neither'), (' Leading', NULL), (' Both ','Trailing   '), ('', NULL)",
         ),
         Query("select LTRIM(a) FROM strings", "T", [
-          ["(empty)"],
+          [""],
           ["Leading"],
           ["Both "],
-          ["(empty)"],
+          [""],
         ]),
         Query("select LTRIM(b) FROM strings", "T", [
           ["Neither"],
@@ -6543,14 +6516,14 @@ pub fn slt_files() -> Array[SltFile] {
           ["NULL"],
         ]),
         Query("select LTRIM(a) FROM strings WHERE b IS NOT NULL", "T", [
-          ["(empty)"],
+          [""],
           ["Both "],
         ]),
         Query("select RTRIM(a) FROM strings", "T", [
-          ["(empty)"],
+          [""],
           [" Leading"],
           [" Both"],
-          ["(empty)"],
+          [""],
         ]),
         Query("select RTRIM(b) FROM strings", "T", [
           ["Neither"],
@@ -6559,23 +6532,23 @@ pub fn slt_files() -> Array[SltFile] {
           ["NULL"],
         ]),
         Query("select RTRIM(a) FROM strings WHERE b IS NOT NULL", "T", [
-          ["(empty)"],
+          [""],
           [" Both"],
         ]),
         Query(
           "select LTRIM('', 'ho'), LTRIM('hello', 'ho'), LTRIM('papapapa', 'pa'), LTRIM('blaHblabla', 'bla'), LTRIM('blabla', NULL), LTRIM(NULL, 'blabla'), LTRIM('blabla', '')",
           "TTTTTTT",
-          [["(empty)", "ello", "(empty)", "Hblabla", "NULL", "NULL", "blabla"]],
+          [["", "ello", "", "Hblabla", "NULL", "NULL", "blabla"]],
         ),
         Query(
           "select RTRIM('', 'ho'), RTRIM('hello', 'ho'), RTRIM('papapapa', 'pa'), RTRIM('blaHblabla', 'bla'), RTRIM('blabla', NULL), RTRIM(NULL, 'blabla'), RTRIM('blabla', '')",
           "TTTTTTT",
-          [["(empty)", "hell", "(empty)", "blaH", "NULL", "NULL", "blabla"]],
+          [["", "hell", "", "blaH", "NULL", "NULL", "blabla"]],
         ),
         Query(
           "select TRIM('', 'ho'), TRIM('hello', 'ho'), TRIM('papapapa', 'pa'), TRIM('blaHblabla', 'bla'), TRIM('blabla', NULL), TRIM(NULL, 'blabla'), TRIM('blabla', '')",
           "TTTTTTT",
-          [["(empty)", "ell", "(empty)", "H", "NULL", "NULL", "blabla"]],
+          [["", "ell", "", "H", "NULL", "NULL", "blabla"]],
         ),
         StatementOk("CREATE TABLE trim_test(a VARCHAR, b VARCHAR)"),
         StatementOk(
@@ -6590,7 +6563,7 @@ pub fn slt_files() -> Array[SltFile] {
             ["hleisen", "mühleise", "hleise"],
             ["NULL", "NULL", "NULL"],
             ["NULL", "NULL", "NULL"],
-            ["(empty)", "(empty)", "(empty)"],
+            ["", "", ""],
             ["NULL", "NULL", "NULL"],
           ],
         ),

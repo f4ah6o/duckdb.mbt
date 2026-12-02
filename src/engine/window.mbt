@@ -77,7 +77,7 @@ fn contains_window(expr : Expr) -> Bool {
     Window(..) => true
     Unary(operand~, ..) => contains_window(operand)
     Binary(left~, right~, ..) => contains_window(left) || contains_window(right)
-    Cast(expr~, ..) => contains_window(expr)
+    Cast(expr~, ..) | TryCast(expr~, ..) => contains_window(expr)
     IsNull(expr~, ..) => contains_window(expr)
     IsDistinct(expr~, other~, ..) =>
       contains_window(expr) || contains_window(other)
@@ -158,6 +158,8 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
         right=lift_window_expr(right, found),
       )
     Cast(expr~, target~) => Cast(expr=lift_window_expr(expr, found), target~)
+    TryCast(expr~, target~) =>
+      TryCast(expr=lift_window_expr(expr, found), target~)
     IsNull(expr~, negated~) =>
       IsNull(expr=lift_window_expr(expr, found), negated~)
     IsDistinct(expr~, other~, negated~) =>

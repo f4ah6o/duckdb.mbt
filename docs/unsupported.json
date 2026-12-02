@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 104,
-    "judged": 1967,
-    "pass": 1200,
+    "judged": 1995,
+    "pass": 1341,
     "mismatch": 0,
-    "unsupported": 767,
-    "skip": 936
+    "unsupported": 654,
+    "skip": 908
   },
   "rootCauses": [
     {
@@ -1159,264 +1159,17 @@
       ]
     },
     {
-      "feature": "parse: unknown type name 'UHUGEINT'",
-      "casesUnlocked": 54,
-      "files": [
-        "test_format.test",
-        "test_format_extensions.test",
-        "test_hugeint_cast_from_floating_bounds.test",
-        "test_printf.test",
-        "test_uhugeint_arithmetic.test",
-        "test_uhugeint_conversion.test",
-        "uhugeint_multiply.test"
-      ],
-      "cases": [
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{}', 120381902481294715712::UHUGEINT)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:,}', 123456789123456789123456789::UHUGEINT)"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT CAST(1.7014118346046923e38::DOUBLE AS UHUGEINT), CAST('1.7014118346046923e38'::FLOAT AS UHUGEINT),        CAST(1.7014118346046921e38::DOUBLE AS UHUGEINT)"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT CAST(3.4028236692093843e38::DOUBLE AS UHUGEINT), CAST('3.4028234663852886e38'::FLOAT AS UHUGEINT)"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT CAST(-0.0::DOUBLE AS UHUGEINT), CAST(0.0::DOUBLE AS UHUGEINT), CAST(-0.5::DOUBLE AS UHUGEINT), CAST('-0.5'::FLOAT AS UHUGEINT)"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT CAST('0.0'::FLOAT AS UHUGEINT), CAST('-0.0'::FLOAT AS UHUGEINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', 120381902481294715712::UHUGEINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', '340282366920938463463374607431768211455'::UHUGEINT)"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT -(0::UHUGEINT)"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT 42::UHUGEINT + 42::UHUGEINT;"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT '100000000000000000000'::UHUGEINT + '100000000000000000000'::UHUGEINT;"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT '340282366920938463463374607431768211455'::UHUGEINT - 10::UHUGEINT + 10::UHUGEINT"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT 100::UHUGEINT - 42::UHUGEINT, 3::UHUGEINT - 2::UHUGEINT;"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT 100::UHUGEINT * 50::UHUGEINT;"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT '1701411834604692317'::UHUGEINT * '2'::UHUGEINT, '100000000000000000000'::UHUGEINT * '1000000000000000000'::UHUGEINT"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT '340282366920938463463374607431768211455'::UHUGEINT * 1::UHUGEINT"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT 100::UHUGEINT // 20::UHUGEINT, 90::UHUGEINT // 20::UHUGEINT"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT TRY(100::UHUGEINT // 0::UHUGEINT)"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT '100000000000000000000000000000000000000'::UHUGEINT // '10000000000000'::UHUGEINT, '100000000000000000000000000000000000000'::UHUGEINT // '2'::UHUGEINT"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT 100::UHUGEINT % 20::UHUGEINT, 90::UHUGEINT % 20::UHUGEINT"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT TRY(100::UHUGEINT % 0::UHUGEINT)"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT '100000000000000000000000000000000000000'::UHUGEINT % '6587689457689375689735'::UHUGEINT, '100000000000000000000000000000000000000'::UHUGEINT % '3'::UHUGEINT"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT ABS('100'::UHUGEINT);"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT '340282366920938463463374607431768211454'::UHUGEINT + 1;"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT '340282366920938463463374607431768211455'::UHUGEINT - 1;"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT 1 + '340282366920938463463374607431768211454'::UHUGEINT;"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT 1 - 1::UHUGEINT;"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT '340282366920938463463374607431768211455'::UHUGEINT - 1;"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT '340282366920938463463374607431768211455'::UHUGEINT // 1;"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT '340282366920938463463374607431768211455'::UHUGEINT // '340282366920938463463374607431768211455'::UHUGEINT;"
-        },
-        {
-          "file": "test_uhugeint_arithmetic.test",
-          "sql": "SELECT '5'::UHUGEINT <> '5'::UHUGEINT, '5'::UHUGEINT <> '18446744073709551621'::UHUGEINT"
-        },
-        {
-          "file": "test_uhugeint_conversion.test",
-          "sql": "SELECT '7'::UHUGEINT, '130'::UHUGEINT, '924829852'::UHUGEINT"
-        },
-        {
-          "file": "test_uhugeint_conversion.test",
-          "sql": "SELECT '0'::UHUGEINT, '-0'::UHUGEINT"
-        },
-        {
-          "file": "test_uhugeint_conversion.test",
-          "sql": "SELECT '10000000000000000000000000000'::UHUGEINT;"
-        },
-        {
-          "file": "test_uhugeint_conversion.test",
-          "sql": "SELECT '1267650600228229401496703205376'::UHUGEINT, '340282366920938463463374607431768211455'::UHUGEINT;"
-        },
-        {
-          "file": "test_uhugeint_conversion.test",
-          "sql": "SELECT '340282366920938463463374607431768211455'::UHUGEINT, '0'::UHUGEINT;"
-        },
-        {
-          "file": "test_uhugeint_conversion.test",
-          "sql": "SELECT     '0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF'::UHUGEINT,     '0b11111111_11111111_11111111_11111111_11111111_11111111_11111111_11111111_11111111_11111111_11111111_11111111_11111111_11111111_11111111_11111111'::UHUGEINT,     '0x000000000000000000000000000000000000000000000000000000000000000007'::UHUGEINT,     '0b00000000_00101010'::UHUGEINT;"
-        },
-        {
-          "file": "test_uhugeint_conversion.test",
-          "sql": "SELECT 42::TINYINT::UHUGEINT, 42::SMALLINT::UHUGEINT, 42::INTEGER::UHUGEINT, 42::BIGINT::UHUGEINT, 42::FLOAT::UHUGEINT, 42::DOUBLE::UHUGEINT;"
-        },
-        {
-          "file": "test_uhugeint_conversion.test",
-          "sql": "SELECT 42::UHUGEINT::TINYINT, 42::UHUGEINT::SMALLINT, 42::UHUGEINT::INTEGER, 42::UHUGEINT::BIGINT, 42::UHUGEINT::FLOAT, 42::UHUGEINT::DOUBLE;"
-        },
-        {
-          "file": "test_uhugeint_conversion.test",
-          "sql": "SELECT 127::UHUGEINT::TINYINT;"
-        },
-        {
-          "file": "uhugeint_multiply.test",
-          "sql": "SELECT 251658240::UHUGEINT * 251658240::UHUGEINT"
-        },
-        {
-          "file": "uhugeint_multiply.test",
-          "sql": "SELECT 251658240::UHUGEINT * 1080863910568919040::UHUGEINT"
-        },
-        {
-          "file": "uhugeint_multiply.test",
-          "sql": "SELECT 251658240::UHUGEINT * 4642275147320176030871715840::UHUGEINT"
-        },
-        {
-          "file": "uhugeint_multiply.test",
-          "sql": "SELECT 1080863910568919040::UHUGEINT * 251658240::UHUGEINT"
-        },
-        {
-          "file": "uhugeint_multiply.test",
-          "sql": "SELECT 1080863910568919040::UHUGEINT * 1080863910568919040::UHUGEINT"
-        },
-        {
-          "file": "uhugeint_multiply.test",
-          "sql": "SELECT 4642275147320176030871715840::UHUGEINT * 251658240::UHUGEINT"
-        },
-        {
-          "file": "uhugeint_multiply.test",
-          "sql": "SELECT 170141183460469231731687303715884105727::UHUGEINT * 2::UHUGEINT"
-        },
-        {
-          "file": "uhugeint_multiply.test",
-          "sql": "SELECT 19807040628566084398385987583::UHUGEINT * 8589934592::UHUGEINT"
-        },
-        {
-          "file": "uhugeint_multiply.test",
-          "sql": "SELECT 36893488147419103231::UHUGEINT * 4611686018427387904::UHUGEINT"
-        },
-        {
-          "file": "uhugeint_multiply.test",
-          "sql": "SELECT 2::UHUGEINT * 170141183460469231731687303715884105727::UHUGEINT"
-        },
-        {
-          "file": "uhugeint_multiply.test",
-          "sql": "SELECT 8589934592::UHUGEINT * 19807040628566084398385987583::UHUGEINT"
-        },
-        {
-          "file": "uhugeint_multiply.test",
-          "sql": "SELECT 4611686018427387904::UHUGEINT * 36893488147419103231::UHUGEINT"
-        },
-        {
-          "file": "uhugeint_multiply.test",
-          "sql": "SELECT 10376293541461622783::UHUGEINT * 10376293541461622783::UHUGEINT"
-        },
-        {
-          "file": "uhugeint_multiply.test",
-          "sql": "SELECT 10376293541461622783::UHUGEINT * 10376293541461622783::UHUGEINT"
-        }
-      ]
-    },
-    {
       "feature": "parse: expected )",
-      "casesUnlocked": 49,
+      "casesUnlocked": 39,
       "files": [
-        "cast_sign_only_whitespace.test",
-        "decimal_exponent.test",
         "overlay.test",
         "select_star_like.test",
         "test_format.test",
         "test_format_extensions.test",
-        "test_hugeint_cast_from_floating_bounds.test",
         "test_printf.test",
-        "test_substring_utf8.test",
-        "test_uhugeint_conversion.test"
+        "test_substring_utf8.test"
       ],
       "cases": [
-        {
-          "file": "cast_sign_only_whitespace.test",
-          "sql": "SELECT TRY_CAST('- ' AS DECIMAL(10,2)), TRY_CAST('+ ' AS DECIMAL(18,3))"
-        },
-        {
-          "file": "cast_sign_only_whitespace.test",
-          "sql": "SELECT ' -4'::INTEGER, TRY_CAST('-' AS INTEGER)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT TRY_CAST('0.92e19' AS DECIMAL(17,0)), TRY_CAST('0.92e19' AS DECIMAL(18,0)), TRY_CAST('0.92e19' AS DECIMAL(19,0))"
-        },
         {
           "file": "overlay.test",
           "sql": "SELECT OVERLAY('abcdef' PLACING 'XX' FROM 3)"
@@ -1554,30 +1307,6 @@
           "sql": "select printf('%.d', -123456789123456789123456789::HUGEINT)"
         },
         {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT CAST(-1.7014118346046923e38::DOUBLE AS HUGEINT),        TRY_CAST(-1.7014118346046923e38::DOUBLE AS HUGEINT),        CAST('-1.7014118346046923e38'::FLOAT AS HUGEINT),        TRY_CAST('-1.7014118346046923e38'::FLOAT AS HUGEINT)"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT TRY_CAST(-1.7014118346046927e38::DOUBLE AS HUGEINT), TRY_CAST('-1.7014120374287884e38'::FLOAT AS HUGEINT)"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT TRY_CAST(1.7014118346046923e38::DOUBLE AS HUGEINT), TRY_CAST('1.7014118346046923e38'::FLOAT AS HUGEINT)"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT TRY_CAST(3.402823669209385e38::DOUBLE AS UHUGEINT)"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT TRY_CAST(-0.5000000000000001::DOUBLE AS UHUGEINT), TRY_CAST('-0.50000006'::FLOAT AS UHUGEINT)"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT id, TRY_CAST(d AS HUGEINT), TRY_CAST(d::FLOAT AS HUGEINT) FROM doubles ORDER BY id"
-        },
-        {
           "file": "test_printf.test",
           "sql": "SELECT printf('%s %s = %s', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')"
         },
@@ -1596,211 +1325,6 @@
         {
           "file": "test_substring_utf8.test",
           "sql": "SELECT substring(s from 15 for 7) FROM strings"
-        },
-        {
-          "file": "test_uhugeint_conversion.test",
-          "sql": "SELECT     TRY_CAST('0x100000000000000000000000000000000' AS UHUGEINT),     TRY_CAST('0b1_00000000_00000000_00000000_00000000_00000000_00000000_00000000_00000000_00000000_00000000_00000000_00000000_00000000_00000000_00000000_00000000' AS UHUGEINT);"
-        }
-      ]
-    },
-    {
-      "feature": "CAST to DECIMAL from this type",
-      "casesUnlocked": 47,
-      "files": [
-        "cast_sign_only_whitespace.test",
-        "decimal_arithmetic.test",
-        "decimal_exponent.test",
-        "test_format.test",
-        "test_printf.test"
-      ],
-      "cases": [
-        {
-          "file": "cast_sign_only_whitespace.test",
-          "sql": "SELECT '-1 '::BIGINT, '+2  '::INTEGER, '-3.50 '::DECIMAL(10,2)"
-        },
-        {
-          "file": "cast_sign_only_whitespace.test",
-          "sql": "SELECT '1e+1 '::INTEGER, '-1e2 '::BIGINT, '0 '::DECIMAL(4,2)"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT -('0.1'::DECIMAL), -('-0.1'::DECIMAL)"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT +('0.1'::DECIMAL), +('-0.1'::DECIMAL)"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.1'::DECIMAL + '0.1'::DECIMAL"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.1'::DECIMAL + 1::INTEGER"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.5'::DECIMAL(4,4) + '0.5'::DECIMAL(4,4)"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.5'::DECIMAL(1,1) + '100.0'::DECIMAL(3,0)"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT ('0.5'::DECIMAL(1,1) + 10000)::VARCHAR,        ('0.54321'::DECIMAL(5,5) + 10000)::VARCHAR,        ('0.5432154321'::DECIMAL(10,10) + 10000)::VARCHAR,        ('0.543215432154321'::DECIMAL(15,15) + 10000::DECIMAL(20,15))::VARCHAR,        ('0.54321543215432154321'::DECIMAL(20,20) + 10000)::VARCHAR,        ('0.5432154321543215432154321'::DECIMAL(25,25) + 10000)::VARCHAR"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.5'::DECIMAL(1,1) + 1::TINYINT,        '0.5'::DECIMAL(1,1) + 1::SMALLINT,        '0.5'::DECIMAL(1,1) + 1::INTEGER,        '0.5'::DECIMAL(1,1) + 1::BIGINT,        '0.5'::DECIMAL(1,1) + 1::HUGEINT"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.5'::DECIMAL(1,1) + -1::TINYINT,        '0.5'::DECIMAL(1,1) + -1::SMALLINT,        '0.5'::DECIMAL(1,1) + -1::INTEGER,        '0.5'::DECIMAL(1,1) + -1::BIGINT,        '0.5'::DECIMAL(1,1) + -1::HUGEINT"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.5'::DECIMAL(1,1) - 1::TINYINT,        '0.5'::DECIMAL(1,1) - 1::SMALLINT,        '0.5'::DECIMAL(1,1) - 1::INTEGER,        '0.5'::DECIMAL(1,1) - 1::BIGINT,        '0.5'::DECIMAL(1,1) - 1::HUGEINT"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "SELECT '0.5'::DECIMAL(1,1) - -1::TINYINT,        '0.5'::DECIMAL(1,1) - -1::SMALLINT,        '0.5'::DECIMAL(1,1) - -1::INTEGER,        '0.5'::DECIMAL(1,1) - -1::BIGINT,        '0.5'::DECIMAL(1,1) - -1::HUGEINT"
-        },
-        {
-          "file": "decimal_arithmetic.test",
-          "sql": "INSERT INTO decimals VALUES ('0.1'), ('0.2');"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '1e3'::DECIMAL, '1e-1'::DECIMAL, '.1e3'::DECIMAL, '0.1e3'::DECIMAL"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '-1e3'::DECIMAL, '-0.1e3'::DECIMAL, '-.1e-1'::DECIMAL, '-0.1e-1'::DECIMAL"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '0e1'::DECIMAL, '-0e1'::DECIMAL, '00000e1'::DECIMAL, '-00000e1'::DECIMAL"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '1e-100'::DECIMAL"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '1e-9999'::DECIMAL"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '1E3'::DECIMAL(4,0)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '1e8'::DECIMAL(9,0)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '1e17'::DECIMAL(18,0)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '1e37'::DECIMAL(38,0)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '5.8207660913467407e-11'::DECIMAL(18,4)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '5.5e-11'::DECIMAL(18,4)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '4.9e-11'::DECIMAL(18,4)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '9.9e-11'::DECIMAL(18,4)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '5e-11'::DECIMAL(18,4)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '1e-10'::DECIMAL(18,4)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '-5.5e-11'::DECIMAL(18,4)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '-9.9e-11'::DECIMAL(18,4)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '-5e-11'::DECIMAL(18,4)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '5.5e-11'::DECIMAL(18,10)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '4.9e-11'::DECIMAL(18,10)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '5.5e-12'::DECIMAL(18,10)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '5e-4'::DECIMAL(18,4)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '5e-5'::DECIMAL(18,4)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '4.9e-5'::DECIMAL(18,4)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '5.5e-5'::DECIMAL(18,4)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '5.5e-10'::DECIMAL"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '9.9e-10'::DECIMAL"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '5.5e-6'::DECIMAL(18,6)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '5.5e-7'::DECIMAL(18,6)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '5.5e-8'::DECIMAL(18,6)"
-        },
-        {
-          "file": "decimal_exponent.test",
-          "sql": "SELECT '0.2e4'::DECIMAL(4,0), '-0.2e4'::DECIMAL(4,0), '0.9999e4'::DECIMAL(4,0), '0.1234e3'::DECIMAL(4,1), '218.91127e7'::DECIMAL(12,2), '0.99e38'::DECIMAL(38,0)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{:.3f}', '1.234'::DECIMAL)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%.3f', '1.234'::DECIMAL)"
         }
       ]
     },
@@ -2334,122 +1858,126 @@
       ]
     },
     {
-      "feature": "scalar function: list functions",
-      "casesUnlocked": 27,
+      "feature": "arithmetic over HUGEINT or DECIMAL",
+      "casesUnlocked": 28,
       "files": [
-        "list_value_nested_lists.test",
-        "list_where.test",
-        "regex_single_byte.test",
-        "test_array_extract.test"
+        "decimal_arithmetic.test",
+        "decimal_mod.test",
+        "test_mod_min_negative_one.test",
+        "test_modulo_min_by_minus_one.test"
       ],
       "cases": [
         {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], [3]);"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.1'::DECIMAL + '0.1'::DECIMAL"
         },
         {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], [3], NULL);"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.1'::DECIMAL + 1::INTEGER"
         },
         {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], NULL, [3]);"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.5'::DECIMAL(4,4) + '0.5'::DECIMAL(4,4)"
         },
         {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [NULL], [2], [3]);"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.5'::DECIMAL(1,1) + '100.0'::DECIMAL(3,0)"
         },
         {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE(c1, c2, c3) FROM test_table;"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT ('0.5'::DECIMAL(1,1) + 10000)::VARCHAR,        ('0.54321'::DECIMAL(5,5) + 10000)::VARCHAR,        ('0.5432154321'::DECIMAL(10,10) + 10000)::VARCHAR,        ('0.543215432154321'::DECIMAL(15,15) + 10000::DECIMAL(20,15))::VARCHAR,        ('0.54321543215432154321'::DECIMAL(20,20) + 10000)::VARCHAR,        ('0.5432154321543215432154321'::DECIMAL(25,25) + 10000)::VARCHAR"
         },
         {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([0, 1, 2], [true, false, false])"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.5'::DECIMAL(1,1) + 1::TINYINT,        '0.5'::DECIMAL(1,1) + 1::SMALLINT,        '0.5'::DECIMAL(1,1) + 1::INTEGER,        '0.5'::DECIMAL(1,1) + 1::BIGINT,        '0.5'::DECIMAL(1,1) + 1::HUGEINT"
         },
         {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(i, [true, false, true]) FROM integers"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.5'::DECIMAL(1,1) + -1::TINYINT,        '0.5'::DECIMAL(1,1) + -1::SMALLINT,        '0.5'::DECIMAL(1,1) + -1::INTEGER,        '0.5'::DECIMAL(1,1) + -1::BIGINT,        '0.5'::DECIMAL(1,1) + -1::HUGEINT"
         },
         {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([1,2,3], [True, True, False, False]);"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.5'::DECIMAL(1,1) - 1::TINYINT,        '0.5'::DECIMAL(1,1) - 1::SMALLINT,        '0.5'::DECIMAL(1,1) - 1::INTEGER,        '0.5'::DECIMAL(1,1) - 1::BIGINT,        '0.5'::DECIMAL(1,1) - 1::HUGEINT"
         },
         {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([1,2,3], [True, False]);"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.5'::DECIMAL(1,1) - -1::TINYINT,        '0.5'::DECIMAL(1,1) - -1::SMALLINT,        '0.5'::DECIMAL(1,1) - -1::INTEGER,        '0.5'::DECIMAL(1,1) - -1::BIGINT,        '0.5'::DECIMAL(1,1) - -1::HUGEINT"
         },
         {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT string_split('aäb', 'a\\C')"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT d + 10000 FROM decimals;"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract('🦆ab', 4), array_extract('abc', 4)"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT d + '0.1'::DECIMAL, d + 10000 FROM decimals;"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 2) FROM strings"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.1'::DECIMAL * '10.0'::DECIMAL"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 3) FROM strings"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.1'::DECIMAL * '0.1'::DECIMAL"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, off) FROM strings"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.1'::DECIMAL * 10::INTEGER"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 2) FROM strings"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '5.0'::DECIMAL(4,3) * '5.0'::DECIMAL(4,3)"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract('hello', off) FROM strings"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '-5.0'::DECIMAL(4,3) * '5.0'::DECIMAL(4,3)"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, off) FROM strings"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT ('18.25'::DECIMAL(4,2) * '17.25'::DECIMAL(4,2))::VARCHAR"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract('hello', NULL) FROM strings"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT '0.001'::DECIMAL * 100::TINYINT,        '0.001'::DECIMAL * 10000::SMALLINT,        '0.001'::DECIMAL * 1000000::INTEGER,        '0.001'::DECIMAL * 100000000::BIGINT,        '0.001'::DECIMAL * 10000000000::HUGEINT"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, NULL) FROM strings"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT 2.0 + 1.0,        2.0000 + 1.0000,        2.000000000000 + 1.000000000000,        2.00000000000000000000 + 1.00000000000000000000"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, off) FROM strings"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT 2.0 - 1.0,        2.0000 - 1.0000,        2.000000000000 - 1.000000000000,        2.00000000000000000000 - 1.00000000000000000000"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, NULL) FROM strings"
+          "file": "decimal_arithmetic.test",
+          "sql": "SELECT 2.0 * 1.0,        2.0000 * 1.0000"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, -1) FROM strings"
+          "file": "decimal_mod.test",
+          "sql": "SELECT 10 % 2.4, -10 % 2.4"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 1) FROM strings"
+          "file": "decimal_mod.test",
+          "sql": "SELECT 10.0 % 2.4, -10.0 % 2.4"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 6) FROM strings"
+          "file": "decimal_mod.test",
+          "sql": "SELECT 12345678901111111 % 2.0;"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 2147483646) FROM strings"
+          "file": "decimal_mod.test",
+          "sql": "select 12345678901234567890 % 123;"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, -2147483647) FROM strings"
+          "file": "decimal_mod.test",
+          "sql": "SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004"
         },
         {
-          "file": "test_array_extract.test",
-          "sql": "SELECT list_extract('1', -1);"
+          "file": "test_mod_min_negative_one.test",
+          "sql": "SELECT (-128)::TINYINT % (-1)::TINYINT, (-32768)::SMALLINT % (-1)::SMALLINT, (-2147483648)::INTEGER % (-1)::INTEGER,        (-9223372036854775808)::BIGINT % (-1)::BIGINT, (-170141183460469231731687303715884105728)::HUGEINT % (-1)::HUGEINT"
+        },
+        {
+          "file": "test_modulo_min_by_minus_one.test",
+          "sql": "SELECT (-170141183460469231731687303715884105728)::HUGEINT % (-1)::HUGEINT;"
         }
       ]
     },
@@ -2897,53 +2425,63 @@
       ]
     },
     {
-      "feature": "CAST to HUGEINT from this type",
-      "casesUnlocked": 8,
+      "feature": "scalar function: list functions",
+      "casesUnlocked": 10,
       "files": [
-        "test_hugeint_cast_from_floating_bounds.test",
-        "test_printf.test"
+        "list_value_nested_lists.test",
+        "list_where.test",
+        "regex_single_byte.test"
       ],
       "cases": [
         {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT CAST('-170141183460469231731687303715884105728'::HUGEINT::DOUBLE AS HUGEINT) = '-170141183460469231731687303715884105728'::HUGEINT"
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [2], [3]);"
         },
         {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT CAST(-1.7014118346046921e38::DOUBLE AS HUGEINT), CAST('-1.7014117331926443e38'::FLOAT AS HUGEINT)"
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [2], [3], NULL);"
         },
         {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT CAST(1.7014118346046921e38::DOUBLE AS HUGEINT), CAST('1.7014117331926443e38'::FLOAT AS HUGEINT)"
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [2], NULL, [3]);"
         },
         {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT CAST(-0.0::DOUBLE AS HUGEINT), CAST(0.0::DOUBLE AS HUGEINT), CAST('-0.0'::FLOAT AS HUGEINT), CAST('0.0'::FLOAT AS HUGEINT)"
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [NULL], [2], [3]);"
         },
         {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT id, CAST(d AS HUGEINT) FROM doubles WHERE id IN (1, 2, 4, 5) ORDER BY id"
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE(c1, c2, c3) FROM test_table;"
         },
         {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', '-170141183460469231731687303715884105728'::HUGEINT)"
+          "file": "list_where.test",
+          "sql": "SELECT list_where([0, 1, 2], [true, false, false])"
         },
         {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', '170141183460469231731687303715884105727'::HUGEINT)"
+          "file": "list_where.test",
+          "sql": "SELECT list_where(i, [true, false, true]) FROM integers"
         },
         {
-          "file": "test_printf.test",
-          "sql": "select printf('%b', '-170141183460469231731687303715884105728'::HUGEINT);"
+          "file": "list_where.test",
+          "sql": "SELECT list_where([1,2,3], [True, True, False, False]);"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([1,2,3], [True, False]);"
+        },
+        {
+          "file": "regex_single_byte.test",
+          "sql": "SELECT string_split('aäb', 'a\\C')"
         }
       ]
     },
     {
       "feature": "TRY(expr) error handling",
-      "casesUnlocked": 8,
+      "casesUnlocked": 10,
       "files": [
         "decimal_mod.test",
-        "test_try_filter_doesnt_mutate_columns.test"
+        "test_try_filter_doesnt_mutate_columns.test",
+        "test_uhugeint_arithmetic.test"
       ],
       "cases": [
         {
@@ -2977,45 +2515,14 @@
         {
           "file": "test_try_filter_doesnt_mutate_columns.test",
           "sql": "SELECT c0, c1 FROM t_varchar WHERE TRY(c1::INTEGER - c0::INTEGER) IS NULL ORDER BY c0 NULLS LAST;"
-        }
-      ]
-    },
-    {
-      "feature": "arithmetic over HUGEINT or DECIMAL",
-      "casesUnlocked": 7,
-      "files": [
-        "decimal_mod.test",
-        "test_mod_min_negative_one.test",
-        "test_modulo_min_by_minus_one.test"
-      ],
-      "cases": [
-        {
-          "file": "decimal_mod.test",
-          "sql": "SELECT 10 % 2.4, -10 % 2.4"
         },
         {
-          "file": "decimal_mod.test",
-          "sql": "SELECT 10.0 % 2.4, -10.0 % 2.4"
+          "file": "test_uhugeint_arithmetic.test",
+          "sql": "SELECT TRY(100::UHUGEINT // 0::UHUGEINT)"
         },
         {
-          "file": "decimal_mod.test",
-          "sql": "SELECT 12345678901111111 % 2.0;"
-        },
-        {
-          "file": "decimal_mod.test",
-          "sql": "select 12345678901234567890 % 123;"
-        },
-        {
-          "file": "decimal_mod.test",
-          "sql": "SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004"
-        },
-        {
-          "file": "test_mod_min_negative_one.test",
-          "sql": "SELECT (-128)::TINYINT % (-1)::TINYINT, (-32768)::SMALLINT % (-1)::SMALLINT, (-2147483648)::INTEGER % (-1)::INTEGER,        (-9223372036854775808)::BIGINT % (-1)::BIGINT, (-170141183460469231731687303715884105728)::HUGEINT % (-1)::HUGEINT"
-        },
-        {
-          "file": "test_modulo_min_by_minus_one.test",
-          "sql": "SELECT (-170141183460469231731687303715884105728)::HUGEINT % (-1)::HUGEINT;"
+          "file": "test_uhugeint_arithmetic.test",
+          "sql": "SELECT TRY(100::UHUGEINT % 0::UHUGEINT)"
         }
       ]
     },
@@ -3437,6 +2944,19 @@
       ]
     },
     {
+      "feature": "integer literal wider than UHUGEINT (BIGNUM)",
+      "casesUnlocked": 1,
+      "files": [
+        "test_uhugeint_conversion.test"
+      ],
+      "cases": [
+        {
+          "file": "test_uhugeint_conversion.test",
+          "sql": "SELECT typeof(10), typeof(10000000000), typeof(170141183460469231731687303715884105727), typeof(170141183460469231731687303715884105728), typeof(170141183460469231731687303715884105728000)"
+        }
+      ]
+    },
+    {
       "feature": "parenthesised FROM source",
       "casesUnlocked": 1,
       "files": [
@@ -3511,19 +3031,6 @@
         {
           "file": "test_printf.test",
           "sql": "select printf('%x', 18446744073709551615::ubigint);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'uhugeint'",
-      "casesUnlocked": 1,
-      "files": [
-        "test_printf.test"
-      ],
-      "cases": [
-        {
-          "file": "test_printf.test",
-          "sql": "select printf('%x', '340282366920938463463374607431768211455'::uhugeint);"
         }
       ]
     },
