@@ -345,7 +345,10 @@ fn plan_select_body(
   // computes it. This is why the rest of this function works on `items` rather than
   // `stmt.items` -- every later step (grouping, unnest, binding) must see the rewritten list.
   let window_calls : Array[WindowCall] = []
-  let items = lift_windows(stmt.items, window_calls)
+  // Select-list aliases are expanded before anything binds the list: DuckDB makes an earlier
+  // alias visible to later expressions in the same list, and doing it on the AST keeps every
+  // consumer (projection, aggregate, ORDER BY) working with ordinary expressions.
+  let items = resolve_select_aliases(lift_windows(stmt.items, window_calls))
   let aggregated = stmt.group_by.length() > 0 || items_have_aggregate(items)
   // `unnest` changes the number of result rows, so it becomes its own node. DuckDB expands
   // AFTER the grouping step; this engine does not implement that combination, so it refuses it
@@ -921,6 +924,223 @@ pub fn materialise_source(source : PlanSource, limit : Int32) -> Relation {
       { names: table.columns, types: table.types, columns, row_count: count, }
     }
   }
+}
+
+///|
+/// Whether the expression references the unqualified column `name` anywhere.
+fn expr_mentions_column(expr : Expr, name : String) -> Bool {
+  let target = name.to_lower()
+  match expr {
+    Column(name=column_name, qualifier=None) => column_name.to_lower() == target
+    Unary(operand~, ..) => expr_mentions_column(operand, name)
+    Binary(left~, right~, ..) =>
+      expr_mentions_column(left, name) || expr_mentions_column(right, name)
+    Cast(expr~, ..) => expr_mentions_column(expr, name)
+    IsNull(expr~, ..) => expr_mentions_column(expr, name)
+    IsDistinct(expr~, other~, ..) =>
+      expr_mentions_column(expr, name) || expr_mentions_column(other, name)
+    Call(args~, ..) =>
+      args.iter().any(fn(arg) { expr_mentions_column(arg, name) })
+    Case(conditions~, results~, else_~) => {
+      let in_else = match else_ {
+        Some(value) => expr_mentions_column(value, name)
+        None => false
+      }
+      conditions.iter().any(fn(value) { expr_mentions_column(value, name) }) ||
+      results.iter().any(fn(value) { expr_mentions_column(value, name) }) ||
+      in_else
+    }
+    ListLiteral(elements~) =>
+      elements.iter().any(fn(element) {
+        expr_mentions_column(element, name)
+      })
+    Unnest(operand~) => expr_mentions_column(operand, name)
+    Aggregate(arg~, extra~, order_by~, ..) => {
+      let in_arg = match arg {
+        Some(value) => expr_mentions_column(value, name)
+        None => false
+      }
+      let in_extra = match extra {
+        Some(value) => expr_mentions_column(value, name)
+        None => false
+      }
+      in_arg ||
+      in_extra ||
+      order_by.iter().any(fn(key) { expr_mentions_column(key.expr, name) })
+    }
+    Window(arg~, filter~, partition_by~, order_by~, ..) => {
+      let in_arg = match arg {
+        Some(value) => expr_mentions_column(value, name)
+        None => false
+      }
+      let in_filter = match filter {
+        Some(value) => expr_mentions_column(value, name)
+        None => false
+      }
+      in_arg ||
+      in_filter ||
+      partition_by.iter().any(fn(value) {
+        expr_mentions_column(value, name)
+      }) ||
+      order_by.iter().any(fn(key) { expr_mentions_column(key.expr, name) })
+    }
+    Literal(..) | Column(..) | SequenceCall(..) => false
+  }
+}
+
+///|
+/// Replace every unqualified reference to an earlier select-list alias with its expression.
+///
+/// DuckDB expands the alias instead of reading the projection's own output, so
+/// "SELECT 1 AS a, a * 2" evaluates the literal again. The most recent definition wins:
+/// "SELECT 1 AS a, 2 AS a, a + 1" is 3.
+fn substitute_select_aliases(
+  expr : Expr,
+  aliases : Array[(String, Expr)],
+) -> Expr {
+  match expr {
+    Column(name~, qualifier=None) => {
+      let target = name.to_lower()
+      let mut i = aliases.length() - 1
+      while i >= 0 {
+        let (alias_name, alias_expr) = aliases[i]
+        if alias_name.to_lower() == target {
+          return alias_expr
+        }
+        i = i - 1
+      }
+      expr
+    }
+    Unary(op~, operand~) =>
+      Unary(op~, operand=substitute_select_aliases(operand, aliases))
+    Binary(op~, left~, right~) =>
+      Binary(
+        op~,
+        left=substitute_select_aliases(left, aliases),
+        right=substitute_select_aliases(right, aliases),
+      )
+    Cast(expr~, target~) =>
+      Cast(expr=substitute_select_aliases(expr, aliases), target~)
+    IsNull(expr~, negated~) =>
+      IsNull(expr=substitute_select_aliases(expr, aliases), negated~)
+    IsDistinct(expr~, other~, negated~) =>
+      IsDistinct(
+        expr=substitute_select_aliases(expr, aliases),
+        other=substitute_select_aliases(other, aliases),
+        negated~,
+      )
+    Call(name~, args~) =>
+      Call(name~, args=args.map(fn(arg) {
+        substitute_select_aliases(arg, aliases)
+      }))
+    Case(conditions~, results~, else_~) =>
+      Case(
+        conditions=conditions.map(fn(condition) {
+          substitute_select_aliases(condition, aliases)
+        }),
+        results=results.map(fn(result) {
+          substitute_select_aliases(result, aliases)
+        }),
+        else_=match else_ {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
+      )
+    ListLiteral(elements~) =>
+      ListLiteral(elements=elements.map(fn(element) {
+        substitute_select_aliases(element, aliases)
+      }))
+    Unnest(operand~) =>
+      Unnest(operand=substitute_select_aliases(operand, aliases))
+    Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
+      Aggregate(
+        func~,
+        arg=match arg {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
+        extra=match extra {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
+        distinct~,
+        order_by=order_by.map(fn(key) {
+          {
+            expr: substitute_select_aliases(key.expr, aliases),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+      )
+    Window(func~, arg~, filter~, partition_by~, order_by~, frame~) =>
+      Window(
+        func~,
+        arg=match arg {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
+        filter=match filter {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
+        partition_by=partition_by.map(fn(value) {
+          substitute_select_aliases(value, aliases)
+        }),
+        order_by=order_by.map(fn(key) {
+          {
+            expr: substitute_select_aliases(key.expr, aliases),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+        frame~,
+      )
+    Literal(..) | Column(..) | SequenceCall(..) => expr
+  }
+}
+
+///|
+/// Make each select-list alias visible to the expressions AFTER it, as DuckDB does.
+///
+/// The rewrite happens before binding, so the evaluator never reads a projection's own output.
+/// An item may not reference its own alias when that name is already an earlier alias --
+/// DuckDB rejects "SELECT 1 AS a, a + 1 AS a" -- but "SELECT a + 1 AS a FROM t" still reads
+/// the input column, because no earlier alias shadows it.
+fn resolve_select_aliases(
+  items : Array[SelectItem],
+) -> Array[SelectItem] raise EngineError {
+  let aliases : Array[(String, Expr)] = []
+  let resolved : Array[SelectItem] = []
+  for item in items {
+    match item {
+      Star => resolved.push(Star)
+      Item(expr~, as_name~) => {
+        match as_name {
+          Some(own_name) =>
+            if
+              aliases.iter().any(fn(entry) {
+                let (alias_name, _) = entry
+                alias_name.to_lower() == own_name.to_lower()
+              }) &&
+              expr_mentions_column(expr, own_name) {
+              raise EngineError::Binder(
+                message="column '" +
+                  own_name +
+                  "' cannot be referenced before it is defined",
+              )
+            }
+          None => ()
+        }
+        let rewritten = substitute_select_aliases(expr, aliases)
+        resolved.push(Item(expr=rewritten, as_name~))
+        match as_name {
+          Some(own_name) => aliases.push((own_name, rewritten))
+          None => ()
+        }
+      }
+    }
+  }
+  resolved
 }
 
 ///|

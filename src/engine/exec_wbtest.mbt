@@ -1060,3 +1060,32 @@ test "hugeint: minimum literal, typing, and exact ordering" {
     content="1111 ; 1 ; 0 ; -1 ; -1111 ; -170141183460469231731687303715884105728",
   )
 }
+
+///|
+test "select list: an alias is visible to later expressions" {
+  let db = Database::new()
+  // Oracle-checked against DuckDB 2.0.1 (test_scalar_projection).
+  inspect(text_of(run(db, "select 1 as a, a * 2 as b")), content="1|2")
+  inspect(
+    text_of(run(db, "select 1 as a, a + 1 as b, b + 1 as c, c + 1")),
+    content="1|2|3|4",
+  )
+  // An alias shadows an input column of the same name in later items; the expansion is the
+  // earlier expression, not a read of the projection's own output.
+  inspect(
+    text_of(run(db, "select x as a, a + 1 from (values (5)) t(x)")),
+    content="5|6",
+  )
+  // The most recent definition wins when an alias is reused.
+  inspect(text_of(run(db, "select 1 as a, 2 as a, a + 1")), content="1|2|3")
+  // Referencing the item's OWN alias is only an error when that name was already defined;
+  // otherwise the name is the input column and the query is valid.
+  inspect(
+    db.execute("select 1 as a, a + 1 as a") is Err(_),
+    content="true",
+  )
+  inspect(
+    text_of(run(db, "select a + 1 as a from (values (5)) t(a)")),
+    content="6",
+  )
+}
