@@ -290,12 +290,6 @@ pub fn execute_aggregate(
         }
         match expr {
           Aggregate(func~, arg~, distinct~) => {
-            if distinct {
-              raise EngineError::NotSupported(
-                feature="DISTINCT inside an aggregate",
-                detail="scheduled with the set-semantics work in P2",
-              )
-            }
             // The argument column is evaluated once per query, not once per group. It used to be
             // re-evaluated inside the group loop, so 97 groups over 100 000 rows evaluated the
             // whole column 97 times -- the dominant cost of every grouped aggregate.
@@ -305,9 +299,36 @@ pub fn execute_aggregate(
             }
             let values : Array[Scalar] = []
             for group in groups {
-              values.push(
-                eval_aggregate(argument_column, func, group.rows, group.size),
-              )
+              if distinct {
+                // `DISTINCT` keeps the first row of each distinct non-NULL value and aggregates
+                // those rows. Every supported aggregate is order-insensitive, so deduplicating
+                // by value is the same as deduplicating by row.
+                let seen : Map[String, Unit] = Map([])
+                let kept : Array[Int32] = []
+                match argument_column {
+                  Some(column) =>
+                    for row in group.rows {
+                      match column.value_at(row) {
+                        Null => ()
+                        value => {
+                          let key = value.to_canonical_string()
+                          if !seen.contains(key) {
+                            seen[key] = ()
+                            kept.push(row)
+                          }
+                        }
+                      }
+                    }
+                  None => ()
+                }
+                values.push(
+                  eval_aggregate(argument_column, func, kept, kept.length()),
+                )
+              } else {
+                values.push(
+                  eval_aggregate(argument_column, func, group.rows, group.size),
+                )
+              }
             }
             let type_ = match func {
               AggFunc::Count => BigInt

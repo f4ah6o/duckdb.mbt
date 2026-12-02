@@ -86,6 +86,12 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       BCall(name, bound, scalar_type(name, types))
     }
     Aggregate(func~, arg~, distinct~) => {
+      // DuckDB rejects `COUNT(DISTINCT *)`: DISTINCT needs a value to be distinct about.
+      if distinct && arg is None {
+        raise EngineError::Binder(
+          message="DISTINCT is not supported with *, supply a column",
+        )
+      }
       let bound_arg = match arg {
         Some(inner) => Some(bind_expr(schema, inner))
         None => None

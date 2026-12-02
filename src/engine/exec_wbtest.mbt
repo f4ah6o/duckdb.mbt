@@ -316,3 +316,19 @@ test "date and timestamp literals" {
   )
   inspect(text_of(run(db, "select date '2024-02-29'")), content="2024-02-29")
 }
+
+///|
+/// `COUNT(DISTINCT x)` counts distinct non-NULL values; NULLs are not a value to count.
+test "count distinct" {
+  let db = Database::new()
+  ignore(run(db, "create table t(a integer)"))
+  ignore(run(db, "insert into t values (1), (1), (2), (null)"))
+  inspect(text_of(run(db, "select count(distinct a) from t")), content="2")
+  inspect(text_of(run(db, "select count(a) from t")), content="3")
+  inspect(text_of(run(db, "select count(distinct 1)")), content="1")
+  // `COUNT(DISTINCT *)` is rejected, matching DuckDB.
+  match db.execute("select count(distinct *) from t") {
+    Ok(_) => fail("count(distinct *) must not execute")
+    Err(_) => ()
+  }
+}
