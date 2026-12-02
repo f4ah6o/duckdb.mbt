@@ -238,6 +238,26 @@ test "decimal multiplication: table overflow" {
 }
 
 ///|
+/// A DECIMAL beside a FLOATING value is an ordinary floating modulo: the DECIMAL result type
+/// applies only when NEITHER operand floats (oracle-checked: DECIMAL % DOUBLE is DOUBLE and
+/// DECIMAL % FLOAT is FLOAT), so these are computed, not refused.
+test "decimal: a floating operand keeps the floating modulo" {
+  let db = Database::new()
+  inspect(
+    decimal_arith_run(
+      db, "select typeof(1.5::DECIMAL(2,1) % 0.5::DOUBLE), (1.5::DECIMAL(2,1) % 0.5::DOUBLE)",
+    ),
+    content="DOUBLE | 0",
+  )
+  inspect(
+    decimal_arith_run(
+      db, "select typeof(1.5::DECIMAL(2,1) % 2::FLOAT), (1.5::DECIMAL(2,1) % 2::FLOAT)",
+    ),
+    content="FLOAT | 1.5",
+  )
+}
+
+///|
 /// Decimal division stays a DOUBLE (DuckDB's own rule), and the refused DECIMAL modulo fallback
 /// is refused BY NAME rather than approximated.
 test "decimal: division is DOUBLE and the wide modulo fallback is refused" {

@@ -184,3 +184,19 @@ test "bignum: arithmetic and narrowing casts are refused by name" {
     content="ERROR[not_supported]",
   )
 }
+
+///|
+/// A BIGNUM column keeps every digit through storage, ORDER BY and typeof -- the column payload
+/// is an exact BigInt and never a 128-bit truncation.
+test "bignum: a column round-trips exactly" {
+  let db = Database::new()
+  let _ = bignum_run(db, "create table b(x bignum)")
+  let _ = bignum_run(
+    db, "insert into b values (340282366920938463463374607431768211456), (-1)",
+  )
+  inspect(
+    bignum_run(db, "select x from b order by x"),
+    content="-1\n340282366920938463463374607431768211456",
+  )
+  inspect(bignum_run(db, "select typeof(x) from b limit 1"), content="BIGNUM")
+}
