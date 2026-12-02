@@ -108,6 +108,7 @@ both operands are already columns -- the allocation has happened by then.
 Expected gain: the predicate is most of the remaining 4.1 ms, and this removes an allocation per
 literal per query.
 
+
 ### Rejected twice: caching typed columns per table
 
 Building the typed columns at insert time and slicing them on read was tried in round 89 (1-2%,
@@ -120,6 +121,29 @@ being materialised -- reading one `Scalar` per cell is, and copying typed cells 
 same as reading them.
 
 So the next step is **not** a cache. It is storage that never held rows in the first place.
+
+### Why the SQLLogicTest refusals cannot be widened right now
+
+80 of the 92 refusals report `parse: unexpected trailing input`, and the sample queries all look
+like `SELECT approx_quantile(x, 0.5) FROM (VALUES ...) v(x)`. That points at the derived table, so
+three probes were parsed directly:
+
+```
+select x from (values (1), (2)) v(x)                  parsed
+select x from (values (1.5::decimal(4,1))) v(x)       parsed
+select 1 from integers;                               parsed
+```
+
+All three parse. The derived table, the `::` cast and the trailing semicolon are supported -- the
+lexer has recognised `::` as a cast token and `parse_postfix` consumes it.
+
+The difference in the failing queries is the **function call**: an unknown name parses as a column
+reference, so the `(` after it is trailing input. The refusals are missing scalar and aggregate
+functions (`approx_quantile`, `quantile_cont`, `log`, `coalesce`, ...), and `COUNT(DISTINCT ...)`.
+
+So item 11 cannot be widened by fixing the harness or the parser. It needs SQL functions, which
+the current policy freezes until items 6, 8 and 9 are done -- or a different selection of `.test`
+files that exercises features this engine already has.
 
 ## Do these next, in this order
 
