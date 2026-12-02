@@ -146,6 +146,10 @@ pub(all) enum Statement {
     columns~ : Array[(String, LogicalType)],
     if_not_exists~ : Bool,
   )
+  /// CREATE TABLE ... AS SELECT.
+  CreateTableAs(name~ : String, query~ : SelectStmt)
+  /// INSERT INTO ... SELECT ....
+  InsertSelect(table~ : String, columns~ : Array[String], query~ : SelectStmt)
   /// DROP TABLE.
   DropTable(name~ : String, if_exists~ : Bool)
   /// INSERT INTO ... VALUES ....
