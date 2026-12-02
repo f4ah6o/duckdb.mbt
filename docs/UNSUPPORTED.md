@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2635 pass=2582 mismatch=0 unsupported=53 skip=946
+SQLLOGICTEST judged=2635 pass=2592 mismatch=0 unsupported=43 skip=946
 SLTCORPUS files=123
 ```
 
@@ -19,25 +19,18 @@ SLTCORPUS files=123
 | `scalar function: STATS over a non-constant expression` | 13 | 2 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
 | `aggregate state functions` | 3 | 1 | `SELECT finalize(to_aggregate_state(100000000000000000000000000000000000000, 'sum', ['DECIMAL(38,2)']))::DOUBLE;` |
 | `scalar function: hash` | 3 | 1 | `SELECT s, HASH(s) FROM structs` |
-| `BLOB literal` | 2 | 2 | `SELECT format('{}', BLOB '\x00hello')` |
 | `CASE with a base expression` | 2 | 2 | `SELECT MIN ( DISTINCT + CAST ( NULL AS INTEGER ) ) * COUNT ( * ) * - + 16 * CASE + + AVG ( ALL 97 ) WHEN ( + NULLIF ( SUM ( CAST ( NULL AS REAL ) ), 6 ) ) THEN ` |
-| `parse: expected )` | 2 | 2 | `SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c');` |
-| `parse: expected a struct field name string` | 2 | 1 | `SELECT list_concat([{a: 1}, {a: 2}], [{a: 3}, {a: 4}])` |
-| `parse: expected TABLE` | 2 | 2 | `CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')` |
+| `CREATE TYPE (ENUM and other user-defined types)` | 2 | 2 | `CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')` |
 | `a two-argument aggregate as a window function` | 1 | 1 | `SELECT id,        approx_top_k(x, k) OVER (          ORDER BY id          ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING          EXCLUDE CURRENT ROW ` |
-| `an aggregate with a second argument` | 1 | 1 | `SELECT AVG(1, 2, 3)` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
 | `CASE branches of different types` | 1 | 1 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
-| `CAST to BLOB` | 1 | 1 | `SELECT list_where(['{a: 1}'::BLOB, '{a: 3}'::BLOB], [true, false])` |
 | `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
-| `equi_width_bins over VARCHAR and VARCHAR` | 1 | 1 | `SELECT equi_width_bins('a'::VARCHAR, 'z'::VARCHAR, 2, true)` |
 | `IN (subquery)` | 1 | 1 | `SELECT s FROM t1 UNION ALL SELECT s FROM t2 ORDER BY s IN (SELECT s FROM t2 WHERE i = 2) DESC, s` |
 | `list of FLOAT` | 1 | 1 | `SELECT list_unique([1::float, 'nan'::float, 'nan'::float]);` |
 | `MAP type` | 1 | 1 | `CREATE TABLE maps AS  SELECT * FROM (VALUES   (MAP([1], ['TGTA'])),   (MAP([1, 2], ['CGGT', 'CCTC'])),   (MAP([], [])),   (MAP([1, 2, 3], ['TCTA', NULL, 'CGGT']` |
 | `parenthesised FROM source` | 1 | 1 | `select x, count(*) as c from ((select * from (values(1),(2),(2),(3),(3),(3),(4),(4),(4),(4)) s(x) except all select * from (values(1),(3),(3)) t(x)) intersect a` |
+| `parse: expected )` | 1 | 1 | `SELECT s.shredding_state FROM (SELECT stats(MAP {'k': n}::VARIANT) s FROM t LIMIT 1);` |
 | `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 1 | 1 | `FROM query('SELECT typeof(1' \|\| repeat('0', 274) \|\| '), typeof(1' \|\| repeat('0', 294) \|\| '), typeof(2' \|\| repeat('0', 294) \|\| '), (1' \|\| repeat('0', 274) \|\| ') ` |
-| `parse: expected an alias name` | 1 | 1 | `SELECT c2, c1 FROM ( SELECT * SIMILAR TO 'number(\d+)' AS 'c\1' FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end) )` |
-| `parse: expected an expression` | 1 | 1 | `SELECT i, COUNT() FROM integers GROUP BY i ORDER BY i` |
 | `parse: expected VALUES` | 1 | 1 | `INSERT INTO integers FROM range(127)` |
 | `parse: unexpected trailing input` | 1 | 1 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
 | `range()` | 1 | 1 | `CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)` |
@@ -51,7 +44,7 @@ SLTCORPUS files=123
 
 ## How to read this
 
-judged=2635, of which 53 were refused. 946 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2635, of which 43 were refused. 946 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

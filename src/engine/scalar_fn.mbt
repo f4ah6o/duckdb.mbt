@@ -1626,7 +1626,13 @@ fn scalar_apply_typed(
     "length" | "len" =>
       match args[0] {
         String(s) => Scalar::Int(s.length().to_int64())
-        Blob(b) => Scalar::Int(b.length().to_int64())
+        // DuckDB 2.0.1 has NO `length(BLOB)` overload: it answers a binder error and asks for
+        // an explicit cast, while `octet_length(BLOB)` is the byte count. Answering the length
+        // here would be a plausible wrong value, so the missing overload is a binder error.
+        Blob(_) =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'length(BLOB)'. You might need to add explicit type casts.",
+          )
         List(values) => Scalar::Int(values.length().to_int64())
         _ => Scalar::Null
       }
