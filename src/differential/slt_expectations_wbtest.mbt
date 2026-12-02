@@ -121,7 +121,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("test_union_except_empty.test", 4, 0, 0, 0),
     ("test_union_order.test", 2, 0, 0, 0),
     ("test_union_subquery.test", 3, 0, 0, 0),
-    ("test_uuid_uhugeint_cast.test", 0, 0, 12, 2),
+    ("test_uuid_uhugeint_cast.test", 12, 0, 0, 2),
     ("test_varchar_bignum_unhappy.test", 31, 0, 0, 22),
     ("test_window_dbplyr.test", 5, 0, 0, 0),
     ("test_zonemap_segment.test", 22, 0, 0, 3),

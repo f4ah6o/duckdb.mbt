@@ -434,7 +434,8 @@ test "regex operators evaluate and JSON operators are refused by name" {
 test "type names: DuckDB types are refused by name, non-types stay parse errors" {
   let db = Database::new()
   let refused : Array[(String, String)] = [
-    ("select null::UUID", "type: UUID"),
+    // UUID used to head this list; it is implemented now (see uuid_wbtest.mbt), so the
+    // unimplemented-type list keeps only types this engine still refuses by name.
     ("select null::variant", "type: VARIANT"),
     ("select null::JSON", "type: JSON"),
     ("select null::TIMESTAMP_MS", "type: TIMESTAMP_MS"),

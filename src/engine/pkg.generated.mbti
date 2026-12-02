@@ -351,6 +351,7 @@ pub(all) enum LogicalType {
   UBigInt
   HugeInt
   UHugeInt
+  Uuid
   Decimal(Int32, Int32)
   Bignum
   Float
@@ -463,6 +464,7 @@ pub(all) enum Scalar {
   Interval(Interval)
   HugeInt(@bigint.BigInt)
   UHugeInt(@bigint.BigInt)
+  Uuid(@bigint.BigInt)
   Decimal(@bigint.BigInt, Int32)
   List(Array[Scalar])
   Bignum(@bigint.BigInt)

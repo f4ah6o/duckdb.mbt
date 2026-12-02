@@ -116,6 +116,10 @@ fn scalar_key(value : @engine.Scalar) -> String {
     // UHUGEINT keeps its own tag for the same reason: 2^128-1 and a HUGEINT of the same digits
     // are different values in different types.
     @engine.Scalar::UHugeInt(h) => "U" + h.to_string()
+    // UUID gets its own tag: it shares UHUGEINT's 128-bit payload, so a UUID and the UHUGEINT
+    // of the same number must not compare equal in an observation. Decimal is exact and
+    // unambiguous for a 128-bit value.
+    @engine.Scalar::Uuid(bits) => "Q" + bits.to_string()
     @engine.Scalar::Decimal(u, scale) =>
       "M" + scale.to_string() + ":" + u.to_string()
     // BIGNUM gets its own tag: 10 (INTEGER) and 10 (BIGNUM) are the same number in different

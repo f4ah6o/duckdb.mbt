@@ -95,7 +95,10 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
     Double => ColumnData::Double(FixedArray::make(length, 0.0))
     Varchar => ColumnData::Varchar(Array::make(length, ""))
     Blob => ColumnData::Blob(Array::make(length, Bytes::make(length, b'\x00')))
-    HugeInt | UHugeInt | UBigInt =>
+    // UUID shares the 128-bit payload for the same reason UHUGEINT does: the logical type, not
+    // the storage, says which range and rendering rule applies, and a UUID value is exactly a
+    // 128-bit unsigned integer.
+    HugeInt | UHugeInt | UBigInt | Uuid =>
       ColumnData::HugeInt(Array::make(length, @big.BigInt::from_int64(0L)))
     Decimal(_, _) =>
       ColumnData::Decimal(Array::make(length, @big.BigInt::from_int64(0L)))
@@ -217,6 +220,7 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
         HugeInt(a) =>
           match self.logical_type {
             UHugeInt | UBigInt => Scalar::UHugeInt(a[self.offset + row])
+            Uuid => Scalar::Uuid(a[self.offset + row])
             _ => Scalar::HugeInt(a[self.offset + row])
           }
         Decimal(a) =>
@@ -500,6 +504,7 @@ fn append_growable(
           } else {
             match values[i - old] {
               HugeInt(b) => b
+              Uuid(b) => b
               _ => @big.BigInt::from_int64(0L)
             }
           }
