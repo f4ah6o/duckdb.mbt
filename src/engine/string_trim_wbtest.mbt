@@ -4,18 +4,23 @@
 test "trim: one argument strips spaces only" {
   let db = Database::new()
   inspect(
-    text_of(run(db, "select trim(''), trim('Neither'), trim(' Leading'), trim('Trailing   '), trim(' Both '), trim(NULL), trim('     ')")),
+    text_of(
+      run(
+        db, "select trim(''), trim('Neither'), trim(' Leading'), trim('Trailing   '), trim(' Both '), trim(NULL), trim('     ')",
+      ),
+    ),
     content="|Neither|Leading|Trailing|Both|NULL|",
   )
   inspect(
-    text_of(run(db, "select ltrim(' Leading'), rtrim('Trailing   '), ltrim('     '), rtrim('    ')")),
+    text_of(
+      run(
+        db, "select ltrim(' Leading'), rtrim('Trailing   '), ltrim('     '), rtrim('    ')",
+      ),
+    ),
     content="Leading|Trailing||",
   )
   // A tab is not a space: DuckDB's TRIM does not remove it.
-  inspect(
-    text_of(run(db, "select trim('\t x \t')")),
-    content="\t x \t",
-  )
+  inspect(text_of(run(db, "select trim('\t x \t')")), content="\t x \t")
 }
 
 ///|
@@ -24,16 +29,26 @@ test "trim: one argument strips spaces only" {
 test "trim: two arguments take a character set" {
   let db = Database::new()
   inspect(
-    text_of(run(db, "select ltrim('hello', 'ho'), rtrim('hello', 'ho'), trim('hello', 'ho')")),
+    text_of(
+      run(
+        db, "select ltrim('hello', 'ho'), rtrim('hello', 'ho'), trim('hello', 'ho')",
+      ),
+    ),
     content="ello|hell|ell",
   )
   inspect(
-    text_of(run(db, "select ltrim('papapapa', 'pa'), trim('blaHblabla', 'bla')")),
+    text_of(
+      run(db, "select ltrim('papapapa', 'pa'), trim('blaHblabla', 'bla')"),
+    ),
     content="|H",
   )
   // An empty character set trims nothing (it is not the same as NULL).
   inspect(
-    text_of(run(db, "select trim('blabla', ''), ltrim('blabla', ''), rtrim('blabla', '')")),
+    text_of(
+      run(
+        db, "select trim('blabla', ''), ltrim('blabla', ''), rtrim('blabla', '')",
+      ),
+    ),
     content="blabla|blabla|blabla",
   )
   inspect(
@@ -42,7 +57,11 @@ test "trim: two arguments take a character set" {
   )
   // Multi-byte characters are single code points, and the set is matched per character.
   inspect(
-    text_of(run(db, "select ltrim('mühleisen', 'mün'), rtrim('mühleisen', 'mün'), trim('mühleisen', 'mün')")),
+    text_of(
+      run(
+        db, "select ltrim('mühleisen', 'mün'), rtrim('mühleisen', 'mün'), trim('mühleisen', 'mün')",
+      ),
+    ),
     content="hleisen|mühleise|hleise",
   )
   inspect(
@@ -56,16 +75,11 @@ test "trim: two arguments take a character set" {
 /// Wrong arity and non-VARCHAR arguments are refused rather than coerced.
 test "trim: arity and argument types are refused" {
   let db = Database::new()
-  for sql in [
-    "select trim()",
-    "select trim('a', 'b', 'c')",
-    "select ltrim()",
-    "select ltrim('a', 'b', 'c')",
-    "select rtrim()",
-    "select rtrim('a', 'b', 'c')",
-    "select trim(1)",
-    "select ltrim(1)",
-  ] {
+  for
+    sql in [
+      "select trim()", "select trim('a', 'b', 'c')", "select ltrim()", "select ltrim('a', 'b', 'c')",
+      "select rtrim()", "select rtrim('a', 'b', 'c')", "select trim(1)", "select ltrim(1)",
+    ] {
     match db.execute(sql) {
       Ok(_) => fail("expected a refusal for: " + sql)
       Err(_) => ()

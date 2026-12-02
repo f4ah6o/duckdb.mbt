@@ -100,7 +100,9 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
             )
           } else {
             raise EngineError::Binder(
-              message="column '" + name + "' does not exist in the current scope",
+              message="column '" +
+                name +
+                "' does not exist in the current scope",
             )
           }
       }

@@ -3,10 +3,16 @@
 /// Every value here was checked against the pinned 2.0.1 oracle.
 test "concat_ws: separator, NULLs, empty strings" {
   let db = Database::new()
-  inspect(text_of(run(db, "select concat_ws(',', 'a', 'b', 'c')")), content="a,b,c")
+  inspect(
+    text_of(run(db, "select concat_ws(',', 'a', 'b', 'c')")),
+    content="a,b,c",
+  )
   inspect(text_of(run(db, "select concat_ws('', 'a', 'b')")), content="ab")
   // A NULL argument is skipped; it does not leave an empty field behind.
-  inspect(text_of(run(db, "select concat_ws(',', 'a', NULL, 'b')")), content="a,b")
+  inspect(
+    text_of(run(db, "select concat_ws(',', 'a', NULL, 'b')")),
+    content="a,b",
+  )
   inspect(text_of(run(db, "select concat_ws(',', NULL, 'a')")), content="a")
   inspect(text_of(run(db, "select concat_ws(',', 'a', NULL)")), content="a")
   // Empty strings are values and DO get separators.
@@ -25,9 +31,18 @@ test "concat_ws: separator, NULLs, empty strings" {
 test "concat_ws: LIST arguments are flattened" {
   let db = Database::new()
   inspect(text_of(run(db, "select concat_ws(',', [1, 2, 3])")), content="1,2,3")
-  inspect(text_of(run(db, "select concat_ws(',', ['a', NULL, 'b'])")), content="a,b")
-  inspect(text_of(run(db, "select concat_ws(',', ['a', 'b'], 'c')")), content="a,b,c")
-  inspect(text_of(run(db, "select concat_ws(',', 'a', ['b', 'c'])")), content="a,b,c")
+  inspect(
+    text_of(run(db, "select concat_ws(',', ['a', NULL, 'b'])")),
+    content="a,b",
+  )
+  inspect(
+    text_of(run(db, "select concat_ws(',', ['a', 'b'], 'c')")),
+    content="a,b,c",
+  )
+  inspect(
+    text_of(run(db, "select concat_ws(',', 'a', ['b', 'c'])")),
+    content="a,b,c",
+  )
   inspect(text_of(run(db, "select concat_ws(',', [], 'a')")), content="a")
   inspect(text_of(run(db, "select concat_ws(',', [NULL, NULL])")), content="")
   // A nested list cannot be flattened into text; 2.0.1 refuses it too.
@@ -41,10 +56,19 @@ test "concat_ws: LIST arguments are flattened" {
 /// Non-string arguments are rendered with CAST(value AS VARCHAR), as DuckDB does.
 test "concat_ws: non-string arguments render as VARCHAR" {
   let db = Database::new()
-  inspect(text_of(run(db, "select concat_ws(',', 1, true, 1.5)")), content="1,true,1.5")
+  inspect(
+    text_of(run(db, "select concat_ws(',', 1, true, 1.5)")),
+    content="1,true,1.5",
+  )
   inspect(text_of(run(db, "select concat_ws(',', 1.5::DOUBLE)")), content="1.5")
-  inspect(text_of(run(db, "select concat_ws(',', NULL::INTEGER, 'x')")), content="x")
-  inspect(text_of(run(db, "select typeof(concat_ws(',', 'a'))")), content="VARCHAR")
+  inspect(
+    text_of(run(db, "select concat_ws(',', NULL::INTEGER, 'x')")),
+    content="x",
+  )
+  inspect(
+    text_of(run(db, "select typeof(concat_ws(',', 'a'))")),
+    content="VARCHAR",
+  )
 }
 
 ///|
@@ -52,11 +76,10 @@ test "concat_ws: non-string arguments render as VARCHAR" {
 /// value, and 2.0.1 does not implicitly cast the separator.
 test "concat_ws: arity and separator type are refused" {
   let db = Database::new()
-  for sql in [
-    "select concat_ws()",
-    "select concat_ws(',')",
-    "select concat_ws(1, 'a')",
-  ] {
+  for
+    sql in [
+      "select concat_ws()", "select concat_ws(',')", "select concat_ws(1, 'a')",
+    ] {
     match db.execute(sql) {
       Ok(_) => fail("expected a refusal for: " + sql)
       Err(_) => ()

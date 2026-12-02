@@ -9,7 +9,9 @@ test "varchar comparison: code point, not shortlex" {
     content="true|true|true",
   )
   inspect(
-    text_of(run(db, "select 'ä' > 'z' as a, '🦆' > 'z' as b, 'A' < 'a' as c")),
+    text_of(
+      run(db, "select 'ä' > 'z' as a, '🦆' > 'z' as b, 'A' < 'a' as c"),
+    ),
     content="true|true|true",
   )
 }
@@ -23,8 +25,7 @@ test "order by varchar: longer string sorts between, not last" {
   inspect(
     text_of(
       run(
-        db,
-        "select s from (values ('hello'),('hallo'),('aloha'),('fello'),('fellow'),('ducks')) t(s) order by s",
+        db, "select s from (values ('hello'),('hallo'),('aloha'),('fello'),('fellow'),('ducks')) t(s) order by s",
       ),
     ),
     content="aloha ; ducks ; fello ; fellow ; hallo ; hello",
@@ -32,8 +33,7 @@ test "order by varchar: longer string sorts between, not last" {
   inspect(
     text_of(
       run(
-        db,
-        "select s from (values ('b'),('aa'),('z'),('ä'),('🦆'),('A'),('a')) t(s) order by s",
+        db, "select s from (values ('b'),('aa'),('z'),('ä'),('🦆'),('A'),('a')) t(s) order by s",
       ),
     ),
     content="A ; a ; aa ; b ; z ; ä ; 🦆",
@@ -48,8 +48,7 @@ test "min/max varchar: code-point extremes" {
   inspect(
     text_of(
       run(
-        db,
-        "select min(s), max(s) from (values ('hello'),('hallo'),('aloha'),('fello'),('fellow'),('ducks')) t(s)",
+        db, "select min(s), max(s) from (values ('hello'),('hallo'),('aloha'),('fello'),('fellow'),('ducks')) t(s)",
       ),
     ),
     content="aloha|hello",

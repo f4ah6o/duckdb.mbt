@@ -274,7 +274,7 @@
       "name": "test_bar.test",
       "upstream": "test/sql/function/string/test_bar.test",
       "sha256": "589a134dd2ba7a4096a3a80d03f526c5c98ed698206090eb788c790a05803c9c",
-      "steps": 50,
+      "steps": 40,
       "queries": 28
     },
     {
