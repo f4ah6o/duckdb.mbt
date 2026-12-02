@@ -736,6 +736,15 @@ fn build_source(
           )
       }
     Some(ValuesRef(rows~, column_names~, ..)) => eval_values(rows, column_names)
+    // The reference path materialises the whole source too, so it goes through the same
+    // generator and the same named bound as the planned path.
+    Some(RangeRef(start~, step~, count~, as_name~, column_names~)) =>
+      range_relation({
+        start,
+        step,
+        count,
+        name: range_column_name(as_name, column_names),
+      })
     Some(SubqueryRef(query~, as_name~, column_names~)) =>
       derived_relation(
         execute_reference_relation(db, resolve_sequences_in_select(db, query)),

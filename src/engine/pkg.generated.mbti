@@ -50,7 +50,7 @@ pub fn logical_type_from_keyword(String) -> LogicalType?
 
 pub fn logical_type_is_supported(LogicalType) -> Bool
 
-pub fn materialise_source(PlanSource, Int32) -> Relation
+pub fn materialise_source(PlanSource, Int32) -> Relation raise EngineError
 
 pub fn optimize_physical(PhysicalPlan) -> PhysicalPlan
 
@@ -71,6 +71,10 @@ pub fn plan_output_names(LogicalPlan) -> Array[String] raise EngineError
 pub fn plan_output_types(LogicalPlan) -> Array[LogicalType] raise EngineError
 
 pub fn plan_select(Database, SelectStmt) -> LogicalPlan raise EngineError
+
+pub fn range_column_name(String?, Array[String]) -> String raise EngineError
+
+pub fn range_relation(RangeSource) -> Relation raise EngineError
 
 pub fn scalar_apply(String, Array[Scalar]) -> Scalar raise EngineError
 
@@ -279,6 +283,7 @@ pub(all) enum FrameBound {
 pub(all) enum FromSource {
   TableRef(name~ : String, as_name~ : String?)
   ValuesRef(rows~ : Array[Array[Expr]], as_name~ : String?, column_names~ : Array[String])
+  RangeRef(start~ : Int64, step~ : Int64, count~ : Int32, as_name~ : String?, column_names~ : Array[String])
   SubqueryRef(query~ : SelectStmt, as_name~ : String?, column_names~ : Array[String])
 }
 
@@ -375,6 +380,7 @@ pub(all) struct PlanSortKey {
 pub(all) enum PlanSource {
   SourceTable(Table)
   SourceRelation(Relation)
+  SourceRange(RangeSource)
 }
 pub fn PlanSource::names(Self) -> Array[String]
 pub fn PlanSource::row_count(Self) -> Int32
@@ -386,6 +392,13 @@ pub(all) struct QueryOutput {
   chunks : Array[Chunk]
 }
 pub fn QueryOutput::empty() -> Self
+
+pub(all) struct RangeSource {
+  start : Int64
+  step : Int64
+  count : Int32
+  name : String
+}
 
 pub(all) struct Relation {
   names : Array[String]

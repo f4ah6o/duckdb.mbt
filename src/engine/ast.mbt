@@ -335,6 +335,23 @@ pub(all) enum FromSource {
     as_name~ : String?,
     column_names~ : Array[String],
   )
+  /// A generated `range(start, stop[, step])` source.
+  ///
+  /// It is NOT desugared into `ValuesRef` rows: turning every value into an AST literal made a
+  /// million-row range a million expression nodes before planning started, which is why the
+  /// parser used to cap it at 100000 rows. Here the source carries the parameters and the row
+  /// COUNT (computed exactly, and bounded by the engine's 32-bit row counter), and rows are
+  /// generated when the scan asks for them.
+  ///
+  /// The row count is part of the node so an empty range still has a schema: `range(0) t(i)`
+  /// has zero rows but column `i` of type BIGINT, and `SELECT i` must still bind.
+  RangeRef(
+    start~ : Int64,
+    step~ : Int64,
+    count~ : Int32,
+    as_name~ : String?,
+    column_names~ : Array[String],
+  )
   /// A derived table: `( SELECT ... ) [AS] alias [(column, ...)]`.
   ///
   /// The inner query is planned and executed once, and its relation is exposed to the outer

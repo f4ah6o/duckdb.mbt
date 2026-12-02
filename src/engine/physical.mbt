@@ -538,6 +538,9 @@ fn counts_only_table(
   }
   match input {
     PhysicalScan(SourceTable(table)) => Some(table.row_count())
+    // `count(*)` needs the row count and nothing else, so a generated range answers it without
+    // generating a single value. This is the streaming win the source makes possible.
+    PhysicalScan(SourceRange(source)) => Some(source.count)
     // `count(*) WHERE ...` needs the predicate's verdict for every row and nothing else. Counting
     // here avoids gathering the surviving rows into new columns only to count them.
     PhysicalFilter(scanned, predicate) =>

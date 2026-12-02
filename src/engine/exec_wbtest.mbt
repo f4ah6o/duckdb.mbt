@@ -318,7 +318,9 @@ test "scalar functions: unknown name is refused, not guessed" {
 }
 
 ///|
-/// `range()` is desugared into a VALUES source at parse time, so it needs no planner support.
+/// `range()` is a generated source: the node carries the parameters and the row count, and the
+/// scan creates the rows it is asked for. That is why an empty range still has a schema and why
+/// a prefix or a count does not pay for the whole range.
 test "range() yields integers" {
   let db = Database::new()
   inspect(text_of(run(db, "select i from range(3) t(i)")), content="0 ; 1 ; 2")
@@ -329,6 +331,53 @@ test "range() yields integers" {
   inspect(
     text_of(run(db, "select i from range(0, 6, 2) t(i)")),
     content="0 ; 2 ; 4",
+  )
+}
+
+///|
+/// The generated source removed the parse-time 100000-row cap without raising it. A consumer
+/// that needs a prefix streams; one that needs every row for a blocking operator still gets
+/// the same named bound, now reported as a materialisation limit rather than a range limit.
+test "range() streams a prefix and refuses a large materialisation by name" {
+  let db = Database::new()
+  // The defect this fixes: a zero-row range used to lose its schema, because it was a VALUES
+  // with no rows. The alias must still bind, and the empty result must be empty rather than
+  // a binder error.
+  inspect(text_of(run(db, "select i from range(0) t(i)")), content="")
+  inspect(run(db, "select i from range(0) t(i)").names.join(","), content="i")
+  // DuckDB 2.0.1 names the column after the table alias when there is no column alias, and
+  // `range` when there is neither.
+  inspect(run(db, "select * from range(3)").names.join(","), content="range")
+  inspect(run(db, "select * from range(3) r").names.join(","), content="r")
+  inspect(run(db, "select * from range(3) r(i)").names.join(","), content="i")
+  // A prefix is generated, not materialised: 1.6M rows would be refused below, and this is
+  // the same range a LIMIT reads only three rows of.
+  inspect(
+    text_of(run(db, "select i from range(1600000) t(i) limit 3")),
+    content="0 ; 1 ; 2",
+  )
+  // `count(*)` needs the count alone, so it streams any range the row counter can represent.
+  inspect(
+    text_of(run(db, "select count(*) from range(1600000)")),
+    content="1600000",
+  )
+  // A blocking consumer still materialises, and the bound is the executor's, stated as such.
+  let refusal = refusal_of(db, "select * from range(1600000)")
+  inspect(refusal.contains("range() materialisation"), content="true")
+  inspect(refusal.contains("100000"), content="true")
+  // A range wider than the 32-bit row counter is refused instead of being truncated to it.
+  let too_wide = refusal_of(
+    db, "select * from range(-9223372036854775808, 9223372036854775807)",
+  )
+  inspect(too_wide.contains("32-bit row counter"), content="true")
+  // The parser refuses the shapes DuckDB does, without a plausible empty answer.
+  inspect(
+    refusal_of(db, "select * from range(1, 2, 3, 4)").contains("one to three arguments"),
+    content="true",
+  )
+  inspect(
+    refusal_of(db, "select * from range(3) r(i, j)").contains("one column"),
+    content="true",
   )
 }
 
