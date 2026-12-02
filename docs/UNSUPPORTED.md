@@ -8,7 +8,7 @@ by how many judged steps implementing it would unblock, which is the only rankin
 can actually justify.
 
 ```
-SQLLOGICTEST judged=137 pass=43 mismatch=5 unsupported=89 skip=120
+SQLLOGICTEST judged=139 pass=45 mismatch=5 unsupported=89 skip=118
 ```
 
 | Feature | Steps refused | Representative statement |
@@ -23,11 +23,11 @@ SQLLOGICTEST judged=137 pass=43 mismatch=5 unsupported=89 skip=120
 | `subquery in FROM` | 1 | `SELECT list(rs.val) FROM (SELECT val, arg, row_number() OVER (ORDER BY arg DESC) as rid FROM t1 ORDER BY val) as rs WHERE rid < 4;` |
 | `parse: expected TABLE` | 1 | `CREATE SEQUENCE seq;` |
 | `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 1 | `SET order_by_non_integer_literal=true` |
-| `parse: expected VALUES` | 1 | `INSERT INTO integers SELECT * FROM range(0, 1000, 1);` |
+| `range()` | 1 | `INSERT INTO integers SELECT * FROM range(0, -1000, -1);` |
 
 ## How to read this
 
-judged=137, of which 89 were refused. 120 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
+judged=139, of which 89 were refused. 118 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
 excluded from the ratio, not hidden inside it.
 
 A large `parser` cluster usually means one missing construct, not ninety separate gaps: several

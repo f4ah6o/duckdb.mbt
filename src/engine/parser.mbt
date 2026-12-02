@@ -495,6 +495,16 @@ fn parse_insert(p : Parser) -> Statement {
     }
   }
   let columns = parse_optional_column_list(p)
+  // `INSERT INTO t SELECT ...` is the other half of the setup chain: upstream fills tables
+  // from range() rather than from a VALUES list.
+  let is_select = match p.peek().kind {
+    Ident(word) => word.to_lower() == "select"
+    _ => false
+  }
+  if is_select {
+    let query = parse_select(p)
+    return InsertSelect(table~, columns~, query~)
+  }
   p.expect_keyword("values")
   let rows = parse_values_body(p)
   Insert(table~, columns~, rows~)

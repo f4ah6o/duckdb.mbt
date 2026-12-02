@@ -275,3 +275,12 @@ test "create table as select derives schema from the query" {
   ignore(run(db, "create table r as select i%5 as g from range(10) t(i)"))
   inspect(text_of(run(db, "select count(*) from r")), content="10")
 }
+
+///|
+/// `INSERT INTO t SELECT ...` fills a table from a query.
+test "insert into select" {
+  let db = Database::new()
+  ignore(run(db, "create table t(i integer)"))
+  ignore(run(db, "insert into t select i from range(5) r(i)"))
+  inspect(text_of(run(db, "select count(*) from t")), content="5")
+}

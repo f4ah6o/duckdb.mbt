@@ -194,6 +194,35 @@ fn execute_statement(
       })
       QueryOutput::empty()
     }
+    InsertSelect(table~, columns~, query~) => {
+      // A column list reorders the target, which the SELECT form does not need yet; refuse it
+      // rather than silently ignoring the positions.
+      if columns.length() > 0 {
+        raise EngineError::NotSupported(
+          feature="INSERT ... SELECT with a column list",
+          detail="the values are inserted in query order",
+        )
+      }
+      let target = match db.find_table(table) {
+        Some(t) => t
+        None =>
+          raise EngineError::Catalog(
+            message="table '" + table + "' does not exist",
+          )
+      }
+      let output = execute_select(db, query)
+      for chunk in output.chunks {
+        for r = 0; r < chunk.row_count; r = r + 1 {
+          let row : Array[Scalar] = []
+          for c = 0; c < output.names.length(); c = c + 1 {
+            row.push(chunk.value_at(r, c))
+          }
+          target.pending.push(row)
+        }
+      }
+      target.typed_dirty = true
+      QueryOutput::empty()
+    }
     DropTable(name~, if_exists~) => {
       let mut found = false
       let kept : Array[Table] = []
