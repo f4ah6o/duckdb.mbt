@@ -79,6 +79,8 @@ pub(all) enum Expr {
   /// error rather than a column reference with a stray parenthesis.
   Call(name~ : String, args~ : Array[Expr])
   /// An aggregate call. `arg` is `None` only for `COUNT(*)`.
+  /// `CASE WHEN cond THEN result ... [ELSE expr] END`, searched form.
+  Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
   Aggregate(func~ : AggFunc, arg~ : Expr?, distinct~ : Bool)
 }
 

@@ -197,10 +197,13 @@ pub fn plan_select(
   let sorted = if stmt.order_by.length() == 0 {
     shaped
   } else {
-    match bind_sort_keys(projected_schema, stmt.order_by) {
+    // An ORDER BY expression that is exactly the expression behind an output alias resolves
+    // to that alias, which is how DuckDB names unnamed outputs.
+    let order_by = resolve_order_aliases(stmt.items, stmt.order_by)
+    match bind_sort_keys(projected_schema, order_by) {
       Some(keys) => PSort(shaped, keys)
       None => {
-        let input_keys = match bind_sort_keys(source_schema, stmt.order_by) {
+        let input_keys = match bind_sort_keys(source_schema, order_by) {
           Some(keys) => keys
           None =>
             raise EngineError::Binder(
@@ -491,6 +494,51 @@ fn resolve_group_aliases(
       _ => group
     }
     resolved.push(replacement)
+  }
+  resolved
+}
+
+///|
+/// Rewrite `ORDER BY <expr>` to the output alias that names the same expression.
+///
+/// `SELECT b % 2 AS f ... ORDER BY b % 2` is accepted by DuckDB because an unnamed output column
+/// is named by its expression text, and ORDER BY resolves against output names. The comparison is
+/// textual for that reason, rather than a structural-equality trait invented for one case.
+fn resolve_order_aliases(
+  items : Array[SelectItem],
+  order_by : Array[OrderKey],
+) -> Array[OrderKey] {
+  let resolved : Array[OrderKey] = []
+  for key in order_by {
+    let expr = match key.expr {
+      Column(..) => key.expr
+      other => {
+        let target = default_output_name(other, 0)
+        let mut found : Expr? = None
+        for item in items {
+          match item {
+            Item(expr~, as_name~) =>
+              match as_name {
+                Some(output_name) =>
+                  if found is None && default_output_name(expr, 0) == target {
+                    found = Some(Column(name=output_name, qualifier=None))
+                  }
+                None => ()
+              }
+            Star => ()
+          }
+        }
+        match found {
+          Some(column) => column
+          None => other
+        }
+      }
+    }
+    resolved.push({
+      expr,
+      descending: key.descending,
+      nulls_first: key.nulls_first,
+    })
   }
   resolved
 }

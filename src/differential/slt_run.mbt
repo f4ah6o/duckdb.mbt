@@ -230,7 +230,21 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                     } else {
                       "I"
                     }
-                    row.push(slt_render_typed(chunk.value_at(r, c), type_char))
+                    let rendered = slt_render_typed(
+                      chunk.value_at(r, c),
+                      type_char,
+                    )
+                    // `R` means "compare as a float rounded to three decimals", and it has to
+                    // apply to THIS side too. Normalising only the expected text made `24` and
+                    // `24.000` disagree for the same value.
+                    row.push(
+                      if (type_char == "R" || type_char == "?") &&
+                        rendered != "NULL" {
+                        normalise_float_text(rendered)
+                      } else {
+                        rendered
+                      },
+                    )
                   }
                   actual.push(row)
                 }

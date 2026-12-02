@@ -215,7 +215,9 @@ test "aggregate expression is refused rather than answered wrongly" {
     Err(error) =>
       inspect(
         error.message(),
-        content="expression must be a grouping key or an aggregate in a grouped query",
+        content=(
+          #|aggregate functions are only allowed in the select list of an aggregated query
+        ),
       )
   }
 }
