@@ -55,6 +55,13 @@ pub(all) enum LogicalType {
   /// SQL DECIMAL: an exact fixed-point number with `width` total digits and `scale`
   /// fractional digits, stored as an unscaled integer.
   Decimal(Int32, Int32)
+  /// SQL BIGNUM: an arbitrary-precision exact integer (DuckDB's VARINT is the same type).
+  ///
+  /// Added for literals wider than UHUGEINT's 2^128-1 and for string casts such as
+  /// 'text'::BIGNUM. The VALUE is exact in every supported path; arithmetic and narrowing
+  /// casts over it are refused by name because they are not implemented yet, never
+  /// approximated.
+  Bignum
   /// SQL FLOAT (32-bit IEEE-754).
   Float
   /// SQL DOUBLE (64-bit IEEE-754).
@@ -102,6 +109,7 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
     UBigInt => "UBIGINT"
     HugeInt => "HUGEINT"
     UHugeInt => "UHUGEINT"
+    Bignum => "BIGNUM"
     Decimal(width, scale) =>
       "DECIMAL(" + width.to_string() + "," + scale.to_string() + ")"
     Float => "FLOAT"

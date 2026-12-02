@@ -49,10 +49,15 @@ test "uhugeint: literal typing follows duckdb" {
     uh_run(db, "select 340282366920938463463374607431768211455"),
     content="340282366920938463463374607431768211455",
   )
-  // Wider than UHUGEINT is DuckDB's BIGNUM, which is refused by name rather than wrapped.
+  // Wider than UHUGEINT is DuckDB's BIGNUM, which is now implemented exactly: the literal is
+  // typed BIGNUM (oracle-checked) and every digit is printed, never wrapped or refused.
   inspect(
     uh_run(db, "select 340282366920938463463374607431768211456"),
-    content="ERROR[not_supported]",
+    content="340282366920938463463374607431768211456",
+  )
+  inspect(
+    uh_run(db, "select typeof(340282366920938463463374607431768211456)"),
+    content="BIGNUM",
   )
 }
 

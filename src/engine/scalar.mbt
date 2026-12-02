@@ -40,6 +40,8 @@ pub(all) enum Scalar {
   /// two values rather than a list with a missing slot. The element type lives in the
   /// column's `LogicalType::List`, which is what gives an empty list a declared type.
   List(Array[Scalar])
+  /// BIGNUM, an exact integer of unbounded width. Never approximated through Double.
+  Bignum(@big.BigInt)
   /// SQL STRUCT: the field values in field order, each paired with its field name.
   ///
   /// The names travel with the value because a struct value is self-describing here, exactly
@@ -81,6 +83,7 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
     HugeInt(h) => h.to_string()
     UHugeInt(h) => h.to_string()
     Decimal(u, scale) => decimal_canonical_string(u, scale)
+    Bignum(v) => v.to_string()
     List(values) =>
       "[" + values.map(fn(v) { list_element_string(v) }).join(", ") + "]"
     // A struct is rendered the way DuckDB prints one: field names in single quotes, in
@@ -124,6 +127,7 @@ fn list_element_string(value : Scalar) -> String {
     HugeInt(h) => h.to_string()
     UHugeInt(h) => h.to_string()
     Decimal(u, scale) => decimal_canonical_string(u, scale)
+    Bignum(v) => v.to_string()
     List(values) =>
       "[" + values.map(fn(v) { list_element_string(v) }).join(", ") + "]"
     Struct(fields) =>

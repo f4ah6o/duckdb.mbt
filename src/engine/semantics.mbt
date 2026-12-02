@@ -555,6 +555,18 @@ fn cast_to_double(value : Scalar) -> Scalar raise EngineError {
     // 25 at scale 1 is 2.5, not 25.
     Decimal(unscaled, scale) =>
       Double(unscaled.to_double() / pow10_decimal(scale).to_double())
+    // BIGNUM may exceed DOUBLE's range. DuckDB raises a conversion error instead of answering
+    // infinity, so the finite check is the observable rule: the max-double literal converts and
+    // the next integer up does not.
+    Bignum(v) => {
+      let d = v.to_double()
+      if d == 1.0 / 0.0 || d == -1.0 / 0.0 {
+        raise EngineError::Conversion(
+          message="Could not convert bignum " + v.to_string() + " to Double",
+        )
+      }
+      Double(d)
+    }
     String(s) =>
       match try_parse_double(s) {
         Some(v) => Double(v)
@@ -581,6 +593,7 @@ fn cast_to_varchar(value : Scalar) -> Scalar raise EngineError {
     // The exact types render their own digits; routing them through Double would lose them.
     HugeInt(v) => String(v.to_string())
     UHugeInt(v) => String(v.to_string())
+    Bignum(v) => String(v.to_string())
     Decimal(unscaled, scale) =>
       String(decimal_canonical_string(unscaled, scale))
     // A STRUCT becomes exactly the text a struct column displays, which is what DuckDB's
@@ -673,6 +686,21 @@ pub fn cast_scalar(
       detail="only VARCHAR to INTERVAL is implemented; other conversions need calendar rules",
     )
   }
+  // BIGNUM is exact and unbounded. Casting TO it, and from it to VARCHAR or DOUBLE, is
+  // implemented; every other direction is refused by name, because a narrowing integer cast
+  // would need its own range rule and a DECIMAL target would need a scale decision that has not
+  // been verified here. Refusing beats guessing.
+  if from == Bignum {
+    if target == Bignum {
+      return value
+    }
+    if target != Varchar && target != Double {
+      raise EngineError::NotSupported(
+        feature="CAST from BIGNUM to " + target.sql_name(),
+        detail="BIGNUM converts exactly to VARCHAR and to DOUBLE; other targets are not implemented",
+      )
+    }
+  }
   // An unsigned source is range-checked against the destination, never relabelled: its values
   // are stored non-negative in a signed physical payload, so routing 255::UTINYINT through the
   // plain Int arm would answer a TINYINT 255 instead of DuckDB's conversion error.
@@ -694,6 +722,7 @@ pub fn cast_scalar(
       UHugeInt => cast_to_uhugeint(value)
       UTinyInt | USmallInt | UInteger | UBigInt =>
         cast_to_unsigned(value, target)
+      Bignum => cast_to_bignum(value)
       Decimal(width, scale) => cast_to_decimal(value, width, scale)
       Varchar => cast_to_varchar(value)
       Interval => cast_to_interval(value)
@@ -928,6 +957,7 @@ fn values_identical(left : Scalar, right : Scalar) -> Bool raise EngineError {
     (Interval(a), Interval(b)) => a == b
     (HugeInt(a), HugeInt(b)) => a.compare(b) == 0
     (UHugeInt(a), UHugeInt(b)) => a.compare(b) == 0
+    (Bignum(a), Bignum(b)) => a.compare(b) == 0
     (Decimal(a, sa), Decimal(b, sb)) => {
       // Compare at a common scale as integers, so 2.50 and 2.5 are one value without any
       // floating point in the path.
@@ -1000,6 +1030,9 @@ fn exact_decimal_parts(value : Scalar) -> (@big.BigInt, Int32)? {
     // returned the input order in both directions.
     HugeInt(value) => Some((value, 0))
     UHugeInt(value) => Some((value, 0))
+    // BIGNUM participates in comparisons as the exact integer it is, so BIGNUM = BIGNUM and
+    // BIGNUM vs any integer type are decided without floating point or truncation.
+    Bignum(value) => Some((value, 0))
     Int(i) => Some((@big.BigInt::from_int64(i), 0))
     _ => None
   }
@@ -1074,6 +1107,153 @@ fn checked_hugeint_size(value : @big.BigInt) -> @big.BigInt raise EngineError {
 /// The exact integer a DOUBLE denotes, rounded half to even, checked against HUGEINT's range.
 fn checked_hugeint_of_double(value : Double) -> @big.BigInt raise EngineError {
   checked_hugeint_size(bigint_of_double_rounded(value))
+}
+
+///|
+/// Whether a first fractional digit makes the BIGNUM text cast round away from zero.
+///
+/// A first digit of 5 or more is at least one half, and DuckDB rounds the half AWAY from zero
+/// for a string source ('0.5' is 1 and '-0.5' is -1), unlike a DOUBLE source, which rounds half
+/// to even.
+fn fraction_rounds_away(ch : Char) -> Bool {
+  ch == '5' || ch == '6' || ch == '7' || ch == '8' || ch == '9'
+}
+
+///|
+/// Parse DuckDB's BIGNUM text form: an optional sign, then digits with at most one decimal
+/// point, and an optional fractional part that rounds half AWAY from zero.
+///
+/// Oracle-checked against 2.0.1: '0010.4999' is 10, '0.5' is 1, '-0.5' is -1, '.5' is 1,
+/// '0.' is 0, '-0010' is -10, and '', '-', '.', '+-0', '-+0', '00-0010', '1000.0.0',
+/// '1000.bla' and 'bla' are conversion errors. A string outside this grammar is refused whole,
+/// never partially consumed, so junk can never become a number.
+fn bignum_unscaled_from_text(text : String) -> @big.BigInt? {
+  let chars = text.to_array()
+  let n = chars.length()
+  if n == 0 {
+    return None
+  }
+  let mut index = 0
+  let mut negative = false
+  if chars[0] == '-' || chars[0] == '+' {
+    negative = chars[0] == '-'
+    index = 1
+    if index >= n {
+      return None
+    }
+  }
+  let integer_digits = StringBuilder()
+  let fraction_digits = StringBuilder()
+  let mut seen_dot = false
+  let mut digit_count = 0
+  while index < n {
+    let ch = chars[index]
+    if ch == '.' {
+      if seen_dot {
+        return None
+      }
+      seen_dot = true
+    } else if ch.is_ascii_digit() {
+      digit_count = digit_count + 1
+      if seen_dot {
+        fraction_digits.write_char(ch)
+      } else {
+        integer_digits.write_char(ch)
+      }
+    } else {
+      return None
+    }
+    index = index + 1
+  }
+  if digit_count == 0 {
+    return None
+  }
+  let integer_text = integer_digits.to_string()
+  let magnitude = match
+    (Some(
+      @str.parse_bigint(
+        if integer_text == "" {
+          "0"
+        } else {
+          integer_text
+        },
+        radix=10,
+      ),
+    ) catch {
+      _ => None
+    }) {
+    Some(value) => value
+    None => return None
+  }
+  let fraction = fraction_digits.to_string().to_array()
+  let rounded = if fraction.length() > 0 && fraction_rounds_away(fraction[0]) {
+    magnitude.add(@big.BigInt::from_int64(1L))
+  } else {
+    magnitude
+  }
+  Some(if negative { rounded.neg() } else { rounded })
+}
+
+///|
+/// Round an unscaled DECIMAL to an exact integer, half away from zero.
+fn bignum_of_decimal_rounded(
+  unscaled : @big.BigInt,
+  scale : Int32,
+) -> @big.BigInt {
+  if scale <= 0 {
+    return unscaled
+  }
+  let divisor = pow10_decimal(scale)
+  let quotient = unscaled.div(divisor)
+  let remainder = unscaled.mod(divisor)
+  let twice = remainder.abs().mul(@big.BigInt::from_int64(2L))
+  if twice.compare(divisor) >= 0 {
+    if unscaled.compare_int(0) < 0 {
+      quotient.sub(@big.BigInt::from_int64(1L))
+    } else {
+      quotient.add(@big.BigInt::from_int64(1L))
+    }
+  } else {
+    quotient
+  }
+}
+
+///|
+/// CAST to BIGNUM, exact.
+///
+/// Oracle-checked against 2.0.1:
+/// - a string is parsed by bignum_unscaled_from_text, which rounds half away from zero;
+/// - an integer or DECIMAL source is exact (the DECIMAL rounds half away from zero at scale 0);
+/// - a FLOAT or DOUBLE source is refused by name: DuckDB rounds such a cast half to EVEN, and
+///   that rule has not been verified for an unbounded target here.
+fn cast_to_bignum(value : Scalar) -> Scalar raise EngineError {
+  match value {
+    Null => Null
+    Bignum(v) => Bignum(v)
+    Int(i) => Bignum(@big.BigInt::from_int64(i))
+    HugeInt(v) => Bignum(v)
+    UHugeInt(v) => Bignum(v)
+    Decimal(unscaled, scale) =>
+      Bignum(bignum_of_decimal_rounded(unscaled, scale))
+    String(text) =>
+      match bignum_unscaled_from_text(text) {
+        Some(v) => Bignum(v)
+        None =>
+          raise EngineError::Conversion(
+            message="Could not convert string '" + text + "' to BIGNUM",
+          )
+      }
+    Float(_) | Double(_) =>
+      raise EngineError::NotSupported(
+        feature="CAST from a floating value to BIGNUM",
+        detail="DuckDB rounds such a cast half to even; that rule is not implemented here",
+      )
+    _ =>
+      raise EngineError::NotSupported(
+        feature="CAST to BIGNUM from this type",
+        detail="only strings, integers and DECIMALs are converted exactly",
+      )
+  }
 }
 
 ///|
@@ -1325,6 +1505,7 @@ fn cast_from_unsigned(
       Int(checked_int_of_bigint(exact, target))
     HugeInt => HugeInt(checked_hugeint_size(exact))
     UHugeInt => UHugeInt(exact)
+    Bignum => Bignum(exact)
     UTinyInt | USmallInt | UInteger | UBigInt => cast_to_unsigned(value, target)
     Decimal(width, scale) =>
       Decimal(

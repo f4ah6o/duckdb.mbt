@@ -688,6 +688,26 @@ test "sqllogictest: ingested files are classified" {
   // therefore recorded as the one named exception
   // (`--allow-pass-drop=parse_path_windows.test`) instead of being hidden by widening the
   // recorder's rule, which is being corrected separately.
+  //
+  // DECIMAL ARITHMETIC AND BIGNUM (PR #257) MOVE BOTH COUNTERS AGAIN, BY THE SAME 67 STEPS:
+  // pass 2030 -> 2097 (+67), unsupported 448 -> 381 (-67), mismatch 0, skip 1103 unchanged,
+  // total 3581 (judged 2478). The branch measured the same +67 against the pre-train baseline
+  // (1940 -> 2007, 564 -> 497), so the two landings are orthogonal rather than overlapping: no
+  // step is unlocked twice, and 11 files move with every one of them a pass increase.
+  //  - 34 are DECIMAL +, -, * and % with DuckDB's width rules: decimal_arithmetic 7 -> 28,
+  //    decimal_overflow_table 4 -> 9, decimal_mod 3 -> 7, decimal_promotion 6 -> 8 and the
+  //    `100::HUGEINT + 0.5` forms in the two auto-cast files. Each was measured against the
+  //    pinned oracle before the operator landed.
+  //  - 33 are the BIGNUM/VARINT bucket: literal typing and printing, VARCHAR casts (half away
+  //    from zero, malformed strings as conversion errors), DOUBLE casts with the range check,
+  //    equality and the VARINT alias. test_varchar_bignum_unhappy 11 -> 31, test_bignum_double
+  //    2 -> 11, uhugeint_literal 2 -> 4, and one step in each of the two conversion files.
+  // One step is deliberately NOT gained: decimal_mod.test's DECIMAL(38,0) % DECIMAL(35,35)
+  // needs 73 digits, DuckDB answers it in DOUBLE (3.8355203599945277e-35) while the upstream
+  // file records 0.0, and DuckDB's own runner passes that by casting both sides to the column
+  // type, which this comparator does not do. Computing the floating value would be a MISMATCH
+  // and returning 0.0 a wrong value, so the step stays UNSUPPORTED by name. No refusal became a
+  // mismatch or a skip here, and no skip became a pass.
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
   // pass 178, mismatch 0, unsupported 13, skip 66 (judged 191). The merged tree measures pass
   // 179, mismatch 0, unsupported 12, skip 66 (judged 191). The one judgeable step the branch
