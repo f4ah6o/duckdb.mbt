@@ -56,6 +56,8 @@ pub(all) enum AggFunc {
   Max
   /// `AVG(expr)`.
   Avg
+  /// `quantile_cont(expr, p)`, exact: sort the group and interpolate at `p`.
+  QuantileCont(Double)
 }
 
 ///|

@@ -813,6 +813,12 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       Literal(value=Scalar::Null, logical_type=LogicalType::Null)
     }
     _ => {
+      // `quantile_cont(expr, p)` takes a second argument, so it parses on its own path: the
+      // percentile is carried in the aggregate itself, which keeps one argument slot.
+      if lower == "quantile_cont" {
+        ignore(p.bump())
+        return parse_quantile_cont(p)
+      }
       match aggregate_from_keyword(lower) {
         Some(func) => {
           ignore(p.bump())
@@ -1164,4 +1170,77 @@ fn parse_range_ref(p : Parser) -> FromSource {
     value = value + step
   }
   ValuesRef(rows~, as_name~, column_names~)
+}
+
+///|
+/// Parse `quantile_cont(expr, p)`.
+///
+/// The percentile must be a literal between 0 and 1; a computed percentile would need a second
+/// argument slot the aggregate AST does not have, so it is refused explicitly instead of being
+/// silently treated as a different query.
+fn parse_quantile_cont(p : Parser) -> Expr {
+  p.expect_kind(LParen, "(")
+  let arg = parse_expr(p)
+  p.expect_kind(Comma, ",")
+  let percentile_expr = parse_expr(p)
+  p.expect_kind(RParen, ")")
+  // `0.5` is a DECIMAL literal here, deliberately matching DuckDB's typing, so the percentile is
+  // converted from whatever scalar the literal produced rather than matched on one variant.
+  let percentile = match percentile_expr {
+    Literal(value~, ..) =>
+      match literal_as_double(value) {
+        Some(v) => v
+        None => {
+          p.fail(
+            EngineError::parse_at(
+              "quantile_cont requires a numeric literal percentile",
+              p.peek().offset,
+            ),
+          )
+          0.0
+        }
+      }
+    _ => {
+      p.fail(
+        EngineError::parse_at(
+          "quantile_cont requires a literal percentile, not an expression",
+          p.peek().offset,
+        ),
+      )
+      0.0
+    }
+  }
+  if percentile < 0.0 || percentile > 1.0 {
+    p.fail(
+      EngineError::parse_at(
+        "quantile_cont percentile must be between 0 and 1",
+        p.peek().offset,
+      ),
+    )
+  }
+  Aggregate(
+    func=AggFunc::QuantileCont(percentile),
+    arg=Some(arg),
+    distinct=false,
+  )
+}
+
+///|
+/// A numeric scalar as a Double, or None when the variant is not numeric.
+fn literal_as_double(value : Scalar) -> Double? {
+  match value {
+    Double(v) => Some(v)
+    Int(v) => Some(v.to_double())
+    Float(v) => Some(v.to_double())
+    Decimal(unscaled, scale) => {
+      let mut divisor = 1.0
+      let mut i = 0
+      while i < scale.to_int() {
+        divisor = divisor * 10.0
+        i = i + 1
+      }
+      Some(unscaled.to_double() / divisor)
+    }
+    _ => None
+  }
 }

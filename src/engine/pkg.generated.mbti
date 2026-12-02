@@ -98,6 +98,7 @@ pub(all) enum AggFunc {
   Min
   Max
   Avg
+  QuantileCont(Double)
 }
 
 #derive(Eq, @debug.Debug)

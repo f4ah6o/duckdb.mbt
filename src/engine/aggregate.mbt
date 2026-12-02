@@ -35,6 +35,41 @@ fn eval_aggregate(
     raise EngineError::Binder(message="this aggregate requires an argument")
   }
   match func {
+    AggFunc::QuantileCont(percentile) =>
+      match argument {
+        None => Scalar::Null
+        Some(column) => {
+          let collected : Array[Double] = []
+          for row in rows {
+            if column.validity.is_valid(row) {
+              match column.value_at(row) {
+                Double(v) => collected.push(v)
+                Int(v) => collected.push(v.to_double())
+                Float(v) => collected.push(v.to_double())
+                _ => ()
+              }
+            }
+          }
+          let n = collected.length()
+          if n == 0 {
+            Scalar::Null
+          } else {
+            // Exact: sort the group, then interpolate between the two neighbouring values.
+            let sorted = collected.copy()
+            quick_sort(sorted, 0, n - 1)
+            let position = percentile * (n - 1).to_double()
+            let low = position.to_int()
+            if low >= n - 1 {
+              Scalar::Double(sorted[n - 1])
+            } else {
+              let fraction = position - low.to_double()
+              Scalar::Double(
+                sorted[low] + fraction * (sorted[low + 1] - sorted[low]),
+              )
+            }
+          }
+        }
+      }
     AggFunc::Count =>
       match argument {
         None => Scalar::Int(size.to_int64())
@@ -629,4 +664,32 @@ fn counts_without_rows(items : Array[SelectItem]) -> Bool {
     }
   }
   true
+}
+
+///|
+/// In-place quicksort over Doubles, used by the exact quantile.
+fn quick_sort(values : Array[Double], low : Int32, high : Int32) -> Unit {
+  if low >= high {
+    return
+  }
+  let pivot = values[(low + high) / 2]
+  let mut i = low
+  let mut j = high
+  while i <= j {
+    while values[i] < pivot {
+      i = i + 1
+    }
+    while values[j] > pivot {
+      j = j - 1
+    }
+    if i <= j {
+      let swap = values[i]
+      values[i] = values[j]
+      values[j] = swap
+      i = i + 1
+      j = j - 1
+    }
+  }
+  quick_sort(values, low, j)
+  quick_sort(values, i, high)
 }
