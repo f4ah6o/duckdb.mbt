@@ -152,8 +152,11 @@ fn expand_star_spec(
         out_name = renamed
       }
     }
+    // A star alias is a TEMPLATE when the filter is SIMILAR TO: `\N` is replaced by the N-th
+    // capture group of matching this column's NAME, and 0 is the whole match. Every other
+    // filter uses the alias literally.
     let final_name = match spec.as_name {
-      Some(value) => value
+      Some(template) => star_alias_name(template, spec.filter, source_name)
       None => out_name
     }
     items.push(Item(expr~, as_name=Some(final_name)))
@@ -218,4 +221,124 @@ fn items_have_modified_star(items : Array[SelectItem]) -> Bool {
       _ => false
     }
   })
+}
+
+///|
+/// The output name a star alias gives ONE expanded column.
+///
+/// Measured on 2.0.1: `* SIMILAR TO 'number(\d+)' AS 'c\1'` names number1/number2 as c1/c2,
+/// `* SIMILAR TO '(c)(ol\d)' AS '\1-\2'` names col1 as c-ol1, and `* SIMILAR TO 'col\d' AS
+/// 'c\1'` names the column `c` because the pattern has no group 1 (an absent group renders
+/// empty rather than failing). A plain alias (`* AS 'x'`) names every selected column x.
+///
+/// Only a POSITIVE SIMILAR TO supplies regex captures. Every other filter has no regex: `\0`
+/// is the whole match, which is the column name itself, and `\N` for N >= 1 is the binder
+/// error the oracle reports ("Only the backslash escape code \0 can be used when no regex is
+/// supplied to COLUMNS(*)"). A NEGATED SIMILAR TO behaves that way too -- the selected columns
+/// are the ones that did NOT match, so the oracle supplies no captures there either. A BARE
+/// `*` alias is literal: `* AS 'c\0'` keeps the backslash, as measured.
+fn star_alias_name(
+  template : String,
+  filter : StarFilter?,
+  source_name : String,
+) -> String raise EngineError {
+  match filter {
+    // A bare `*` alias is taken literally, even with a `\0` in it: measured on 2.0.1,
+    // `SELECT * AS 'c\0'` names the column `c\0`.
+    None => template
+    // Only a POSITIVE SIMILAR TO supplies regex captures. Measured: `NOT SIMILAR TO ... AS
+    // 'c\1'` is a binder error in the oracle, not a capture over the non-matching columns.
+    Some(StarSimilarTo(pattern~, negated~)) =>
+      if negated || !star_alias_has_escape(template) {
+        star_alias_name_escapes(template, source_name)
+      } else {
+        match re_star_alias_captures(source_name, pattern) {
+          Some(captures) => star_alias_substitute(template, captures)
+          // The filter selected this column, so a full match exists; keeping the template
+          // verbatim would answer a name the pattern never produced.
+          None =>
+            raise EngineError::Internal(
+              message="a SIMILAR TO star alias column did not match its own pattern",
+            )
+        }
+      }
+    // Every other filter has no regex to capture from: `\0` is the whole match, which is the
+    // column name itself, and a `\N` for N >= 1 is the binder error the oracle reports.
+    Some(_) => star_alias_name_escapes(template, source_name)
+  }
+}
+
+///|
+/// Apply the escapes an alias may use when the filter supplies NO regex.
+///
+/// Measured on 2.0.1: `* LIKE 'number%' AS 'c\0'` names the selected column `cnumber1`
+/// (group 0 is the whole match, i.e. the name), while `* LIKE 'number%' AS 'c\1'` is
+/// "Binder Error: Only the backslash escape code \0 can be used when no regex is supplied to
+/// COLUMNS(*)". A backslash that does not start a digit is left as written.
+fn star_alias_name_escapes(
+  template : String,
+  source_name : String,
+) -> String raise EngineError {
+  let chars = template.to_array()
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < chars.length() {
+    if chars[i] == '\\' &&
+      i + 1 < chars.length() &&
+      chars[i + 1] >= '0' &&
+      chars[i + 1] <= '9' {
+      if chars[i + 1] == '0' {
+        sb.write_view(source_name)
+      } else {
+        raise EngineError::Binder(
+          message="Only the backslash escape code \\0 can be used when no regex is supplied to COLUMNS(*)",
+        )
+      }
+      i = i + 2
+    } else {
+      sb.write_char(chars[i])
+      i = i + 1
+    }
+  }
+  sb.to_string()
+}
+
+///|
+/// Whether the alias template uses a `\N` capture escape.
+fn star_alias_has_escape(template : String) -> Bool {
+  let chars = template.to_array()
+  let mut i = 0
+  while i + 1 < chars.length() {
+    if chars[i] == '\\' && chars[i + 1] >= '0' && chars[i + 1] <= '9' {
+      return true
+    }
+    i = i + 1
+  }
+  false
+}
+
+///|
+/// Replace every `\N` in the template with capture N. A group past the pattern's captures
+/// becomes the empty string, which is what DuckDB names the column when the group is absent.
+fn star_alias_substitute(template : String, captures : Array[String]) -> String {
+  let chars = template.to_array()
+  let sb = StringBuilder()
+  let mut i = 0
+  while i < chars.length() {
+    let ch = chars[i]
+    if ch == '\\' &&
+      i + 1 < chars.length() &&
+      chars[i + 1] >= '0' &&
+      chars[i + 1] <= '9' {
+      let group = chars[i + 1].to_int() - '0'.to_int()
+      if group >= 0 && group < captures.length() {
+        sb.write_view(captures[group])
+      }
+      i = i + 2
+    } else {
+      sb.write_char(ch)
+      i = i + 1
+    }
+  }
+  sb.to_string()
 }

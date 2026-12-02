@@ -49,7 +49,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("regex_extract.test", 37, 0, 0, 20),
     ("regex_operators.test", 40, 0, 0, 2),
     ("regex_single_byte.test", 22, 0, 0, 28),
-    ("select_star_like.test", 21, 0, 4, 8),
+    ("select_star_like.test", 22, 0, 3, 8),
     ("string_to_integer_many_decimals.test", 5, 0, 0, 0),
     ("test_arithmetic_sqllogic.test", 13, 0, 1, 0),
     ("test_array_extract.test", 21, 0, 0, 4),

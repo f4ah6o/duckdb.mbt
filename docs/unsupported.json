@@ -7,9 +7,9 @@
   "corpus": {
     "files": 123,
     "judged": 2611,
-    "pass": 2555,
+    "pass": 2556,
     "mismatch": 0,
-    "unsupported": 56,
+    "unsupported": 55,
     "skip": 970
   },
   "rootCauses": [
@@ -376,19 +376,6 @@
         {
           "file": "test_hugeint_conversion.test",
           "sql": "FROM query('SELECT typeof(1' || repeat('0', 274) || '), typeof(1' || repeat('0', 294) || '), typeof(2' || repeat('0', 294) || '), (1' || repeat('0', 274) || ') = 1e274')"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected an alias name",
-      "casesUnlocked": 1,
-      "files": [
-        "select_star_like.test"
-      ],
-      "cases": [
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT c2, c1 FROM ( SELECT * SIMILAR TO 'number(\\d+)' AS 'c\\1' FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end) )"
         }
       ]
     },

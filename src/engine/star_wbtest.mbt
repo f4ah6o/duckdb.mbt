@@ -238,3 +238,67 @@ test "star: the plan path and the reference path agree" {
     inspect(planned, content=reference)
   }
 }
+
+///|
+/// A star alias is a name TEMPLATE when the filter is SIMILAR TO: `\N` becomes the N-th
+/// capture group of the column NAME, with 0 the whole match. Measured on 2.0.1, including the
+/// group a pattern does not have (it renders empty rather than failing).
+test "star: SIMILAR TO alias capture groups" {
+  let db = Database::new()
+  ignore(
+    run(
+      db, "CREATE TABLE numbers(number1 INTEGER, number2 INTEGER, tail INTEGER)",
+    ),
+  )
+  ignore(run(db, "INSERT INTO numbers VALUES (1, 2, 3)"))
+  inspect(
+    run(db, "SELECT * SIMILAR TO 'number(\\d+)' AS 'c\\1' FROM numbers").names.join(
+      ",",
+    ),
+    content="c1,c2",
+  )
+  // The outer query can name the renamed columns, which is what makes the template useful.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT c2, c1 FROM (SELECT * SIMILAR TO 'number(\\d+)' AS 'c\\1' FROM numbers)",
+      ),
+    ),
+    content="2|1",
+  )
+  // Group 0 is the whole match; a group the pattern does not have renders empty.
+  inspect(
+    run(db, "SELECT * SIMILAR TO 'number(\\d+)' AS 'n\\0' FROM numbers").names.join(
+      ",",
+    ),
+    // Group 0 is the WHOLE match, so the name keeps its digits: measured on 2.0.1,
+    // `AS 'n\0'` names number1 `nnumber1`.
+    content="nnumber1,nnumber2",
+  )
+  inspect(
+    run(db, "SELECT * SIMILAR TO 'number\\d' AS 'c\\1' FROM numbers").names.join(
+      ",",
+    ),
+    content="c,c",
+  )
+  // A string alias without a regex names every selected column as written.
+  inspect(
+    run(db, "SELECT * AS 'x' FROM numbers").names.join(","),
+    content="x,x,x",
+  )
+  // Without a regex the only escape is `\0`, and there it is the whole match: the column
+  // name itself. Any other group is the binder error the oracle reports.
+  inspect(
+    run(db, "SELECT * LIKE 'number%' AS 'c\\0' FROM numbers").names.join(","),
+    content="cnumber1,cnumber2",
+  )
+  inspect(
+    star_error_category(db, "SELECT * LIKE 'number%' AS 'c\\1' FROM numbers"),
+    content="binder",
+  )
+  // A BARE star's alias is literal, even with a `\0` in it (measured on 2.0.1).
+  inspect(
+    run(db, "SELECT * AS 'c\\0' FROM numbers").names.join(","),
+    content="c\\0,c\\0,c\\0",
+  )
+}

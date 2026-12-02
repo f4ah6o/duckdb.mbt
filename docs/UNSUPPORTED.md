@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2611 pass=2555 mismatch=0 unsupported=56 skip=970
+SQLLOGICTEST judged=2611 pass=2556 mismatch=0 unsupported=55 skip=970
 SLTCORPUS files=123
 ```
 
@@ -35,7 +35,6 @@ SLTCORPUS files=123
 | `parenthesised FROM source` | 1 | 1 | `select x, count(*) as c from ((select * from (values(1),(2),(2),(3),(3),(3),(4),(4),(4),(4)) s(x) except all select * from (values(1),(3),(3)) t(x)) intersect a` |
 | `parse: expected )` | 1 | 1 | `SELECT s.shredding_state FROM (SELECT stats(MAP {'k': n}::VARIANT) s FROM t LIMIT 1);` |
 | `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 1 | 1 | `FROM query('SELECT typeof(1' \|\| repeat('0', 274) \|\| '), typeof(1' \|\| repeat('0', 294) \|\| '), typeof(2' \|\| repeat('0', 294) \|\| '), (1' \|\| repeat('0', 274) \|\| ') ` |
-| `parse: expected an alias name` | 1 | 1 | `SELECT c2, c1 FROM ( SELECT * SIMILAR TO 'number(\d+)' AS 'c\1' FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end) )` |
 | `parse: expected VALUES` | 1 | 1 | `INSERT INTO integers FROM range(127)` |
 | `parse: unexpected trailing input` | 1 | 1 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
 | `range()` | 1 | 1 | `CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)` |
@@ -46,7 +45,7 @@ SLTCORPUS files=123
 
 ## How to read this
 
-judged=2611, of which 56 were refused. 970 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2611, of which 55 were refused. 970 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

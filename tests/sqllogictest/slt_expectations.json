@@ -43,7 +43,7 @@
     {"name": "regex_extract.test", "pass": 37, "mismatch": 0, "unsupported": 0, "skip": 20},
     {"name": "regex_operators.test", "pass": 40, "mismatch": 0, "unsupported": 0, "skip": 2},
     {"name": "regex_single_byte.test", "pass": 22, "mismatch": 0, "unsupported": 0, "skip": 28},
-    {"name": "select_star_like.test", "pass": 21, "mismatch": 0, "unsupported": 4, "skip": 8},
+    {"name": "select_star_like.test", "pass": 22, "mismatch": 0, "unsupported": 3, "skip": 8},
     {"name": "string_to_integer_many_decimals.test", "pass": 5, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "test_arithmetic_sqllogic.test", "pass": 13, "mismatch": 0, "unsupported": 1, "skip": 0},
     {"name": "test_array_extract.test", "pass": 21, "mismatch": 0, "unsupported": 0, "skip": 4},

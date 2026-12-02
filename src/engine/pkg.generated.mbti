@@ -86,6 +86,8 @@ pub fn range_column_name(String?, Array[String]) -> String
 
 pub fn range_relation(RangeSource) -> Relation raise EngineError
 
+pub fn re_star_alias_captures(String, String) -> Array[String]? raise EngineError
+
 pub fn scalar_apply(String, Array[Scalar]) -> Scalar raise EngineError
 
 pub fn scalar_type(String, Array[LogicalType]) -> LogicalType raise EngineError

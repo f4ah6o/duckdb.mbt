@@ -571,6 +571,48 @@ fn parse_optional_alias(p : Parser) -> String? {
 }
 
 ///|
+/// A star expression's alias, which may be a STRING literal: `* SIMILAR TO 'number(\d+)' AS
+/// 'c\1'` names each expanded column through the pattern's capture groups.
+///
+/// Measured on 2.0.1: the string form is accepted for ANY star (`SELECT * AS 'x'` names the
+/// selected column x), while only SIMILAR TO substitutes `\N`. The bare-identifier form keeps
+/// the ordinary alias rules, including refusing a reserved word.
+fn parse_star_alias(p : Parser) -> String? {
+  if p.eat_keyword("as") {
+    match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        Some(name)
+      }
+      String(text) => {
+        ignore(p.bump())
+        Some(text)
+      }
+      _ => {
+        p.fail(EngineError::parse_at("expected an alias name", p.peek().offset))
+        None
+      }
+    }
+  } else {
+    match p.upper_keyword() {
+      Some(word) =>
+        if is_reserved_word(word) {
+          None
+        } else {
+          match p.peek().kind {
+            Ident(name) => {
+              ignore(p.bump())
+              Some(name)
+            }
+            _ => None
+          }
+        }
+      None => None
+    }
+  }
+}
+
+///|
 /// Parse the FROM clause: one source, or SQL's comma-separated list of sources.
 ///
 /// `FROM a, b` is a CROSS JOIN: every combination of one row from each item, in this order. It

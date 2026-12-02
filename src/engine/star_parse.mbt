@@ -266,7 +266,7 @@ fn parse_star_modifiers(p : Parser) -> SelectItem {
       }
     }
   }
-  let as_name = parse_optional_alias(p)
+  let as_name = parse_star_alias(p)
   if exclude.length() == 0 &&
     replace.length() == 0 &&
     rename.length() == 0 &&
@@ -311,7 +311,7 @@ fn parse_columns_star(p : Parser) -> SelectItem {
   p.expect_kind(Colon, ":")
   let predicate = parse_expr(p)
   p.expect_kind(RParen, ")")
-  let as_name = parse_optional_alias(p)
+  let as_name = parse_star_alias(p)
   let spec : StarSpec = {
     filter: Some(StarColumns(parameter~, predicate~)),
     exclude: [],
