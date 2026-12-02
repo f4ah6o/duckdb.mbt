@@ -121,7 +121,16 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
     // list of ordering keys, so a sequence inside any of them resolves exactly as it would in a
     // projection. Leaving the node unresolved would turn a resolvable `nextval` into an unknown
     // scalar function instead.
-    Window(func~, arg~, filter~, partition_by~, order_by~, frame~) => {
+    Window(
+      func~,
+      arg~,
+      filter~,
+      partition_by~,
+      order_by~,
+      frame~,
+      offset~,
+      default_value~,
+    ) => {
       let resolved_arg = match arg {
         Some(inner) => Some(resolve_sequence_expr(db, inner))
         None => None
@@ -142,6 +151,14 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
       for expr in partition_by {
         resolved_partition.push(resolve_sequence_expr(db, expr))
       }
+      let resolved_offset = match offset {
+        Some(inner) => Some(resolve_sequence_expr(db, inner))
+        None => None
+      }
+      let resolved_default = match default_value {
+        Some(inner) => Some(resolve_sequence_expr(db, inner))
+        None => None
+      }
       Window(
         func~,
         arg=resolved_arg,
@@ -149,6 +166,8 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
         partition_by=resolved_partition,
         order_by=resolved_order,
         frame~,
+        offset=resolved_offset,
+        default_value=resolved_default,
       )
     }
     IsNull(expr~, negated~) =>
@@ -317,6 +336,7 @@ fn resolve_sequences_in_select(
     order_by,
     order_by_all: stmt.order_by_all,
     group_by,
+    group_by_all: stmt.group_by_all,
     limit,
     offset,
     set_ops,

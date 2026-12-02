@@ -622,8 +622,9 @@ actually need, which is the honest ordering for the next increment.
 Window functions are implemented as ONE operator with the clause modelled as data, not as
 special cases for the two statements that needed them.
 
-**What the window node carries.** `Expr::Window` holds `func` (`row_number` or an aggregate),
-`arg`, `filter`, `partition_by`, `order_by` and `frame`. `frame` is a `WindowFrame` struct with
+**What the window node carries.** `Expr::Window` holds `func` (`row_number`, `ntile`, the
+ranking family, `lag`/`lead`, `fill`, or an aggregate), `arg`, `filter`, `partition_by`,
+`order_by`, `frame`, and `lag`/`lead`'s `offset` and `default_value`. `frame` is a `WindowFrame` struct with
 four separate parts -- `mode` (`ROWS`/`RANGE`/`GROUPS`), `start` and `end` `FrameBound`
 (`UNBOUNDED PRECEDING`, `n PRECEDING`, `CURRENT ROW`, `n FOLLOWING`, `UNBOUNDED FOLLOWING`) and
 `exclusion` (`NO OTHERS`, `CURRENT ROW`, `GROUP`, `TIES`). The parser reads every one of those
@@ -644,12 +645,16 @@ streaming -- stays independent.
 | Part | Implemented | Rule |
 |---|---|---|
 | Partition | yes | one window per distinct `PARTITION BY` key; NULL keys group together; frames never cross a partition boundary. No clause means one partition over the whole input. |
-| Ordering | required | frames and numbering are measured in the window's `ORDER BY`; the sort is the stable merge sort the query's own ORDER BY uses, so ties keep input order. |
+| Ordering | per function | `row_number`, `ntile` and `lag`/`lead` require it (they step through the order); `fill` requires exactly one key (it is the interpolation coordinate); `rank` and the frame aggregates need none, because without one every row is a peer and the default frame is the whole partition. The sort is the stable merge sort the query's own ORDER BY uses, so ties keep input order. |
 | Frame mode | `ROWS` only | bounds count rows around the current row. |
 | Frame bounds | all five forms | positions are computed as offsets from the current row and CLIPPED by the partition's edges -- `5 FOLLOWING AND 10 FOLLOWING` near the end of a partition is EMPTY, not one row. A frame may end before it starts (empty), which DuckDB also answers. |
 | Exclusion | `CURRENT ROW` only | removes the row being computed from its own frame; it removes the POSITION, so it applies even when FILTER would have dropped that row anyway. |
 | FILTER | yes | removes rows from the aggregate's input after the frame selected positions. |
 | row_number | yes | partition-relative, 1-based, BIGINT; the frame clause is accepted and ignored, which is what SQL defines and what DuckDB answers. |
+| rank / dense_rank | yes | 1-based over PEER GROUPS (rows equal on every ORDER BY key, NULLs equal to each other); `rank` leaves gaps after a tie, `dense_rank` does not. BIGINT; the frame clause is ignored. |
+| percent_rank / cume_dist | yes | `(rank - 1) / (rows - 1)` and `(rows up to and including the peer group) / rows`, DOUBLE; a one-row partition answers 0 rather than dividing by zero. |
+| lag / lead | yes | the argument value `offset` rows away inside the partition (`offset` defaults to 1, is evaluated PER ROW, may be negative or NULL, and NULL answers NULL); outside it, the `default_value` cast to the argument's type, or NULL. BIGINT offset, argument-typed result. |
+| fill | yes | linear interpolation of NULLs between the surrounding non-NULL values, with the single ORDER BY value as x; both ends EXTRAPOLATE from the last two anchors, a NULL ordering value is not a coordinate, and the interpolated value converts back by the argument type's own rule (see below). |
 | Window aggregates | `count`, `sum`, `min`, `max`, `avg` | computed by the same `eval_aggregate` the grouped path uses, over the frame's row indices, so an empty frame gives COUNT 0 and SUM/MIN/MAX/AVG NULL. |
 
 **Refused by name, never guessed at** (all checked by tests, with the error category):
@@ -658,13 +663,14 @@ streaming -- stays independent.
 |---|---|
 | `RANGE` and `GROUPS` frame modes | both are defined by PEER GROUPS -- rows equal on the window's ORDER BY -- and this engine implements neither peer groups nor their edge rules. |
 | `EXCLUDE GROUP`, `EXCLUDE TIES` | need peer groups for the same reason. |
-| a window aggregate with no explicit `ROWS` frame | DuckDB's default frame ends at the current row's PEER GROUP, which is the rule above. |
-| a window function with no `ORDER BY` | without one, frames and numbering would follow whatever order the scan returned. |
+| a window aggregate with an `ORDER BY` but no explicit `ROWS` frame | DuckDB's default frame ends at the current row's PEER GROUP, which is the rule above. `OVER ()` -- no ORDER BY, so every row is a peer -- IS answered as the whole partition. |
+| `row_number`, `ntile`, `lag`/`lead` or `fill` with no `ORDER BY` | they step through (or interpolate along) an order, and without one it would be whatever the scan returned. |
 | `PARTITION BY`… is implemented; `OVER <name>` | a named window abbreviates clauses this engine already accepts written out; treating it as empty would compute over every row. |
-| `rank`, `lag`, `lead`, `list`, `arg_max`, … over a window | not implemented as window functions; the refusal names the function. |
+| `list`, `arg_max`, … over a window | not implemented as window functions; the refusal names the function. |
 | `DISTINCT` inside a window aggregate, `ORDER BY` inside a window aggregate, an aggregate inside one, a two-argument aggregate as one | each would add a second ordering or a second level of aggregation this operator does not have. |
 | `FILTER` on a plain aggregate (no `OVER`) | valid SQL, but the grouped aggregate path has no slot for it; the refusal says so instead of dropping the predicate. |
-| a window in WHERE / GROUP BY, beside an aggregate, or beside `unnest` | a window is computed over the whole input, not per row or per group; the planner and the reference path use the same refusal. |
+| a window in WHERE, or beside `unnest` | a window is not a per-row scalar, and `unnest` changes the number of rows a window would read; the planner and the reference path use the same refusal. |
+| a window in GROUP BY | a group key is evaluated before any window exists over the groups; the binder refuses the node there by name. (A window in the SELECT list of a grouped query IS supported, over the grouped rows.) |
 | impossible frame bounds (`UNBOUNDED FOLLOWING` as a start, `1 FOLLOWING AND 1 PRECEDING`, …) | rejected at parse time with DuckDB's reading and the same Parser category. |
 
 **Two visible differences from DuckDB, both deliberate.**
@@ -686,6 +692,37 @@ rows were recorded from pinned libduckdb 2.0.1 (C API, not the CLI, because the 
 2.0.0), and all 71 pass. The chunk-size independence test runs every corpus case at vector
 sizes 1, 3, 7 and 64 against 2048, and a window-specific test does the same for partitions,
 frames and EXCLUDE CURRENT ROW.
+
+### Windows over grouped rows, and the rank/positional/fill extension
+
+DuckDB evaluates window functions AFTER grouping, over the grouped rows. That order is now
+implemented with the same two operators: a grouped query with windows lowers to
+`PWindow(PAggregate(...))`, where the aggregate stage computes one column per group key and per
+aggregate expression needed by the select list AND by the window clauses, and the window
+operator then runs over that relation. The select list and the window clauses are rewritten to
+read the grouped columns, so `sum(sum(v)) OVER ()`, `rank() OVER (ORDER BY sum(v))` and
+`lag(sum(v)) OVER (ORDER BY sum(v))` all see the grouped rows. `GROUP BY ALL` is parsed as a
+clause of its own and infers its keys from the select list with DuckDB's rule: an item that
+binds a column outside an aggregate becomes a key; an item with both an aggregate and a free
+column is `Cannot mix aggregates with non-aggregated columns`; a window item with a free column
+is `Cannot group on a window clause`. Those are REJECTIONS (Binder), which is what the corpus
+records. The reference path builds its own grouped relation and runs the same shared window
+operator over it, so the witness covers the new order too.
+
+The rank family is one peer-group scan per partition: `rank` is the group's first position plus
+one, `dense_rank` its ordinal, `percent_rank` and `cume_dist` the two ratios. `lag`/`lead`
+carry their offset and default as separate fields, evaluated per row. `fill` follows DuckDB's
+`WindowFillExecutor` rule, read out of the pinned source and then checked against the library:
+interpolation inside [0, 1] truncates toward zero for the integers, extrapolation rounds
+half-to-even for them, HUGEINT goes through exact 128-bit subtraction and a checked add (the
+third corpus case is that overflow), and FLOAT/DOUBLE interpolate in floating point. A NULL
+ordering value splits the run and is never filled. DECIMAL, the unsigned integers and the
+temporal types are refused by name because their interpolation rules were not derived here.
+
+Measured: SQLLogicTest pass 2396 -> 2407, unsupported 191 -> 180, mismatch 0, skip unchanged.
+The eleven steps are all of `group_by_all_window.test` (6), `test_group_by_error.test` (2) and
+the three `fill` steps in `test_hugeint_cast_from_floating_bounds.test`. `SUM` over HUGEINT had
+to be added for `sum(sum(v)) OVER ()`; it is exact, with a checked 128-bit add.
 
 ### `is_histogram_other_bin`: what the sentinel is
 
