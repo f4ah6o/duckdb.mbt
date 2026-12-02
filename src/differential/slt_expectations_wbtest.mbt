@@ -12,7 +12,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("ambiguous_order_by.test", 2, 0, 0, 0),
     ("approx_quantile_decimal_scalar.test", 6, 0, 0, 0),
     ("approx_top_k.test", 15, 0, 2, 12),
-    ("arg_min_max_n.test", 19, 0, 7, 36),
+    ("arg_min_max_n.test", 25, 0, 1, 36),
     ("binning.test", 71, 0, 1, 13),
     ("cast_sign_only_whitespace.test", 9, 0, 0, 4),
     ("coalesce_rowid.test", 1, 0, 2, 0),
