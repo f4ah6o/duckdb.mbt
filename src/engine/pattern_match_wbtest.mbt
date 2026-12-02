@@ -224,19 +224,23 @@ test "LIKE family: non-VARCHAR operands are refused by name" {
 }
 
 ///|
-test "SIMILAR TO is refused by name, not as a parse error" {
+test "SIMILAR TO is a full regular-expression match" {
   let db = Database::new()
+  // DuckDB 2.0.1 desugars SIMILAR TO to regexp_full_match: `%` and `_` are NOT wildcards and
+  // `^` is an anchor, so only a pattern that consumes the whole text can match.
   inspect(
-    grammar_refusal(db, "SELECT 'abc' SIMILAR TO 'a.*'").contains(
-      "operator: SIMILAR TO",
+    text_of(
+      run(
+        db, "SELECT 'aaa' SIMILAR TO '.*', 'aaa' SIMILAR TO 'a.*', 'aaa' SIMILAR TO '^a', 'aaa' SIMILAR TO 'a[a-z]{2}', 'aaa' SIMILAR TO 'a%', 'abc' SIMILAR TO 'a.c', 'abc' SIMILAR TO 'b'",
+      ),
     ),
-    content="true",
+    content="true|true|false|true|false|true|false",
   )
   inspect(
-    grammar_refusal(db, "SELECT 'abc' NOT SIMILAR TO 'a.*'").contains(
-      "operator: SIMILAR TO",
+    text_of(
+      run(db, "SELECT 'abc' NOT SIMILAR TO 'a.*', 'abc' NOT SIMILAR TO 'b'"),
     ),
-    content="true",
+    content="false|true",
   )
 }
 

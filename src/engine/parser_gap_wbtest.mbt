@@ -400,25 +400,17 @@ test "list containment operators: @>, <@ and &&" {
 }
 
 ///|
-test "regex and JSON operators are refused by name, not as lexer errors" {
+test "regex operators evaluate and JSON operators are refused by name" {
   let db = Database::new()
+  // Oracle-checked against 2.0.1: ~ is a partial match, the ! forms negate it, and ~* folds
+  // ASCII case.
   inspect(
-    grammar_refusal(db, "SELECT 'abc' ~ 'b'").contains("operator: regex match"),
-    content="true",
-  )
-  inspect(
-    grammar_refusal(db, "SELECT 'abc' ~* 'B'").contains("operator: regex match"),
-    content="true",
-  )
-  inspect(
-    grammar_refusal(db, "SELECT 'abc' !~ 'b'").contains("operator: regex match"),
-    content="true",
-  )
-  inspect(
-    grammar_refusal(db, "SELECT 'abc' !~* 'B'").contains(
-      "operator: regex match",
+    text_of(
+      run(
+        db, "SELECT 'abc' ~ 'b', 'abc' ~* 'B', 'abc' !~ 'b', 'abc' !~* 'B', 'abc' ~ '^b'",
+      ),
     ),
-    content="true",
+    content="true|true|false|false|false",
   )
   inspect(
     grammar_refusal(db, "SELECT '{\"a\":1}' -> 'a'").contains(

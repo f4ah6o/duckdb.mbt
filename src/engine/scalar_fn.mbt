@@ -1169,6 +1169,18 @@ fn scalar_type_for_call(
       }
       Varchar
     }
+    // The regular-expression family. Its typing rules depend on CONSTANT arguments (the
+    // regexp_extract group index and every options string), so they live next to the
+    // implementation in regex_functions.mbt rather than being guessed from types here.
+    "regexp_matches"
+    | "regexp_full_match"
+    | "regexp_replace"
+    | "regexp_extract"
+    | "regexp_extract_all"
+    | "string_split_regex"
+    | "regexp_split_to_array"
+    | "regex quantifier operator" =>
+      re_scalar_result_type(name.to_lower(), args)
     other =>
       raise EngineError::NotSupported(
         feature=missing_scalar_feature(other),
@@ -1231,6 +1243,17 @@ fn scalar_apply_typed(
   result_type : LogicalType,
 ) -> Scalar raise EngineError {
   match name.to_lower() {
+    // The regular-expression family: one implementation for every spelling, with the
+    // binder-chosen result type passed through for the group-name STRUCT variants.
+    "regexp_matches"
+    | "regexp_full_match"
+    | "regexp_replace"
+    | "regexp_extract"
+    | "regexp_extract_all"
+    | "string_split_regex"
+    | "regexp_split_to_array"
+    | "regex quantifier operator" =>
+      re_scalar_apply(name.to_lower(), args, result_type)
     "equi_width_bins" =>
       match result_type {
         List(inner) => equi_width_bins_apply(inner, args)

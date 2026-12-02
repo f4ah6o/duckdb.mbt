@@ -52,8 +52,9 @@ fn main {
   run(db, "select s.x from (select 1 as x) as s")
   // DISTINCT is a real operator: the rows below are deduplicated, not one per input row.
   run(db, "select distinct id from t")
+  // The regex operators are real operators over the compact in-engine RE2-compatible matcher.
+  run(db, "select 'abc' ~ 'b' as a, 'abc' similar to 'a.*' as b")
   // Explicit refusals, so the demo cannot be mistaken for full DuckDB compatibility.
-  run(db, "select 'abc' ~ 'b' as a")
   run(db, "select * from lateral (select 1) as s")
   run(db, "select 1 % 0 as a")
 }

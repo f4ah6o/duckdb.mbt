@@ -175,6 +175,42 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
         }
       }
       tokens.push({ kind: Number(slice_chars(chars, start, i)), offset: start, })
+    } else if c == '"' {
+      // A double-quoted identifier. DuckDB preserves the spelling and matches it
+      // case-insensitively; `""` is an embedded double quote. The corpus uses one
+      // (`CREATE TABLE t(abc INTEGER, "Bcd" INTEGER)`), and refusing the spelling would turn a
+      // legal setup statement into a parse error.
+      let start = i
+      i = i + 1
+      let sb = StringBuilder()
+      let mut closed = false
+      while i < n && !closed {
+        let ch = chars[i]
+        if ch == '"' {
+          if i + 1 < n && chars[i + 1] == '"' {
+            sb.write_char('"')
+            i = i + 2
+          } else {
+            i = i + 1
+            closed = true
+          }
+        } else {
+          sb.write_char(ch)
+          i = i + 1
+        }
+      }
+      if !closed {
+        return Err(
+          EngineError::parse_at("unterminated quoted identifier", start),
+        )
+      }
+      let name = sb.to_string()
+      if name.length() == 0 {
+        return Err(
+          EngineError::parse_at("zero-length delimited identifier", start),
+        )
+      }
+      tokens.push({ kind: Ident(name), offset: start, })
     } else if c == '\'' {
       let start = i
       i = i + 1

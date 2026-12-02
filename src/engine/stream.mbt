@@ -153,7 +153,7 @@ pub fn Database::stream(
   self : Database,
   sql : String,
 ) -> Result[ChunkStream, EngineError] {
-  let statement = match parse_sql(sql) {
+  let statement = match parse_sql_with(sql, self.regex_match_operator_full) {
     Ok(parsed) => parsed
     Err(error) => return Err(error)
   }
