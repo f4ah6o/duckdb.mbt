@@ -10,18 +10,16 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2611 pass=2496 mismatch=0 unsupported=115 skip=970
+SQLLOGICTEST judged=2611 pass=2511 mismatch=0 unsupported=100 skip=970
 SLTCORPUS files=123
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
 | `type: VARIANT` | 13 | 1 | `SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT sta` |
-| `scalar function: non-ASCII case mapping` | 11 | 2 | `select UPPER('áaaá'), UPPER('ö'), LOWER('S̈'), UPPER('ω')` |
 | `rowid` | 8 | 5 | `select i, coalesce(rowid+i, rowid) from tbl ORDER BY rowid;` |
 | `scalar function: STATS over a non-constant expression` | 6 | 1 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
 | `scalar function` | 5 | 3 | `SELECT strip_accents(regexp_replace(s, p, '')) FROM t` |
-| `operator: ILIKE` | 4 | 2 | `SELECT 'MÜHLEISEN' ILIKE 'mühleisen'` |
 | `ROW constructor` | 4 | 1 | `SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);` |
 | `a window function in a grouped query` | 3 | 1 | `SELECT g, sum(sum(v)) OVER () FROM t GROUP BY ALL ORDER BY g;` |
 | `aggregate state functions` | 3 | 1 | `SELECT finalize(to_aggregate_state(100000000000000000000000000000000000000, 'sum', ['DECIMAL(38,2)']))::DOUBLE;` |
@@ -65,7 +63,7 @@ SLTCORPUS files=123
 
 ## How to read this
 
-judged=2611, of which 115 were refused. 970 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2611, of which 100 were refused. 970 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

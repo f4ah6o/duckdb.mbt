@@ -7,9 +7,9 @@
   "corpus": {
     "files": 123,
     "judged": 2611,
-    "pass": 2496,
+    "pass": 2511,
     "mismatch": 0,
-    "unsupported": 115,
+    "unsupported": 100,
     "skip": 970
   },
   "rootCauses": [
@@ -71,60 +71,6 @@
         {
           "file": "variant_cast_stats.test",
           "sql": "SELECT count(*) FROM obj WHERE (o::VARIANT).a::BIGINT = 25;"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: non-ASCII case mapping",
-      "casesUnlocked": 11,
-      "files": [
-        "test_caseconvert.test",
-        "test_pad.test"
-      ],
-      "cases": [
-        {
-          "file": "test_caseconvert.test",
-          "sql": "select UPPER('áaaá'), UPPER('ö'), LOWER('S̈'), UPPER('ω')"
-        },
-        {
-          "file": "test_caseconvert.test",
-          "sql": "SELECT UPPER('Αα Ββ Γγ Δδ Εε Ζζ  Ηη Θθ Ιι Κκ Λλ Μμ Νν Ξξ Οο Ππ Ρρ Σσς Ττ Υυ Φφ Χχ Ψψ Ωω'), LOWER('Αα Ββ Γγ Δδ Εε Ζζ  Ηη Θθ Ιι Κκ Λλ Μμ Νν Ξξ Οο Ππ Ρρ Σσς Ττ Υυ Φφ Χχ Ψψ Ωω')"
-        },
-        {
-          "file": "test_caseconvert.test",
-          "sql": "select UPPER(''), UPPER('hello'), UPPER('MotörHead'), UPPER(NULL)"
-        },
-        {
-          "file": "test_caseconvert.test",
-          "sql": "select LOWER(''), LOWER('hello'), LOWER('MotörHead'), LOWER(NULL)"
-        },
-        {
-          "file": "test_caseconvert.test",
-          "sql": "select UCASE(''), UCASE('hello'), UCASE('MotörHead'), UCASE(NULL)"
-        },
-        {
-          "file": "test_caseconvert.test",
-          "sql": "select LCASE(''), LCASE('hello'), LCASE('MotörHead'), LCASE(NULL)"
-        },
-        {
-          "file": "test_caseconvert.test",
-          "sql": "select UPPER(a), UCASE(a)  FROM strings"
-        },
-        {
-          "file": "test_caseconvert.test",
-          "sql": "select LOWER(a), LCASE(a) FROM strings"
-        },
-        {
-          "file": "test_caseconvert.test",
-          "sql": "select LOWER(b), LCASE(b) FROM strings"
-        },
-        {
-          "file": "test_caseconvert.test",
-          "sql": "select UPPER(a), LOWER(a), UCASE(a), LCASE(a) FROM strings WHERE b IS NOT NULL"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD(a, 12, b), RPAD(a, 12, b), UCASE(a), LCASE(a) FROM strings WHERE b IS NOT NULL"
         }
       ]
     },
@@ -234,32 +180,6 @@
         {
           "file": "test_scalar_executor.test",
           "sql": "SELECT make_timestamp(2024, 1, 2, 3, 4, 5);"
-        }
-      ]
-    },
-    {
-      "feature": "operator: ILIKE",
-      "casesUnlocked": 4,
-      "files": [
-        "test_ilike.test",
-        "test_ilike_escape.test"
-      ],
-      "cases": [
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT 'MÜHLEISEN' ILIKE 'mühleisen'"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT s FROM unicode_strings WHERE s ILIKE pat"
-        },
-        {
-          "file": "test_ilike.test",
-          "sql": "SELECT s FROM unicode_strings WHERE s NOT ILIKE pat"
-        },
-        {
-          "file": "test_ilike_escape.test",
-          "sql": "SELECT str ILIKE ('a' || chr(0) || '%') ESCAPE chr(0),        str ILIKE ('a' || chr(0) || '%') ESCAPE '' FROM (VALUES ('A%'), ('🦆')) t(str) ORDER BY str"
         }
       ]
     },

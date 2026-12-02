@@ -234,6 +234,21 @@ fn ordered_child_stats_fields(
 /// engine's variant renderer prints the string bare -- the same text DuckDB prints for a
 /// user-built VARIANT struct, but not the text STATS produces. The statistics themselves would
 /// be right and the ANSWER would not, so the shape is named instead of approximated.
+///
+/// `has_non_ascii` lives here, not in pattern_match.mbt: ILIKE no longer has an ASCII-only
+/// fold to guard (case-agent replaced it with the measured Unicode simple-case table), so the
+/// only remaining caller is this refusal. Keeping the predicate next to its one caller says
+/// that; the STATS refusal is about VARIANT RENDERING, not about case at all.
+fn has_non_ascii(chars : Array[Char]) -> Bool {
+  for c in chars {
+    if c.to_int() > 127 {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn string_stats_fields(
   strings : Array[String],
   has_null : Bool,

@@ -102,7 +102,7 @@ test "LIKE: the ESCAPE clause" {
 }
 
 ///|
-test "ILIKE: ASCII case folding, Unicode refused by name" {
+test "ILIKE: Unicode folding through the simple lowercase mapping" {
   let db = Database::new()
   inspect(
     text_of(
@@ -126,14 +126,56 @@ test "ILIKE: ASCII case folding, Unicode refused by name" {
     ),
     content="true|true|false",
   )
-  // DuckDB folds Unicode case; this engine has only an ASCII mapping, so a non-ASCII operand
-  // is refused BY NAME instead of being compared with the wrong case rule.
+  // The fold is the SIMPLE LOWERCASE mapping, not upper() and not Unicode case folding. The
+  // oracle decides each of these, and the three FALSE answers are the whole difference:
+  // dotless i and final sigma would match under upper(), and sharp S would match under full
+  // case folding.
   inspect(
-    grammar_refusal(db, "SELECT 'MÜHLEISEN' ILIKE 'mühleisen'").contains(
-      "only an ASCII case mapping",
+    text_of(
+      run(
+        db, "SELECT 'MÜHLEISEN' ILIKE 'mühleisen', 'İ' ILIKE 'i', 'ß' ILIKE 'ẞ', 'ı' ILIKE 'I', 'ς' ILIKE 'Σ', 'ß' ILIKE 'SS'",
+      ),
     ),
+    content="true|true|true|false|false|false",
+  )
+  // One code point per wildcard, whatever its UTF-8 length.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT 'öäb' ILIKE 'Ö%B', 'aaÄ' ILIKE 'A_ä', '🦆' ILIKE '_', '🦆' ILIKE '__'",
+      ),
+    ),
+    content="true|true|true|false",
+  )
+  // The oracle lowercases the pattern before it matches, so the ESCAPE character is folded
+  // with it: 'aA' with ESCAPE 'A' is a literal "a" that does not match "ab", NOT a trailing
+  // escape. The raw-pattern reading is what LIKE does, and it errors instead.
+  inspect(
+    text_of(run(db, "SELECT 'ab' ILIKE 'aA' ESCAPE 'A'")),
+    content="false",
+  )
+  let folded_trailing = grammar_refusal(
+    db, "SELECT 'aab' ILIKE 'aaA' ESCAPE 'A'",
+  )
+  inspect(
+    folded_trailing.contains("must not end with escape character"),
     content="true",
   )
+  let raw_trailing = grammar_refusal(db, "SELECT 'ab' LIKE 'aA' ESCAPE 'A'")
+  inspect(
+    raw_trailing.contains("must not end with escape character"),
+    content="true",
+  )
+  // An escape string must be one BYTE, so a one-code-point multi-byte character is refused by
+  // both operators. DuckDB's message calls it an invalid escape string.
+  for
+    sql in [
+      "SELECT 'abc' LIKE 'abc' ESCAPE 'Σ'", "SELECT 'abc' ILIKE 'abc' ESCAPE 'Σ'",
+      "SELECT 'a%c' LIKE 'a$%C' ESCAPE '///'",
+    ] {
+    let message = grammar_refusal(db, sql)
+    inspect(message.contains("Invalid escape string"), content="true")
+  }
 }
 
 ///|

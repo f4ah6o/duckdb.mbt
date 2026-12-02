@@ -436,6 +436,9 @@ test "sqllogictest: ingested files are classified" {
   //    answered with a rule DuckDB does not use. SIMILAR TO is refused by name too (operator:
   //    SIMILAR TO): it is a regular expression and there is no regex engine here. Neither
   //    refusal is a pass, and both are listed in docs/UNSUPPORTED.md as their own buckets.
+  //    (The ILIKE refusal is HISTORY: the measured Unicode simple-case mapping in case.mbt
+  //    now folds these operands and answers them -- see THE MERGED TREE block later in this
+  //    comment. SIMILAR TO is still refused by name.)
   //  - star expressions (`* LIKE 'col%'`, `* EXCLUDE (x)`, `* ~ 'regex'`) and qualified
   //    stars (`t.*`) are now refused BY NAME instead of surfacing as trailing input / a
   //    missing column name. They add no passes.
@@ -762,6 +765,41 @@ test "sqllogictest: ingested files are classified" {
   //    ColumnData variant with rendering, field access and typeof, and NO cast, NO comparison
   //    and no variant encoder. `n::VARIANT` stays the named `type: VARIANT` refusal, so
   //    variant_cast_stats.test is unchanged at 5 pass / 14 unsupported.
+  // THE MERGED TREE MOVES 2511/2611 (pass 2511, mismatch 0, unsupported 100, skip 970, total
+  // 3581) BY UNICODE CASE MAPPING AND ILIKE'S FOLD, on top of the 2496 / 115 this branch's
+  // STATS and temporal work left. The 15 steps that move are exactly the two refusal buckets
+  // the corpus carried: "scalar function: non-ASCII case mapping" 11 (test_caseconvert 2 -> 12,
+  // test_pad 28 -> 29) and "operator: ILIKE" 4 (test_ilike 26 -> 29, test_ilike_escape 20 ->
+  // 21), measured per file against the merged pin rather than the branch's own. pass and
+  // unsupported moved by the same 15 in opposite directions, so JUDGED (2611), SKIP (970) and
+  // the total did not move at all, and mismatch stayed 0.
+  //
+  // The mapping is not hand-written. The pinned 2.0.1 oracle was probed over all 1,112,064 code
+  // points a string can hold, and node scripts/generate_case_tables.mjs derives the 1,451
+  // uppercase and 1,433 lowercase (from, to) pairs it found, asserting on the way that the
+  // mapping is SIMPLE and CONTEXT-FREE: every result is one code point (so upper(U+00DF) is
+  // U+1E9E, not two S characters, and lower(U+0130) is "i", not "i" plus a combining dot), and
+  // lower(A-SIGMA) is alpha-sigma rather than final sigma. The generator also probes the ILIKE
+  // fold: every code point satisfies chr(c) ILIKE lower(chr(c)), and over all 2,956 case-relevant
+  // code points (8,732,024 ordered pairs) ILIKE agrees exactly with "lowercases are equal".
+  // That is what says the fold is lower() and not upper() or Unicode case folding -- the oracle
+  // answers FALSE for dotless-i against "I" and for final sigma against SIGMA (which upper()
+  // would make true) and FALSE for sharp-s against "SS" (which case folding would make true),
+  // while dotted capital I against "i" is TRUE. Measured, not assumed; the probe is re-run by
+  // the generator and the two generated files must come back byte-identical afterwards.
+  //
+  // Landing it also corrected two things the ASCII version could not state: an ILIKE ESCAPE
+  // character is folded with the pattern, because DuckDB lowercases the pattern before it
+  // matches ('ab' ILIKE 'aA' ESCAPE 'A' is FALSE, not the raw-pattern trailing-escape error), and
+  // an ESCAPE string must be one BYTE for both LIKE and ILIKE, so a one-code-point multi-byte
+  // character such as SIGMA is refused instead of being accepted as "one character".
+  //
+  // THE MERGE KEEPS BOTH FEATURES. The ASCII-only fold and its `has_non_ascii` ILIKE refusal are
+  // gone from pattern_match.mbt -- case-agent's measured Unicode fold replaces them -- while the
+  // STATS over non-ASCII refusal that also used `has_non_ascii` keeps the predicate, moved next
+  // to its one remaining caller in variant_stats.mbt. Neither feature's refusal was dropped and
+  // no test was deleted: case-agent's previously-refused ILIKE cases now assert the folded
+  // answer, and the STATS-over-a-non-ASCII-string refusal is still asserted where it was.
   // THE EXPECTATIONS BELOW ARE GENERATED, AND STILL EXACT. They live as one row per ingested
   // file in `tests/sqllogictest/slt_expectations.json`, rendered into the test-only
   // `slt_expectations_wbtest.mbt` by `node scripts/slt_expectations.mjs`. They used to be
