@@ -644,6 +644,7 @@ fn check_fill_type(ty : LogicalType, what : String) -> Unit raise EngineError {
     | Variant
     | List(_)
     | Struct(_)
+    | Tuple(_)
     | Unknown =>
       raise EngineError::Binder(message=what + " must support subtraction")
     UTinyInt | USmallInt | UInteger | UBigInt | UHugeInt =>
@@ -2242,7 +2243,7 @@ fn substitute_grouped_items(
 ///|
 /// The schema of the grouped rows, before the window columns are appended.
 fn grouped_stage_schema(stage : GroupedStage) -> Schema {
-  { names: stage.names, types: stage.types, }
+  { names: stage.names, types: stage.types, origins: None, }
 }
 
 ///|

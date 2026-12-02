@@ -355,8 +355,20 @@ test "struct: unsupported operations are refused by name" {
     struct_run(db, "select printf('{}', {'a': 1})"),
     content="ERROR[not_supported]",
   )
-  // ROW(...) as a VALUE is a TUPLE in DuckDB, not a STRUCT: typeof(ROW(1, 2)) is
-  // TUPLE(INTEGER, INTEGER) and it renders as [1, 2]. That type is not implemented, and answering
-  // a STRUCT here would be a wrong type under a right-looking value.
-  inspect(struct_run(db, "select row(1, 2)"), content="ERROR[not_supported]")
+  // ROW(...) as a VALUE is a TUPLE in DuckDB, not a STRUCT, so it answers the TUPLE type and
+  // renders positionally (oracle: typeof is TUPLE(INTEGER, INTEGER) and the value is (1, 2)).
+  // Answering a STRUCT here would be a wrong type under a right-looking value.
+  inspect(
+    struct_run(db, "select typeof(row(1, 2)), row(1, 2)"),
+    content="TUPLE(INTEGER, INTEGER) | (1, 2)",
+  )
+  // A TUPLE casts positionally into a STRUCT of the same width; a width mismatch is rejected.
+  inspect(
+    struct_run(db, "select cast(row(1, 2) as struct(a integer, b integer))"),
+    content="{'a': 1, 'b': 2}",
+  )
+  inspect(
+    struct_run(db, "select cast(row(1, 2) as struct(a integer))"),
+    content="ERROR[binder]",
+  )
 }

@@ -800,10 +800,14 @@ fn execute_reference_relation(
   // refers to a placeholder column. `lift_windows` is a pure rewrite of the select list, not an
   // executor, so sharing it does not make this route depend on the plan.
   let window_calls : Array[WindowCall] = []
-  let source = build_source(db, stmt.from)
+  let (source, source_origins) = build_source(db, stmt.from)
   // A modified star is expanded against the source schema before windows are lifted, exactly
   // as the planner does it: the two routes must turn the same star into the same list.
-  let expanded_items = expand_star_items(source.names, stmt.items)
+  let expanded_items = expand_star_items(
+    source.names,
+    Some(source_origins),
+    stmt.items,
+  )
   // Aliases are expanded before the lift, as the planner does it, so an earlier alias may be
   // named by a later item and by a window clause.
   let aliased_items = resolve_select_aliases(expanded_items)
@@ -839,10 +843,11 @@ fn execute_reference_relation(
   // independent, and for a grouped query the aggregate stage is this route own execution too.
   let mut windowed = filtered
   let projected = if aggregated {
-    let source_schema : Schema = {
-      names: filtered.names,
-      types: filtered.types,
-    }
+    let source_schema : Schema = schema_with_origins(
+      filtered.names,
+      filtered.types,
+      source_origins,
+    )
     let groups = if stmt.group_by_all {
       group_by_all_keys(aliased_items)
     } else {
@@ -875,16 +880,16 @@ fn execute_reference_relation(
       execute_aggregate(filtered, items, groups)
     }
   } else if expanding {
-    project_expanding(windowed, items)
+    project_expanding(windowed, items, origins=Some(source_origins))
   } else {
     if window_calls.length() > 0 {
       let specs = bind_windows(
-        { names: filtered.names, types: filtered.types, },
+        { names: filtered.names, types: filtered.types, origins: None, },
         window_calls,
       )
       windowed = with_window_columns(filtered, specs)
     }
-    project(windowed, items)
+    project(windowed, items, origins=Some(source_origins))
   }
   // ORDER BY resolves against the projected scope, so output aliases work. Sorting before
   // LIMIT is what makes `ORDER BY x LIMIT n` return the n smallest, not an arbitrary n.
@@ -901,7 +906,7 @@ fn execute_reference_relation(
   if stmt.distinct {
     check_distinct_order_by(
       projected,
-      { names: windowed.names, types: windowed.types, },
+      { names: windowed.names, types: windowed.types, origins: None, },
       order_by,
     )
   }
@@ -930,6 +935,7 @@ fn check_distinct_order_by(
   let output_schema : Schema = {
     names: projected.names,
     types: projected.types,
+    origins: None,
   }
   for key in order_by {
     match key.expr {
@@ -957,14 +963,18 @@ fn check_distinct_order_by(
 }
 
 ///|
-/// Materialize the FROM clause.
+/// Materialize the FROM clause, with the per-column source qualifier the star expansion needs.
+///
+/// The qualifier list is returned beside the relation because only the FROM clause knows it, and
+/// the two must stay the same width: a star filter over one source cannot be answered from the
+/// column names alone. Its rules are the planner's (see `build_plan_source`).
 fn build_source(
   db : Database,
   from : FromSource?,
-) -> Relation raise EngineError {
+) -> (Relation, Array[String]) raise EngineError {
   match from {
-    None => Relation::unit(1)
-    Some(TableRef(name~, ..)) =>
+    None => (Relation::unit(1), [])
+    Some(TableRef(name~, as_name~)) =>
       match db.find_table(name) {
         // `transpose_rows` yields column-major data, which is what the columnar
         // constructor takes; passing it to the row-major one silently produced empty
@@ -984,41 +994,63 @@ fn build_source(
           // The identity is a real column of the scanned relation, so this route filters,
           // sorts and slices it exactly like the plan path does.
           let rowid = table.rowid_column(0, table.row_count())
-          {
-            names: table.columns + [hidden_rowid_column],
-            types: table.types + [BigInt],
-            columns: stored + [rowid],
-            row_count: table.row_count(),
-          }
+          (
+            {
+              names: table.columns + [hidden_rowid_column],
+              types: table.types + [BigInt],
+              columns: stored + [rowid],
+              row_count: table.row_count(),
+            },
+            star_origins_for_table(table, as_name, name),
+          )
         }
         None =>
           raise EngineError::Catalog(
             message="table '" + name + "' does not exist",
           )
       }
-    Some(ValuesRef(rows~, column_names~, ..)) => eval_values(rows, column_names)
+    Some(ValuesRef(rows~, column_names~, as_name~)) => {
+      let relation = eval_values(rows, column_names)
+      (relation, star_origins_for_width(relation.names.length(), as_name))
+    }
     // The reference path materialises the whole source too, so it goes through the same
     // generator and the same named bound as the planned path.
     Some(RangeRef(start~, step~, count~, as_name~, column_names~)) =>
-      range_relation({
-        start,
-        step,
-        count,
-        name: range_column_name(as_name, column_names),
-      })
-    Some(SubqueryRef(query~, as_name~, column_names~)) =>
-      derived_relation(
+      (
+        range_relation({
+          start,
+          step,
+          count,
+          name: range_column_name(as_name, column_names),
+        }),
+        star_origins_for_width(1, as_name),
+      )
+    Some(SubqueryRef(query~, as_name~, column_names~)) => {
+      let relation = derived_relation(
         execute_reference_relation(db, resolve_sequences_in_select(db, query)),
         as_name,
         column_names,
       )
+      (relation, star_origins_for_width(relation.names.length(), as_name))
+    }
     // `FROM a, b` is a CROSS JOIN: each item is materialised through this same route, then every
     // combination of rows is produced. `cross_relations` refuses a product above its named bound
     // instead of allocating it.
-    Some(CrossRef(items~)) =>
-      cross_relations(
-        items.map(fn(item) raise EngineError { build_source(db, Some(item)) }),
-      )
+    Some(CrossRef(items~)) => {
+      let built = items.map(fn(item) raise EngineError {
+        build_source(db, Some(item))
+      })
+      let relations : Array[Relation] = []
+      let origins : Array[String] = []
+      for pair in built {
+        let (relation, source_origins) = pair
+        relations.push(relation)
+        for origin in source_origins {
+          origins.push(origin)
+        }
+      }
+      (cross_relations(relations), origins)
+    }
   }
 }
 
@@ -1118,7 +1150,10 @@ fn unify_types(types : Array[LogicalType]) -> LogicalType raise EngineError {
 fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError {
   // Bind before reading: an unknown column or a non-boolean predicate must fail before a single
   // row is touched, not halfway through a scan.
-  let bound = bind_expr({ names: rel.names, types: rel.types, }, predicate)
+  let bound = bind_expr(
+    { names: rel.names, types: rel.types, origins: None, },
+    predicate,
+  )
   if bound.bound_type() != Boolean {
     raise EngineError::Binder(message="WHERE condition must be BOOLEAN")
   }
@@ -1232,10 +1267,14 @@ fn items_have_aggregate(items : Array[SelectItem]) -> Bool {
 fn project(
   rel : Relation,
   items : Array[SelectItem],
+  origins~ : Array[String]? = None,
 ) -> Relation raise EngineError {
   // A modified star is expanded here too: this route is the reference executor, and it must
-  // answer the same query as the plan path rather than refusing the shape.
-  let items = expand_star_items(rel.names, items)
+  // answer the same query as the plan path rather than refusing the shape. `origins` is the FROM
+  // clause's per-column qualifier, which is what a qualified star expands through; without it the
+  // expansion cannot tell which source a column belongs to.
+  let items = expand_star_items(rel.names, origins, items)
+  let schema : Schema = { names: rel.names, types: rel.types, origins, }
   let names : Array[String] = []
   let types : Array[LogicalType] = []
   // Projection keeps typed columns end to end. A star column is shared, not copied; an
@@ -1258,10 +1297,7 @@ fn project(
         )
       Item(expr~, as_name~) => {
         // Bind once here rather than re-resolving names on every evaluation.
-        let column = eval_bound(
-          rel,
-          bind_expr({ names: rel.names, types: rel.types, }, expr),
-        )
+        let column = eval_bound(rel, bind_expr(schema, expr))
         let name = match as_name {
           Some(value) => value
           None => default_output_name(expr, position)
@@ -1290,8 +1326,10 @@ fn project(
 fn project_expanding(
   rel : Relation,
   items : Array[SelectItem],
+  origins~ : Array[String]? = None,
 ) -> Relation raise EngineError {
-  let items = expand_star_items(rel.names, items)
+  let items = expand_star_items(rel.names, origins, items)
+  let schema : Schema = { names: rel.names, types: rel.types, origins, }
   let names : Array[String] = []
   let types : Array[LogicalType] = []
   let columns : Array[Column] = []
@@ -1325,7 +1363,7 @@ fn project_expanding(
             expands.push(true)
           }
           other => {
-            let column = eval_expr(rel, other)
+            let column = eval_bound(rel, bind_expr(schema, other))
             names.push(name)
             types.push(column.logical_type)
             columns.push(column)
@@ -1505,7 +1543,11 @@ fn apply_order_by(
   if keys.length() == 0 {
     return rel
   }
-  let sort_schema : Schema = { names: rel.names, types: rel.types, }
+  let sort_schema : Schema = {
+    names: rel.names,
+    types: rel.types,
+    origins: None,
+  }
   // The keys are BOUND before the row-count shortcut decides there is nothing to sort. A one-row
   // (or empty) relation still has to reject an ORDER BY DuckDB rejects: an unknown column, a
   // position out of range, or a name that more than one source of a comma-separated FROM

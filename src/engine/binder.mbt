@@ -3,6 +3,13 @@
 pub(all) struct Schema {
   names : Array[String]
   types : Array[LogicalType]
+  /// Per-column FROM-item qualifier: the alias a source was given, or its table name when it was
+  /// not aliased, and "" when the column has no FROM item to name it (a scope-free relation, a
+  /// window placeholder, a projected output). It is what lets `t2.col2` name exactly one column
+  /// when two FROM items share a column name, and what `t.*` filters on. `None` means the scope
+  /// has no qualifier information at all, in which case a qualified reference falls back to the
+  /// plain name rule below.
+  origins : Array[String]?
 }
 
 ///|
@@ -218,7 +225,7 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
     Literal(value~, logical_type~) =>
       BLiteral(value, if logical_type == Null { Null } else { logical_type })
     Column(name~, qualifier~) =>
-      match find_in_schema(schema, name) {
+      match find_in_schema(schema, name, qualifier~) {
         Some(index) => BColumn(index, schema.types[index])
         None =>
           // `s.child_stats`: when the name after the dot is not a column, DuckDB reads the name
@@ -708,6 +715,21 @@ fn list_element_type(
           found = LogicalType::List(
             list_element_type([left_inner, right_inner]),
           )
+        // A TUPLE unifies POSITION by POSITION, with the same NULL-absorbs rule: a list of
+        // ROW(1, 1) and ROW(NULL, 2) is TUPLE(INTEGER, INTEGER)[] on 2.0.1, not a mixed list.
+        (Tuple(left_types), Tuple(right_types)) =>
+          if left_types.length() == right_types.length() {
+            found = LogicalType::Tuple(
+              Array::makei(left_types.length(), fn(i) raise EngineError {
+                list_element_type([left_types[i], right_types[i]])
+              }),
+            )
+          } else {
+            raise EngineError::NotSupported(
+              feature="list literal with TUPLEs of different width",
+              detail="DuckDB refuses a cast between tuples of different arity (Cannot cast STRUCTs of different size)",
+            )
+          }
         _ =>
           raise EngineError::NotSupported(
             feature="list literal with mixed element types",
@@ -757,12 +779,32 @@ fn unnest_element_type(operand : LogicalType) -> LogicalType raise EngineError {
 /// Resolve a column name in a scope, or refuse when more than one column has that name.
 ///
 /// `FROM a, b` concatenates both sources' columns, so the same name can appear twice; DuckDB
-/// then rejects an unqualified reference with "Binder Error: Ambiguous reference to column name
-/// \"x\" (use: 't.x' or 'u.x')". This engine's schema carries no table qualifiers, so a
-/// duplicated name cannot be disambiguated at all: taking the leftmost match would answer a value
-/// the query did not name, and that is the one outcome refused here. `Relation::find_column`
-/// applies the same rule on the reference execution path.
-fn find_in_schema(schema : Schema, name : String) -> Int32? raise EngineError {
+/// then rejects an UNQUALIFIED reference with "Binder Error: Ambiguous reference to column name
+/// \"x\" (use: 't.x' or 'u.x')", and resolves `t.x` through the FROM item that carries the
+/// qualifier. The schema's `origins` array is what makes the qualified form possible: the
+/// reference is looked for among the columns of that one source first, so `t2.col2` names a
+/// single column even when `t1` has a column with the same name. A qualifier that matches no
+/// source column falls back to the unqualified rule, which keeps `s.field` (a STRUCT field read)
+/// working: `s` is not a FROM item there, it is a column.
+fn find_in_schema(
+  schema : Schema,
+  name : String,
+  qualifier~ : String? = None,
+) -> Int32? raise EngineError {
+  match qualifier {
+    Some(wanted) =>
+      match schema.origins {
+        Some(origins) =>
+          if origins.length() == schema.names.length() {
+            match find_in_scope(schema, origins, name, wanted) {
+              Some(index) => return Some(index)
+              None => ()
+            }
+          }
+        None => ()
+      }
+    None => ()
+  }
   let target = name.to_lower()
   let mut found : Int32? = None
   for i = 0; i < schema.names.length(); i = i + 1 {
@@ -787,6 +829,53 @@ fn find_in_schema(schema : Schema, name : String) -> Int32? raise EngineError {
       } else {
         None
       }
+  }
+}
+
+///|
+/// Resolve `wanted.name` inside the FROM item whose qualifier is `wanted`.
+///
+/// Only columns whose `origins` entry matches that source are candidates, so the answer is the
+/// column the query named even when another source has a column with the same name. A name that
+/// is missing from that source, or present twice inside it, is left to the caller's ordinary
+/// rules: DuckDB reports a missing column with the candidate list, and this engine's unqualified
+/// rule reports it as a missing column, which is the same rejection.
+fn find_in_scope(
+  schema : Schema,
+  origins : Array[String],
+  name : String,
+  wanted : String,
+) -> Int32? raise EngineError {
+  let target = name.to_lower()
+  let qualifier = wanted.to_lower()
+  let mut found : Int32? = None
+  for i = 0; i < schema.names.length(); i = i + 1 {
+    if origins[i].to_lower() == qualifier &&
+      schema.names[i].to_lower() == target {
+      match found {
+        None => found = Some(i)
+        Some(_) =>
+          raise EngineError::Binder(
+            message="Ambiguous reference to column name \"" + name + "\"",
+          )
+      }
+    }
+  }
+  found
+}
+
+///|
+/// The per-column qualifier list a FROM clause gives its sources, or `None` when the scope has no
+/// FROM item that names its columns.
+fn schema_with_origins(
+  names : Array[String],
+  types : Array[LogicalType],
+  origins : Array[String],
+) -> Schema {
+  if origins.length() == names.length() {
+    { names, types, origins: Some(origins), }
+  } else {
+    { names, types, origins: None, }
   }
 }
 

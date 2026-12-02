@@ -187,7 +187,11 @@ fn parse_star_filter(p : Parser) -> StarFilter? {
 ///|
 /// Everything after the `*` of a star expression. A bare `*` still returns the `Star` node, so
 /// its existing rules -- including the GROUP BY refusal -- are untouched.
-fn parse_star_modifiers(p : Parser) -> SelectItem {
+///
+/// `qualifier` is the name written before the dot of `t.*`, or None for a bare star. A QUALIFIED
+/// star never collapses to `Star`: `Star` means every source, while `t.*` means one source's
+/// columns, so the qualifier has to survive even when no modifier is written.
+fn parse_star_modifiers(p : Parser, qualifier : String?) -> SelectItem {
   let exclude : Array[String] = if p.at_keyword("exclude") {
     parse_star_name_list(p, "EXCLUDE")
   } else {
@@ -271,10 +275,18 @@ fn parse_star_modifiers(p : Parser) -> SelectItem {
     replace.length() == 0 &&
     rename.length() == 0 &&
     filter is None &&
-    as_name is None {
+    as_name is None &&
+    qualifier is None {
     return Star
   }
-  let spec : StarSpec = { filter, exclude, replace, rename, as_name, }
+  let spec : StarSpec = {
+    qualifier,
+    filter,
+    exclude,
+    replace,
+    rename,
+    as_name,
+  }
   StarExpr(spec~)
 }
 
@@ -313,6 +325,7 @@ fn parse_columns_star(p : Parser) -> SelectItem {
   p.expect_kind(RParen, ")")
   let as_name = parse_optional_alias(p)
   let spec : StarSpec = {
+    qualifier: None,
     filter: Some(StarColumns(parameter~, predicate~)),
     exclude: [],
     replace: [],
