@@ -13,7 +13,7 @@ Everything here was verified at the commit named at the bottom; nothing is aspir
 | 4 | Comparator self-verification | done | ten injected faults, one control |
 | 5 | Unified oracle version | done | both lanes are DuckDB 2.0.1 |
 | 6 | Typed columnar storage | **partial** | predicate and aggregates unboxed; casts and unary still build a `Scalar` per row |
-| 7 | Independent binder | **partial** | names and types bound before execution; implicit casts still applied at runtime |
+| 7 | Independent binder | **partial** | names and result types bound before execution; the binder inserts casts only for an explicit `CAST`, so mixed-type operands are coerced by the evaluator at runtime |
 | 8 | Logical and physical plans | done | `compile_physical` lowers; `optimize_physical` exists with an off-switch |
 | 9 | Pull-based vectorised execution | **partial** | scan/filter/limit honour a row budget; aggregates and sort materialise fully |
 | 10 | O(n log n) sort | done | stable merge sort |
