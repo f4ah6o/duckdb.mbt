@@ -1098,6 +1098,52 @@ test "integer division is //, not a comment" {
 }
 
 ///|
+/// INT64_MIN % -1 is 0 in DuckDB, and it has to be answered without a machine division:
+/// on x86-64 idiv raises SIGFPE for this pair, while arm64 returns the wrapped 0. That
+/// difference is why the native gates (ubuntu-latest) crashed on the ingested corpus and the
+/// same run passed on macOS. Both execution routes are pinned because the columnar fast path
+/// is a separate implementation from the scalar evaluator.
+test "modulo of the 64-bit minimum by -1 is zero" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(db, "select (-9223372036854775808)::bigint % (-1)::bigint as a"),
+    ),
+    content="0",
+  )
+  // The columnar route (a column operand, not two literals) used to be the one that crashed.
+  ignore(run(db, "create table t(a bigint, b bigint)"))
+  ignore(
+    run(
+      db, "insert into t values (-9223372036854775808, -1), (7, -1), (-9223372036854775808, 3)",
+    ),
+  )
+  inspect(text_of(run(db, "select a % b as m from t")), content="0 ; 0 ; -2")
+  // The 32-bit columnar path computes a 32-bit remainder and needs the same guard.
+  ignore(run(db, "create table i(a integer, b integer)"))
+  ignore(run(db, "insert into i values (-2147483648, -1)"))
+  inspect(text_of(run(db, "select a % b as m from i")), content="0")
+}
+
+///|
+/// The r / b overflow check in checked_mul divided INT64_MIN by -1 for this pair, which is
+/// SIGFPE on x86-64 and a silent wrapped INT64_MIN on arm64. DuckDB reports it as out of range.
+/// The check is pinned directly because a projected column takes the wrapping columnar path.
+test "multiplying the 64-bit minimum by -1 is refused" {
+  let failure = try {
+    ignore(checked_mul(-9223372036854775808L, -1L))
+    None
+  } catch {
+    error => Some(error)
+  }
+  match failure {
+    None => fail("INT64_MIN * -1 was accepted")
+    Some(EngineError::InvalidInput(_)) => ()
+    Some(other) => fail("wrong error class: " + other.message())
+  }
+}
+
+///|
 test "CASE gives a NULL branch the other branches' type" {
   let db = Database::new()
   // Oracle-checked against DuckDB 2.0: an untyped NULL branch adopts the type of the other

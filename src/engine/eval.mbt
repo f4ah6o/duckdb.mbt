@@ -282,6 +282,12 @@ fn eval_arith_scalar(
       Modulo =>
         if b == 0L {
           raise EngineError::InvalidInput(message="division by zero")
+        } else if a == -9223372036854775808L && b == -1L {
+          // INT64_MIN % -1 is 0 in DuckDB, but computing it with the % operator is not
+          // portable: on x86-64 the machine idiv raises SIGFPE (the quotient overflows a
+          // signed 64-bit register), while arm64 returns the wrapped 0. The corpus runs this
+          // exact pair, so the native gate crashed only on Linux. Answer it without dividing.
+          0L
         } else {
           a % b
         }

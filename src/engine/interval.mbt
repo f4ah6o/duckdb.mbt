@@ -423,6 +423,12 @@ fn interval_checked_mul(left : Int64, right : Int64) -> Int64? {
   if left == 0L || right == 0L {
     return Some(0L)
   }
+  // Both orders overflow; the first would also divide INT64_MIN by -1 below, which raises
+  // SIGFPE on x86-64 (see the note in semantics.mbt).
+  if (left == -9223372036854775808L && right == -1L) ||
+    (right == -9223372036854775808L && left == -1L) {
+    return None
+  }
   let result = left * right
   if result / right != left {
     None

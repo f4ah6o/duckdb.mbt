@@ -47,6 +47,13 @@
       "queries": 66
     },
     {
+      "name": "cast_sign_only_whitespace.test",
+      "upstream": "test/sql/cast/cast_sign_only_whitespace.test",
+      "sha256": "b857146fb756bce1ce64a40a3de661b66a16260f342cc18828859324df207cd2",
+      "steps": 13,
+      "queries": 7
+    },
+    {
       "name": "count_execution_paths.test",
       "upstream": "test/sql/aggregate/count_execution_paths.test",
       "sha256": "110e653692f7ea42a2308e6d5cdc5b8a37d5310a60d4a1de52d186f0007e7bbb",
@@ -54,11 +61,67 @@
       "queries": 2
     },
     {
+      "name": "decimal_arithmetic.test",
+      "upstream": "test/sql/types/decimal/decimal_arithmetic.test",
+      "sha256": "f66043757a7b6d2c704c8903e629be6c423b8b4617315b1dd8bd5e613751003f",
+      "steps": 32,
+      "queries": 24
+    },
+    {
+      "name": "decimal_division.test",
+      "upstream": "test/sql/types/decimal/decimal_division.test",
+      "sha256": "6539710c45fe7cd974846320dda33f712a2942c90e2bd757ba7b7150af054823",
+      "steps": 66,
+      "queries": 33
+    },
+    {
+      "name": "decimal_exponent.test",
+      "upstream": "test/sql/types/decimal/decimal_exponent.test",
+      "sha256": "a3f9fbd57297f394a1e0456fe3a0755079dc2593ea112452ab2fffa73ab4ad02",
+      "steps": 83,
+      "queries": 32
+    },
+    {
+      "name": "decimal_mod.test",
+      "upstream": "test/sql/function/numeric/decimal_mod.test",
+      "sha256": "e927b4c7d89fe245bf2105fd1b675d482461cd8f796c9e8c147339e4b9c96d35",
+      "steps": 10,
+      "queries": 7
+    },
+    {
       "name": "duckdb_fuzzer_4313.test",
       "upstream": "test/sql/aggregate/aggregates/duckdb_fuzzer_4313.test",
       "sha256": "7f0da7e8c9304414204284e53c9eb8c9ce8fb20497f2adb0c5ec5278c0092155",
       "steps": 1,
       "queries": 1
+    },
+    {
+      "name": "group_by_all_window.test",
+      "upstream": "test/sql/aggregate/group/group_by_all_window.test",
+      "sha256": "a6d7f9a944025a7213f9d10f29d7441c53f0104edc9d7677afb6782605f5e15d",
+      "steps": 13,
+      "queries": 3
+    },
+    {
+      "name": "hash_func.test",
+      "upstream": "test/sql/function/generic/hash_func.test",
+      "sha256": "01afe27fe34828d7d42a993cc7fcd7a48be21004358b89126814871f47deb74b",
+      "steps": 26,
+      "queries": 11
+    },
+    {
+      "name": "histogram_table_function.test",
+      "upstream": "test/sql/aggregate/aggregates/histogram_table_function.test",
+      "sha256": "78874148d5bff58a7cc2f414dc586a3b8fc828fb4c2e457b06bff0950a44e324",
+      "steps": 28,
+      "queries": 12
+    },
+    {
+      "name": "hugeint_order_by_extremes.test",
+      "upstream": "test/sql/order/hugeint_order_by_extremes.test",
+      "sha256": "14e1d4017c2e98b021cfb9d30aeceb89cac813a4403f0054d67241530dd7c606",
+      "steps": 4,
+      "queries": 2
     },
     {
       "name": "limit_union.test",
@@ -82,11 +145,46 @@
       "queries": 1
     },
     {
+      "name": "list_has_any_and_has_all.test",
+      "upstream": "test/sql/function/list/list_has_any_and_has_all.test",
+      "sha256": "b469a973289c2c5efb6bd1a298931899842cefd476d7dfe1753fd5a3ab67c976",
+      "steps": 69,
+      "queries": 19
+    },
+    {
+      "name": "list_stats.test",
+      "upstream": "test/sql/types/list/list_stats.test",
+      "sha256": "899258f96b2a4a09b361999938b7b39afc736b4b8c104b866ef0dfeca38c517f",
+      "steps": 27,
+      "queries": 18
+    },
+    {
       "name": "list_storage.test",
       "upstream": "test/sql/types/list/list_storage.test",
       "sha256": "fa0fb2029ea1598730fcb33e009f2528d0e79bce1dc0358640bfd4080f4530d0",
       "steps": 9,
       "queries": 3
+    },
+    {
+      "name": "list_unique.test",
+      "upstream": "test/sql/function/list/list_unique.test",
+      "sha256": "bd2dc5c36d87184b43cd8716db636fa4d19f472dab2211c5e156cd333bba91ac",
+      "steps": 53,
+      "queries": 30
+    },
+    {
+      "name": "list_value_nested_lists.test",
+      "upstream": "test/sql/function/list/list_value_nested_lists.test",
+      "sha256": "0d9410a78d5430a74902a0ee2654efa8257f89a72322013318300bdb980448d3",
+      "steps": 42,
+      "queries": 18
+    },
+    {
+      "name": "list_where.test",
+      "upstream": "test/sql/function/list/list_where.test",
+      "sha256": "2909938f542985db6c93f3c2fd8c2123c9ee1973583a458133cccc735ecb8415",
+      "steps": 51,
+      "queries": 31
     },
     {
       "name": "mix_aggregate_and_non_aggregate.test",
@@ -96,11 +194,74 @@
       "queries": 0
     },
     {
+      "name": "overlay.test",
+      "upstream": "test/sql/function/string/overlay.test",
+      "sha256": "6fcf8660d64af8cd7d2996619d5c73511b1241db67d1c4fd6af172975b22ac95",
+      "steps": 33,
+      "queries": 31
+    },
+    {
+      "name": "parse_path.test",
+      "upstream": "test/sql/function/string/parse_path.test",
+      "sha256": "f12b321ed2e4d644ce3087bd5d67614ec7af0be62583c280c97ca50349d0dc59",
+      "steps": 104,
+      "queries": 73
+    },
+    {
+      "name": "parse_path_windows.test",
+      "upstream": "test/sql/function/string/parse_path_windows.test",
+      "sha256": "bd88f741cc7f9e133556aa3602eb72f063a15d1b418f82ae1bd98d0f410f66d6",
+      "steps": 35,
+      "queries": 22
+    },
+    {
+      "name": "path_join.test",
+      "upstream": "test/sql/function/string/path_join.test",
+      "sha256": "ae2eeebb48590a3ad3bc6d4149d4d520b2173a786809562621b4a6b12c86d5c1",
+      "steps": 43,
+      "queries": 22
+    },
+    {
+      "name": "regex_extract.test",
+      "upstream": "test/sql/function/string/regex_extract.test",
+      "sha256": "aa911ceb3c7ad8e8188ea31a38831677444a42ff512415e6780ea228218b40c5",
+      "steps": 57,
+      "queries": 23
+    },
+    {
+      "name": "regex_operators.test",
+      "upstream": "test/sql/function/string/regex_operators.test",
+      "sha256": "91bd826de2427c0c535f6dc6ec7f35e5445e48e3b6bb4fcc146acbb178169fcc",
+      "steps": 42,
+      "queries": 31
+    },
+    {
+      "name": "regex_single_byte.test",
+      "upstream": "test/sql/function/string/regex_single_byte.test",
+      "sha256": "4e206e594b515f8164a3bba972c929ccb7118d9c5d7b314e2e74d9b10942ecda",
+      "steps": 50,
+      "queries": 7
+    },
+    {
+      "name": "select_star_like.test",
+      "upstream": "test/sql/projection/select_star_like.test",
+      "sha256": "94dfa5ca8336a1c9f019e4ea0a6793b6a0fd3d76d72c6b8a850af314a23bb5c5",
+      "steps": 33,
+      "queries": 15
+    },
+    {
       "name": "test_arithmetic_sqllogic.test",
       "upstream": "test/sql/function/operator/test_arithmetic_sqllogic.test",
       "sha256": "57ac9025d51c3f84ab8cd7a382c6fedf06b7619f0b07f390bbd2d6907216c781",
       "steps": 14,
       "queries": 2
+    },
+    {
+      "name": "test_array_extract.test",
+      "upstream": "test/sql/function/string/test_array_extract.test",
+      "sha256": "b98b11efa745591a1c3be5dead85135704172fd003bd151c3cac9a7f32866aa1",
+      "steps": 25,
+      "queries": 17
     },
     {
       "name": "test_avg.test",
@@ -110,11 +271,32 @@
       "queries": 16
     },
     {
+      "name": "test_bar.test",
+      "upstream": "test/sql/function/string/test_bar.test",
+      "sha256": "589a134dd2ba7a4096a3a80d03f526c5c98ed698206090eb788c790a05803c9c",
+      "steps": 50,
+      "queries": 28
+    },
+    {
+      "name": "test_bit_count.test",
+      "upstream": "test/sql/function/numeric/test_bit_count.test",
+      "sha256": "dd48326e87770a49678236ce12474940a8f083c1939db5c5f5e3b8ca29d421ec",
+      "steps": 3,
+      "queries": 1
+    },
+    {
       "name": "test_concat_function.test",
       "upstream": "test/sql/function/string/test_concat_function.test",
       "sha256": "ef22479fc8f377e4dbf089ab5e100a489a5db56aa1f1bf8b36bcf3527b41d11a",
       "steps": 10,
       "queries": 8
+    },
+    {
+      "name": "test_concat_ws.test",
+      "upstream": "test/sql/function/string/test_concat_ws.test",
+      "sha256": "29ae582312274a0199265e327a2c5782895fa8623d13e879b4a010c7e148673a",
+      "steps": 46,
+      "queries": 36
     },
     {
       "name": "test_count.test",
@@ -131,6 +313,13 @@
       "queries": 2
     },
     {
+      "name": "test_damerau_levenshtein.test",
+      "upstream": "test/sql/function/string/test_damerau_levenshtein.test",
+      "sha256": "9daa39b582f01ed2894d56aaa95871f3a8030dd805db38b40e00757eb34cd5db",
+      "steps": 66,
+      "queries": 49
+    },
+    {
       "name": "test_decimal_2975.test",
       "upstream": "test/sql/types/decimal/test_decimal_2975.test",
       "sha256": "a47b07844fce83adfa5d729f332a536598fc83f11282e15d6f5f902828cdfe25",
@@ -138,11 +327,46 @@
       "queries": 1
     },
     {
+      "name": "test_division_by_zero.test",
+      "upstream": "test/sql/function/operator/test_division_by_zero.test",
+      "sha256": "1939514db5644c2fbd34063fddaed7a9a1c4b3bd537da41d4c3377cbc557fce2",
+      "steps": 72,
+      "queries": 14
+    },
+    {
       "name": "test_empty_aggregate.test",
       "upstream": "test/sql/aggregate/aggregates/test_empty_aggregate.test",
       "sha256": "2740738a82098bf93b7501f990b4838ac06c51e871df6b177282db94da6a1956",
       "steps": 5,
       "queries": 3
+    },
+    {
+      "name": "test_exponent_in_cast.test",
+      "upstream": "test/sql/cast/test_exponent_in_cast.test",
+      "sha256": "42d9369c5eeb2a86d5707ad5f87ffc5d48426d1909ce49f7092b8d7be0589af5",
+      "steps": 16,
+      "queries": 4
+    },
+    {
+      "name": "test_format.test",
+      "upstream": "test/sql/function/string/test_format.test",
+      "sha256": "351b361fd9609bf23dd9a9547b5df9b151f27fb82bc756a58c316c49fced1b25",
+      "steps": 25,
+      "queries": 17
+    },
+    {
+      "name": "test_format_extensions.test",
+      "upstream": "test/sql/function/string/test_format_extensions.test",
+      "sha256": "e5758fa8980b8e703f93be51a5d1a75eca441f5e5b9ebbe61df5b95b3933092b",
+      "steps": 43,
+      "queries": 24
+    },
+    {
+      "name": "test_glob.test",
+      "upstream": "test/sql/function/string/test_glob.test",
+      "sha256": "8c33284fc51ea809f018b2ad1b515214e8d075a71b9f6d212762b0de2db632e0",
+      "steps": 54,
+      "queries": 52
     },
     {
       "name": "test_group_by_error.test",
@@ -159,6 +383,41 @@
       "queries": 1
     },
     {
+      "name": "test_group_on_expression.test",
+      "upstream": "test/sql/aggregate/aggregates/test_group_on_expression.test",
+      "sha256": "e10c01e2ecfdc0318de48ced594b5da4d5aefb02cbd322c21b5124097debd45b",
+      "steps": 11,
+      "queries": 9
+    },
+    {
+      "name": "test_hugeint_bitwise.test",
+      "upstream": "test/sql/types/hugeint/test_hugeint_bitwise.test",
+      "sha256": "6900571ee8db946743a0212868b2f77ee4c4a9dff71f032d71ba317b0843373c",
+      "steps": 42,
+      "queries": 28
+    },
+    {
+      "name": "test_hugeint_cast_from_floating_bounds.test",
+      "upstream": "test/sql/types/hugeint/test_hugeint_cast_from_floating_bounds.test",
+      "sha256": "547c79b2ed1c3ccea22edfdd1d49599896c55ac0bc800563e467fd1b65b5845a",
+      "steps": 56,
+      "queries": 19
+    },
+    {
+      "name": "test_ilike.test",
+      "upstream": "test/sql/function/string/test_ilike.test",
+      "sha256": "f42671a847041e8209a5cc99430e99b48b5203fc16e636d91170bb66fc8d1177",
+      "steps": 29,
+      "queries": 25
+    },
+    {
+      "name": "test_ilike_escape.test",
+      "upstream": "test/sql/function/string/test_ilike_escape.test",
+      "sha256": "8b65e0ec7f2a17cf370c5971a339cfc4c202994286f1490f1488e2081121109f",
+      "steps": 27,
+      "queries": 14
+    },
+    {
       "name": "test_illegal_filters.test",
       "upstream": "test/sql/filter/test_illegal_filters.test",
       "sha256": "89b87a8545b85f87a997ff087c74d47ee566df368c050c5df36d92d60743c480",
@@ -171,6 +430,48 @@
       "sha256": "f94698f201d2216bf5059c6474102f5399aba43df9f796997d14cd5259daef07",
       "steps": 4,
       "queries": 1
+    },
+    {
+      "name": "test_jaccard.test",
+      "upstream": "test/sql/function/string/test_jaccard.test",
+      "sha256": "ff285f2277790d6a36626dd34f5dbb0981b56c05a50090c5f6cef25687e0983d",
+      "steps": 32,
+      "queries": 20
+    },
+    {
+      "name": "test_levenshtein.test",
+      "upstream": "test/sql/function/string/test_levenshtein.test",
+      "sha256": "31071a3bfe02e8813afa900686ed0c3f256ba97ecbb4340b8760966338893f78",
+      "steps": 49,
+      "queries": 38
+    },
+    {
+      "name": "test_like.test",
+      "upstream": "test/sql/function/string/test_like.test",
+      "sha256": "a0f9ae13d293cfc18a4e355e951bac817521b06b5773a23697aff4efc65334da",
+      "steps": 59,
+      "queries": 54
+    },
+    {
+      "name": "test_like_escape.test",
+      "upstream": "test/sql/function/string/test_like_escape.test",
+      "sha256": "454c7f945eba14a2f83ae3f0331a34ffbeaffcaf21c8c2125aa43270d882ad64",
+      "steps": 40,
+      "queries": 18
+    },
+    {
+      "name": "test_mod_min_negative_one.test",
+      "upstream": "test/sql/function/numeric/test_mod_min_negative_one.test",
+      "sha256": "5b22f6e38f56f9c20e2cf350b9dc0a6c56625b42dce40e453321da5ff92750c2",
+      "steps": 7,
+      "queries": 2
+    },
+    {
+      "name": "test_modulo_min_by_minus_one.test",
+      "upstream": "test/sql/function/numeric/test_modulo_min_by_minus_one.test",
+      "sha256": "70e3a42e18c3e73ecd7b8bda8deb91d7e2f1d42942207e2894baef909a0013f1",
+      "steps": 6,
+      "queries": 3
     },
     {
       "name": "test_nested_except.test",
@@ -208,6 +509,34 @@
       "queries": 1
     },
     {
+      "name": "test_pad.test",
+      "upstream": "test/sql/function/string/test_pad.test",
+      "sha256": "f557fccadd71602eef8d10b731a9dc4d7e90aacebade21d0ead27c37e4e7a8cb",
+      "steps": 49,
+      "queries": 12
+    },
+    {
+      "name": "test_printf.test",
+      "upstream": "test/sql/function/string/test_printf.test",
+      "sha256": "b38d0fd2a2cecf1eb527575effcad0b3b883f9797818b1fff09349db5a7500ed",
+      "steps": 61,
+      "queries": 35
+    },
+    {
+      "name": "test_right.test",
+      "upstream": "test/sql/function/string/test_right.test",
+      "sha256": "900727b2d727c3a6be1d475cf88dd8b150664e7750c079ec2c6c0e553a6e268e",
+      "steps": 27,
+      "queries": 11
+    },
+    {
+      "name": "test_scalar_projection.test",
+      "upstream": "test/sql/projection/test_scalar_projection.test",
+      "sha256": "b090e2b1c49a512c41dd41bf2fd8ffa0e09a33fe867a9f09376e52d97c7735b2",
+      "steps": 15,
+      "queries": 9
+    },
+    {
       "name": "test_select_empty_table.test",
       "upstream": "test/sql/select/test_select_empty_table.test",
       "sha256": "1115e2310a3b784fd03c7687434404ac0be48a397cafa0e97b9976c93b83d277",
@@ -229,11 +558,39 @@
       "queries": 17
     },
     {
+      "name": "test_similar_to.test",
+      "upstream": "test/sql/function/string/test_similar_to.test",
+      "sha256": "3310bf48c0978a0301854486b28ecb7f8b11febef67d0c299cd44ebb8f2ef695",
+      "steps": 29,
+      "queries": 24
+    },
+    {
+      "name": "test_string_slice.test",
+      "upstream": "test/sql/function/string/test_string_slice.test",
+      "sha256": "be983cd7654710af5efbcb31851230baf6155e2dc7d98dd82bb604474bb43a6d",
+      "steps": 45,
+      "queries": 26
+    },
+    {
+      "name": "test_substring_utf8.test",
+      "upstream": "test/sql/function/string/test_substring_utf8.test",
+      "sha256": "f37a4fb8a8f27da64e90cb2d015c8ab38c46c9a8e95b519e7354e43de9b6b015",
+      "steps": 23,
+      "queries": 17
+    },
+    {
       "name": "test_sum.test",
       "upstream": "test/sql/aggregate/aggregates/test_sum.test",
       "sha256": "4cef15f7fb47d5984eb1b51eed59a9b7b2ca89035b19b7d45b3a11c0c4ada5a6",
       "steps": 23,
       "queries": 9
+    },
+    {
+      "name": "test_sum_decimal_overflow.test",
+      "upstream": "test/sql/aggregate/aggregates/test_sum_decimal_overflow.test",
+      "sha256": "a74026a02e37ce8f3eb5b6a6da36e6e2311b8954e76e54b588521e066550aca1",
+      "steps": 22,
+      "queries": 3
     },
     {
       "name": "test_top_n_nulls_first.test",
@@ -243,11 +600,67 @@
       "queries": 4
     },
     {
+      "name": "test_top_n_nulls_small.test",
+      "upstream": "test/sql/topn/test_top_n_nulls_small.test",
+      "sha256": "9d5d7fde838178515da77ace2cc11629f2ce654d667193ca94bbb98c982f2ae0",
+      "steps": 18,
+      "queries": 13
+    },
+    {
+      "name": "test_transitive_filters.test",
+      "upstream": "test/sql/filter/test_transitive_filters.test",
+      "sha256": "f263892f7f75335519e8740b57f1555103c246bcdf78bdb8578551774d657e40",
+      "steps": 49,
+      "queries": 44
+    },
+    {
+      "name": "test_translate.test",
+      "upstream": "test/sql/function/string/test_translate.test",
+      "sha256": "8d2ca191f7d3d37e0d49f751b525f5afdfdf50e2356e5e6454ccd7704faa4445",
+      "steps": 30,
+      "queries": 19
+    },
+    {
+      "name": "test_trim.test",
+      "upstream": "test/sql/function/string/test_trim.test",
+      "sha256": "02dc505dff74f3a3a7dbf49d4d56eae0351a92020cb2170167b04a54a61b6ce3",
+      "steps": 35,
+      "queries": 13
+    },
+    {
+      "name": "test_try_filter_doesnt_mutate_columns.test",
+      "upstream": "test/sql/filter/test_try_filter_doesnt_mutate_columns.test",
+      "sha256": "a15cd04aefeadf0b9a3553ac7c4b882ae50e7940b6c5c052cd800c7d7201632c",
+      "steps": 31,
+      "queries": 7
+    },
+    {
+      "name": "test_type_resolution.test",
+      "upstream": "test/sql/function/numeric/test_type_resolution.test",
+      "sha256": "b667a34506ad3e752a5de14a554e862a19da12dc9e1742d5b6908fa128d14e75",
+      "steps": 54,
+      "queries": 36
+    },
+    {
       "name": "test_typeof.test",
       "upstream": "test/sql/types/test_typeof.test",
       "sha256": "86d79a3ed95c03b47d2c7653e0038583759e3a298692d04e9e8405836a82e820",
       "steps": 1,
       "queries": 1
+    },
+    {
+      "name": "test_uhugeint_arithmetic.test",
+      "upstream": "test/sql/types/uhugeint/test_uhugeint_arithmetic.test",
+      "sha256": "c0e0ea6fe90709b7fcf257e4540030e642fbe229869ca1797f90d7209745f399",
+      "steps": 56,
+      "queries": 23
+    },
+    {
+      "name": "test_uhugeint_conversion.test",
+      "upstream": "test/sql/types/uhugeint/test_uhugeint_conversion.test",
+      "sha256": "37917a4fab66e1e78412ceceb255d579b8fb06ea72329ac9c3c7dcc95d45ba55",
+      "steps": 68,
+      "queries": 14
     },
     {
       "name": "test_union_except_empty.test",
@@ -271,11 +684,32 @@
       "queries": 1
     },
     {
+      "name": "test_varchar_bignum_unhappy.test",
+      "upstream": "test/sql/types/bignum/test_varchar_bignum_unhappy.test",
+      "sha256": "9fd570317c5075f5173675ccb24112d17a42a8f7ff7706a9c47d4a3df4bfbb22",
+      "steps": 53,
+      "queries": 20
+    },
+    {
       "name": "test_window_dbplyr.test",
       "upstream": "test/sql/window/test_window_dbplyr.test",
       "sha256": "801d96955058eae4dba9a766c6dec5cb4c607f54d1a72a8c27a698d3eaa4ee02",
       "steps": 5,
       "queries": 3
+    },
+    {
+      "name": "test_zonemap_segment.test",
+      "upstream": "test/sql/filter/test_zonemap_segment.test",
+      "sha256": "fa2561fbd903051a2d7abd8142d3a0cb334b1914a608288b90b8e38a8274c80a",
+      "steps": 25,
+      "queries": 16
+    },
+    {
+      "name": "uhugeint_multiply.test",
+      "upstream": "test/sql/types/uhugeint/uhugeint_multiply.test",
+      "sha256": "22988fe692e7b04c726c7e20c43214f70a01ac558cd17c3a71809f4ee24fba52",
+      "steps": 65,
+      "queries": 14
     },
     {
       "name": "union_aggregate.test",
@@ -290,6 +724,13 @@
       "sha256": "13b1dcc15633268a00f64f53607762c1d06106be619a4f300bf590729efd0064",
       "steps": 12,
       "queries": 7
+    },
+    {
+      "name": "variant_cast_stats.test",
+      "upstream": "test/sql/types/variant/variant_cast_stats.test",
+      "sha256": "91bee8656f154c485e06ba5d903d8f63922b3775af21acc97eaf3283bb5d17f0",
+      "steps": 19,
+      "queries": 14
     }
   ]
 }

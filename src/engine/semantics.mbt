@@ -210,6 +210,13 @@ fn checked_mul(a : Int64, b : Int64) -> Int64 raise EngineError {
   if a == 0L || b == 0L {
     return 0L
   }
+  // Refuse the one product that overflows before the r / b check below divides: when
+  // a == INT64_MIN and b == -1, r wraps to INT64_MIN and r / b raises SIGFPE on x86-64
+  // (arm64 wraps and would silently return INT64_MIN). DuckDB reports the overflowing
+  // product as an out-of-range error, which is what this raises.
+  if a == -9223372036854775808L && b == -1L {
+    raise EngineError::InvalidInput(message="BIGINT out of range")
+  }
   let r = a * b
   if r / b != a {
     raise EngineError::InvalidInput(message="BIGINT out of range")

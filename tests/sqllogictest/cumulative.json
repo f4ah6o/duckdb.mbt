@@ -32,14 +32,59 @@
       "queries": 66
     },
     {
+      "name": "cast_sign_only_whitespace.test",
+      "steps": 13,
+      "queries": 7
+    },
+    {
       "name": "count_execution_paths.test",
       "steps": 3,
       "queries": 2
     },
     {
+      "name": "decimal_arithmetic.test",
+      "steps": 32,
+      "queries": 24
+    },
+    {
+      "name": "decimal_division.test",
+      "steps": 66,
+      "queries": 33
+    },
+    {
+      "name": "decimal_exponent.test",
+      "steps": 83,
+      "queries": 32
+    },
+    {
+      "name": "decimal_mod.test",
+      "steps": 10,
+      "queries": 7
+    },
+    {
       "name": "duckdb_fuzzer_4313.test",
       "steps": 1,
       "queries": 1
+    },
+    {
+      "name": "group_by_all_window.test",
+      "steps": 13,
+      "queries": 3
+    },
+    {
+      "name": "hash_func.test",
+      "steps": 26,
+      "queries": 11
+    },
+    {
+      "name": "histogram_table_function.test",
+      "steps": 28,
+      "queries": 12
+    },
+    {
+      "name": "hugeint_order_by_extremes.test",
+      "steps": 4,
+      "queries": 2
     },
     {
       "name": "limit_union.test",
@@ -57,9 +102,34 @@
       "queries": 1
     },
     {
+      "name": "list_has_any_and_has_all.test",
+      "steps": 69,
+      "queries": 19
+    },
+    {
+      "name": "list_stats.test",
+      "steps": 27,
+      "queries": 18
+    },
+    {
       "name": "list_storage.test",
       "steps": 9,
       "queries": 3
+    },
+    {
+      "name": "list_unique.test",
+      "steps": 53,
+      "queries": 30
+    },
+    {
+      "name": "list_value_nested_lists.test",
+      "steps": 42,
+      "queries": 18
+    },
+    {
+      "name": "list_where.test",
+      "steps": 51,
+      "queries": 31
     },
     {
       "name": "mix_aggregate_and_non_aggregate.test",
@@ -67,9 +137,54 @@
       "queries": 0
     },
     {
+      "name": "overlay.test",
+      "steps": 33,
+      "queries": 31
+    },
+    {
+      "name": "parse_path.test",
+      "steps": 104,
+      "queries": 73
+    },
+    {
+      "name": "parse_path_windows.test",
+      "steps": 35,
+      "queries": 22
+    },
+    {
+      "name": "path_join.test",
+      "steps": 43,
+      "queries": 22
+    },
+    {
+      "name": "regex_extract.test",
+      "steps": 57,
+      "queries": 23
+    },
+    {
+      "name": "regex_operators.test",
+      "steps": 42,
+      "queries": 31
+    },
+    {
+      "name": "regex_single_byte.test",
+      "steps": 50,
+      "queries": 7
+    },
+    {
+      "name": "select_star_like.test",
+      "steps": 33,
+      "queries": 15
+    },
+    {
       "name": "test_arithmetic_sqllogic.test",
       "steps": 14,
       "queries": 2
+    },
+    {
+      "name": "test_array_extract.test",
+      "steps": 25,
+      "queries": 17
     },
     {
       "name": "test_avg.test",
@@ -77,9 +192,24 @@
       "queries": 16
     },
     {
+      "name": "test_bar.test",
+      "steps": 50,
+      "queries": 28
+    },
+    {
+      "name": "test_bit_count.test",
+      "steps": 3,
+      "queries": 1
+    },
+    {
       "name": "test_concat_function.test",
       "steps": 10,
       "queries": 8
+    },
+    {
+      "name": "test_concat_ws.test",
+      "steps": 46,
+      "queries": 36
     },
     {
       "name": "test_count.test",
@@ -92,14 +222,44 @@
       "queries": 2
     },
     {
+      "name": "test_damerau_levenshtein.test",
+      "steps": 66,
+      "queries": 49
+    },
+    {
       "name": "test_decimal_2975.test",
       "steps": 4,
       "queries": 1
     },
     {
+      "name": "test_division_by_zero.test",
+      "steps": 72,
+      "queries": 14
+    },
+    {
       "name": "test_empty_aggregate.test",
       "steps": 5,
       "queries": 3
+    },
+    {
+      "name": "test_exponent_in_cast.test",
+      "steps": 16,
+      "queries": 4
+    },
+    {
+      "name": "test_format.test",
+      "steps": 25,
+      "queries": 17
+    },
+    {
+      "name": "test_format_extensions.test",
+      "steps": 43,
+      "queries": 24
+    },
+    {
+      "name": "test_glob.test",
+      "steps": 54,
+      "queries": 52
     },
     {
       "name": "test_group_by_error.test",
@@ -112,6 +272,31 @@
       "queries": 1
     },
     {
+      "name": "test_group_on_expression.test",
+      "steps": 11,
+      "queries": 9
+    },
+    {
+      "name": "test_hugeint_bitwise.test",
+      "steps": 42,
+      "queries": 28
+    },
+    {
+      "name": "test_hugeint_cast_from_floating_bounds.test",
+      "steps": 56,
+      "queries": 19
+    },
+    {
+      "name": "test_ilike.test",
+      "steps": 29,
+      "queries": 25
+    },
+    {
+      "name": "test_ilike_escape.test",
+      "steps": 27,
+      "queries": 14
+    },
+    {
       "name": "test_illegal_filters.test",
       "steps": 5,
       "queries": 0
@@ -120,6 +305,36 @@
       "name": "test_insert_query.test",
       "steps": 4,
       "queries": 1
+    },
+    {
+      "name": "test_jaccard.test",
+      "steps": 32,
+      "queries": 20
+    },
+    {
+      "name": "test_levenshtein.test",
+      "steps": 49,
+      "queries": 38
+    },
+    {
+      "name": "test_like.test",
+      "steps": 59,
+      "queries": 54
+    },
+    {
+      "name": "test_like_escape.test",
+      "steps": 40,
+      "queries": 18
+    },
+    {
+      "name": "test_mod_min_negative_one.test",
+      "steps": 7,
+      "queries": 2
+    },
+    {
+      "name": "test_modulo_min_by_minus_one.test",
+      "steps": 6,
+      "queries": 3
     },
     {
       "name": "test_nested_except.test",
@@ -147,6 +362,26 @@
       "queries": 1
     },
     {
+      "name": "test_pad.test",
+      "steps": 49,
+      "queries": 12
+    },
+    {
+      "name": "test_printf.test",
+      "steps": 61,
+      "queries": 35
+    },
+    {
+      "name": "test_right.test",
+      "steps": 27,
+      "queries": 11
+    },
+    {
+      "name": "test_scalar_projection.test",
+      "steps": 15,
+      "queries": 9
+    },
+    {
       "name": "test_select_empty_table.test",
       "steps": 2,
       "queries": 1
@@ -162,9 +397,29 @@
       "queries": 17
     },
     {
+      "name": "test_similar_to.test",
+      "steps": 29,
+      "queries": 24
+    },
+    {
+      "name": "test_string_slice.test",
+      "steps": 45,
+      "queries": 26
+    },
+    {
+      "name": "test_substring_utf8.test",
+      "steps": 23,
+      "queries": 17
+    },
+    {
       "name": "test_sum.test",
       "steps": 23,
       "queries": 9
+    },
+    {
+      "name": "test_sum_decimal_overflow.test",
+      "steps": 22,
+      "queries": 3
     },
     {
       "name": "test_top_n_nulls_first.test",
@@ -172,9 +427,49 @@
       "queries": 4
     },
     {
+      "name": "test_top_n_nulls_small.test",
+      "steps": 18,
+      "queries": 13
+    },
+    {
+      "name": "test_transitive_filters.test",
+      "steps": 49,
+      "queries": 44
+    },
+    {
+      "name": "test_translate.test",
+      "steps": 30,
+      "queries": 19
+    },
+    {
+      "name": "test_trim.test",
+      "steps": 35,
+      "queries": 13
+    },
+    {
+      "name": "test_try_filter_doesnt_mutate_columns.test",
+      "steps": 31,
+      "queries": 7
+    },
+    {
+      "name": "test_type_resolution.test",
+      "steps": 54,
+      "queries": 36
+    },
+    {
       "name": "test_typeof.test",
       "steps": 1,
       "queries": 1
+    },
+    {
+      "name": "test_uhugeint_arithmetic.test",
+      "steps": 56,
+      "queries": 23
+    },
+    {
+      "name": "test_uhugeint_conversion.test",
+      "steps": 68,
+      "queries": 14
     },
     {
       "name": "test_union_except_empty.test",
@@ -192,9 +487,24 @@
       "queries": 1
     },
     {
+      "name": "test_varchar_bignum_unhappy.test",
+      "steps": 53,
+      "queries": 20
+    },
+    {
       "name": "test_window_dbplyr.test",
       "steps": 5,
       "queries": 3
+    },
+    {
+      "name": "test_zonemap_segment.test",
+      "steps": 25,
+      "queries": 16
+    },
+    {
+      "name": "uhugeint_multiply.test",
+      "steps": 65,
+      "queries": 14
     },
     {
       "name": "union_aggregate.test",
@@ -205,6 +515,11 @@
       "name": "union_order_by_expression.test",
       "steps": 12,
       "queries": 7
+    },
+    {
+      "name": "variant_cast_stats.test",
+      "steps": 19,
+      "queries": 14
     }
   ]
 }
