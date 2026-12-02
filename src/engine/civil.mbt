@@ -103,16 +103,28 @@ pub fn parse_date_literal(text : String) -> Int32? {
 ///|
 /// Parse `TIMESTAMP 'YYYY-MM-DD HH:MM:SS'` text into microseconds.
 pub fn parse_timestamp_literal(text : String) -> Int64? {
-  if text.length() < 19 || text[10] != ' ' || text[13] != ':' || text[16] != ':' {
+  // Normalise the two legal forms the fixed-offset parser below cannot read directly: a date-only
+  // timestamp is midnight, and the hour may be written with one digit. Both are accepted by
+  // DuckDB, and refusing them showed up in the generated unsupported list as malformed literals.
+  let mut full = text
+  if full.length() == 10 {
+    full = full + " 00:00:00"
+  } else if full.length() == 18 && full[12] == ':' {
+    full = full[0:11].to_owned() + "0" + full[11:].to_owned()
+  }
+  if full.length() != 19 ||
+    full[10] != ' ' ||
+    full[13] != ':' ||
+    full[16] != ':' {
     return None
   }
-  match parse_date_literal(text[0:10].to_owned()) {
+  match parse_date_literal(full[0:10].to_owned()) {
     Some(days) =>
       match
         (
-          literal_field(text, 11, 13),
-          literal_field(text, 14, 16),
-          literal_field(text, 17, 19),
+          literal_field(full, 11, 13),
+          literal_field(full, 14, 16),
+          literal_field(full, 17, 19),
         ) {
         (Some(h), Some(mi), Some(se)) =>
           if h > 23 || mi > 59 || se > 59 {

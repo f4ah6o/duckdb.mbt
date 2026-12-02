@@ -13,17 +13,18 @@ SQLLOGICTEST judged=154 pass=58 mismatch=4 unsupported=92 skip=103
 
 | Feature | Steps refused | Representative statement |
 |---|---|---|
-| `scalar function` | 68 | `SELECT approx_quantile(x, 0.5) FROM (VALUES (0.25::DECIMAL(18,2)), (0.25), (0.25)) v(x);` |
+| `scalar function` | 66 | `SELECT approx_quantile(x, 0.5) FROM (VALUES (0.25::DECIMAL(18,2)), (0.25), (0.25)) v(x);` |
 | `parse: unexpected trailing input` | 5 | `SELECT a-10 AS k FROM test UNION SELECT a-10 AS l FROM test ORDER BY k;` |
 | `parse: expected )` | 4 | `SELECT arg_max(val, arg, 3 ORDER BY val DESC) FROM t1;` |
 | `subquery in FROM` | 3 | `SELECT count(*) FROM (     SELECT g, list_sort(approx_top_k(v, 5 ORDER BY v)) AS ordered,               list_sort(approx_top_k(v, 5)) AS unordered     FROM orde` |
 | `parse: unexpected character '['` | 2 | `SELECT approx_quantile(x, 0.5), typeof(approx_quantile(x, 0.5)), approx_quantile(x, [0.5]), quantile_cont(x, 0.5) FROM (VALUES (1.5::DECIMAL(4,1)), (2.5), (3.5)` |
 | `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 2 | `SET threads=4;` |
+| `parse: malformed date or timestamp literal '1992-01-01 01:23:37.999'` | 2 | `SELECT equi_width_bins(timestamp '1992-01-01 01:23:37.999', timestamp '1992-01-01 23:03:21.3', 4, true)` |
 | `parse: unexpected character '{'` | 1 | `SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers` |
-| `parse: malformed date or timestamp literal '1992-01-01'` | 1 | `SELECT equi_width_bins(timestamp '1992-01-01', timestamp '2000-01-01', 2, true)` |
-| `parse: malformed date or timestamp literal '2024-06-22 9:00:00'` | 1 | `select equi_width_bins(timestamp '2024-06-21 15:00:00', timestamp '2024-06-22 9:00:00', 4, true);` |
-| `parse: malformed date or timestamp literal '2024-07-21 9:00:00'` | 1 | `select equi_width_bins(timestamp '2024-06-21 15:00:00', timestamp '2024-07-21 9:00:00', 4, true);` |
-| `parse: malformed date or timestamp literal '2000-01-01'` | 1 | `SELECT equi_width_bins(TIMESTAMP '2000-01-01', TIMESTAMP '2000-01-01 00:00:00.000001', 1000000, false)` |
+| `parse: malformed date or timestamp literal '1992-01-01 01:23:01.999'` | 1 | `SELECT equi_width_bins(timestamp '1992-01-01 01:23:01.999', timestamp '1992-01-01 01:23:49.377', 4, true)` |
+| `parse: malformed date or timestamp literal '1992-01-01 01:23:01.2'` | 1 | `SELECT equi_width_bins(timestamp '1992-01-01 01:23:01.2', timestamp '1992-01-01 01:23:01.943', 4, true)` |
+| `parse: malformed date or timestamp literal '2024-06-21 15:00:00.123456'` | 1 | `select equi_width_bins(timestamp '2024-06-21 15:00:00.123456', timestamp '2024-06-21 15:00:00.123458', 10, true);` |
+| `parse: malformed date or timestamp literal '2000-01-01 00:00:00.000001'` | 1 | `SELECT equi_width_bins(TIMESTAMP '2000-01-01', TIMESTAMP '2000-01-01 00:00:00.000001', 1000000, false)` |
 | `CASE branches of different types` | 1 | `CREATE TABLE count_validity AS SELECT i,        CASE            WHEN i < 64 THEN i            WHEN i < 128 THEN NULL            WHEN i % 2 = 0 THEN i           ` |
 | `parse: expected TABLE` | 1 | `CREATE SEQUENCE seq;` |
 | `range()` | 1 | `INSERT INTO integers SELECT * FROM range(0, -1000, -1);` |
