@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=1967 pass=1111 mismatch=0 unsupported=856 skip=936
+SQLLOGICTEST judged=1967 pass=1124 mismatch=0 unsupported=843 skip=936
 SLTCORPUS files=104
 ```
 
@@ -20,9 +20,9 @@ SLTCORPUS files=104
 | `scalar function: path parsing` | 116 | 3 | `SELECT * FROM (VALUES (parse_path('path/to/file.csv', 'system')), (parse_path('path/to/file.csv\file2.csv', 'both_slash')), (parse_path('path/to/file.csv', 'for` |
 | `scalar function: printf/format` | 58 | 3 | `SELECT format('hello'), format(NULL)` |
 | `parse: unknown type name 'UHUGEINT'` | 54 | 7 | `SELECT format('{}', 120381902481294715712::UHUGEINT)` |
-| `scalar function: list functions` | 51 | 6 | `select list_has_any([1,2,3], [2,3,4]);` |
 | `parse: expected )` | 49 | 10 | `SELECT TRY_CAST('- ' AS DECIMAL(10,2)), TRY_CAST('+ ' AS DECIMAL(18,3))` |
 | `CAST to DECIMAL from this type` | 45 | 3 | `SELECT '-1 '::BIGINT, '+2  '::INTEGER, '-3.50 '::DECIMAL(10,2)` |
+| `scalar function: list functions` | 38 | 5 | `select list_has_any([1,2,3], [2,3,4]);` |
 | `parse: unexpected character '{'` | 31 | 10 | `SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers` |
 | `scalar function: decimal division` | 31 | 1 | `SELECT decimal_division(10.00, 4.00);` |
 | `parse: unexpected character ':'` | 29 | 4 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
@@ -80,7 +80,7 @@ SLTCORPUS files=104
 
 ## How to read this
 
-judged=1967, of which 856 were refused. 936 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=1967, of which 843 were refused. 936 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

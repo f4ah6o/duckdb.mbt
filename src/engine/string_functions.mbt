@@ -289,6 +289,7 @@ fn jaccard_value(args : Array[Scalar]) -> Scalar raise EngineError {
     (_, _) => Scalar::Null
   }
 }
+
 ///|
 /// BAR(x, min, max[, width]) -- DuckDB's Unicode bar chart.
 ///
@@ -341,7 +342,9 @@ fn bar_value(args : Array[Scalar]) -> Scalar raise EngineError {
     max_width * (x - min) / (max - min)
   }
   if !width.is_finite() {
-    raise EngineError::InvalidInput(message="Bar width must not be NaN or infinity")
+    raise EngineError::InvalidInput(
+      message="Bar width must not be NaN or infinity",
+    )
   }
   // LossyNumericCast<uint32_t> truncates toward zero; width is non-negative here, so this is
   // floor. width <= 1000 keeps the scaled value far inside Int32.
@@ -369,7 +372,7 @@ fn bar_value(args : Array[Scalar]) -> Scalar raise EngineError {
 
 ///|
 /// The 1/8..7/8 block for a remainder of 1..7 eighths (U+258F .. U+2589).
-fn partial_block(remaining : Int) -> String {
+fn partial_block(remaining : Int32) -> String {
   match remaining {
     1 => "▏"
     2 => "▎"
@@ -379,5 +382,29 @@ fn partial_block(remaining : Int) -> String {
     6 => "▊"
     7 => "▉"
     _ => "█"
+  }
+}
+
+///|
+/// LIST_UNIQUE / ARRAY_UNIQUE: the number of DISTINCT non-NULL elements, as BIGINT.
+///
+/// DuckDB 2.0.1 semantics, oracle-checked: a NULL list answers NULL; an empty list and a list
+/// of only NULLs answer 0; NULL elements never count. Distinctness is the engine's canonical
+/// value key, the same one DISTINCT and set operations use, so NaN equals NaN and nested
+/// lists compare structurally.
+fn list_unique_value(args : Array[Scalar]) -> Scalar {
+  match args[0] {
+    Null => Scalar::Null
+    List(values) => {
+      let seen : Map[String, Unit] = Map([])
+      for value in values {
+        match value {
+          Null => ()
+          _ => seen.set(value.to_canonical_string(), ())
+        }
+      }
+      Scalar::Int(seen.length().to_int64())
+    }
+    _ => Scalar::Null
   }
 }

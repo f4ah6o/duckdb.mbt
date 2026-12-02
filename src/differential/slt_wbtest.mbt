@@ -312,10 +312,17 @@ test "sqllogictest: ingested files are classified" {
   // generator refusing a silent shrink; skip therefore moves 946 -> 936 without any judged step
   // leaving the denominator. Before: pass 1083, unsupported 884. After: pass 1111,
   // unsupported 856. mismatch stayed 0.
+  //
+  // THE MOVE TO 1124/1967 (pass 1124, mismatch 0, unsupported 843, skip 936) IS LIST_UNIQUE /
+  // ARRAY_UNIQUE: all 13 steps pass. It returns the number of DISTINCT non-NULL elements as
+  // BIGINT -- a NULL list answers NULL, empty and all-NULL lists answer 0, NULL elements never
+  // count, and distinctness is the engine's canonical value key, so NaN equals NaN and nested
+  // lists compare structurally. Before: pass 1111, unsupported 856. After: pass 1124,
+  // unsupported 843. mismatch stayed 0, skip did not move.
   inspect(
     report.passed,
     content=(
-      #|1111
+      #|1124
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -335,7 +342,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|856
+      #|843
     ),
   )
   inspect(

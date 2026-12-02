@@ -7,9 +7,9 @@
   "corpus": {
     "files": 104,
     "judged": 1967,
-    "pass": 1111,
+    "pass": 1124,
     "mismatch": 0,
-    "unsupported": 856,
+    "unsupported": 843,
     "skip": 936
   },
   "rootCauses": [
@@ -1633,224 +1633,6 @@
       ]
     },
     {
-      "feature": "scalar function: list functions",
-      "casesUnlocked": 51,
-      "files": [
-        "list_has_any_and_has_all.test",
-        "list_unique.test",
-        "list_value_nested_lists.test",
-        "list_where.test",
-        "regex_single_byte.test",
-        "test_array_extract.test"
-      ],
-      "cases": [
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any([1,2,3], [2,3,4]);"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all([1,2,3], [2,3,4]);"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any(l1, l2) from list_data;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l1, l2) from list_data;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any(l1, l2) from list_of_list;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l1, l2) from list_of_list;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any(l1, l2) from list_of_strings;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l1, l2) from list_of_strings;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any(l1, l2) from tbl;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l1, l2) from tbl;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l2, l1) from tbl;"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(NULL)"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([]) WHERE 1 = 0"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([1, 1, 2, 2, 2, 3])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([1, 1, NULL, 2, 2, 2, 3, NULL, NULL])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([1, 1, -5, 10, 10, 2])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(l) FROM integers"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT array_unique([1, 2, 2, NULL])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([True, True, False, NULL])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::BOOLEAN])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['aa', 'aa', 'cd', NULL, '42'])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::VARCHAR])"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], [3], NULL);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], NULL, [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [NULL], [2], [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE(c1, c2, c3) FROM test_table;"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([0, 1, 2], [true, false, false])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(i, [true, false, true]) FROM integers"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([1,2,3], [True, True, False, False]);"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([1,2,3], [True, False]);"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT string_split('aäb', 'a\\C')"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract('🦆ab', 4), array_extract('abc', 4)"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 2) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 3) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, off) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 2) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract('hello', off) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, off) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract('hello', NULL) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, NULL) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, off) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, NULL) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, -1) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 1) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 6) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 2147483646) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, -2147483647) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT list_extract('1', -1);"
-        }
-      ]
-    },
-    {
       "feature": "parse: expected )",
       "casesUnlocked": 49,
       "files": [
@@ -2252,6 +2034,171 @@
         {
           "file": "decimal_exponent.test",
           "sql": "SELECT '0.2e4'::DECIMAL(4,0), '-0.2e4'::DECIMAL(4,0), '0.9999e4'::DECIMAL(4,0), '0.1234e3'::DECIMAL(4,1), '218.91127e7'::DECIMAL(12,2), '0.99e38'::DECIMAL(38,0)"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: list functions",
+      "casesUnlocked": 38,
+      "files": [
+        "list_has_any_and_has_all.test",
+        "list_value_nested_lists.test",
+        "list_where.test",
+        "regex_single_byte.test",
+        "test_array_extract.test"
+      ],
+      "cases": [
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_any([1,2,3], [2,3,4]);"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_all([1,2,3], [2,3,4]);"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_any(l1, l2) from list_data;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_all(l1, l2) from list_data;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_any(l1, l2) from list_of_list;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_all(l1, l2) from list_of_list;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_any(l1, l2) from list_of_strings;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_all(l1, l2) from list_of_strings;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_any(l1, l2) from tbl;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_all(l1, l2) from tbl;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_all(l2, l1) from tbl;"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [2], [3]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [2], [3], NULL);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [2], NULL, [3]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [NULL], [2], [3]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE(c1, c2, c3) FROM test_table;"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([0, 1, 2], [true, false, false])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(i, [true, false, true]) FROM integers"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([1,2,3], [True, True, False, False]);"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([1,2,3], [True, False]);"
+        },
+        {
+          "file": "regex_single_byte.test",
+          "sql": "SELECT string_split('aäb', 'a\\C')"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract('🦆ab', 4), array_extract('abc', 4)"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 2) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 3) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, off) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 2) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract('hello', off) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(NULL::VARCHAR, off) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract('hello', NULL) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(NULL::VARCHAR, NULL) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(NULL::VARCHAR, off) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(NULL::VARCHAR, NULL) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, -1) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 1) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 6) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 2147483646) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, -2147483647) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT list_extract('1', -1);"
         }
       ]
     },

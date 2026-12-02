@@ -300,12 +300,32 @@ pub fn scalar_type(
             if !other.is_numeric() {
               raise EngineError::NotSupported(
                 feature="scalar function: bar",
-                detail="bar takes numeric arguments; " + other.sql_name() + " is not one",
+                detail="bar takes numeric arguments; " +
+                  other.sql_name() +
+                  " is not one",
               )
             }
         }
       }
       Varchar
+    }
+    // LIST_UNIQUE (alias ARRAY_UNIQUE) takes one LIST and answers the number of distinct
+    // non-NULL elements as BIGINT. A NULL argument is the untyped NULL list, not a wrong type.
+    "list_unique" | "array_unique" => {
+      if arity != 1 {
+        raise EngineError::NotSupported(
+          feature="scalar function: list functions",
+          detail=name + " takes exactly one LIST argument",
+        )
+      }
+      match arg_types[0] {
+        List(_) | Null | Unknown => BigInt
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail=name + " takes a LIST; " + other.sql_name() + " is not one",
+          )
+      }
     }
     // LPAD/RPAD take exactly three arguments: VARCHAR, INTEGER, VARCHAR. 2.0.1 has no two-argument
     // overload and casts neither the count nor the fill, so a BIGINT count or an INTEGER fill is
@@ -578,6 +598,7 @@ fn scalar_apply_typed(
     "translate" => translate_value(args)
     "jaccard" => jaccard_value(args)
     "bar" => bar_value(args)
+    "list_unique" | "array_unique" => list_unique_value(args)
     "lpad" => pad_value(name, args, true)
     "rpad" => pad_value(name, args, false)
     "concat_ws" => {
