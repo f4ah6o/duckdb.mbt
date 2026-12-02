@@ -12,12 +12,12 @@ Everything here was verified at the commit named at the bottom; nothing is aspir
 | 3 | Per-statement differential verification | done | setup outcomes recorded and compared |
 | 4 | Comparator self-verification | done | ten injected faults, one control |
 | 5 | Unified oracle version | done | both lanes are DuckDB 2.0.1 |
-| 6 | Typed columnar storage | **partial** | predicate, aggregate and scan boxing removed; a typed-column cache per table makes reads 3x faster but load slower, and the storage is still one `Scalar` per cell |
+| 6 | Typed columnar storage | **in progress** | migration approved by the owner; see the migration plan below |
 | 7 | Independent binder | **done for correctness** (#154) | names, result types and operand coercion are all resolved before execution; the remaining cost is item 6's decimal storage, not the binder |
 | 8 | Logical and physical plans | done | `compile_physical` lowers; `optimize_physical` exists with an off-switch |
 | 9 | Pull-based vectorised execution | **done** | scan, filter, limit, offset, aggregate and sort all stream; blocking operators materialise and `peak_cells()` measures that; no spilling |
 | 10 | O(n log n) sort | done | stable merge sort |
-| 11 | SQLLogicTest ingestion | **partial** | 10 files; `SKIP` is still half the corpus |
+| 11 | SQLLogicTest ingestion | **done** | infrastructure definition (owner decision): upstream cases ingested, supported ones executed, unsupported ones preserved with reasons, both rates published, backlog derived. Broad coverage is now a continuous objective after the architecture work |
 | 12 | Benchmark baseline | done | `benchmarks/baseline.json` |
 | 13 | CI stabilization | done | native failures proved to be a header mismatch; browser lanes required; macOS gap declared |
 | 14 | Documentation alignment | in progress | generated artefacts are current; prose is maintained by hand |
@@ -215,6 +215,30 @@ whoever owns the plan, and there are two honest options:
 Either is defensible. Continuing to hold item 11 at "partial" while forbidding the only work that
 would complete it is not, because it makes the completion condition unreachable by construction.
 
+## Item 6: approved migration plan
+
+The owner decided GO (round 147 follow-up). The representation is replaced for **architectural
+readiness**, not for the current benchmark: memory overhead, native typed operations, explicit
+validity, vectorised execution, zero-copy opportunities, and reduced debt before feature work.
+
+Accepted as **one coherent change**. A second authoritative representation is forbidden, and no
+permanent compatibility shim. A temporary reference implementation used only for differential
+verification is allowed.
+
+Verification required before merge:
+
+1. enumerate every affected read and write path
+2. capture behavioural and memory baselines **before** the change
+3. define typed storage invariants
+4. cover non-zero offsets, slices, chunk boundaries and validity-bitmap edges
+5. preserve exact HUGEINT and DECIMAL semantics
+6. compare against both the pre-migration implementation and native DuckDB
+7. verify js, wasm-gc, wasm and native
+8. reject silent truncation, coercion and default-value substitution
+9. measure memory and performance without requiring a throughput gain
+10. remove the legacy storage after verification
+
+**Do not merge an incomplete migration.**
 ## Before starting item 6, decide whether it is worth doing
 
 Three measurements make this a question rather than a task list entry:
