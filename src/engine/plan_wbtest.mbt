@@ -212,11 +212,15 @@ test "aggregate expression is refused rather than answered wrongly" {
   let db = plan_fixture()
   match db.execute("select sum(a) + 1 as total from t") {
     Ok(_) => fail("an unsupported aggregate expression was accepted")
+    // The aggregate is now lifted out of the expression (so `abs(SUM(a))` answers), which leaves
+    // the real gap exposed: SUM over an integer column is HUGEINT, and only 64-bit integer
+    // arithmetic is implemented. The refusal names that instead of blaming the aggregate's
+    // position in the select list, which was never the problem.
     Err(error) =>
       inspect(
         error.message(),
         content=(
-          #|aggregate functions are only allowed in the select list of an aggregated query
+          #|arithmetic over HUGEINT or DECIMAL is not supported: only 64-bit integer arithmetic is implemented; this operand is an exact 128-bit or fixed-point value and is never routed through DOUBLE
         ),
       )
   }

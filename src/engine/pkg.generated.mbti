@@ -104,6 +104,7 @@ pub(all) enum AggFunc {
   ApproxQuantile(Double)
   ArgMax
   ArgMin
+  ApproxTopK
 }
 
 #derive(Eq, @debug.Debug)
@@ -135,7 +136,7 @@ pub(all) enum BoundExpr {
   BCall(String, Array[BoundExpr], LogicalType)
   BSequenceNext(Sequence, LogicalType)
   BSequenceCurrent(Sequence, LogicalType)
-  BAggregate(AggFunc, BoundExpr?, BoundExpr?, Bool, LogicalType)
+  BAggregate(AggFunc, BoundExpr?, BoundExpr?, Bool, Array[PlanSortKey], LogicalType)
 }
 pub fn BoundExpr::bound_type(Self) -> LogicalType
 
@@ -244,7 +245,7 @@ pub(all) enum Expr {
   Call(name~ : String, args~ : Array[Expr])
   Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
   ListLiteral(elements~ : Array[Expr])
-  Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool)
+  Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool, order_by~ : Array[OrderKey])
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
 }
 
