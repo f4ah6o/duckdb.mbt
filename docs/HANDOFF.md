@@ -338,6 +338,22 @@ The first is the honest one: one field, and the compiler enumerates the sites. I
 `quantile_cont` shortcut avoided rather than solved -- that function needed a scalar, not an
 expression, so a payload was enough.
 
+## Tests written beside an implementation only test that implementation
+
+`parse_timestamp_literal` required exactly `YYYY-MM-DD HH:MM:SS` for four months of this project's
+history, and every test passed, because the only inputs tested were the format the code accepted.
+DuckDB also accepts `TIMESTAMP '1992-01-01'` (midnight) and `'2024-06-22 9:00:00'` (one-digit
+hour); both were refused as malformed.
+
+What found it was the **generated unsupported list**, which reports the engine's own refusals
+against DuckDB's files rather than against my expectations. The lesson is not "write more tests" --
+it is that a test suite and its implementation share an author and therefore share blind spots. The
+external oracle is the only thing that does not.
+
+Corollary for the remaining work: when `arg_max` or `nextval` is implemented, the differential and
+SQLLogicTest numbers are the check that matters, not a hand-written test that covers the cases the
+author happened to think of.
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,
