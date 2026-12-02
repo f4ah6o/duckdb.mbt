@@ -1192,16 +1192,23 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       // `quantile_cont(expr, p)` and `approx_quantile(expr, p)` take a second argument, so they
       // parse on their own path: the percentile is carried in the aggregate itself, which keeps
       // one argument slot.
-      if lower == "quantile_cont" || lower == "approx_quantile" {
+      if (lower == "quantile_cont" || lower == "approx_quantile") &&
+        p.peek_at(1).kind == LParen {
         ignore(p.bump())
         return parse_window_tail(p, parse_quantile_fn(p, lower))
       }
-      match aggregate_from_keyword(lower) {
-        Some(func) => {
-          ignore(p.bump())
-          return parse_aggregate(p, func)
+      // An aggregate name is a CALL only when a `(` follows. Without this guard, adding a name
+      // to the aggregate table would make a column of that name unreadable: DuckDB accepts
+      // `select sum from t(sum)` and `select first from t(first)`, and a bare `sum` is a column
+      // reference, so the name is left to the column path when no parenthesis follows.
+      if p.peek_at(1).kind == LParen {
+        match aggregate_from_keyword(lower) {
+          Some(func) => {
+            ignore(p.bump())
+            return parse_aggregate(p, func)
+          }
+          None => ()
         }
-        None => ()
       }
       // A bare clause keyword is not a column reference. Reporting it here keeps
       // `select from` a parser error like DuckDB's, instead of a later catalog error

@@ -11,7 +11,9 @@ test "stddev_samp follows DuckDB sample deviation" {
   )
   inspect(
     text_of(
-      run(db, "select stddev_samp(x) from (values (0.1),(0.2),(0.3),(0.4)) t(x)"),
+      run(
+        db, "select stddev_samp(x) from (values (0.1),(0.2),(0.3),(0.4)) t(x)",
+      ),
     ),
     content="0.12909944487358055",
   )
@@ -37,15 +39,15 @@ test "stddev_samp follows DuckDB sample deviation" {
   )
   // The declared type is DOUBLE for every numeric argument, as DuckDB reports it.
   inspect(
-    text_of(
-      run(db, "select typeof(stddev_samp(x)) from (values (1)) t(x)"),
-    ),
+    text_of(run(db, "select typeof(stddev_samp(x)) from (values (1)) t(x)")),
     content="DOUBLE",
   )
   // The clause is honoured, not dropped: the recurrence is not associative.
   inspect(
     text_of(
-      run(db, "select stddev_samp(x order by x desc) from (values (1),(2),(3)) t(x)"),
+      run(
+        db, "select stddev_samp(x order by x desc) from (values (1),(2),(3)) t(x)",
+      ),
     ),
     content="1",
   )
@@ -103,11 +105,15 @@ test "first and last pick the boundary row of an ordered group" {
   )
   // The result type is the argument type, so an all-NULL group still has a typed answer.
   inspect(
-    text_of(run(db, "select typeof(first(i order by i)) from (values (1)) t(i)")),
+    text_of(
+      run(db, "select typeof(first(i order by i)) from (values (1)) t(i)"),
+    ),
     content="INTEGER",
   )
   inspect(
-    text_of(run(db, "select first(i order by i) from (values (1),(1),(2)) t(i)")),
+    text_of(
+      run(db, "select first(i order by i) from (values (1),(1),(2)) t(i)"),
+    ),
     content="1",
   )
 }
@@ -121,7 +127,9 @@ test "first and last refuse an order that does not determine the answer" {
   inspect(unordered.contains("order-sensitive"), content="true")
   // A tie on every ORDER BY key with different values: the clause orders the rows but does
   // not choose between them, so the answer is refused rather than taken from input order.
-  let tied = refusal_of(db, "select first(i order by k) from (values (1,1),(2,1)) t(i,k)")
+  let tied = refusal_of(
+    db, "select first(i order by k) from (values (1,1),(2,1)) t(i,k)",
+  )
   inspect(tied.contains("first/last with a tied ORDER BY"), content="true")
   // A tie whose values agree is not ambiguous: every candidate row answers the same.
   inspect(
@@ -140,26 +148,30 @@ test "nullif uses three-valued equality and the first type" {
   let db = Database::new()
   inspect(
     text_of(
-      run(db, "select nullif('hello', 'world') as a, nullif(1, 1) as b, nullif(1, 2) as c"),
+      run(
+        db, "select nullif('hello', 'world') as a, nullif(1, 1) as b, nullif(1, 2) as c",
+      ),
     ),
     content="hello|NULL|1",
   )
   inspect(
     text_of(
-      run(db, "select nullif(null, 1) as a, nullif(1, null) as b, nullif(null, null) as c"),
+      run(
+        db, "select nullif(null, 1) as a, nullif(1, null) as b, nullif(null, null) as c",
+      ),
     ),
     content="NULL|1|NULL",
   )
   // Nested NULLIF is the shape the upstream test file uses.
   inspect(
-    text_of(
-      run(db, "select nullif(nullif('hello', 'world'), 'blabla') as a"),
-    ),
+    text_of(run(db, "select nullif(nullif('hello', 'world'), 'blabla') as a")),
     content="hello",
   )
   inspect(
     text_of(
-      run(db, "select nullif(cast(a as varchar), '11') from (values (11),(13),(12)) t(a)"),
+      run(
+        db, "select nullif(cast(a as varchar), '11') from (values (11),(13),(12)) t(a)",
+      ),
     ),
     content="NULL ; 13 ; 12",
   )

@@ -318,6 +318,32 @@ test "scalar functions: unknown name is refused, not guessed" {
 }
 
 ///|
+/// An aggregate name is a call only when `(` follows it. DuckDB accepts a column that shares an
+/// aggregate's name (`select sum from t(sum)`), and adding FIRST/LAST to the aggregate table
+/// must not make those columns unreadable.
+test "a bare aggregate name is a column reference" {
+  let db = Database::new()
+  inspect(
+    text_of(run(db, "select first from (values (1)) t(first)")),
+    content="1",
+  )
+  inspect(
+    text_of(run(db, "select last from (values (1)) t(last)")),
+    content="1",
+  )
+  inspect(text_of(run(db, "select sum from (values (1)) t(sum)")), content="1")
+  inspect(
+    text_of(run(db, "select count from (values (1)) t(count)")),
+    content="1",
+  )
+  // The call spelling still parses and still aggregates.
+  inspect(
+    text_of(run(db, "select count(*) from (values (1), (2)) t(x)")),
+    content="2",
+  )
+}
+
+///|
 /// `range()` is a generated source: the node carries the parameters and the row count, and the
 /// scan creates the rows it is asked for. That is why an empty range still has a schema and why
 /// a prefix or a count does not pay for the whole range.
@@ -372,7 +398,9 @@ test "range() streams a prefix and refuses a large materialisation by name" {
   inspect(too_wide.contains("32-bit row counter"), content="true")
   // The parser refuses the shapes DuckDB does, without a plausible empty answer.
   inspect(
-    refusal_of(db, "select * from range(1, 2, 3, 4)").contains("one to three arguments"),
+    refusal_of(db, "select * from range(1, 2, 3, 4)").contains(
+      "one to three arguments",
+    ),
     content="true",
   )
   inspect(

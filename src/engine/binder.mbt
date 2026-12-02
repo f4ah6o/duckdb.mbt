@@ -179,7 +179,9 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       // Bound as a dedicated node so each argument is evaluated once.
       if name.to_lower() == "nullif" {
         if args.length() != 2 {
-          raise EngineError::Binder(message="nullif takes exactly two arguments")
+          raise EngineError::Binder(
+            message="nullif takes exactly two arguments",
+          )
         }
         let first = bind_expr(schema, args[0])
         let second = bind_expr(schema, args[1])
