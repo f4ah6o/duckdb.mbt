@@ -43,6 +43,14 @@ fn missing_scalar_feature(name : String) -> String {
     // form the corpus asks for, and the single-argument form is not implemented either.
     "round" => "scalar function: round/precision"
     "bar" => "scalar function: bar"
+    // COS is refused by name rather than answered: its DOUBLE comes from the platform math
+    // library, and on the corpus value cos(100) that library's result differs from DuckDB's
+    // libm by one ulp (0.8623188722876839 vs DuckDB's 0.862318872287684). A near-exact answer
+    // would be a wrong value, so the function is not implemented until it can be exact.
+    "cos" => "scalar function: cos"
+    // MAP constructs a distinct DuckDB type, not a list of key/value pairs; refusing by name
+    // keeps it from being confused with a LIST-backed workaround.
+    "map" => "MAP type"
     "overlay" => "scalar function: overlay"
     "xor" | "bit_count" => "scalar function: bitwise"
     "right_grapheme" | "substring_grapheme" => "scalar function: grapheme"
@@ -90,6 +98,10 @@ fn missing_scalar_detail(name : String) -> String {
       "TRY(expr) needs error interception on a sub-expression; this engine has no such node"
     "to_aggregate_state" =>
       "to_aggregate_state produces an aggregate state value; this engine has no state type"
+    "cos" =>
+      "cos(x) is supplied by the platform math library and differs from DuckDB 2.0.1's libm by one ulp on the corpus value (cos(100)); a near-exact DOUBLE would be a wrong value, so it is refused"
+    "map" =>
+      "MAP(...) constructs DuckDB's MAP type; this engine has no map type, and a LIST of key/value pairs is a different value"
     _ => name + " is not implemented"
   }
 }
@@ -263,6 +275,47 @@ fn scalar_type_for_call(
           feature="scalar function",
           detail="abs takes a numeric argument",
         )
+      }
+    }
+    // `divide(x, y)` and `mod(x, y)`: truncating integer division and its remainder. On integer
+    // arguments DuckDB answers the same type it does for `//` and `%` (divide(7,2) is 3, not
+    // 3.5), and a zero divisor is an invalid-input error. This engine implements the signed
+    // integer forms; a floating or DECIMAL argument would need a different result rule, so it is
+    // refused by name instead of approximated.
+    "divide" | "mod" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)': " +
+            name +
+            " takes exactly two arguments",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          TinyInt | SmallInt | Integer | BigInt | HugeInt | Null | Unknown => ()
+          UTinyInt | USmallInt | UInteger | UBigInt | UHugeInt =>
+            raise EngineError::NotSupported(
+              feature="scalar function: divide/mod over an unsigned integer",
+              detail=name +
+                " is implemented for signed integer arguments; the unsigned promotion has no verified rule here",
+            )
+          _ =>
+            raise EngineError::NotSupported(
+              feature="scalar function: divide/mod over a non-integer",
+              detail=name +
+                " is implemented for signed integer arguments; " +
+                ty.sql_name() +
+                " would need a floating or DECIMAL division rule",
+            )
+        }
+      }
+      match (arg_types[0], arg_types[1]) {
+        (Null | Unknown, Null | Unknown) => BigInt
+        (Null | Unknown, other) => other
+        (other, Null | Unknown) => other
+        _ => promote_numeric(arg_types[0], arg_types[1])
       }
     }
     "ln" | "log" | "log10" | "log2" | "exp" => {
@@ -486,21 +539,28 @@ fn scalar_type_for_call(
     // Unicode code points (oracle: levenshtein('🦆','a') = 1).
     "levenshtein" | "damerau_levenshtein" => {
       if arity != 2 {
-        raise EngineError::NotSupported(
-          feature="scalar function",
-          detail=name + " takes exactly two VARCHAR arguments",
+        // DuckDB has no other arity for these: a one- or three-argument call is a binder
+        // error, not an unimplemented feature (oracle-checked against 2.0.1).
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)': " +
+            name +
+            " takes exactly two VARCHAR arguments",
         )
       }
       for ty in arg_types {
         match ty {
           Varchar | Null | Unknown => ()
           _ =>
-            raise EngineError::NotSupported(
-              feature="scalar function",
-              detail=name +
-                " takes VARCHAR arguments; " +
+            // 2.0.1 binds these only for VARCHAR; an INTEGER argument is a binder error, not
+            // an implicit cast, so the category is Binder rather than NotSupported.
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(...)': " +
                 ty.sql_name() +
-                " is not implicitly cast in 2.0.1",
+                " is not implicitly cast to VARCHAR",
             )
         }
       }
@@ -1133,6 +1193,8 @@ fn scalar_apply_typed(
       }
     "array_extract" | "list_extract" => array_extract_apply(args)
     "slice operator" => slice_apply(args)
+    "divide" => divide_mod_apply(args, result_type, false)
+    "mod" => divide_mod_apply(args, result_type, true)
     "abs" =>
       match args[0] {
         Int(v) => Scalar::Int(if v < 0L { -v } else { v })
@@ -1933,4 +1995,60 @@ fn least_greatest_apply(
     }
   }
   best
+}
+
+///|
+/// `divide(x, y)` / `mod(x, y)` over signed integers, exactly: truncating division toward
+/// zero, the remainder carrying the dividend's sign, and an invalid-input error for a zero
+/// divisor.
+///
+/// The RESULT TYPE comes from the binder (the ordinary integer promotion), so a quotient that
+/// does not fit it is a conversion error rather than a wrapped value: INT64_MIN / -1 is out of
+/// range for BIGINT, as DuckDB reports, and TINYINT range checks apply the same way.
+fn divide_mod_apply(
+  args : Array[Scalar],
+  result_type : LogicalType,
+  modulo : Bool,
+) -> Scalar raise EngineError {
+  if args[0].is_null() || args[1].is_null() {
+    return Scalar::Null
+  }
+  let left = match integer_operand(args[0]) {
+    Some(value) => value
+    None =>
+      raise EngineError::Internal(
+        message="divide/mod was bound with a non-integer argument",
+      )
+  }
+  let right = match integer_operand(args[1]) {
+    Some(value) => value
+    None =>
+      raise EngineError::Internal(
+        message="divide/mod was bound with a non-integer argument",
+      )
+  }
+  if right.compare_int(0) == 0 {
+    raise EngineError::InvalidInput(
+      message="Division by zero in expression " +
+        (if modulo { "mod" } else { "divide" }),
+    )
+  }
+  let result = if modulo { left.mod(right) } else { left.div(right) }
+  match result_type {
+    HugeInt => Scalar::HugeInt(result)
+    ty => {
+      if integer_bit_width(ty) > 0 {
+        if result.compare(integer_min_value(ty)) < 0 ||
+          result.compare(integer_max_value(ty)) > 0 {
+          raise EngineError::Conversion(
+            message="value " +
+              result.to_string() +
+              " is out of range for the destination type " +
+              ty.sql_name(),
+          )
+        }
+      }
+      Scalar::Int(result.to_int64())
+    }
+  }
 }
