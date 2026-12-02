@@ -417,6 +417,50 @@ all whitespace, so any value containing a space (every interval and timestamp av
 does not use plain fieldwise truncation: `1 second / 3` comes back as `00:00:00.333334` and
 `1e6 microseconds / 6` as `166670`, a rounding rule that was measured but not derived.
 
+## `approx_quantile` is exact here, and that is a visible deviation
+
+DuckDB's `approx_quantile(x, p)` is a **t-digest sketch**. Its contract is an approximate
+quantile: it is fast and bounded in memory, and the value it returns is allowed to differ from the
+exact quantile. That is what the name promises.
+
+This engine returns the **exact** quantile instead: it sorts the group and interpolates at `p`,
+which is exactly `quantile_cont`'s definition. Three consequences, all deliberate:
+
+- The answer is never *worse* than DuckDB's under the name's own contract -- an exact value is
+  within any error bound a sketch promises -- but it is **not the sketch's value**. A caller
+  comparing against DuckDB's `approx_quantile` output, or relying on the sketch's behaviour under
+  ties or on its memory bound, must not assume the two agree.
+- The cost is DuckDB's cost of `quantile_cont` (sort the group), not the sketch's O(n) sampling.
+  The name says "approx"; the price is the exact one.
+- The result keeps the argument's **type**, as DuckDB's does: `approx_quantile(decimal_col, 0.5)`
+  is a DECIMAL, not a DOUBLE. That is why DECIMAL is routed here rather than through
+  `quantile_cont`, whose declared type is DOUBLE.
+
+Where an interpolated percentile has no value of the argument's type -- two *distinct* DECIMAL
+neighbours and a percentile between them -- the call is **refused** rather than rounded:
+`approx_quantile` over `1, 2` as DECIMAL(1,0) has no DECIMAL answer at that scale. Equal
+neighbours are exact and are returned.
+
+Refused, and named as such in the generated list rather than as a parser error:
+
+| Query shape | Why |
+|---|---|
+| `approx_quantile(x, [p1, p2])` | returns a LIST; the engine has no LIST type |
+| `approx_quantile(x, p)` over a non-numeric type | the exact quantile needs an order this engine does not have for that type yet |
+| `approx_quantile(x, p)` where the interpolation is not representable | rounding would be a wrong value |
+
+`approx_top_k` stays refused for the same LIST reason, and `arg_max(v, k, n ORDER BY ...)` needs an
+`ORDER BY` inside the call as well as a LIST result.
+
+The deviation is stated in `src/engine/aggregate.mbt` (`AggFunc::ApproxQuantile`), in
+`src/engine/ast.mbt`, and pinned by `src/engine/quantile_wbtest.mbt`.
+
+Effect on the numbers, isolated by reverting only this change in a copy of the tree:
+pass 75 -> 80, unsupported 94 -> 89, mismatch 4 -> 4 (unchanged), skip 84 -> 84 (unchanged). The
+five steps are the ones in `approx_quantile_decimal_scalar.test` that do not also ask for a LIST;
+`typeof` had to be implemented for two of them, and it is now answered at bind time from the type
+the binder already decided.
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,

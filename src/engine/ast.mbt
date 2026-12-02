@@ -58,6 +58,14 @@ pub(all) enum AggFunc {
   Avg
   /// `quantile_cont(expr, p)`, exact: sort the group and interpolate at `p`.
   QuantileCont(Double)
+  /// `approx_quantile(expr, p)`.
+  ///
+  /// DuckDB's `approx_quantile` is a t-digest sketch and returns an APPROXIMATE quantile. This
+  /// engine returns the EXACT quantile instead -- the same definition `quantile_cont` uses -- and
+  /// keeps the argument's type rather than forcing DOUBLE, so `approx_quantile(decimal_col, 0.5)`
+  /// is exact rather than a sketch estimate. That is a deliberate semantic deviation, recorded in
+  /// docs/HANDOFF.md: the name promises an approximation, and this returns the precise answer.
+  ApproxQuantile(Double)
   /// `arg_max(value, key)`: the `value` from the row whose `key` is greatest.
   ArgMax
   /// `arg_min(value, key)`: the `value` from the row whose `key` is least.

@@ -19,6 +19,10 @@ pub(all) enum TokenKind {
   LParen
   /// `)`
   RParen
+  /// `[`
+  LBracket
+  /// `]`
+  RBracket
   /// `.`
   Dot
   /// `*`
@@ -170,6 +174,14 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
         ')' => {
           i = i + 1
           RParen
+        }
+        '[' => {
+          i = i + 1
+          LBracket
+        }
+        ']' => {
+          i = i + 1
+          RBracket
         }
         '.' => {
           i = i + 1

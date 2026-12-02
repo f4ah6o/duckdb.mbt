@@ -30,7 +30,7 @@ test "sqllogictest: ingested files are classified" {
     println("SLTMISMATCH " + sample)
   }
   // Guards. These numbers are the point: the hand-written corpus says 61/61, and DuckDB's own
-  // test files say 75 of 173 judged. The gap is the honest measure of what is not implemented,
+  // test files say 80 of 173 judged. The gap is the honest measure of what is not implemented,
   // and any change to it has to be deliberate. The move from 58/154 to 65/161 was the sequence
   // work. The move from 65/161 (pass 65, mismatch 4, unsupported 92, skip 96) to 75/173 (pass
   // 75, mismatch 4, unsupported 94, skip 84) is the INTERVAL increment: the interval table, its
@@ -38,10 +38,20 @@ test "sqllogictest: ingested files are classified" {
   // refused explicitly instead of being skipped behind a diverged setup; and the remaining nine
   // skips are the temporal-range CTAS (`CREATE OR REPLACE TABLE ... range(DATE, DATE, INTERVAL)`
   // with TIMETZ later in the same file), not the INTERVAL type itself.
+  //
+  // The move to 80/173 (pass 80, mismatch 4, unsupported 89, skip 84) is `approx_quantile(x, p)`
+  // plus a bind-time `typeof`: the five steps of approx_quantile_decimal_scalar.test that do not
+  // also ask for a LIST now pass, and the sixth is refused by name
+  // (`approx_quantile with a list of percentiles`) instead of as "unexpected character '['".
+  // Mismatch is unchanged at 4, so nothing that used to pass regressed. Five steps left the
+  // `scalar function` bucket (71 -> 66 here; 65 -> 60 on main before the parent commit's
+  // timestamp fix). It reads 66 rather than 60 because the parent commit's timestamp-fraction
+  // fix moved six `equi_width_bins(timestamp ...)` steps into it from four parse buckets. See
+  // docs/HANDOFF.md for the exact-quantile deviation.
   inspect(
     report.passed,
     content=(
-      #|75
+      #|80
     ),
   )
   inspect(
@@ -53,7 +63,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|94
+      #|89
     ),
   )
   inspect(

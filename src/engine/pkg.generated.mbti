@@ -101,6 +101,7 @@ pub(all) enum AggFunc {
   Max
   Avg
   QuantileCont(Double)
+  ApproxQuantile(Double)
   ArgMax
   ArgMin
 }
@@ -436,6 +437,8 @@ pub(all) enum TokenKind {
   Comma
   LParen
   RParen
+  LBracket
+  RBracket
   Dot
   Star
   Plus

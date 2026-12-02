@@ -111,6 +111,18 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       BCase(bound_conditions, bound_results, bound_else, result_type)
     }
     Call(name~, args~) => {
+      // `typeof` is a property of the argument's TYPE, not of its data, so it is answered at bind
+      // time from the type the binder already decided. Folding it to a literal keeps it exact for
+      // every type the binder can name -- including DECIMAL(w,s), which has no Scalar to inspect --
+      // and costs nothing per row. It also keeps `typeof` and the engine's own reported schema
+      // from drifting apart, which is the point of the function.
+      if name.to_lower() == "typeof" {
+        if args.length() != 1 {
+          raise EngineError::Binder(message="typeof takes exactly one argument")
+        }
+        let inner = bind_expr(schema, args[0])
+        return BLiteral(Scalar::String(inner.bound_type().sql_name()), Varchar)
+      }
       let bound = args.map(a => bind_expr(schema, a))
       let types = bound.map(b => b.bound_type())
       BCall(name, bound, scalar_type(name, types))
@@ -159,23 +171,53 @@ fn find_in_schema(schema : Schema, name : String) -> Int32? {
 ///|
 /// The type an aggregate call produces, decided at bind time.
 fn aggregate_result_type(func : AggFunc, arg : BoundExpr?) -> LogicalType {
+  aggregate_result_type_from(
+    func,
+    match arg {
+      Some(inner) => Some(inner.bound_type())
+      None => None
+    },
+  )
+}
+
+///|
+/// The one rule for an aggregate's result type, shared by the binder and by the reference
+/// aggregate path.
+///
+/// Why shared: `execute_aggregate` carried a second copy of this match with a catch-all that used
+/// the ARGUMENT's type. That is right for MIN/MAX/ARG_MAX and wrong for QUANTILE_CONT, whose
+/// declared type is DOUBLE. Over an INTEGER column the reference path then labelled an
+/// interpolated DOUBLE as INTEGER and the value was lost on the way out -- `quantile_cont(x, 0.5)`
+/// over `(VALUES (5), (7), (9))` returned 0, and over DECIMAL returned NULL. Two switches that
+/// must agree are one switch.
+fn aggregate_result_type_from(
+  func : AggFunc,
+  arg_type : LogicalType?,
+) -> LogicalType {
   match func {
     AggFunc::Count => BigInt
     AggFunc::Avg => Double
     AggFunc::QuantileCont(_) => Double
+    // DuckDB's `approx_quantile` returns the argument's own type (a DECIMAL argument gives a
+    // DECIMAL result), and this implementation keeps the exact value, so it does here too.
+    AggFunc::ApproxQuantile(_) =>
+      match arg_type {
+        Some(type_) => type_
+        None => BigInt
+      }
     AggFunc::Sum =>
-      match arg {
-        Some(inner) =>
-          // Oracle-checked: SUM over an integer column is HUGEINT in DuckDB.
-          match inner.bound_type() {
+      match arg_type {
+        // Oracle-checked: SUM over an integer column is HUGEINT in DuckDB.
+        Some(type_) =>
+          match type_ {
             TinyInt | SmallInt | Integer | BigInt | HugeInt => HugeInt
             other => other
           }
         None => BigInt
       }
     _ =>
-      match arg {
-        Some(inner) => inner.bound_type()
+      match arg_type {
+        Some(type_) => type_
         None => BigInt
       }
   }

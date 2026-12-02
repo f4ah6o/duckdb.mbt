@@ -49,6 +49,29 @@ fn eval_aggregate(
       match argument {
         None => Scalar::Null
         Some(column) => {
+          // `quantile_cont` is declared to return DOUBLE, which is why the argument is converted to
+          // one. That is exact for FLOAT/DOUBLE and for integers up to 2^53; it cannot represent a
+          // DECIMAL(38,2), and collecting only the floating variants left
+          // `quantile_cont(decimal_col, 0.5)` returning NULL for a non-empty group -- a value that
+          // no computation produced, reported as an answer. The types this cannot convert exactly
+          // are refused by name instead; `approx_quantile` keeps the argument's exact type.
+          let convertible = match column.logical_type {
+            Null
+            | TinyInt
+            | SmallInt
+            | Integer
+            | BigInt
+            | HugeInt
+            | Float
+            | Double => true
+            _ => false
+          }
+          if !convertible {
+            raise EngineError::NotSupported(
+              feature="quantile_cont over " + column.logical_type.sql_name(),
+              detail="quantile_cont returns DOUBLE and does not convert this type to one; approx_quantile keeps the argument's exact type",
+            )
+          }
           let collected : Array[Double] = []
           for row in rows {
             if column.validity.is_valid(row) {
@@ -77,6 +100,46 @@ fn eval_aggregate(
                 sorted[low] + fraction * (sorted[low + 1] - sorted[low]),
               )
             }
+          }
+        }
+      }
+    AggFunc::ApproxQuantile(percentile) =>
+      match argument {
+        None => Scalar::Null
+        Some(column) => {
+          // SEMANTIC DEVIATION, stated loudly on purpose:
+          //
+          // DuckDB's `approx_quantile` is a t-digest sketch; its contract is an APPROXIMATE
+          // quantile, and it may differ from the exact one. This implementation returns the EXACT
+          // quantile -- sort the group, then interpolate at `p`, the definition `quantile_cont`
+          // uses -- and keeps the argument's type instead of forcing DOUBLE, so a DECIMAL argument
+          // produces the exact DECIMAL. The name still says "approx"; the answer is better than the
+          // name promises, and never worse, but it is not the sketch DuckDB computes, and a caller
+          // depending on DuckDB's exact sketch values or on the approximation's behaviour under
+          // ties must not assume they match. Recorded in docs/HANDOFF.md.
+          let ordered = match column.logical_type {
+            Null => true
+            type_ => type_.is_numeric()
+          }
+          if !ordered {
+            raise EngineError::NotSupported(
+              feature="approx_quantile over " + column.logical_type.sql_name(),
+              detail="only numeric arguments are implemented; the exact quantile needs an order this type does not have yet",
+            )
+          }
+          let collected : Array[Scalar] = []
+          for row in rows {
+            if column.validity.is_valid(row) {
+              let value = column.value_at(row)
+              if !value.is_null() {
+                collected.push(value)
+              }
+            }
+          }
+          if collected.is_empty() {
+            Scalar::Null
+          } else {
+            exact_quantile_scalar(collected, percentile, column.logical_type)
           }
         }
       }
@@ -449,25 +512,17 @@ pub fn execute_aggregate(
                 )
               }
             }
-            let type_ = match func {
-              AggFunc::Count => BigInt
-              AggFunc::Avg => Double
-              AggFunc::Sum =>
-                match arg {
-                  Some(inner) =>
-                    // Oracle-checked: SUM over an integer column is HUGEINT in DuckDB.
-                    match infer_expr_type(rel, inner) {
-                      TinyInt | SmallInt | Integer | BigInt | HugeInt => HugeInt
-                      other => other
-                    }
-                  None => BigInt
-                }
-              _ =>
-                match arg {
-                  Some(inner) => infer_expr_type(rel, inner)
-                  None => BigInt
-                }
-            }
+            // The result type comes from the same rule the binder uses. This match used to be a
+            // second copy whose catch-all took the argument's type, so QUANTILE_CONT over a
+            // non-DOUBLE column was labelled with the argument's type and its interpolated value
+            // was lost: 0 for an INTEGER column, NULL for a DECIMAL one.
+            let type_ = aggregate_result_type_from(
+              func,
+              match arg {
+                Some(inner) => Some(infer_expr_type(rel, inner))
+                None => None
+              },
+            )
             names.push(name)
             types.push(type_)
             data.push(values)
@@ -797,4 +852,108 @@ fn quick_sort(values : Array[Double], low : Int32, high : Int32) -> Unit {
   }
   quick_sort(values, low, j)
   quick_sort(values, i, high)
+}
+
+///|
+/// The exact quantile of `values` at `percentile`, returned at the values' own type.
+///
+/// Sort, then interpolate between the two neighbours, exactly as `quantile_cont` does. The
+/// difference is the return type: this is used by `approx_quantile`, whose DuckDB contract keeps
+/// the argument's type, so the interpolation is only performed when that type can hold the result.
+///
+/// An exact type (DECIMAL, integers) whose two neighbours differ has no value between them, so the
+/// call is refused rather than rounded: `approx_quantile(x, 0.5)` over `1, 2` as DECIMAL(1,0) has
+/// no DECIMAL answer at that scale, and silently returning 1 or 2 would be a quantile nobody asked
+/// for. Equal neighbours are exact and are returned.
+fn exact_quantile_scalar(
+  values : Array[Scalar],
+  percentile : Double,
+  logical_type : LogicalType,
+) -> Scalar raise EngineError {
+  let sorted = values.copy()
+  quantile_sort(sorted)
+  let n = sorted.length()
+  let position = percentile * (n - 1).to_double()
+  let low = position.to_int()
+  if low >= n - 1 {
+    return sorted[n - 1]
+  }
+  let fraction = position - low.to_double()
+  let left = sorted[low]
+  let right = sorted[low + 1]
+  if fraction == 0.0 {
+    return left
+  }
+  match (left, right) {
+    (Double(a), Double(b)) => Scalar::Double(a + fraction * (b - a))
+    (Float(a), Float(b)) =>
+      Scalar::Float(
+        Float::from_double(
+          a.to_double() + fraction * (b.to_double() - a.to_double()),
+        ),
+      )
+    _ =>
+      if compare_scalars(left, right) == 0 {
+        // Interpolating between two equal values is exact: the result is that value.
+        left
+      } else {
+        raise EngineError::NotSupported(
+          feature="approx_quantile between two distinct " +
+            logical_type.sql_name() +
+            " values",
+          detail="the exact quantile falls between them and this type cannot hold it; only a percentile that lands on a value, or between equal neighbours, is returned",
+        )
+      }
+  }
+}
+
+///|
+/// Stable merge sort of Scalars by `compare_scalars`; raises for a type this engine cannot order.
+///
+/// A sort that quietly treated an incomparable pair as equal would make the quantile depend on the
+/// order the rows happened to arrive in, so the error is propagated instead of swallowed. Merge
+/// sort rather than insertion sort because one group can hold a whole table.
+fn quantile_sort(values : Array[Scalar]) -> Unit raise EngineError {
+  let n = values.length()
+  if n <= 1 {
+    return
+  }
+  let buffer : Array[Scalar] = Array::make(n, values[0])
+  let mut width = 1
+  while width < n {
+    let mut start = 0
+    while start < n {
+      let middle = if start + width < n { start + width } else { n }
+      let end = if start + 2 * width < n { start + 2 * width } else { n }
+      let mut left = start
+      let mut right = middle
+      let mut out = start
+      while left < middle && right < end {
+        // `<= 0` keeps the left run first on ties, which is what makes this stable.
+        if compare_scalars(values[left], values[right]) <= 0 {
+          buffer[out] = values[left]
+          left = left + 1
+        } else {
+          buffer[out] = values[right]
+          right = right + 1
+        }
+        out = out + 1
+      }
+      while left < middle {
+        buffer[out] = values[left]
+        left = left + 1
+        out = out + 1
+      }
+      while right < end {
+        buffer[out] = values[right]
+        right = right + 1
+        out = out + 1
+      }
+      start = start + 2 * width
+    }
+    for i = 0; i < n; i = i + 1 {
+      values[i] = buffer[i]
+    }
+    width = width * 2
+  }
 }
