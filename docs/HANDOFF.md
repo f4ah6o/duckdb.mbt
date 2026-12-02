@@ -1,0 +1,85 @@
+# Handoff
+
+State of the correction plan, what was measured, and what the next session should do first.
+Everything here was verified at the commit named at the bottom; nothing is aspirational.
+
+## Where the plan stands
+
+| # | Item | State | Notes |
+|---|---|---|---|
+| 1 | Strict type and column-name comparison | done | recordings carry `DESCRIBE` schema; an observer reporting no types yields `UNSUPPORTED` |
+| 2 | Exact HUGEINT and DECIMAL | done | `BigInt`-backed; integer `SUM` returns HUGEINT; no path routes either through `Double` |
+| 3 | Per-statement differential verification | done | setup outcomes recorded and compared |
+| 4 | Comparator self-verification | done | ten injected faults, one control |
+| 5 | Unified oracle version | done | both lanes are DuckDB 2.0.1 |
+| 6 | Typed columnar storage | **partial** | predicate and aggregates unboxed; casts and unary still build a `Scalar` per row |
+| 7 | Independent binder | **partial** | names and types bound before execution; implicit casts still applied at runtime |
+| 8 | Logical and physical plans | done | `compile_physical` lowers; `optimize_physical` exists with an off-switch |
+| 9 | Pull-based vectorised execution | **partial** | scan/filter/limit honour a row budget; aggregates and sort materialise fully |
+| 10 | O(n log n) sort | done | stable merge sort |
+| 11 | SQLLogicTest ingestion | **partial** | 10 files; `SKIP` is still half the corpus |
+| 12 | Benchmark baseline | done | `benchmarks/baseline.json` |
+| 13 | CI stabilization | done | native failures proved to be a header mismatch; browser lanes required; macOS gap declared |
+| 14 | Documentation alignment | in progress | generated artefacts are current; prose is maintained by hand |
+
+## Measured results you can rely on
+
+| Change | Effect | Where |
+|---|---|---|
+| columnar predicate evaluation | 2.96x on `WHERE a % 3 = 0` | `BENCHMARKS.md` |
+| hash group table | 5.0x on `GROUP BY` | `BENCHMARKS.md` |
+| unboxed `SUM`/`AVG`/`MIN`/`MAX` | level with `count(*)` | `BENCHMARKS.md` |
+| stable merge sort | 283x on the worst case | `BENCHMARKS.md` |
+| table-backed scan | 560x on `LIMIT`, flat in table size | `BENCHMARKS.md` |
+| bounded filter | 528x on `WHERE ... LIMIT` | `BENCHMARKS.md` |
+
+## The failure that took three rounds, and why it is worth remembering
+
+`LIMIT` was slow. Three fixes were attempted and measured before one worked:
+
+1. a `LIMIT`-pushdown rule (no change),
+2. an optimizer with an off-switch (no change),
+3. a row budget threaded through execution (no change),
+4. **making the scan hold the table instead of a materialised relation** (560x).
+
+Each of the first three threaded a bound that arrived after the cost was already paid, because
+`plan_select` called `build_source`, which transposed every row before a physical plan existed.
+The negative results were kept in `BENCHMARKS.md` rather than deleted, and the third one named the
+cause precisely enough for the fourth to know where to look.
+
+## Do these next, in this order
+
+1. **Resumable scan.** The bounded filter re-reads overlapping prefixes because the scan cannot
+   resume mid-table. A cursor-based scan removes the overlap and is the last structural piece
+   before aggregates can stream without materialising their input.
+2. **Delete or replace the optimizer's only rule.** It is now subsumed by the table-backed scan
+   and cannot move a benchmark. A rule that cannot be measured should not stay in the tree
+   pretending to be an optimization. The off-switch and the equivalence test stay; they are what
+   item 8 asked for.
+3. **Widen SQLLogicTest.** `FROM (VALUES ...) v(x)` alone blocks 80 of 90 refusals; ten files is
+   a sample. `docs/UNSUPPORTED.md` is generated and ranked by leverage.
+4. **Finish removing boxing** from casts and unary operators.
+
+## Process lessons that cost real time
+
+- **Conflict resolution by keeping both sides loses functions.** Rebasing two branches that each
+  appended helpers silently dropped `build_plan_source` and `materialise_source`; the compiler
+  caught it, but only because something referenced them. Resolve hunk by hunk and read the result.
+- **Do not push to `main` directly, even to test the gate.** An empty commit reading
+  `test: direct push should be rejected` is on `main` because admins bypassed the PR requirement.
+  `enforce_admins` is now true and force-push is blocked, so it cannot be removed without a
+  bypass.
+- **Measure before believing a fix.** Two changes in this session were correct, verified, and
+  worthless. Both were reported as such, which is why the fourth attempt was aimed correctly.
+- **A skip is not a pass.** `SKIP` in the SQLLogicTest harness is excluded from the ratio and
+  reported separately; enabling `query R` turned six skips into real findings.
+
+## Verification commands
+
+```
+moon test --target js|wasm-gc|wasm|native
+node scripts/conformance.mjs        # regenerates both ratios in CONFORMANCE.md
+node scripts/unsupported_report.mjs # regenerates docs/UNSUPPORTED.md
+scripts/test_native_matched.sh      # native suite against matching libduckdb headers
+```
+
