@@ -74,6 +74,12 @@ fn main {
     measure(
       db, "filter_count", rows, "select count(*) as n from t where a % 3 = 0",
     )
+    measure(
+      db, "filter_gt", rows, "select count(*) as n from t where a > 50000",
+    )
+    measure(
+      db, "filter_mod", rows, "select count(*) as n from t where a % 3 = 0",
+    )
     measure(db, "aggregate", rows, "select b, count(*) as n from t group by b")
     // `count(*)` has no argument, so it cannot show the cost of evaluating one per group.
     measure(
