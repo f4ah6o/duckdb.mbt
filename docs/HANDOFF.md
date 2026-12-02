@@ -164,6 +164,23 @@ The attempt was reverted; the refusal (`streaming ORDER BY`) is correct until on
 done. The lesson is the same one the derived-table probe taught: a supported-looking shape is not
 the same as a supported path.
 
+### Item 6: why the cache may be the ceiling of this representation
+
+The typed-column cache removes the read cost. Removing the *representation* -- one `Scalar` per
+cell in `Table.rows` -- is a different change, and two measurements suggest it may not pay on its
+own:
+
+- `Column` is backed by `FixedArray`, which cannot grow, so appending an inserted row means
+  rebuilding that column: O(table) per INSERT, the same quadratic the cache already avoids by
+  rebuilding lazily.
+- Storing growable typed arrays and converting to `Column` on read costs an O(n) copy, and a copy
+  was measured as no cheaper than reading `Scalar` cells.
+
+So the next step is not "move the cache into the table". It is a column representation that
+supports **views** -- offset and length over a shared buffer -- so a read is neither a copy nor a
+per-cell variant match. That is the change item 6 is actually asking for, and it is larger than
+anything merged so far.
+
 ## Do these next, in this order
 
 1. **Resumable scan.** The bounded filter re-reads overlapping prefixes because the scan cannot
