@@ -388,12 +388,16 @@ fn keep_true_rows(mask : Column) -> Array[Int32] {
   }
   keep
 }
+
 ///|
 /// Resolve the FROM clause into something a plan can read.
 ///
 /// A table stays a table: only its name and schema are consulted here, so no rows are read until
 /// an operator asks for them. `VALUES` is not stored anywhere, so it is materialised as before.
-pub fn build_plan_source(db : Database, from : FromSource?) -> PlanSource raise EngineError {
+pub fn build_plan_source(
+  db : Database,
+  from : FromSource?,
+) -> PlanSource raise EngineError {
   match from {
     None => SourceRelation(Relation::unit(1))
     Some(TableRef(name~, ..)) =>
@@ -443,6 +447,7 @@ pub fn materialise_source(source : PlanSource, limit : Int32) -> Relation {
   }
 }
 
+///|
 /// Resolve `GROUP BY` items that name a select alias to the expression they stand for.
 ///
 /// `SELECT b % 2 AS f ... GROUP BY f` is accepted by DuckDB: the group key may reference an
