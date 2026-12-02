@@ -260,6 +260,30 @@ storage (`Table::row_at(i)`) built from `value_at`, which is slower per row than
 replaces. Since the streaming path is the one that must not materialise, this needs measuring
 before it is assumed acceptable.
 
+## `GROUP BY <expr>`: three layers, mapped, not finished
+
+Attempted twice and reverted both times, because each attempt made the published line worse
+(`mismatch` 5 -> 7) without a single new pass. What the attempts established:
+
+| Layer | Site | Change | Result |
+|---|---|---|---|
+| group keys | `aggregate.mbt:262` | evaluate any bound expression, not only `Column` | works |
+| select expression in a grouped query | `aggregate.mbt:416` | accept an expression that is constant within each group | works, but exposes layer 3 |
+| **`ORDER BY` in a grouped query** | **not yet read** | unknown | the actual blocker |
+
+Do not redo layers 1 and 2 blind; apply them, then read what `ORDER BY` does once the plan is
+aggregated (`plan.mbt:197-215`, `bind_sort_keys`). The failing statements are:
+
+```sql
+SELECT b % 2 AS f, SUM(a) FROM test GROUP BY f ORDER BY f;
+SELECT b % 2 AS f, SUM(a) FROM test GROUP BY f ORDER BY 1;
+SELECT b % 2 AS f, SUM(a) FROM test GROUP BY f ORDER BY b % 2;
+```
+
+The third fails with "ORDER BY references a column that is not in scope", which suggests the sort
+keys are bound against the pre-aggregation schema in one branch and the post-aggregation schema in
+another. Resolve that before touching the group-key code again.
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,
