@@ -389,13 +389,24 @@ test "list containment operators: @>, <@ and &&" {
     ),
     content="true|true|true",
   )
-  // A non-LIST operand is refused by name, which is also what makes the corpus's
-  // `select 'hello' && l1` a `statement error` rather than a false answer.
+  // A non-LIST operand is invalid SQL in DuckDB too, not a missing feature: measured on 2.0.1,
+  // `SELECT 'hello' && [1,2,3]` is a CONVERSION error ("Type VARCHAR with value 'hello' can't
+  // be cast to the destination type INTEGER[]") and `SELECT 1 && [2]` is a BINDER error. Both
+  // categories are rejections, which is what makes the corpus's `select 'hello' && l1` a
+  // `statement error` step.
   inspect(
-    grammar_refusal(db, "SELECT 'hello' && [1]").contains(
-      "list containment over a non-LIST operand",
-    ),
-    content="true",
+    match db.execute("SELECT 'hello' && [1, 2, 3]") {
+      Ok(_) => "executed"
+      Err(error) => error.category().name()
+    },
+    content="conversion",
+  )
+  inspect(
+    match db.execute("SELECT 1 && [2]") {
+      Ok(_) => "executed"
+      Err(error) => error.category().name()
+    },
+    content="binder",
   )
 }
 
@@ -496,5 +507,75 @@ test "named arguments: refused by name" {
   inspect(
     grammar_refusal(db, "SELECT histogram(1, bin_count := 2)"),
     content="named arguments is not supported: f(name := value) names a function parameter; this engine's functions have no parameter names to bind it to",
+  )
+}
+
+///|
+/// Three spellings DuckDB 2.0.1 accepts that the grammar used to reject, each measured
+/// against the pinned library: `COUNT()` with no argument, an unquoted STRUCT field name,
+/// and the `label: expr` select item.
+test "count(), unquoted struct fields and label: expr" {
+  let db = Database::new()
+  // COUNT() counts rows exactly like COUNT(*): 3 rows, then 1 and 2 in the two groups.
+  inspect(
+    text_of(run(db, "SELECT COUNT() FROM (VALUES (1), (2), (3)) t(i)")),
+    content="3",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT i, COUNT() FROM (VALUES (2), (3), (3)) t(i) GROUP BY i ORDER BY i",
+      ),
+    ),
+    content="2|1 ; 3|2",
+  )
+  // COUNT(DISTINCT) stays a parse error, as it is in DuckDB ("DISTINCT requires at
+  // least one argument").
+  match db.execute("SELECT COUNT(DISTINCT)") {
+    Ok(_) => fail("COUNT(DISTINCT) with no argument was accepted")
+    Err(error) => inspect(error.category() is Parser, content="true")
+  }
+  // {a: 1} and {'a': 1} are the same struct, in the written field order.
+  inspect(
+    text_of(run(db, "SELECT {a: 1, b: 2, 'c': 3}")),
+    content="{'a': 1, 'b': 2, 'c': 3}",
+  )
+  inspect(
+    text_of(run(db, "SELECT typeof({a: 1})")),
+    content="STRUCT(a INTEGER)",
+  )
+  // A reserved word is not a field name in either spelling; DuckDB rejects `{select: 1}`.
+  match db.execute("SELECT {select: 1}") {
+    Ok(_) => fail("a reserved word was accepted as a struct field name")
+    Err(error) => inspect(error.category() is Parser, content="true")
+  }
+  // `label: expr` names the column and covers the whole expression to its right.
+  inspect(text_of(run(db, "SELECT A:'a', B:'b'")), content="a|b")
+  inspect(text_of(run(db, "SELECT A:'a' || 'b'")), content="ab")
+  inspect(
+    run(
+      db, "SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c')",
+    )
+    |> text_of,
+    content="a/b/c/b/a",
+  )
+}
+
+///|
+/// Two constructs that stay REFUSED BY NAME, with the reason a half-implementation would
+/// answer a wrong value. Both are measured: 3 corpus steps for `t.*` and 2 for CREATE TYPE.
+test "qualified star and CREATE TYPE are refused by name, not guessed" {
+  let db = Database::new()
+  inspect(
+    grammar_refusal(db, "SELECT t1.* FROM t1").contains(
+      "qualified star expression",
+    ),
+    content="true",
+  )
+  inspect(
+    grammar_refusal(db, "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')").contains(
+      "CREATE TYPE",
+    ),
+    content="true",
   )
 }

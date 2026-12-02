@@ -12,6 +12,12 @@ pub fn binary_result_type(BinaryOp, LogicalType, LogicalType) -> LogicalType rai
 
 pub fn bind_expr(Schema, Expr) -> BoundExpr raise EngineError
 
+pub fn blob_compare(Bytes, Bytes) -> Int32
+
+pub fn blob_from_varchar(String) -> Bytes raise EngineError
+
+pub fn blob_text(Bytes) -> String
+
 pub fn build_plan_source(Database, FromSource?) -> PlanSource raise EngineError
 
 pub fn cast_scalar(Scalar, LogicalType, LogicalType) -> Scalar raise EngineError

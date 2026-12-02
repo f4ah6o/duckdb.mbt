@@ -7,9 +7,9 @@
   "corpus": {
     "files": 123,
     "judged": 2611,
-    "pass": 2543,
+    "pass": 2555,
     "mismatch": 0,
-    "unsupported": 68,
+    "unsupported": 56,
     "skip": 970
   },
   "rootCauses": [
@@ -154,27 +154,6 @@
       ]
     },
     {
-      "feature": "list containment over a non-LIST operand",
-      "casesUnlocked": 3,
-      "files": [
-        "list_has_any_and_has_all.test"
-      ],
-      "cases": [
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select 'hello' && l1 from tbl;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select 'hello' @> l1 from tbl;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select 'hello' <@ l1 from tbl;"
-        }
-      ]
-    },
-    {
       "feature": "qualified star expression",
       "casesUnlocked": 3,
       "files": [
@@ -235,24 +214,6 @@
       ]
     },
     {
-      "feature": "BLOB literal",
-      "casesUnlocked": 2,
-      "files": [
-        "test_format.test",
-        "test_printf.test"
-      ],
-      "cases": [
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{}', BLOB '\\x00hello')"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%s', BLOB '\\x01\\xa0')"
-        }
-      ]
-    },
-    {
       "feature": "CASE with a base expression",
       "casesUnlocked": 2,
       "files": [
@@ -271,42 +232,7 @@
       ]
     },
     {
-      "feature": "parse: expected )",
-      "casesUnlocked": 2,
-      "files": [
-        "path_join.test",
-        "variant_cast_stats.test"
-      ],
-      "cases": [
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c');"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.shredding_state FROM (SELECT stats(MAP {'k': n}::VARIANT) s FROM t LIMIT 1);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected a struct field name string",
-      "casesUnlocked": 2,
-      "files": [
-        "list_concat.test"
-      ],
-      "cases": [
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([{a: 1}, {a: 2}], [{a: 3}, {a: 4}])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([{a: 1}, {a: 2}], [{a: 3}, {a: 4}], [{a: 5}, {a: 6}])"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected TABLE",
+      "feature": "CREATE TYPE (ENUM and other user-defined types)",
       "casesUnlocked": 2,
       "files": [
         "list_unique.test",
@@ -337,19 +263,6 @@
       ]
     },
     {
-      "feature": "an aggregate with a second argument",
-      "casesUnlocked": 1,
-      "files": [
-        "test_avg.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg.test",
-          "sql": "SELECT AVG(1, 2, 3)"
-        }
-      ]
-    },
-    {
       "feature": "arg_max/arg_min with a count over tied keys",
       "casesUnlocked": 1,
       "files": [
@@ -376,19 +289,6 @@
       ]
     },
     {
-      "feature": "CAST to BLOB",
-      "casesUnlocked": 1,
-      "files": [
-        "list_where.test"
-      ],
-      "cases": [
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(['{a: 1}'::BLOB, '{a: 3}'::BLOB], [true, false])"
-        }
-      ]
-    },
-    {
       "feature": "DECIMAL modulo whose exact result needs more than 38 digits",
       "casesUnlocked": 1,
       "files": [
@@ -398,19 +298,6 @@
         {
           "file": "decimal_mod.test",
           "sql": "SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004"
-        }
-      ]
-    },
-    {
-      "feature": "equi_width_bins over VARCHAR and VARCHAR",
-      "casesUnlocked": 1,
-      "files": [
-        "binning.test"
-      ],
-      "cases": [
-        {
-          "file": "binning.test",
-          "sql": "SELECT equi_width_bins('a'::VARCHAR, 'z'::VARCHAR, 2, true)"
         }
       ]
     },
@@ -467,6 +354,19 @@
       ]
     },
     {
+      "feature": "parse: expected )",
+      "casesUnlocked": 1,
+      "files": [
+        "variant_cast_stats.test"
+      ],
+      "cases": [
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state FROM (SELECT stats(MAP {'k': n}::VARIANT) s FROM t LIMIT 1);"
+        }
+      ]
+    },
+    {
       "feature": "parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)",
       "casesUnlocked": 1,
       "files": [
@@ -489,19 +389,6 @@
         {
           "file": "select_star_like.test",
           "sql": "SELECT c2, c1 FROM ( SELECT * SIMILAR TO 'number(\\d+)' AS 'c\\1' FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end) )"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected an expression",
-      "casesUnlocked": 1,
-      "files": [
-        "test_count_star.test"
-      ],
-      "cases": [
-        {
-          "file": "test_count_star.test",
-          "sql": "SELECT i, COUNT() FROM integers GROUP BY i ORDER BY i"
         }
       ]
     },

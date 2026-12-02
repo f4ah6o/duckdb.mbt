@@ -600,6 +600,9 @@ fn cast_to_varchar(value : Scalar) -> Scalar raise EngineError {
     Bignum(v) => String(v.to_string())
     Decimal(unscaled, scale) =>
       String(decimal_canonical_string(unscaled, scale))
+    // A BLOB becomes the escaped text DuckDB's own `CAST(blob AS VARCHAR)` produces, which
+    // is also the text a BLOB cell, a format('{}', ...) argument and printf's %s write.
+    Blob(b) => String(blob_text(b))
     // A STRUCT becomes exactly the text a struct column displays, which is what DuckDB's
     // CAST to VARCHAR produces for a nested value: {'a': 1, 'b': x}.
     Struct(_) => String(value.to_duckdb_string())
@@ -816,7 +819,7 @@ pub fn cast_scalar(
     if target == from {
       return value
     }
-    return cast_from_unsigned(value, target)
+    return cast_from_unsigned(value, from, target)
   }
   // A temporal value converts to VARCHAR (its own display text), to its own type (identity), and
   // from VARCHAR through the one text parser in `temporal.mbt`. Every other destination -- a
@@ -876,10 +879,18 @@ pub fn cast_scalar(
         match value {
           Blob(b) => Blob(b)
           Null => Null
+          // VARCHAR is the ONE implemented source: DuckDB decodes its escape syntax
+          // (`\xHH`) into bytes. Every other source is a CONVERSION error in the oracle
+          // ("Unimplemented type for cast (INTEGER -> BLOB)"), which is also what the generic
+          // fallthrough below answers.
+          String(text) => Blob(blob_from_varchar(text))
           _ =>
-            raise EngineError::NotSupported(
-              feature="CAST to BLOB",
-              detail="string-to-blob encoding arrives with the BLOB work in P3",
+            raise EngineError::Conversion(
+              message="Unimplemented type for cast (" +
+                from.sql_name() +
+                " -> " +
+                target.sql_name() +
+                ")",
             )
         }
       Null | Unknown => reject_temporal(target)
@@ -1081,6 +1092,9 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
     (Struct(a), Struct(b)) => compare_struct_values(a, b)
     (Bool(a), Bool(b)) => if a == b { 0 } else if a { 1 } else { -1 }
     (String(a), String(b)) => compare_strings(a, b)
+    // BLOBs order bytewise, which is DuckDB's memcmp order: order by payload, never by the
+    // rendered text. The element rule is measured on 2.0.1 (see blob_compare).
+    (Blob(a), Blob(b)) => blob_compare(a, b)
     // DATE is days since 1970-01-01 and TIMESTAMP is microseconds since the same epoch, so the
     // stored integer IS the chronological order. Ordering these exactly is what LEAST/GREATEST
     // and ORDER BY need; routing them through the numeric projection would have answered a
@@ -1781,6 +1795,7 @@ fn cast_to_unsigned(
 /// `18446744073709551615::UBIGINT::VARCHAR` keeps all twenty digits.
 fn cast_from_unsigned(
   value : Scalar,
+  from : LogicalType,
   target : LogicalType,
 ) -> Scalar raise EngineError {
   let exact = match value {
@@ -1834,9 +1849,15 @@ fn cast_from_unsigned(
     | TimeNs
     | TimeTz => temporal_cast_refused(value, target.sql_name())
     Blob =>
-      raise EngineError::NotSupported(
-        feature="CAST to BLOB",
-        detail="string-to-blob encoding arrives with the BLOB work in P3",
+      // An unsigned integer is not a text value: DuckDB answers "Unimplemented type for cast
+      // (UBIGINT -> BLOB)" here, and so does this arm. A refusal by name would claim the
+      // conversion exists but is unported, which is not what the oracle says.
+      raise EngineError::Conversion(
+        message="Unimplemented type for cast (" +
+          from.sql_name() +
+          " -> " +
+          target.sql_name() +
+          ")",
       )
     Interval =>
       raise EngineError::NotSupported(

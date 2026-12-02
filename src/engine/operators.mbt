@@ -302,14 +302,26 @@ fn list_operator_result_type(
     (List(_), List(_)) => Boolean
     (List(_), Null) | (Null, List(_)) => Boolean
     (Null, Null) => Boolean
+    // A VARCHAR beside a LIST is the one pair DuckDB resolves: it picks the list overload and
+    // then fails to cast the text to the element type, which the oracle reports as a
+    // CONVERSION error. Measured on 2.0.1: `SELECT 'hello' && [1,2,3]` is "Conversion Error:
+    // Type VARCHAR with value 'hello' can't be cast to the destination type INTEGER[]". The
+    // value is not known at bind time, so this message names the types instead.
+    (Varchar, List(element)) | (List(element), Varchar) =>
+      raise EngineError::Conversion(
+        message="Type VARCHAR can't be cast to the destination type " +
+          LogicalType::List(element).sql_name(),
+      )
+    // Every other pair has no overload at all, which DuckDB reports as a binder error. That is
+    // a rejection of invalid SQL, not a missing feature: the operators themselves are
+    // implemented for LIST operands, so a `statement error` step is a correct rejection here.
     _ =>
-      raise EngineError::NotSupported(
-        feature="list containment over a non-LIST operand",
-        detail="operands are " +
+      raise EngineError::Binder(
+        message="No function matches the given name and argument types 'list containment(" +
           left.sql_name() +
-          " and " +
+          ", " +
           right.sql_name() +
-          "; DuckDB has no overload for this pair",
+          ")'. You might need to add explicit type casts.",
       )
   }
 }

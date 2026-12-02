@@ -1194,14 +1194,11 @@ fn fmt_coerce(value : Scalar) -> FmtArg raise EngineError {
     Temporal(kind~, value~, offset~) =>
       FmtArgString(temporal_display(kind, value, offset))
     Interval(iv) => FmtArgString(iv.to_text())
-    // A BLOB and a LIST also become VARCHAR in DuckDB, but through display renderers this
-    // engine has not pinned for that path. Refusing names the gap instead of printing a
-    // guessed spelling.
-    Blob(_) =>
-      raise EngineError::NotSupported(
-        feature="printf over BLOB",
-        detail="the BLOB display text is not pinned for the formatting path",
-      )
+    // A BLOB formats as its own display text, which is what DuckDB 2.0.1 does for both
+    // `format('{}', b)` and `printf('%s', b)`: the escaped bytes, never a quoted form.
+    Blob(b) => FmtArgString(blob_text(b))
+    // A LIST also becomes VARCHAR in DuckDB, but through a display renderer this engine has
+    // not pinned for that path. Refusing names the gap instead of printing a guessed spelling.
     List(_) =>
       raise EngineError::NotSupported(
         feature="printf over LIST",

@@ -271,6 +271,12 @@ fn comparable(left : LogicalType, right : LogicalType) -> Bool {
     bignum_comparable(left) && bignum_comparable(right)
   } else if left == Varchar && right == Varchar {
     true
+  } else if left == Blob && right == Blob {
+    // Two BLOBs compare bytewise, which is exactly what compare_scalars implements, so every
+    // comparison operator is exact. A BLOB beside a VARCHAR stays a binder error here: DuckDB
+    // implicitly casts the VARCHAR to BLOB (decoding its escapes), and this engine has no
+    // implicit string-to-type coercion, so the pair is not compared as text.
+    true
   } else if left == Uuid && right == Uuid {
     // A UUID orders by its natural unsigned 128-bit value, which is exactly what the stored
     // payload holds (see compare_scalars), so every comparison operator over two UUIDs is
