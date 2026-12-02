@@ -264,10 +264,10 @@ before it is assumed acceptable.
 
 | | start | now |
 |---|---|---|
-| pass | 36 | 55 |
+| pass | 36 | 58 |
 | judged | 129 | 154 |
 | skip | 128 | 103 |
-| mismatch | 5 | 5 |
+| mismatch | 5 | 4 |
 
 Two structural statements -- `CREATE TABLE AS SELECT` and `INSERT ... SELECT` -- account for
 seventeen of those passing steps. Eleven scalar functions, `range()`, `typeof` and date literals
