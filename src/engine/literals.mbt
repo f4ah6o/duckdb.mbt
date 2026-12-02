@@ -167,15 +167,19 @@ pub fn parse_numeric_literal(
 ) -> Result[(Scalar, LogicalType), EngineError] {
   if text.contains("e") || text.contains("E") {
     // An exponent literal is a floating-point literal in DuckDB too (1e3 is DOUBLE).
-    let value : Double = @str.parse_double(text) catch {
-      _ =>
+    //
+    // A magnitude above DOUBLE's range is INFINITY, not an error: DuckDB answers `Infinity` for
+    // `1e309` and for `1e1000`, and `typeof(1e1000)` is DOUBLE. `parse_double_text` applies that
+    // rule; MoonBit's own parser raises, which used to turn a valid literal into a refusal.
+    match parse_double_text(text) {
+      Some(value) => Ok((Scalar::Double(value), Double))
+      None =>
         return Err(
           EngineError::Conversion(
             message="could not parse numeric literal '" + text + "'",
           ),
         )
     }
-    Ok((Scalar::Double(value), Double))
   } else if text.contains(".") {
     // Oracle-checked: DuckDB types a plain decimal literal as DECIMAL(width, scale), where
     // width counts every digit written -- leading and trailing zeros included -- and scale

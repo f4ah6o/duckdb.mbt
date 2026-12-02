@@ -1191,3 +1191,67 @@ expression` (1690 cases, 7 files -- mostly the list operators), `scalar function
 `CAST to or from LIST` (58), `parse: expected a statement` (49), `parse: expected )` (45) and
 `parse: expected ]` (41). `docs/UNSUPPORTED.md` carries the full table.
 
+
+## Round 4 defect sweep: 26 handoffs closed, and the one pass it had to give up (2026-12-03)
+
+Every handoff this round minimised (`49-*` through `75-*`) was attacked, highest value first: the
+FALSE ACCEPTS first (the engine answering where DuckDB refuses), then the wrong values, then the
+refusals that should have been answers. Twenty-six of them are now fixed and moved to
+`docs/handoffs/fixed/` with a `Status:` line naming the rule derived, together with two earlier
+handoffs the same work unblocked by accident (`35-fractional-exponent-cast`, whose cause was the
+same string-to-integer grammar, and `40-hex-string-cast`, whose cause was the same missing
+destination range check). `scripts/check_handoffs.mjs` reports 74 expectations matching the
+oracle, 54 also passing through the engine and 20 still open.
+
+The defects were not 26 separate bugs. Five root causes account for nineteen of them:
+
+| Root cause | Handoffs | What the rule turned out to be |
+|---|---|---|
+| The string-to-integer cast used MoonBit's grammar and skipped the destination range check | 70, 35, 40 | DuckDB's grammar: a base prefix carries no sign, `0o` is not a prefix, an underscore cannot follow the prefix; then the exact decimal is rounded half away from zero and checked against the DESTINATION width |
+| A DOUBLE or DECIMAL conversion made two roundings | 57, 58, 59 | DECIMAL to DOUBLE parses the exact decimal text once; DOUBLE renders through DuckDB's own display rule, not `Double::to_string` |
+| A boolean context demanded BOOLEAN instead of coercing | 50, 51, 63, 75 | The context applies the ordinary CAST: a numeric predicate is truthiness, a VARCHAR one must be a BOOLEAN spelling, and an aggregate binds only for the overloads DuckDB declares |
+| The binder accepted a type or arity DuckDB has no overload for | 62, 71, 52, 60 | Duplicate STRUCT field names, `replace`'s single three-VARCHAR form, DECIMAL-to-integer range, and `round`'s unsigned overload set (UTINYINT..UINTEGER to BIGINT, UBIGINT to HUGEINT, UHUGEINT to DOUBLE) |
+| A star or a NULL in an expression position was handled by one rule where DuckDB has three | 49, 54, 67, 68 | `count(a.*)` is `count(*)`; an untyped NULL beside a LIST is an ordinary NULL comparison; `a.*` over a STRUCT column expands to its fields; EXCLUDE drops every match |
+
+The rest were single rules: `substring`'s argument range (61), the regex `\x{...}` check that
+overflowed Int32 before it ran (66), `ARRAY[...]` as a second list-literal spelling (55),
+`concat`'s LIST overload family (65), unnamed VALUES columns being `col0` (74), the LIST
+histogram sentinel being the empty list (73), a literal above DOUBLE's range being infinity
+(72), a fractional interval unit applying to the next smaller field in exact decimal
+arithmetic (69), and HUGEINT against UHUGEINT having no common integer type (53).
+
+### The two rules that a one-line fix would have got wrong
+
+**`HUGEINT % UHUGEINT` is a DOUBLE modulo.** The temptation is to widen to HUGEINT, which is what
+the engine did, and the value 2^127 then fails its own range check. UHUGEINT holds 0..2^128-1,
+whose signed holder would need 129 bits, so the pair has NO common integer type and DuckDB
+promotes to DOUBLE. `typeof(HUGEINT + UHUGEINT)`, `typeof(BIGINT + UHUGEINT)` and
+`typeof(INTEGER + UHUGEINT)` are all DOUBLE on 2.0.1, while `UBIGINT + UHUGEINT` stays UHUGEINT.
+The answer is `-0.0` and not `0.0`, because DOUBLE `%` is IEEE `fmod`, which keeps the
+dividend's sign on a zero remainder.
+
+**A fractional interval unit is not a truncation.** The fraction goes to the NEXT smaller field
+and the conversion rounds to the microsecond, half away from zero: `1.5 YEAR` is `1 year 6
+months` (the residual month fraction dropped), `1.5 MONTH` is `1 month 15 days` (30 days per
+month), `1.5 WEEK` is `10 days 12:00:00`, `-1.5 DAY` is `-1 day -12:00:00`, `1.9999999 SECOND` is
+`00:00:02` and `0.0000000009 DAY` is 78 microseconds (77.76 rounds up). Doing it on a Double
+would have lost the digits; the implementation keeps them as an exact scaled integer.
+
+### The pass this round gives up, and why it is honest
+
+`tests/sqllogictest/slt_expectations.json` moves pass 4353 -> 4351 and unsupported 3285 -> 3287,
+all of it in `array_length.test`, and the recorder needed
+`--allow-pass-drop=array_length.test`. The two steps are the `statement error` cases
+`array_length(ARRAY[1, 2, 3], 2)` and `array_length(ARRAY[1, 2, 3], 0)`. They used to be scored as
+PASS only because the engine could not PARSE `ARRAY[...]` at all: the rejection had nothing to do
+with the question the file asks, and the same parse error also refused the file's LEGAL
+`array_length(ARRAY[1, 2, 3], 1)`. Handoff 55 made `ARRAY[...]` parse, so the two steps are now
+refused for the honest reason -- `array_length`'s dimension argument is `Not implemented Error`
+in DuckDB 2.0.1 itself ("array_length for lists with dimensions other than 1 not implemented"),
+which is this harness's UNSUPPORTED bucket. A pass that was a parse error became the refusal
+DuckDB itself gives; `docs/UNSUPPORTED.md` records the `scalar function` bucket moving 740 -> 743
+and the `parse: expected :` bucket disappearing.
+
+Mismatch stayed 0 on the 366-file corpus on js, wasm-gc, wasm and native, and the fixed
+regression corpus stayed 71/71 on all four.
+

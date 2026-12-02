@@ -111,10 +111,32 @@ fn star_filter_indices(
 /// caught by the parser before expansion.
 fn expand_star_spec(
   names : Array[String],
+  types : Array[LogicalType],
   origins : Array[String]?,
   spec : StarSpec,
 ) -> Array[SelectItem] raise EngineError {
-  let candidates = star_candidates(names, origins, spec.qualifier)
+  // A qualified star names either a FROM item (`t.*`) or a STRUCT-typed column (`a.*`); DuckDB
+  // expands the latter into the struct's fields (measured on 2.0.1: `SELECT a.* FROM (VALUES
+  // ({'i': 1, 'j': 2})) t(a)` reports the columns i and j). A source wins when both exist, and a
+  // qualifier that is neither is DuckDB's "Referenced table ... not found!".
+  let candidate_result = match spec.qualifier {
+    Some(_) =>
+      Some(star_candidates(names, origins, spec.qualifier)) catch {
+        _ => None
+      }
+    None => Some(star_candidates(names, origins, spec.qualifier))
+  }
+  let candidates = match candidate_result {
+    Some(found) => found
+    None =>
+      match struct_star_fields(names, types, spec.qualifier) {
+        Some(fields) => return expand_struct_star(spec, fields)
+        None =>
+          // Not a source and not a struct column: rebuild DuckDB's own rejection, naming the
+          // qualifier, by asking the candidate rule once more for its error.
+          star_candidates(names, origins, spec.qualifier)
+      }
+  }
   let mut selected = star_filter_indices(names, candidates, spec.filter)
   // A star whose FILTER selects nothing is its own binder error in DuckDB ("Star expression ...
   // resulted in an empty set of columns"), even when another select item follows. An EXCLUDE
@@ -125,24 +147,25 @@ fn expand_star_spec(
     )
   }
   for excluded in spec.exclude {
-    match star_find_candidate(candidates, names, excluded) {
-      None =>
-        raise EngineError::Binder(
-          message="Column \"" +
-            excluded +
-            "\" in EXCLUDE list not found in " +
-            star_scope_name(spec.qualifier),
-        )
-      Some(index) => {
-        let kept : Array[Int32] = []
-        for candidate in selected {
-          if candidate != index {
-            kept.push(candidate)
-          }
-        }
-        selected = kept
+    // EXCLUDE removes EVERY column with that name, not the first one found. Measured on 2.0.1:
+    // `SELECT * EXCLUDE (i, j) FROM a(i,j,k), b(i,j,k)` reports two columns, k from a and k from
+    // b; dropping only the first source's `i` and `j` left four columns and four cells.
+    if star_find_candidate(candidates, names, excluded) is None {
+      raise EngineError::Binder(
+        message="Column \"" +
+          excluded +
+          "\" in EXCLUDE list not found in " +
+          star_scope_name(spec.qualifier),
+      )
+    }
+    let lower = excluded.to_lower()
+    let kept : Array[Int32] = []
+    for candidate in selected {
+      if names[candidate.to_int()].to_lower() != lower {
+        kept.push(candidate)
       }
     }
+    selected = kept
   }
   let items : Array[SelectItem] = []
   for index in selected {
@@ -294,10 +317,125 @@ fn star_scope_name(qualifier : String?) -> String {
 }
 
 ///|
+/// The STRUCT fields a qualified star expands when its qualifier names a COLUMN, or `None`.
+///
+/// DuckDB accepts `a.*` over a STRUCT-typed column and expands the struct's fields; over a
+/// column of any other type it answers "Cannot extract field from expression \"a.*\" because it
+/// is not a struct". Only a struct column resolves here, so that message is not invented.
+fn struct_star_fields(
+  names : Array[String],
+  types : Array[LogicalType],
+  qualifier : String?,
+) -> Array[StructField]? {
+  match qualifier {
+    None => None
+    Some(wanted) => {
+      let lower = wanted.to_lower()
+      let mut found : Array[StructField]? = None
+      for i = 0; i < names.length(); i = i + 1 {
+        if names[i].to_lower() == lower {
+          match types[i] {
+            Struct(fields) => found = Some(fields)
+            _ => ()
+          }
+        }
+      }
+      found
+    }
+  }
+}
+
+///|
+/// Expand `a.*` where `a` is a STRUCT column into one field read per field.
+///
+/// The modifiers see the FIELD names, which is what DuckDB does: over
+/// `STRUCT(i INTEGER, j INTEGER)`, `a.* EXCLUDE (i)` reports one column, j, and
+/// `a.* LIKE 'i'` reports i. The field reads are ordinary `a.field` expressions, so a field that
+/// is itself a struct contributes its nested value.
+fn expand_struct_star(
+  spec : StarSpec,
+  fields : Array[StructField],
+) -> Array[SelectItem] raise EngineError {
+  let names = fields.map(fn(field) { field.name })
+  let candidates : Array[Int32] = Array::makei(fields.length(), fn(i) { i })
+  let mut selected = star_filter_indices(names, candidates, spec.filter)
+  if spec.filter is Some(_) && selected.length() == 0 {
+    raise EngineError::Binder(
+      message="Star expression resulted in an empty set of columns",
+    )
+  }
+  for excluded in spec.exclude {
+    if star_find_candidate(candidates, names, excluded) is None {
+      raise EngineError::Binder(
+        message="Column \"" +
+          excluded +
+          "\" in EXCLUDE list not found in " +
+          star_scope_name(spec.qualifier),
+      )
+    }
+    let lower = excluded.to_lower()
+    let kept : Array[Int32] = []
+    for candidate in selected {
+      if names[candidate.to_int()].to_lower() != lower {
+        kept.push(candidate)
+      }
+    }
+    selected = kept
+  }
+  let source = match spec.qualifier {
+    Some(value) => value
+    None =>
+      raise EngineError::Internal(
+        message="a struct star reached expansion without a qualifier",
+      )
+  }
+  let items : Array[SelectItem] = []
+  for index in selected {
+    let field_name = names[index.to_int()]
+    let mut out_name = field_name
+    let mut expr : Expr = FieldAccess(
+      expr=Column(name=source, qualifier=None),
+      field=field_name,
+    )
+    for entry in spec.replace {
+      let (target, replacement) = entry
+      if target.to_lower() == field_name.to_lower() {
+        out_name = target
+        expr = replacement
+      }
+    }
+    for entry in spec.rename {
+      let (target, renamed) = entry
+      if target.to_lower() == field_name.to_lower() {
+        out_name = renamed
+      }
+    }
+    let final_name = match spec.as_name {
+      Some(template) => star_alias_name(template, spec.filter, field_name)
+      None => out_name
+    }
+    items.push(Item(expr~, as_name=Some(final_name)))
+  }
+  for entry in spec.replace {
+    let (target, _) = entry
+    if star_find_candidate(candidates, names, target) is None {
+      raise EngineError::Binder(
+        message="Column \"" +
+          target +
+          "\" in REPLACE list not found in " +
+          star_scope_name(spec.qualifier),
+      )
+    }
+  }
+  items
+}
+
+///|
 /// Expand every modified star in a select list. A list that becomes empty is an error, as it is
 /// in DuckDB ("SELECT list is empty after resolving * expressions!").
 fn expand_star_items(
   names : Array[String],
+  types : Array[LogicalType],
   origins : Array[String]?,
   items : Array[SelectItem],
 ) -> Array[SelectItem] raise EngineError {
@@ -308,7 +446,7 @@ fn expand_star_items(
   for item in items {
     match item {
       StarExpr(spec~) =>
-        for produced in expand_star_spec(names, origins, spec) {
+        for produced in expand_star_spec(names, types, origins, spec) {
           expanded.push(produced)
         }
       other => expanded.push(other)

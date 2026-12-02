@@ -1123,10 +1123,7 @@ fn aggregate_values_over_groups(
   // The argument column is evaluated once per query, not once per group. It used to be
   // re-evaluated inside the group loop, so 97 groups over 100 000 rows evaluated the whole
   // column 97 times -- the dominant cost of every grouped aggregate.
-  let argument_column : Column? = match arg {
-    Some(inner) => Some(eval_expr(rel, inner))
-    None => None
-  }
+  let argument_column : Column? = aggregate_argument_column(rel, arg)
   // `arg_max`/`arg_min` compare a second expression, so it is evaluated once here for the same
   // reason: the key does not depend on the group, only the chosen row does. `approx_top_k`'s `k`
   // and the one-argument aggregates leave this `None` and pay nothing.
@@ -1214,6 +1211,58 @@ fn aggregate_values_over_groups(
     }
   }
   values
+}
+
+///|
+/// Whether an aggregate argument is the star marker `a.*`.
+///
+/// The parser keeps `a.*` as a column reference named `*` carried with its qualifier, because
+/// `count(a.*)` is the ONE expression position where DuckDB accepts a qualified star. Every
+/// other aggregate rejects the marker in the binder, before any value is read.
+fn is_star_argument(expr : Expr) -> Bool {
+  match expr {
+    Column(name~, ..) => name == "*"
+    _ => false
+  }
+}
+
+///|
+/// The evaluated argument column of an aggregate, or `None` when the call has no argument.
+///
+/// `count(a.*)` contributes NO column: DuckDB answers it exactly as `count(*)` does (measured on
+/// 2.0.1: over a 1x3 cross join `count(t.*)` is 3, and over `(VALUES (1, NULL)) t(a, b)` it is 1
+/// -- the row count, not a count of non-NULL columns). Evaluating the marker as a column would
+/// have failed with a missing-column error instead.
+fn aggregate_argument_column(
+  rel : Relation,
+  arg : Expr?,
+) -> Column? raise EngineError {
+  match arg {
+    Some(inner) =>
+      if is_star_argument(inner) {
+        None
+      } else {
+        Some(eval_expr(rel, inner))
+      }
+    None => None
+  }
+}
+
+///|
+/// The TYPE of an aggregate's argument, or `None` when it has none (`COUNT(*)`, `COUNT(a.*)`).
+fn aggregate_argument_type(
+  rel : Relation,
+  arg : Expr?,
+) -> LogicalType? raise EngineError {
+  match arg {
+    Some(inner) =>
+      if is_star_argument(inner) {
+        None
+      } else {
+        Some(infer_expr_type(rel, inner))
+      }
+    None => None
+  }
 }
 
 ///|
@@ -1332,10 +1381,7 @@ pub fn execute_aggregate(
             // was lost: 0 for an INTEGER column, NULL for a DECIMAL one.
             let type_ = aggregate_result_type_from(
               func,
-              match arg {
-                Some(inner) => Some(infer_expr_type(rel, inner))
-                None => None
-              },
+              aggregate_argument_type(rel, arg),
             )
             names.push(name)
             types.push(type_)
@@ -1405,10 +1451,7 @@ pub fn execute_aggregate(
                 lifted_types.push(
                   aggregate_result_type_from(
                     lifted[i].func,
-                    match lifted[i].arg {
-                      Some(inner) => Some(infer_expr_type(rel, inner))
-                      None => None
-                    },
+                    aggregate_argument_type(rel, lifted[i].arg),
                   ),
                 )
                 per_group.push(

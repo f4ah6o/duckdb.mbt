@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 7638,
-    "pass": 4353,
+    "pass": 4351,
     "mismatch": 0,
-    "unsupported": 3285,
+    "unsupported": 3287,
     "skip": 3219
   },
   "rootCauses": [
@@ -6790,7 +6790,7 @@
     },
     {
       "feature": "scalar function",
-      "casesUnlocked": 740,
+      "casesUnlocked": 743,
       "files": [
         "arg_min_max_nulls_last.test",
         "array_inner_product.test",
@@ -6923,6 +6923,18 @@
         {
           "file": "array_length.test",
           "sql": "SELECT len(NULL)"
+        },
+        {
+          "file": "array_length.test",
+          "sql": "SELECT array_length(ARRAY[1, 2, 3], 1)"
+        },
+        {
+          "file": "array_length.test",
+          "sql": "SELECT array_length(ARRAY[1, 2, 3], 2)"
+        },
+        {
+          "file": "array_length.test",
+          "sql": "SELECT array_length(ARRAY[1, 2, 3], 0)"
         },
         {
           "file": "array_to_string.test",
@@ -13857,19 +13869,6 @@
         {
           "file": "type_literal.test",
           "sql": "SELECT INTEGER[] '[1,2,3]';"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected :",
-      "casesUnlocked": 1,
-      "files": [
-        "array_length.test"
-      ],
-      "cases": [
-        {
-          "file": "array_length.test",
-          "sql": "SELECT array_length(ARRAY[1, 2, 3], 1)"
         }
       ]
     },

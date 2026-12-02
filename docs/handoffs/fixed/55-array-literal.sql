@@ -1,5 +1,6 @@
 -- Handoff: array literal
--- The upstream case is recorded from DuckDB 2.0.1; this engine does not answer it yet.
+-- Status: fixed. `ARRAY[...]` is a second spelling of a list literal and now shares one element parser with `[...]`, so the two cannot disagree about grouping or the empty list. A bare `array` is a reserved word in DuckDB's grammar (`CREATE TABLE t(array INTEGER[])` is a syntax error there), so the bracket always belongs to the literal.
+-- Verified against the pinned oracle by scripts/check_handoffs.mjs, which now runs this query
 -- Why it is a real gap: DuckDB accepts ARRAY[...] as a list literal (the upstream file writes ARRAY['New York']); this engine reads ARRAY as a column name and fails to parse.
 -- Upstream case: test/sql/types/list/unnest_null_empty.test
 -- Pinned oracle: DuckDB 2.0.1 (commit 8d78114e90a53823803660bf821f6073ac87da8c).

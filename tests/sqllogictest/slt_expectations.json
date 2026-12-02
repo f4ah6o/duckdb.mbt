@@ -11,7 +11,7 @@
     {"name": "array_cross_product.test", "pass": 4, "mismatch": 0, "unsupported": 8, "skip": 8},
     {"name": "array_flatten.test", "pass": 1, "mismatch": 0, "unsupported": 1, "skip": 2},
     {"name": "array_inner_product.test", "pass": 2, "mismatch": 0, "unsupported": 3, "skip": 34},
-    {"name": "array_length.test", "pass": 7, "mismatch": 0, "unsupported": 2, "skip": 2},
+    {"name": "array_length.test", "pass": 5, "mismatch": 0, "unsupported": 4, "skip": 2},
     {"name": "array_size_mismatch_argument.test", "pass": 5, "mismatch": 0, "unsupported": 1, "skip": 10},
     {"name": "array_to_string.test", "pass": 1, "mismatch": 0, "unsupported": 6, "skip": 2},
     {"name": "avg_interval_large_count.test", "pass": 1, "mismatch": 0, "unsupported": 4, "skip": 0},
