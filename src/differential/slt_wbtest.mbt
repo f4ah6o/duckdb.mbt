@@ -663,6 +663,31 @@ test "sqllogictest: ingested files are classified" {
   // to say why. `exec_wbtest.mbt` pins the atomicity directly (a failed INSERT leaves the table
   // byte-identical, a failed CREATE OR REPLACE leaves the old table in place), which is where
   // the behaviour is verified.
+  //
+  // THE PATH FAMILY (PR #256) MOVES BOTH COUNTERS AND THE SKIP COLUMN. The merged tree measures
+  // pass 1940 -> 2030, mismatch 0, unsupported 564 -> 448, skip 1077 -> 1103 (judged 2504 ->
+  // 2478, total 3581 unchanged). parse_path, parse_filename, parse_dirname, parse_dirpath and
+  // path_join are implemented against the pinned oracle's own source and pinned case by case
+  // in path_wbtest.mbt: 116 refusals in parse_path.test and path_join.test become judged, 112
+  // of them passes (path_join.test keeps one refusal, by name).
+  //
+  // JUDGED FELL BY 26, AND THAT IS A CORRECTION RATHER THAN LOST COVERAGE. parse_path.test
+  // carries `require notwindows` and parse_path_windows.test carries `require windows`, and
+  // the two assert OPPOSITE answers for the same `system` separator because `system` is the
+  // FILE SYSTEM's separator: exactly one of them can hold on a given platform, so judging both
+  // forces rows to be mismatches no implementation can avoid. DuckDB's own runner aborts the
+  // rest of a file at an unmet `require`, and the generator now does the same (unmet_require in
+  // scripts/generate_slt_corpus.py) while keeping every step as a counted SKIP, so the file's
+  // 35 steps are all still present and cumulative.json is unchanged.
+  //
+  // THE 4 PASSES THAT FILE LOSES WERE NEVER EVIDENCE. They are its four zero-argument
+  // `statement error` steps, and this harness counts ANY error as satisfying one (the
+  // StatementError arm of run_slt_file), so a NotSupported refusal of the whole function was
+  // being scored as a passing error. Those steps, the file's 18 passes and the 4 rows that
+  // would have become mismatches are all unattainable on this POSIX platform. The drop is
+  // therefore recorded as the one named exception
+  // (`--allow-pass-drop=parse_path_windows.test`) instead of being hidden by widening the
+  // recorder's rule, which is being corrected separately.
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
   // pass 178, mismatch 0, unsupported 13, skip 66 (judged 191). The merged tree measures pass
   // 179, mismatch 0, unsupported 12, skip 66 (judged 191). The one judgeable step the branch

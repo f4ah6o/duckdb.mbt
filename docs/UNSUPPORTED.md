@@ -10,13 +10,12 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2504 pass=1940 mismatch=0 unsupported=564 skip=1077
+SQLLOGICTEST judged=2478 pass=2030 mismatch=0 unsupported=448 skip=1103
 SLTCORPUS files=123
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `scalar function: path parsing` | 116 | 3 | `SELECT * FROM (VALUES (parse_path('path/to/file.csv', 'system')), (parse_path('path/to/file.csv\file2.csv', 'both_slash')), (parse_path('path/to/file.csv', 'for` |
 | `scalar function` | 84 | 9 | `SELECT s, HASH(s) FROM structs` |
 | `scalar function: decimal division` | 41 | 1 | `SELECT decimal_division(10.00, 4.00);` |
 | `arithmetic over HUGEINT or DECIMAL` | 35 | 6 | `SELECT '0.1'::DECIMAL + '0.1'::DECIMAL` |
@@ -86,7 +85,7 @@ SLTCORPUS files=123
 
 ## How to read this
 
-judged=2504, of which 564 were refused. 1077 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2478, of which 448 were refused. 1103 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

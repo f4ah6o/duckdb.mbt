@@ -189,7 +189,7 @@
     {
       "name": "parse_path_windows.test",
       "steps": 35,
-      "queries": 22
+      "queries": 0
     },
     {
       "name": "path_join.test",

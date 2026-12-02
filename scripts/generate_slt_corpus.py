@@ -19,6 +19,9 @@ Deliberately narrow, and the narrowness is reported rather than hidden:
     collection token, a `!` removal, a variable reference) keeps its directive and body as
     SKIP steps carrying the reason, so no value list is guessed and no step disappears.
   - directives (require, skipif, mode, halt, restart) become SKIP with the directive name
+  - a `require windows` / `require notwindows` directive this platform cannot satisfy skips
+    the rest of its file, exactly as DuckDB's runner does (see unmet_require); the steps stay
+    in the corpus as counted SKIPs, so a file never loses steps
   - a statement whose upstream text is NOT the text DuckDB renders may be replaced from
     `oracle_text_overrides.json`, an explicit ledger recorded from libduckdb itself; the
     generator refuses an override whose `upstream_rows` no longer match the committed file
@@ -65,6 +68,56 @@ LOOP_HOLDS = {
         "select-list alias shadows the FROM column; see docs/handoffs/"
         "38-select-alias-shadows-input.sql",
 }
+
+
+# The platform this engine implements, which decides whether a `require <platform>` directive is
+# satisfied. POSIX is not a preference: the pinned oracle is a POSIX build, `system` in the path
+# functions means that build's separator, and DuckDB's own runner treats a `require` directive as
+# "skip the rest of this file unless the requirement holds".
+ENGINE_PLATFORM = "posix"
+
+
+def unmet_require(directive):
+    """The platform requirement this file cannot satisfy, or None.
+
+    DuckDB's runner aborts the rest of a file at an unmet `require`. Judging the rest anyway is
+    not extra coverage: parse_path.test (`require notwindows`) and parse_path_windows.test
+    (`require windows`) assert OPPOSITE answers for the same `system` separator, because it is
+    the file system's own separator. Exactly one of them can hold on a given platform, so
+    judging both would record the other file's rows as mismatches against an expectation no
+    implementation on this platform can satisfy -- a MISMATCH is a defect, so that is not a
+    number this corpus may report.
+
+    Only the two platform tokens are interpreted. `require parquet` and friends ask DuckDB's
+    runner to load an extension; that is a different requirement this harness does not model,
+    so those directives keep their one skip step and the rest of the file is still judged.
+    """
+    parts = directive.split()
+    if len(parts) != 2:
+        return None
+    token = parts[1]
+    if token == "windows":
+        return token if ENGINE_PLATFORM != "windows" else None
+    if token == "notwindows":
+        return token if ENGINE_PLATFORM == "windows" else None
+    return None
+
+
+def apply_platform_require(steps):
+    """Turn every step AFTER an unmet platform `require` into a SKIP, as DuckDB's runner does.
+
+    The step COUNT is preserved -- one skip per step, never fewer -- because cumulative.json is
+    append-only and asserts each file's step count: dropping the steps would make the corpus
+    look smaller instead of inapplicable, and a shrunken file could hide a deleted case.
+    """
+    for index, step in enumerate(steps):
+        if step.get("kind") != "skip" or not step.get("unmet_require"):
+            continue
+        reason = step["reason"]
+        return steps[: index + 1] + [
+            {"kind": "skip", "reason": reason} for _ in steps[index + 1 :]
+        ]
+    return steps
 
 
 def parse_loop_directive(stripped):
@@ -268,14 +321,28 @@ def parse_file(path):
             frames.pop()
             i += 1
             continue
-        # Any other directive (require, skipif, mode, halt, restart, loop, ...) is recorded as a
+        # A `require <platform>` this platform cannot satisfy skips the rest of the file, the
+        # way DuckDB's runner does; the reason names the platform so the skip column is
+        # readable rather than a bare "require".
+        if first == "require":
+            unmet = unmet_require(stripped)
+            reason = "require"
+            if unmet:
+                reason = (
+                    "require " + unmet + ": not applicable on the "
+                    + ENGINE_PLATFORM + " platform this engine implements"
+                )
+            add({"kind": "skip", "reason": reason, "unmet_require": unmet})
+            i += 1
+            continue
+        # Any other directive (skipif, mode, halt, restart, loop, ...) is recorded as a
         # skip for the whole file: silently ignoring it would run statements under conditions the
         # file said to skip.
         add({"kind": "skip", "reason": first})
         i += 1
     if frames:
         sys.exit(str(path) + ": unterminated " + str(len(frames)) + " loop(s)")
-    return expand_steps(root, {}, LOOP_HOLDS.get(path.name))
+    return apply_platform_require(expand_steps(root, {}, LOOP_HOLDS.get(path.name)))
 
 
 def moonbit_string(value):
