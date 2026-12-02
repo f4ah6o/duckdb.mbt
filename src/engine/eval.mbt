@@ -310,7 +310,9 @@ fn eval_arith_scalar(
       Add => a + b
       Subtract => a - b
       Multiply => a * b
-      // IEEE-754 division: 1.0 / 0.0 is infinity, not an error; DuckDB agrees.
+      // IEEE-754 division: 1.0 / 0.0 is infinity, not an error; DuckDB agrees for both floating
+      // and DECIMAL operands (oracle-checked: `(1.00/0.00)::varchar` is `inf`). Integer `//` and
+      // `%` by zero are a different operator and do raise.
       Divide => a / b
       Modulo =>
         if b == 0.0 {
@@ -328,6 +330,8 @@ fn eval_arith_scalar(
     }
   } else if result_type == UHugeInt {
     eval_arith_uhugeint(op, left, right)
+  } else if result_type == HugeInt {
+    eval_arith_hugeint(op, left, right)
   } else if result_type == UBigInt {
     eval_arith_ubigint(op, left, right)
   } else if result_type == UTinyInt ||
@@ -391,7 +395,7 @@ fn eval_arith_scalar(
       _ =>
         raise EngineError::Internal(message="unreachable arithmetic operator")
     }
-    Int(value)
+    Int(integer_range_checked(value, result_type))
   }
 }
 
@@ -541,7 +545,7 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
       // Typed fast path first: no Scalar is constructed per cell. It declines any shape it
       // does not cover, and the generic path below stays for exactly those shapes rather than
       // being deleted -- an honest fallback, not a forgotten one.
-      match binary_column_fast(op, l, r) {
+      match binary_column_fast(op, l, r, result_type) {
         Some(column) => column
         None => {
           let values : Array[Scalar] = []
@@ -643,6 +647,71 @@ fn uhugeint_operand(value : Scalar) -> @big.BigInt raise EngineError {
     _ =>
       raise EngineError::Binder(
         message="arithmetic on a non-integer value in an unsigned expression",
+      )
+  }
+}
+
+///|
+/// Exact checked 128-bit signed arithmetic on HUGEINT.
+///
+/// DuckDB raises an out-of-range error instead of wrapping, so every result is checked against
+/// [-2^127, 2^127-1]. `(-2^127) % -1` is 0: the modulo is computed without forming the
+/// overflowing quotient, which is the same rule the 32- and 64-bit paths implement.
+fn eval_arith_hugeint(
+  op : BinaryOp,
+  left : Scalar,
+  right : Scalar,
+) -> Scalar raise EngineError {
+  let a = hugeint_operand(left)
+  let b = hugeint_operand(right)
+  let zero = @big.BigInt::from_int64(0L)
+  let value = match op {
+    Add => a.add(b)
+    Subtract => a.sub(b)
+    Multiply => a.mul(b)
+    IntDivide =>
+      if b.compare(zero) == 0 {
+        raise EngineError::InvalidInput(message="division by zero")
+      } else {
+        a.div(b)
+      }
+    Modulo =>
+      if b.compare(zero) == 0 {
+        raise EngineError::InvalidInput(message="division by zero")
+      } else {
+        a.mod(b)
+      }
+    _ =>
+      raise EngineError::Internal(
+        message="unreachable signed 128-bit arithmetic operator",
+      )
+  }
+  if value.compare(hugeint_min_value()) < 0 ||
+    value.compare(hugeint_max_value()) > 0 {
+    raise EngineError::InvalidInput(
+      message="out of range: overflow in HUGEINT arithmetic",
+    )
+  }
+  HugeInt(value)
+}
+
+///|
+/// The exact integer a HUGEINT arithmetic operand contributes.
+fn hugeint_operand(value : Scalar) -> @big.BigInt raise EngineError {
+  match value {
+    HugeInt(v) => v
+    Int(i) => @big.BigInt::from_int64(i)
+    UHugeInt(v) =>
+      if v.compare(hugeint_max_value()) > 0 {
+        raise EngineError::InvalidInput(
+          message="out of range: unsigned value above HUGEINT's maximum in signed arithmetic",
+        )
+      } else {
+        v
+      }
+    _ =>
+      raise EngineError::Binder(
+        message="arithmetic on a non-integer value in a HUGEINT expression",
       )
   }
 }

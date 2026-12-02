@@ -13,6 +13,7 @@ fn binary_column_fast(
   op : BinaryOp,
   left : Column,
   right : Column,
+  result_type : LogicalType,
 ) -> Column? raise EngineError {
   // An unsigned width is never computed by the typed integer path: that path returns an INTEGER
   // column with the raw 64-bit result, while UINT8/UINT16/UINT32 arithmetic must be range-checked
@@ -23,13 +24,13 @@ fn binary_column_fast(
   match (left.kind, right.kind) {
     (Flat(ColumnData::Int32(a)), Flat(ColumnData::Int32(b))) =>
       if integer_op_supported(op) {
-        Some(int32_binary(op, left, right, a, b))
+        Some(int32_binary(op, left, right, a, b, result_type))
       } else {
         None
       }
     (Flat(ColumnData::Int64(a)), Flat(ColumnData::Int64(b))) =>
       if integer_op_supported(op) {
-        Some(int64_binary(op, left, right, a, b))
+        Some(int64_binary(op, left, right, a, b, result_type))
       } else {
         None
       }
@@ -134,6 +135,7 @@ fn int32_binary(
   right : Column,
   a : FixedArray[Int32],
   b : FixedArray[Int32],
+  result_type : LogicalType,
 ) -> Column raise EngineError {
   let n = left.row_count()
   let validity = binary_validity(left, right)
@@ -156,10 +158,25 @@ fn int32_binary(
   } else {
     let data = FixedArray::make(n, 0)
     for i = 0; i < n; i = i + 1 {
-      data[left.offset + i] = match op {
-        Add => a[left.offset + i] + b[right.offset + i]
-        Subtract => a[left.offset + i] - b[right.offset + i]
-        Multiply => a[left.offset + i] * b[right.offset + i]
+      // The 32-bit payload is widened to 64 bits for the operation and then checked against the
+      // RESULT type's range: DuckDB raises an out-of-range error instead of wrapping
+      // (1819832341 - (-2039202523) overflows INTEGER), and that error is what TRY sees as NULL.
+      let value = match op {
+        Add =>
+          checked_add(
+            a[left.offset + i].to_int64(),
+            b[right.offset + i].to_int64(),
+          )
+        Subtract =>
+          checked_sub(
+            a[left.offset + i].to_int64(),
+            b[right.offset + i].to_int64(),
+          )
+        Multiply =>
+          checked_mul(
+            a[left.offset + i].to_int64(),
+            b[right.offset + i].to_int64(),
+          )
         Modulo =>
           if b[right.offset + i] == 0 {
             // Oracle-checked: integer modulo by zero is an error in DuckDB 2.x, not NULL.
@@ -168,9 +185,9 @@ fn int32_binary(
             b[right.offset + i].to_int64() == -1L {
             // INT32_MIN % -1 is 0, but the remainder would use a 32-bit idiv on x86-64 and
             // raise SIGFPE. See the INT64_MIN modulo -1 note in eval.mbt.
-            0
+            0L
           } else {
-            a[left.offset + i] % b[right.offset + i]
+            a[left.offset + i].to_int64() % b[right.offset + i].to_int64()
           }
         _ =>
           raise EngineError::NotSupported(
@@ -178,9 +195,10 @@ fn int32_binary(
             detail="the typed fast path covers comparisons, Add, Subtract, Multiply, Modulo and Divide only; the generic path handles the rest",
           )
       }
+      data[left.offset + i] = integer_range_checked(value, result_type).to_int()
     }
     {
-      logical_type: Integer,
+      logical_type: result_type,
       kind: ColumnKind::Flat(ColumnData::Int32(data)),
       validity,
       offset: 0,
@@ -196,6 +214,7 @@ fn int64_binary(
   right : Column,
   a : FixedArray[Int64],
   b : FixedArray[Int64],
+  result_type : LogicalType,
 ) -> Column raise EngineError {
   let n = left.row_count()
   let validity = binary_validity(left, right)
@@ -219,9 +238,9 @@ fn int64_binary(
     let data = FixedArray::make(n, 0L)
     for i = 0; i < n; i = i + 1 {
       data[left.offset + i] = match op {
-        Add => a[left.offset + i] + b[right.offset + i]
-        Subtract => a[left.offset + i] - b[right.offset + i]
-        Multiply => a[left.offset + i] * b[right.offset + i]
+        Add => checked_add(a[left.offset + i], b[right.offset + i])
+        Subtract => checked_sub(a[left.offset + i], b[right.offset + i])
+        Multiply => checked_mul(a[left.offset + i], b[right.offset + i])
         Modulo =>
           if b[right.offset + i] == 0L {
             raise EngineError::InvalidInput(message="division by zero")
@@ -241,7 +260,7 @@ fn int64_binary(
       }
     }
     {
-      logical_type: BigInt,
+      logical_type: result_type,
       kind: ColumnKind::Flat(ColumnData::Int64(data)),
       validity,
       offset: 0,

@@ -147,6 +147,7 @@ pub(all) enum BoundExpr {
   BBinary(BinaryOp, BoundExpr, BoundExpr, LogicalType)
   BCast(BoundExpr, LogicalType)
   BTryCast(BoundExpr, LogicalType)
+  BTry(BoundExpr, LogicalType)
   BIsNull(BoundExpr, Bool)
   BIsDistinct(BoundExpr, BoundExpr, Bool)
   BNullIf(BoundExpr, BoundExpr, LogicalType)

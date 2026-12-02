@@ -23,6 +23,8 @@ pub(all) enum BoundExpr {
   BCast(BoundExpr, LogicalType)
   /// `TRY_CAST`: a cast that answers NULL where the conversion fails.
   BTryCast(BoundExpr, LogicalType)
+  /// `TRY(expr)`: the inner expression's value, or NULL where a runtime value error occurred.
+  BTry(BoundExpr, LogicalType)
   BIsNull(BoundExpr, Bool)
   /// `a IS [NOT] DISTINCT FROM b`. The flag is true for the NOT spelling, matching IsNull's.
   BIsDistinct(BoundExpr, BoundExpr, Bool)
@@ -69,6 +71,7 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BBinary(_, _, _, type_) => type_
     BCast(_, type_) => type_
     BTryCast(_, type_) => type_
+    BTry(_, type_) => type_
     BIsNull(_, _) => Boolean
     BIsDistinct(_, _, _) => Boolean
     BNullIf(_, _, type_) => type_
@@ -202,6 +205,23 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       BList(bound, LogicalType::List(inner))
     }
     Call(name~, args~) => {
+      // `TRY(expr)` is an error-to-NULL wrapper, not a scalar function: it needs the inner
+      // expression's runtime failures, which only an execution node can intercept. Catching
+      // here also keeps the refusal for an unimplemented inner construct honest -- TRY must
+      // never turn a missing feature into a plausible NULL.
+      if name.to_lower() == "try" {
+        if args.length() != 1 {
+          raise EngineError::Binder(message="try takes exactly one argument")
+        }
+        let inner = bind_expr(schema, args[0])
+        if inner.contains_sequence() {
+          raise EngineError::NotSupported(
+            feature="TRY(expr) over a sequence-advancing expression",
+            detail="TRY evaluates its argument per row, and re-evaluating nextval/currval would advance the sequence a different number of times than DuckDB",
+          )
+        }
+        return BTry(inner, inner.bound_type())
+      }
       // `NULLIF(a, b)` is defined as `CASE WHEN a = b THEN NULL ELSE a END`, but the
       // comparison is the ordinary three-valued equality, so `NULLIF(1, NULL)` is 1 and
       // `NULLIF(NULL, 1)` is NULL without a second rule. Its result type is the FIRST
@@ -913,6 +933,41 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       }
       column_from_scalars(target, values)
     }
+    BTry(inner, type_) => {
+      let rows = rel.row_count
+      let out : Array[Scalar] = Array::make(rows, Scalar::Null)
+      // Evaluate the inner expression ONE ROW AT A TIME so an error on one row does not NULL the
+      // others: in test_try_filter the erroring BIGINT row must be filtered out while the NULL
+      // rows remain NULL. A single-row relation reuses the ordinary evaluator instead of a
+      // second per-row expression walker, which keeps TRY's value semantics identical to the
+      // un-wrapped expression's.
+      for i = 0; i < rows; i = i + 1 {
+        let columns : Array[Column] = Array::makei(rel.columns.length(), fn(c) {
+          column_from_scalars(rel.types[c], [rel.columns[c].value_at(i)])
+        })
+        // Built as a struct rather than through Relation::from_columns: a query with no FROM
+        // has no columns but still has one row, and from_columns would derive row_count 0.
+        let single : Relation = {
+          names: rel.names,
+          types: rel.types,
+          columns,
+          row_count: 1,
+        }
+        // Only a runtime VALUE failure becomes NULL. NotSupported/Internal/Binder propagate:
+        // answering NULL for an unimplemented construct would dress a missing feature as a
+        // value, which is exactly what TRY_CAST already refuses to do.
+        let value : Scalar? = Some(eval_bound(single, inner).value_at(0)) catch {
+          EngineError::Conversion(_) => None
+          EngineError::InvalidInput(_) => None
+          error => raise error
+        }
+        match value {
+          Some(v) => out[i] = v
+          None => ()
+        }
+      }
+      column_from_scalars(type_, out)
+    }
     BUnary(op, operand, type_) => {
       // DuckDB refuses to negate an unsigned value even when it is zero: the result would leave
       // the type's range, and there is no negative zero in an integer type. This is a value
@@ -940,6 +995,7 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
             eval_bound(rel, left),
             value,
             true,
+            type_,
           )
           match constant {
             Some(column) => Some(column)
@@ -955,7 +1011,7 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
         None => {
           let l = eval_bound(rel, left)
           let r = eval_bound(rel, right)
-          match binary_column_fast(op, l, r) {
+          match binary_column_fast(op, l, r, type_) {
             Some(column) => column
             None => {
               let values : Array[Scalar] = []
@@ -1134,7 +1190,8 @@ fn arithmetic_column_int(
   column : Column,
   literal : Int64,
   literal_on_right : Bool,
-) -> Column? {
+  result_type : LogicalType,
+) -> Column? raise EngineError {
   if !literal_on_right {
     // Integer subtraction, division and modulo are not commutative, and a left-hand literal is
     // rare enough that the general path can keep it.
@@ -1150,17 +1207,20 @@ fn arithmetic_column_int(
       let out = Array::makei(n, fn(_) { 0 })
       for i = 0; i < n; i = i + 1 {
         let cell = values[i].to_int64()
-        out[i] = match op {
-          Add => (cell + literal).to_int()
-          Subtract => (cell - literal).to_int()
-          Multiply => (cell * literal).to_int()
-          Modulo => (cell % literal).to_int()
+        // The constant path must apply the same range check as the general path: a wrapped
+        // INT32 result here would be a plausible wrong value (and TRY would not see an error).
+        let value = match op {
+          Add => checked_add(cell, literal)
+          Subtract => checked_sub(cell, literal)
+          Multiply => checked_mul(cell, literal)
+          Modulo => if literal == 0L { return None } else { cell % literal }
           _ => return None
         }
+        out[i] = integer_range_checked(value, result_type).to_int()
       }
       Some(
         Column::from_data_with_validity(
-          Integer,
+          result_type,
           ColumnData::Int32(FixedArray::from_array(out)),
           window_validity(column, n),
         ),
@@ -1201,6 +1261,7 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
     BBinary(_, left, right, _) =>
       left.contains_sequence() || right.contains_sequence()
     BCast(inner, _) | BTryCast(inner, _) => inner.contains_sequence()
+    BTry(inner, _) => inner.contains_sequence()
     BIsNull(inner, _) => inner.contains_sequence()
     BIsDistinct(left, right, _) =>
       left.contains_sequence() || right.contains_sequence()

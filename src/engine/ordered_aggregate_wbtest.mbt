@@ -235,16 +235,9 @@ test "an aggregate inside a scalar expression is evaluated on its result" {
   ignore(run(db, "create table lifted(x integer)"))
   ignore(run(db, "insert into lifted values (1), (2), (3)"))
   inspect(text_of(run(db, "select abs(sum(x)) from lifted")), content="6")
-  // The lift exposes the real remaining gap rather than hiding behind a blanket refusal: SUM
-  // over an integer column is HUGEINT, and only 64-bit integer arithmetic is implemented.
-  match db.execute("select sum(x) + 1 from lifted") {
-    Ok(_) => fail("arithmetic over HUGEINT must not be answered")
-    Err(error) =>
-      inspect(
-        error.message().contains("arithmetic over HUGEINT or DECIMAL"),
-        content="true",
-      )
-  }
+  // SUM over an integer column is HUGEINT; the lifted expression's arithmetic is the checked
+  // 128-bit path, so it answers 7 rather than refusing.
+  inspect(text_of(run(db, "select sum(x) + 1 from lifted")), content="7")
 }
 
 ///|

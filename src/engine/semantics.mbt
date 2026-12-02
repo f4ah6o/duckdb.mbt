@@ -338,6 +338,30 @@ fn checked_mul(a : Int64, b : Int64) -> Int64 raise EngineError {
 }
 
 ///|
+/// Check an integer arithmetic result against the DESTINATION type's range.
+///
+/// DuckDB's arithmetic is typed: TINYINT + TINYINT is a TINYINT and 127 + 1 is an out-of-range
+/// error, not a widened 128. The 64-bit helpers above catch the BIGINT boundary; this catches
+/// the narrower ones. It is InvalidInput (an arithmetic range error), not Conversion.
+fn integer_range_checked(
+  value : Int64,
+  target : LogicalType,
+) -> Int64 raise EngineError {
+  let (minimum, maximum) = match target {
+    TinyInt => (-128L, 127L)
+    SmallInt => (-32768L, 32767L)
+    Integer => (-2147483648L, 2147483647L)
+    _ => (-9223372036854775808L, 9223372036854775807L)
+  }
+  if value < minimum || value > maximum {
+    raise EngineError::InvalidInput(
+      message="out of range: integer arithmetic on " + target.sql_name(),
+    )
+  }
+  value
+}
+
+///|
 /// Round half away from zero, which is what DuckDB's DOUBLE/FLOAT to integer CAST does
 /// (oracle-checked: 2.9 -> 3, -2.9 -> -3, 2.5 -> 3, -2.5 -> -3, 2.4 -> 2).
 ///
@@ -756,7 +780,10 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
 fn numeric_value(value : Scalar) -> Double? {
   match value {
     Int(i) => Some(i.to_double())
+    HugeInt(v) => Some(v.to_double())
     UHugeInt(v) => Some(v.to_double())
+    Decimal(unscaled, scale) =>
+      Some(unscaled.to_double() / pow10_decimal(scale).to_double())
     Float(x) => Some(Float::to_double(x))
     Double(d) => Some(d)
     Bool(b) => Some(if b { 1.0 } else { 0.0 })
