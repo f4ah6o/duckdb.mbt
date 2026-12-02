@@ -736,6 +736,15 @@ fn build_source(
           )
       }
     Some(ValuesRef(rows~, column_names~, ..)) => eval_values(rows, column_names)
+    // The reference path materialises the whole source too, so it goes through the same
+    // generator and the same named bound as the planned path.
+    Some(RangeRef(start~, step~, count~, as_name~, column_names~)) =>
+      range_relation({
+        start,
+        step,
+        count,
+        name: range_column_name(as_name, column_names),
+      })
     Some(SubqueryRef(query~, as_name~, column_names~)) =>
       derived_relation(
         execute_reference_relation(db, resolve_sequences_in_select(db, query)),
@@ -776,7 +785,17 @@ fn eval_values(
     let unified = unify_types(cell_types[c])
     let casted : Array[Scalar] = []
     for i = 0; i < cell_values[c].length(); i = i + 1 {
-      casted.push(cast_scalar(cell_values[c][i], cell_types[c][i], unified))
+      // A cell already at the column's unified type is copied as-is. Routing it through
+      // `cast_scalar` anyway made an all-NULL column -- whose unified type is NULL, and
+      // which has no CAST target at all -- fail to build, so a multi-column VALUES with
+      // one all-NULL column was refused. The same rule is what `cast_relation_to` uses for
+      // set operations: an identity cast is not a cast.
+      let cell_type = cell_types[c][i]
+      if cell_type == unified {
+        casted.push(cell_values[c][i])
+      } else {
+        casted.push(cast_scalar(cell_values[c][i], cell_type, unified))
+      }
     }
     types.push(unified)
     data.push(casted)

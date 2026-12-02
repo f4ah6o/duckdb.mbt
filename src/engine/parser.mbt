@@ -1192,16 +1192,23 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       // `quantile_cont(expr, p)` and `approx_quantile(expr, p)` take a second argument, so they
       // parse on their own path: the percentile is carried in the aggregate itself, which keeps
       // one argument slot.
-      if lower == "quantile_cont" || lower == "approx_quantile" {
+      if (lower == "quantile_cont" || lower == "approx_quantile") &&
+        p.peek_at(1).kind == LParen {
         ignore(p.bump())
         return parse_window_tail(p, parse_quantile_fn(p, lower))
       }
-      match aggregate_from_keyword(lower) {
-        Some(func) => {
-          ignore(p.bump())
-          return parse_aggregate(p, func)
+      // An aggregate name is a CALL only when a `(` follows. Without this guard, adding a name
+      // to the aggregate table would make a column of that name unreadable: DuckDB accepts
+      // `select sum from t(sum)` and `select first from t(first)`, and a bare `sum` is a column
+      // reference, so the name is left to the column path when no parenthesis follows.
+      if p.peek_at(1).kind == LParen {
+        match aggregate_from_keyword(lower) {
+          Some(func) => {
+            ignore(p.bump())
+            return parse_aggregate(p, func)
+          }
+          None => ()
         }
-        None => ()
       }
       // A bare clause keyword is not a column reference. Reporting it here keeps
       // `select from` a parser error like DuckDB's, instead of a later catalog error
@@ -1424,6 +1431,11 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "max" => Some(AggFunc::Max)
     "avg" => Some(AggFunc::Avg)
     "list" => Some(AggFunc::List)
+    "stddev_samp" => Some(AggFunc::StddevSamp)
+    // FIRST/LAST are DuckDB's order-sensitive aggregates. They parse here and the binder
+    // requires (and honours) the aggregate's own ORDER BY; see AggFunc::First.
+    "first" => Some(AggFunc::First)
+    "last" => Some(AggFunc::Last)
     _ => None
   }
 }
@@ -2129,13 +2141,19 @@ fn parse_aggregate_count(p : Parser, name : String) -> Int32 {
 }
 
 ///|
-/// Parse `range(...)` into a VALUES source.
+/// Parse `range(start, stop[, step])` into a GENERATED source.
 ///
-/// Desugaring keeps the planner unchanged, but it materialises every row at parse time, so a
-/// range large enough to explode is refused explicitly instead of exhausting memory.
+/// The node carries the parameters and the row count, so the rows are created when the scan
+/// asks for them rather than at parse time. That is what removes the old 100000-row parse-time
+/// cap without raising it: a consumer that needs only a prefix (a LIMIT, or `count(*)`) never
+/// materialises the rest. A consumer that needs every row still materialises them, and
+/// `range_relation` keeps a named guard for that case.
 ///
 /// A negative step is a first-class case: `range(0, -1000, -1)` is the descending range DuckDB
 /// documents, and one of its own test files uses it to grow a table downwards.
+///
+/// Only integer literals are accepted. A DATE/TIMESTAMP/INTERVAL argument is refused by name
+/// here because temporal columns are still P3, not because a range could not generate them.
 fn parse_range_ref(p : Parser) -> FromSource {
   ignore(p.bump())
   let args : Array[Expr] = []
@@ -2164,12 +2182,17 @@ fn parse_range_ref(p : Parser) -> FromSource {
         )
     }
   }
-  let start = if ints.length() >= 2 { ints[0] } else { 0L }
-  let stop = match ints.length() {
-    0 => 0L
-    1 => ints[0]
-    _ => ints[1]
+  if ints.length() == 0 || ints.length() > 3 {
+    p.fail(
+      EngineError::parse_at(
+        "range() takes one to three arguments: range(stop), range(start, stop) or range(start, stop, step)",
+        p.peek().offset,
+      ),
+    )
+    return ValuesRef(rows=[], as_name=None, column_names=[])
   }
+  let start = if ints.length() >= 2 { ints[0] } else { 0L }
+  let stop = if ints.length() == 1 { ints[0] } else { ints[1] }
   let step = if ints.length() >= 3 { ints[2] } else { 1L }
   if step == 0L {
     p.fail(
@@ -2179,34 +2202,35 @@ fn parse_range_ref(p : Parser) -> FromSource {
       ),
     )
   }
-  let mut count = 0L
-  let mut cursor = start
-  if step > 0L {
-    while cursor < stop {
-      count = count + 1L
-      cursor = cursor + step
-    }
-  } else {
-    while cursor > stop {
-      count = count + 1L
-      cursor = cursor + step
-    }
-  }
-  if count > 100000L {
+  let count = range_count(start, stop, step)
+  if count.compare(@big.BigInt::from_int64(2147483647L)) > 0 {
     p.fail(
       EngineError::NotSupported(
         feature="range()",
-        detail="range of more than 100000 rows is not supported yet",
+        detail="a range of more than 2147483647 rows exceeds the engine 32-bit row counter",
       ),
     )
   }
-  let rows : Array[Array[Expr]] = []
-  let mut value = start
-  while (if step > 0L { value < stop } else { value > stop }) {
-    rows.push([Literal(value=Scalar::Int(value), logical_type=BigInt)])
-    value = value + step
+  RangeRef(start~, step~, count=count.to_int(), as_name~, column_names~)
+}
+
+///|
+/// How many rows `range(start, stop, step)` yields, computed exactly with 128-bit integers.
+///
+/// The distance between two Int64 endpoints can overflow Int64 (`range(-2^63, 2^63-1)` is the
+/// obvious case), so the count is computed in BIGINT and converted only after the parser has
+/// checked it against the 32-bit row counter.
+fn range_count(start : Int64, stop : Int64, step : Int64) -> @big.BigInt {
+  let from = @big.BigInt::from_int64(start)
+  let to = @big.BigInt::from_int64(stop)
+  let stride = @big.BigInt::from_int64(step).abs()
+  let distance = if step > 0L { to.sub(from) } else { from.sub(to) }
+  let zero = @big.BigInt::from_int64(0L)
+  if distance.compare(zero) <= 0 {
+    return zero
   }
-  ValuesRef(rows~, as_name~, column_names~)
+  let one = @big.BigInt::from_int64(1L)
+  distance.add(stride.sub(one)).div(stride)
 }
 
 ///|

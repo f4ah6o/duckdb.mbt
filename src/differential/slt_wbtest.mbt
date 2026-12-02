@@ -206,10 +206,29 @@ test "sqllogictest: ingested files are classified" {
   // input, and a frame clause is ignored exactly as DuckDB ignores it for a rank. Before:
   // pass 351, unsupported 22. After: pass 356, unsupported 17. skip did not move, judged did
   // not move.
+  // THE MOVE TO 359/373 (pass 359, mismatch 0, unsupported 14, skip 94) IS `scalar function`.
+  // The empty-aggregate step needs STDDEV_SAMP (Welford's recurrence, DOUBLE, NULL below two
+  // rows), FIRST and LAST (order-sensitive; a non-empty group without their own ORDER BY is
+  // refused by name, and an empty group is NULL), and the two test_null_if steps need NULLIF
+  // (first-argument type, three-valued equality, each argument evaluated once). Before: pass
+  // 356, unsupported 17. After: pass 359, unsupported 14. mismatch stayed 0 and skip did not
+  // move. The third test_null_if step still needs IN (subquery) and stays refused.
+  // `range()` IS NOW A GENERATED SOURCE (no count move: still pass 359, unsupported 14). It used
+  // to desugar into a VALUES with every value as an AST literal, which is why it was capped at
+  // 100000 rows at parse time. The source now carries (start, step, count) and the scan creates
+  // the rows it is asked for: a LIMIT reads a prefix, `count(*)` reads only the count, and the
+  // parse-time cap is gone. The old ceiling survives as a MATERIALISATION bound named
+  // "range() materialisation", because a blocking operator still reads every row into columns;
+  // it was deliberately not raised. This exposes what the two blocked cases really need, and
+  // they differ: the approx_top_k step now reaches `CASE` branch widening (`0` and `i // 100000`
+  // have different integer types) before it ever needs a LIST comparison, and the temporal
+  // range still refuses DATE/INTERVAL arguments because temporal columns are P3. The
+  // `range()` bucket therefore fell from 2 to 1 without a case changing bucket total; the
+  // feature list moved one step to `CASE branches of different types`.
   inspect(
     report.passed,
     content=(
-      #|356
+      #|359
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -229,7 +248,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|17
+      #|14
     ),
   )
   inspect(

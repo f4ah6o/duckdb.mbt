@@ -201,6 +201,15 @@ pub fn Database::stream(
               detail="the pull-based path reads a table",
             ),
           )
+        // A range could be streamed here, but this path emits through the plan when a source
+        // is not a stored table; keeping it refused is honest until that path is wired.
+        Some(RangeRef(..)) =>
+          return Err(
+            EngineError::NotSupported(
+              feature="streaming range()",
+              detail="the pull-based path reads a table; Database::execute generates the range",
+            ),
+          )
         None =>
           return Err(
             EngineError::NotSupported(

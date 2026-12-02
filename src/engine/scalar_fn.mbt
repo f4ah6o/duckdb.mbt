@@ -139,6 +139,19 @@ pub fn scalar_type(
       }
       found
     }
+    // `NULLIF` is bound as its own node (see BoundExpr::BNullIf) so that each argument is
+    // evaluated once. This arm exists for `infer_expr_type`, which types a raw AST call
+    // without binding it, and it states the same rule: the result is the first argument's
+    // type, NULL included (oracle-checked against 2.0.1).
+    "nullif" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="nullif takes exactly two arguments",
+        )
+      }
+      arg_types[0]
+    }
     other =>
       raise EngineError::NotSupported(
         feature="scalar function",

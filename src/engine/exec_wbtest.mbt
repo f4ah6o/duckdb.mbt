@@ -49,6 +49,38 @@ test "values relation with aliases and where" {
 }
 
 ///|
+/// A VALUES column whose cells are all NULL has the type NULL, and NULL is not a CAST
+/// target. It must be built by copying the cells, not by casting them to themselves: the
+/// identity cast used to be routed through `cast_scalar` and raised `CAST to NULL`.
+/// Oracle-checked against DuckDB 2.0.1: the column's type is NULL, and `UNION ALL` over the
+/// same shape keeps it NULL.
+test "values with an all-NULL column builds and unions" {
+  let db = Database::new()
+  let output = run(
+    db, "select a, b from (values (1, null), (2, null)) as t(a, b)",
+  )
+  inspect(output.names.join(","), content="a,b")
+  inspect(text_of(output), content="1|NULL ; 2|NULL")
+  inspect(
+    text_of(
+      run(
+        db, "select a, b from (select * from (values (1, null), (2, null)) t(a, b) union all select * from (values (3, null)) u(a, b)) s",
+      ),
+    ),
+    content="1|NULL ; 2|NULL ; 3|NULL",
+  )
+  // The unified type survives the union: both columns keep the types the VALUES built.
+  inspect(
+    text_of(
+      run(
+        db, "select typeof(a), typeof(b) from (values (1, null), (2, null)) t(a, b)",
+      ),
+    ),
+    content="INTEGER|NULL ; INTEGER|NULL",
+  )
+}
+
+///|
 test "three valued logic" {
   let db = Database::new()
   // NULL AND FALSE is FALSE, NULL AND TRUE is NULL, NULL = NULL is NULL.
@@ -286,7 +318,35 @@ test "scalar functions: unknown name is refused, not guessed" {
 }
 
 ///|
-/// `range()` is desugared into a VALUES source at parse time, so it needs no planner support.
+/// An aggregate name is a call only when `(` follows it. DuckDB accepts a column that shares an
+/// aggregate's name (`select sum from t(sum)`), and adding FIRST/LAST to the aggregate table
+/// must not make those columns unreadable.
+test "a bare aggregate name is a column reference" {
+  let db = Database::new()
+  inspect(
+    text_of(run(db, "select first from (values (1)) t(first)")),
+    content="1",
+  )
+  inspect(
+    text_of(run(db, "select last from (values (1)) t(last)")),
+    content="1",
+  )
+  inspect(text_of(run(db, "select sum from (values (1)) t(sum)")), content="1")
+  inspect(
+    text_of(run(db, "select count from (values (1)) t(count)")),
+    content="1",
+  )
+  // The call spelling still parses and still aggregates.
+  inspect(
+    text_of(run(db, "select count(*) from (values (1), (2)) t(x)")),
+    content="2",
+  )
+}
+
+///|
+/// `range()` is a generated source: the node carries the parameters and the row count, and the
+/// scan creates the rows it is asked for. That is why an empty range still has a schema and why
+/// a prefix or a count does not pay for the whole range.
 test "range() yields integers" {
   let db = Database::new()
   inspect(text_of(run(db, "select i from range(3) t(i)")), content="0 ; 1 ; 2")
@@ -297,6 +357,60 @@ test "range() yields integers" {
   inspect(
     text_of(run(db, "select i from range(0, 6, 2) t(i)")),
     content="0 ; 2 ; 4",
+  )
+}
+
+///|
+/// The generated source removed the parse-time 100000-row cap without raising it. A consumer
+/// that needs a prefix streams; one that needs every row for a blocking operator still gets
+/// the same named bound, now reported as a materialisation limit rather than a range limit.
+test "range() streams a prefix and refuses a large materialisation by name" {
+  let db = Database::new()
+  // The defect this fixes: a zero-row range used to lose its schema, because it was a VALUES
+  // with no rows. The alias must still bind, and the empty result must be empty rather than
+  // a binder error.
+  inspect(text_of(run(db, "select i from range(0) t(i)")), content="")
+  inspect(run(db, "select i from range(0) t(i)").names.join(","), content="i")
+  // DuckDB 2.0.1 names the column after the table alias when there is no column alias, and
+  // `range` when there is neither.
+  inspect(run(db, "select * from range(3)").names.join(","), content="range")
+  inspect(run(db, "select * from range(3) r").names.join(","), content="r")
+  inspect(run(db, "select * from range(3) r(i)").names.join(","), content="i")
+  // A prefix is generated, not materialised: 1.6M rows would be refused below, and this is
+  // the same range a LIMIT reads only three rows of.
+  inspect(
+    text_of(run(db, "select i from range(1600000) t(i) limit 3")),
+    content="0 ; 1 ; 2",
+  )
+  // `count(*)` needs the count alone, so it streams any range the row counter can represent.
+  inspect(
+    text_of(run(db, "select count(*) from range(1600000)")),
+    content="1600000",
+  )
+  // A blocking consumer still materialises, and the bound is the executor's, stated as such.
+  let refusal = refusal_of(db, "select * from range(1600000)")
+  inspect(refusal.contains("range() materialisation"), content="true")
+  inspect(refusal.contains("100000"), content="true")
+  // A range wider than the 32-bit row counter is refused instead of being truncated to it.
+  let too_wide = refusal_of(
+    db, "select * from range(-9223372036854775808, 9223372036854775807)",
+  )
+  inspect(too_wide.contains("32-bit row counter"), content="true")
+  // The parser refuses the shapes DuckDB does, without a plausible empty answer.
+  inspect(
+    refusal_of(db, "select * from range(1, 2, 3, 4)").contains(
+      "one to three arguments",
+    ),
+    content="true",
+  )
+  // DuckDB 2.0.1 takes the FIRST column alias and ignores extras, and so does this.
+  inspect(
+    run(db, "select * from range(3) r(i, j)").names.join(","),
+    content="i",
+  )
+  inspect(
+    text_of(run(db, "select i from range(3) r(i, j)")),
+    content="0 ; 1 ; 2",
   )
 }
 

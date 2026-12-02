@@ -5,6 +5,9 @@ pub(all) enum PlanSource {
   SourceTable(Table)
   /// An already-materialised relation: `VALUES`, or `SELECT` without `FROM`.
   SourceRelation(Relation)
+  /// A generated `range()`: rows are created when the scan asks for them, up to the bound the
+  /// consumer passes as a row limit. The parameters are carried, not their values.
+  SourceRange(RangeSource)
 }
 
 ///|
@@ -13,6 +16,7 @@ pub fn PlanSource::names(self : PlanSource) -> Array[String] {
   match self {
     SourceTable(table) => table.columns
     SourceRelation(relation) => relation.names
+    SourceRange(source) => [source.name]
   }
 }
 
@@ -22,6 +26,7 @@ pub fn PlanSource::types(self : PlanSource) -> Array[LogicalType] {
   match self {
     SourceTable(table) => table.types
     SourceRelation(relation) => relation.types
+    SourceRange(_) => [BigInt]
   }
 }
 
@@ -31,6 +36,7 @@ pub fn PlanSource::row_count(self : PlanSource) -> Int32 {
   match self {
     SourceTable(table) => table.row_count()
     SourceRelation(relation) => relation.row_count
+    SourceRange(source) => source.count
   }
 }
 
@@ -993,6 +999,15 @@ pub fn build_plan_source(
       }
     Some(ValuesRef(rows~, column_names~, ..)) =>
       SourceRelation(eval_values(rows, column_names))
+    // The range's schema is known without generating a row, which is what lets an empty range
+    // bind its column and what makes a generated source cheaper than a VALUES desugaring.
+    Some(RangeRef(start~, step~, count~, as_name~, column_names~)) =>
+      SourceRange({
+        start,
+        step,
+        count,
+        name: range_column_name(as_name, column_names),
+      })
     // A derived table is computed once, here, and the rest of the plan reads it like any other
     // materialised relation. It cannot be correlated: the inner query is planned against its own
     // FROM clause only, so an outer column is an unknown column rather than an error discovered
@@ -1052,7 +1067,10 @@ fn derived_relation(
 ///
 /// This is what makes a LIMIT cheap: only the rows the caller asked for are transposed, instead
 /// of every row of the table.
-pub fn materialise_source(source : PlanSource, limit : Int32) -> Relation {
+pub fn materialise_source(
+  source : PlanSource,
+  limit : Int32,
+) -> Relation raise EngineError {
   match source {
     SourceRelation(relation) =>
       if relation.row_count > limit {
@@ -1091,6 +1109,17 @@ pub fn materialise_source(source : PlanSource, limit : Int32) -> Relation {
         }
       })
       { names: table.columns, types: table.types, columns, row_count: count, }
+    }
+    // Only the requested prefix is generated: a LIMIT asks for `limit` rows and this stops
+    // there. `range_relation` refuses when the whole range is asked for above its bound.
+    SourceRange(source) => {
+      let count = if limit < source.count { limit } else { source.count }
+      range_relation({
+        start: source.start,
+        step: source.step,
+        count,
+        name: source.name,
+      })
     }
   }
 }

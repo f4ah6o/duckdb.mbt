@@ -24,6 +24,11 @@ pub(all) enum BoundExpr {
   BIsNull(BoundExpr, Bool)
   /// `a IS [NOT] DISTINCT FROM b`. The flag is true for the NOT spelling, matching IsNull's.
   BIsDistinct(BoundExpr, BoundExpr, Bool)
+  /// `NULLIF(a, b)`: `a` unless `a = b` is TRUE, in which case NULL. Both operands are
+  /// evaluated ONCE, which is why this is a node rather than a CASE desugaring: a CASE would
+  /// evaluate `a` both as the comparison operand and as the ELSE value, and a volatile
+  /// expression such as `nextval('s')` would advance twice per row.
+  BNullIf(BoundExpr, BoundExpr, LogicalType)
   BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
   /// A LIST literal: element expressions and the LIST type they produce.
   BList(Array[BoundExpr], LogicalType)
@@ -63,6 +68,7 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BCast(_, type_) => type_
     BIsNull(_, _) => Boolean
     BIsDistinct(_, _, _) => Boolean
+    BNullIf(_, _, type_) => type_
     BCall(_, _, type_) => type_
     BCase(_, _, _, type_) => type_
     BList(_, type_) => type_
@@ -166,6 +172,26 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       BList(bound, LogicalType::List(inner))
     }
     Call(name~, args~) => {
+      // `NULLIF(a, b)` is defined as `CASE WHEN a = b THEN NULL ELSE a END`, but the
+      // comparison is the ordinary three-valued equality, so `NULLIF(1, NULL)` is 1 and
+      // `NULLIF(NULL, 1)` is NULL without a second rule. Its result type is the FIRST
+      // argument's, oracle-checked against 2.0.1 (`typeof(NULLIF(NULL, 'a'))` is `NULL`).
+      // Bound as a dedicated node so each argument is evaluated once.
+      if name.to_lower() == "nullif" {
+        if args.length() != 2 {
+          raise EngineError::Binder(
+            message="nullif takes exactly two arguments",
+          )
+        }
+        let first = bind_expr(schema, args[0])
+        let second = bind_expr(schema, args[1])
+        // The operands are compared AS BOUND, not through a promoted pair. Promoting `first`
+        // and returning the promoted value under the original type is how `NULLIF(1, 2.0)`
+        // once answered 0: the DECIMAL 1 was relabelled INTEGER and read as its default
+        // value. The evaluator's equality already compares integers, decimals and floating
+        // values exactly, and it refuses a pair it has no rule for rather than guessing.
+        return BNullIf(first, second, first.bound_type())
+      }
       // `typeof` is a property of the argument's TYPE, not of its data, so it is answered at bind
       // time from the type the binder already decided. Folding it to a literal keeps it exact for
       // every type the binder can name -- including DECIMAL(w,s), which has no Scalar to inspect --
@@ -527,6 +553,9 @@ fn aggregate_result_type_from(
         Some(type_) => List(type_)
         None => List(LogicalType::Null)
       }
+    // DuckDB's sample standard deviation is declared DOUBLE, whatever the argument was:
+    // `typeof(stddev_samp(INTEGER))` is DOUBLE, checked against 2.0.1.
+    AggFunc::StddevSamp => Double
     _ =>
       match arg_type {
         Some(type_) => type_
@@ -650,6 +679,14 @@ fn bind_aggregate_order_by(
     // `list(x ORDER BY x)` changes the ELEMENT order, which is part of the answer, so the clause
     // is honoured exactly like SUM's: the group's rows are sorted before they are collected.
     AggFunc::List => ()
+    // Welford's recurrence is not associative in floating point, so an ordered STDDEV_SAMP
+    // accumulates in the clause's order exactly as SUM does. Without the clause the input's
+    // order is used, which is the order DuckDB's own single-threaded aggregate sees.
+    AggFunc::StddevSamp => ()
+    // FIRST/LAST REQUIRE the clause to be deterministic; the absence is refused at execution,
+    // where the group's size is known. When present the clause is honoured by sorting the
+    // group's rows before the boundary row is chosen.
+    AggFunc::First | AggFunc::Last => ()
   }
   let keys : Array[PlanSortKey] = []
   for key in order_by {
@@ -674,6 +711,22 @@ fn bind_aggregate_order_by(
 /// not on the typed fast path.
 pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError {
   match expr {
+    BNullIf(first, second, type_) => {
+      let left = eval_bound(rel, first)
+      let right = eval_bound(rel, second)
+      let rows = rel.row_count
+      let out : Array[Scalar] = Array::makei(rows, fn(i) raise EngineError {
+        let value = left.value_at(i)
+        // `= b` is the evaluator's own equality, so three-valued logic gives the rule with no
+        // second implementation: a NULL operand makes the comparison NULL, which is not TRUE,
+        // and the answer is `a` (which may itself be NULL).
+        match eval_binary_scalar(Eq, value, right.value_at(i), Boolean) {
+          Bool(true) => Scalar::Null
+          _ => value
+        }
+      })
+      column_from_scalars(type_, out)
+    }
     BCase(conditions, results, else_, type_) => {
       let cond_columns = conditions.map(c => eval_bound(rel, c))
       let result_columns = results.map(r => eval_bound(rel, r))
@@ -1017,6 +1070,8 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
     BCast(inner, _) => inner.contains_sequence()
     BIsNull(inner, _) => inner.contains_sequence()
     BIsDistinct(left, right, _) =>
+      left.contains_sequence() || right.contains_sequence()
+    BNullIf(left, right, _) =>
       left.contains_sequence() || right.contains_sequence()
     BCase(conditions, results, else_, _) => {
       let in_else = match else_ {
