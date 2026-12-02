@@ -36,6 +36,15 @@ fn main {
     let before_mismatch = report.mismatched
     let before_unsupported = report.unsupported
     let before_skip = report.skipped
+    // Skip reasons per file, for the same reason the counters are per file: a pass that became
+    // a skip must be attributable to the reason that absorbed it. The recorder accepts that
+    // move only for the corpus's own `require` gate, and it has to name the gate, so the reason
+    // has to be exported as data rather than inferred from the totals.
+    let skip_before : Map[String, Int32] = Map([])
+    for entry in report.skip_reasons {
+      let (reason, count) = entry
+      skip_before[reason] = count
+    }
     @differential.run_slt_file(file, report)
     println(
       "SLTFILE\t" +
@@ -49,6 +58,22 @@ fn main {
       "\t" +
       (report.skipped - before_skip).to_string(),
     )
+    for entry in report.skip_reasons {
+      let (reason, count) = entry
+      let prior = skip_before.get(reason).unwrap_or(0)
+      if count > prior {
+        println(
+          "SLTFILESKIP\t" +
+          file.name +
+          "\t" +
+          (count - prior).to_string() +
+          "\t" +
+          // A reason can carry the statement (a diverged setup quotes its SQL), so strip tabs:
+          // the line is tab-separated and the reason is its last field.
+          reason.replace_all(old="\t", new=" "),
+        )
+      }
+    }
   }
   println("SLTCORPUS files=" + files.length().to_string())
   println(
