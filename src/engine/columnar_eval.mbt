@@ -134,7 +134,11 @@ fn int32_binary(
   if is_comparison(op) {
     let data = FixedArray::make(n, false)
     for i = 0; i < n; i = i + 1 {
-      data[left.offset + i] = int32_compare(op, a[left.offset + i], b[right.offset + i])
+      data[left.offset + i] = int32_compare(
+        op,
+        a[left.offset + i],
+        b[right.offset + i],
+      )
     }
     {
       logical_type: Boolean,
@@ -187,7 +191,11 @@ fn int64_binary(
   if is_comparison(op) {
     let data = FixedArray::make(n, false)
     for i = 0; i < n; i = i + 1 {
-      data[left.offset + i] = int64_compare(op, a[left.offset + i], b[right.offset + i])
+      data[left.offset + i] = int64_compare(
+        op,
+        a[left.offset + i],
+        b[right.offset + i],
+      )
     }
     {
       logical_type: Boolean,
@@ -239,7 +247,11 @@ fn double_binary(
   if is_comparison(op) {
     let data = FixedArray::make(n, false)
     for i = 0; i < n; i = i + 1 {
-      data[left.offset + i] = double_compare(op, a[left.offset + i], b[right.offset + i])
+      data[left.offset + i] = double_compare(
+        op,
+        a[left.offset + i],
+        b[right.offset + i],
+      )
     }
     {
       logical_type: Boolean,

@@ -232,6 +232,34 @@ in `BENCHMARKS.md`, and it costs a 22-site change that cannot be verified increm
 that trade is worth a day is a plan-level decision, and it should be made before the work starts
 rather than discovered halfway through.
 
+## Item 6, final step: remove the legacy row storage
+
+View slices are merged (#195): `Column` has `offset`/`length`, `slice` is O(1), and every helper
+is offset-aware. What remains is requirement 10 -- `Table.rows` is still the authoritative
+full-table representation, with typed columns cached over it.
+
+The nine places that read `table.rows`:
+
+| Site | Use |
+|---|---|
+| `database.mbt:250` | INSERT appends a row |
+| `database.mbt:357` | reference path transposes all rows |
+| `physical.mbt:350` | `count(*)` fast path takes the row count |
+| `plan.mbt:32` | `PlanSource::row_count` |
+| `plan.mbt:435,446,448` | materialising a table |
+| `stream.mbt:50,66` | streaming reads rows by index |
+
+Shape of the change: `Table` keeps `typed : Array[Column]` as the storage plus a **bounded
+`pending` buffer** of rows inserted since the last read. INSERT appends to `pending`; the first
+read merges `pending` into `typed` and clears it. That removes the full-table row copy -- the
+thing being removed -- while keeping insert cost O(inserted) instead of the O(table) rebuild that
+made batched loads quadratic.
+
+`stream.mbt` is the awkward site: it reads rows by index, so it needs a scalar accessor over typed
+storage (`Table::row_at(i)`) built from `value_at`, which is slower per row than the array read it
+replaces. Since the streaming path is the one that must not materialise, this needs measuring
+before it is assumed acceptable.
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,

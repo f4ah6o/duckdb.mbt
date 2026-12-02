@@ -69,7 +69,8 @@ pub fn Chunk::make(
     }
     // A slice is a view: the payload keeps its full length while `length` narrows the window,
     // so the payload must cover offset + length rather than equal it.
-    if column.offset < 0 || column.length < 0 ||
+    if column.offset < 0 ||
+      column.length < 0 ||
       column.offset + column.length > column.kind.row_count() {
       return Err(
         "column \{i} window \{column.offset}+\{column.length} exceeds payload length \{column.kind.row_count()}",
