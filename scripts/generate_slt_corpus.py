@@ -16,8 +16,15 @@ Deliberately narrow, and the narrowness is reported rather than hidden:
   - a statement whose upstream text is NOT the text DuckDB renders may be replaced from
     `oracle_text_overrides.json`, an explicit ledger recorded from libduckdb itself; the
     generator refuses an override whose `upstream_rows` no longer match the committed file
+
+The corpus is version-pinned and cumulative:
+  - `provenance.json` records the DuckDB tag and commit, each file's upstream path, and the
+    sha256 of its bytes; generation refuses a file that no longer matches
+  - `cumulative.json` records every file ever ingested and its step count; generation refuses a
+    removal or a step-count reduction, so additions accumulate instead of replacing history
 """
 
+import hashlib
 import json
 import pathlib
 import sys
@@ -26,6 +33,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "tests" / "sqllogictest"
 OUT = ROOT / "src" / "differential" / "slt_corpus.mbt"
 MANIFEST = ROOT / "tests" / "sqllogictest" / "manifest.json"
+# Where every ingested file came from: the pinned tag, its upstream path, and the sha256 of the
+# bytes. Generation refuses a file whose bytes no longer match, so a local edit cannot be mistaken
+# for the upstream artifact.
+PROVENANCE = ROOT / "tests" / "sqllogictest" / "provenance.json"
+# Append-only record of every file ever ingested and its step count. Generation refuses to run if
+# a file disappears or loses steps: the corpus accumulates, it never shrinks.
+CUMULATIVE = ROOT / "tests" / "sqllogictest" / "cumulative.json"
 # The one place a generated expectation may differ from the committed .test file. Every entry is
 # an explicit, annotated override recorded from libduckdb (see
 # scripts/record_slt_oracle_text.py); this is not a general rewrite of upstream expectations.
@@ -117,6 +131,112 @@ def load_overrides():
                 )
         overrides[key] = record
     return overrides
+
+
+def load_provenance():
+    """Load the pin and the per-file origin record, and require an exact covering.
+
+    Every .test in the directory must have one entry and every entry must have one .test. A
+    missing entry would make a file's origin unknown; an extra entry would let a dropped file
+    hide. The sha256 is checked against the committed bytes so a local edit of an upstream
+    artifact fails generation instead of silently changing what the corpus claims to contain.
+    """
+    if not PROVENANCE.exists():
+        sys.exit(str(PROVENANCE) + ": missing; every ingested file needs an origin record")
+    payload = json.loads(PROVENANCE.read_text(encoding="utf-8"))
+    for field in ("source", "tag", "commit", "files"):
+        if not payload.get(field):
+            sys.exit(str(PROVENANCE) + ": missing " + field)
+    entries = {}
+    for record in payload["files"]:
+        name = record.get("name")
+        if not name or not record.get("upstream") or not record.get("sha256"):
+            sys.exit(str(PROVENANCE) + ": entry is missing name/upstream/sha256")
+        if name in entries:
+            sys.exit(str(PROVENANCE) + ": duplicate entry for " + name)
+        entries[name] = record
+    return payload, entries
+
+
+def check_provenance(paths, entries):
+    """Fail when the directory and the origin record do not describe exactly the same set."""
+    names = {path.name for path in paths}
+    missing = sorted(names - set(entries))
+    extra = sorted(set(entries) - names)
+    if missing:
+        sys.exit(str(PROVENANCE) + ": no origin for " + ", ".join(missing))
+    if extra:
+        sys.exit(str(PROVENANCE) + ": origin entry without a file: " + ", ".join(extra))
+    for path in paths:
+        expected = entries[path.name]["sha256"]
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        if actual != expected:
+            sys.exit(
+                str(PROVENANCE)
+                + ": "
+                + path.name
+                + " does not match the pinned upstream bytes (expected "
+                + expected
+                + ", got "
+                + actual
+                + ")"
+            )
+
+
+def check_cumulative(files):
+    """Refuse to shrink the corpus, then extend the append-only record.
+
+    `cumulative.json` is the history a diff cannot recover: it says a file was once ingested and
+    how many steps it had. Removing the file, or re-vendoring an upstream file with fewer steps,
+    is a deliberate act that this generator rejects. Adding files is the normal path and simply
+    extends the record.
+    """
+    current = {name: steps for name, steps in files}
+    previous = {}
+    if CUMULATIVE.exists():
+        payload = json.loads(CUMULATIVE.read_text(encoding="utf-8"))
+        for record in payload.get("files", []):
+            previous[record["name"]] = record
+    for name, record in sorted(previous.items()):
+        if name not in current:
+            sys.exit(
+                "corpus shrank: "
+                + name
+                + " is in "
+                + str(CUMULATIVE)
+                + " but no longer ingested"
+            )
+        steps = len(current[name])
+        if steps < record["steps"]:
+            sys.exit(
+                "corpus shrank: "
+                + name
+                + " had "
+                + str(record["steps"])
+                + " steps, now has "
+                + str(steps)
+            )
+    merged = []
+    for name, steps in sorted(current.items()):
+        merged.append(
+            {
+                "name": name,
+                "steps": len(steps),
+                "queries": sum(1 for step in steps if step["kind"] == "query"),
+            }
+        )
+    CUMULATIVE.write_text(
+        json.dumps(
+            {
+                "note": "Append-only record of every ingested SQLLogicTest file. The generator "
+                "refuses to remove a file or reduce its step count; additions extend this list.",
+                "files": merged,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
 
 
 def result_rows(name, step):
@@ -260,16 +380,23 @@ def main():
     paths = sorted(SRC.glob("*.test"))
     if not paths:
         sys.exit("no .test files under tests/sqllogictest")
+    provenance, entries = load_provenance()
+    check_provenance(paths, entries)
     files = [(p.name, parse_file(p)) for p in paths]
+    check_cumulative(files)
     emit(files, load_overrides())
     MANIFEST.write_text(
         json.dumps(
             {
-                "source": "https://github.com/duckdb/duckdb",
-                "tag": "v2.0.1",
+                "source": provenance["source"],
+                "tag": provenance["tag"],
+                "commit": provenance["commit"],
+                "retrievedFrom": provenance.get("retrievedFrom", provenance["source"]),
                 "files": [
                     {
                         "name": name,
+                        "upstream": entries[name]["upstream"],
+                        "sha256": entries[name]["sha256"],
                         "steps": len(steps),
                         "queries": sum(1 for s in steps if s["kind"] == "query"),
                     }

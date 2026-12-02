@@ -1,0 +1,210 @@
+{
+  "note": "Append-only record of every ingested SQLLogicTest file. The generator refuses to remove a file or reduce its step count; additions extend this list.",
+  "files": [
+    {
+      "name": "aggregate_order_by.test",
+      "steps": 7,
+      "queries": 0
+    },
+    {
+      "name": "ambiguous_order_by.test",
+      "steps": 2,
+      "queries": 2
+    },
+    {
+      "name": "approx_quantile_decimal_scalar.test",
+      "steps": 6,
+      "queries": 6
+    },
+    {
+      "name": "approx_top_k.test",
+      "steps": 29,
+      "queries": 8
+    },
+    {
+      "name": "arg_min_max_n.test",
+      "steps": 30,
+      "queries": 5
+    },
+    {
+      "name": "binning.test",
+      "steps": 85,
+      "queries": 66
+    },
+    {
+      "name": "count_execution_paths.test",
+      "steps": 3,
+      "queries": 2
+    },
+    {
+      "name": "duckdb_fuzzer_4313.test",
+      "steps": 1,
+      "queries": 1
+    },
+    {
+      "name": "limit_union.test",
+      "steps": 2,
+      "queries": 2
+    },
+    {
+      "name": "list_case.test",
+      "steps": 6,
+      "queries": 5
+    },
+    {
+      "name": "list_constant_reference.test",
+      "steps": 2,
+      "queries": 1
+    },
+    {
+      "name": "list_storage.test",
+      "steps": 9,
+      "queries": 3
+    },
+    {
+      "name": "mix_aggregate_and_non_aggregate.test",
+      "steps": 5,
+      "queries": 0
+    },
+    {
+      "name": "test_arithmetic_sqllogic.test",
+      "steps": 14,
+      "queries": 2
+    },
+    {
+      "name": "test_avg.test",
+      "steps": 35,
+      "queries": 16
+    },
+    {
+      "name": "test_concat_function.test",
+      "steps": 10,
+      "queries": 8
+    },
+    {
+      "name": "test_count.test",
+      "steps": 14,
+      "queries": 3
+    },
+    {
+      "name": "test_count_star.test",
+      "steps": 4,
+      "queries": 2
+    },
+    {
+      "name": "test_decimal_2975.test",
+      "steps": 4,
+      "queries": 1
+    },
+    {
+      "name": "test_empty_aggregate.test",
+      "steps": 5,
+      "queries": 3
+    },
+    {
+      "name": "test_group_by_error.test",
+      "steps": 11,
+      "queries": 0
+    },
+    {
+      "name": "test_group_by_multi_column.test",
+      "steps": 3,
+      "queries": 1
+    },
+    {
+      "name": "test_illegal_filters.test",
+      "steps": 5,
+      "queries": 0
+    },
+    {
+      "name": "test_insert_query.test",
+      "steps": 4,
+      "queries": 1
+    },
+    {
+      "name": "test_nested_except.test",
+      "steps": 7,
+      "queries": 1
+    },
+    {
+      "name": "test_ntile.test",
+      "steps": 26,
+      "queries": 5
+    },
+    {
+      "name": "test_null_if.test",
+      "steps": 11,
+      "queries": 4
+    },
+    {
+      "name": "test_order_by.test",
+      "steps": 31,
+      "queries": 25
+    },
+    {
+      "name": "test_ordered_aggregate_inner_error.test",
+      "steps": 7,
+      "queries": 1
+    },
+    {
+      "name": "test_select_empty_table.test",
+      "steps": 2,
+      "queries": 1
+    },
+    {
+      "name": "test_select_into.test",
+      "steps": 5,
+      "queries": 0
+    },
+    {
+      "name": "test_setops.test",
+      "steps": 19,
+      "queries": 17
+    },
+    {
+      "name": "test_sum.test",
+      "steps": 23,
+      "queries": 9
+    },
+    {
+      "name": "test_top_n_nulls_first.test",
+      "steps": 6,
+      "queries": 4
+    },
+    {
+      "name": "test_typeof.test",
+      "steps": 1,
+      "queries": 1
+    },
+    {
+      "name": "test_union_except_empty.test",
+      "steps": 4,
+      "queries": 2
+    },
+    {
+      "name": "test_union_order.test",
+      "steps": 2,
+      "queries": 2
+    },
+    {
+      "name": "test_union_subquery.test",
+      "steps": 3,
+      "queries": 1
+    },
+    {
+      "name": "test_window_dbplyr.test",
+      "steps": 5,
+      "queries": 3
+    },
+    {
+      "name": "union_aggregate.test",
+      "steps": 7,
+      "queries": 7
+    },
+    {
+      "name": "union_order_by_expression.test",
+      "steps": 12,
+      "queries": 7
+    }
+  ]
+}

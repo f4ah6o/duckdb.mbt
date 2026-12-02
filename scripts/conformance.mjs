@@ -94,6 +94,9 @@ const suiteTable = [
 
 const begin = "<!-- conformance:begin -->";
 const end = "<!-- conformance:end -->";
+const sltManifest = JSON.parse(
+  readFileSync("tests/sqllogictest/manifest.json", "utf8"),
+);
 const text = readFileSync("CONFORMANCE.md", "utf8");
 const before = text.indexOf(begin);
 const after = text.indexOf(end);
@@ -108,6 +111,11 @@ const block = [
   "### DuckDB SQLLogicTest",
   "",
   sltTable,
+  "",
+  `Upstream corpus: ${sltManifest.files.length} files pinned to DuckDB ${sltManifest.tag} ` +
+    `(commit \`${sltManifest.commit.slice(0, 12)}\`), additive and independent of the fixed ` +
+    `${rows[0].corpusTotal}-case regression corpus above. Provenance and the append-only file list live in ` +
+    "`tests/sqllogictest/provenance.json` and `tests/sqllogictest/cumulative.json`.",
   end,
 ].join("\n");
 writeFileSync("CONFORMANCE.md", text.slice(0, before) + block + text.slice(after + end.length));

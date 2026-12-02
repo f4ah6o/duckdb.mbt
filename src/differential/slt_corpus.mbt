@@ -25,6 +25,39 @@ pub(all) struct SltFile {
 pub fn slt_files() -> Array[SltFile] {
   [
     {
+      name: "aggregate_order_by.test",
+      steps: [
+        StatementOk(
+          "CREATE TABLE lists_tbl AS SELECT i%20 as groups, i AS l FROM range(1000) tmp(i);",
+        ),
+        StatementError(
+          "SELECT COUNT(DISTINCT l) FROM lists_tbl group by groups order by l limit 10;",
+        ),
+        Skipped("----"),
+        Skipped("GROUP"),
+        StatementError(
+          "SELECT DISTINCT ON(l) COUNT(DISTINCT l) FROM lists_tbl group by groups;",
+        ),
+        Skipped("----"),
+        Skipped("GROUP"),
+      ],
+    },
+    {
+      name: "ambiguous_order_by.test",
+      steps: [
+        Query(
+          "select * from (values(42, 84)) s1(c1, c2) union all select * from (values(84, 42)) s2(c2, c3) order by c1;",
+          "II",
+          [["42", "84"], ["84", "42"]],
+        ),
+        Query(
+          "select * from (values(42, 84)) s1(c1, c2) union all select * from (values(84, 42)) s2(c2, c3) order by c3;",
+          "II",
+          [["84", "42"], ["42", "84"]],
+        ),
+      ],
+    },
+    {
       name: "approx_quantile_decimal_scalar.test",
       steps: [
         Query(
@@ -583,6 +616,159 @@ pub fn slt_files() -> Array[SltFile] {
       ],
     },
     {
+      name: "limit_union.test",
+      steps: [
+        Query(
+          "SELECT * FROM range(5) UNION ALL SELECT * FROM range(5) LIMIT 7",
+          "I",
+          [["0"], ["1"], ["2"], ["3"], ["4"], ["0"], ["1"]],
+        ),
+        Query(
+          "SELECT COUNT(*) FROM (SELECT * FROM range(5) UNION ALL SELECT * FROM range(5) LIMIT 7) tbl",
+          "I",
+          [["7"]],
+        ),
+      ],
+    },
+    {
+      name: "list_case.test",
+      steps: [
+        Query("SELECT case when 1=1 then [1] else [2] end", "T", [["[1]"]]),
+        Query("SELECT case when 1=0 then [1] else [2] end", "T", [["[2]"]]),
+        Query(
+          "SELECT case when i%2=0 then [i] else [-i] end from range(5) tbl(i)",
+          "T",
+          [["[0]"], ["[-1]"], ["[2]"], ["[-3]"], ["[4]"]],
+        ),
+        StatementOk(
+          "CREATE TABLE a AS SELECT case when i%2=0 then null else [i] end i from range(10) tbl(i)",
+        ),
+        Query("select * from a", "I", [
+          ["NULL"],
+          ["[1]"],
+          ["NULL"],
+          ["[3]"],
+          ["NULL"],
+          ["[5]"],
+          ["NULL"],
+          ["[7]"],
+          ["NULL"],
+          ["[9]"],
+        ]),
+        Query("select case when i=[1] then [3] else [4] end from a", "I", [
+          ["[4]"],
+          ["[3]"],
+          ["[4]"],
+          ["[4]"],
+          ["[4]"],
+          ["[4]"],
+          ["[4]"],
+          ["[4]"],
+          ["[4]"],
+          ["[4]"],
+        ]),
+      ],
+    },
+    {
+      name: "list_constant_reference.test",
+      steps: [
+        StatementOk(
+          "CREATE TABLE list_probes AS SELECT * FROM (VALUES (0,NULL::INTEGER[]),(1,[1,2]),(2,[]::INTEGER[]),(3,NULL::INTEGER[]),                      (4,[1,NULL::INTEGER]),(5,[2,1]),(6,NULL::INTEGER[]),(7,[1,2])) p(id,k);",
+        ),
+        Query(
+          "SELECT list(k ORDER BY id, n) FROM (SELECT id, k, unnest([0,1]) AS n FROM list_probes) p;",
+          "T",
+          [
+            [
+              "[NULL, NULL, [1, 2], [1, 2], [], [], NULL, NULL, [1, NULL], [1, NULL], [2, 1], [2, 1], NULL, NULL, [1, 2], [1, 2]]",
+            ],
+          ],
+        ),
+      ],
+    },
+    {
+      name: "list_storage.test",
+      steps: [
+        StatementOk("CREATE TABLE a(b INTEGER[]);"),
+        StatementOk(
+          "INSERT INTO a VALUES ([1, 2]), (NULL), ([3, 4, 5, 6]), ([NULL, 7]);",
+        ),
+        Query("SELECT * FROM a", "I", [
+          ["[1, 2]"],
+          ["NULL"],
+          ["[3, 4, 5, 6]"],
+          ["[NULL, 7]"],
+        ]),
+        StatementOk("CREATE TABLE b(b INTEGER[][]);"),
+        StatementOk(
+          "INSERT INTO b VALUES ([[1, 2], [3, 4]]), (NULL), ([NULL, [7, 8, NULL], [2, 3]]), ([[NULL, 6], NULL, [1, 2, NULL]]);",
+        ),
+        Query("SELECT * FROM b", "I", [
+          ["[[1, 2], [3, 4]]"],
+          ["NULL"],
+          ["[NULL, [7, 8, NULL], [2, 3]]"],
+          ["[[NULL, 6], NULL, [1, 2, NULL]]"],
+        ]),
+        StatementOk("CREATE TABLE c(b VARCHAR[]);"),
+        StatementOk(
+          "INSERT INTO c VALUES (['hello', 'world']), (NULL), (['fejwfoaejwfoijwafew', 'b', 'c']), ([NULL, 'XXXXXXXXXXXXXXXXXXXXXXXX']);",
+        ),
+        Query("SELECT * FROM c", "I", [
+          ["[hello, world]"],
+          ["NULL"],
+          ["[fejwfoaejwfoijwafew, b, c]"],
+          ["[NULL, XXXXXXXXXXXXXXXXXXXXXXXX]"],
+        ]),
+      ],
+    },
+    {
+      name: "mix_aggregate_and_non_aggregate.test",
+      steps: [
+        StatementOk(
+          "CREATE TABLE tbl(name VARCHAR, style VARCHAR, brewery_id INTEGER, abv DOUBLE, ibu INTEGER);",
+        ),
+        StatementError(
+          "SELECT FIRST(name), FIRST(abv) FROM tbl GROUP BY style ORDER BY abv DESC;",
+        ),
+        Skipped("----"),
+        StatementError("SELECT FIRST(name)||abv FROM tbl"),
+        Skipped("----"),
+      ],
+    },
+    {
+      name: "test_arithmetic_sqllogic.test",
+      steps: [
+        StatementOk(
+          "CREATE TABLE tab0(col0 INTEGER, col1 INTEGER, col2 INTEGER);",
+        ),
+        StatementOk(
+          "CREATE TABLE tab1(col0 INTEGER, col1 INTEGER, col2 INTEGER);",
+        ),
+        StatementOk(
+          "CREATE TABLE tab2(col0 INTEGER, col1 INTEGER, col2 INTEGER);",
+        ),
+        StatementOk("INSERT INTO tab0 VALUES(97,1,99);"),
+        StatementOk("INSERT INTO tab0 VALUES(15,81,47);"),
+        StatementOk("INSERT INTO tab0 VALUES(87,21,10);"),
+        StatementOk("INSERT INTO tab1 VALUES(51,14,96);"),
+        StatementOk("INSERT INTO tab1 VALUES(85,5,59);"),
+        StatementOk("INSERT INTO tab1 VALUES(91,47,68);"),
+        StatementOk("INSERT INTO tab2 VALUES(64,77,40);"),
+        StatementOk("INSERT INTO tab2 VALUES(75,67,58);"),
+        StatementOk("INSERT INTO tab2 VALUES(46,51,23);"),
+        Query(
+          "SELECT DISTINCT - col2 AS col2 FROM tab1 WHERE NOT 18 BETWEEN NULL AND ( + col0 * + CAST ( NULL AS INTEGER ) + - 3 / col2 ) OR NOT col0 BETWEEN col2 + + col1 AND NULL ORDER BY 1 DESC;",
+          "I",
+          [["-68"], ["-96"]],
+        ),
+        Query(
+          "SELECT MIN ( DISTINCT + CAST ( NULL AS INTEGER ) ) * COUNT ( * ) * - + 16 * CASE + + AVG ( ALL 97 ) WHEN ( + NULLIF ( SUM ( CAST ( NULL AS REAL ) ), 6 ) ) THEN 51 * 31 + - 6 WHEN + 48 * - 34 THEN NULL WHEN 91 * + ( SUM ( CAST ( NULL AS INTEGER ) ) ) THEN NULL END * - 4 + - 67;",
+          "I",
+          [["NULL"]],
+        ),
+      ],
+    },
+    {
       name: "test_avg.test",
       steps: [
         Query("SELECT AVG(3), AVG(NULL)", "RR", [["3", "NULL"]]),
@@ -653,6 +839,55 @@ pub fn slt_files() -> Array[SltFile] {
       ],
     },
     {
+      name: "test_concat_function.test",
+      steps: [
+        StatementOk("CREATE TABLE strings(a STRING, b STRING)"),
+        StatementOk(
+          "INSERT INTO strings VALUES ('Hello', 'World'), ('HuLlD', NULL), ('MotörHead','RÄcks')",
+        ),
+        Query("select CONCAT(a, 'SUFFIX') FROM strings", "T", [
+          ["HelloSUFFIX"],
+          ["HuLlDSUFFIX"],
+          ["MotörHeadSUFFIX"],
+        ]),
+        Query("select CONCAT('PREFIX', b) FROM strings", "T", [
+          ["PREFIXWorld"],
+          ["PREFIX"],
+          ["PREFIXRÄcks"],
+        ]),
+        Query("select CONCAT(a, b) FROM strings", "T", [
+          ["HelloWorld"],
+          ["HuLlD"],
+          ["MotörHeadRÄcks"],
+        ]),
+        Query("select CONCAT(a, b, 'SUFFIX') FROM strings", "T", [
+          ["HelloWorldSUFFIX"],
+          ["HuLlDSUFFIX"],
+          ["MotörHeadRÄcksSUFFIX"],
+        ]),
+        Query("select CONCAT(a, b, a) FROM strings", "T", [
+          ["HelloWorldHello"],
+          ["HuLlDHuLlD"],
+          ["MotörHeadRÄcksMotörHead"],
+        ]),
+        Query(
+          "select CONCAT('1', '2', '3', '4', '5', '6', '7', '8', '9', '0')",
+          "T",
+          [["1234567890"]],
+        ),
+        Query(
+          "select '1234567890' || '1234567890', '1234567890' || NULL",
+          "TT",
+          [["12345678901234567890", "NULL"]],
+        ),
+        Query(
+          "select CONCAT('1234567890', '1234567890'), CONCAT('1234567890', NULL)",
+          "TT",
+          [["12345678901234567890", "1234567890"]],
+        ),
+      ],
+    },
+    {
       name: "test_count.test",
       steps: [
         Query(
@@ -677,6 +912,270 @@ pub fn slt_files() -> Array[SltFile] {
         StatementError("SELECT COUNT(DISTINCT *) FROM integers"),
         Skipped("----"),
         Skipped("Binder"),
+      ],
+    },
+    {
+      name: "test_count_star.test",
+      steps: [
+        StatementOk("CREATE TABLE integers(i INTEGER, j INTEGER);"),
+        StatementOk("INSERT INTO integers VALUES (3, 4), (3, 4), (2, 4);"),
+        Query("SELECT i, COUNT(*) FROM integers GROUP BY i ORDER BY i", "II", [
+          ["2", "1"],
+          ["3", "2"],
+        ]),
+        Query("SELECT i, COUNT() FROM integers GROUP BY i ORDER BY i", "II", [
+          ["2", "1"],
+          ["3", "2"],
+        ]),
+      ],
+    },
+    {
+      name: "test_decimal_2975.test",
+      steps: [
+        StatementOk("create table q (big decimal (38,10))"),
+        StatementOk(
+          "insert into q (big ) values (9999999999999999899999999999.9999999999);",
+        ),
+        StatementOk(
+          "insert into q (big ) values (-9999999999999999899999999999.9999999999);",
+        ),
+        Query("SELECT * FROM q", "I", [
+          ["9999999999999999899999999999.9999999999"],
+          ["-9999999999999999899999999999.9999999999"],
+        ]),
+      ],
+    },
+    {
+      name: "test_empty_aggregate.test",
+      steps: [
+        StatementOk("CREATE TABLE integers(i INTEGER);"),
+        Query(
+          "SELECT COUNT(*), COUNT(i), STDDEV_SAMP(i), SUM(i), SUM(DISTINCT i), FIRST(i), LAST(i), MAX(i), MIN(i) FROM integers WHERE i > 100",
+          "IIRRRIIII",
+          [["0", "0", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL"]],
+        ),
+        StatementOk("CREATE TABLE emptyaggr(i INTEGER);"),
+        Query("SELECT COUNT(*) FROM emptyaggr", "I", [["0"]]),
+        Query(
+          "SELECT SUM(i), COUNT(i), COUNT(DISTINCT i), COUNT(*), AVG(i), COUNT(*)+1, COUNT(i)+1, MIN(i), MIN(i+1), MIN(i)+1 FROM emptyaggr",
+          "RIIIRIIIII",
+          [["NULL", "0", "0", "0", "NULL", "1", "1", "NULL", "NULL", "NULL"]],
+        ),
+      ],
+    },
+    {
+      name: "test_group_by_error.test",
+      steps: [
+        StatementOk("CREATE TABLE tbl(i INT)"),
+        StatementError("SELECT * FROM tbl GROUP BY DEFAULT"),
+        Skipped("----"),
+        Skipped("cannot"),
+        StatementError("SELECT * FROM tbl GROUP BY SUM(41)"),
+        Skipped("----"),
+        Skipped("cannot"),
+        StatementOk("CREATE TABLE v3 (v4 DOUBLE, v5 INTEGER);"),
+        StatementError(
+          "SELECT     v4,     TRY(v5 / v5) AS result FROM v3 GROUP BY v4 HAVING (     SELECT SUM(v5)     FROM v3     WHERE v5 IS NOT NULL )",
+        ),
+        Skipped("----"),
+        Skipped("must"),
+      ],
+    },
+    {
+      name: "test_group_by_multi_column.test",
+      steps: [
+        StatementOk("CREATE TABLE integers(i INTEGER, j INTEGER, k INTEGER);"),
+        StatementOk(
+          "INSERT INTO integers VALUES (1, 1, 2), (1, 2, 2), (1, 1, 2), (2, 1, 2), (1, 2, 4), (1, 2, NULL);",
+        ),
+        Query(
+          "SELECT i, j, SUM(k), COUNT(*), COUNT(k) FROM integers GROUP BY i, j ORDER BY 1, 2",
+          "IIRII",
+          [
+            ["1", "1", "4.000000", "2", "2"],
+            ["1", "2", "6.000000", "3", "2"],
+            ["2", "1", "2.000000", "1", "1"],
+          ],
+        ),
+      ],
+    },
+    {
+      name: "test_illegal_filters.test",
+      steps: [
+        StatementOk("CREATE TABLE integers(a INTEGER, b INTEGER)"),
+        StatementOk("INSERT INTO integers VALUES (2, 12)"),
+        StatementError("SELECT * FROM integers WHERE SUM(a)>10"),
+        Skipped("----"),
+        Skipped("<REGEX>:.*Binder"),
+      ],
+    },
+    {
+      name: "test_insert_query.test",
+      steps: [
+        StatementOk("CREATE TABLE integers(i INTEGER)"),
+        StatementOk("INSERT INTO integers SELECT 42"),
+        StatementOk("INSERT INTO integers SELECT CAST(NULL AS VARCHAR)"),
+        Query("SELECT * FROM integers", "I", [["42"], ["NULL"]]),
+      ],
+    },
+    {
+      name: "test_nested_except.test",
+      steps: [
+        StatementOk("create table a (i integer)"),
+        StatementOk("create table b(i integer)"),
+        StatementOk("create table c (i integer)"),
+        StatementOk("insert into a values(42), (43), (44)"),
+        StatementOk("insert into b values(43)"),
+        StatementOk("insert into c values(44)"),
+        Query(
+          "select * from a except select * from b except select * from c",
+          "I",
+          [["42"]],
+        ),
+      ],
+    },
+    {
+      name: "test_ntile.test",
+      steps: [
+        StatementOk(
+          "CREATE TABLE Scoreboard(TeamName VARCHAR, Player VARCHAR, Score INTEGER);",
+        ),
+        StatementOk("INSERT INTO Scoreboard VALUES ('Mongrels', 'Apu', 350);"),
+        StatementOk("INSERT INTO Scoreboard VALUES ('Mongrels', 'Ned', 666);"),
+        StatementOk("INSERT INTO Scoreboard VALUES ('Mongrels', 'Meg', 1030);"),
+        StatementOk(
+          "INSERT INTO Scoreboard VALUES ('Mongrels', 'Burns', 1270);",
+        ),
+        StatementOk("INSERT INTO Scoreboard VALUES ('Simpsons', 'Homer', 1);"),
+        StatementOk("INSERT INTO Scoreboard VALUES ('Simpsons', 'Lisa', 710);"),
+        StatementOk("INSERT INTO Scoreboard VALUES ('Simpsons', 'Marge', 990);"),
+        StatementOk("INSERT INTO Scoreboard VALUES ('Simpsons', 'Bart', 2010);"),
+        Query(
+          "SELECT   TeamName,   Player,   Score,   NTILE(2) OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;",
+          "IIII",
+          [
+            ["Mongrels", "Apu", "350", "1"],
+            ["Mongrels", "Ned", "666", "1"],
+            ["Mongrels", "Meg", "1030", "2"],
+            ["Mongrels", "Burns", "1270", "2"],
+            ["Simpsons", "Homer", "1", "1"],
+            ["Simpsons", "Lisa", "710", "1"],
+            ["Simpsons", "Marge", "990", "2"],
+            ["Simpsons", "Bart", "2010", "2"],
+          ],
+        ),
+        Query(
+          "SELECT   TeamName,   Player,   Score,   NTILE(2) OVER (ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY Score;",
+          "IIII",
+          [
+            ["Simpsons", "Homer", "1", "1"],
+            ["Mongrels", "Apu", "350", "1"],
+            ["Mongrels", "Ned", "666", "1"],
+            ["Simpsons", "Lisa", "710", "1"],
+            ["Simpsons", "Marge", "990", "2"],
+            ["Mongrels", "Meg", "1030", "2"],
+            ["Mongrels", "Burns", "1270", "2"],
+            ["Simpsons", "Bart", "2010", "2"],
+          ],
+        ),
+        Query(
+          "SELECT   TeamName,   Player,   Score,   NTILE(1000) OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;",
+          "IIII",
+          [
+            ["Mongrels", "Apu", "350", "1"],
+            ["Mongrels", "Ned", "666", "2"],
+            ["Mongrels", "Meg", "1030", "3"],
+            ["Mongrels", "Burns", "1270", "4"],
+            ["Simpsons", "Homer", "1", "1"],
+            ["Simpsons", "Lisa", "710", "2"],
+            ["Simpsons", "Marge", "990", "3"],
+            ["Simpsons", "Bart", "2010", "4"],
+          ],
+        ),
+        Query(
+          "SELECT   TeamName,   Player,   Score,   NTILE(1) OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;",
+          "IIII",
+          [
+            ["Mongrels", "Apu", "350", "1"],
+            ["Mongrels", "Ned", "666", "1"],
+            ["Mongrels", "Meg", "1030", "1"],
+            ["Mongrels", "Burns", "1270", "1"],
+            ["Simpsons", "Homer", "1", "1"],
+            ["Simpsons", "Lisa", "710", "1"],
+            ["Simpsons", "Marge", "990", "1"],
+            ["Simpsons", "Bart", "2010", "1"],
+          ],
+        ),
+        Query(
+          "SELECT   TeamName,   Player,   Score,   NTILE(NULL) OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;",
+          "IIII",
+          [
+            ["Mongrels", "Apu", "350", "NULL"],
+            ["Mongrels", "Ned", "666", "NULL"],
+            ["Mongrels", "Meg", "1030", "NULL"],
+            ["Mongrels", "Burns", "1270", "NULL"],
+            ["Simpsons", "Homer", "1", "NULL"],
+            ["Simpsons", "Lisa", "710", "NULL"],
+            ["Simpsons", "Marge", "990", "NULL"],
+            ["Simpsons", "Bart", "2010", "NULL"],
+          ],
+        ),
+        StatementError(
+          "SELECT   TeamName,   Player,   Score,   NTILE() OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;",
+        ),
+        Skipped("----"),
+        StatementError(
+          "SELECT   TeamName,   Player,   Score,   NTILE(1,2) OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;",
+        ),
+        Skipped("----"),
+        StatementError(
+          "SELECT   TeamName,   Player,   Score,   NTILE(1,2,3) OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;",
+        ),
+        Skipped("----"),
+        StatementError(
+          "SELECT   TeamName,   Player,   Score,   NTILE(1,2,3,4) OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;",
+        ),
+        Skipped("----"),
+        StatementError(
+          "SELECT   TeamName,   Player,   Score,   NTILE(-1) OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;",
+        ),
+        Skipped("----"),
+        StatementError(
+          "SELECT   TeamName,   Player,   Score,   NTILE(0) OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;",
+        ),
+        Skipped("----"),
+      ],
+    },
+    {
+      name: "test_null_if.test",
+      steps: [
+        Query("SELECT NULLIF(NULLIF ('hello', 'world'), 'blabla');", "T", [
+          ["hello"],
+        ]),
+        StatementOk("CREATE TABLE test (a STRING);"),
+        StatementOk("INSERT INTO test VALUES ('hello'), ('world'), ('test')"),
+        StatementOk("CREATE TABLE test2 (a STRING, b STRING);"),
+        StatementOk(
+          "INSERT INTO test2 VALUES ('blabla', 'b'), ('blabla2', 'c'), ('blabla3', 'd')",
+        ),
+        Query(
+          "SELECT NULLIF(NULLIF ((SELECT a FROM test LIMIT 1 offset 1), a), b) FROM test2",
+          "T",
+          [["world"], ["world"], ["world"]],
+        ),
+        StatementOk("DROP TABLE test;"),
+        StatementOk("CREATE TABLE test3 (a INTEGER, b INTEGER);"),
+        StatementOk("INSERT INTO test3 VALUES (11, 22), (13, 22), (12, 21)"),
+        Query("SELECT NULLIF(CAST(a AS VARCHAR), '11') FROM test3;", "T", [
+          ["NULL"],
+          ["13"],
+          ["12"],
+        ]),
+        Query(
+          "SELECT a, CASE WHEN a>11 THEN CAST(a AS VARCHAR) ELSE CAST(b AS VARCHAR) END FROM test3 ORDER BY 1;",
+          "IT",
+          [["11", "22"], ["12", "12"], ["13", "13"]],
+        ),
       ],
     },
     {
@@ -805,6 +1304,106 @@ pub fn slt_files() -> Array[SltFile] {
       ],
     },
     {
+      name: "test_ordered_aggregate_inner_error.test",
+      steps: [
+        StatementError(
+          "SELECT approx_top_k(1, NULL ORDER BY i DESC) FROM range(5) t(i)",
+        ),
+        Skipped("----"),
+        Skipped("k"),
+        StatementError(
+          "SELECT histogram(1, NULL ORDER BY i DESC) FROM range(5) t(i)",
+        ),
+        Skipped("----"),
+        Skipped("Histogram"),
+        Query(
+          "SELECT approx_top_k(i, 2 ORDER BY i DESC), list(i ORDER BY i DESC) FROM range(5) t(i)",
+          "II",
+          [["[4, 3]", "[4, 3, 2, 1, 0]"]],
+        ),
+      ],
+    },
+    {
+      name: "test_select_empty_table.test",
+      steps: [
+        StatementOk("CREATE TABLE integers(i INTEGER)"),
+        Query("SELECT * FROM integers", "I", []),
+      ],
+    },
+    {
+      name: "test_select_into.test",
+      steps: [
+        StatementOk("CREATE TABLE t (t TEXT);"),
+        StatementOk("INSERT INTO t VALUES ('foo'), ('bar'), ('baz');"),
+        StatementError("SELECT * INTO t2 FROM t WHERE t LIKE 'b%';"),
+        Skipped("----"),
+        Skipped("<REGEX>:(.*SELECT"),
+      ],
+    },
+    {
+      name: "test_setops.test",
+      steps: [
+        Query("SELECT 1 UNION ALL SELECT 2", "I", [["1"], ["2"]]),
+        Query("SELECT 1, 'a' UNION ALL SELECT 2, 'b'", "IT", [
+          ["1", "a"],
+          ["2", "b"],
+        ]),
+        Query(
+          "SELECT 1, 'a' UNION ALL SELECT 2, 'b' UNION ALL SELECT 3, 'c' order by 1",
+          "IT",
+          [["1", "a"], ["2", "b"], ["3", "c"]],
+        ),
+        Query(
+          "SELECT 1, 'a' UNION ALL SELECT 2, 'b' UNION ALL SELECT 3, 'c' UNION ALL SELECT 4, 'd' order by 1",
+          "IT",
+          [["1", "a"], ["2", "b"], ["3", "c"], ["4", "d"]],
+        ),
+        Query("SELECT NULL UNION SELECT NULL", "I", [["NULL"]]),
+        Query("SELECT NULL EXCEPT SELECT NULL", "I", []),
+        Query("SELECT NULL INTERSECT SELECT NULL", "I", [["NULL"]]),
+        StatementOk("CREATE TABLE test (a INTEGER, b INTEGER);"),
+        StatementOk("INSERT INTO test VALUES (11, 1), (12, 1), (13, 2)"),
+        Query(
+          "SELECT a FROM test WHERE a < 13 UNION ALL SELECT a FROM test WHERE a = 13",
+          "I",
+          [["11"], ["12"], ["13"]],
+        ),
+        Query(
+          "SELECT b FROM test WHERE a < 13 UNION ALL SELECT b FROM test WHERE a > 11",
+          "I",
+          [["1"], ["1"], ["1"], ["2"]],
+        ),
+        Query("SELECT 1 UNION ALL SELECT 'asdf'", "I", [["1"], ["asdf"]]),
+        Query("SELECT NULL UNION ALL SELECT 'asdf'", "T", [["NULL"], ["asdf"]]),
+        Query("SELECT 1 UNION SELECT 1", "I", [["1"]]),
+        Query(
+          "SELECT 1, 'a' UNION SELECT 2, 'b' UNION SELECT 3, 'c' UNION SELECT 1, 'a' order by 1",
+          "IT",
+          [["1", "a"], ["2", "b"], ["3", "c"]],
+        ),
+        Query(
+          "SELECT b FROM test WHERE a < 13 UNION  SELECT b FROM test WHERE a > 11 ORDER BY 1",
+          "I",
+          [["1"], ["2"]],
+        ),
+        Query(
+          "SELECT 1, 'a' UNION ALL SELECT 1, 'a' UNION SELECT 2, 'b' UNION SELECT 1, 'a' ORDER BY 1",
+          "IT",
+          [["1", "a"], ["2", "b"]],
+        ),
+        Query(
+          "SELECT 1, 'a' UNION ALL SELECT 1, 'a' UNION SELECT 2, 'b' UNION SELECT 1, 'a' ORDER BY 1 DESC",
+          "IT",
+          [["2", "b"], ["1", "a"]],
+        ),
+        Query(
+          "select x, count(*) as c from ((select * from (values(1),(2),(2),(3),(3),(3),(4),(4),(4),(4)) s(x) except all select * from (values(1),(3),(3)) t(x)) intersect all select * from (values(2),(2),(2),(4),(3),(3)) u(x)) s group by x order by x",
+          "II",
+          [["2", "2"], ["3", "1"], ["4", "1"]],
+        ),
+      ],
+    },
+    {
       name: "test_sum.test",
       steps: [
         StatementOk("CREATE TABLE integers(i INTEGER);"),
@@ -838,6 +1437,209 @@ pub fn slt_files() -> Array[SltFile] {
         ),
         Skipped("----"),
         Skipped("Parser"),
+      ],
+    },
+    {
+      name: "test_top_n_nulls_first.test",
+      steps: [
+        StatementOk("CREATE TABLE integers(i INTEGER)"),
+        StatementOk("INSERT INTO integers VALUES (1), (NULL)"),
+        Query("SELECT * FROM integers ORDER BY i NULLS FIRST LIMIT 2", "I", [
+          ["NULL"],
+          ["1"],
+        ]),
+        Query("SELECT * FROM integers ORDER BY i NULLS LAST LIMIT 2", "I", [
+          ["1"],
+          ["NULL"],
+        ]),
+        Query(
+          "SELECT * FROM integers ORDER BY i DESC NULLS FIRST LIMIT 2",
+          "I",
+          [["NULL"], ["1"]],
+        ),
+        Query(
+          "SELECT * FROM integers ORDER BY i DESC NULLS LAST LIMIT 2",
+          "I",
+          [["1"], ["NULL"]],
+        ),
+      ],
+    },
+    {
+      name: "test_typeof.test",
+      steps: [Query("SELECT typeof(1)", "I", [["INTEGER"]])],
+    },
+    {
+      name: "test_union_except_empty.test",
+      steps: [
+        StatementOk("create table t (i int);"),
+        StatementOk("insert into t values (1),(2),(3),(4),(4);"),
+        Query("select i from t union select 1 where false order by 1;", "I", [
+          ["1"],
+          ["2"],
+          ["3"],
+          ["4"],
+        ]),
+        Query("select i from t except select 1 where false order by 1;", "I", [
+          ["1"],
+          ["2"],
+          ["3"],
+          ["4"],
+        ]),
+      ],
+    },
+    {
+      name: "test_union_order.test",
+      steps: [
+        Query(
+          "SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT NULL UNION ALL SELECT 3",
+          "I",
+          [["1"], ["2"], ["NULL"], ["3"]],
+        ),
+        Query(
+          "SELECT MIN(1) FROM range(10) UNION ALL SELECT MIN(2) FROM range(10) UNION ALL SELECT MIN(NULL) FROM range(10) UNION ALL SELECT MIN(3) FROM range(10)",
+          "I",
+          [["1"], ["2"], ["NULL"], ["3"]],
+        ),
+      ],
+    },
+    {
+      name: "test_union_subquery.test",
+      steps: [
+        StatementOk("CREATE TABLE t(i INTEGER)"),
+        StatementOk("INSERT INTO t VALUES (42)"),
+        Query(
+          "select i, j from (select i, 1 as j from t group by i union all select i, 2 as j from t group by i) sq1",
+          "II",
+          [["42", "1"], ["42", "2"]],
+        ),
+      ],
+    },
+    {
+      name: "test_window_dbplyr.test",
+      steps: [
+        StatementOk("CREATE TABLE dbplyr_052 (x INTEGER, g DOUBLE, w int)"),
+        StatementOk(
+          "INSERT INTO dbplyr_052 VALUES (1,1, 42),(2,1, 42),(3,1, 42),(2,2, 42),(3,2, 42),(4,2, 42)",
+        ),
+        Query(
+          "SELECT x, g FROM (SELECT x, g, SUM(x) OVER (PARTITION BY g ORDER BY x ROWS UNBOUNDED PRECEDING) AS zzz67 FROM (SELECT x, g FROM dbplyr_052 ORDER BY x) dbplyr_053) dbplyr_054 WHERE (zzz67 > 3.0)",
+          "IR rowsort",
+          [["3", "1.000000"], ["3", "2.000000"], ["4", "2.000000"]],
+        ),
+        Query(
+          "SELECT x, g FROM (SELECT x, g, SUM(x) OVER (PARTITION BY g ORDER BY x ROWS UNBOUNDED PRECEDING) AS zzz67 FROM (SELECT x, g FROM dbplyr_052 ORDER BY w) dbplyr_053) dbplyr_054 WHERE (zzz67 > 3.0)",
+          "IR rowsort",
+          [["3", "1.000000"], ["3", "2.000000"], ["4", "2.000000"]],
+        ),
+        Query(
+          "SELECT x, g FROM (SELECT x, g, SUM(x) OVER (PARTITION BY g ORDER BY x ROWS UNBOUNDED PRECEDING) AS zzz67 FROM (SELECT * FROM dbplyr_052 ORDER BY x) dbplyr_053) dbplyr_054 WHERE (zzz67 > 3.0)",
+          "IR rowsort",
+          [["3", "1.000000"], ["3", "2.000000"], ["4", "2.000000"]],
+        ),
+      ],
+    },
+    {
+      name: "union_aggregate.test",
+      steps: [
+        Query(
+          "SELECT COUNT(*) FROM range(1) UNION ALL SELECT COUNT(*) FROM range(1)",
+          "I",
+          [["1"], ["1"]],
+        ),
+        Query(
+          "SELECT COUNT(*) FROM range(1) UNION ALL SELECT COUNT(*) FROM range(1) UNION ALL SELECT COUNT(*) FROM range(1) UNION ALL SELECT COUNT(*) FROM range(1) UNION ALL SELECT COUNT(*) FROM range(1)",
+          "I",
+          [["1"], ["1"], ["1"], ["1"], ["1"]],
+        ),
+        Query(
+          "SELECT COUNT(*) FROM range(1) UNION SELECT COUNT(*) FROM range(1)",
+          "I",
+          [["1"]],
+        ),
+        Query(
+          "SELECT COUNT(*) FROM range(1) UNION SELECT COUNT(*) FROM range(2) ORDER BY 1",
+          "I",
+          [["1"], ["2"]],
+        ),
+        Query(
+          "SELECT COUNT(*) FROM range(1) UNION SELECT COUNT(*) FROM range(2) UNION SELECT COUNT(*) FROM range(3) UNION SELECT COUNT(*) FROM range(4) UNION SELECT COUNT(*) FROM range(5) ORDER BY 1",
+          "I",
+          [["1"], ["2"], ["3"], ["4"], ["5"]],
+        ),
+        Query("SELECT * FROM ( 	SELECT 1 	UNION ALL 	SELECT 1 ) tbl(i)", "I", [
+          ["1"],
+          ["1"],
+        ]),
+        Query(
+          "SELECT * FROM ( 	SELECT 1 	UNION 	SELECT 2 	UNION 	SELECT 3 	UNION 	SELECT 4 	UNION 	SELECT 5 ) tbl(i) ORDER BY 1",
+          "I",
+          [["1"], ["2"], ["3"], ["4"], ["5"]],
+        ),
+      ],
+    },
+    {
+      name: "union_order_by_expression.test",
+      steps: [
+        StatementOk(
+          "CREATE TABLE t1 AS SELECT * FROM (VALUES (1, 'a'), (NULL, 'b'), (3, 'c')) t(i, s);",
+        ),
+        StatementOk(
+          "CREATE TABLE t2 AS SELECT * FROM (VALUES (2, 'd'), (NULL, 'e'), (3, 'c')) t(i, s);",
+        ),
+        Query(
+          "SELECT i, s FROM t1 UNION ALL SELECT i, s FROM t2 ORDER BY i IS NULL, i, s",
+          "IT",
+          [
+            ["1", "a"],
+            ["2", "d"],
+            ["3", "c"],
+            ["3", "c"],
+            ["NULL", "b"],
+            ["NULL", "e"],
+          ],
+        ),
+        Query(
+          "SELECT i, s FROM t1 UNION ALL SELECT i, s FROM t2 ORDER BY CASE WHEN s = 'e' THEN 0 ELSE 1 END, i NULLS FIRST, s LIMIT 3",
+          "IT",
+          [["NULL", "e"], ["NULL", "b"], ["1", "a"]],
+        ),
+        Query(
+          "SELECT i, s FROM t1 UNION SELECT i, s FROM t2 ORDER BY i IS NULL, i DESC, s",
+          "IT",
+          [["3", "c"], ["2", "d"], ["1", "a"], ["NULL", "b"], ["NULL", "e"]],
+        ),
+        Query(
+          "SELECT s FROM t1 UNION ALL SELECT s FROM t2 ORDER BY s IN (SELECT s FROM t2 WHERE i = 2) DESC, s",
+          "T",
+          [["d"], ["a"], ["b"], ["c"], ["c"], ["e"]],
+        ),
+        Query(
+          "SELECT i + 1 FROM t1 UNION ALL SELECT i + 1 FROM t2 ORDER BY i + 1",
+          "I",
+          [["2"], ["3"], ["4"], ["4"], ["NULL"], ["NULL"]],
+        ),
+        Query(
+          "SELECT i, s FROM t1 UNION ALL SELECT i, s FROM t2 ORDER BY 2 DESC, 1",
+          "IT",
+          [
+            ["NULL", "e"],
+            ["2", "d"],
+            ["3", "c"],
+            ["3", "c"],
+            ["NULL", "b"],
+            ["1", "a"],
+          ],
+        ),
+        Query(
+          "SELECT i, s FROM t1 EXCEPT SELECT i, s FROM t2 ORDER BY ALL",
+          "IT",
+          [["1", "a"], ["NULL", "b"]],
+        ),
+        StatementError(
+          "SELECT i FROM t1 UNION ALL SELECT i FROM t2 ORDER BY s IS NULL",
+        ),
+        Skipped("----"),
+        Skipped("<REGEX>:Binder"),
       ],
     },
   ]

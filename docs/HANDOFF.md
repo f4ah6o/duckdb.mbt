@@ -799,3 +799,31 @@ coercion was therefore asking the evaluator for a cast the engine explicitly ref
 binder-side coercion between ordinary integers and decimal or huge literals will turn working
 queries into errors. That is a real dependency, not a detail: it means item 7 cannot land before
 item 2's cast coverage is complete, even though item 2's values are already exact.
+
+## Upstream corpus: cumulative and version-pinned (2026-12-02)
+
+The SQLLogicTest corpus is no longer a fixed set of 10 files. It is 41 files, all byte-identical
+to DuckDB `v2.0.1` (commit `8d78114e90a53823803660bf821f6073ac87da8c`), and it grows by adding
+files: `tests/sqllogictest/provenance.json` records each upstream path and sha256,
+`tests/sqllogictest/cumulative.json` is the append-only step-count record, and the generator
+refuses a missing file, a hash mismatch, a removal, or a step-count reduction.
+
+| Metric | Before (10 files) | After (41 files) |
+|---|---|---|
+| SQLLogicTest judged | 191 | 373 |
+| PASS | 186 | 346 |
+| MISMATCH | 0 | 0 |
+| UNSUPPORTED | 5 | 27 |
+| SKIP | 66 | 94 |
+| Compatibility (PASS / judged) | 97.4% | 92.8% |
+| Execution (judged / steps) | 74.3% | 79.9% |
+
+The compatibility dip is the honest measurement of 22 newly exposed refusals, not a
+regression: five INTERSECT/EXCEPT steps, five NTILE steps, three missing scalar functions, and
+nine single-case grammar or semantic gaps. `docs/UNSUPPORTED.md` groups every refusal by root
+cause and ranks it by cases unlocked; `docs/unsupported.json` carries every case as data.
+`docs/handoffs/` turns the highest-value gaps, including four wrong-answer defects found outside
+the ingested set, into standalone SQL plus the exact output the pinned DuckDB 2.0.1 returns.
+
+Nothing here changes the recorded regression corpus in `tests/differential/`; the two metrics
+are reported side by side in `CONFORMANCE.md` and neither is allowed to move the other.

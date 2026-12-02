@@ -25,9 +25,11 @@ fn main {
   // corpus because they measure different things -- one is a denominator this project chose,
   // the other is not -- and the dashboard must show both.
   let report = @differential.SltReport::new()
-  for file in @differential.slt_files() {
+  let files = @differential.slt_files()
+  for file in files {
     @differential.run_slt_file(file, report)
   }
+  println("SLTCORPUS files=" + files.length().to_string())
   println(
     "SQLLOGICTEST judged=" +
     report.judged().to_string() +
@@ -55,5 +57,18 @@ fn main {
       None => ""
     }
     println("SLTFEATURE " + feature + " " + count.to_string() + " " + sample)
+  }
+  // The same refusals as structured rows: feature, file, statement. `unsupported_report.mjs`
+  // turns these into the machine-readable backlog and the per-feature case list, so a refusal
+  // is data attached to a root cause rather than one line of prose.
+  for refusal in report.refusals {
+    println(
+      "SLTREFUSAL\t" +
+      refusal.feature +
+      "\t" +
+      refusal.file +
+      "\t" +
+      refusal.sql.replace_all(old="\t", new=" "),
+    )
   }
 }
