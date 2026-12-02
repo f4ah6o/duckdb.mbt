@@ -7,9 +7,9 @@
   "corpus": {
     "files": 104,
     "judged": 1967,
-    "pass": 1124,
+    "pass": 1200,
     "mismatch": 0,
-    "unsupported": 843,
+    "unsupported": 767,
     "skip": 936
   },
   "rootCauses": [
@@ -1159,249 +1159,6 @@
       ]
     },
     {
-      "feature": "scalar function: printf/format",
-      "casesUnlocked": 58,
-      "files": [
-        "test_format.test",
-        "test_format_extensions.test",
-        "test_printf.test"
-      ],
-      "cases": [
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('hello'), format(NULL)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{}', 'hello'), format('{}: {}', 'hello', 'world')"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{}', NULL), format(NULL, 'hello', 'world')"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{} {}', TRUE, FALSE)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{}', 33), format('{} + {} = {}', 3, 5, 3 + 5)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{}', 120381902481294715712::HUGEINT)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{:.3f}', '1.234'::DECIMAL)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{:04d}', 33), format('{} {:02d}:{:02d}:{:02d} {}', 'time', 12, 3, 16, 'AM'), format('{:10d}', 1992)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{1} {1} {0} {0}', 1, 2)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "select format('{:x}', 123456789)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "select format('{:b}', 123456789)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "select format('{:.2}', 0.00023404094995959);"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "select format('{:.3}', 0.0);"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{}', 'hello', 'world')"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%,d', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:d}', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%,d', 123456789123456789123456789::HUGEINT)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%.d', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%_d', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%''d', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%.0d', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:,}', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:_}', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:''}', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:t }', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:t|}', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:tss}', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:,}', 123456789.123)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:_}', 123456789.123)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%,.3f', 123456.789::DOUBLE)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%+,.0f', -5::TINYINT), printf('%+,.0f', -5::SMALLINT), printf('%+,.0f', -5::INTEGER), printf('%+,.0f', -5::BIGINT), printf('%+,.0f', -5::HUGEINT)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%,.0e', -5::BIGINT), printf('%,.0f', -5::BIGINT), printf('%,.3g', -5::BIGINT), printf('%,.0a', -5::BIGINT)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{0:d} {0:L}', 123456789)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('hello'), printf(NULL)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%s', 'hello'), printf('%s: %s', 'hello', 'world')"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%s', NULL), printf(NULL, 'hello', 'world')"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', TRUE)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', 33), printf('%d + %d = %d', 3, 5, 3 + 5)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%04d', 33), printf('%s %02d:%02d:%02d %s', 'time', 12, 3, 16, 'AM'), printf('%10d', 1992)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%hhd %hd %d %lld', 33::TINYINT, 12::SMALLINT, 40::INTEGER, 80::BIGINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d %lld %hhd %hd', 33::TINYINT, 12::SMALLINT, 40::INTEGER, 80::BIGINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', 120381902481294715712::HUGEINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', '-170141183460469231731687303715884105728'::HUGEINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', '170141183460469231731687303715884105727'::HUGEINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%.3f', '1.234'::DECIMAL)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d %x %o %#x %#o', 100, 100, 100, 100, 100)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "select printf('%b', '-170141183460469231731687303715884105728'::HUGEINT);"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%c', 65)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%*d', 5, 10)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%.2f', 10.0::FLOAT), printf('%.4f', 0.5)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('floats: %4.2f %+.0e %E', 3.1416, 3.1416, 3.1416)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%s', 'hello', 'world')"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf(CASE WHEN pint < 15 THEN NULL ELSE pint::VARCHAR END) FROM strings ORDER BY idx"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf(fmt, pint, pstring) FROM strings ORDER BY idx"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf(fmt, 10, pstring) FROM strings ORDER BY idx"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%s: %s', pstring, pstring) FROM strings ORDER BY idx"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%s: %s', pstring, pstring) FROM strings WHERE idx <> 2 ORDER BY idx"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d %d %d %d', 100::tinyint, 1000::smallint, 1000::int, 1000::bigint);"
-        }
-      ]
-    },
-    {
       "feature": "parse: unknown type name 'UHUGEINT'",
       "casesUnlocked": 54,
       "files": [
@@ -1848,11 +1605,13 @@
     },
     {
       "feature": "CAST to DECIMAL from this type",
-      "casesUnlocked": 45,
+      "casesUnlocked": 47,
       "files": [
         "cast_sign_only_whitespace.test",
         "decimal_arithmetic.test",
-        "decimal_exponent.test"
+        "decimal_exponent.test",
+        "test_format.test",
+        "test_printf.test"
       ],
       "cases": [
         {
@@ -2034,171 +1793,14 @@
         {
           "file": "decimal_exponent.test",
           "sql": "SELECT '0.2e4'::DECIMAL(4,0), '-0.2e4'::DECIMAL(4,0), '0.9999e4'::DECIMAL(4,0), '0.1234e3'::DECIMAL(4,1), '218.91127e7'::DECIMAL(12,2), '0.99e38'::DECIMAL(38,0)"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: list functions",
-      "casesUnlocked": 38,
-      "files": [
-        "list_has_any_and_has_all.test",
-        "list_value_nested_lists.test",
-        "list_where.test",
-        "regex_single_byte.test",
-        "test_array_extract.test"
-      ],
-      "cases": [
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any([1,2,3], [2,3,4]);"
         },
         {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all([1,2,3], [2,3,4]);"
+          "file": "test_format.test",
+          "sql": "SELECT format('{:.3f}', '1.234'::DECIMAL)"
         },
         {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any(l1, l2) from list_data;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l1, l2) from list_data;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any(l1, l2) from list_of_list;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l1, l2) from list_of_list;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any(l1, l2) from list_of_strings;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l1, l2) from list_of_strings;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any(l1, l2) from tbl;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l1, l2) from tbl;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l2, l1) from tbl;"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], [3], NULL);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], NULL, [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [NULL], [2], [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE(c1, c2, c3) FROM test_table;"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([0, 1, 2], [true, false, false])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(i, [true, false, true]) FROM integers"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([1,2,3], [True, True, False, False]);"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([1,2,3], [True, False]);"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT string_split('aäb', 'a\\C')"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract('🦆ab', 4), array_extract('abc', 4)"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 2) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 3) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, off) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 2) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract('hello', off) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, off) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract('hello', NULL) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, NULL) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, off) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, NULL) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, -1) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 1) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 6) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 2147483646) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, -2147483647) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT list_extract('1', -1);"
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%.3f', '1.234'::DECIMAL)"
         }
       ]
     },
@@ -2732,6 +2334,126 @@
       ]
     },
     {
+      "feature": "scalar function: list functions",
+      "casesUnlocked": 27,
+      "files": [
+        "list_value_nested_lists.test",
+        "list_where.test",
+        "regex_single_byte.test",
+        "test_array_extract.test"
+      ],
+      "cases": [
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [2], [3]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [2], [3], NULL);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [2], NULL, [3]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [NULL], [2], [3]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE(c1, c2, c3) FROM test_table;"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([0, 1, 2], [true, false, false])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(i, [true, false, true]) FROM integers"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([1,2,3], [True, True, False, False]);"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([1,2,3], [True, False]);"
+        },
+        {
+          "file": "regex_single_byte.test",
+          "sql": "SELECT string_split('aäb', 'a\\C')"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract('🦆ab', 4), array_extract('abc', 4)"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 2) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 3) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, off) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 2) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract('hello', off) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(NULL::VARCHAR, off) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract('hello', NULL) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(NULL::VARCHAR, NULL) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(NULL::VARCHAR, off) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(NULL::VARCHAR, NULL) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, -1) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 1) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 6) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 2147483646) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, -2147483647) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT list_extract('1', -1);"
+        }
+      ]
+    },
+    {
       "feature": "parse: expected BETWEEN or IN after NOT",
       "casesUnlocked": 24,
       "files": [
@@ -3175,59 +2897,44 @@
       ]
     },
     {
-      "feature": "scalar function: round/precision",
-      "casesUnlocked": 12,
+      "feature": "CAST to HUGEINT from this type",
+      "casesUnlocked": 8,
       "files": [
-        "test_jaccard.test"
+        "test_hugeint_cast_from_floating_bounds.test",
+        "test_printf.test"
       ],
       "cases": [
         {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ab', 'aabbcc'), 3)"
+          "file": "test_hugeint_cast_from_floating_bounds.test",
+          "sql": "SELECT CAST('-170141183460469231731687303715884105728'::HUGEINT::DOUBLE AS HUGEINT) = '-170141183460469231731687303715884105728'::HUGEINT"
         },
         {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('aabbcc', 'ab'), 3)"
+          "file": "test_hugeint_cast_from_floating_bounds.test",
+          "sql": "SELECT CAST(-1.7014118346046921e38::DOUBLE AS HUGEINT), CAST('-1.7014117331926443e38'::FLOAT AS HUGEINT)"
         },
         {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('aabbccddeeff', 'ab'), 3)"
+          "file": "test_hugeint_cast_from_floating_bounds.test",
+          "sql": "SELECT CAST(1.7014118346046921e38::DOUBLE AS HUGEINT), CAST('1.7014117331926443e38'::FLOAT AS HUGEINT)"
         },
         {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ab', 'aabbccddeeff'), 3)"
+          "file": "test_hugeint_cast_from_floating_bounds.test",
+          "sql": "SELECT CAST(-0.0::DOUBLE AS HUGEINT), CAST(0.0::DOUBLE AS HUGEINT), CAST('-0.0'::FLOAT AS HUGEINT), CAST('0.0'::FLOAT AS HUGEINT)"
         },
         {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('aabbccddeeffg', 'ab'), 3)"
+          "file": "test_hugeint_cast_from_floating_bounds.test",
+          "sql": "SELECT id, CAST(d AS HUGEINT) FROM doubles WHERE id IN (1, 2, 4, 5) ORDER BY id"
         },
         {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ab', 'aaaabbbccddeeffgabcccc'), 3)"
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%d', '-170141183460469231731687303715884105728'::HUGEINT)"
         },
         {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ababababababba', 'aaaabbbccddeeffgabcccc'), 3)"
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%d', '170141183460469231731687303715884105727'::HUGEINT)"
         },
         {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(s, t), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(s, 'hallo'), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard('hallo', t), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(NULL, t), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(s, NULL), 1) from strings"
+          "file": "test_printf.test",
+          "sql": "select printf('%b', '-170141183460469231731687303715884105728'::HUGEINT);"
         }
       ]
     },
@@ -3343,35 +3050,6 @@
         {
           "file": "test_substring_utf8.test",
           "sql": "SELECT o, l FROM (VALUES (-6, 3), (-5, 1), (-4, 2), (-2, -2), (-1, 1), (-7, 4)) t(o, l) WHERE substring_grapheme('abcdé', o, l) <> substring('abcdé', o, l);"
-        }
-      ]
-    },
-    {
-      "feature": "CAST to HUGEINT from this type",
-      "casesUnlocked": 5,
-      "files": [
-        "test_hugeint_cast_from_floating_bounds.test"
-      ],
-      "cases": [
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT CAST('-170141183460469231731687303715884105728'::HUGEINT::DOUBLE AS HUGEINT) = '-170141183460469231731687303715884105728'::HUGEINT"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT CAST(-1.7014118346046921e38::DOUBLE AS HUGEINT), CAST('-1.7014117331926443e38'::FLOAT AS HUGEINT)"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT CAST(1.7014118346046921e38::DOUBLE AS HUGEINT), CAST('1.7014117331926443e38'::FLOAT AS HUGEINT)"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT CAST(-0.0::DOUBLE AS HUGEINT), CAST(0.0::DOUBLE AS HUGEINT), CAST('-0.0'::FLOAT AS HUGEINT), CAST('0.0'::FLOAT AS HUGEINT)"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT id, CAST(d AS HUGEINT) FROM doubles WHERE id IN (1, 2, 4, 5) ORDER BY id"
         }
       ]
     },
