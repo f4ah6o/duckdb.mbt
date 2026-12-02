@@ -236,6 +236,27 @@ pub fn scalar_type(
       }
     }
     "equi_width_bins" => equi_width_bins_type(arg_types)
+    // `list_has_any`/`list_has_all`: one template `(T[], T[]) -> BOOLEAN`, so a wrong arity or
+    // a pair of lists whose element types cannot be deduced to one type is a binder error, not
+    // a NULL answer.
+    "list_has_any" | "list_has_all" | "array_has_any" | "array_has_all" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message=name + " takes exactly two list arguments",
+        )
+      }
+      let ok = match (arg_types[0], arg_types[1]) {
+        (List(left), List(right)) => list_has_element_types_ok(left, right)
+        (List(_), Null) | (Null, List(_)) | (Null, Null) => true
+        _ => false
+      }
+      if !ok {
+        raise EngineError::Binder(
+          message="Cannot deduce template type for " + name,
+        )
+      }
+      Boolean
+    }
     "concat" => Varchar
     // TRIM/LTRIM/RTRIM take one VARCHAR, or a VARCHAR and a VARCHAR set of characters.
     // DuckDB 2.0.1 does not implicitly cast any of them.
@@ -719,6 +740,20 @@ fn scalar_apply_typed(
         }
       }
     }
+    // `list_has_any`/`list_has_all`: a NULL list answers NULL; otherwise the elements are
+    // matched as values, never through `=`, so NULL elements never match.
+    "list_has_any" | "array_has_any" =>
+      match (args[0], args[1]) {
+        (List(left), List(right)) =>
+          Scalar::Bool(list_has_apply(false, left, right))
+        _ => Scalar::Null
+      }
+    "list_has_all" | "array_has_all" =>
+      match (args[0], args[1]) {
+        (List(left), List(right)) =>
+          Scalar::Bool(list_has_apply(true, left, right))
+        _ => Scalar::Null
+      }
     "nextval" | "currval" =>
       // Unreachable through the engine, which resolves these calls before evaluation; kept so a
       // direct caller of this registry gets a refusal instead of a value with no state behind it.
