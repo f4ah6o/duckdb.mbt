@@ -7,73 +7,12 @@
   "corpus": {
     "files": 41,
     "judged": 373,
-    "pass": 346,
+    "pass": 356,
     "mismatch": 0,
-    "unsupported": 27,
+    "unsupported": 17,
     "skip": 94
   },
   "rootCauses": [
-    {
-      "feature": "INTERSECT and EXCEPT",
-      "casesUnlocked": 5,
-      "files": [
-        "test_nested_except.test",
-        "test_setops.test",
-        "test_union_except_empty.test",
-        "union_order_by_expression.test"
-      ],
-      "cases": [
-        {
-          "file": "test_nested_except.test",
-          "sql": "select * from a except select * from b except select * from c"
-        },
-        {
-          "file": "test_setops.test",
-          "sql": "SELECT NULL EXCEPT SELECT NULL"
-        },
-        {
-          "file": "test_setops.test",
-          "sql": "SELECT NULL INTERSECT SELECT NULL"
-        },
-        {
-          "file": "test_union_except_empty.test",
-          "sql": "select i from t except select 1 where false order by 1;"
-        },
-        {
-          "file": "union_order_by_expression.test",
-          "sql": "SELECT i, s FROM t1 EXCEPT SELECT i, s FROM t2 ORDER BY ALL"
-        }
-      ]
-    },
-    {
-      "feature": "window function ntile",
-      "casesUnlocked": 5,
-      "files": [
-        "test_ntile.test"
-      ],
-      "cases": [
-        {
-          "file": "test_ntile.test",
-          "sql": "SELECT   TeamName,   Player,   Score,   NTILE(2) OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;"
-        },
-        {
-          "file": "test_ntile.test",
-          "sql": "SELECT   TeamName,   Player,   Score,   NTILE(2) OVER (ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY Score;"
-        },
-        {
-          "file": "test_ntile.test",
-          "sql": "SELECT   TeamName,   Player,   Score,   NTILE(1000) OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;"
-        },
-        {
-          "file": "test_ntile.test",
-          "sql": "SELECT   TeamName,   Player,   Score,   NTILE(1) OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;"
-        },
-        {
-          "file": "test_ntile.test",
-          "sql": "SELECT   TeamName,   Player,   Score,   NTILE(NULL) OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;"
-        }
-      ]
-    },
     {
       "feature": "scalar function",
       "casesUnlocked": 3,

@@ -149,10 +149,25 @@ fn order_keys_equivalent(a : Array[OrderKey], b : Array[OrderKey]) -> Bool {
 ///|
 /// Execute a set operation over two materialised relations.
 ///
-/// UNION removes duplicate rows by value, where two NULLs are duplicates of each other; UNION ALL
-/// keeps every row. Duplicate elimination compares values exactly, never through a formatted
-/// string: the canonical text is only a hash bucket, and rows that land in the same bucket are
-/// compared cell by cell before one is discarded.
+/// All six kinds share one shape: both branches are cast to the unified column types FIRST, and
+/// then one membership rule decides which rows survive. The rules are DuckDB's, checked against
+/// 2.0.1 rather than assumed:
+///
+/// - UNION and UNION ALL concatenate (then UNION removes duplicates).
+/// - INTERSECT / EXCEPT answer the DISTINCT left rows that are (or are not) in the right branch;
+///   each surviving row appears once, and NULL matches NULL.
+/// - INTERSECT ALL keeps `min(left count, right count)` copies of a row and EXCEPT ALL keeps
+///   `max(left count - right count, 0)` copies; both were checked against the oracle where the
+///   counts differ (for example a left count of 3 against a right count of 1).
+///
+/// Duplicate elimination compares values exactly, never through a formatted string: the
+/// canonical text is only a hash bucket, and rows that land in the same bucket are compared
+/// cell by cell before one is discarded.
+///
+/// Row ORDER is DuckDB's left-to-right input order for the rows a rule keeps, the same rule
+/// UNION already used in this engine. DuckDB's own unordered output is an artifact of its hash
+/// table (`SELECT * FROM (VALUES 10,20,30,40,50) EXCEPT SELECT 20` answers 40,50,30,10), so an
+/// order that depends on it would not be a rule; a query that needs an order must say ORDER BY.
 fn execute_set_op(
   kind : SetOpKind,
   left : Relation,
@@ -167,39 +182,258 @@ fn execute_set_op(
     )
   }
   let width = left.names.length()
-  let names = left.names
   let types : Array[LogicalType] = []
-  let data : Array[Array[Scalar]] = []
   for c = 0; c < width; c = c + 1 {
-    let unified = unify_setop_type(left.types[c], right.types[c])
-    types.push(unified)
+    types.push(unify_setop_type(left.types[c], right.types[c]))
+  }
+  // The two sides stay separate: INTERSECT and EXCEPT ask membership questions about the RIGHT
+  // branch, which a combined relation could no longer answer.
+  let left_cast = cast_relation_to(left, types)
+  let right_cast = cast_relation_to(right, types)
+  match kind {
+    UnionAll => concat_relations(left_cast, right_cast)
+    Union => dedupe_relation(concat_relations(left_cast, right_cast))
+    // keep_matching=true: the left rows the right branch also holds.
+    Intersect => filter_distinct_rows(left_cast, right_cast, true)
+    // keep_matching=false: the left rows the right branch does not hold.
+    Except => filter_distinct_rows(left_cast, right_cast, false)
+    // keep_above_count=false: the first min(left count, right count) copies.
+    IntersectAll => filter_bag_rows(left_cast, right_cast, false)
+    // keep_above_count=true: the copies left over after right's count are removed.
+    ExceptAll => filter_bag_rows(left_cast, right_cast, true)
+  }
+}
+
+///|
+/// Cast every column of a relation to the given types, keeping its own column names.
+///
+/// A column already at its target type is copied as-is: routing an all-NULL column (type NULL)
+/// through the CAST path, which has no NULL target, would fail for no reason.
+fn cast_relation_to(
+  rel : Relation,
+  types : Array[LogicalType],
+) -> Relation raise EngineError {
+  let data : Array[Array[Scalar]] = []
+  for c = 0; c < types.length(); c = c + 1 {
     let values : Array[Scalar] = []
-    for row = 0; row < left.row_count; row = row + 1 {
-      // No cast when the branch already has the unified type: that also keeps an all-NULL
-      // column (type NULL) from being routed through the CAST path, which has no NULL target.
-      if left.types[c] == unified {
-        values.push(left.columns[c].value_at(row))
+    for row = 0; row < rel.row_count; row = row + 1 {
+      if rel.types[c] == types[c] {
+        values.push(rel.columns[c].value_at(row))
       } else {
         values.push(
-          cast_scalar(left.columns[c].value_at(row), left.types[c], unified),
-        )
-      }
-    }
-    for row = 0; row < right.row_count; row = row + 1 {
-      if right.types[c] == unified {
-        values.push(right.columns[c].value_at(row))
-      } else {
-        values.push(
-          cast_scalar(right.columns[c].value_at(row), right.types[c], unified),
+          cast_scalar(rel.columns[c].value_at(row), rel.types[c], types[c]),
         )
       }
     }
     data.push(values)
   }
-  let combined = Relation::from_columns(names, types, data)
-  match kind {
-    UnionAll => combined
-    Union => dedupe_relation(combined)
+  Relation::from_columns(rel.names, types, data)
+}
+
+///|
+/// Concatenate two relations that already share names and types.
+fn concat_relations(left : Relation, right : Relation) -> Relation {
+  let data : Array[Array[Scalar]] = []
+  for c = 0; c < left.columns.length(); c = c + 1 {
+    let values : Array[Scalar] = []
+    for row = 0; row < left.row_count; row = row + 1 {
+      values.push(left.columns[c].value_at(row))
+    }
+    for row = 0; row < right.row_count; row = row + 1 {
+      values.push(right.columns[c].value_at(row))
+    }
+    data.push(values)
+  }
+  Relation::from_columns(left.names, left.types, data)
+}
+
+///|
+/// The canonical bucket key of one row: a hash hint, never the comparison itself.
+///
+/// The joined text may collide for different rows; the callers always confirm membership with a
+/// cell-by-cell comparison, so a collision costs time, not a row.
+fn row_bucket_key(rel : Relation, row : Int32) -> String {
+  let parts : Array[String] = []
+  for column in rel.columns {
+    parts.push(column.value_at(row).to_canonical_string())
+  }
+  parts.join("\u{0}")
+}
+
+///|
+/// Distinct rows of a relation, with how many times each occurs.
+priv struct RowGroups {
+  /// The first input row that holds each distinct value.
+  representatives : Array[Int32]
+  /// The multiplicity of each distinct value.
+  counts : Array[Int32]
+  /// Canonical text -> indices into `representatives`. A hash hint; exact comparison decides.
+  buckets : Map[String, Array[Int32]]
+}
+
+///|
+/// Group a relation's rows by exact value, keeping first-appearance order.
+fn group_rows(rel : Relation) -> RowGroups raise EngineError {
+  let representatives : Array[Int32] = []
+  let counts : Array[Int32] = []
+  let buckets : Map[String, Array[Int32]] = Map([], capacity=64)
+  for row = 0; row < rel.row_count; row = row + 1 {
+    let key = row_bucket_key(rel, row)
+    let bucket = match buckets.get(key) {
+      Some(existing) => existing
+      None => {
+        let created : Array[Int32] = []
+        buckets.set(key, created)
+        created
+      }
+    }
+    let mut found : Int32? = None
+    for index in bucket {
+      if rows_identical(rel, row, representatives[index.to_int()]) {
+        found = Some(index)
+        break
+      }
+    }
+    match found {
+      Some(index) => counts[index.to_int()] = counts[index.to_int()] + 1
+      None => {
+        let index = representatives.length()
+        representatives.push(row)
+        counts.push(1)
+        bucket.push(index)
+      }
+    }
+  }
+  { representatives, counts, buckets, }
+}
+
+///|
+/// The index in `groups` of the value that row `row_of_left` holds, or None.
+///
+/// The comparison crosses the two relations because the groups were built from one side while the
+/// row comes from the other; a bucket key alone is not evidence that two rows are equal.
+fn group_index_of_left_row(
+  left : Relation,
+  row : Int32,
+  groups : RowGroups,
+  right : Relation,
+) -> Int32? raise EngineError {
+  match groups.buckets.get(row_bucket_key(left, row)) {
+    Some(bucket) => {
+      for index in bucket {
+        if cross_rows_identical(
+            left,
+            row,
+            right,
+            groups.representatives[index.to_int()],
+          ) {
+          return Some(index)
+        }
+      }
+      None
+    }
+    None => None
+  }
+}
+
+///|
+/// Whether two rows from two different relations hold the same values, NULL equal to NULL.
+fn cross_rows_identical(
+  left : Relation,
+  left_row : Int32,
+  right : Relation,
+  right_row : Int32,
+) -> Bool raise EngineError {
+  if left.columns.length() != right.columns.length() {
+    return false
+  }
+  for c = 0; c < left.columns.length(); c = c + 1 {
+    if !values_identical(
+        left.columns[c].value_at(left_row),
+        right.columns[c].value_at(right_row),
+      ) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Keep one copy of each DISTINCT left row whose presence in the right branch matches
+/// `keep_matching`.
+fn filter_distinct_rows(
+  left : Relation,
+  right : Relation,
+  keep_matching : Bool,
+) -> Relation raise EngineError {
+  let left_groups = group_rows(left)
+  let right_groups = group_rows(right)
+  let kept : Array[Int32] = []
+  for index in left_groups.representatives {
+    let present = match
+      group_index_of_left_row(left, index, right_groups, right) {
+      Some(_) => true
+      None => false
+    }
+    if present == keep_matching {
+      kept.push(index)
+    }
+  }
+  gather_relation_rows(left, kept)
+}
+
+///|
+/// Keep left rows by MULTIPLICITY: `min(left count, right count)` copies when
+/// `keep_above_count` is false (INTERSECT ALL), otherwise the copies left after the right
+/// branch's count is removed (EXCEPT ALL).
+///
+/// The running count is per distinct value, and the comparison is on the RIGHT group's index, so
+/// two left rows that are equal share one counter -- which is exactly what makes the rule a
+/// multiplicity rule instead of a membership rule.
+fn filter_bag_rows(
+  left : Relation,
+  right : Relation,
+  keep_above_count : Bool,
+) -> Relation raise EngineError {
+  let right_groups = group_rows(right)
+  let seen : Array[Int32] = Array::make(
+    right_groups.representatives.length(),
+    0,
+  )
+  let kept : Array[Int32] = []
+  for row = 0; row < left.row_count; row = row + 1 {
+    match group_index_of_left_row(left, row, right_groups, right) {
+      Some(index) => {
+        let group = index.to_int()
+        seen[group] = seen[group] + 1
+        let keep = if keep_above_count {
+          seen[group] > right_groups.counts[group]
+        } else {
+          seen[group] <= right_groups.counts[group]
+        }
+        if keep {
+          kept.push(row)
+        }
+      }
+      None =>
+        // A left row the right branch does not hold at all: INTERSECT ALL has no copy to keep,
+        // EXCEPT ALL has removed nothing from it.
+        if keep_above_count {
+          kept.push(row)
+        }
+    }
+  }
+  gather_relation_rows(left, kept)
+}
+
+///|
+/// A relation holding the chosen rows of `rel`, in the order given.
+fn gather_relation_rows(rel : Relation, rows : Array[Int32]) -> Relation {
+  {
+    names: rel.names,
+    types: rel.types,
+    columns: rel.columns.map(fn(column) { column.gather(rows) }),
+    row_count: rows.length(),
   }
 }
 

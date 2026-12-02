@@ -289,6 +289,10 @@ pub fn PhysicalPlan::describe(self : PhysicalPlan) -> String {
       (match kind {
         Union => "SetOpUnion("
         UnionAll => "SetOpUnionAll("
+        Intersect => "SetOpIntersect("
+        Except => "SetOpExcept("
+        IntersectAll => "SetOpIntersectAll("
+        ExceptAll => "SetOpExceptAll("
       }) +
       left.describe() +
       ", " +

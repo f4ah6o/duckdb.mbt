@@ -184,10 +184,32 @@ test "sqllogictest: ingested files are classified" {
   // (`-5e+307`, ...). That recording is in tests/sqllogictest/oracle_text_overrides.json,
   // obtained from libduckdb 2.0.1's C API while the engine still refused the step, so it cannot
   // be a copy of an engine answer. Landing unnest alone measures pass 182, mismatch 1.
+  // THE MOVE TO 351/373 (pass 351, mismatch 0, unsupported 22, skip 94) IS INTERSECT / EXCEPT.
+  // All five steps the `INTERSECT and EXCEPT` bucket held now pass: the two NULL cases in
+  // test_setops.test, the chained EXCEPT in test_nested_except.test, `EXCEPT ... ORDER BY 1` in
+  // test_union_except_empty.test, and `EXCEPT ... ORDER BY ALL` in union_order_by_expression.test.
+  // The operators were added to the EXISTING set-operation machinery rather than a second path:
+  // one membership rule in `execute_set_op`, DISTINCT results with NULL matching NULL for the
+  // plain forms and min / count-difference multiplicity for INTERSECT ALL / EXCEPT ALL, with
+  // INTERSECT binding tighter than UNION and EXCEPT (all checked against the 2.0.1 oracle).
+  // ORDER BY ALL was implemented in the same increment because the last step needs it; leaving it
+  // a Binder error would have turned an honest refusal into a mismatch. Before: pass 346,
+  // unsupported 27. After: pass 351, unsupported 22. skip did not move, judged did not move.
+  // THE MOVE TO 356/373 (pass 356, mismatch 0, unsupported 17, skip 94) IS `ntile`.
+  // All five query steps the `window function ntile` bucket held now pass; the file's six
+  // `statement error` steps (wrong arity, zero and negative bucket counts) keep passing because
+  // those are still errors. The bucket rule was derived against 2.0.1, not guessed: the first
+  // `total % n` buckets hold `total / n + 1` rows and the rest hold `total / n`, with `n >= total`
+  // giving each row its own bucket. It is NOT `position * n / total + 1`, which disagrees at six
+  // rows and four buckets (1,1,2,2,3,4 versus 1,1,2,3,3,4). The count is evaluated PER ROW
+  // (`ntile(i + 1)` over five rows answers 1,1,2,3,5), NULL answers NULL, `n < 1` is invalid
+  // input, and a frame clause is ignored exactly as DuckDB ignores it for a rank. Before:
+  // pass 351, unsupported 22. After: pass 356, unsupported 17. skip did not move, judged did
+  // not move.
   inspect(
     report.passed,
     content=(
-      #|346
+      #|356
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -207,7 +229,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|27
+      #|17
     ),
   )
   inspect(

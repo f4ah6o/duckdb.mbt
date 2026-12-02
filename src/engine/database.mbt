@@ -694,7 +694,13 @@ fn execute_reference_relation(
   }
   // ORDER BY resolves against the projected scope, so output aliases work. Sorting before
   // LIMIT is what makes `ORDER BY x LIMIT n` return the n smallest, not an arbitrary n.
-  let ordered = apply_order_by(projected, stmt.order_by)
+  // ORDER BY ALL expands to one positional key per output column, the same expansion the plan
+  // path performs, so both routes sort by every output column in projection order.
+  let order_by = match stmt.order_by_all {
+    Some(all) => expand_order_all(projected.types, all)
+    None => stmt.order_by
+  }
+  let ordered = apply_order_by(projected, order_by)
   apply_limit(ordered, stmt.limit, stmt.offset)
 }
 
@@ -1116,9 +1122,22 @@ fn apply_order_by(
   let nulls_first : Array[Bool] = []
   let sort_schema : Schema = { names: rel.names, types: rel.types, }
   for key in keys {
-    // SORT keys bind before any comparison: an unknown column in ORDER BY must fail before the
-    // sort starts, not during the comparison that first touches it.
-    key_columns.push(eval_bound(rel, bind_expr(sort_schema, key.expr)))
+    // A bare integer in ORDER BY is a POSITION in the output, as in DuckDB and in the plan
+    // path's binder. Reading it as a constant would make `ORDER BY 1` a no-op sort, which is a
+    // different answer from the one the query asks for.
+    let bound = match key.expr {
+      Literal(value=Scalar::Int(position), ..) => {
+        let index = position.to_int() - 1
+        if index < 0 || index >= rel.names.length() {
+          raise EngineError::Binder(message="ORDER BY position is out of range")
+        }
+        BColumn(index, rel.types[index])
+      }
+      // SORT keys bind before any comparison: an unknown column in ORDER BY must fail before the
+      // sort starts, not during the comparison that first touches it.
+      other => bind_expr(sort_schema, other)
+    }
+    key_columns.push(eval_bound(rel, bound))
     descending.push(key.descending)
     // DuckDB's default is NULLS LAST in both directions (oracle-checked).
     nulls_first.push(

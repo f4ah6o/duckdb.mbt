@@ -10,14 +10,12 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=373 pass=346 mismatch=0 unsupported=27 skip=94
+SQLLOGICTEST judged=373 pass=356 mismatch=0 unsupported=17 skip=94
 SLTCORPUS files=41
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `INTERSECT and EXCEPT` | 5 | 4 | `select * from a except select * from b except select * from c` |
-| `window function ntile` | 5 | 1 | `SELECT   TeamName,   Player,   Score,   NTILE(2) OVER (PARTITION BY TeamName ORDER BY Score ASC) AS NTILE FROM ScoreBoard s ORDER BY TeamName, Score;` |
 | `scalar function` | 3 | 2 | `SELECT COUNT(*), COUNT(i), STDDEV_SAMP(i), SUM(i), SUM(DISTINCT i), FIRST(i), LAST(i), MAX(i), MIN(i) FROM integers WHERE i > 100` |
 | `range()` | 2 | 2 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
@@ -35,7 +33,7 @@ SLTCORPUS files=41
 
 ## How to read this
 
-judged=373, of which 27 were refused. 94 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=373, of which 17 were refused. 94 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several
