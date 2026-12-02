@@ -776,7 +776,17 @@ fn eval_values(
     let unified = unify_types(cell_types[c])
     let casted : Array[Scalar] = []
     for i = 0; i < cell_values[c].length(); i = i + 1 {
-      casted.push(cast_scalar(cell_values[c][i], cell_types[c][i], unified))
+      // A cell already at the column's unified type is copied as-is. Routing it through
+      // `cast_scalar` anyway made an all-NULL column -- whose unified type is NULL, and
+      // which has no CAST target at all -- fail to build, so a multi-column VALUES with
+      // one all-NULL column was refused. The same rule is what `cast_relation_to` uses for
+      // set operations: an identity cast is not a cast.
+      let cell_type = cell_types[c][i]
+      if cell_type == unified {
+        casted.push(cell_values[c][i])
+      } else {
+        casted.push(cast_scalar(cell_values[c][i], cell_type, unified))
+      }
     }
     types.push(unified)
     data.push(casted)

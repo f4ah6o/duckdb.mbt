@@ -49,6 +49,38 @@ test "values relation with aliases and where" {
 }
 
 ///|
+/// A VALUES column whose cells are all NULL has the type NULL, and NULL is not a CAST
+/// target. It must be built by copying the cells, not by casting them to themselves: the
+/// identity cast used to be routed through `cast_scalar` and raised `CAST to NULL`.
+/// Oracle-checked against DuckDB 2.0.1: the column's type is NULL, and `UNION ALL` over the
+/// same shape keeps it NULL.
+test "values with an all-NULL column builds and unions" {
+  let db = Database::new()
+  let output = run(
+    db, "select a, b from (values (1, null), (2, null)) as t(a, b)",
+  )
+  inspect(output.names.join(","), content="a,b")
+  inspect(text_of(output), content="1|NULL ; 2|NULL")
+  inspect(
+    text_of(
+      run(
+        db, "select a, b from (select * from (values (1, null), (2, null)) t(a, b) union all select * from (values (3, null)) u(a, b)) s",
+      ),
+    ),
+    content="1|NULL ; 2|NULL ; 3|NULL",
+  )
+  // The unified type survives the union: both columns keep the types the VALUES built.
+  inspect(
+    text_of(
+      run(
+        db, "select typeof(a), typeof(b) from (values (1, null), (2, null)) t(a, b)",
+      ),
+    ),
+    content="INTEGER|NULL ; INTEGER|NULL",
+  )
+}
+
+///|
 test "three valued logic" {
   let db = Database::new()
   // NULL AND FALSE is FALSE, NULL AND TRUE is NULL, NULL = NULL is NULL.
