@@ -319,10 +319,88 @@ test "sqllogictest: ingested files are classified" {
   // count, and distinctness is the engine's canonical value key, so NaN equals NaN and nested
   // lists compare structurally. Before: pass 1111, unsupported 856. After: pass 1124,
   // unsupported 843. mismatch stayed 0, skip did not move.
+  //
+  // THE MOVE TO 1185/1981 (pass 1185, mismatch 0, unsupported 796, skip 922) IS UHUGEINT:
+  // the 128-bit UNSIGNED type as a real type -- parser keyword, literal typing (a positive
+  // integer above HUGEINT's maximum is UHUGEINT, and one above 2^128-1 is refused by name as
+  // BIGNUM), exact comparison, checked arithmetic (add/subtract/multiply///% with an out-of-range
+  // error instead of a wrap, division by zero an invalid-input error, negation of a non-zero
+  // value an out-of-range error), ABS, every CAST into and out of it (narrowing casts check the
+  // destination width; a floating source rounds half to even and is range checked; a string
+  // source accepts the numeric grammar plus 0x/0b with `_` separators), and VARCHAR rendering.
+  // Before: pass 1124, unsupported 843, skip 936, judged 1967. After: pass 1185, unsupported
+  // 796, skip 922, judged 1981. mismatch stayed 0.
+  //
+  // The judged count moves because 30 steps of test_uhugeint_conversion.test used to be SKIPPED
+  // behind `state diverged: SELECT 127::UHUGEINT::TINYINT;`: the setup statement itself refused,
+  // so the rest of that file was not evidence about the engine. It now runs. Of those 30 steps,
+  // 16 are the generator's own directive skips (the `----` and "Conversion Error" lines of
+  // statement-error blocks, which a diverged file had been counting as "state diverged" instead)
+  // and 14 are judged; all 14 pass. The two refusals still in that file (TRY_CAST on a hex
+  // literal, the BIGNUM typeof) sit BEFORE the diverged statement, so they were already judged
+  // and did not move; no step was relabelled into the pass column.
+  //
+  // Still refused inside the UHUGEINT bucket after this landing, by name: TRY_CAST (4 steps),
+  // TRY(expr) (2), printf/format (4, needs the pending printf branch), a literal wider than
+  // UHUGEINT (1, DuckDB's BIGNUM), UBIGINT and the other unsigned widths (4, all in printf
+  // tests). The three approx_top_k mismatches a first attempt produced were this landing's own
+  // defect -- a masking error in the floating-point-to-integer rounder that turned every
+  // [0.5,1) value into 0.5 -- and are fixed, not hidden: mismatch is 0.
+  //
+  // THE MOVE TO 1238/1995 (pass 1238, mismatch 0, unsupported 757, skip 908) IS THE TEXT AND
+  // TYPE CASTS: VARCHAR -> DECIMAL and VARCHAR -> HUGEINT, DOUBLE/FLOAT -> HUGEINT, TRY_CAST,
+  // and the DECIMAL arithmetic RESULT TYPE rule.
+  //  - VARCHAR -> DECIMAL parses DuckDB's numeric grammar (leading/trailing spaces, sign, a
+  //    point with digits on either side, an exponent) and rounds half AWAY from zero at the
+  //    destination scale on the digits the user wrote; the width is the destination's, counted
+  //    after the exponent moves the point (0.92e19 is DECIMAL(19,0) but not DECIMAL(17,0)).
+  //    An empty or sign-only string, a second point, a comma, or a value needing more integer
+  //    digits than the width allows is a conversion error, never a truncated answer.
+  //  - VARCHAR -> HUGEINT is the same grammar plus the 0x/0b integer notation, rounded half
+  //    away from zero and range-checked exactly.
+  //  - DOUBLE/FLOAT -> HUGEINT/UHUGEINT rounds half to EVEN, taken exactly from the IEEE bits
+  //    (1e30 is 1000000000000000019884624838656, not 10^30) and then range-checked; the same
+  //    rounder now backs DOUBLE -> BIGINT, which fixes 2.5 -> 2 (it answered 3).
+  //  - TRY_CAST answers NULL where the CONVERSION fails and still refuses a cast the engine
+  //    has no rule for, because DuckDB's TRY_CAST suppresses a cast failure, not a binder one.
+  //  - The DECIMAL arithmetic result type obeys DuckDB's width/scale rule, which was required
+  //    to keep mismatch at 0: once the casts started working, typeof(decimal arithmetic) became
+  //    reachable and the old operand-width promotion named DECIMAL(4,2) for a product DuckDB
+  //    types DECIMAL(5,2). Values are still refused ("arithmetic over HUGEINT or DECIMAL").
+  // Before: pass 1185, unsupported 796, skip 922, judged 1981. After: pass 1238, unsupported
+  // 757, skip 908, judged 1995. mismatch stayed 0.
+  //
+  // The skip count moves because 16 steps of decimal_arithmetic.test were skipped behind
+  // `state diverged: INSERT INTO decimals VALUES ('0.1'), ('0.2');`: the INSERT itself refused,
+  // so the rest of the file was not evidence. It now runs; 12 of those steps are honest
+  // refusals for DECIMAL value arithmetic.
+  //
+  // Still refused inside these buckets, by name: DECIMAL value arithmetic (28 steps, its own
+  // task), decimal division (31, deferred), DECIMAL modulo (6), OVERLAY (29 of the remaining
+  // "parse: expected )"), the `||` operator (12, which is why two cast_sign_only_whitespace
+  // steps still refuse), TRY(expr) (2), printf/format (2), and BIGNUM (20).
+  //
+  // THE MOVE TO 1255/1995 (pass 1255, mismatch 0, unsupported 740, skip 908) IS
+  // ARRAY_EXTRACT / LIST_EXTRACT plus the corpus-level "(empty)" translation:
+  //  - array_extract(list_or_string, i) is 1-based, a negative index counts from the end, an
+  //    index of 0 selects nothing, an offset outside a LIST answers NULL while an offset outside
+  //    a VARCHAR answers the EMPTY STRING, and a string offset beyond DuckDB's 32-bit bound is
+  //    an out-of-range error. The result type is the list's element type or VARCHAR. All 17
+  //    steps of test_array_extract.test pass.
+  //  - DuckDB's runner spells an empty result "(empty)", so upstream expected cells carry that
+  //    spelling for the empty string. The translation now happens ONCE, in the corpus generator
+  //    (result_rows), so the generated data holds the value and not the spelling; the
+  //    comparator's "(empty)" special case is gone, and a data-level test asserts no generated
+  //    cell is the spelling. Provenance is untouched: the upstream .test files are not rewritten,
+  //    the rule is a documented format rule like the tab cell delimiter. The comparator test for
+  //    the old behaviour was rewritten to the new contract, not deleted: it now also proves a
+  //    literal "(empty)" is distinguishable from "", which the old translation hid.
+  // Before: pass 1238, unsupported 757, skip 908, judged 1995. After: pass 1255, unsupported
+  // 740, skip 908, judged 1995. mismatch stayed 0 and no step changed bucket.
   inspect(
     report.passed,
     content=(
-      #|1124
+      #|1255
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -342,13 +420,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|843
+      #|740
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|936
+      #|908
     ),
   )
   println(
@@ -452,21 +530,50 @@ test "sqllogictest: BOOLEAN cells compare by value, not spelling" {
 }
 
 ///|
-/// "(empty)" in an expected row is SQLLogicTest's spelling of the empty string, because
-/// DuckDB's runner prints an empty result that way. It must compare equal to an engine ''.
-test "sqllogictest: an expected (empty) cell is the empty string" {
+/// SQLLogicTest's "(empty)" spelling is translated ONCE, at corpus generation, because DuckDB's
+/// writer prints an empty result that way (test/sqlite/result_helper.cpp). The comparator
+/// therefore compares the empty string as ordinary text and carries no "(empty)" rule, which
+/// keeps a literal "(empty)" distinguishable from the empty string.
+test "sqllogictest: the corpus stores the empty string, not the (empty) spelling" {
+  // Data-level guard: the generated corpus may not contain the spelling anywhere. If the
+  // generator's translation is ever dropped, this fails instead of quietly reintroducing a
+  // comparator special case that only some paths would honour.
+  let mut spelling_cells = 0
+  let mut empty_cells = 0
+  for file in slt_files() {
+    for step in file.steps {
+      match step {
+        Query(_, _, expected) =>
+          for row in expected {
+            for cell in row {
+              if cell == "(empty)" {
+                spelling_cells = spelling_cells + 1
+              }
+              if cell == "" {
+                empty_cells = empty_cells + 1
+              }
+            }
+          }
+        _ => ()
+      }
+    }
+  }
+  inspect(spelling_cells, content="0")
+  inspect(empty_cells > 0, content="true")
+  // The comparator treats the stored value as text: a real empty answer matches "", the
+  // spelling is now just seven characters, and a non-empty answer does not match "".
   let report = SltReport::new()
   let file : SltFile = {
     name: "empty.test",
     steps: [
-      Query("SELECT ''", "T", [["(empty)"]]),
       Query("SELECT ''", "T", [[""]]),
-      Query("SELECT 'x'", "T", [["(empty)"]]),
+      Query("SELECT 'x'", "T", [[""]]),
+      Query("SELECT ''", "T", [["(empty)"]]),
     ],
   }
   run_slt_file(file, report)
-  inspect(report.passed, content="2")
-  inspect(report.mismatched, content="1")
+  inspect(report.passed, content="1")
+  inspect(report.mismatched, content="2")
 }
 
 ///|

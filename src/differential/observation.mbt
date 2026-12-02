@@ -113,6 +113,9 @@ fn scalar_key(value : @engine.Scalar) -> String {
     // Exact types get their own tags so 3 (INTEGER), 3 (HUGEINT) and 3.0 (DECIMAL(2,1))
     // never compare equal by accident.
     @engine.Scalar::HugeInt(h) => "H" + h.to_string()
+    // UHUGEINT keeps its own tag for the same reason: 2^128-1 and a HUGEINT of the same digits
+    // are different values in different types.
+    @engine.Scalar::UHugeInt(h) => "U" + h.to_string()
     @engine.Scalar::Decimal(u, scale) =>
       "M" + scale.to_string() + ":" + u.to_string()
     // An interval is a three-field value, not a number; the tag keeps it out of the numeric

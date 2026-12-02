@@ -29,6 +29,8 @@ pub(all) enum Scalar {
   Interval(Interval)
   /// HUGEINT, exact. Never widened to Double.
   HugeInt(@big.BigInt)
+  /// UHUGEINT, exact: always in 0 .. 2^128-1, never widened to Double and never negative.
+  UHugeInt(@big.BigInt)
   /// DECIMAL, as an exact unscaled integer plus the scale that interprets it. `2.50` at
   /// scale 2 is the integer 250; the value is never approximated through Double.
   Decimal(@big.BigInt, Int32)
@@ -68,6 +70,7 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
     Timestamp(t) => timestamp_string(t)
     Interval(iv) => iv.to_text()
     HugeInt(h) => h.to_string()
+    UHugeInt(h) => h.to_string()
     Decimal(u, scale) => decimal_canonical_string(u, scale)
     List(values) =>
       "[" + values.map(fn(v) { list_element_string(v) }).join(", ") + "]"
@@ -97,6 +100,7 @@ fn list_element_string(value : Scalar) -> String {
     Timestamp(t) => "'" + timestamp_string(t) + "'"
     Interval(iv) => iv.to_text()
     HugeInt(h) => h.to_string()
+    UHugeInt(h) => h.to_string()
     Decimal(u, scale) => decimal_canonical_string(u, scale)
     List(values) =>
       "[" + values.map(fn(v) { list_element_string(v) }).join(", ") + "]"

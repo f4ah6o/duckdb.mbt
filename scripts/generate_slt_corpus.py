@@ -266,6 +266,13 @@ def result_rows(name, step):
     """
     width = max(1, len(step["types"].split()[0])) if step["types"].split() else 1
     cells = [cell for line in step["expected"] for cell in line.split("\t")]
+    # DuckDB's SQLLogicTest writer spells an EMPTY STRING as "(empty)" on the result side
+    # (test/sqlite/result_helper.cpp), so an upstream expected cell that is exactly "(empty)"
+    # denotes the empty string, not those seven characters. Translating it here -- once, at
+    # intake -- keeps the generated corpus's data truthful instead of leaving every consumer to
+    # special-case the spelling, and it preserves provenance: the upstream .test files are not
+    # modified, this is the same kind of documented format rule as "a tab is the cell delimiter".
+    cells = ["" if cell == "(empty)" else cell for cell in cells]
     if not cells:
         return []
     if len(cells) % width != 0:

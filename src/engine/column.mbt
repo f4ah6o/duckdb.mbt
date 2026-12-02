@@ -76,7 +76,7 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
     Double => ColumnData::Double(FixedArray::make(length, 0.0))
     Varchar => ColumnData::Varchar(Array::make(length, ""))
     Blob => ColumnData::Blob(Array::make(length, Bytes::make(length, b'\x00')))
-    HugeInt =>
+    HugeInt | UHugeInt =>
       ColumnData::HugeInt(Array::make(length, @big.BigInt::from_int64(0L)))
     Decimal(_, _) =>
       ColumnData::Decimal(Array::make(length, @big.BigInt::from_int64(0L)))
@@ -185,7 +185,11 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
           }
         Float(a) => Scalar::Float(a[self.offset + row])
         Double(a) => Scalar::Double(a[self.offset + row])
-        HugeInt(a) => Scalar::HugeInt(a[self.offset + row])
+        HugeInt(a) =>
+          match self.logical_type {
+            UHugeInt => Scalar::UHugeInt(a[self.offset + row])
+            _ => Scalar::HugeInt(a[self.offset + row])
+          }
         Decimal(a) =>
           match self.logical_type {
             Decimal(_, scale) => Scalar::Decimal(a[self.offset + row], scale)
