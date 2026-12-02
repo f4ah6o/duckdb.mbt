@@ -85,3 +85,59 @@ fn list_has_apply(
     false
   }
 }
+
+///|
+/// `list_intersect`/`array_intersect`: the non-NULL elements of the SECOND list that also
+/// occur in the first, in the second list's order and without repeating an element.
+///
+/// Oracle-checked against 2.0.1, which is where the surprising rules come from:
+///   * the ORDER is the second list's, not a sort: [3,1,2] against [1,2,3] is [3,1,2];
+///   * a NULL element never matches anything and is never emitted
+///     ([NULL,1] against [1,NULL] is [1]);
+///   * a NULL FIRST list makes the answer NULL, while a NULL SECOND list is the empty list
+///     (list_intersect([1,2], NULL) is [] and list_intersect(NULL, [1,2]) is NULL).
+fn list_intersect_apply(args : Array[Scalar]) -> Scalar raise EngineError {
+  match args[0] {
+    Null => Scalar::Null
+    List(left) =>
+      match args[1] {
+        Null => Scalar::List([])
+        List(right) => {
+          let out : Array[Scalar] = []
+          for wanted in right {
+            if wanted.is_null() {
+              continue
+            }
+            let mut present = false
+            for candidate in left {
+              if list_has_element_equal(candidate, wanted) {
+                present = true
+                break
+              }
+            }
+            if present {
+              let mut already_out = false
+              for existing in out {
+                if list_has_element_equal(existing, wanted) {
+                  already_out = true
+                  break
+                }
+              }
+              if !already_out {
+                out.push(wanted)
+              }
+            }
+          }
+          Scalar::List(out)
+        }
+        _ =>
+          raise EngineError::Internal(
+            message="list_intersect reached evaluation without a LIST argument",
+          )
+      }
+    _ =>
+      raise EngineError::Internal(
+        message="list_intersect reached evaluation without a LIST argument",
+      )
+  }
+}

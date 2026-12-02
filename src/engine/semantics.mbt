@@ -630,23 +630,36 @@ pub fn cast_scalar(
   if from == Null && target is Struct(_) {
     return value
   }
-  // A LIST keeps its own values; the only cast this engine can perform exactly is the identity
-  // one. DuckDB renders a list to VARCHAR as `[a, b]`, but that is a display conversion whose
-  // exact rules (quotes around TIMESTAMP elements, NULL spelling) live in the renderer, not in
-  // the cast path, so it is refused here rather than half-implemented.
+  // A LIST-to-LIST cast converts every element through the same scalar cast, which is what
+  // DuckDB does: the element rule is the scalar rule, applied position by position. A cast the
+  // element path refuses stays refused, so nothing is approximated. DuckDB renders a list to
+  // VARCHAR as `[a, b]`, but that is a display conversion whose exact rules (quotes around
+  // TIMESTAMP elements, NULL spelling) live in the renderer, not in the cast path, so it is
+  // refused here rather than half-implemented.
   match (from, target) {
     // The empty list and a list of only NULLs have element type NULL. Casting one to a list of a
     // concrete element type adds no values and cannot change any value, so it is exact even
     // though the two types differ.
     (List(Null), List(_)) => return value
-    (List(_), List(_)) =>
+    (List(from_inner), List(to_inner)) =>
       if from == target {
         return value
       } else {
-        raise EngineError::NotSupported(
-          feature="CAST between LIST types",
-          detail="only a cast to the same list type is implemented",
-        )
+        match value {
+          List(values) => {
+            let out : Array[Scalar] = []
+            for element in values {
+              out.push(cast_scalar(element, from_inner, to_inner))
+            }
+            return Scalar::List(out)
+          }
+          // A NULL list of a declared type stays NULL; there is nothing to convert.
+          Null => return value
+          _ =>
+            raise EngineError::Internal(
+              message="a LIST cast received a non-LIST value",
+            )
+        }
       }
     (List(_), _) | (_, List(_)) =>
       raise EngineError::NotSupported(
@@ -831,6 +844,19 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
     (Struct(a), Struct(b)) => compare_struct_values(a, b)
     (Bool(a), Bool(b)) => if a == b { 0 } else if a { 1 } else { -1 }
     (String(a), String(b)) => compare_strings(a, b)
+    // DATE is days since 1970-01-01 and TIMESTAMP is microseconds since the same epoch, so the
+    // stored integer IS the chronological order. Ordering these exactly is what LEAST/GREATEST
+    // and ORDER BY need; routing them through the numeric projection would have answered a
+    // binder error instead.
+    (Date(a), Date(b)) => if a < b { -1 } else if a > b { 1 } else { 0 }
+    (Timestamp(a), Timestamp(b)) =>
+      if a < b {
+        -1
+      } else if a > b {
+        1
+      } else {
+        0
+      }
     _ =>
       // DECIMAL participates in comparisons exactly: the values are aligned at a common
       // scale as integers, so 1 = 1.0 is decided without floating point.

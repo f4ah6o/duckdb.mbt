@@ -84,9 +84,33 @@ test "list operations are refused explicitly" {
     list_run(db, "select [1, 2]::VARCHAR"),
     content="ERROR[not_supported]",
   )
+  // A LIST-to-LIST cast is implemented element-wise (see the next test), so this one is the
+  // oracle's answer rather than a refusal.
+  inspect(list_run(db, "select cast([1, 2] as bigint[])"), content="[1, 2]")
+}
+
+///|
+/// A LIST-to-LIST cast converts every element through the scalar cast, which is DuckDB's rule.
+/// Pinned against the 2.0.1 oracle.
+test "list casts convert elements like duckdb" {
+  let db = Database::new()
+  inspect(list_run(db, "select cast([1, 2] as bigint[])"), content="[1, 2]")
+  inspect(list_run(db, "select [1, 2]::DOUBLE[]"), content="[1.0, 2.0]")
   inspect(
-    list_run(db, "select cast([1, 2] as bigint[])"),
-    content="ERROR[not_supported]",
+    list_run(db, "select cast(['1', '2'] as integer[])"),
+    content="[1, 2]",
+  )
+  // The element rule decides the answer: a cast DuckDB rejects is still refused.
+  inspect(
+    list_run(db, "select cast(['x'] as integer[])"),
+    content="ERROR[conversion]",
+  )
+  // list_concat takes the common element type: FLOAT[] against DOUBLE[] is DOUBLE[].
+  inspect(
+    list_run(
+      db, "select list_concat([1.000000, 2.000000]::float[], [3.000000, 4.000000]::double[])",
+    ),
+    content="[1.0, 2.0, 3.0, 4.0]",
   )
 }
 
@@ -120,4 +144,98 @@ test "list columns are stored and moved like other typed columns" {
     list_run(db, "select xs from lt order by id desc limit 2"),
     content="[NULL, 5]\n[]",
   )
+}
+
+///|
+/// `list_concat`/`array_cat` and `list_append`/`list_prepend` (and their ARRAY_* aliases),
+/// pinned against the DuckDB 2.0.1 node-api oracle.
+///
+/// The two families have DIFFERENT NULL rules and the oracle is the authority for both:
+/// list_concat ignores a NULL argument (it contributes no elements), while list_append treats
+/// a NULL list as empty and appends a NULL element as NULL. ARRAY_PUSH_FRONT also takes its
+/// arguments in the list-first order, unlike list_prepend.
+test "list concat and append match DuckDB 2.0.1" {
+  let db = Database::new()
+  // list_concat: NULL arguments contribute nothing, and the element type is one common type.
+  inspect(
+    list_run(db, "select list_concat([1, 2], [3, 4])"),
+    content="[1, 2, 3, 4]",
+  )
+  inspect(
+    list_run(db, "select array_cat([1, 2], [3, 4])"),
+    content="[1, 2, 3, 4]",
+  )
+  inspect(list_run(db, "select list_concat(NULL, [3, 4])"), content="[3, 4]")
+  inspect(list_run(db, "select list_concat([1, 2], NULL)"), content="[1, 2]")
+  inspect(
+    list_run(db, "select list_concat([1, 2], [3, 4], NULL)"),
+    content="[1, 2, 3, 4]",
+  )
+  inspect(list_run(db, "select list_concat(NULL, NULL)"), content="NULL")
+  inspect(list_run(db, "select list_concat([], [])"), content="[]")
+  inspect(list_run(db, "select list_concat([], [3, 4])"), content="[3, 4]")
+  inspect(
+    list_run(db, "select list_concat([1, 2], [3, 4], [5, 6])"),
+    content="[1, 2, 3, 4, 5, 6]",
+  )
+  inspect(list_run(db, "select list_concat([1, 2])"), content="[1, 2]")
+  // DuckDB's zero-argument call resolves to the empty VARCHAR, not an empty LIST.
+  inspect(list_run(db, "select list_concat()"), content="")
+  inspect(
+    list_run(db, "select typeof(list_concat([], []))"),
+    content="\"NULL\"[]",
+  )
+  inspect(
+    list_run(db, "select list_concat([NULL], [NULL])"),
+    content="[NULL, NULL]",
+  )
+  inspect(
+    list_run(db, "select list_concat([1, 2], [NULL])"),
+    content="[1, 2, NULL]",
+  )
+  inspect(
+    list_run(db, "select list_concat([[1, 2]], [[3, 4]])"),
+    content="[[1, 2], [3, 4]]",
+  )
+  // A non-LIST argument has no overload; DuckDB rejects it at bind time.
+  inspect(
+    list_run(db, "select list_concat([1, 2], 3)"),
+    content="ERROR[binder]",
+  )
+  inspect(
+    list_run(db, "select list_concat([1, 2], 'x')"),
+    content="ERROR[binder]",
+  )
+  // list_append appends one ELEMENT; a NULL list is empty and a NULL element is stored.
+  inspect(list_run(db, "select list_append([1, 2], 3)"), content="[1, 2, 3]")
+  inspect(
+    list_run(db, "select list_append([1, 2], NULL)"),
+    content="[1, 2, NULL]",
+  )
+  inspect(list_run(db, "select list_append(NULL, 3)"), content="[3]")
+  inspect(list_run(db, "select list_append(NULL, NULL)"), content="[NULL]")
+  inspect(list_run(db, "select list_append([], 3)"), content="[3]")
+  // Appending a LIST is a concatenation DuckDB refuses without an explicit cast.
+  inspect(
+    list_run(db, "select list_append([1, 2], [3, 4])"),
+    content="ERROR[binder]",
+  )
+  // list_prepend takes the element first; array_push_front takes the LIST first.
+  inspect(list_run(db, "select list_prepend(1, [2, 3])"), content="[1, 2, 3]")
+  inspect(
+    list_run(db, "select list_prepend(NULL, [2, 3])"),
+    content="[NULL, 2, 3]",
+  )
+  inspect(list_run(db, "select list_prepend(1, NULL)"), content="[1]")
+  inspect(list_run(db, "select array_prepend(1, [2, 3])"), content="[1, 2, 3]")
+  inspect(
+    list_run(db, "select array_push_back([1, 2], 3)"),
+    content="[1, 2, 3]",
+  )
+  inspect(list_run(db, "select array_push_back(NULL, 3)"), content="[3]")
+  inspect(
+    list_run(db, "select array_push_front([2, 3], 1)"),
+    content="[1, 2, 3]",
+  )
+  inspect(list_run(db, "select array_push_front(NULL, 1)"), content="[1]")
 }

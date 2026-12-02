@@ -42,7 +42,19 @@ fn missing_scalar_feature(name : String) -> String {
     // evaluation with the generic key. It is its own root cause: round(x, precision) is the
     // form the corpus asks for, and the single-argument form is not implemented either.
     "round" => "scalar function: round/precision"
+    // HASH is refused by name rather than answered with *a* 64-bit hash. DuckDB's value is its
+    // own algorithm over the value's bytes and, for a nested type, a fold over its children's
+    // hashes; a different hash under the same name would be a wrong value.
+    "hash" => "scalar function: hash"
     "bar" => "scalar function: bar"
+    // COS is implemented for the numeric arguments DuckDB auto-casts to DOUBLE; the one
+    // remaining gap is a VARCHAR argument, which DuckDB binds and then converts (a conversion
+    // error for a value that is not a number). This engine has no VARCHAR-to-DOUBLE cast, so
+    // that call is refused by name rather than answered with a NULL.
+    "cos" => "scalar function: cos"
+    // MAP constructs a distinct DuckDB type, not a list of key/value pairs; refusing by name
+    // keeps it from being confused with a LIST-backed workaround.
+    "map" => "MAP type"
     "overlay" => "scalar function: overlay"
     "xor" | "bit_count" => "scalar function: bitwise"
     "right_grapheme" | "substring_grapheme" => "scalar function: grapheme"
@@ -90,6 +102,15 @@ fn missing_scalar_detail(name : String) -> String {
       "TRY(expr) needs error interception on a sub-expression; this engine has no such node"
     "to_aggregate_state" =>
       "to_aggregate_state produces an aggregate state value; this engine has no state type"
+    // The observed values are kept as evidence for whoever has the 2.0.1 source: hash(NULL) is
+    // 13787848793156543929 (= 0xbf58476d1ce4e5b9) for every type; hash(0) and hash(0.0) are 0;
+    // hash([1]) equals hash(1) and is 4717996019076358352; hash([]) equals hash(NULL);
+    // hash([1, 2]) is 6530802887144669425 and hash([1, 2, 3]) is 12722334483198565868. A fold
+    // that matches these ten numbers is still not the algorithm, so none of it is shipped.
+    "hash" =>
+      "hash(x) is DuckDB's own 64-bit hash (murmur-style over the value's bytes, folding the children of a LIST or STRUCT); reproducing it from observed values alone would be guessing, and a merely different hash is a wrong value"
+    "map" =>
+      "MAP(...) constructs DuckDB's MAP type; this engine has no map type, and a LIST of key/value pairs is a different value"
     _ => name + " is not implemented"
   }
 }
@@ -265,6 +286,82 @@ fn scalar_type_for_call(
         )
       }
     }
+    // `divide(x, y)` and `mod(x, y)`: truncating integer division and its remainder. On integer
+    // arguments DuckDB answers the same type it does for `//` and `%` (divide(7,2) is 3, not
+    // 3.5), and a zero divisor is an invalid-input error. This engine implements the signed
+    // integer forms; a floating or DECIMAL argument would need a different result rule, so it is
+    // refused by name instead of approximated.
+    "divide" | "mod" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)': " +
+            name +
+            " takes exactly two arguments",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          TinyInt | SmallInt | Integer | BigInt | HugeInt | Null | Unknown => ()
+          UTinyInt | USmallInt | UInteger | UBigInt | UHugeInt =>
+            raise EngineError::NotSupported(
+              feature="scalar function: divide/mod over an unsigned integer",
+              detail=name +
+                " is implemented for signed integer arguments; the unsigned promotion has no verified rule here",
+            )
+          _ =>
+            raise EngineError::NotSupported(
+              feature="scalar function: divide/mod over a non-integer",
+              detail=name +
+                " is implemented for signed integer arguments; " +
+                ty.sql_name() +
+                " would need a floating or DECIMAL division rule",
+            )
+        }
+      }
+      match (arg_types[0], arg_types[1]) {
+        (Null | Unknown, Null | Unknown) => BigInt
+        (Null | Unknown, other) => other
+        (other, Null | Unknown) => other
+        _ => promote_numeric(arg_types[0], arg_types[1])
+      }
+    }
+    // `cos(x)` is one template `(DOUBLE) -> DOUBLE`: DuckDB auto-casts every numeric argument
+    // (INTEGER through HUGEINT/UHUGEINT and DECIMAL) and an untyped NULL, and rejects every other
+    // type at bind time. A VARCHAR argument is the one case DuckDB BINDS and then converts, so
+    // this engine refuses it by name instead of answering NULL, which would be a value no
+    // computation produced.
+    "cos" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)': " +
+            name +
+            " takes exactly one DOUBLE argument",
+        )
+      }
+      match arg_types[0] {
+        Varchar =>
+          raise EngineError::NotSupported(
+            feature="scalar function: cos",
+            detail="DuckDB binds a VARCHAR argument to cos and converts it to DOUBLE; this engine has no VARCHAR-to-DOUBLE cast",
+          )
+        ty =>
+          if ty.is_numeric() || ty == Null || ty == Unknown {
+            Double
+          } else {
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(" +
+                ty.sql_name() +
+                ")': no implicit cast to DOUBLE",
+            )
+          }
+      }
+    }
     "ln" | "log" | "log10" | "log2" | "exp" => {
       if arity != 1 {
         raise EngineError::NotSupported(
@@ -434,6 +531,31 @@ fn scalar_type_for_call(
       }
       Varchar
     }
+    // `right(string, count)`: the last `count` Unicode CODE POINTS of a VARCHAR, counted
+    // from the end. A negative count drops that many code points from the FRONT
+    // (oracle: right('abc', -1) is 'bc'), and any NULL argument answers NULL.
+    // RIGHT_GRAPHEME is a different function (grapheme clusters) and keeps its own refusal.
+    "right" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="right takes exactly two arguments",
+        )
+      }
+      if !varchar_argument(arg_types[0]) {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="right takes a VARCHAR string",
+        )
+      }
+      if !integer_argument_type(arg_types[1]) {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="right's count must be an integer",
+        )
+      }
+      Varchar
+    }
     "repeat" => {
       if arity != 2 {
         raise EngineError::NotSupported(
@@ -461,21 +583,28 @@ fn scalar_type_for_call(
     // Unicode code points (oracle: levenshtein('🦆','a') = 1).
     "levenshtein" | "damerau_levenshtein" => {
       if arity != 2 {
-        raise EngineError::NotSupported(
-          feature="scalar function",
-          detail=name + " takes exactly two VARCHAR arguments",
+        // DuckDB has no other arity for these: a one- or three-argument call is a binder
+        // error, not an unimplemented feature (oracle-checked against 2.0.1).
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)': " +
+            name +
+            " takes exactly two VARCHAR arguments",
         )
       }
       for ty in arg_types {
         match ty {
           Varchar | Null | Unknown => ()
           _ =>
-            raise EngineError::NotSupported(
-              feature="scalar function",
-              detail=name +
-                " takes VARCHAR arguments; " +
+            // 2.0.1 binds these only for VARCHAR; an INTEGER argument is a binder error, not
+            // an implicit cast, so the category is Binder rather than NotSupported.
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(...)': " +
                 ty.sql_name() +
-                " is not implicitly cast in 2.0.1",
+                " is not implicitly cast to VARCHAR",
             )
         }
       }
@@ -526,6 +655,94 @@ fn scalar_type_for_call(
           )
       }
     }
+    // `list_concat`/`array_cat`: variadic LIST concatenation. Oracle-checked against 2.0.1:
+    // a NULL argument contributes no elements (it does not make the result NULL), and every
+    // LIST argument is cast to one common element type. The common type implemented here
+    // widens FLOAT to DOUBLE and recurses into nested LISTs; any other mixture is a binder
+    // error, as it is in DuckDB.
+    "list_concat" | "array_cat" =>
+      // DuckDB's zero-argument call answers the empty VARCHAR rather than an empty LIST; the
+      // answer is kept instead of inventing a list type the value would contradict.
+      if arity == 0 {
+        Varchar
+      } else {
+        let mut inner : LogicalType = LogicalType::Null
+        let mut any_list = false
+        for ty in arg_types {
+          match ty {
+            Null | Unknown => ()
+            List(element) =>
+              if any_list {
+                inner = list_concat_element_type(inner, element)
+              } else {
+                inner = element
+                any_list = true
+              }
+            other =>
+              raise EngineError::Binder(
+                message="No function matches the given name and argument types '" +
+                  name +
+                  "': " +
+                  other.sql_name() +
+                  " is not a LIST",
+              )
+          }
+        }
+        // Every argument was NULL: DuckDB answers an untyped NULL, not an empty list.
+        if any_list {
+          List(inner)
+        } else {
+          LogicalType::Null
+        }
+      }
+    // `list_append(list, element)` and `list_prepend(element, list)` add one ELEMENT, not a
+    // list. Their NULL rules differ from list_concat's: a NULL list is the empty list to
+    // append to (`list_append(NULL, 3)` is `[3]`), and a NULL element is appended as NULL.
+    "list_append" | "array_push_back" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message=name + " takes a LIST and one element",
+        )
+      }
+      list_append_result_type(name, arg_types[0], arg_types[1])
+    }
+    "list_prepend" | "array_prepend" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message=name + " takes one element and a LIST",
+        )
+      }
+      list_append_result_type(name, arg_types[1], arg_types[0])
+    }
+    // ARRAY_PUSH_FRONT is the odd spelling: it takes the LIST first and the element second,
+    // unlike list_prepend/array_prepend. Oracle-checked against 2.0.1
+    // (array_push_front([2,3], 1) is [1, 2, 3]).
+    "array_push_front" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message=name + " takes a LIST and one element",
+        )
+      }
+      list_append_result_type(name, arg_types[0], arg_types[1])
+    }
+    // `least`/`greatest` are variadic comparisons that IGNORE NULL arguments: a NULL does not
+    // poison the answer, unlike almost every other function (oracle: least(1, ..., NULL) is the
+    // smallest non-NULL argument). The result is the common type of the non-NULL arguments;
+    // DuckDB refuses a call with no arguments and a set of types it cannot combine.
+    "least" | "greatest" => {
+      if arity == 0 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "()'",
+        )
+      }
+      let mut found : LogicalType = LogicalType::Null
+      for ty in arg_types {
+        found = least_greatest_common_type(found, ty)
+      }
+      found
+    }
     "equi_width_bins" => equi_width_bins_type(arg_types)
     // `list_has_any`/`list_has_all`: one template `(T[], T[]) -> BOOLEAN`, so a wrong arity or
     // a pair of lists whose element types cannot be deduced to one type is a binder error, not
@@ -548,7 +765,58 @@ fn scalar_type_for_call(
       }
       Boolean
     }
-    "concat" => Varchar
+    // `list_intersect`/`array_intersect`: one template `(T[], T[]) -> T[]`, so the element
+    // types must be deducible to one type exactly as they are for list_has_any/list_has_all.
+    "list_intersect" | "array_intersect" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message=name + " takes exactly two list arguments",
+        )
+      }
+      let ok = match (arg_types[0], arg_types[1]) {
+        (List(left), List(right)) => list_has_element_types_ok(left, right)
+        (List(_), Null) | (Null, List(_)) | (Null, Null) => true
+        _ => false
+      }
+      if !ok {
+        raise EngineError::Binder(
+          message="Cannot deduce template type for " + name,
+        )
+      }
+      match (arg_types[0], arg_types[1]) {
+        (List(left), List(right)) => {
+          let inner = if left == LogicalType::Null {
+            right
+          } else if right == LogicalType::Null || left == right {
+            left
+          } else {
+            promote_numeric(left, right)
+          }
+          List(inner)
+        }
+        (List(inner), Null) | (Null, List(inner)) => List(inner)
+        _ => List(LogicalType::Null)
+      }
+    }
+    // CONCAT casts every argument to VARCHAR and ignores NULL. DuckDB has no CONCAT overload
+    // that takes a LIST: `concat([42], [84], 'str')` is rejected AT BIND TIME ("Cannot
+    // concatenate types INTEGER[], INTEGER[] and VARCHAR - an explicit cast is required"), so a
+    // list argument is a binder error rather than a rendered list. The apply arm keeps the same
+    // rejection for a direct caller.
+    "concat" => {
+      for ty in arg_types {
+        match ty {
+          List(_) =>
+            raise EngineError::Binder(
+              message="Cannot concatenate types " +
+                ty.sql_name() +
+                " and VARCHAR - an explicit cast is required",
+            )
+          _ => ()
+        }
+      }
+      Varchar
+    }
     // TRIM/LTRIM/RTRIM take one VARCHAR, or a VARCHAR and a VARCHAR set of characters.
     // DuckDB 2.0.1 does not implicitly cast any of them.
     "trim" | "ltrim" | "rtrim" => {
@@ -644,20 +912,33 @@ fn scalar_type_for_call(
       Varchar
     }
     // LIST_UNIQUE (alias ARRAY_UNIQUE) takes one LIST and answers the number of distinct
-    // non-NULL elements as BIGINT. A NULL argument is the untyped NULL list, not a wrong type.
+    // non-NULL elements as UBIGINT (oracle: `typeof(list_unique([1.0, 1.0]))` is UBIGINT). A
+    // NULL argument is the untyped NULL list, not a wrong type.
+    //
+    // A wrong arity and a non-LIST argument are BINDER errors, not refusals: DuckDB's binder has
+    // no such overload, and `statement error` steps in the corpus cover all three shapes. A
+    // NotSupported here would count a refusal as if it were the rejection the step wants.
     "list_unique" | "array_unique" => {
       if arity != 1 {
-        raise EngineError::NotSupported(
-          feature="scalar function: list functions",
-          detail=name + " takes exactly one LIST argument",
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)': " +
+            name +
+            " takes exactly one LIST argument",
         )
       }
       match arg_types[0] {
-        List(_) | Null | Unknown => BigInt
+        List(_) | Null | Unknown => UBigInt
         other =>
-          raise EngineError::NotSupported(
-            feature="scalar function: list functions",
-            detail=name + " takes a LIST; " + other.sql_name() + " is not one",
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(" +
+              other.sql_name() +
+              ")': " +
+              other.sql_name() +
+              " is not a LIST",
           )
       }
     }
@@ -909,10 +1190,10 @@ pub fn scalar_apply(
 ///|
 /// A numeric scalar as a Double, for the functions that return DOUBLE anyway.
 ///
-/// `ln`, `log`, `log2`, `exp`, `ceil` and `floor` all return DOUBLE, so converting a HUGEINT or a
-/// DECIMAL here loses nothing the result could have kept -- DuckDB returns DOUBLE for those
-/// arguments too. `abs` must NOT use this: it keeps the argument's exact type, so it converts
-/// nothing.
+/// `ln`, `log`, `log2`, `exp`, `ceil`, `floor` and `cos` all return DOUBLE, so converting a
+/// HUGEINT, an UHUGEINT or a DECIMAL here loses nothing the result could have kept -- DuckDB
+/// auto-casts those arguments to DOUBLE for the same functions. `abs` must NOT use this: it
+/// keeps the argument's exact type, so it converts nothing.
 ///
 /// Why it exists: those arms used to match only `Int` and `Double`, and fell through to
 /// `Scalar::Null` for every other numeric type. SUM over an integer column is HUGEINT, so
@@ -923,6 +1204,9 @@ fn numeric_to_double(value : Scalar) -> Double? {
     Double(v) => Some(v)
     Float(v) => Some(Float::to_double(v))
     HugeInt(v) => Some(v.to_double())
+    // UHUGEINT was missing, so `cos(100::UHUGEINT)` and `ln(x::UHUGEINT)` answered NULL -- a
+    // value no computation produced. DuckDB widens it exactly as it widens HUGEINT.
+    UHugeInt(v) => Some(v.to_double())
     Decimal(unscaled, scale) => {
       let mut divisor = 1.0
       let mut i = 0
@@ -987,6 +1271,8 @@ fn scalar_apply_typed(
       }
     "array_extract" | "list_extract" => array_extract_apply(args)
     "slice operator" => slice_apply(args)
+    "divide" => divide_mod_apply(args, result_type, false)
+    "mod" => divide_mod_apply(args, result_type, true)
     "abs" =>
       match args[0] {
         Int(v) => Scalar::Int(if v < 0L { -v } else { v })
@@ -1035,6 +1321,15 @@ fn scalar_apply_typed(
     "exp" =>
       match numeric_to_double(args[0]) {
         Some(v) => Scalar::Double(@math.exp(v))
+        None => Scalar::Null
+      }
+    // COS comes from the platform math library (libm on native, Math.cos on js, a ported fdlibm
+    // on wasm). The corpus value is a platform-stable one: 100::HUGEINT widens to exactly 100.0,
+    // and every lane renders cos(100.0) as DuckDB 2.0.1 does (the recorded override is the
+    // pinned oracle's own text). No approximation is introduced here.
+    "cos" =>
+      match numeric_to_double(args[0]) {
+        Some(v) => Scalar::Double(@math.cos(v))
         None => Scalar::Null
       }
     "ceil" =>
@@ -1143,6 +1438,7 @@ fn scalar_apply_typed(
     "ilike operator" => like_value(args, true, "operator: ILIKE")
     "glob operator" => glob_value(args)
     "chr" => chr_value(args)
+    "right" => right_value(args)
     "repeat" => repeat_value(args)
     "overlay" => overlay_value(args)
     "substring" | "substr" => substring_value(args)
@@ -1201,6 +1497,13 @@ fn scalar_apply_typed(
         }
         _ => Scalar::Null
       }
+    "list_concat" | "array_cat" => list_concat_apply(args, result_type)
+    "list_append" | "array_push_back" =>
+      list_append_apply(args, result_type, false, 1)
+    "list_prepend" | "array_prepend" =>
+      list_append_apply(args, result_type, true, 0)
+    "array_push_front" => list_append_apply(args, result_type, true, 1)
+    "least" | "greatest" => least_greatest_apply(name, args)
     "coalesce" => {
       let mut out = Scalar::Null
       let mut taken = false
@@ -1271,6 +1574,7 @@ fn scalar_apply_typed(
           Scalar::Bool(list_has_apply(true, left, right))
         _ => Scalar::Null
       }
+    "list_intersect" | "array_intersect" => list_intersect_apply(args)
     "nextval" | "currval" =>
       // Unreachable through the engine, which resolves these calls before evaluation; kept so a
       // direct caller of this registry gets a refusal instead of a value with no state behind it.
@@ -1520,5 +1824,318 @@ fn list_where_apply(args : Array[Scalar]) -> Scalar raise EngineError {
       Scalar::List(out)
     }
     _ => Scalar::Null
+  }
+}
+
+///|
+/// The element type two `list_concat` LIST arguments share, or a binder error.
+///
+/// DuckDB coerces every numeric pair to a common type; this engine implements only the exact
+/// widening FLOAT -> DOUBLE (which changes no value) and structural equality, so another
+/// mixture is refused by name instead of being converted by a guess.
+fn list_concat_element_type(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType raise EngineError {
+  if left == LogicalType::Null {
+    return right
+  }
+  if right == LogicalType::Null {
+    return left
+  }
+  if left == right {
+    return left
+  }
+  match (left, right) {
+    (Float, Double) | (Double, Float) => Double
+    (List(a), List(b)) => List(list_concat_element_type(a, b))
+    _ =>
+      raise EngineError::Binder(
+        message="Cannot concatenate lists of types " +
+          LogicalType::List(left).sql_name() +
+          " and " +
+          LogicalType::List(right).sql_name() +
+          " - an explicit cast is required",
+      )
+  }
+}
+
+///|
+/// Result type of `list_append`/`list_prepend`, given the LIST type and the element type.
+///
+/// A NULL LIST is the empty list, so its element type comes from the element argument. A NULL
+/// ELEMENT adopts the list's element type; two NULLs make an untyped NULL list, which is what
+/// DuckDB reports for `list_append(NULL, NULL)`.
+fn list_append_result_type(
+  name : String,
+  list_type : LogicalType,
+  element_type : LogicalType,
+) -> LogicalType raise EngineError {
+  match list_type {
+    List(inner) =>
+      match element_type {
+        Null | Unknown => List(inner)
+        _ => List(list_concat_element_type(inner, element_type))
+      }
+    Null | Unknown =>
+      match element_type {
+        Null | Unknown => List(LogicalType::Null)
+        other => List(other)
+      }
+    other =>
+      raise EngineError::Binder(
+        message="No function matches the given name and argument types '" +
+          name +
+          "': " +
+          other.sql_name() +
+          " is not a LIST",
+      )
+  }
+}
+
+///|
+/// Apply `list_concat`/`array_cat`: the elements of every LIST argument in order, with NULL
+/// arguments contributing nothing.
+fn list_concat_apply(
+  args : Array[Scalar],
+  result_type : LogicalType,
+) -> Scalar raise EngineError {
+  match result_type {
+    // DuckDB's zero-argument call is the empty VARCHAR; the binder decided that type, so the
+    // value follows it rather than becoming a list.
+    Varchar => Scalar::String("")
+    // Every argument was NULL: the answer is an untyped NULL, not an empty list.
+    Null => Scalar::Null
+    List(inner) => {
+      let out : Array[Scalar] = []
+      for value in args {
+        match value {
+          Null => ()
+          List(values) =>
+            for element in values {
+              out.push(list_element_coerced(element, inner))
+            }
+          _ =>
+            raise EngineError::Internal(
+              message="list_concat reached evaluation without a LIST argument",
+            )
+        }
+      }
+      Scalar::List(out)
+    }
+    _ =>
+      raise EngineError::Internal(
+        message="list_concat reached evaluation without a LIST result type",
+      )
+  }
+}
+
+///|
+/// Apply `list_append`/`list_prepend`: one element before or after a LIST's elements. A NULL
+/// list is treated as empty, so `list_append(NULL, 3)` is `[3]`.
+///
+/// `element_index` is not always 0: `array_push_front(list, element)` puts the list first,
+/// while `list_prepend(element, list)` puts the element first, and both prepend.
+fn list_append_apply(
+  args : Array[Scalar],
+  result_type : LogicalType,
+  prepend : Bool,
+  element_index : Int32,
+) -> Scalar raise EngineError {
+  let element = args[element_index]
+  let list = args[1 - element_index]
+  let inner = match result_type {
+    List(inner) => inner
+    _ =>
+      raise EngineError::Internal(
+        message="list_append reached evaluation without a LIST result type",
+      )
+  }
+  let coerced = list_element_coerced(element, inner)
+  let out : Array[Scalar] = []
+  if prepend {
+    out.push(coerced)
+  }
+  match list {
+    Null => ()
+    List(values) =>
+      for value in values {
+        out.push(value)
+      }
+    _ =>
+      raise EngineError::Internal(
+        message="list_append reached evaluation without a LIST argument",
+      )
+  }
+  if !prepend {
+    out.push(coerced)
+  }
+  Scalar::List(out)
+}
+
+///|
+/// Convert one element to a LIST's declared element type where the conversion is exact.
+///
+/// The binder has already accepted the argument types, so the only conversion it can have left
+/// is the FLOAT -> DOUBLE widening `list_concat_element_type` performs. Anything else is an
+/// invariant violation rather than a value to guess.
+fn list_element_coerced(
+  value : Scalar,
+  target : LogicalType,
+) -> Scalar raise EngineError {
+  match value {
+    Null => Scalar::Null
+    Float(f) =>
+      match target {
+        Double => Scalar::Double(Float::to_double(f))
+        Float => value
+        _ =>
+          raise EngineError::Internal(
+            message="a FLOAT element reached a LIST whose element type is " +
+              target.sql_name(),
+          )
+      }
+    _ => value
+  }
+}
+
+///|
+/// The common type of two `least`/`greatest` arguments, or an explicit binder refusal.
+///
+/// Oracle-checked against 2.0.1. The pair is combined the way DuckDB combines it: equal types
+/// stay, two DECIMALs take the wider one (least(1.0, 10.0) is DECIMAL(3,1)), and the non-decimal
+/// numerics follow the ordinary promotion (least(1, 2::BIGINT) is BIGINT). A DECIMAL mixed with
+/// a non-DECIMAL is a combination this engine does not implement exactly, so it is refused by
+/// name rather than producing a value under a type it would have to guess.
+fn least_greatest_common_type(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType raise EngineError {
+  if left == LogicalType::Null || left == LogicalType::Unknown {
+    return right
+  }
+  if right == LogicalType::Null || right == LogicalType::Unknown {
+    return left
+  }
+  if left == right {
+    return left
+  }
+  match (left, right) {
+    (Decimal(w1, s1), Decimal(w2, s2)) =>
+      if s1 > s2 {
+        left
+      } else if s2 > s1 {
+        right
+      } else if w1 >= w2 {
+        left
+      } else {
+        right
+      }
+    (Decimal(_), _) | (_, Decimal(_)) =>
+      raise EngineError::Binder(
+        message="Cannot combine types of " +
+          left.sql_name() +
+          " and " +
+          right.sql_name() +
+          " - an explicit cast is required",
+      )
+    _ =>
+      if left.is_numeric() && right.is_numeric() {
+        promote_numeric(left, right)
+      } else {
+        raise EngineError::Binder(
+          message="Cannot combine types of " +
+            left.sql_name() +
+            " and " +
+            right.sql_name() +
+            " - an explicit cast is required",
+        )
+      }
+  }
+}
+
+///|
+/// Apply `least`/`greatest`: fold the non-NULL arguments with the engine's own comparison.
+///
+/// The winner is returned as the value that produced it, so a DECIMAL keeps its exact unscaled
+/// integer and no argument is passed through a floating projection. Ties keep the first
+/// argument, which is what DuckDB's fold does and is unobservable for equal values.
+fn least_greatest_apply(
+  name : String,
+  args : Array[Scalar],
+) -> Scalar raise EngineError {
+  let pick_least = name.to_lower() == "least"
+  let mut best = Scalar::Null
+  let mut has_best = false
+  for value in args {
+    if value.is_null() {
+      continue
+    }
+    if !has_best {
+      best = value
+      has_best = true
+    } else {
+      let ordering = compare_scalars(value, best)
+      if (pick_least && ordering < 0) || (!pick_least && ordering > 0) {
+        best = value
+      }
+    }
+  }
+  best
+}
+
+///|
+/// `divide(x, y)` / `mod(x, y)` over signed integers, exactly: truncating division toward
+/// zero, the remainder carrying the dividend's sign, and an invalid-input error for a zero
+/// divisor.
+///
+/// The RESULT TYPE comes from the binder (the ordinary integer promotion), so a quotient that
+/// does not fit it is a conversion error rather than a wrapped value: INT64_MIN / -1 is out of
+/// range for BIGINT, as DuckDB reports, and TINYINT range checks apply the same way.
+fn divide_mod_apply(
+  args : Array[Scalar],
+  result_type : LogicalType,
+  modulo : Bool,
+) -> Scalar raise EngineError {
+  if args[0].is_null() || args[1].is_null() {
+    return Scalar::Null
+  }
+  let left = match integer_operand(args[0]) {
+    Some(value) => value
+    None =>
+      raise EngineError::Internal(
+        message="divide/mod was bound with a non-integer argument",
+      )
+  }
+  let right = match integer_operand(args[1]) {
+    Some(value) => value
+    None =>
+      raise EngineError::Internal(
+        message="divide/mod was bound with a non-integer argument",
+      )
+  }
+  if right.compare_int(0) == 0 {
+    raise EngineError::InvalidInput(
+      message="Division by zero in expression " +
+        (if modulo { "mod" } else { "divide" }),
+    )
+  }
+  let result = if modulo { left.mod(right) } else { left.div(right) }
+  match result_type {
+    HugeInt => Scalar::HugeInt(result)
+    ty => {
+      if integer_bit_width(ty) > 0 {
+        if result.compare(integer_min_value(ty)) < 0 ||
+          result.compare(integer_max_value(ty)) > 0 {
+          raise EngineError::Conversion(
+            message="value " +
+              result.to_string() +
+              " is out of range for the destination type " +
+              ty.sql_name(),
+          )
+        }
+      }
+      Scalar::Int(result.to_int64())
+    }
   }
 }

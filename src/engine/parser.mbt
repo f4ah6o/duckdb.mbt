@@ -1866,8 +1866,12 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
 /// Two-argument aggregate names recognised by the parser.
 fn two_argument_aggregate_from_keyword(word : String) -> AggFunc? {
   match word {
-    "arg_max" => Some(AggFunc::ArgMax)
-    "arg_min" => Some(AggFunc::ArgMin)
+    // MIN_BY/MAX_BY are DuckDB's aliases of ARG_MIN/ARG_MAX, with the same two- and
+    // three-argument forms. Oracle-checked: min_by(arg, val) and max_by(arg, val) agree with
+    // arg_min/arg_max, and min_by(arg, val, NULL) / -1 / 1000000 are rejected by the same
+    // count rule.
+    "arg_max" | "max_by" => Some(AggFunc::ArgMax)
+    "arg_min" | "min_by" => Some(AggFunc::ArgMin)
     _ => None
   }
 }
