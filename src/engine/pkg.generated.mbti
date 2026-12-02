@@ -555,9 +555,12 @@ pub(all) struct Table {
   name : String
   columns : Array[String]
   types : Array[LogicalType]
+  mut rowids : Array[Int64]
   mut pending : Array[Array[Scalar]]
+  mut pending_rowids : Array[Int64]
   mut typed : Array[Column]?
   mut typed_dirty : Bool
+  mut next_rowid : Int64
 }
 pub fn Table::flush(Self) -> Unit
 pub fn Table::row_at(Self, Int32) -> Array[Scalar]

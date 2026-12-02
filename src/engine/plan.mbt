@@ -12,9 +12,13 @@ pub(all) enum PlanSource {
 
 ///|
 /// Column names of a source, without reading any rows.
+///
+/// A table scan also carries the hidden row identity column, at the END, because that is where
+/// execution reads it from. It is not a column of the table and no star expansion reports it;
+/// `is_hidden_column` is what every consumer uses to tell the difference.
 pub fn PlanSource::names(self : PlanSource) -> Array[String] {
   match self {
-    SourceTable(table) => table.columns
+    SourceTable(table) => table.columns + [hidden_rowid_column]
     SourceRelation(relation) => relation.names
     SourceRange(source) => [source.name]
   }
@@ -24,9 +28,22 @@ pub fn PlanSource::names(self : PlanSource) -> Array[String] {
 /// Column types of a source, without reading any rows.
 pub fn PlanSource::types(self : PlanSource) -> Array[LogicalType] {
   match self {
-    SourceTable(table) => table.types
+    SourceTable(table) => table.types + [BigInt]
     SourceRelation(relation) => relation.types
     SourceRange(_) => [BigInt]
+  }
+}
+
+///|
+/// How many columns a scan displays: the visible ones.
+///
+/// Used by `describe` only. A plan's shape is about the query's columns, and the hidden row
+/// identity is not one of them, so it must not make every table scan look one column wider.
+fn PlanSource::display_width(self : PlanSource) -> Int32 {
+  match self {
+    SourceTable(table) => table.columns.length()
+    SourceRelation(relation) => relation.names.length()
+    SourceRange(_) => 1
   }
 }
 
@@ -123,7 +140,7 @@ pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
       "Scan(" +
       source.row_count().to_string() +
       " rows, " +
-      source.names().length().to_string() +
+      source.display_width().to_string() +
       " cols)"
     PFilter(input, _) => "Filter(" + input.describe() + ")"
     PProject(input, items) =>
@@ -630,10 +647,14 @@ fn plan_select_body(
       match item {
         Star | StarExpr(..) =>
           for c = 0; c < source_schema.names.length(); c = c + 1 {
-            plan_items.push({
-              bound: BColumn(c, source_schema.types[c]),
-              name: source_schema.names[c],
-            })
+            // The row identity is carried by the scan and is not a column of the table, so `*`
+            // must not report it. Every other column is reported in source order.
+            if !is_hidden_column(source_schema.names[c]) {
+              plan_items.push({
+                bound: BColumn(c, source_schema.types[c]),
+                name: source_schema.names[c],
+              })
+            }
           }
         Item(expr~, as_name~) => {
           let name = match as_name {
@@ -1201,7 +1222,15 @@ pub fn materialise_source(
           column
         }
       })
-      { names: table.columns, types: table.types, columns, row_count: count, }
+      // The row's identity travels with it as a real column, at the end. Every operator below
+      // moves it along with the row; a projection is the only thing that drops it.
+      let rowid = table.rowid_column(0, count)
+      {
+        names: table.columns + [hidden_rowid_column],
+        types: table.types + [BigInt],
+        columns: columns + [rowid],
+        row_count: count,
+      }
     }
     // Only the requested prefix is generated: a LIMIT asks for `limit` rows and this stops
     // there. `range_relation` refuses when the whole range is asked for above its bound.

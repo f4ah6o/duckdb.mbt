@@ -183,11 +183,20 @@ fn expand_star_items(
   names : Array[String],
   items : Array[SelectItem],
 ) -> Array[SelectItem] raise EngineError {
+  // `*` reports the table's columns, never the hidden row identity the scan carries. Filtering
+  // here means every modifier (LIKE, EXCLUDE, REPLACE, RENAME, COLUMNS) sees the same list the
+  // bare star reports, so the two spellings cannot disagree about what a table has.
+  let visible : Array[String] = []
+  for name in names {
+    if !is_hidden_column(name) {
+      visible.push(name)
+    }
+  }
   let expanded : Array[SelectItem] = []
   for item in items {
     match item {
       StarExpr(spec~) =>
-        for produced in expand_star_spec(names, spec) {
+        for produced in expand_star_spec(visible, spec) {
           expanded.push(produced)
         }
       other => expanded.push(other)

@@ -4,13 +4,29 @@ pub(all) struct Table {
   name : String
   columns : Array[String]
   types : Array[LogicalType]
+  /// Identity of each stored row, in the same order as `typed`: the value `rowid` reports.
+  ///
+  /// Stored WITH the row rather than derived from its position, because the two are not the
+  /// same fact. A DELETE removes a row; if rowid were the scan position, every row after it
+  /// would quietly change identity, and `coalesce(rowid+i, rowid)` would answer a different
+  /// value for the same stored row on the next scan. Here a removed row's number is simply
+  /// never handed out again.
+  mut rowids : Array[Int64]
   /// Rows inserted since the last read. Bounded by the insert, not by the table: the table
   /// itself lives in `typed`, so a read does not convert the whole table again.
   mut pending : Array[Array[Scalar]]
+  /// Identity of each row still in `pending`, in the same order.
+  mut pending_rowids : Array[Int64]
   /// Typed columns built when rows are inserted.
   mut typed : Array[Column]?
   /// Set when rows changed since `typed` was built.
   mut typed_dirty : Bool
+  /// The next identity this table will hand out.
+  ///
+  /// Monotone: it only increases, and DELETE never rewinds it. Assigning at INSERT is what
+  /// makes the identity survive an UPDATE (the row keeps the number it was given) and what
+  /// keeps a deleted row's number from being reused for a different row.
+  mut next_rowid : Int64
 }
 
 ///|
@@ -210,9 +226,12 @@ fn execute_statement(
           name,
           columns: names,
           types,
+          rowids: [],
           pending: [],
+          pending_rowids: [],
           typed: None,
           typed_dirty: false,
+          next_rowid: 0L,
         })
       }
       QueryOutput::empty()
@@ -243,9 +262,13 @@ fn execute_statement(
         name,
         columns: output.names,
         types: output.types,
+        rowids: [],
         pending: rows,
+        // The rows were just appended into a fresh table, so they carry the first identities.
+        pending_rowids: Array::makei(rows.length(), fn(i) { i.to_int64() }),
         typed: None,
         typed_dirty: true,
+        next_rowid: rows.length().to_int64(),
       })
       QueryOutput::empty()
     }
@@ -309,7 +332,7 @@ fn execute_statement(
         }
       }
       for row in staged {
-        target.pending.push(row)
+        target.append_row(row)
       }
       target.typed_dirty = true
       QueryOutput::empty()
@@ -394,7 +417,7 @@ fn execute_statement(
         staged.push(stored)
       }
       for stored in staged {
-        target.pending.push(stored)
+        target.append_row(stored)
       }
       // Rebuilding here made every INSERT statement O(table), so a batched load was
       // quadratic. Mark it dirty instead and rebuild once, on the first read.
@@ -528,8 +551,55 @@ pub fn Table::flush(self : Table) -> Unit {
     }
   })
   self.typed = Some(grown)
+  // Identities move with the rows they were given to, in the same order, so a flush can never
+  // renumber a row that was already visible.
+  self.rowids = self.rowids + self.pending_rowids
   self.pending = []
+  self.pending_rowids = []
   self.typed_dirty = false
+}
+
+///|
+/// Append one row and give it its identity.
+///
+/// The identity comes from `next_rowid`, which only ever increases. It is stored with the row at
+/// INSERT time, so it is a property of the row and not of wherever the row happens to sit: a
+/// DELETE removes the number along with the row and never hands it out again, and an UPDATE
+/// rewrites values while the row keeps the number it already had.
+fn Table::append_row(self : Table, row : Array[Scalar]) -> Unit {
+  self.pending.push(row)
+  self.pending_rowids.push(self.next_rowid)
+  self.next_rowid = self.next_rowid + 1L
+}
+
+///|
+/// The hidden ROWID column for rows `[start, start + count)`.
+///
+/// Reads the identity STORED with each row, never the row's position: the caller passes the
+/// range of rows it wants, and the offset is applied to the stored identities rather than to a
+/// counter that would silently renumber the table.
+///
+/// The caller must have flushed first, so `rowids` and `typed` describe the same rows.
+fn Table::rowid_column(
+  self : Table,
+  start : Int32,
+  count : Int32,
+) -> Column raise EngineError {
+  let values : Array[Int64] = []
+  for i = 0; i < count.to_int(); i = i + 1 {
+    let index = start.to_int() + i
+    if index < 0 || index >= self.rowids.length() {
+      raise EngineError::Internal(
+        message="row identity " +
+          index.to_string() +
+          " is outside the " +
+          self.rowids.length().to_string() +
+          " stored identities",
+      )
+    }
+    values.push(self.rowids[index])
+  }
+  Column::from_data(BigInt, ColumnData::Int64(FixedArray::from_array(values)))
 }
 
 ///|
@@ -865,12 +935,21 @@ fn build_source(
           table.flush()
           let stored = match table.typed {
             Some(built) => built
-            None => []
+            // A table that has never received a row has no typed storage yet. Empty columns of
+            // the declared types keep the relation's column count equal to its name count, which
+            // the added hidden identity column relies on.
+            None =>
+              Array::makei(table.types.length(), fn(c) {
+                Column::nulls(table.types[c], 0)
+              })
           }
+          // The identity is a real column of the scanned relation, so this route filters,
+          // sorts and slices it exactly like the plan path does.
+          let rowid = table.rowid_column(0, table.row_count())
           {
-            names: table.columns,
-            types: table.types,
-            columns: stored,
+            names: table.columns + [hidden_rowid_column],
+            types: table.types + [BigInt],
+            columns: stored + [rowid],
             row_count: table.row_count(),
           }
         }
@@ -1129,9 +1208,11 @@ fn project(
     match item {
       Star =>
         for c = 0; c < rel.names.length(); c = c + 1 {
-          names.push(rel.names[c])
-          types.push(rel.types[c])
-          columns.push(rel.columns[c])
+          if !is_hidden_column(rel.names[c]) {
+            names.push(rel.names[c])
+            types.push(rel.types[c])
+            columns.push(rel.columns[c])
+          }
         }
       StarExpr(..) =>
         raise EngineError::Internal(
@@ -1182,10 +1263,12 @@ fn project_expanding(
     match item {
       Star =>
         for c = 0; c < rel.names.length(); c = c + 1 {
-          names.push(rel.names[c])
-          types.push(rel.types[c])
-          columns.push(rel.columns[c])
-          expands.push(false)
+          if !is_hidden_column(rel.names[c]) {
+            names.push(rel.names[c])
+            types.push(rel.types[c])
+            columns.push(rel.columns[c])
+            expands.push(false)
+          }
         }
       StarExpr(..) =>
         raise EngineError::Internal(

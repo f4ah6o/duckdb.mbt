@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2587 pass=2396 mismatch=0 unsupported=191 skip=994
+SQLLOGICTEST judged=2587 pass=2404 mismatch=0 unsupported=183 skip=994
 SLTCORPUS files=123
 ```
 
@@ -20,7 +20,6 @@ SLTCORPUS files=123
 | `type: VARIANT` | 13 | 1 | `SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT sta` |
 | `type: UUID` | 12 | 1 | `SELECT '00000000-0000-0000-0000-000000000000'::UUID::UHUGEINT;` |
 | `scalar function: non-ASCII case mapping` | 11 | 2 | `select UPPER('áaaá'), UPPER('ö'), LOWER('S̈'), UPPER('ω')` |
-| `rowid` | 8 | 5 | `select i, coalesce(rowid+i, rowid) from tbl ORDER BY rowid;` |
 | `temporal cast` | 8 | 2 | `SELECT list_unique(['2021-08-20'::DATE])` |
 | `scalar function` | 6 | 4 | `SELECT strip_accents(regexp_replace(s, p, '')) FROM t` |
 | `type: TIMESTAMP_S` | 5 | 3 | `SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WH` |
@@ -78,7 +77,7 @@ SLTCORPUS files=123
 
 ## How to read this
 
-judged=2587, of which 191 were refused. 994 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2587, of which 183 were refused. 994 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

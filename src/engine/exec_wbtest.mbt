@@ -297,12 +297,24 @@ test "scalar functions: parse, type and evaluate" {
   inspect(text_of(run(db, "select abs(-7)")), content="7")
   inspect(text_of(run(db, "select coalesce(null, 42)")), content="42")
   inspect(text_of(run(db, "select concat('a', 'b')")), content="ab")
+  // DuckDB replaces every non-overlapping occurrence, left to right. This used to pin
+  // 'bXana' -- `String::replace` replaces only the first match -- which was a plausible wrong
+  // value that stayed hidden behind the `rowid` refusal of the SQLLogicTest that exercises it.
+  // Oracle 2.0.1: replace('banana','an','X') = bXXa, replace('aardvark','a','x') = xxrdvxrk.
   inspect(
     text_of(run(db, "select replace('banana', 'an', 'X')")),
     content=(
-      #|bXana
+      #|bXXa
     ),
   )
+  inspect(
+    text_of(run(db, "select replace('aardvark', 'a', 'x')")),
+    content="xxrdvxrk",
+  )
+  // Non-overlapping: 'aaaa' has two 'aa' matches, not three.
+  inspect(text_of(run(db, "select replace('aaaa', 'aa', 'b')")), content="bb")
+  // An empty source matches nothing in DuckDB; the input comes back unchanged.
+  inspect(text_of(run(db, "select replace('abc', '', 'X')")), content="abc")
 }
 
 ///|

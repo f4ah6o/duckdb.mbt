@@ -266,7 +266,7 @@ pub fn PhysicalPlan::describe(self : PhysicalPlan) -> String {
       "Scan(" +
       source.row_count().to_string() +
       " rows, " +
-      source.names().length().to_string() +
+      source.display_width().to_string() +
       " cols)"
     PhysicalFilter(input, _) => "Filter(" + input.describe() + ")"
     PhysicalProject(input, items) =>

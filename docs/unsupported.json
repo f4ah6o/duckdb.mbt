@@ -7,9 +7,9 @@
   "corpus": {
     "files": 123,
     "judged": 2587,
-    "pass": 2396,
+    "pass": 2404,
     "mismatch": 0,
-    "unsupported": 191,
+    "unsupported": 183,
     "skip": 994
   },
   "rootCauses": [
@@ -292,51 +292,6 @@
         {
           "file": "test_pad.test",
           "sql": "select LPAD(a, 12, b), RPAD(a, 12, b), UCASE(a), LCASE(a) FROM strings WHERE b IS NOT NULL"
-        }
-      ]
-    },
-    {
-      "feature": "rowid",
-      "casesUnlocked": 8,
-      "files": [
-        "coalesce_rowid.test",
-        "test_concat_ws.test",
-        "test_is_null.test",
-        "test_least_greatest.test",
-        "test_scalar_executor.test"
-      ],
-      "cases": [
-        {
-          "file": "coalesce_rowid.test",
-          "sql": "select i, coalesce(rowid+i, rowid) from tbl ORDER BY rowid;"
-        },
-        {
-          "file": "coalesce_rowid.test",
-          "sql": "select i, rowid, rowid+i, COALESCE(rowid+i, NULL) IS NULL OR rowid+3=6 from tbl ORDER BY rowid;"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "SELECT CONCAT_WS(sep, l) FROM lists ORDER BY rowid"
-        },
-        {
-          "file": "test_is_null.test",
-          "sql": "SELECT a IS NULL, a IS NOT NULL, rowid IS NULL, (a = NULL) IS NULL FROM test ORDER BY b"
-        },
-        {
-          "file": "test_is_null.test",
-          "sql": "SELECT a IS NULL, a IS NOT NULL, rowid IS NULL, (a = NULL) IS NULL FROM test WHERE b != 1 ORDER BY b"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(rowid + 10, i, j), GREATEST(i, rowid + 4, j) FROM t1 WHERE j IS NOT NULL ORDER BY i;"
-        },
-        {
-          "file": "test_scalar_executor.test",
-          "sql": "SELECT abs(i), upper(s), i + 10 FROM executor_input ORDER BY rowid;"
-        },
-        {
-          "file": "test_scalar_executor.test",
-          "sql": "SELECT replace(s, 'a', 'x') FROM executor_input ORDER BY rowid;"
         }
       ]
     },
