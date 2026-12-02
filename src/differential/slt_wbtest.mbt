@@ -133,6 +133,19 @@ test "sqllogictest: ingested files are classified" {
   // 12, judged 191. After: pass 181, unsupported 10, judged 191. The `AVG over INTERVAL`
   // feature bucket is gone; skip did not move.
   //
+  // THE MOVE TO 186/191 (pass 186, mismatch 0, unsupported 5, skip 66) IS
+  // `is_histogram_other_bin`, and it is worth stating what the rule turned out to be rather than
+  // only that a step moved: the function answers whether a value is the sentinel histogram()
+  // uses for its "other" bucket, and against libduckdb 2.0.1 that sentinel is the TYPE'S MAXIMUM
+  // for the integral types and for DECIMAL(p,s) (127 for TINYINT, 2147483647 for INTEGER,
+  // 18446744073709551615 for UBIGINT, p nines at the scale for DECIMAL). FLOAT/DOUBLE, VARCHAR,
+  // BOOLEAN, DATE, TIMESTAMP, INTERVAL, BLOB and LIST have no sentinel, so no value of theirs is
+  // the other bin, and a NULL value answers NULL. The rule is desugared in the binder into an
+  // equality against the sentinel (the scalar registry cannot see the argument's type, only its
+  // boxed value), so three-valued equality supplies the NULL answer. Before: pass 185,
+  // unsupported 6. After: pass 186, unsupported 5. The `scalar function` bucket is gone; skip
+  // did not move.
+  //
   // THE MOVE TO 185/191 (pass 185, mismatch 0, unsupported 6, skip 66) IS WINDOW AGGREGATES:
   // ROWS frames (start/end bounds), EXCLUDE CURRENT ROW, FILTER, and PARTITION BY. The one
   // remaining window step -- `count(*) FILTER (WHERE ...) OVER (... EXCLUDE CURRENT ROW)` --
@@ -163,7 +176,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.passed,
     content=(
-      #|185
+      #|186
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -183,7 +196,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|6
+      #|5
     ),
   )
   inspect(

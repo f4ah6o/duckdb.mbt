@@ -687,6 +687,22 @@ rows were recorded from pinned libduckdb 2.0.1 (C API, not the CLI, because the 
 sizes 1, 3, 7 and 64 against 2048, and a window-specific test does the same for partitions,
 frames and EXCLUDE CURRENT ROW.
 
+### `is_histogram_other_bin`: what the sentinel is
+
+One more refusal was reachable and is now implemented. Against libduckdb 2.0.1 the function
+answers whether a value is the sentinel `histogram()` uses for its "other" bucket, and the
+sentinel is the **type's maximum**: 127 for TINYINT, 32767 for SMALLINT, 2147483647 for
+INTEGER, 9223372036854775807 for BIGINT, 170141183460469231731687303715884105727 for HUGEINT,
+18446744073709551615 for UBIGINT, and for DECIMAL(p,s) the largest value the precision holds
+(`999.9` for DECIMAL(4,1)). FLOAT and DOUBLE have no sentinel -- even the maximum DOUBLE answers
+false -- and neither do VARCHAR, BOOLEAN, DATE, TIMESTAMP, INTERVAL, BLOB or LIST: no value of
+those types is the other bin. A NULL value answers NULL.
+
+The rule is desugared in the binder into an equality against the sentinel, because the scalar
+registry receives boxed values (127 is an Int whether it came from a TINYINT or a BIGINT) and
+the ARGUMENT'S TYPE is what decides the sentinel. SQL's three-valued equality then supplies the
+NULL answer, instead of that being a second rule to keep in step.
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,
@@ -783,40 +799,3 @@ coercion was therefore asking the evaluator for a cast the engine explicitly ref
 binder-side coercion between ordinary integers and decimal or huge literals will turn working
 queries into errors. That is a real dependency, not a detail: it means item 7 cannot land before
 item 2's cast coverage is complete, even though item 2's values are already exact.
-
-The lesson is the same one the LIMIT work taught: the change that looks like plumbing depends on
-something underneath it, and the corpus finds out in one run.
-
-## Trap: do not reuse `promote_numeric` for binder-side coercion
-
-Item 7 needs the binder to insert implicit casts between mixed-type operands. The obvious
-implementation reuses `promote_numeric`, which already exists and is used by
-`binary_result_type`. **Do not do that yet.**
-
-`LogicalType::numeric_rank` covers only TinyInt through Double:
-
-```
-TinyInt 0, SmallInt 1, Integer 2, BigInt 3, Float 4, Double 5, _ => -1
-```
-
-`HugeInt` and `Decimal` fall into the `_ => -1` branch, so:
-
-| Call | Result | Consequence |
-|---|---|---|
-| `promote_numeric(HugeInt, Integer)` | `Integer` | a HUGEINT operand would be **narrowed** to 32 bits |
-| `promote_numeric(Decimal, Double)` | `Double` | an exact decimal would become a float |
-
-Inserting casts from that result would undo item 2 -- exact HUGEINT and DECIMAL -- silently,
-per operator, with the corpus failing only where a value happens to overflow or lose scale.
-
-### What to do instead
-
-1. Extend `numeric_rank` so `HugeInt` ranks above `BigInt` and `Decimal` ranks as itself, and
-   make `promote_numeric` return a decimal type (not a float) when either side is decimal,
-   combining width and scale rather than picking a rank.
-2. Only then add `coerce_pair` in the binder's `Binary` arm.
-3. Add corpus cases that would catch the narrowing: a HUGEINT comparison against an INT, and a
-   DECIMAL comparison against a DOUBLE, each with a value that changes answer if coerced wrongly.
-
-The order matters: ranks first, coercion second. Doing it the other way round produces a binder
-that is faster and quietly wrong about the two things items 2 and 3 exist to protect.
