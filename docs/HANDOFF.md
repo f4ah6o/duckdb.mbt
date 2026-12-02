@@ -107,10 +107,21 @@ and it broke a corpus case immediately:
 case 'compare_int_double': result vs error (expected a result set, actual not_supported)
 ```
 
-The query is `select 1 < 2.5 as a`. Casting the integer literal to `Double` should be trivial,
-so the `not_supported` comes from somewhere the obvious reading does not explain. **Root cause
-not yet isolated.** Do not re-land this until it is: a binder that inserts casts the evaluator
-cannot execute turns working queries into errors, which is worse than a per-row coercion.
+Root cause, isolated afterwards: **`2.5` is not a `Double`.** A decimal literal binds as
+`Scalar::Decimal` with type `Decimal(2,1)`, so
+
+```
+promote_numeric(Integer, Decimal(2,1))  -> Decimal(2,1)
+BCast(BLiteral(1, Integer), Decimal(2,1)) -> cast_scalar(.., Decimal) -> NotSupported
+```
+
+and `CAST to DECIMAL` raises `NotSupported` by design, because it was never implemented. The
+coercion was therefore asking the evaluator for a cast the engine explicitly refuses.
+
+**Item 7 depends on implementing `CAST` to both DECIMAL and HUGEINT.** Until those exist, any
+binder-side coercion between ordinary integers and decimal or huge literals will turn working
+queries into errors. That is a real dependency, not a detail: it means item 7 cannot land before
+item 2's cast coverage is complete, even though item 2's values are already exact.
 
 The lesson is the same one the LIMIT work taught: the change that looks like plumbing depends on
 something underneath it, and the corpus finds out in one run.
