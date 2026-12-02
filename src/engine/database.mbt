@@ -299,7 +299,13 @@ pub fn Table::flush(self : Table) -> Unit {
         Scalar::Null
       }
     })
-    stored[c].append(values)
+    // A bulk load merges into empty columns; building those directly avoids the per-element
+    // old/new branch that append needs for the general case.
+    if stored[c].row_count() == 0 {
+      column_from_pending(self.types[c], self.pending, c, added)
+    } else {
+      stored[c].append(values)
+    }
   })
   self.typed = Some(grown)
   self.pending = []
@@ -318,6 +324,89 @@ pub fn Table::row_at(self : Table, row : Int32) -> Array[Scalar] {
     None => ()
   }
   out
+}
+
+///|
+/// Build one typed column straight from the pending rows in a single pass.
+///
+/// `column_from_scalars` scans for validity and then fills, two passes over every cell. A bulk
+/// load merges exactly once, so that pass costs about as much as the query that follows it.
+fn column_from_pending(
+  ty : LogicalType,
+  rows : Array[Array[Scalar]],
+  index : Int32,
+  count : Int32,
+) -> Column {
+  let validity = ValidityBitmap::new(count, true)
+  let n = count.to_int()
+  match ty {
+    Boolean => {
+      let values = Array::makei(n, fn(_) { false })
+      for i = 0; i < n; i = i + 1 {
+        match rows[i][index] {
+          Bool(b) => values[i] = b
+          _ => validity.set(i, false)
+        }
+      }
+      Column::from_data_with_validity(
+        ty,
+        ColumnData::Bool(FixedArray::from_array(values)),
+        validity,
+      )
+    }
+    TinyInt | SmallInt | Integer | Date => {
+      let values = Array::makei(n, fn(_) { 0 })
+      for i = 0; i < n; i = i + 1 {
+        match rows[i][index] {
+          Int(v) => values[i] = v.to_int()
+          Date(d) => values[i] = d
+          _ => validity.set(i, false)
+        }
+      }
+      Column::from_data_with_validity(
+        ty,
+        ColumnData::Int32(FixedArray::from_array(values)),
+        validity,
+      )
+    }
+    BigInt | Timestamp => {
+      let values = Array::makei(n, fn(_) { 0L })
+      for i = 0; i < n; i = i + 1 {
+        match rows[i][index] {
+          Int(v) => values[i] = v
+          Timestamp(v) => values[i] = v
+          _ => validity.set(i, false)
+        }
+      }
+      Column::from_data_with_validity(
+        ty,
+        ColumnData::Int64(FixedArray::from_array(values)),
+        validity,
+      )
+    }
+    Double | Float => {
+      let values = Array::makei(n, fn(_) { 0.0 })
+      for i = 0; i < n; i = i + 1 {
+        match rows[i][index] {
+          Double(d) => values[i] = d
+          Float(x) => values[i] = Float::to_double(x)
+          _ => validity.set(i, false)
+        }
+      }
+      Column::from_data_with_validity(
+        ty,
+        ColumnData::Double(FixedArray::from_array(values)),
+        validity,
+      )
+    }
+    _ => {
+      let collected : Array[Scalar] = []
+      for i = 0; i < n; i = i + 1 {
+        collected.push(rows[i][index])
+      }
+      column_from_scalars(ty, collected)
+    }
+  }
 }
 
 ///|
