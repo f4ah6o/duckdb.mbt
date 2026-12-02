@@ -88,6 +88,15 @@ pub(all) enum LogicalType {
   /// positional -- field values in field order -- while the names live here in the type, which
   /// is what keeps one chunk from repeating every field name for every row.
   Struct(Array[StructField])
+  /// SQL VARIANT: DuckDB's dynamically typed value, whose run-time type is part of the VALUE
+  /// rather than of this type.
+  ///
+  /// This engine has the type only as far as `STATS(expr)` needs it: a VARIANT column holds a
+  /// `Scalar::Variant` and every field read returns another VARIANT. There is no CAST to or from
+  /// VARIANT and no comparison over one; both are refused by name rather than approximated,
+  /// because DuckDB's variant representation (a typed tag plus shredded sub-values) is not
+  /// modelled here.
+  Variant
   /// The type of the untyped NULL literal.
   Null
   /// A type the binder could not determine yet.
@@ -138,6 +147,9 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
       .map(fn(field) { field.name + " " + field.type_.nested_name() })
       .join(", ") +
       ")"
+    // DuckDB spells the dynamically typed value's type VARIANT, whatever it holds: typeof of a
+    // VARIANT is VARIANT at every level of field extraction.
+    Variant => "VARIANT"
     Null => "NULL"
     Unknown => "UNKNOWN"
   }

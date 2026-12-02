@@ -290,6 +290,9 @@ pub fn column_from_scalars(
     // repeating them per row would be a second copy of the schema that could drift.
     Struct(_) =>
       ColumnData::Struct(Array::makei(n, fn(i) { values[i].struct_values() }))
+    // A VARIANT keeps each row's boxed value: its run-time type is part of the value, so there
+    // is no per-column storage class to normalise it into.
+    Variant => ColumnData::Variant(values)
     Null | Unknown => ColumnData::Bool(FixedArray::make(n, false))
   }
   Column::from_data_with_validity(logical_type, data, validity)

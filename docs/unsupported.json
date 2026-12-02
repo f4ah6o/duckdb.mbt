@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 123,
-    "judged": 2589,
-    "pass": 2424,
+    "judged": 2611,
+    "pass": 2443,
     "mismatch": 0,
-    "unsupported": 165,
-    "skip": 992
+    "unsupported": 168,
+    "skip": 970
   },
   "rootCauses": [
     {
@@ -269,6 +269,39 @@
         {
           "file": "list_where.test",
           "sql": "SELECT list_where([NULL::timestamp], [true])"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: STATS over a non-constant expression",
+      "casesUnlocked": 6,
+      "files": [
+        "list_stats.test"
+      ],
+      "cases": [
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
         }
       ]
     },
@@ -685,27 +718,6 @@
         {
           "file": "hash_func.test",
           "sql": "SELECT lg, HASH(lg) FROM lists"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: STATS (VARIANT)",
-      "casesUnlocked": 3,
-      "files": [
-        "list_stats.test"
-      ],
-      "cases": [
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)"
-        },
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)"
-        },
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT STATS(['hello', 'world'])"
         }
       ]
     },

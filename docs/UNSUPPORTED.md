@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2589 pass=2424 mismatch=0 unsupported=165 skip=992
+SQLLOGICTEST judged=2611 pass=2443 mismatch=0 unsupported=168 skip=970
 SLTCORPUS files=123
 ```
 
@@ -21,6 +21,7 @@ SLTCORPUS files=123
 | `scalar function: non-ASCII case mapping` | 11 | 2 | `select UPPER('áaaá'), UPPER('ö'), LOWER('S̈'), UPPER('ω')` |
 | `rowid` | 8 | 5 | `select i, coalesce(rowid+i, rowid) from tbl ORDER BY rowid;` |
 | `temporal cast` | 8 | 2 | `SELECT list_unique(['2021-08-20'::DATE])` |
+| `scalar function: STATS over a non-constant expression` | 6 | 1 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
 | `scalar function` | 5 | 3 | `SELECT strip_accents(regexp_replace(s, p, '')) FROM t` |
 | `type: TIMESTAMP_S` | 5 | 3 | `SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WH` |
 | `operator: ILIKE` | 4 | 2 | `SELECT 'MÜHLEISEN' ILIKE 'mühleisen'` |
@@ -38,7 +39,6 @@ SLTCORPUS files=123
 | `scalar function: bitwise` | 3 | 2 | `select bit_count(t), bit_count(s), bit_count(i), bit_count(b), bit_count(h) from bits` |
 | `scalar function: concat_ws` | 3 | 1 | `select CONCAT_WS()` |
 | `scalar function: hash` | 3 | 1 | `SELECT s, HASH(s) FROM structs` |
-| `scalar function: STATS (VARIANT)` | 3 | 1 | `SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)` |
 | `window function fill` | 3 | 1 | `SELECT i, fill(x) OVER (ORDER BY i) FROM (VALUES (1, 0::HUGEINT), (2, '-85070591730234615865843651857942052864'::HUGEINT), (3, NULL)) t(i, x) ORDER BY i` |
 | `arithmetic and comparison over LIST` | 2 | 2 | `select case when i=[1] then [3] else [4] end from a` |
 | `BLOB literal` | 2 | 2 | `SELECT format('{}', BLOB '\x00hello')` |
@@ -77,7 +77,7 @@ SLTCORPUS files=123
 
 ## How to read this
 
-judged=2589, of which 165 were refused. 992 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2611, of which 168 were refused. 970 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

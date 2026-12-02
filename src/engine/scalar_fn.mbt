@@ -91,8 +91,13 @@ fn missing_scalar_detail(name : String) -> String {
     // dynamically typed value. Its field set depends on the ARGUMENT's type -- a list argument
     // gets child_stats, a string argument gets min_string_length/max_string_length, a plain
     // integer argument has neither -- so a fixed struct type could not describe it.
+    //
+    // STATS itself is answered in the binder (binder.mbt) for a CONSTANT argument, where the
+    // VARIANT's field set can be derived from the value and pinned against the oracle. This
+    // registry path has no argument VALUE, and DuckDB's statistics for a column come from the
+    // scan's zonemaps after filter propagation, which this engine does not model.
     "stats" =>
-      "stats returns a VARIANT in DuckDB 2.0.1, whose field set depends on the argument's type (a list argument gets child_stats, a string argument gets min_string_length, and so on); this engine has no dynamically typed value"
+      "stats is answered at bind time for a constant argument; this path has no argument value, and DuckDB's statistics for a column come from the scan's zonemaps after filter propagation, which this engine does not model"
     // Corrected against 2.0.1: ROW(...) as a VALUE is a TUPLE, not a STRUCT
     // (typeof(ROW(1, 2)) is TUPLE(INTEGER, INTEGER) and it displays as [1, 2]), so the missing
     // type is TUPLE, not STRUCT. The ROW(...) TYPE spelling is a STRUCT and is implemented.

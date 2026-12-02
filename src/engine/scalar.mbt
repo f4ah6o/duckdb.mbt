@@ -51,6 +51,14 @@ pub(all) enum Scalar {
   /// disagrees with its declared type shows up as a visibly mis-ordered struct instead of
   /// being masked by the value's own names.
   Struct(Array[(String, Scalar)])
+  /// SQL VARIANT: a dynamically typed value.
+  ///
+  /// The engine produces one only from `STATS(expr)`, which wraps the statistics it computed
+  /// for a constant expression. The wrapped value is a STRUCT whose fields are the statistics,
+  /// but the VARIANT is what makes the field set depend on the argument instead of on a fixed
+  /// schema. No cast to or from VARIANT exists, so a variant is only read by field access and
+  /// by rendering; both are implemented, everything else is refused by name.
+  Variant(Scalar)
 }
 
 ///|
@@ -99,6 +107,7 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
       })
       .join(", ") +
       "}"
+    Variant(inner) => variant_display_string(inner)
   }
 }
 
@@ -139,6 +148,45 @@ fn list_element_string(value : Scalar) -> String {
       })
       .join(", ") +
       "}"
+    // A VARIANT element renders as the value it carries, with the variant's own object rule
+    // (sorted keys) applied by variant_display_string.
+    Variant(inner) => variant_display_string(inner)
+  }
+}
+
+///|
+/// Render a value the way DuckDB displays one INSIDE a VARIANT.
+///
+/// A VARIANT's display is the underlying value's display with one rule of its own: an
+/// OBJECT'S KEYS ARE SORTED. Oracle-checked against 2.0.1: `{'b': 1, 'a': 2}::VARIANT` renders
+/// `{'a': 2, 'b': 1}`, while the same STRUCT value without the cast keeps declaration order; a
+/// nested object is sorted at every level and a list keeps its order. Scalars use the element
+/// rendering, which is also how DuckDB writes a value inside a list: a VARCHAR is bare unless
+/// it needs quoting, an INTERVAL is `1 year`, and a DOUBLE keeps its `.0`.
+fn variant_display_string(value : Scalar) -> String {
+  match value {
+    Variant(inner) => variant_display_string(inner)
+    Struct(fields) => {
+      let names : Array[String] = fields.map(fn(field) {
+        let (name, _) = field
+        name
+      })
+      let order : Array[Int32] = Array::makei(names.length(), fn(i) { i })
+      // compare_strings, not String::compare: MoonBit orders strings SHORTLEX (length first),
+      // while DuckDB and this engine's SQL ordering are lexicographic.
+      order.sort_by(fn(a, b) { compare_strings(names[a], names[b]) })
+      "{" +
+      order
+      .map(fn(i) {
+        let (name, field_value) = fields[i]
+        "'" + name + "': " + variant_display_string(field_value)
+      })
+      .join(", ") +
+      "}"
+    }
+    List(values) =>
+      "[" + values.map(fn(v) { variant_display_string(v) }).join(", ") + "]"
+    other => list_element_string(other)
   }
 }
 

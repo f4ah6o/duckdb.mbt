@@ -742,6 +742,26 @@ test "sqllogictest: ingested files are classified" {
   // refusals and 35 are real rejections, so 5 phantom passes remain by design until the parser
   // raises NotSupported for an unknown DuckDB type name -- a message-text guess here would trade
   // those five hidden refusals for a hidden pass.
+  // STATS OVER A CONSTANT MOVES 22 STEPS FROM SKIP TO JUDGED, 19 OF THEM TO PASS.
+  // list_stats.test was 2 pass / 3 unsupported / 22 skip; it is 21 / 6 / 0, and only that
+  // file moves: pass 2396 -> 2415, unsupported 191 -> 194, skip 994 -> 972 (judged 2587 ->
+  // 2609). The 22 skipped steps sat behind `statement ok SELECT STATS(['hello','world'])`,
+  // so one refused SETUP hid them; the three refusals were all STATS over a constant, and a
+  // constant's statistics are a property of the value, which is now derived and pinned
+  // against the oracle (src/engine/variant_stats_wbtest.mbt). The SETUP statements in that
+  // newly reachable run -- STATS over an interval list, the CREATE TABLEs and the INSERTs --
+  // pass, so the file runs to the end.
+  //  - UNSUPPORTED RISES 3 -> 6, and that is the honest direction: the six newly JUDGED steps
+  //    are `STATS([i])` / `STATS(l[1])` over a table column, where DuckDB answers from the
+  //    scan's zonemaps after filter propagation. This engine has no statistics propagator, so
+  //    they are refused BY NAME ("scalar function: STATS over a non-constant expression")
+  //    rather than answered with a value-based guess: values alone give min 3 for
+  //    `STATS(l[1])` where the oracle answers 3..4, because list_extract propagates the LIST's
+  //    child bounds. Those six steps were SKIPPED before, so no PASS became UNSUPPORTED.
+  //  - The VARIANT this adds is the narrowest one that keeps STATS honest: a Scalar/LogicalType/
+  //    ColumnData variant with rendering, field access and typeof, and NO cast, NO comparison
+  //    and no variant encoder. `n::VARIANT` stays the named `type: VARIANT` refusal, so
+  //    variant_cast_stats.test is unchanged at 5 pass / 14 unsupported.
   // THE EXPECTATIONS BELOW ARE GENERATED, AND STILL EXACT. They live as one row per ingested
   // file in `tests/sqllogictest/slt_expectations.json`, rendered into the test-only
   // `slt_expectations_wbtest.mbt` by `node scripts/slt_expectations.mjs`. They used to be

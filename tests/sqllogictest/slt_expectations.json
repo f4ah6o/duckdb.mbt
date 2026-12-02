@@ -30,7 +30,7 @@
     {"name": "list_concat.test", "pass": 46, "mismatch": 0, "unsupported": 3, "skip": 9},
     {"name": "list_constant_reference.test", "pass": 2, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "list_has_any_and_has_all.test", "pass": 66, "mismatch": 0, "unsupported": 3, "skip": 10},
-    {"name": "list_stats.test", "pass": 2, "mismatch": 0, "unsupported": 3, "skip": 22},
+    {"name": "list_stats.test", "pass": 21, "mismatch": 0, "unsupported": 6, "skip": 0},
     {"name": "list_storage.test", "pass": 9, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "list_unique.test", "pass": 42, "mismatch": 0, "unsupported": 18, "skip": 13},
     {"name": "list_value_nested_lists.test", "pass": 12, "mismatch": 0, "unsupported": 4, "skip": 26},
