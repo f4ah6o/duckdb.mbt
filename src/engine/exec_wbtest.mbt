@@ -852,3 +852,33 @@ test "integer division is //, not a comment" {
     Err(error) => inspect(error.category() is NotSupported, content="true")
   }
 }
+
+///|
+test "CASE gives a NULL branch the other branches' type" {
+  let db = Database::new()
+  // Oracle-checked against DuckDB 2.0: an untyped NULL branch adopts the type of the other
+  // branches, so this CASE is INTEGER and the ELSE NULL does not change that.
+  inspect(
+    text_of(
+      run(
+        db, "select case when 3 < 4 then 7 else null end as a, typeof(case when 3 < 4 then 7 else null end) as t",
+      ),
+    ),
+    content="7|INTEGER",
+  )
+  // A NULL THEN branch adopts the ELSE branch's type as well.
+  inspect(
+    text_of(
+      run(
+        db, "select case when 3 > 4 then null else 9 end as a, typeof(case when 3 > 4 then null else 9 end) as t",
+      ),
+    ),
+    content="9|INTEGER",
+  )
+  // Two non-NULL branches of different types are still refused: INTEGER and BIGINT need a
+  // coercion rule the engine does not implement, and guessing it would change the answer type.
+  match db.execute("select case when true then 1 else 2::bigint end as a") {
+    Ok(_) => fail("mixed CASE branch types must be refused")
+    Err(error) => inspect(error.category() is NotSupported, content="true")
+  }
+}
