@@ -28,6 +28,15 @@ pub(all) enum ColumnData {
   /// LIST, one element array per row. The element type lives in the column's logical type, so an
   /// empty list still has a declared element type and a nested list is just a list of lists.
   List(Array[Array[Scalar]])
+  /// STRUCT, one positional field-value array per row.
+  ///
+  /// Why positional rows rather than DuckDB's own struct-of-children layout: every operator in
+  /// this engine is row-wise (gather, slice, append all move whole rows), and a struct-of-
+  /// children layout would change every one of their signatures at once. The declared type
+  /// holds the field names, so the payload repeats no name per row. The cost is stated: a
+  /// struct column is not vectorised field-by-field, which is a performance limit, not a
+  /// correctness one.
+  Struct(Array[Array[Scalar]])
 }
 
 ///|
@@ -83,6 +92,7 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
       ColumnData::Decimal(Array::make(length, @big.BigInt::from_int64(0L)))
     Interval => ColumnData::Interval(Array::make(length, Interval::zero()))
     List(_) => ColumnData::List(Array::make(length, []))
+    Struct(_) => ColumnData::Struct(Array::make(length, []))
     Null => ColumnData::Bool(FixedArray::make(length, false))
     Unknown => ColumnData::Bool(FixedArray::make(length, false))
   }
@@ -113,6 +123,7 @@ pub fn Column::from_data(
     Decimal(a) => a.length()
     Interval(a) => a.length()
     List(a) => a.length()
+    Struct(a) => a.length()
   }
   {
     logical_type,
@@ -156,6 +167,7 @@ pub fn ColumnKind::row_count(self : ColumnKind) -> Int32 {
         Decimal(a) => a.length()
         Interval(a) => a.length()
         List(a) => a.length()
+        Struct(a) => a.length()
       }
   }
 }
@@ -200,6 +212,13 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
         Blob(a) => Scalar::Blob(a[self.offset + row])
         Interval(a) => Scalar::Interval(a[self.offset + row])
         List(a) => Scalar::List(a[self.offset + row])
+        // The field names come from the column's type, not from the stored row: a value that
+        // disagreed with its declared schema must not be able to rename itself to agree.
+        Struct(a) =>
+          match self.logical_type {
+            Struct(fields) => struct_row(fields, a[self.offset + row])
+            _ => Scalar::Null
+          }
       }
   }
 }
@@ -288,6 +307,10 @@ pub fn Column::gather(self : Column, indices : Array[Int32]) -> Column {
               )
             List(a) =>
               ColumnData::List(
+                Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
+              )
+            Struct(a) =>
+              ColumnData::Struct(
                 Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
           },
@@ -491,6 +514,16 @@ fn append_growable(
               List(elements) => elements
               _ => []
             }
+          }
+        }),
+      )
+    Struct(a) =>
+      ColumnData::Struct(
+        Array::makei(total, fn(i) {
+          if i < old {
+            a[self.offset + i]
+          } else {
+            values[i - old].struct_values()
           }
         }),
       )

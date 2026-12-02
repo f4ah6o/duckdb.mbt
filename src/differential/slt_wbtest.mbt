@@ -577,10 +577,66 @@ test "sqllogictest: ingested files are classified" {
   // function they really need, and TRY(10.0 % 0.0) moved from the TRY bucket to the DECIMAL
   // arithmetic bucket because TRY now runs and the modulo is what refuses. No case was added to
   // or removed from the refusal list.
+  // MOVE TO 1345/2001 (pass 1345, mismatch 0, unsupported 656, skip 902), from pass 1341,
+  // mismatch 0, unsupported 654, skip 908. THE STRUCT LANDING. Its three measured effects,
+  // taken one at a time by diffing the refusal list rather than by reading a total:
+  //  - three steps leave the refusal list and PASS: `approx_top_k({'i': skewed_groups}, 5)`
+  //    (a struct value is a grouping key, and the aggregate then answers exactly),
+  //    `CREATE TABLE struct_table(a ROW(a INTEGER, b INTEGER)[])` (DuckDB's ROW type IS its
+  //    STRUCT type), and the `hash_func.test` struct CTAS.
+  //  - one step that was SKIPPED is now judged and passes: the `hash_func.test` list CTAS.
+  //    It needs VALUES to unify `"NULL"[]` with `INTEGER[]`, which this landing also added
+  //    because otherwise the struct CTAS one line above became a MISMATCH -- a StatementOk step
+  //    answered with a binder error. `"NULL"[]` beside `INTEGER[]` is one `INTEGER[]` column:
+  //    an empty list has no elements to convert. A LIST-typed struct field needed the same rule
+  //    one level down, so the field-type unification and the field-wise struct cast are one
+  //    rule, not two.
+  //  - five steps that were SKIPPED are now judged and REFUSED by name: three `HASH(struct)`/
+  //    `HASH(list)` steps, the `MAP(...)` CTAS (no MAP type), and the `ROW(...)` INSERT (ROW is
+  //    a TUPLE value, not a STRUCT). They were unreachable while the setup statement before
+  //    them was refused, so this is the corpus seeing further, not a regression: 654 - 3 + 5 =
+  //    656 refused. The refusal FEATURES move too: the `parse: unexpected character '{'` and
+  //    `':'` buckets disappear because those characters now tokenise; their steps are refused
+  //    later and more sharply (`expected a struct field name string`, `expected )`), so no
+  //    judged step changed bucket into a pass by accident.
+  //
+  // THE MOVE TO 1940/2504 (pass 1940, mismatch 0, unsupported 564, skip 1077) IS MERGE 4 OF
+  // THE TRAIN: feat/struct-type (PR #249) onto merge 3. Measured, not added. On main alone the
+  // branch measured pass 1345 (+4), unsupported 656 (+2), skip 902 (-6); on the merged corpus it
+  // passes 6 more and judges 17 more, and those are not the same steps:
+  //  - FOUR refusals become passes: SELECT approx_top_k({'i': skewed_groups}, 5) and the two
+  //    corpus3 CTAS setups that had to become reachable first -- CREATE TABLE structs AS SELECT *
+  //    FROM (VALUES ({'i': 5, ...})) and CREATE TABLE obj AS SELECT {'a': range, ...}, the
+  //    11-step divergence merge 2 could not get past -- plus CREATE TABLE struct_table(a ROW(a
+  //    INTEGER, b INTEGER)[]), because DuckDB's ROW type IS its STRUCT type.
+  //  - SEVENTEEN steps that were SKIPPED behind those same setups are judged now: 2 pass (one is
+  //    the hash_func.test list CTAS, which needs VALUES to unify "NULL"[] with INTEGER[];
+  //    without that rule the struct CTAS one line above is a MISMATCH, a StatementOk answered
+  //    with a binder error) and 15 are refused by name. So unsupported RISES 553 -> 564 and that
+  //    is the honest direction, not a regression: the 15 are 4 more refusals in `scalar function`
+  //    (HASH over a struct, HASH over two lists, and the MAP(...) CTAS), 9 casts that now reach
+  //    the VARIANT type stats() exposes, the ROW(...) INSERT (ROW is a TUPLE value) and one
+  //    `expected )`. A further 39 steps of the same files sit behind the MAP and ROW setups
+  //    (13 + 26 skips), counted as skips and never as mismatches.
+  // Total steps did not move (3581), mismatch stayed 0, and no PASS became UNSUPPORTED: the four
+  // lost refusals are the only refusals that changed side. The refusal FEATURES move with them,
+  // which is the corpus seeing further rather than a regression: `unexpected character '{'`
+  // (5) and `':'` (29) fall to 0 because those characters now tokenise, `unknown type name
+  // ROW` (1) and `scalar function: STRUCT-returning` (2) fall to 0, and the steps behind them are
+  // refused later and more sharply (the new 13-case VARIANT bucket, 8 more in `unexpected
+  // trailing input`, 3 `expected )`, 2 `expected a struct field name string`).
+  //
+  // One HELPER conflict had to be decided, not merged: values-agent's string_split snapshot
+  // recorded a nested empty element as bare ([a, , b]) while feat/struct-type's
+  // nested_string_text quotes it. The 2.0.1 oracle decides it: CAST(str_split('a,,b', ',') AS
+  // VARCHAR) is [a, '', b], and the same function quotes commas, apostrophes and colons
+  // correctly ([[a, '']] and {'a': ''}). struct-type's renderer is kept -- it is the
+  // oracle-measured one and it also covers STRUCT -- and the single stale snapshot was
+  // corrected to the oracle's text, not relaxed: it is still an exact-text assertion.
   inspect(
     report.passed,
     content=(
-      #|1934
+      #|1940
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -600,13 +656,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|553
+      #|564
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|1094
+      #|1077
     ),
   )
   println(

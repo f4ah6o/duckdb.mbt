@@ -823,12 +823,23 @@ fn unify_types(types : Array[LogicalType]) -> LogicalType raise EngineError {
     } else if unified.is_numeric() && t.is_numeric() {
       unified = promote_numeric(unified, t)
     } else {
-      raise EngineError::Binder(
-        message="VALUES column mixes " +
-          unified.sql_name() +
-          " with " +
-          t.sql_name(),
-      )
+      match (unified, t) {
+        (Struct(left), Struct(right)) =>
+          unified = unify_struct_types(left, right)
+        // A LIST unifies the same way, element type by element type: ([1], []) in one column is
+        // INTEGER[], because the empty list's element type is NULL and adopts INTEGER. Without
+        // this, the same VALUES statement that works for structs would still refuse the list
+        // spelling of the same idea.
+        (List(left), List(right)) =>
+          unified = LogicalType::List(unify_field_types(left, right))
+        _ =>
+          raise EngineError::Binder(
+            message="VALUES column mixes " +
+              unified.sql_name() +
+              " with " +
+              t.sql_name(),
+          )
+      }
     }
   }
   unified
@@ -859,6 +870,80 @@ fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError 
     types: rel.types,
     columns: gathered,
     row_count: keep.length(),
+  }
+}
+
+///|
+/// The common type of two STRUCT types that appear in one VALUES column.
+///
+/// DuckDB unifies a struct whose field is NULL with a struct whose field is concrete:
+/// ({'i': 1, 's': 'x'}, {'i': 2, 's': NULL}) is one column of STRUCT(i INTEGER, s VARCHAR), and
+/// that is what CREATE TABLE ... AS VALUES ... stores. The rule here is deliberately narrow:
+/// the same number of fields, the same names in the same order, and every field pair unifiable
+/// by the ordinary rule (NULL adopts the concrete type, equal types stay, numerics promote).
+/// Anything else stays refused by name rather than guessed -- DuckDB also aligns fields BY NAME
+/// in some cases, and that alignment is not implemented here.
+fn unify_struct_types(
+  left : Array[StructField],
+  right : Array[StructField],
+) -> LogicalType raise EngineError {
+  if left.length() != right.length() {
+    raise EngineError::Binder(
+      message="VALUES column mixes STRUCT with " +
+        left.length().to_string() +
+        " fields and STRUCT with " +
+        right.length().to_string() +
+        " fields",
+    )
+  }
+  let fields : Array[StructField] = []
+  for i = 0; i < left.length(); i = i + 1 {
+    if left[i].name.to_lower() != right[i].name.to_lower() {
+      raise EngineError::Binder(
+        message="VALUES column mixes STRUCT field '" +
+          left[i].name +
+          "' with STRUCT field '" +
+          right[i].name +
+          "' in the same position",
+      )
+    }
+    fields.push({
+      name: left[i].name,
+      type_: unify_field_types(left[i].type_, right[i].type_),
+    })
+  }
+  LogicalType::Struct(fields)
+}
+
+///|
+/// Unify two field types inside a struct that is being unified.
+///
+/// Only the rules stated in unify_struct_types apply; a pair with no rule is refused by name,
+/// so a struct column never acquires a field type that no value could have.
+fn unify_field_types(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType raise EngineError {
+  if left == right {
+    left
+  } else if left == LogicalType::Null {
+    right
+  } else if right == LogicalType::Null {
+    left
+  } else if left.is_numeric() && right.is_numeric() {
+    promote_numeric(left, right)
+  } else {
+    match (left, right) {
+      (Struct(a), Struct(b)) => unify_struct_types(a, b)
+      (List(a), List(b)) => LogicalType::List(unify_field_types(a, b))
+      _ =>
+        raise EngineError::Binder(
+          message="VALUES column mixes STRUCT field type " +
+            left.sql_name() +
+            " with " +
+            right.sql_name(),
+        )
+    }
   }
 }
 

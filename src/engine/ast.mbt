@@ -299,6 +299,19 @@ pub(all) enum Expr {
   /// value. The binder decides the element type; a mixture of non-NULL element types is
   /// refused there rather than coerced, because DuckDB would coerce and this engine does not.
   ListLiteral(elements~ : Array[Expr])
+  /// A STRUCT literal: {'a': 1, 'b': 'x'}, and struct_pack(a := 1) which DuckDB treats as the
+  /// same constructor.
+  ///
+  /// The field order is the written order and it is part of the VALUE's type, because DuckDB's
+  /// typeof and its rendering both print the fields in that order. Duplicate names are refused
+  /// at bind time, which is where DuckDB refuses them too.
+  StructLiteral(fields~ : Array[(String, Expr)])
+  /// `s.field`: read one field out of a STRUCT value.
+  ///
+  /// A node rather than a call because it is the only syntax whose meaning depends on the
+  /// operand's TYPE: the binder turns the name into a field index, so execution never searches
+  /// for a name per row, and a missing field is a binder error rather than a NULL.
+  FieldAccess(expr~ : Expr, field~ : String)
   /// An aggregate call. `arg` is `None` only for `COUNT(*)`; `extra` is the second
   /// argument of a two-argument aggregate (`arg_max`/`arg_min`'s key, `approx_top_k`'s `k`) and
   /// is `None` otherwise.

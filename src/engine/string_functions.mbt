@@ -415,7 +415,7 @@ fn list_unique_value(args : Array[Scalar]) -> Scalar {
 /// Oracle-checked against DuckDB 2.0.1: an empty separator splits into characters, a NULL
 /// separator returns the whole string as the only element (it does not answer NULL), a NULL
 /// string answers NULL, and consecutive or trailing separators produce empty elements
-/// (`string_split('a,,b', ',')` is `[a, , b]`).
+/// (`string_split('a,,b', ',')` is `[a, '', b]`: an empty element is quoted inside a list, which is DuckDB's nested rendering rule for VARCHAR).
 fn string_split_apply(args : Array[Scalar]) -> Scalar {
   match (args[0], args[1]) {
     (String(text), String(separator)) =>

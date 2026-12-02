@@ -48,7 +48,7 @@ fn missing_scalar_feature(name : String) -> String {
     "overlay" => "scalar function: overlay"
     "xor" | "bit_count" => "scalar function: bitwise"
     "right_grapheme" | "substring_grapheme" => "scalar function: grapheme"
-    "stats" => "scalar function: STRUCT-returning"
+    "stats" => "scalar function: STATS (VARIANT)"
     // These four are not string/number scalar functions at all: a call is the syntax they are
     // written with, not their implementation cost, so they get their own root causes.
     "try" => "TRY(expr) error handling"
@@ -65,9 +65,16 @@ fn missing_scalar_feature(name : String) -> String {
 /// "write the function body" say what is actually absent.
 fn missing_scalar_detail(name : String) -> String {
   match name {
+    // Oracle-checked against 2.0.1, which corrects an earlier note here: parse_path returns
+    // VARCHAR[] (a LIST of path components -- `SELECT parse_path('/a/b.csv')` is `[/, a, b.csv]`),
+    // and parse_filename/parse_dirname/parse_dirpath return VARCHAR. The missing capability is
+    // therefore NOT a STRUCT type; it is the path-splitting rules themselves (the
+    // system/forward_slash/backslash/both_slash separator sets, the Windows-vs-POSIX default,
+    // and filename trimming).
     "parse_path" | "parse_filename" | "parse_dirname" | "parse_dirpath" =>
       name +
-      " returns a STRUCT, and this engine has no STRUCT type; it is not a missing string body"
+      " needs the path-splitting rules (separator sets, the platform default, filename" +
+      " trimming); its result types are LIST(VARCHAR) and VARCHAR, which this engine has"
     "regexp_extract"
     | "regexp_replace"
     | "regexp_matches"
@@ -77,9 +84,17 @@ fn missing_scalar_detail(name : String) -> String {
     "right_grapheme" | "substring_grapheme" =>
       name +
       " needs Unicode grapheme-cluster segmentation; this engine counts code points only"
-    "stats" => "stats returns a STRUCT, and this engine has no STRUCT type"
+    // Oracle-checked against 2.0.1: stats does NOT return a STRUCT, it returns VARIANT, a
+    // dynamically typed value. Its field set depends on the ARGUMENT's type -- a list argument
+    // gets child_stats, a string argument gets min_string_length/max_string_length, a plain
+    // integer argument has neither -- so a fixed struct type could not describe it.
+    "stats" =>
+      "stats returns a VARIANT in DuckDB 2.0.1, whose field set depends on the argument's type (a list argument gets child_stats, a string argument gets min_string_length, and so on); this engine has no dynamically typed value"
+    // Corrected against 2.0.1: ROW(...) as a VALUE is a TUPLE, not a STRUCT
+    // (typeof(ROW(1, 2)) is TUPLE(INTEGER, INTEGER) and it displays as [1, 2]), so the missing
+    // type is TUPLE, not STRUCT. The ROW(...) TYPE spelling is a STRUCT and is implemented.
     "row" =>
-      "the ROW constructor produces a STRUCT, and this engine has no STRUCT type"
+      "the ROW constructor produces a TUPLE value (typeof is TUPLE(INTEGER, INTEGER) and it displays as [1, 2]); this engine implements the ROW type spelling as STRUCT but has no TUPLE value type"
     "try" =>
       "TRY(expr) needs error interception on a sub-expression; this engine has no such node"
     "to_aggregate_state" =>

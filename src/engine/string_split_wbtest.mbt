@@ -47,9 +47,14 @@ test "string_split: separator and NULL rules" {
     content="NULL",
   )
   // Consecutive separators produce empty elements, and str_split is an alias.
+  // The nested empty element is QUOTED: DuckDB 2.0.1 answers [a, '', b] for
+  // CAST(str_split('a,,b', ',') AS VARCHAR), which is what the feat/struct-type merge's
+  // nested_string_text supplies. Before that merge the renderer wrote an empty list element
+  // bare, and this snapshot recorded [a, , b] -- a rendering this engine invented, not the
+  // oracle's. The assertion is unchanged in strength: it is still the exact text DuckDB prints.
   inspect(
     string_split_run(db, "select str_split('a,,b', ',')"),
-    content="[a, , b]",
+    content="[a, '', b]",
   )
   inspect(
     string_split_run(db, "select typeof(string_split('abc', 'b'))"),

@@ -106,6 +106,16 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
       }
       ListLiteral(elements=resolved)
     }
+    StructLiteral(fields~) => {
+      let resolved : Array[(String, Expr)] = []
+      for field in fields {
+        let (name, value) = field
+        resolved.push((name, resolve_sequence_expr(db, value)))
+      }
+      StructLiteral(fields=resolved)
+    }
+    FieldAccess(expr~, field~) =>
+      FieldAccess(expr=resolve_sequence_expr(db, expr), field~)
     Unnest(operand~) => Unnest(operand=resolve_sequence_expr(db, operand))
     // A window call holds expressions that are evaluated per input row (`arg`, `filter`) and a
     // list of ordering keys, so a sequence inside any of them resolves exactly as it would in a

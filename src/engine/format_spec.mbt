@@ -1191,6 +1191,15 @@ fn fmt_coerce(value : Scalar) -> FmtArg raise EngineError {
         feature="printf over LIST",
         detail="the LIST display text is not pinned for the formatting path",
       )
+    // A STRUCT has a display form (the engine renders it as a column value), but printf's
+    // argument coercion is a separate contract and DuckDB formats a struct argument by the
+    // same display rule only because both use its ToString. Rather than assume that the two
+    // agree for every field type, the formatting path refuses by name.
+    Struct(_) =>
+      raise EngineError::NotSupported(
+        feature="printf over STRUCT",
+        detail="a struct argument's formatting text is not pinned for the printf path",
+      )
     Null =>
       raise EngineError::Internal(message="NULL reached the formatting engine")
   }

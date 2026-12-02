@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 123,
-    "judged": 2487,
-    "pass": 1934,
+    "judged": 2504,
+    "pass": 1940,
     "mismatch": 0,
-    "unsupported": 553,
-    "skip": 1094
+    "unsupported": 564,
+    "skip": 1077
   },
   "rootCauses": [
     {
@@ -490,8 +490,9 @@
     },
     {
       "feature": "scalar function",
-      "casesUnlocked": 80,
+      "casesUnlocked": 84,
       "files": [
+        "hash_func.test",
         "list_concat.test",
         "list_has_any_and_has_all.test",
         "test_hugeint_auto_cast.test",
@@ -502,6 +503,22 @@
         "test_uhugeint_auto_cast.test"
       ],
       "cases": [
+        {
+          "file": "hash_func.test",
+          "sql": "SELECT s, HASH(s) FROM structs"
+        },
+        {
+          "file": "hash_func.test",
+          "sql": "SELECT li, HASH(li) FROM lists"
+        },
+        {
+          "file": "hash_func.test",
+          "sql": "SELECT lg, HASH(lg) FROM lists"
+        },
+        {
+          "file": "hash_func.test",
+          "sql": "CREATE TABLE maps AS  SELECT * FROM (VALUES   (MAP([1], ['TGTA'])),   (MAP([1, 2], ['CGGT', 'CCTC'])),   (MAP([], [])),   (MAP([1, 2, 3], ['TCTA', NULL, 'CGGT'])),   (MAP([1, 2, 3, 4, 5], ['TGTA', 'CGGT', 'CCTC', 'TCTA', 'AGGG'])),   (NULL) ) tbl(m);"
+        },
         {
           "file": "list_concat.test",
           "sql": "SELECT list_concat([1, 2], [3, 4])"
@@ -1152,13 +1169,13 @@
       ]
     },
     {
-      "feature": "parse: unexpected character ':'",
-      "casesUnlocked": 29,
+      "feature": "parse: unexpected trailing input",
+      "casesUnlocked": 30,
       "files": [
         "histogram_table_function.test",
-        "path_join.test",
-        "select_star_like.test",
-        "test_string_slice.test"
+        "list_where.test",
+        "test_string_slice.test",
+        "test_substring_utf8.test"
       ],
       "cases": [
         {
@@ -1166,12 +1183,12 @@
           "sql": "SELECT * FROM histogram_values(integers, i, bin_count := 2)"
         },
         {
-          "file": "path_join.test",
-          "sql": "SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c');"
+          "file": "list_where.test",
+          "sql": "SELECT list_where(i, j) FROM integers, selections order by all"
         },
         {
-          "file": "select_star_like.test",
-          "sql": "SELECT COLUMNS(lambda x: x LIKE 'col%') FROM integers"
+          "file": "list_where.test",
+          "sql": "select g, list_where(l, s) l from lists, bools"
         },
         {
           "file": "test_string_slice.test",
@@ -1276,6 +1293,10 @@
         {
           "file": "test_string_slice.test",
           "sql": "SELECT s[(-2147483646-1):-2147483647] FROM strings"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT name, template, o, l FROM clusters, windows WHERE substring_grapheme(replace(template, 'C', c), o, l) <> replace(expected, 'C', c);"
         }
       ]
     },
@@ -1776,6 +1797,67 @@
       ]
     },
     {
+      "feature": "parse: unknown type name 'VARIANT'",
+      "casesUnlocked": 13,
+      "files": [
+        "variant_cast_stats.test"
+      ],
+      "cases": [
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT stats(n::VARIANT) s FROM t LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT stats(v::VARIANT) s FROM s LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.has_null, s.fully_shredded.stats.has_null FROM (SELECT stats(c::VARIANT) s FROM nn LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.has_null, s.fully_shredded.stats.has_null FROM (SELECT stats(TRY_CAST(n AS VARIANT)) s FROM t LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.a.type, s.fully_shredded.b.type FROM (SELECT stats(o::VARIANT) s FROM obj LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((o::VARIANT).a) s FROM obj LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((o::VARIANT).b) s FROM obj LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((l::VARIANT)[1]) s FROM obj LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT count(*) FROM big WHERE m::VARIANT = 50::BIGINT::VARIANT;"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT count(*) FROM big WHERE m::VARIANT = 5000::BIGINT::VARIANT;"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT count(*) FROM big WHERE m::VARIANT > 90::BIGINT::VARIANT;"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT count(*) FROM obj WHERE (o::VARIANT).a::BIGINT = 9999;"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT count(*) FROM obj WHERE (o::VARIANT).a::BIGINT = 25;"
+        }
+      ]
+    },
+    {
       "feature": "scalar function: non-ASCII case mapping",
       "casesUnlocked": 11,
       "files": [
@@ -1932,50 +2014,6 @@
       ]
     },
     {
-      "feature": "parse: unexpected trailing input",
-      "casesUnlocked": 8,
-      "files": [
-        "list_stats.test",
-        "list_where.test",
-        "test_substring_utf8.test",
-        "variant_cast_stats.test"
-      ],
-      "cases": [
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(i, j) FROM integers, selections order by all"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "select g, list_where(l, s) l from lists, bools"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT name, template, o, l FROM clusters, windows WHERE substring_grapheme(replace(template, 'C', c), o, l) <> replace(expected, 'C', c);"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT stats(n::VARIANT) s FROM t LIMIT 1);"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT stats(v::VARIANT) s FROM s LIMIT 1);"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.has_null, s.fully_shredded.stats.has_null FROM (SELECT stats(c::VARIANT) s FROM nn LIMIT 1);"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.has_null, s.fully_shredded.stats.has_null FROM (SELECT stats(TRY_CAST(n AS VARIANT)) s FROM t LIMIT 1);"
-        }
-      ]
-    },
-    {
       "feature": "parse: unknown type name 'bignum'",
       "casesUnlocked": 8,
       "files": [
@@ -2094,38 +2132,6 @@
       ]
     },
     {
-      "feature": "parse: unexpected character '{'",
-      "casesUnlocked": 5,
-      "files": [
-        "approx_top_k.test",
-        "hash_func.test",
-        "list_concat.test",
-        "variant_cast_stats.test"
-      ],
-      "cases": [
-        {
-          "file": "approx_top_k.test",
-          "sql": "SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "CREATE TABLE structs AS  SELECT * FROM (VALUES   ({'i': 5, 's': 'string'}),   ({'i': -2, 's': NULL}),   ({'i': NULL, 's': 'not null'}),   ({'i': NULL, 's': NULL}),   (NULL) ) tbl(s);"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([{a: 1}, {a: 2}], [{a: 3}, {a: 4}])"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT list_concat([{a: 1}, {a: 2}], [{a: 3}, {a: 4}], [{a: 5}, {a: 6}])"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "CREATE TABLE obj AS SELECT {'a': range, 'b': 'x' || range} AS o, [range, range + 100] AS l FROM range(50);"
-        }
-      ]
-    },
-    {
       "feature": "operator: ILIKE",
       "casesUnlocked": 4,
       "files": [
@@ -2177,6 +2183,31 @@
       ]
     },
     {
+      "feature": "ROW constructor",
+      "casesUnlocked": 4,
+      "files": [
+        "list_value_nested_lists.test"
+      ],
+      "cases": [
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3), NULL]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(NULL, 2)], [NULL], [ROW(3, 3)]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "INSERT INTO STRUCT_TABLE VALUES ([ROW(1, 1), ROW(2, 2)], [ROW(3, 3), ROW(4, 4)], [ROW(5, 5), ROW(6, 6)]);"
+        }
+      ]
+    },
+    {
       "feature": "temporal cast",
       "casesUnlocked": 4,
       "files": [
@@ -2202,6 +2233,29 @@
       ]
     },
     {
+      "feature": "parse: expected )",
+      "casesUnlocked": 3,
+      "files": [
+        "path_join.test",
+        "select_star_like.test",
+        "variant_cast_stats.test"
+      ],
+      "cases": [
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c');"
+        },
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT COLUMNS(lambda x: x LIKE 'col%') FROM integers"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state FROM (SELECT stats(MAP {'k': n}::VARIANT) s FROM t LIMIT 1);"
+        }
+      ]
+    },
+    {
       "feature": "qualified star expression",
       "casesUnlocked": 3,
       "files": [
@@ -2219,27 +2273,6 @@
         {
           "file": "select_star_like.test",
           "sql": "SELECT t1.* LIKE 'col%', t2.* LIKE 'col%' FROM t1, t2"
-        }
-      ]
-    },
-    {
-      "feature": "ROW constructor",
-      "casesUnlocked": 3,
-      "files": [
-        "list_value_nested_lists.test"
-      ],
-      "cases": [
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3), NULL]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(NULL, 2)], [NULL], [ROW(3, 3)]);"
         }
       ]
     },
@@ -2262,6 +2295,27 @@
         {
           "file": "test_hugeint_bitwise.test",
           "sql": "select xor(51290852742897895128414::HUGEINT, 4923847238975289723895239078235::HUGEINT)"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: STATS (VARIANT)",
+      "casesUnlocked": 3,
+      "files": [
+        "list_stats.test"
+      ],
+      "cases": [
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT STATS(['hello', 'world'])"
         }
       ]
     },
@@ -2337,6 +2391,23 @@
       ]
     },
     {
+      "feature": "parse: expected a struct field name string",
+      "casesUnlocked": 2,
+      "files": [
+        "list_concat.test"
+      ],
+      "cases": [
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([{a: 1}, {a: 2}], [{a: 3}, {a: 4}])"
+        },
+        {
+          "file": "list_concat.test",
+          "sql": "SELECT list_concat([{a: 1}, {a: 2}], [{a: 3}, {a: 4}], [{a: 5}, {a: 6}])"
+        }
+      ]
+    },
+    {
       "feature": "parse: unknown type name 'TIMESTAMP_S'",
       "casesUnlocked": 2,
       "files": [
@@ -2368,23 +2439,6 @@
         {
           "file": "test_levenshtein.test",
           "sql": "SELECT editdist3(s, 'hello') FROM strings"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: STRUCT-returning",
-      "casesUnlocked": 2,
-      "files": [
-        "list_stats.test"
-      ],
-      "cases": [
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)"
-        },
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT STATS(['hello', 'world'])"
         }
       ]
     },
@@ -2581,19 +2635,6 @@
         {
           "file": "histogram_table_function.test",
           "sql": "INSERT INTO integers FROM range(127)"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'ROW'",
-      "casesUnlocked": 1,
-      "files": [
-        "list_value_nested_lists.test"
-      ],
-      "cases": [
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "CREATE TABLE struct_table(a ROW(a INTEGER, b INTEGER)[], b ROW(a INTEGER, b INTEGER)[], c ROW(a INTEGER, b INTEGER)[]);"
         }
       ]
     },

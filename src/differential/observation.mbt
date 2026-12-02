@@ -132,6 +132,24 @@ fn scalar_key(value : @engine.Scalar) -> String {
       })
       .join(";") +
       "]"
+    // A struct is a value of NAMED values. Each field is length-prefixed and carries its name,
+    // so {'a': 1, 'b': 2} can never compare equal to a struct whose fields are in another
+    // order or hold a value containing the separator.
+    @engine.Scalar::Struct(fields) =>
+      "R{" +
+      fields
+      .map(fn(field) {
+        let (name, value) = field
+        let key = scalar_key(value)
+        name.length().to_string() +
+        ":" +
+        name +
+        key.length().to_string() +
+        ":" +
+        key
+      })
+      .join(";") +
+      "}"
   }
 }
 
