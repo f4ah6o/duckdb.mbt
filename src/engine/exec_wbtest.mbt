@@ -521,6 +521,30 @@ test "create or replace keeps the old table when the new schema is refused" {
 }
 
 ///|
+/// Support is part of the witness contract: both execution routes must agree about whether a
+/// query is answered. `SELECT DISTINCT` is implemented by NEITHER route -- the plan path
+/// refuses it in `plan_select_body` and the AST-walking reference path refuses it in
+/// `execute_reference_relation` -- and both name the same feature. Returning the
+/// undeduplicated rows from one route would be a plausible wrong answer, so the refusal is
+/// the correct state of the witness until a DISTINCT operator exists in both routes.
+test "both executors agree that SELECT DISTINCT is refused" {
+  let db = Database::new()
+  ignore(run(db, "create table t(a integer)"))
+  ignore(run(db, "insert into t values (1), (1), (2)"))
+  let planned = match db.execute("select distinct a from t") {
+    Ok(_) => fail("the plan path must not answer SELECT DISTINCT")
+    Err(error) => error
+  }
+  let reference = match db.execute_reference("select distinct a from t") {
+    Ok(_) => fail("the reference path must not answer SELECT DISTINCT")
+    Err(error) => error
+  }
+  inspect(planned.category() is NotSupported, content="true")
+  inspect(reference.category() is NotSupported, content="true")
+  inspect(planned.message(), content=reference.message())
+}
+
+///|
 /// Dates and timestamps render as ISO text, not as their internal counts.
 ///
 /// They used to print the raw day and microsecond counts, which is a plausible-looking wrong answer
