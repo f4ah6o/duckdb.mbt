@@ -2737,7 +2737,7 @@
       ]
     },
     {
-      "feature": "scalar function: STRUCT-returning",
+      "feature": "scalar function: STATS (VARIANT)",
       "casesUnlocked": 3,
       "files": [
         "list_stats.test"
