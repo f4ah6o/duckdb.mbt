@@ -108,6 +108,16 @@ pub(all) enum AggFunc {
   /// function of the input rows alone. A caller depending on DuckDB's sketch values, or on its
   /// tie order, must not assume they match. Recorded in docs/HANDOFF.md.
   ApproxTopK
+  /// `list(expr)`: every value in the group, as a LIST in the group's row order.
+  ///
+  /// Oracle-checked against DuckDB 2.0.1: a NULL row contributes a NULL ELEMENT (it is not
+  /// skipped), the element order is the group's row order (or the aggregate's own `ORDER BY`
+  /// when one is given), and an empty group answers NULL rather than an empty list.
+  ///
+  /// `list(DISTINCT x)` is refused by name rather than implemented: DuckDB answers it in its
+  /// hash table's order (`list(DISTINCT x)` over (1),(1),(2) is `[2, 1]`, not `[1, 2]`), and
+  /// that is an artifact of its internal table, not a defined ordering to reproduce.
+  List
 }
 
 ///|

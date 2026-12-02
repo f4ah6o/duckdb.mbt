@@ -194,6 +194,16 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       BUnnest(inner, unnest_element_type(inner.bound_type()))
     }
     Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
+      // `list(DISTINCT x)` is refused by name. DuckDB answers it in its hash table's order --
+      // `list(DISTINCT x)` over (1), (1), (2) is `[2, 1]`, not `[1, 2]`, checked against
+      // 2.0.1 -- and that order is an artifact of the table, not a defined ordering. Answering
+      // `[1, 2]` would be a plausible wrong value that no rule produces.
+      if distinct && func == AggFunc::List {
+        raise EngineError::NotSupported(
+          feature="list(DISTINCT x)",
+          detail="DuckDB returns the distinct values in its hash table's order, which is an artifact of that table rather than a defined ordering; this engine will not guess it",
+        )
+      }
       // DuckDB rejects `COUNT(DISTINCT *)`: DISTINCT needs a value to be distinct about.
       if distinct && arg is None {
         raise EngineError::Binder(
@@ -422,7 +432,10 @@ fn aggregate_result_type_from(
     | AggFunc::MinN(_)
     | AggFunc::MaxN(_)
     | AggFunc::ArgMaxN(_)
-    | AggFunc::ArgMinN(_) =>
+    | AggFunc::ArgMinN(_)
+    // `list(expr)` keeps the argument's exact type: `list(INTEGER)` is `INTEGER[]`, which is
+    // what DuckDB reports, so a group whose answer is NULL still has a declared type.
+    | AggFunc::List =>
       match arg_type {
         Some(type_) => List(type_)
         None => List(LogicalType::Null)
@@ -547,6 +560,9 @@ fn bind_aggregate_order_by(
     // Honoured, not ignored: the group is sorted by these keys before it is accumulated, in
     // `eval_aggregate`. See `ordered_group_rows`.
     AggFunc::Sum | AggFunc::Avg => ()
+    // `list(x ORDER BY x)` changes the ELEMENT order, which is part of the answer, so the clause
+    // is honoured exactly like SUM's: the group's rows are sorted before they are collected.
+    AggFunc::List => ()
   }
   let keys : Array[PlanSortKey] = []
   for key in order_by {

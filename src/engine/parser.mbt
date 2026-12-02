@@ -1320,6 +1320,7 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "min" => Some(AggFunc::Min)
     "max" => Some(AggFunc::Max)
     "avg" => Some(AggFunc::Avg)
+    "list" => Some(AggFunc::List)
     _ => None
   }
 }

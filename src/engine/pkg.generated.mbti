@@ -110,6 +110,7 @@ pub(all) enum AggFunc {
   ArgMaxN(Int32)
   ArgMinN(Int32)
   ApproxTopK
+  List
 }
 
 #derive(Eq, @debug.Debug)

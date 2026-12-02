@@ -396,6 +396,26 @@ fn eval_aggregate(
         Scalar::List(out)
       }
     }
+    AggFunc::List => {
+      let column = argument.unwrap()
+      // The aggregate's own ORDER BY orders its INPUT, and for `list` that order IS the answer
+      // (the element order), so it is honoured here rather than accepted as a no-op.
+      let ordered = ordered_group_rows(rows, order)
+      let values : Array[Scalar] = []
+      for row in ordered {
+        // A NULL row contributes a NULL ELEMENT. DuckDB 2.0.1 answers `[1, NULL, 3]` for
+        // `list(x)` over (1), (NULL), (3) -- it does not skip NULLs -- and `[NULL]` for a group
+        // whose only row is NULL.
+        values.push(column.value_at(row))
+      }
+      // An empty group answers NULL, not an empty list: oracle-checked, `SELECT list(x) ... WHERE
+      // false` is NULL.
+      if values.is_empty() {
+        Scalar::Null
+      } else {
+        Scalar::List(values)
+      }
+    }
     AggFunc::Count =>
       match argument {
         None => Scalar::Int(size.to_int64())
