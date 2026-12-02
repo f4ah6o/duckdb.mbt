@@ -23,6 +23,8 @@ pub(all) enum ColumnData {
   HugeInt(Array[@big.BigInt])
   /// DECIMAL, exact unscaled integers; the scale lives in the column's logical type.
   Decimal(Array[@big.BigInt])
+  /// BIGNUM, exact integers of unbounded width. The value is never truncated to 128 bits.
+  Bignum(Array[@big.BigInt])
   /// INTERVAL, one three-field value per row.
   Interval(Array[Interval])
   /// LIST, one element array per row. The element type lives in the column's logical type, so an
@@ -90,6 +92,8 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
       ColumnData::HugeInt(Array::make(length, @big.BigInt::from_int64(0L)))
     Decimal(_, _) =>
       ColumnData::Decimal(Array::make(length, @big.BigInt::from_int64(0L)))
+    Bignum =>
+      ColumnData::Bignum(Array::make(length, @big.BigInt::from_int64(0L)))
     Interval => ColumnData::Interval(Array::make(length, Interval::zero()))
     List(_) => ColumnData::List(Array::make(length, []))
     Struct(_) => ColumnData::Struct(Array::make(length, []))
@@ -121,6 +125,7 @@ pub fn Column::from_data(
     Blob(a) => a.length()
     HugeInt(a) => a.length()
     Decimal(a) => a.length()
+    Bignum(a) => a.length()
     Interval(a) => a.length()
     List(a) => a.length()
     Struct(a) => a.length()
@@ -165,6 +170,7 @@ pub fn ColumnKind::row_count(self : ColumnKind) -> Int32 {
         Blob(a) => a.length()
         HugeInt(a) => a.length()
         Decimal(a) => a.length()
+        Bignum(a) => a.length()
         Interval(a) => a.length()
         List(a) => a.length()
         Struct(a) => a.length()
@@ -208,6 +214,7 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
             Decimal(_, scale) => Scalar::Decimal(a[self.offset + row], scale)
             _ => Scalar::Null
           }
+        Bignum(a) => Scalar::Bignum(a[self.offset + row])
         Varchar(a) => Scalar::String(a[self.offset + row])
         Blob(a) => Scalar::Blob(a[self.offset + row])
         Interval(a) => Scalar::Interval(a[self.offset + row])
@@ -283,6 +290,10 @@ pub fn Column::gather(self : Column, indices : Array[Int32]) -> Column {
               )
             Decimal(a) =>
               ColumnData::Decimal(
+                Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
+              )
+            Bignum(a) =>
+              ColumnData::Bignum(
                 Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
             Float(a) =>
@@ -486,6 +497,19 @@ fn append_growable(
           } else {
             match values[i - old] {
               Decimal(b, _) => b
+              _ => @big.BigInt::from_int64(0L)
+            }
+          }
+        }),
+      )
+    Bignum(a) =>
+      ColumnData::Bignum(
+        Array::makei(total, fn(i) {
+          if i < old {
+            a[self.offset + i]
+          } else {
+            match values[i - old] {
+              Bignum(b) => b
               _ => @big.BigInt::from_int64(0L)
             }
           }

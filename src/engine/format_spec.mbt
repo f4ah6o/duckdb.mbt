@@ -1167,6 +1167,13 @@ fn fmt_coerce(value : Scalar) -> FmtArg raise EngineError {
     // has exactly those properties (it refuses a sign, and its signed and unsigned
     // conversions agree for a non-negative value), so it is the shared representation.
     UHugeInt(v) => FmtArgHuge(v)
+    // BIGNUM's exact value has no printf argument here: FmtArgHuge is the 128-bit argument, and
+    // formatting a wider value through it would silently truncate. Refused by name instead.
+    Bignum(_) =>
+      raise EngineError::NotSupported(
+        feature="formatting a BIGNUM value",
+        detail="BIGNUM is stored and printed exactly; printf and format over it are not implemented",
+      )
     Float(f) => FmtArgDouble(Float::to_double(f))
     Double(d) => FmtArgDouble(d)
     Decimal(_, _) =>

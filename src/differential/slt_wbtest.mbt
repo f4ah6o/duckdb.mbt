@@ -664,7 +664,26 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.passed,
     content=(
-      #|1974
+      #|2007
+    ),
+  )
+  // BIGNUM AND VARINT (this branch) MOVE BOTH COUNTERS AGAIN, before -> after:
+  //   pass 1974 -> 2007 (+33), unsupported 530 -> 497 (-33), mismatch 0 -> 0,
+  //   skip 1077 -> 1077, judged 2504 -> 2504, total 3581 -> 3581.
+  // Again the two counters move by the SAME 33 steps, so no refusal became a mismatch and no
+  // skip moved: DuckDB's arbitrary-precision integer type is implemented exactly for the paths
+  // it covers. The 33 are the whole BIGNUM feature bucket: parse: unknown type name 'BIGNUM'
+  // 19 -> 0, 'bignum' 8 -> 0, 'VARINT' 1 -> 0, and integer literal wider than UHUGEINT (BIGNUM)
+  // 5 -> 0. They are literal typing/printing, VARCHAR casts (rounding half away from zero,
+  // malformed strings as conversion errors), DOUBLE casts with the range check, BIGNUM = /
+  // comparison, and the VARINT alias. Arithmetic over BIGNUM (+, -, *, /, %, //) and narrowing
+  // casts FROM BIGNUM are NOT implemented: DuckDB answers them (BIGNUM + 1 is BIGNUM, and
+  // BIGNUM::BIGINT succeeds while in range) but this engine refuses each by name, so no step
+  // here rests on an approximated wide integer.
+  inspect(
+    report.unsupported,
+    content=(
+      #|497
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -679,12 +698,6 @@ test "sqllogictest: ingested files are classified" {
     report.mismatched,
     content=(
       #|0
-    ),
-  )
-  inspect(
-    report.unsupported,
-    content=(
-      #|530
     ),
   )
   inspect(

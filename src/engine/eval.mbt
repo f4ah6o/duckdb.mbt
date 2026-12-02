@@ -56,7 +56,16 @@ pub fn binary_result_type(
             right.sql_name(),
         )
       }
-    Add | Subtract | Multiply | Divide | IntDivide | Modulo =>
+    Add | Subtract | Multiply | Divide | IntDivide | Modulo => {
+      // BIGNUM is stored, printed and compared exactly, but no operator over it is implemented.
+      // Refused by name: BIGNUM is not in the numeric family, and routing it through promotion
+      // would answer a plausible wrong type.
+      if left == Bignum || right == Bignum {
+        raise EngineError::NotSupported(
+          feature="arithmetic over BIGNUM",
+          detail="BIGNUM values are exact; +, -, *, /, // and % over them are not implemented",
+        )
+      }
       if left.is_numeric() && right.is_numeric() {
         // A DECIMAL operand with a non-floating partner fixes the result type by DuckDB's
         // width/scale rules, and the exact value arithmetic lives in eval_arith_decimal.
@@ -100,6 +109,7 @@ pub fn binary_result_type(
             right.sql_name(),
         )
       }
+    }
     Concat => concat_result_type(left, right)
     BitAnd | BitOr =>
       // The literal-aware rule is applied by `binary_result_type_with_literals`, which every
@@ -209,9 +219,23 @@ fn integer_literal_is_integer(expr : Expr) -> Bool {
 
 ///|
 /// Whether two types may be compared directly.
+
+///|
+/// Whether a type may stand beside a BIGNUM in a comparison: another BIGNUM or any integer type.
+/// Both sides are then exact integers, so the comparison needs no rounding rule.
+fn bignum_comparable(type_ : LogicalType) -> Bool {
+  type_ == Bignum || type_.is_integer()
+}
+
+///|
 fn comparable(left : LogicalType, right : LogicalType) -> Bool {
   if left.is_numeric() && right.is_numeric() {
     true
+  } else if left == Bignum || right == Bignum {
+    // BIGNUM compares exactly with another BIGNUM or with any integer type: both sides are exact
+    // integers, so the comparison is a BigInt comparison with no floating point in the path. A
+    // comparison against a floating or text value is refused rather than approximated.
+    bignum_comparable(left) && bignum_comparable(right)
   } else if left == Varchar && right == Varchar {
     true
   } else if left == Boolean && right == Boolean {
@@ -291,6 +315,7 @@ fn eval_unary_scalar(op : UnaryOp, value : Scalar) -> Scalar raise EngineError {
         // Exact negation: 128-bit or fixed-point values are not routed through Double.
         HugeInt(v) => HugeInt(v.neg())
         Decimal(unscaled, scale) => Decimal(unscaled.neg(), scale)
+        Bignum(v) => Bignum(v.neg())
         Null => Null
         _ =>
           raise EngineError::Binder(message="cannot negate a non-numeric value")

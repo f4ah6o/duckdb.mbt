@@ -1324,9 +1324,15 @@ test "hugeint: minimum literal, typing, and exact ordering" {
     ),
     content="170141183460469231731687303715884105728|UHUGEINT",
   )
+  // One more than 2^128-1 is DuckDB's BIGNUM, now implemented exactly: the value is printed
+  // without truncation and typed BIGNUM instead of being refused.
   inspect(
-    db.execute("select 340282366920938463463374607431768211456") is Err(_),
-    content="true",
+    text_of(
+      run(
+        db, "select 340282366920938463463374607431768211456, typeof(340282366920938463463374607431768211456)",
+      ),
+    ),
+    content="340282366920938463463374607431768211456|BIGNUM",
   )
   inspect(
     db.execute("select -170141183460469231731687303715884105729") is Err(_),
