@@ -643,10 +643,28 @@ test "sqllogictest: ingested files are classified" {
   // at these numbers so that a future change which moves them has to say why. exec_wbtest.mbt
   // pins the atomicity directly (a failed INSERT leaves the table byte-identical, a failed
   // CREATE OR REPLACE leaves the old table in place), which is where the behaviour is verified.
+  //
+  // DECIMAL ARITHMETIC (this branch) MOVES BOTH COUNTERS, before -> after:
+  //   pass 1940 -> 1974 (+34), unsupported 564 -> 530 (-34), mismatch 0 -> 0, skip 1077 -> 1077,
+  //   judged 2504 -> 2504, total 3581 -> 3581.
+  // The two counters move by the SAME 34 steps, so no refusal became a mismatch or a skip and no
+  // skip became a pass: every step gained was a refusal whose feature is now implemented. The 34
+  // are +, -, * and % over DECIMAL, exact and width-checked (eval_arith_decimal), and the steps
+  // they unlock per file are decimal_arithmetic.test 21 -> 0, decimal_mod.test 5 -> 1,
+  // decimal_overflow_table.test 5 -> 0 (the table shapes those operators reach),
+  // decimal_promotion.test 2 -> 0, test_hugeint_auto_cast.test 2 -> 1 and
+  // test_uhugeint_auto_cast.test 2 -> 1 (the 100::HUGEINT + 0.5 forms). Every gained row was
+  // measured against the pinned oracle before the operator landed.
+  // ONE step is deliberately NOT gained: decimal_mod.test's DECIMAL(38,0) % DECIMAL(35,35) needs
+  // 73 digits of result width, and DuckDB answers it in DOUBLE (3.8355203599945277e-35) while
+  // the upstream file records 0.0 -- DuckDB's own sqllogictest runner passes that by casting
+  // both sides to the column type, which this comparator does not do. Computing the floating
+  // value would be a MISMATCH and returning 0.0 would be a wrong value, so the step stays
+  // UNSUPPORTED, refused by name ("DECIMAL modulo whose exact result needs more than 38 digits").
   inspect(
     report.passed,
     content=(
-      #|1940
+      #|1974
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -666,7 +684,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|564
+      #|530
     ),
   )
   inspect(

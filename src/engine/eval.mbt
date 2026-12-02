@@ -59,9 +59,9 @@ pub fn binary_result_type(
     Add | Subtract | Multiply | Divide | IntDivide | Modulo =>
       if left.is_numeric() && right.is_numeric() {
         // A DECIMAL operand with a non-floating partner fixes the result type by DuckDB's
-        // documented width/scale rules. The VALUE arithmetic is still refused at evaluation
-        // (see eval_arith_scalar); deciding the TYPE here keeps `typeof(decimal_expr)` -- which
-        // the binder folds from the type it just computed -- from naming a type DuckDB would not.
+        // width/scale rules, and the exact value arithmetic lives in eval_arith_decimal.
+        // Deciding the TYPE here is what makes `typeof(decimal_expr)` agree with DuckDB, because
+        // the binder folds typeof from the type it just computed.
         if (left is Decimal(_, _) || right is Decimal(_, _)) &&
           !left.is_floating() &&
           !right.is_floating() {
@@ -358,6 +358,19 @@ fn eval_arith_scalar(
   result_type : LogicalType,
 ) -> Scalar raise EngineError {
   if result_type == Double || result_type == Float {
+    // DECIMAL `%` falls back to DOUBLE when the exact result type would need more than 38
+    // digits (oracle-checked: DECIMAL(38,0) % DECIMAL(35,35) is DOUBLE in 2.0.1). DuckDB then
+    // evaluates in floating point, so the answer is a rounding of an exact quotient rather than
+    // an exact value; this engine refuses it by name instead of approximating it.
+    if op == Modulo &&
+      (is_decimal_value(left) || is_decimal_value(right)) &&
+      !is_floating_value(left) &&
+      !is_floating_value(right) {
+      raise EngineError::NotSupported(
+        feature="DECIMAL modulo whose exact result needs more than 38 digits",
+        detail="DuckDB falls back to DOUBLE for this modulo; the value would be a floating-point rounding of an exact quotient",
+      )
+    }
     let a = match numeric_value(left) {
       Some(v) => v
       None =>
@@ -390,6 +403,13 @@ fn eval_arith_scalar(
     } else {
       Double(value)
     }
+  } else if result_type is Decimal(_, _) {
+    let (width, scale) = match result_type {
+      Decimal(width, scale) => (width, scale)
+      _ =>
+        raise EngineError::Internal(message="unreachable DECIMAL result type")
+    }
+    eval_arith_decimal(op, left, right, width, scale)
   } else if result_type == UHugeInt {
     eval_arith_uhugeint(op, left, right)
   } else if result_type == HugeInt {
@@ -975,13 +995,181 @@ fn uhugeint_arithmetic_checked(
 }
 
 ///|
+/// Whether a scalar carries a DECIMAL value, i.e. an exact unscaled integer plus a scale.
+fn is_decimal_value(value : Scalar) -> Bool {
+  match value {
+    Decimal(_, _) => true
+    _ => false
+  }
+}
+
+///|
+/// Whether a scalar is a floating-point value.
+///
+/// It distinguishes a DECIMAL modulo that DuckDB evaluates in floating point because its exact
+/// result type would need more than 38 digits from an ordinary floating modulo, which this
+/// engine already computes exactly as IEEE-754 requires.
+fn is_floating_value(value : Scalar) -> Bool {
+  match value {
+    Float(_) | Double(_) => true
+    _ => false
+  }
+}
+
+///|
+/// The exact unscaled value and scale an operand contributes to DECIMAL arithmetic.
+///
+/// An integer operand is exact at scale 0. Anything else is a type error: the result type is
+/// DECIMAL only when neither operand is floating, so a non-integer value here would mean the
+/// binder and the evaluator disagreed about the expression.
+fn decimal_arithmetic_operand(
+  value : Scalar,
+) -> (@big.BigInt, Int32) raise EngineError {
+  match value {
+    Decimal(unscaled, scale) => (unscaled, scale)
+    Int(i) => (@big.BigInt::from_int64(i), 0)
+    HugeInt(v) => (v, 0)
+    UHugeInt(v) => (v, 0)
+    _ =>
+      raise EngineError::Binder(
+        message="arithmetic on a non-integer value in a DECIMAL expression",
+      )
+  }
+}
+
+///|
+/// Rescale one DECIMAL operand to the result scale, refusing a value that would not fit.
+///
+/// DuckDB casts both operands of +, - and % to the result DECIMAL type before operating, so an
+/// operand that needs more integer digits than the (width, scale) allows is a CONVERSION
+/// failure, not an arithmetic overflow. '0.5432...'::DECIMAL(35,35) + 10000 is exactly that
+/// case: DECIMAL(38,35) keeps three integer digits, and 2.0.1 reports
+/// "Conversion Error: Could not cast value 10000 to DECIMAL(38,35)".
+fn decimal_rescale_operand(
+  unscaled : @big.BigInt,
+  from_scale : Int32,
+  to_scale : Int32,
+  width : Int32,
+) -> @big.BigInt raise EngineError {
+  let scaled = if to_scale == from_scale {
+    unscaled
+  } else if to_scale > from_scale {
+    unscaled.mul(pow10_decimal(to_scale - from_scale))
+  } else {
+    // +, - and % take the wider scale, so narrowing cannot happen. Refusing beats silently
+    // dropping digits if that rule ever changes.
+    raise EngineError::Internal(
+      message="DECIMAL result scale is narrower than an operand's",
+    )
+  }
+  if decimal_digit_count(scaled) > width {
+    raise EngineError::Conversion(
+      message="Could not cast value " +
+        decimal_canonical_string(unscaled, from_scale) +
+        " to DECIMAL(" +
+        width.to_string() +
+        "," +
+        to_scale.to_string() +
+        ")",
+    )
+  }
+  scaled
+}
+
+///|
+/// A checked DECIMAL arithmetic result.
+///
+/// A result that needs more digits than the type's width is an overflow error, never a truncated
+/// value: 2.0.1 reports "Out of Range Error: Overflow in addition of DECIMAL(38)".
+fn decimal_arithmetic_result(
+  unscaled : @big.BigInt,
+  width : Int32,
+  scale : Int32,
+  operation : String,
+) -> Scalar raise EngineError {
+  if decimal_digit_count(unscaled) > width {
+    raise EngineError::InvalidInput(
+      message="out of range: overflow in " +
+        operation +
+        " of DECIMAL(" +
+        width.to_string() +
+        ")",
+    )
+  }
+  Decimal(unscaled, scale)
+}
+
+///|
+/// Exact DECIMAL arithmetic for +, -, * and %.
+///
+/// Oracle-checked against 2.0.1:
+/// - addition and subtraction align both operands to the result scale and add or subtract the
+///   unscaled integers, exactly;
+/// - multiplication multiplies the unscaled integers and keeps the summed scale, so no digit is
+///   ever rounded; a result that does not fit the DECIMAL width is an overflow error;
+/// - modulo aligns to the result scale and takes the integer remainder, which truncates toward
+///   zero, so -12.5 % 2.4 is -0.5 and 12.5 % -2.4 is 0.5; a zero divisor is an invalid-input
+///   division-by-zero error, which TRY(...) turns into NULL;
+/// - every result is checked against the result type's width rather than being truncated.
+///
+/// Division never reaches here: / on DECIMAL is DOUBLE in DuckDB, so the floating path owns it,
+/// and // over a DECIMAL is refused by name.
+fn eval_arith_decimal(
+  op : BinaryOp,
+  left : Scalar,
+  right : Scalar,
+  width : Int32,
+  scale : Int32,
+) -> Scalar raise EngineError {
+  let (a, a_scale) = decimal_arithmetic_operand(left)
+  let (b, b_scale) = decimal_arithmetic_operand(right)
+  match op {
+    Multiply => {
+      // The result scale is the sum of the operand scales, which the type rule has already
+      // checked against 38, so the product is exact.
+      if a_scale + b_scale != scale {
+        raise EngineError::Internal(
+          message="DECIMAL multiplication result scale is not the operand-scale sum",
+        )
+      }
+      decimal_arithmetic_result(a.mul(b), width, scale, "multiplication")
+    }
+    Add => {
+      let x = decimal_rescale_operand(a, a_scale, scale, width)
+      let y = decimal_rescale_operand(b, b_scale, scale, width)
+      decimal_arithmetic_result(x.add(y), width, scale, "addition")
+    }
+    Subtract => {
+      let x = decimal_rescale_operand(a, a_scale, scale, width)
+      let y = decimal_rescale_operand(b, b_scale, scale, width)
+      decimal_arithmetic_result(x.sub(y), width, scale, "subtract")
+    }
+    Modulo => {
+      let x = decimal_rescale_operand(a, a_scale, scale, width)
+      let y = decimal_rescale_operand(b, b_scale, scale, width)
+      if y.is_zero() {
+        raise EngineError::InvalidInput(message="division by zero")
+      } else {
+        // A non-zero remainder is smaller than the divisor, so it always fits the width.
+        Decimal(x.mod(y), scale)
+      }
+    }
+    _ =>
+      raise EngineError::Internal(
+        message="unreachable DECIMAL arithmetic operator",
+      )
+  }
+}
+
+///|
 /// The DECIMAL result type of an arithmetic operator, from DuckDB's width/scale rules.
 ///
 /// Oracle-checked against 2.0.1:
 /// - addition and subtraction: scale = max(s1,s2), width = max(w1-s1, w2-s2) + scale + 1;
-/// - modulo: the same, without the carry digit;
-/// - multiplication: scale = s1+s2, width = w1+w2, and a scale above 38 is an out-of-range
-///   error rather than a clamped result;
+/// - modulo: the same, without the carry digit, and DOUBLE when the width would exceed 38;
+/// - multiplication: scale = s1+s2, and a scale above 38 is an out-of-range error rather than a
+///   clamped result; the width is w1+w2 capped at 38, except that two operands of at most 18
+///   digits with a result scale of at most 17 cap the width at 18 (DuckDB's 64-bit DECIMAL path);
 /// - every width is capped at 38, and an integer operand counts as its DECIMAL width
 ///   (TINYINT 3, SMALLINT 5, INTEGER 10, BIGINT 19, HUGEINT/UHUGEINT 38 at scale 0).
 fn decimal_arithmetic_type(
@@ -1003,12 +1191,39 @@ fn decimal_arithmetic_type(
             " to represent the multiplication exactly; DECIMAL supports at most 38",
         )
       }
-      let width = w1 + w2
-      Decimal(if width > 38 { 38 } else { width }, product_scale)
+      // Oracle-checked against 2.0.1, and NOT the plain width sum:
+      // - when BOTH operands are at most 18 digits wide (DuckDB's 64-bit DECIMAL width) and the
+      //   result scale is at most 17, the result width is capped at 18, so
+      //   DECIMAL(18,1) * DECIMAL(18,1) is DECIMAL(18,2) and DECIMAL(18,1) * 2 overflows even
+      //   though 18 + 10 = 28 digits would fit the 38-digit maximum;
+      // - otherwise the width is the sum, capped at 38.
+      // The boundary is the RESULT scale: DECIMAL(18,9) * DECIMAL(9,8) is DECIMAL(18,17) while
+      // DECIMAL(18,9) * DECIMAL(9,9) is DECIMAL(27,18). A scale of 60 is an error, not a clamp.
+      let raw_width = w1 + w2
+      let width = if w1 <= 18 && w2 <= 18 && product_scale <= 17 {
+        if raw_width > 18 {
+          18
+        } else {
+          raw_width
+        }
+      } else if raw_width > 38 {
+        38
+      } else {
+        raw_width
+      }
+      Decimal(width, product_scale)
     }
     Modulo => {
+      // Oracle-checked: a modulo whose exact result type would need more than 38 digits is
+      // DOUBLE in DuckDB rather than a width-clamped DECIMAL. DECIMAL(38,0) % DECIMAL(35,35)
+      // needs 73 digits, and typeof(...) is DOUBLE in 2.0.1; the exact remainder is not
+      // representable in DECIMAL at all.
       let width = integer_digits + scale
-      Decimal(if width > 38 { 38 } else { width }, scale)
+      if width > 38 {
+        Double
+      } else {
+        Decimal(width, scale)
+      }
     }
     _ => {
       let width = integer_digits + scale + 1
