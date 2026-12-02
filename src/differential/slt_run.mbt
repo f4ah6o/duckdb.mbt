@@ -24,6 +24,9 @@ pub(all) struct SltReport {
   mut samples : Array[String]
   /// One representative SQL per refused feature, so a count can become a task.
   mut feature_samples : Map[String, String]
+  /// Why steps were skipped: reason -> how many. A bare skip count hides its contents; the
+  /// parse bucket did exactly that until it turned out to be one missing AST node.
+  mut skip_reasons : Map[String, Int32]
 }
 
 ///|
@@ -36,6 +39,7 @@ pub fn SltReport::new() -> SltReport {
     features: Map([], capacity=16),
     samples: [],
     feature_samples: Map([], capacity=16),
+    skip_reasons: Map([], capacity=16),
   }
 }
 
@@ -62,7 +66,11 @@ pub fn SltReport::record(self : SltReport, outcome : SltOutcome) -> Unit {
       }
       self.features.set(feature, current + 1)
     }
-    Skipped(_) => self.skipped = self.skipped + 1
+    Skipped(reason) => {
+      self.skipped = self.skipped + 1
+      let seen = self.skip_reasons.get(reason).unwrap_or(0)
+      self.skip_reasons[reason] = seen + 1
+    }
   }
 }
 
