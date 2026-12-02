@@ -33,6 +33,21 @@ fn fmt_scalar_text(value : Scalar) -> String {
 }
 
 ///|
+/// A quiet NaN whose sign bit is stated instead of inherited from the host.
+///
+/// `0.0 / 0.0` is not a portable spelling of a NaN: IEEE 754 leaves the sign of the
+/// invalid-operation result unspecified, and the architectures this project runs on disagree.
+/// x86-64's default quiet NaN is `0xFFF8000000000000` ("real indefinite", sign bit set), while
+/// AArch64's is `0x7FF8000000000000`. `printf` prints that sign bit exactly as the oracle does
+/// (`printf('%F', -('nan'::DOUBLE))` is `-NAN` there, and `%08f` is `-nan0000|`), so a case that
+/// pins the unsigned word has to name the bits it means rather than divide zero by zero and
+/// depend on the hardware's choice.
+fn fmt_test_nan(negative : Bool) -> Double {
+  let bits = if negative { 0xFFF8000000000000UL } else { 0x7FF8000000000000UL }
+  bits.reinterpret_as_double()
+}
+
+///|
 /// The C-style grammar: literals, `%%`, width, flags, precision, and argument order.
 test "format: printf grammar" {
   inspect(fmt_test_printf("hello", []), content="hello")
@@ -238,7 +253,10 @@ test "format: printf floats" {
   inspect(fmt_test_printf("%e", [Scalar::Double(0.0)]), content="0.000000e+00")
   inspect(fmt_test_printf("%g", [Scalar::Double(0.0)]), content="0")
   inspect(fmt_test_printf("%f", [Scalar::Double(1.0 / 0.0)]), content="inf")
-  inspect(fmt_test_printf("%F", [Scalar::Double(0.0 / 0.0)]), content="NAN")
+  inspect(
+    fmt_test_printf("%F", [Scalar::Double(fmt_test_nan(false))]),
+    content="NAN",
+  )
   // A DECIMAL is cast to DOUBLE first, exactly as the oracle resolves the argument.
   inspect(
     fmt_test_printf("%.3f", [Scalar::Decimal(@big.BigInt::from_int(1234), 3)]),
@@ -273,7 +291,7 @@ test "format: non-finite and string padding" {
     content="inf     |",
   )
   inspect(
-    fmt_test_printf("%08f|", [Scalar::Double(0.0 / 0.0)]),
+    fmt_test_printf("%08f|", [Scalar::Double(fmt_test_nan(false))]),
     content="nan00000|",
   )
   inspect(
@@ -289,8 +307,27 @@ test "format: non-finite and string padding" {
     content="     inf|",
   )
   inspect(
-    fmt_test_format("{:08}|", [Scalar::Double(0.0 / 0.0)]),
+    fmt_test_format("{:08}|", [Scalar::Double(fmt_test_nan(false))]),
     content="nan00000|",
+  )
+  // A NaN keeps its sign bit, and the sign is written first: `-nan` is then padded with the
+  // fill, so a `0` flag puts the zeros after the word rather than after the sign. Every
+  // expected string here is the oracle's answer to the same bit pattern.
+  inspect(
+    fmt_test_printf("%F", [Scalar::Double(fmt_test_nan(true))]),
+    content="-NAN",
+  )
+  inspect(
+    fmt_test_printf("%08f|", [Scalar::Double(fmt_test_nan(true))]),
+    content="-nan0000|",
+  )
+  inspect(
+    fmt_test_printf("%+8f|", [Scalar::Double(fmt_test_nan(true))]),
+    content="    -nan|",
+  )
+  inspect(
+    fmt_test_format("{:08}|", [Scalar::Double(fmt_test_nan(true))]),
+    content="-nan0000|",
   )
   // Strings right-align in printf and left-align in format; precision truncates by code
   // point.
