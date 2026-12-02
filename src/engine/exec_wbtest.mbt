@@ -1012,3 +1012,51 @@ test "CASE gives a NULL branch the other branches' type" {
     Err(error) => inspect(error.category() is NotSupported, content="true")
   }
 }
+
+///|
+test "hugeint: minimum literal, typing, and exact ordering" {
+  let db = Database::new()
+  // Oracle-checked against DuckDB 2.0.1 (hugeint_order_by_extremes): the minimum literal is
+  // HUGEINT, while the minimum BIGINT stays BIGINT because its magnitude fits in 64 bits.
+  inspect(
+    text_of(run(db, "select (-170141183460469231731687303715884105728)::hugeint as h")),
+    content="-170141183460469231731687303715884105728",
+  )
+  inspect(
+    text_of(run(db, "select typeof(-170141183460469231731687303715884105728) as t")),
+    content="HUGEINT",
+  )
+  inspect(
+    text_of(run(db, "select typeof(9223372036854775808) as t, typeof(-9223372036854775809) as u")),
+    content="HUGEINT|HUGEINT",
+  )
+  inspect(
+    text_of(run(db, "select -9223372036854775808 as a, typeof(-9223372036854775808) as t")),
+    content="-9223372036854775808|BIGINT",
+  )
+  // Past HUGEINT the literal is refused: DuckDB 2.0.1 would type it UHUGEINT or BIGNUM, which
+  // this engine does not implement, and wrapping it would be a wrong value.
+  inspect(
+    db.execute("select 170141183460469231731687303715884105728") is Err(_),
+    content="true",
+  )
+  inspect(
+    db.execute("select -170141183460469231731687303715884105729") is Err(_),
+    content="true",
+  )
+  // Ordering must compare the 128-bit integers exactly, in both directions.
+  ignore(run(db, "create table h (a hugeint)"))
+  ignore(
+    run(
+      db, "insert into h values ((-170141183460469231731687303715884105728)::hugeint), (-1111::hugeint), (-1::hugeint), (0::hugeint), (1::hugeint), (1111::hugeint)",
+    ),
+  )
+  inspect(
+    text_of(run(db, "select a from h order by a")),
+    content="-170141183460469231731687303715884105728 ; -1111 ; -1 ; 0 ; 1 ; 1111",
+  )
+  inspect(
+    text_of(run(db, "select a from h order by a desc")),
+    content="1111 ; 1 ; 0 ; -1 ; -1111 ; -170141183460469231731687303715884105728",
+  )
+}

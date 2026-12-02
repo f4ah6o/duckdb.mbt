@@ -617,6 +617,11 @@ fn decimal_to_int64(
 fn exact_decimal_parts(value : Scalar) -> (@big.BigInt, Int32)? {
   match value {
     Decimal(unscaled, scale) => Some((unscaled, scale))
+    // A HUGEINT is an exact integer, not a floating value that happens to be wide. Without
+    // this arm it fell through to the Double projection, which has no HUGEINT case and
+    // raised; the sort swallowed that as "equal", so ORDER BY on a hugeint column silently
+    // returned the input order in both directions.
+    HugeInt(value) => Some((value, 0))
     Int(i) => Some((@big.BigInt::from_int64(i), 0))
     _ => None
   }

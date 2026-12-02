@@ -896,7 +896,19 @@ fn parse_unary(p : Parser) -> Expr {
                 ignore(p.bump())
                 return Literal(value=Scalar::Int(value), logical_type=BigInt)
               }
-              None => ()
+              None =>
+                // Neither sign fits in 64 bits, but the negated value may still be exactly
+                // HUGEINT's minimum. Folding it here is what lets
+                // `-170141183460469231731687303715884105728` be a literal at all: the positive
+                // magnitude is 2^127, one past HUGEINT's maximum, so parsing the magnitude
+                // first and negating afterwards can only fail.
+                match parse_hugeint_literal(text, true) {
+                  Some(value) => {
+                    ignore(p.bump())
+                    return Literal(value~, logical_type=HugeInt)
+                  }
+                  None => ()
+                }
             }
         }
       _ => ()
