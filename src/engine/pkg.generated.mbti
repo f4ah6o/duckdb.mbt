@@ -291,7 +291,7 @@ pub(all) enum Expr {
   StructLiteral(fields~ : Array[(String, Expr)])
   FieldAccess(expr~ : Expr, field~ : String)
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool, order_by~ : Array[OrderKey])
-  Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?)
+  Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?, offset~ : Expr?, default_value~ : Expr?)
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
 }
 
@@ -491,6 +491,7 @@ pub(all) struct SelectStmt {
   order_by : Array[OrderKey]
   order_by_all : OrderAll?
   group_by : Array[Expr]
+  group_by_all : Bool
   limit : Expr?
   offset : Expr?
   set_ops : Array[SetOp]
@@ -641,6 +642,8 @@ pub(all) struct WindowCall {
   partition_by : Array[Expr]
   order_by : Array[OrderKey]
   frame : WindowFrame?
+  offset : Expr?
+  default_value : Expr?
 }
 
 #derive(Eq, @debug.Debug)
@@ -670,6 +673,13 @@ pub(all) enum WindowFrameMode {
 pub(all) enum WindowFunc {
   RowNumber
   Ntile
+  Rank
+  DenseRank
+  PercentRank
+  CumeDist
+  Lag
+  Lead
+  Fill
   FrameAggregate(AggFunc)
 }
 
@@ -681,6 +691,8 @@ pub(all) struct WindowSpec {
   order_by : Array[PlanSortKey]
   frame : WindowFrame?
   out_type : LogicalType
+  offset : BoundExpr?
+  default_value : BoundExpr?
 }
 
 // Type aliases

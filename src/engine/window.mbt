@@ -12,6 +12,10 @@ pub(all) struct WindowCall {
   partition_by : Array[Expr]
   order_by : Array[OrderKey]
   frame : WindowFrame?
+  /// `lag`/`lead`'s per-row offset expression, when written.
+  offset : Expr?
+  /// `lag`/`lead`'s per-row out-of-partition default, when written.
+  default_value : Expr?
 }
 
 ///|
@@ -30,6 +34,8 @@ pub(all) struct WindowSpec {
   order_by : Array[PlanSortKey]
   frame : WindowFrame?
   out_type : LogicalType
+  offset : BoundExpr?
+  default_value : BoundExpr?
 }
 
 ///|
@@ -154,8 +160,26 @@ fn lift_windows(
 /// Rewrite one expression: every window call in it becomes a placeholder column.
 fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
   match expr {
-    Window(func~, arg~, filter~, partition_by~, order_by~, frame~) => {
-      found.push({ func, arg, filter, partition_by, order_by, frame, })
+    Window(
+      func~,
+      arg~,
+      filter~,
+      partition_by~,
+      order_by~,
+      frame~,
+      offset~,
+      default_value~,
+    ) => {
+      found.push({
+        func,
+        arg,
+        filter,
+        partition_by,
+        order_by,
+        frame,
+        offset,
+        default_value,
+      })
       Column(name=window_placeholder(found.length() - 1), qualifier=None)
     }
     Unary(op~, operand~) => Unary(op~, operand=lift_window_expr(operand, found))
@@ -282,22 +306,14 @@ fn bind_window(
       },
     })
   }
-  // A window over unordered rows would take its frames, and row_number's numbering, from an
-  // arbitrary row order. DuckDB accepts it and numbers in scan order; this engine refuses
-  // instead, because "arbitrary" here means "whatever the scan happened to return", which is
-  // not a rule to answer with.
-  if order_by.length() == 0 {
-    raise EngineError::NotSupported(
-      feature="a window function without ORDER BY",
-      detail="every window function here needs an explicit ORDER BY: without one the frame, and row_number's numbering, would be defined by an arbitrary row order rather than by a rule",
-    )
-  }
-  // The frame is carried as written. Ranking functions (row_number, ntile) ignore it by
-  // definition -- DuckDB accepts any frame there and answers the same ranks, which was checked
-  // against 2.0.1 -- so validation belongs to the aggregate branch, the only reader of a frame.
+  // The frame is carried as written. Ranking functions (row_number, ntile, the rank family,
+  // lag/lead and fill) ignore it by definition -- DuckDB accepts any frame there and answers the
+  // same value, which was checked against 2.0.1 -- so validation belongs to the aggregate branch,
+  // the only reader of a frame.
   let frame : WindowFrame? = call.frame
   match call.func {
     WindowFunc::RowNumber => {
+      require_window_order(order_by, "row_number")
       if call.arg is Some(_) {
         raise EngineError::Binder(message="row_number() takes no arguments")
       }
@@ -312,9 +328,12 @@ fn bind_window(
         frame,
         // DuckDB's row_number is BIGINT, and the corpus compares it as one.
         out_type: BigInt,
+        offset: None,
+        default_value: None,
       }
     }
     WindowFunc::Ntile => {
+      require_window_order(order_by, "ntile")
       let bound_arg = match call.arg {
         Some(inner) => bind_expr(schema, inner)
         None =>
@@ -352,17 +371,114 @@ fn bind_window(
         frame,
         // DuckDB's ntile is BIGINT, and the corpus compares it as one.
         out_type: BigInt,
+        offset: None,
+        default_value: None,
+      }
+    }
+    WindowFunc::Rank | WindowFunc::DenseRank =>
+      bind_rank_window(call, partition_by, order_by, frame, BigInt)
+    WindowFunc::PercentRank | WindowFunc::CumeDist =>
+      bind_rank_window(call, partition_by, order_by, frame, Double)
+    WindowFunc::Lag | WindowFunc::Lead => {
+      let name = match call.func {
+        WindowFunc::Lag => "lag"
+        _ => "lead"
+      }
+      require_window_order(order_by, name)
+      let bound_arg = match call.arg {
+        Some(inner) => bind_expr(schema, inner)
+        None =>
+          raise EngineError::Binder(message=name + "() requires an argument")
+      }
+      let bound_offset = match call.offset {
+        Some(inner) => Some(bind_expr(schema, inner))
+        None => None
+      }
+      let bound_default = match call.default_value {
+        Some(inner) => Some(bind_expr(schema, inner))
+        None => None
+      }
+      match call.filter {
+        Some(_) =>
+          raise EngineError::Binder(
+            message="FILTER is not implemented for the window function \"" +
+              name +
+              "\"",
+          )
+        None => ()
+      }
+      // The result type is the argument's own type, as DuckDB's lag/lead keep it: the default
+      // is CAST to that type rather than widening the column.
+      {
+        func: call.func,
+        arg: Some(bound_arg),
+        filter: None,
+        partition_by,
+        order_by,
+        frame,
+        out_type: bound_arg.bound_type(),
+        offset: bound_offset,
+        default_value: bound_default,
+      }
+    }
+    WindowFunc::Fill => {
+      // DuckDB's FILL needs exactly one ORDER BY expression, because that value is the x
+      // coordinate of the interpolation; zero or two is a binder error there too.
+      if order_by.length() != 1 {
+        raise EngineError::Binder(
+          message="FILL functions must have only one ORDER BY expression",
+        )
+      }
+      // Both the value and the ordering must support subtraction. DuckDB refuses the types that
+      // do not with a binder error; the types it DOES support but this engine does not are
+      // refused by name here, so nothing is approximated.
+      let order_type = order_by[0].bound.bound_type()
+      check_fill_type(order_type, "FILL ordering")
+      let bound_arg = match call.arg {
+        Some(inner) => bind_expr(schema, inner)
+        None => raise EngineError::Binder(message="fill() requires an argument")
+      }
+      let value_type = bound_arg.bound_type()
+      check_fill_type(value_type, "FILL argument")
+      {
+        func: WindowFunc::Fill,
+        arg: Some(bound_arg),
+        filter: None,
+        partition_by,
+        order_by,
+        // The frame is carried but ignored: FILL scans the whole partition between the anchors,
+        // which is what DuckDB answers for any frame written (checked against 2.0.1).
+        frame,
+        out_type: value_type,
+        offset: None,
+        default_value: None,
       }
     }
     WindowFunc::FrameAggregate(func) => {
-      // A window aggregate must name its frame. DuckDB's default is
+      // A window aggregate with an ORDER BY must name its frame. DuckDB's default is
       // RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, whose END is the current row's PEER
       // GROUP -- rows equal on the window's ORDER BY. Peer groups are exactly what this engine
       // does not implement, so the default is refused by name rather than approximated with
       // ROWS arithmetic, which would include or exclude tied rows the user never asked about.
-      let declared = match frame {
-        Some(value) => value
-        None =>
+      //
+      // WITHOUT an ORDER BY every row is a peer, so the same default frame is the WHOLE
+      // partition. That is one interval with no order-dependent edge, so it is answered; a
+      // written frame is refused there because it would count rows in an arbitrary scan order.
+      let declared = match (order_by.length(), frame) {
+        (0, None) =>
+          {
+            mode: WindowFrameMode::Rows,
+            start: FrameBound::UnboundedPreceding,
+            end: FrameBound::UnboundedFollowing,
+            exclusion: WindowExclusion::NoOthers,
+          }
+        (0, Some(_)) =>
+          raise EngineError::NotSupported(
+            feature="a window aggregate with a frame but no ORDER BY",
+            detail="a frame counts rows around the current one, and without an ORDER BY that order is whatever the scan returned; only the whole-partition default frame, written as OVER (), is answered here",
+          )
+        (_, Some(value)) => value
+        (_, None) =>
           raise EngineError::NotSupported(
             feature="a window aggregate without an explicit ROWS frame",
             detail="DuckDB's default frame ends at the current row's PEER GROUP; this engine does not implement peer groups, so a window aggregate must write the ROWS frame it means, as in `sum(x) OVER (ORDER BY i ROWS BETWEEN 2 PRECEDING AND 2 FOLLOWING)`",
@@ -424,8 +540,125 @@ fn bind_window(
         order_by,
         frame: Some(frame),
         out_type,
+        offset: None,
+        default_value: None,
       }
     }
+  }
+}
+
+///|
+/// Refuse a window function whose answer would follow an arbitrary row order.
+///
+/// `row_number`, `ntile` and `lag`/`lead` step through the partition in the window's order. With
+/// no ORDER BY that order is "whatever the scan returned", which is a property of the execution,
+/// not a rule the answer can be stated in, so the refusal is by name. `rank` and the frame
+/// aggregates do not need this: without an ORDER BY all rows are peers, and the whole-partition
+/// default frame is one interval.
+fn require_window_order(
+  order_by : Array[PlanSortKey],
+  name : String,
+) -> Unit raise EngineError {
+  if order_by.length() == 0 {
+    raise EngineError::NotSupported(
+      feature="a window function without ORDER BY",
+      detail=name +
+        "() steps through the window's order, and without an explicit ORDER BY that order is whatever the scan returned; this engine refuses rather than numbering an arbitrary order",
+    )
+  }
+}
+
+///|
+/// The SQL name of a ranking function, for a refusal message.
+fn rank_sql_name(func : WindowFunc) -> String {
+  match func {
+    WindowFunc::Rank => "rank"
+    WindowFunc::DenseRank => "dense_rank"
+    WindowFunc::PercentRank => "percent_rank"
+    WindowFunc::CumeDist => "cume_dist"
+    _ => "rank"
+  }
+}
+
+///|
+/// Bind a ranking call: no argument, no FILTER, no frame reading, and the type its function
+/// returns. Shared by the four ranking functions, which differ only in the rule the executor
+/// applies and in whether the answer is BIGINT (rank, dense_rank) or DOUBLE (the two ratios).
+fn bind_rank_window(
+  call : WindowCall,
+  partition_by : Array[BoundExpr],
+  order_by : Array[PlanSortKey],
+  frame : WindowFrame?,
+  out_type : LogicalType,
+) -> WindowSpec raise EngineError {
+  if call.arg is Some(_) {
+    raise EngineError::Binder(
+      message=rank_sql_name(call.func) + "() takes no arguments",
+    )
+  }
+  if call.offset is Some(_) || call.default_value is Some(_) {
+    raise EngineError::Binder(
+      message=rank_sql_name(call.func) + "() takes no offsets or defaults",
+    )
+  }
+  match call.filter {
+    Some(_) =>
+      raise EngineError::Binder(
+        message="FILTER is not implemented for the window function \"" +
+          rank_sql_name(call.func) +
+          "\"",
+      )
+    None => ()
+  }
+  {
+    func: call.func,
+    arg: None,
+    filter: None,
+    partition_by,
+    order_by,
+    frame,
+    out_type,
+    offset: None,
+    default_value: None,
+  }
+}
+
+///|
+/// Whether `fill` can interpolate over this type, and a named refusal when it cannot.
+///
+/// DuckDB's rule is "numeric, or temporal except TIME WITH TIME ZONE", and it raises a binder
+/// error for anything else ("FILL argument must support subtraction"). This engine implements
+/// the signed integers, HUGEINT, FLOAT and DOUBLE; the numeric and temporal types it does NOT
+/// implement are refused by name rather than interpolated through a rule it has not derived.
+fn check_fill_type(ty : LogicalType, what : String) -> Unit raise EngineError {
+  match ty {
+    TinyInt | SmallInt | Integer | BigInt | HugeInt | Float | Double => ()
+    // Not numeric and not temporal: DuckDB rejects these too, as a binder error.
+    Null
+    | Boolean
+    | Varchar
+    | Blob
+    | Interval
+    | Bignum
+    | List(_)
+    | Struct(_)
+    | Unknown =>
+      raise EngineError::Binder(message=what + " must support subtraction")
+    UTinyInt | USmallInt | UInteger | UBigInt | UHugeInt =>
+      raise EngineError::NotSupported(
+        feature="fill over an unsigned integer",
+        detail="DuckDB interpolates an unsigned column in its own width; this engine implements fill only for the signed integers, HUGEINT, FLOAT and DOUBLE",
+      )
+    Decimal(_, _) =>
+      raise EngineError::NotSupported(
+        feature="fill over DECIMAL",
+        detail="DuckDB interpolates the unscaled integer and validates the decimal range afterwards; that rule is not implemented here",
+      )
+    Date | Timestamp =>
+      raise EngineError::NotSupported(
+        feature="fill over a temporal type",
+        detail="DuckDB interpolates DATE and TIMESTAMP through their own physical arithmetic; this engine implements fill only for the signed integers, HUGEINT, FLOAT and DOUBLE",
+      )
   }
 }
 
@@ -626,6 +859,578 @@ fn frame_rows(
 }
 
 ///|
+/// Whether two scalars are equal for PEER GROUP purposes: NULL equals NULL, and every other
+/// pair uses the comparison the window's own sort used.
+fn window_peer_values_equal(left : Scalar, right : Scalar) -> Bool {
+  match (left, right) {
+    (Null, Null) => true
+    (Null, _) | (_, Null) => false
+    // A comparison this engine cannot make is not equality. The sort above has already
+    // refused such a key, so this arm is unreachable for a query that got here.
+    _ => (compare_scalars(left, right) catch { _ => 1 }) == 0
+  }
+}
+
+///|
+/// Whether two rows of one partition are peers: equal on every ORDER BY key.
+fn window_rows_are_peers(
+  key_columns : Array[Column],
+  left : Int32,
+  right : Int32,
+) -> Bool {
+  for column in key_columns {
+    if !window_peer_values_equal(column.value_at(left), column.value_at(right)) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Compute a ranking column for one partition, in the window's order.
+///
+/// The peer groups are the runs of adjacent rows equal on every ORDER BY key; the sort is
+/// stable, so they are contiguous. `rank` is the group's first position plus one (gaps after
+/// a tie), `dense_rank` its ordinal, `percent_rank` the same rank scaled to [0, 1] and
+/// `cume_dist` the fraction of the partition up to the END of the group. All four were
+/// checked against 2.0.1 for ties and NULLs in both directions.
+fn compute_rank_partition(
+  rows : Array[Int32],
+  key_columns : Array[Column],
+  func : WindowFunc,
+  values : Array[Scalar],
+) -> Unit {
+  let size = rows.length()
+  if size == 0 {
+    return
+  }
+  let starts : Array[Int32] = Array::make(size, 0)
+  let ends : Array[Int32] = Array::make(size, 0)
+  let ordinals : Array[Int32] = Array::make(size, 0)
+  let mut start : Int32 = 0
+  let mut ordinal : Int32 = 0
+  for position = 0; position < size; position = position + 1 {
+    if position > 0 &&
+      !window_rows_are_peers(
+        key_columns,
+        rows[(position - 1).to_int()],
+        rows[position.to_int()],
+      ) {
+      for p = start; p < position; p = p + 1 {
+        ends[p.to_int()] = position
+      }
+      start = position
+      ordinal = ordinal + 1
+    }
+    starts[position.to_int()] = start
+    ordinals[position.to_int()] = ordinal
+  }
+  for p = start; p < size; p = p + 1 {
+    ends[p.to_int()] = size
+  }
+  let n = size.to_double()
+  for position = 0; position < size; position = position + 1 {
+    let row = rows[position.to_int()].to_int()
+    let first = starts[position.to_int()]
+    values[row] = match func {
+      WindowFunc::Rank => Scalar::Int(first.to_int64() + 1L)
+      WindowFunc::DenseRank =>
+        Scalar::Int(ordinals[position.to_int()].to_int64() + 1L)
+      WindowFunc::PercentRank =>
+        if size <= 1 {
+          Scalar::Double(0.0)
+        } else {
+          Scalar::Double(first.to_double() / (size - 1).to_double())
+        }
+      // cume_dist: the number of rows up to and including this row's peer group, over the
+      // partition's size. The last position counts, so a partition of 6 with a two-row peer
+      // group at positions 1..2 answers 3/6 for both of them.
+      _ => Scalar::Double(ends[position.to_int()].to_double() / n)
+    }
+  }
+}
+
+///|
+/// One value of a `lag`/`lead` column.
+///
+/// `position` is the row's local position in `rows`, `row` its index in the relation. The
+/// offset is evaluated for THIS row and may differ row by row (oracle-checked: `lag(x, i)`
+/// over i = 1, 2, 3 answers NULL three times). A NULL offset answers NULL, even when a
+/// default is written. Outside the partition the result is the default cast to the
+/// argument's type, or NULL when no default was written.
+fn lag_lead_scalar(
+  argument : Column,
+  offset_column : Column?,
+  offset_type : LogicalType?,
+  default_column : Column?,
+  out_type : LogicalType,
+  rows : Array[Int32],
+  position : Int32,
+  row : Int32,
+  lead : Bool,
+) -> Scalar raise EngineError {
+  let raw_offset = match offset_column {
+    Some(column) => column.value_at(row)
+    None => Scalar::Int(1L)
+  }
+  let step = match raw_offset {
+    Scalar::Null => return Scalar::Null
+    Scalar::Int(value) => value
+    // DuckDB casts the offset to BIGINT, so a DOUBLE or a numeric string is read through the
+    // ordinary cast (0.5 rounds to 0/1 by the double-to-integer rule).
+    other => {
+      let from = match offset_type {
+        Some(value) => value
+        None => LogicalType::BigInt
+      }
+      match cast_scalar(other, from, LogicalType::BigInt) {
+        Scalar::Int(value) => value
+        Scalar::Null => return Scalar::Null
+        _ =>
+          raise EngineError::Internal(
+            message="the offset of lag/lead did not cast to BIGINT",
+          )
+      }
+    }
+  }
+  let delta = if lead { step } else { -step }
+  let target = position.to_int64() + delta
+  let size = rows.length().to_int64()
+  if target >= 0L && target < size {
+    return argument.value_at(rows[target.to_int()])
+  }
+  match default_column {
+    Some(column) =>
+      cast_scalar(column.value_at(row), column.logical_type, out_type)
+    None => Scalar::Null
+  }
+}
+
+///|
+/// Whether a value can anchor a `fill` interpolation: it must be non-NULL and FINITE.
+///
+/// DuckDB skips NaN and the infinities on purpose (they have no slope), and a NaN cell keeps
+/// its NaN rather than being replaced.
+fn fill_value_usable(value : Scalar) -> Bool {
+  match value {
+    Null => false
+    Double(d) => fill_finite_double(d)
+    Float(f) => fill_finite_double(Float::to_double(f))
+    _ => true
+  }
+}
+
+///|
+/// Whether a double is finite (neither NaN nor an infinity).
+fn fill_finite_double(value : Double) -> Bool {
+  value == value && value != 1.0 / 0.0 && value != -1.0 / 0.0
+}
+
+///|
+/// The interpolation coordinate of an ORDER BY value: the ordering expression's value as the
+/// DOUBLE DuckDB computes the slope with. Integer and HUGEINT coordinates are cast to DOUBLE
+/// exactly as `FillSlopeFunc` does, which is why a tie can round two distinct orders together.
+fn fill_order_double(value : Scalar) -> Double raise EngineError {
+  match value {
+    Int(i) => i.to_double()
+    HugeInt(h) => h.to_double()
+    Float(f) => Float::to_double(f)
+    Double(d) => d
+    _ =>
+      raise EngineError::Internal(
+        message="a fill ordering value is not numeric",
+      )
+  }
+}
+
+///|
+/// A numeric value as a DOUBLE, for the slope arithmetic.
+fn fill_numeric_double(value : Scalar) -> Double raise EngineError {
+  match value {
+    Int(i) => i.to_double()
+    HugeInt(h) => h.to_double()
+    Float(f) => Float::to_double(f)
+    Double(d) => d
+    _ => raise EngineError::Internal(message="a fill value is not numeric")
+  }
+}
+
+///|
+/// DuckDB's FILL slope: `(x - x0) / (x1 - x0)`, with its two stated edge rules.
+///
+/// A zero denominator (two anchors with the same coordinate) answers 0, which makes the
+/// interpolated value the lower anchor. A NON-FINITE denominator -- only reachable for FLOAT
+/// or DOUBLE coordinates at the extreme of the range -- is rescaled by the larger magnitude so
+/// the subtraction does not overflow, exactly as DuckDB does it.
+fn fill_slope(x : Double, x0 : Double, x1 : Double) -> Double {
+  let denominator = x1 - x0
+  if denominator == 0.0 {
+    return 0.0
+  }
+  let numerator = x - x0
+  if !fill_finite_double(denominator) {
+    let left = x0.abs()
+    let right = x1.abs()
+    let scale = if left > right { left } else { right }
+    return (x / scale - x0 / scale) / (x1 / scale - x0 / scale)
+  }
+  numerator / denominator
+}
+
+///|
+/// The exact integer a DOUBLE truncates to, toward zero.
+///
+/// DuckDB's `Hugeint::Convert(double)` splits the value into 64-bit halves without rounding,
+/// so an interpolated HUGEINT drops its fraction toward zero -- unlike the INTEGRAL path,
+/// whose extrapolation goes through the rounding cast and whose interpolation truncates.
+fn bigint_of_double_truncated(value : Double) -> @big.BigInt raise EngineError {
+  if !fill_finite_double(value) {
+    raise EngineError::Conversion(
+      message="cannot convert a non-finite DOUBLE to HUGEINT",
+    )
+  }
+  let negative = value < 0.0
+  let magnitude = if negative { -value } else { value }
+  let bits = magnitude.reinterpret_as_uint64()
+  let exponent_bits = ((bits >> 52) & 0x7FFUL).to_int()
+  let fraction = bits & 0xFFFFFFFFFFFFFUL
+  if exponent_bits == 0 {
+    return @big.BigInt::from_int64(0L)
+  }
+  let mantissa = fraction | 0x10000000000000UL
+  let exponent = exponent_bits - 1023 - 52
+  let whole = if exponent >= 0 {
+    @big.BigInt::from_uint64(mantissa).shl(exponent)
+  } else {
+    let shift = -exponent
+    if shift >= 64 {
+      @big.BigInt::from_int64(0L)
+    } else {
+      @big.BigInt::from_uint64(mantissa >> shift)
+    }
+  }
+  if negative {
+    whole.neg()
+  } else {
+    whole
+  }
+}
+
+///|
+/// Convert an interpolated DOUBLE to a HUGEINT, or NULL when it does not fit.
+///
+/// `out_of_range_is_error` distinguishes DuckDB's two paths: `TryExtrapolateOperator` returns
+/// false (a NULL cell) when the conversion fails, while the fallback interpolation calls
+/// `Hugeint::Convert`, which throws.
+fn fill_hugeint_from_double(
+  value : Double,
+  out_of_range_is_error : Bool,
+) -> Scalar raise EngineError {
+  let minimum = integer_min_value(LogicalType::HugeInt)
+  let maximum = integer_max_value(LogicalType::HugeInt)
+  if !fill_finite_double(value) {
+    if out_of_range_is_error {
+      raise EngineError::Conversion(
+        message="cannot convert a non-finite DOUBLE to HUGEINT",
+      )
+    }
+    return Scalar::Null
+  }
+  let truncated = bigint_of_double_truncated(value)
+  if truncated.compare(minimum) < 0 || truncated.compare(maximum) > 0 {
+    if out_of_range_is_error {
+      raise EngineError::Conversion(
+        message="the interpolated value is out of range for HUGEINT",
+      )
+    }
+    return Scalar::Null
+  }
+  Scalar::HugeInt(truncated)
+}
+
+///|
+/// One interpolated value for a signed integer type.
+///
+/// Inside [0, 1] the integral path CLAMPS to the two neighbours and truncates toward zero;
+/// outside it the extrapolation rounds half-to-even and fails to NULL when the offset or the
+/// sum does not fit the destination type. Both were measured on 2.0.1: 0, NULL, NULL, 10 over
+/// i = 1..4 answers 3 and 6 (not 3 and 7), while 0, 10, NULL, NULL over i = 1,4,5,6 answers 13
+/// and 17 (not 16).
+fn fill_interpolate_int(
+  y0 : Scalar,
+  y1 : Scalar,
+  slope : Double,
+  ty : LogicalType,
+) -> Scalar raise EngineError {
+  let a = match y0 {
+    Scalar::Int(value) => value
+    _ => raise EngineError::Internal(message="a fill anchor is not an integer")
+  }
+  let b = match y1 {
+    Scalar::Int(value) => value
+    _ => raise EngineError::Internal(message="a fill anchor is not an integer")
+  }
+  if slope < 0.0 || slope > 1.0 {
+    // Interpolate BACKWARDS when the pair is written high-to-low, so the offset stays positive.
+    let low = if a < b { a } else { b }
+    let high = if a < b { b } else { a }
+    let factor = if a < b { slope } else { 1.0 - slope }
+    let delta = high.to_double() - low.to_double()
+    let offset_value = delta * (if factor < 0.0 { -factor } else { factor })
+    if !fill_finite_double(offset_value) {
+      return Scalar::Null
+    }
+    let offset = bigint_of_double_rounded(offset_value)
+    let minimum = integer_min_value(ty)
+    let maximum = integer_max_value(ty)
+    if offset.compare(minimum) < 0 || offset.compare(maximum) > 0 {
+      return Scalar::Null
+    }
+    let low_exact = @big.BigInt::from_int64(low)
+    let result = if factor < 0.0 {
+      low_exact.sub(offset)
+    } else {
+      low_exact.add(offset)
+    }
+    if result.compare(minimum) < 0 || result.compare(maximum) > 0 {
+      return Scalar::Null
+    }
+    return Scalar::Int(result.to_int64())
+  }
+  let interpolated = a.to_double() + (b.to_double() - a.to_double()) * slope
+  let low = if a < b { a } else { b }
+  let high = if a < b { b } else { a }
+  if interpolated <= low.to_double() {
+    Scalar::Int(low)
+  } else if interpolated >= high.to_double() {
+    Scalar::Int(high)
+  } else {
+    // The value lies strictly between the neighbours, so truncation lands inside the type.
+    Scalar::Int(interpolated.to_int64())
+  }
+}
+
+///|
+/// One interpolated value for HUGEINT.
+///
+/// The delta is subtracted EXACTLY when it fits in 128 bits, then multiplied by the slope in
+/// DOUBLE and truncated back; the final addition is DuckDB's checked HUGEINT add, so an
+/// interpolated value one past the minimum raises "Overflow in HUGEINT addition" instead of
+/// wrapping -- the third corpus case is exactly that. When the delta itself does not fit (the
+/// two anchors are a whole 2^128 apart), the DOUBLE formula is used directly.
+fn fill_interpolate_huge(
+  y0 : Scalar,
+  y1 : Scalar,
+  slope : Double,
+) -> Scalar raise EngineError {
+  let low_value = match y0 {
+    Scalar::HugeInt(value) => value
+    _ => raise EngineError::Internal(message="a fill anchor is not a HUGEINT")
+  }
+  let high_value = match y1 {
+    Scalar::HugeInt(value) => value
+    _ => raise EngineError::Internal(message="a fill anchor is not a HUGEINT")
+  }
+  if slope < 0.0 || slope > 1.0 {
+    let low = fill_numeric_double(y0)
+    let high = fill_numeric_double(y1)
+    return fill_hugeint_from_double(low * (1.0 - slope) + high * slope, false)
+  }
+  let delta = high_value.sub(low_value)
+  let minimum = integer_min_value(LogicalType::HugeInt)
+  let maximum = integer_max_value(LogicalType::HugeInt)
+  if delta.compare(minimum) >= 0 && delta.compare(maximum) <= 0 {
+    let product = delta.to_double() * slope
+    let offset = bigint_of_double_truncated(product)
+    let result = low_value.add(offset)
+    if result.compare(minimum) < 0 || result.compare(maximum) > 0 {
+      raise EngineError::InvalidInput(message="Overflow in HUGEINT addition")
+    }
+    Scalar::HugeInt(result)
+  } else {
+    let low = fill_numeric_double(y0)
+    let high = fill_numeric_double(y1)
+    fill_hugeint_from_double(low * (1.0 - slope) + high * slope, true)
+  }
+}
+
+///|
+/// One interpolated value, by the argument's type.
+///
+/// The three families are NOT one formula, which is why they are separate: FLOAT and DOUBLE
+/// interpolate in floating point, the signed integers clamp and truncate inside [0, 1], and
+/// HUGEINT goes through exact 128-bit subtraction.
+fn fill_interpolate(
+  y0 : Scalar,
+  y1 : Scalar,
+  slope : Double,
+  ty : LogicalType,
+) -> Scalar raise EngineError {
+  match ty {
+    TinyInt | SmallInt | Integer | BigInt =>
+      fill_interpolate_int(y0, y1, slope, ty)
+    HugeInt => fill_interpolate_huge(y0, y1, slope)
+    Float => {
+      let low = fill_numeric_double(y0)
+      let high = fill_numeric_double(y1)
+      // DuckDB's generic InterpolateOperator computes in DOUBLE and casts to FLOAT last.
+      Scalar::Float(Float::from_double(low + (high - low) * slope))
+    }
+    Double => {
+      let low = fill_numeric_double(y0)
+      let high = fill_numeric_double(y1)
+      Scalar::Double(low * (1.0 - slope) + high * slope)
+    }
+    _ =>
+      raise EngineError::Internal(
+        message="fill reached execution over a type its binder accepts but its executor does not",
+      )
+  }
+}
+
+///|
+/// Compute one `fill` column for one partition.
+///
+/// This is DuckDB's `WindowFillExecutor` rule, restated: for every NULL value, find the
+/// nearest usable anchor BACKWARDS (crossing to the first one FORWARDS when the gap is at the
+/// start), then the next usable anchor after it, and interpolate with the ORDER BY value as x.
+/// When no anchor follows, the scan goes backwards and swaps the pair, which is what makes a
+/// trailing gap EXTRAPOLATE from the last two non-NULL values instead of repeating the last
+/// one. A NULL ordering value is not a coordinate: such a row is never filled and the scan does
+/// not cross it.
+fn compute_fill_partition(
+  rows : Array[Int32],
+  order_column : Column,
+  argument : Column,
+  out_type : LogicalType,
+  values : Array[Scalar],
+) -> Unit raise EngineError {
+  let size = rows.length()
+  if size == 0 {
+    return
+  }
+  // A valid value is never recomputed; only the NULL cells are filled below.
+  for position = 0; position < size; position = position + 1 {
+    let row = rows[position.to_int()].to_int()
+    values[row] = argument.value_at(row)
+  }
+  // Runs of consecutive rows whose ORDER BY value is usable. The interpolation never looks
+  // past a run, because the value there is not a coordinate.
+  let segment_start : Array[Int32] = Array::make(size, -1)
+  let segment_end : Array[Int32] = Array::make(size, -1)
+  let order_values : Array[Double] = Array::make(size, 0.0)
+  let mut scan = 0
+  while scan < size {
+    let row = rows[scan.to_int()].to_int()
+    if !fill_value_usable(order_column.value_at(row)) {
+      scan = scan + 1
+      continue
+    }
+    let start = scan
+    while scan < size {
+      let candidate = rows[scan.to_int()].to_int()
+      let coordinate = order_column.value_at(candidate)
+      if !fill_value_usable(coordinate) {
+        break
+      }
+      order_values[scan.to_int()] = fill_order_double(coordinate)
+      scan = scan + 1
+    }
+    for p = start; p < scan; p = p + 1 {
+      segment_start[p.to_int()] = start
+      segment_end[p.to_int()] = scan
+    }
+  }
+  let mut previous : Int32 = -1
+  let mut position = 0
+  while position < size {
+    let start = segment_start[position.to_int()]
+    if start < 0 {
+      position = position + 1
+      continue
+    }
+    let row = rows[position.to_int()].to_int()
+    let current = argument.value_at(row)
+    if !current.is_null() {
+      if fill_value_usable(current) {
+        previous = position
+      }
+      position = position + 1
+      continue
+    }
+    if previous < 0 {
+      // A gap at the start: the first anchor AFTER it becomes the lower endpoint, which is
+      // how `(1, NULL), (3, 10), (5, 20)` answers 0 at i = 1.
+      let mut probe = position - 1
+      while probe >= start {
+        if fill_value_usable(argument.value_at(rows[probe.to_int()].to_int())) {
+          previous = probe
+          break
+        }
+        probe = probe - 1
+      }
+    }
+    if previous < 0 {
+      let end = segment_end[position.to_int()]
+      let mut probe = position + 1
+      while probe < end {
+        if fill_value_usable(argument.value_at(rows[probe.to_int()].to_int())) {
+          previous = probe
+          break
+        }
+        probe = probe + 1
+      }
+    }
+    if previous < 0 {
+      // No usable value anywhere in this partition: DuckDB leaves the rest of it untouched.
+      position = size
+      continue
+    }
+    let end = segment_end[position.to_int()]
+    let mut next : Int32 = -1
+    let mut probe = previous + 1
+    while probe < end {
+      if fill_value_usable(argument.value_at(rows[probe.to_int()].to_int())) {
+        next = probe
+        break
+      }
+      probe = probe + 1
+    }
+    if next < 0 {
+      // Nothing after the anchor: scan BACKWARDS from it and swap the pair, so the last two
+      // anchors are the endpoints and the answer extrapolates past them.
+      let start_of_segment = segment_start[position.to_int()]
+      let mut backwards = previous - 1
+      while backwards >= start_of_segment {
+        if fill_value_usable(
+            argument.value_at(rows[backwards.to_int()].to_int()),
+          ) {
+          next = previous
+          previous = backwards
+          break
+        }
+        backwards = backwards - 1
+      }
+    }
+    if next < 0 {
+      // One anchor only: every gap takes its value.
+      values[row] = argument.value_at(rows[previous.to_int()].to_int())
+      position = position + 1
+      continue
+    }
+    let slope = fill_slope(
+      order_values[position.to_int()],
+      order_values[previous.to_int()],
+      order_values[next.to_int()],
+    )
+    let y0 = argument.value_at(rows[previous.to_int()].to_int())
+    let y1 = argument.value_at(rows[next.to_int()].to_int())
+    values[row] = fill_interpolate(y0, y1, slope, out_type)
+    position = position + 1
+  }
+}
+
+///|
 /// Compute one window column.
 ///
 /// The output is written back at each row's OWN index: a window function adds a column, it does
@@ -655,10 +1460,59 @@ fn compute_window_column(
     Some(bound) => Some(eval_bound(rel, bound))
     None => None
   }
+  // The ordering keys are needed as COLUMNS only by the functions whose answer depends on
+  // their values: the ranking family (peer groups) and fill (the interpolation coordinate).
+  let order_columns : Array[Column] = match spec.func {
+    WindowFunc::Rank
+    | WindowFunc::DenseRank
+    | WindowFunc::PercentRank
+    | WindowFunc::CumeDist
+    | WindowFunc::Fill => spec.order_by.map(key => eval_bound(rel, key.bound))
+    _ => []
+  }
+  let offset_column = match spec.offset {
+    Some(bound) => Some(eval_bound(rel, bound))
+    None => None
+  }
+  let offset_type : LogicalType? = match spec.offset {
+    Some(bound) => Some(bound.bound_type())
+    None => None
+  }
+  let default_column = match spec.default_value {
+    Some(bound) => Some(eval_bound(rel, bound))
+    None => None
+  }
   let partitions = window_partitions(rel, spec)
   for partition in partitions {
     let rows = partition.rows
     let size = rows.length()
+    match spec.func {
+      WindowFunc::Rank
+      | WindowFunc::DenseRank
+      | WindowFunc::PercentRank
+      | WindowFunc::CumeDist => {
+        compute_rank_partition(rows, order_columns, spec.func, values)
+        continue
+      }
+      WindowFunc::Fill => {
+        let argument_column = match argument {
+          Some(column) => column
+          None =>
+            raise EngineError::Internal(
+              message="fill() without an argument reached execution",
+            )
+        }
+        compute_fill_partition(
+          rows,
+          order_columns[0],
+          argument_column,
+          spec.out_type,
+          values,
+        )
+        continue
+      }
+      _ => ()
+    }
     for position = 0; position < size; position = position + 1 {
       let row = rows[position.to_int()].to_int()
       match spec.func {
@@ -696,6 +1550,26 @@ fn compute_window_column(
               )
           }
         }
+        WindowFunc::Lag | WindowFunc::Lead => {
+          let argument_column = match argument {
+            Some(column) => column
+            None =>
+              raise EngineError::Internal(
+                message="lag/lead without an argument reached execution",
+              )
+          }
+          values[row] = lag_lead_scalar(
+            argument_column,
+            offset_column,
+            offset_type,
+            default_column,
+            spec.out_type,
+            rows,
+            position,
+            row,
+            spec.func == WindowFunc::Lead,
+          )
+        }
         WindowFunc::FrameAggregate(func) => {
           let frame = match spec.frame {
             Some(value) => value
@@ -727,6 +1601,14 @@ fn compute_window_column(
             None,
           )
         }
+        WindowFunc::Rank
+        | WindowFunc::DenseRank
+        | WindowFunc::PercentRank
+        | WindowFunc::CumeDist
+        | WindowFunc::Fill =>
+          raise EngineError::Internal(
+            message="a whole-partition window function reached the per-row loop",
+          )
       }
     }
   }
@@ -784,4 +1666,576 @@ fn with_window_columns(
     columns.push(computed[i])
   }
   { names, types, columns, row_count: rel.row_count, }
+}
+
+///|
+/// Whether an expression contains an aggregate call ANYWHERE, including inside a window call's
+/// argument or clauses.
+///
+/// `contains_aggregate` deliberately stops at a window node, because a window is lifted before
+/// the grouped path asks that question. This walker exists for the opposite question -- "does
+/// this select list force grouping?" -- where `sum(sum(v)) OVER ()` must count as aggregated:
+/// DuckDB answers it over the implicit single group, and this engine must too.
+fn expr_contains_aggregate_everywhere(expr : Expr) -> Bool {
+  match expr {
+    Aggregate(..) => true
+    Window(arg~, filter~, partition_by~, order_by~, offset~, default_value~, ..) =>
+      option_has_aggregate(arg) ||
+      option_has_aggregate(filter) ||
+      partition_by
+      .iter()
+      .any(fn(value) { expr_contains_aggregate_everywhere(value) }) ||
+      order_by
+      .iter()
+      .any(fn(key) { expr_contains_aggregate_everywhere(key.expr) }) ||
+      option_has_aggregate(offset) ||
+      option_has_aggregate(default_value)
+    Unary(operand~, ..) => expr_contains_aggregate_everywhere(operand)
+    Binary(left~, right~, ..) =>
+      expr_contains_aggregate_everywhere(left) ||
+      expr_contains_aggregate_everywhere(right)
+    Cast(expr~, ..) | TryCast(expr~, ..) =>
+      expr_contains_aggregate_everywhere(expr)
+    IsNull(expr~, ..) => expr_contains_aggregate_everywhere(expr)
+    IsDistinct(expr~, other~, ..) =>
+      expr_contains_aggregate_everywhere(expr) ||
+      expr_contains_aggregate_everywhere(other)
+    Call(args~, ..) =>
+      args.iter().any(fn(value) { expr_contains_aggregate_everywhere(value) })
+    Case(conditions~, results~, else_~) =>
+      conditions
+      .iter()
+      .any(fn(value) { expr_contains_aggregate_everywhere(value) }) ||
+      results
+      .iter()
+      .any(fn(value) { expr_contains_aggregate_everywhere(value) }) ||
+      option_has_aggregate(else_)
+    ListLiteral(elements~) =>
+      elements
+      .iter()
+      .any(fn(value) { expr_contains_aggregate_everywhere(value) })
+    StructLiteral(fields~) =>
+      fields
+      .iter()
+      .any(fn(field) {
+        let (_, value) = field
+        expr_contains_aggregate_everywhere(value)
+      })
+    FieldAccess(expr~, ..) => expr_contains_aggregate_everywhere(expr)
+    Unnest(operand~) => expr_contains_aggregate_everywhere(operand)
+    Literal(..) | Column(..) | SequenceCall(..) => false
+  }
+}
+
+///|
+fn option_has_aggregate(value : Expr?) -> Bool {
+  match value {
+    Some(inner) => expr_contains_aggregate_everywhere(inner)
+    None => false
+  }
+}
+
+///|
+/// Whether an expression binds a COLUMN that is not inside an aggregate call.
+///
+/// This is DuckDB's `HasBoundColumns()` for GROUP BY ALL: the argument of an aggregate is
+/// aggregated, so a column there does not need to be a group key, while a column in a window's
+/// own clauses (or its argument, when that is not an aggregate) does.
+fn expr_has_column_outside_aggregate(expr : Expr) -> Bool {
+  match expr {
+    Column(..) => true
+    // An aggregate's arguments are read before grouping, so they are not bound columns.
+    Aggregate(..) => false
+    Window(arg~, filter~, partition_by~, order_by~, offset~, default_value~, ..) =>
+      option_has_column_outside(arg) ||
+      option_has_column_outside(filter) ||
+      partition_by
+      .iter()
+      .any(fn(value) { expr_has_column_outside_aggregate(value) }) ||
+      order_by
+      .iter()
+      .any(fn(key) { expr_has_column_outside_aggregate(key.expr) }) ||
+      option_has_column_outside(offset) ||
+      option_has_column_outside(default_value)
+    Unary(operand~, ..) => expr_has_column_outside_aggregate(operand)
+    Binary(left~, right~, ..) =>
+      expr_has_column_outside_aggregate(left) ||
+      expr_has_column_outside_aggregate(right)
+    Cast(expr~, ..) | TryCast(expr~, ..) =>
+      expr_has_column_outside_aggregate(expr)
+    IsNull(expr~, ..) => expr_has_column_outside_aggregate(expr)
+    IsDistinct(expr~, other~, ..) =>
+      expr_has_column_outside_aggregate(expr) ||
+      expr_has_column_outside_aggregate(other)
+    Call(args~, ..) =>
+      args.iter().any(fn(value) { expr_has_column_outside_aggregate(value) })
+    Case(conditions~, results~, else_~) =>
+      conditions
+      .iter()
+      .any(fn(value) { expr_has_column_outside_aggregate(value) }) ||
+      results.iter().any(fn(value) { expr_has_column_outside_aggregate(value) }) ||
+      option_has_column_outside(else_)
+    ListLiteral(elements~) =>
+      elements
+      .iter()
+      .any(fn(value) { expr_has_column_outside_aggregate(value) })
+    StructLiteral(fields~) =>
+      fields
+      .iter()
+      .any(fn(field) {
+        let (_, value) = field
+        expr_has_column_outside_aggregate(value)
+      })
+    FieldAccess(expr~, ..) => expr_has_column_outside_aggregate(expr)
+    Unnest(operand~) => expr_has_column_outside_aggregate(operand)
+    Literal(..) | SequenceCall(..) => false
+  }
+}
+
+///|
+fn option_has_column_outside(value : Expr?) -> Bool {
+  match value {
+    Some(inner) => expr_has_column_outside_aggregate(inner)
+    None => false
+  }
+}
+
+///|
+/// Whether any select item contains an aggregate call anywhere, windows included.
+fn items_have_aggregate_everywhere(items : Array[SelectItem]) -> Bool {
+  for item in items {
+    match item {
+      Star | StarExpr(..) => ()
+      Item(expr~, ..) =>
+        if expr_contains_aggregate_everywhere(expr) {
+          return true
+        }
+    }
+  }
+  false
+}
+
+///|
+/// The group keys `GROUP BY ALL` infers from the select list.
+///
+/// The rule is DuckDB 2.0.1's, measured through `Cannot mix aggregates...` and `Cannot group on
+/// a window clause`: every select item that binds a column OUTSIDE an aggregate becomes a key;
+/// an item that binds columns AND contains an aggregate is the invalid mix; and a WINDOW item
+/// with bound columns is refused because the window would be computed before the groups exist.
+/// An item with no bound columns (an aggregate, a constant, or a window over aggregates) is
+/// not a key, so `SELECT 1, count(*) ... GROUP BY ALL` answers one row.
+fn group_by_all_keys(
+  select_items : Array[SelectItem],
+) -> Array[Expr] raise EngineError {
+  let groups : Array[Expr] = []
+  for item in select_items {
+    match item {
+      Star | StarExpr(..) =>
+        raise EngineError::NotSupported(
+          feature="SELECT * with GROUP BY",
+          detail="list the grouped columns explicitly",
+        )
+      Item(expr~, ..) =>
+        if expr_has_column_outside_aggregate(expr) {
+          if expr_contains_aggregate_everywhere(expr) {
+            raise EngineError::Binder(
+              message="Cannot mix aggregates with non-aggregated columns",
+            )
+          }
+          if contains_window(expr) {
+            raise EngineError::Binder(message="Cannot group on a window clause")
+          }
+          groups.push(expr)
+        }
+    }
+  }
+  groups
+}
+
+///|
+/// Bind every group key, and refuse the two shapes DuckDB refuses by category.
+///
+/// `GROUP BY DEFAULT` and `GROUP BY SUM(41)` are REJECTIONS, not unimplemented features: the
+/// corpus records them as `statement error`. They are checked here, before a starred select
+/// list is refused, so the error the user gets names the GROUP BY problem.
+fn validate_group_keys(
+  schema : Schema,
+  groups : Array[Expr],
+) -> Unit raise EngineError {
+  for group in groups {
+    if contains_aggregate(group) {
+      raise EngineError::Binder(
+        message="GROUP BY clause cannot contain aggregates",
+      )
+    }
+    match group {
+      Column(name~, ..) =>
+        if name.to_lower() == "default" {
+          raise EngineError::Binder(
+            message="GROUP BY clause cannot contain DEFAULT",
+          )
+        }
+      _ => ()
+    }
+    ignore(bind_expr(schema, group))
+  }
+}
+
+///|
+/// The aggregate stage of a grouped query that also has windows.
+///
+/// DuckDB evaluates windows AFTER grouping, over the grouped rows. This engine keeps that order
+/// with the existing operators: the aggregate computes one value per group key and per
+/// aggregate expression, and the window operator then runs over that relation. The names below
+/// are internal -- they start with NUL, which no SQL identifier can contain -- so a user column
+/// can never be mistaken for one of them.
+priv struct GroupedStage {
+  groups : Array[Expr]
+  aggregates : Array[Expr]
+  group_names : Array[String]
+  aggregate_names : Array[String]
+  items : Array[SelectItem]
+  names : Array[String]
+  types : Array[LogicalType]
+}
+
+///|
+/// The internal name of the k-th group key or aggregate column.
+fn grouped_internal_name(kind : String, index : Int32) -> String {
+  "\u{0}__" + kind + "_" + index.to_string()
+}
+
+///|
+/// Collect the aggregate expressions a select expression needs, in first-appearance order.
+///
+/// The arguments of an aggregate are walked too, only so that an invalid nested aggregate is
+/// still collected (and then refused by the aggregate executor) rather than silently dropped.
+fn collect_grouped_aggregates(expr : Expr, found : Array[Expr]) -> Unit {
+  match expr {
+    Aggregate(arg~, extra~, order_by~, ..) => {
+      if !found
+        .iter()
+        .any(fn(existing) { select_exprs_equivalent(existing, expr) }) {
+        found.push(expr)
+      }
+      match arg {
+        Some(inner) => collect_grouped_aggregates(inner, found)
+        None => ()
+      }
+      match extra {
+        Some(inner) => collect_grouped_aggregates(inner, found)
+        None => ()
+      }
+      for key in order_by {
+        collect_grouped_aggregates(key.expr, found)
+      }
+    }
+    Unary(operand~, ..) => collect_grouped_aggregates(operand, found)
+    Binary(left~, right~, ..) => {
+      collect_grouped_aggregates(left, found)
+      collect_grouped_aggregates(right, found)
+    }
+    Cast(expr~, ..) | TryCast(expr~, ..) =>
+      collect_grouped_aggregates(expr, found)
+    IsNull(expr~, ..) => collect_grouped_aggregates(expr, found)
+    IsDistinct(expr~, other~, ..) => {
+      collect_grouped_aggregates(expr, found)
+      collect_grouped_aggregates(other, found)
+    }
+    Call(args~, ..) =>
+      args.each(fn(value) { collect_grouped_aggregates(value, found) })
+    Case(conditions~, results~, else_~) => {
+      conditions.each(fn(value) { collect_grouped_aggregates(value, found) })
+      results.each(fn(value) { collect_grouped_aggregates(value, found) })
+      match else_ {
+        Some(value) => collect_grouped_aggregates(value, found)
+        None => ()
+      }
+    }
+    ListLiteral(elements~) =>
+      elements.each(fn(value) { collect_grouped_aggregates(value, found) })
+    StructLiteral(fields~) =>
+      fields.each(fn(field) {
+        let (_, value) = field
+        collect_grouped_aggregates(value, found)
+      })
+    FieldAccess(expr~, ..) => collect_grouped_aggregates(expr, found)
+    Unnest(operand~) => collect_grouped_aggregates(operand, found)
+    Window(arg~, filter~, partition_by~, order_by~, offset~, default_value~, ..) => {
+      match arg {
+        Some(inner) => collect_grouped_aggregates(inner, found)
+        None => ()
+      }
+      match filter {
+        Some(inner) => collect_grouped_aggregates(inner, found)
+        None => ()
+      }
+      partition_by.each(fn(value) { collect_grouped_aggregates(value, found) })
+      order_by.each(fn(key) { collect_grouped_aggregates(key.expr, found) })
+      match offset {
+        Some(inner) => collect_grouped_aggregates(inner, found)
+        None => ()
+      }
+      match default_value {
+        Some(inner) => collect_grouped_aggregates(inner, found)
+        None => ()
+      }
+    }
+    Literal(..) | Column(..) | SequenceCall(..) => ()
+  }
+}
+
+///|
+/// Collect the aggregate expressions one lifted window call needs.
+fn collect_window_call_aggregates(
+  call : WindowCall,
+  found : Array[Expr],
+) -> Unit {
+  let collect_option = fn(value : Expr?) {
+    match value {
+      Some(inner) => collect_grouped_aggregates(inner, found)
+      None => ()
+    }
+  }
+  collect_option(call.arg)
+  collect_option(call.filter)
+  collect_option(call.offset)
+  collect_option(call.default_value)
+  call.partition_by.each(fn(value) { collect_grouped_aggregates(value, found) })
+  call.order_by.each(fn(key) { collect_grouped_aggregates(key.expr, found) })
+}
+
+///|
+/// Build the aggregate stage a grouped query with windows computes once per group.
+fn build_grouped_stage(
+  schema : Schema,
+  groups : Array[Expr],
+  select_items : Array[SelectItem],
+  calls : Array[WindowCall],
+) -> GroupedStage raise EngineError {
+  let aggregates : Array[Expr] = []
+  for item in select_items {
+    match item {
+      Star | StarExpr(..) => ()
+      Item(expr~, ..) => collect_grouped_aggregates(expr, aggregates)
+    }
+  }
+  for call in calls {
+    collect_window_call_aggregates(call, aggregates)
+  }
+  let group_names : Array[String] = []
+  let aggregate_names : Array[String] = []
+  let items : Array[SelectItem] = []
+  let names : Array[String] = []
+  let types : Array[LogicalType] = []
+  for i = 0; i < groups.length(); i = i + 1 {
+    let name = grouped_internal_name("group", i)
+    group_names.push(name)
+    names.push(name)
+    types.push(bind_expr(schema, groups[i]).bound_type())
+    items.push(Item(expr=groups[i], as_name=Some(name)))
+  }
+  for j = 0; j < aggregates.length(); j = j + 1 {
+    let name = grouped_internal_name("aggregate", j)
+    aggregate_names.push(name)
+    names.push(name)
+    types.push(bind_expr(schema, aggregates[j]).bound_type())
+    items.push(Item(expr=aggregates[j], as_name=Some(name)))
+  }
+  { groups, aggregates, group_names, aggregate_names, items, names, types, }
+}
+
+///|
+/// Rewrite an expression to read the grouped rows: a group key becomes its column, an aggregate
+/// becomes the column the aggregate stage computed, and everything else is rebuilt around them.
+///
+/// The arguments of an aggregate are NOT rewritten: they are read from the input rows before
+/// grouping, so a group column there would not exist yet.
+fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
+  for i = 0; i < stage.groups.length(); i = i + 1 {
+    if select_exprs_equivalent(expr, stage.groups[i]) {
+      return Column(name=stage.group_names[i], qualifier=None)
+    }
+  }
+  match expr {
+    Aggregate(..) => {
+      for j = 0; j < stage.aggregates.length(); j = j + 1 {
+        if select_exprs_equivalent(expr, stage.aggregates[j]) {
+          return Column(name=stage.aggregate_names[j], qualifier=None)
+        }
+      }
+      // The collector should have found every aggregate. Leaving one in place makes the binder
+      // say what is wrong instead of this pass inventing a value for it.
+      expr
+    }
+    Unary(op~, operand~) =>
+      Unary(op~, operand=substitute_grouped_expr(operand, stage))
+    Binary(op~, left~, right~) =>
+      Binary(
+        op~,
+        left=substitute_grouped_expr(left, stage),
+        right=substitute_grouped_expr(right, stage),
+      )
+    Cast(expr~, target~) =>
+      Cast(expr=substitute_grouped_expr(expr, stage), target~)
+    TryCast(expr~, target~) =>
+      TryCast(expr=substitute_grouped_expr(expr, stage), target~)
+    IsNull(expr~, negated~) =>
+      IsNull(expr=substitute_grouped_expr(expr, stage), negated~)
+    IsDistinct(expr~, other~, negated~) =>
+      IsDistinct(
+        expr=substitute_grouped_expr(expr, stage),
+        other=substitute_grouped_expr(other, stage),
+        negated~,
+      )
+    Call(name~, args~) =>
+      Call(name~, args=args.map(value => substitute_grouped_expr(value, stage)))
+    Case(conditions~, results~, else_~) =>
+      Case(
+        conditions=conditions.map(value => substitute_grouped_expr(value, stage)),
+        results=results.map(value => substitute_grouped_expr(value, stage)),
+        else_=match else_ {
+          Some(value) => Some(substitute_grouped_expr(value, stage))
+          None => None
+        },
+      )
+    ListLiteral(elements~) =>
+      ListLiteral(
+        elements=elements.map(value => substitute_grouped_expr(value, stage)),
+      )
+    StructLiteral(fields~) =>
+      StructLiteral(
+        fields=fields.map(fn(field) {
+          let (name, value) = field
+          (name, substitute_grouped_expr(value, stage))
+        }),
+      )
+    FieldAccess(expr~, field~) =>
+      FieldAccess(expr=substitute_grouped_expr(expr, stage), field~)
+    Unnest(operand~) => Unnest(operand=substitute_grouped_expr(operand, stage))
+    Window(
+      func~,
+      arg~,
+      filter~,
+      partition_by~,
+      order_by~,
+      frame~,
+      offset~,
+      default_value~,
+    ) =>
+      Window(
+        func~,
+        arg=match arg {
+          Some(value) => Some(substitute_grouped_expr(value, stage))
+          None => None
+        },
+        filter=match filter {
+          Some(value) => Some(substitute_grouped_expr(value, stage))
+          None => None
+        },
+        partition_by=partition_by.map(value => {
+          substitute_grouped_expr(value, stage)
+        }),
+        order_by=order_by.map(fn(key) {
+          {
+            expr: substitute_grouped_expr(key.expr, stage),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+        frame~,
+        offset=match offset {
+          Some(value) => Some(substitute_grouped_expr(value, stage))
+          None => None
+        },
+        default_value=match default_value {
+          Some(value) => Some(substitute_grouped_expr(value, stage))
+          None => None
+        },
+      )
+    Literal(..) | Column(..) | SequenceCall(..) => expr
+  }
+}
+
+///|
+/// Rewrite one lifted window call onto the grouped rows.
+fn substitute_grouped_call(
+  call : WindowCall,
+  stage : GroupedStage,
+) -> WindowCall {
+  {
+    func: call.func,
+    arg: match call.arg {
+      Some(value) => Some(substitute_grouped_expr(value, stage))
+      None => None
+    },
+    filter: match call.filter {
+      Some(value) => Some(substitute_grouped_expr(value, stage))
+      None => None
+    },
+    partition_by: call.partition_by.map(value => {
+      substitute_grouped_expr(value, stage)
+    }),
+    order_by: call.order_by.map(fn(key) {
+      {
+        expr: substitute_grouped_expr(key.expr, stage),
+        descending: key.descending,
+        nulls_first: key.nulls_first,
+      }
+    }),
+    frame: call.frame,
+    offset: match call.offset {
+      Some(value) => Some(substitute_grouped_expr(value, stage))
+      None => None
+    },
+    default_value: match call.default_value {
+      Some(value) => Some(substitute_grouped_expr(value, stage))
+      None => None
+    },
+  }
+}
+
+///|
+/// Rewrite a select list onto the grouped rows.
+fn substitute_grouped_items(
+  items : Array[SelectItem],
+  stage : GroupedStage,
+) -> Array[SelectItem] {
+  // The OUTPUT name is fixed from the ORIGINAL expression: after substitution the expression is
+  // an internal column reference, and letting that become the output name would rename the
+  // result and break the outer ORDER BY (which resolves against output names).
+  let out : Array[SelectItem] = []
+  let mut position = 0
+  for item in items {
+    match item {
+      Star | StarExpr(..) => out.push(item)
+      Item(expr~, as_name~) => {
+        let name = match as_name {
+          Some(value) => value
+          None => default_output_name(expr, position)
+        }
+        out.push(
+          Item(expr=substitute_grouped_expr(expr, stage), as_name=Some(name)),
+        )
+      }
+    }
+    position = position + 1
+  }
+  out
+}
+
+///|
+/// The schema of the grouped rows, before the window columns are appended.
+fn grouped_stage_schema(stage : GroupedStage) -> Schema {
+  { names: stage.names, types: stage.types, }
+}
+
+///|
+/// Bind the window calls of a grouped query against the grouped rows.
+fn bind_grouped_windows(
+  stage : GroupedStage,
+  calls : Array[WindowCall],
+) -> Array[WindowSpec] raise EngineError {
+  let rewritten = calls.map(fn(call) { substitute_grouped_call(call, stage) })
+  bind_windows(grouped_stage_schema(stage), rewritten)
 }

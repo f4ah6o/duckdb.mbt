@@ -282,6 +282,7 @@ fn parse_statement(p : Parser) -> Statement {
       order_by: [],
       order_by_all: None,
       group_by: [],
+      group_by_all: false,
       limit: None,
       offset: None,
       set_ops: [],
@@ -321,6 +322,7 @@ fn parse_statement(p : Parser) -> Statement {
       order_by: [],
       order_by_all: None,
       group_by: [],
+      group_by_all: false,
       limit: None,
       offset: None,
       set_ops: [],
@@ -388,6 +390,7 @@ fn parse_select(p : Parser) -> SelectStmt {
     order_by,
     order_by_all,
     group_by: body.group_by,
+    group_by_all: body.group_by_all,
     limit,
     offset,
     set_ops,
@@ -431,6 +434,7 @@ fn parse_intersect_chain(p : Parser) -> SelectStmt {
       order_by: [],
       order_by_all: None,
       group_by: first.group_by,
+      group_by_all: first.group_by_all,
       limit: None,
       offset: None,
       set_ops: ops,
@@ -452,12 +456,7 @@ fn parse_select_core(p : Parser) -> SelectStmt {
   }
   let from = if p.eat_keyword("from") { Some(parse_from(p)) } else { None }
   let where_ = if p.eat_keyword("where") { Some(parse_expr(p)) } else { None }
-  let group_by = if p.eat_keyword("group") {
-    p.expect_keyword("by")
-    parse_expr_list(p)
-  } else {
-    []
-  }
+  let (group_by, group_by_all) = parse_group_by(p)
   {
     distinct,
     items,
@@ -466,10 +465,29 @@ fn parse_select_core(p : Parser) -> SelectStmt {
     order_by: [],
     order_by_all: None,
     group_by,
+    group_by_all,
     limit: None,
     offset: None,
     set_ops: [],
   }
+}
+
+///|
+/// Parse the optional `GROUP BY` clause, reporting whether it was `GROUP BY ALL`.
+///
+/// `ALL` is a keyword there, so it is consumed as the clause itself rather than as an
+/// expression: the keys are inferred from the select list by the planner, which is the only
+/// place that knows which items bound input columns. A written list stays exactly as written.
+fn parse_group_by(p : Parser) -> (Array[Expr], Bool) {
+  if !p.eat_keyword("group") {
+    return ([], false)
+  }
+  p.expect_keyword("by")
+  if p.at_keyword("all") {
+    ignore(p.bump())
+    return ([], true)
+  }
+  (parse_expr_list(p), false)
 }
 
 ///|
@@ -2155,13 +2173,136 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
           partition_by~,
           order_by~,
           frame~,
+          offset=None,
+          default_value=None,
+        )
+      }
+      // The ranking family: no arguments, and the frame clause is accepted and ignored because a
+      // rank cannot depend on a frame. DuckDB also refuses FILTER here, as a binder error.
+      let ranking = match lower {
+        "rank" => Some(WindowFunc::Rank)
+        "dense_rank" => Some(WindowFunc::DenseRank)
+        "percent_rank" => Some(WindowFunc::PercentRank)
+        "cume_dist" => Some(WindowFunc::CumeDist)
+        _ => None
+      }
+      match ranking {
+        Some(func) => {
+          if args.length() != 0 {
+            p.fail(
+              EngineError::parse_at(
+                lower + "() takes no arguments",
+                p.peek().offset,
+              ),
+            )
+            return base
+          }
+          match filter {
+            Some(_) => {
+              p.fail(
+                EngineError::Binder(
+                  message="FILTER is not implemented for the window function \"" +
+                    lower +
+                    "\"",
+                ),
+              )
+              return base
+            }
+            None => ()
+          }
+          return Window(
+            func~,
+            arg=None,
+            filter=None,
+            partition_by~,
+            order_by~,
+            frame~,
+            offset=None,
+            default_value=None,
+          )
+        }
+        None => ()
+      }
+      // `lag`/`lead`: the value read is the first argument; the offset and the out-of-partition
+      // default are separate fields because DuckDB evaluates them per row and casts the default
+      // to the argument's type. A FILTER is a binder error, as DuckDB answers.
+      if lower == "lag" || lower == "lead" {
+        if args.length() < 1 || args.length() > 3 {
+          p.fail(
+            EngineError::parse_at(
+              lower + "() takes one to three arguments",
+              p.peek().offset,
+            ),
+          )
+          return base
+        }
+        match filter {
+          Some(_) => {
+            p.fail(
+              EngineError::Binder(
+                message="FILTER is not implemented for the window function \"" +
+                  lower +
+                  "\"",
+              ),
+            )
+            return base
+          }
+          None => ()
+        }
+        let offset = if args.length() >= 2 { Some(args[1]) } else { None }
+        let default_value = if args.length() == 3 {
+          Some(args[2])
+        } else {
+          None
+        }
+        return Window(
+          func=if lower == "lag" { WindowFunc::Lag } else { WindowFunc::Lead },
+          arg=Some(args[0]),
+          filter=None,
+          partition_by~,
+          order_by~,
+          frame~,
+          offset~,
+          default_value~,
+        )
+      }
+      if lower == "fill" {
+        if args.length() != 1 {
+          p.fail(
+            EngineError::parse_at(
+              "fill() takes exactly one argument",
+              p.peek().offset,
+            ),
+          )
+          return base
+        }
+        match filter {
+          Some(_) => {
+            p.fail(
+              EngineError::Binder(
+                message="FILTER is not implemented for the window function \"fill\"",
+              ),
+            )
+            return base
+          }
+          None => ()
+        }
+        return Window(
+          func=WindowFunc::Fill,
+          arg=Some(args[0]),
+          filter=None,
+          partition_by~,
+          order_by~,
+          frame~,
+          offset=None,
+          default_value=None,
         )
       }
       if lower != "row_number" {
         p.fail(
           EngineError::NotSupported(
             feature="window function " + lower,
-            detail="only row_number() and the aggregates count/sum/min/max/avg are implemented as window functions",
+            detail="the implemented window functions are row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, fill and the aggregates count/sum/min/max/avg",
           ),
         )
         return base
@@ -2194,6 +2335,8 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
         partition_by~,
         order_by~,
         frame~,
+        offset=None,
+        default_value=None,
       )
     }
     Aggregate(func~, arg~, extra~, distinct~, order_by=aggregate_order) => {
@@ -2243,7 +2386,16 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
           return base
         }
       }
-      Window(func=window_func, arg~, filter~, partition_by~, order_by~, frame~)
+      Window(
+        func=window_func,
+        arg~,
+        filter~,
+        partition_by~,
+        order_by~,
+        frame~,
+        offset=None,
+        default_value=None,
+      )
     }
     _ => {
       p.fail(

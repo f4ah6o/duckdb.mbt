@@ -562,6 +562,11 @@ fn eval_aggregate(
       let mut integral = true
       let mut saw_integer = false
       let mut any = false
+      // SUM over HUGEINT is exact too, and it must be checked: DuckDB accumulates in 128 bits
+      // and raises when the next addition leaves the range. A window aggregate over an
+      // already-aggregated column is a common way to reach this (sum(sum(v)) OVER ()).
+      let hugeint_min = integer_min_value(LogicalType::HugeInt)
+      let hugeint_max = integer_max_value(LogicalType::HugeInt)
       for row in rows {
         match column.value_at(row) {
           Int(value) => {
@@ -574,6 +579,23 @@ fn eval_aggregate(
               )
             }
             int_total = int_total.add(@big.BigInt::from_int64(value))
+          }
+          HugeInt(value) => {
+            any = true
+            saw_integer = true
+            if !integral {
+              raise EngineError::NotSupported(
+                feature="SUM over mixed integer and floating values",
+                detail="a column has one type; mixing them would force an approximation",
+              )
+            }
+            int_total = int_total.add(value)
+            if int_total.compare(hugeint_min) < 0 ||
+              int_total.compare(hugeint_max) > 0 {
+              raise EngineError::InvalidInput(
+                message="Overflow in HUGEINT addition",
+              )
+            }
           }
           Double(value) => {
             any = true
@@ -1284,12 +1306,12 @@ pub fn execute_aggregate(
             types.push(type_)
             data.push(values)
           }
-          Column(name~, ..) => {
+          Column(name=column_name, ..) => {
             let mut matched : Column? = None
             for i = 0; i < group_by.length(); i = i + 1 {
               match group_by[i] {
                 Column(name=key_name, ..) =>
-                  if key_name.to_lower() == name.to_lower() {
+                  if key_name.to_lower() == column_name.to_lower() {
                     matched = Some(keys[i])
                   }
                 _ => ()
@@ -1301,6 +1323,8 @@ pub fn execute_aggregate(
                 for group in groups {
                   values.push(column.value_at(group.first_row))
                 }
+                // The item's OWN name: an alias must survive grouping, and an internal name
+                // (the grouped stage of a window query) is what the window clause refers to.
                 names.push(name)
                 types.push(column.logical_type)
                 data.push(values)
@@ -1308,7 +1332,7 @@ pub fn execute_aggregate(
               None =>
                 raise EngineError::Binder(
                   message="column '" +
-                    name +
+                    column_name +
                     "' must appear in the GROUP BY clause or be used in an aggregate",
                 )
             }

@@ -554,15 +554,21 @@ fn plan_select_body(
   // computes it. This is why the rest of this function works on `items` rather than
   // `stmt.items` -- every later step (grouping, unnest, binding) must see the rewritten list.
   let window_calls : Array[WindowCall] = []
-  // Select-list aliases are expanded before anything binds the list: DuckDB makes an earlier
-  // alias visible to later expressions in the same list, and doing it on the AST keeps every
-  // consumer (projection, aggregate, ORDER BY) working with ordinary expressions.
   // A modified star (`* LIKE ...`, `* EXCLUDE (...)`, `COLUMNS(lambda ...)`) is expanded
   // against the source schema before any other stage looks at the list, so every consumer
   // below sees ordinary expressions and only the bare `*` keeps its own rules.
   let expanded_items = expand_star_items(source_schema.names, stmt.items)
-  let items = resolve_select_aliases(lift_windows(expanded_items, window_calls))
-  let aggregated = stmt.group_by.length() > 0 || items_have_aggregate(items)
+  // Select-list aliases are expanded BEFORE the windows are lifted: a later item, and a
+  // window's own ORDER BY, may name an earlier alias, and that name is only meaningful while
+  // the expression is still an expression rather than a placeholder column.
+  let aliased_items = resolve_select_aliases(expanded_items)
+  let items = lift_windows(aliased_items, window_calls)
+  // An aggregate ANYWHERE forces grouping, including one inside a window argument:
+  // `sum(sum(v)) OVER ()` is computed over the implicit single group, which is what DuckDB
+  // answers (45 for range(10)), so it must not be treated as a window over input rows.
+  let aggregated = stmt.group_by.length() > 0 ||
+    stmt.group_by_all ||
+    items_have_aggregate_everywhere(aliased_items)
   // `unnest` changes the number of result rows, so it becomes its own node. DuckDB expands
   // AFTER the grouping step; this engine does not implement that combination, so it refuses it
   // by name instead of dropping the expansion or expanding before the aggregate.
@@ -573,41 +579,27 @@ fn plan_select_body(
       detail="unnest expands rows after the grouping step, which this engine does not implement; it is implemented only in a plain select list",
     )
   }
-  // A window reads a FRAME of the whole relation, while an aggregate reduces a group to one
-  // value. DuckDB evaluates windows after grouping, over the grouped rows; this engine has no
-  // such operator, so the combination is refused rather than computed over the wrong rows.
-  if aggregated && window_calls.length() > 0 {
-    raise EngineError::NotSupported(
-      feature="a window function in a grouped query",
-      detail="DuckDB evaluates window functions after grouping, over the grouped rows; this engine implements windows only over the query's input rows, so the combination is refused rather than computed over the wrong set",
-    )
-  }
   if expanding && window_calls.length() > 0 {
     raise EngineError::NotSupported(
       feature="unnest with a window function",
       detail="unnest changes the number of rows a window would be computed over; this engine implements the two separately",
     )
   }
-  let window_specs = bind_windows(source_schema, window_calls)
-  let windowed : LogicalPlan = if window_specs.length() > 0 {
-    PWindow(filtered, window_specs)
-  } else {
-    filtered
-  }
-  // The projection binds against the window operator's output, which is the input's columns
-  // followed by one placeholder per window call.
-  let item_schema : Schema = if window_specs.length() > 0 {
-    {
-      names: source_schema.names + window_names(window_specs),
-      types: source_schema.types + window_types(window_specs),
-    }
-  } else {
-    source_schema
-  }
+  // An ORDER BY key that needs the input scope sorts BELOW the projection; for a grouped query
+  // with windows that scope is the GROUPED rows, never the raw input. Keeping that honest here
+  // is what stops a key the output lost from silently reading a pre-grouping column index.
+  let mut sortable : LogicalPlan = filtered
+  let mut order_source_schema : Schema = source_schema
   let plan = if aggregated {
-    // Bind the aggregate items and the group keys while planning, so an unknown column is
-    // reported before the hash table is built rather than during it. The "column must appear
-    // in GROUP BY" rule still belongs to the aggregate path, which knows the group list.
+    let groups = if stmt.group_by_all {
+      group_by_all_keys(aliased_items)
+    } else {
+      resolve_group_aliases(items, stmt.group_by)
+    }
+    // The group keys are validated BEFORE a starred select list is refused: `SELECT * FROM t
+    // GROUP BY DEFAULT` and `... GROUP BY SUM(41)` are the GROUP BY rejection the corpus
+    // records, not an unimplemented star.
+    validate_group_keys(source_schema, groups)
     for item in items {
       match item {
         Star | StarExpr(..) =>
@@ -615,15 +607,77 @@ fn plan_select_body(
             feature="SELECT * with GROUP BY",
             detail="list the grouped columns explicitly in P2",
           )
-        Item(expr~, ..) => ignore(bind_expr(source_schema, expr))
+        Item(expr~, ..) =>
+          // The pre-binding below catches an unknown column before the hash table is built.
+          // It cannot run when a placeholder column is in the list: that column exists only
+          // above the aggregate, so the projection below binds it instead.
+          if window_calls.length() == 0 {
+            ignore(bind_expr(source_schema, expr))
+          }
       }
     }
-    let groups = resolve_group_aliases(items, stmt.group_by)
-    for group in groups {
-      ignore(bind_expr(source_schema, group))
+    if window_calls.length() > 0 {
+      // DuckDB evaluates windows AFTER grouping, over the grouped rows. The aggregate stage
+      // computes one value per group key and per aggregate expression, and the window operator
+      // then runs over that relation -- the existing two operators in the order SQL defines,
+      // not a second window path.
+      let stage = build_grouped_stage(
+        source_schema, groups, items, window_calls,
+      )
+      let specs = bind_grouped_windows(stage, window_calls)
+      let grouped_plan = PAggregate(filtered, stage.items, groups)
+      let windowed_groups = PWindow(grouped_plan, specs)
+      sortable = windowed_groups
+      order_source_schema = grouped_stage_schema(stage)
+      // The projection reads the window operator output: the grouped columns followed by one
+      // placeholder per window call.
+      let projected_schema : Schema = {
+        names: stage.names + window_names(specs),
+        types: stage.types + window_types(specs),
+      }
+      let plan_items : Array[PlanItem] = []
+      let mut position = 0
+      for item in items {
+        match item {
+          Star | StarExpr(..) => ()
+          Item(expr~, as_name~) => {
+            let name = match as_name {
+              Some(value) => value
+              None => default_output_name(expr, position)
+            }
+            plan_items.push({
+              bound: bind_expr(
+                projected_schema,
+                substitute_grouped_expr(expr, stage),
+              ),
+              name,
+            })
+          }
+        }
+        position = position + 1
+      }
+      PProject(windowed_groups, plan_items)
+    } else {
+      PAggregate(filtered, items, groups)
     }
-    PAggregate(filtered, items, groups)
   } else {
+    let window_specs = bind_windows(source_schema, window_calls)
+    let windowed : LogicalPlan = if window_specs.length() > 0 {
+      PWindow(filtered, window_specs)
+    } else {
+      filtered
+    }
+    sortable = windowed
+    // The projection binds against the window operator output, which is the input columns
+    // followed by one placeholder per window call.
+    let item_schema : Schema = if window_specs.length() > 0 {
+      {
+        names: source_schema.names + window_names(window_specs),
+        types: source_schema.types + window_types(window_specs),
+      }
+    } else {
+      source_schema
+    }
     let plan_items : Array[PlanItem] = []
     let mut position = 0
     for item in items {
@@ -653,9 +707,14 @@ fn plan_select_body(
   }
   // DISTINCT applies to the projected rows, before ORDER BY and before a set operation folds
   // this body into a larger query. Every body is wrapped, including the right-hand bodies of a
-  // set operation: a DISTINCT on a UNION ALL branch changes that branch's rows.
+  // set operation: a DISTINCT on a UNION ALL branch changes that branch rows.
   let plan = if stmt.distinct { PDistinct(plan) } else { plan }
-  { plan, sortable: windowed, source_schema, distinct: stmt.distinct, }
+  {
+    plan,
+    sortable,
+    source_schema: order_source_schema,
+    distinct: stmt.distinct,
+  }
 }
 
 ///|
@@ -1292,7 +1351,16 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
           }
         }),
       )
-    Window(func~, arg~, filter~, partition_by~, order_by~, frame~) =>
+    Window(
+      func~,
+      arg~,
+      filter~,
+      partition_by~,
+      order_by~,
+      frame~,
+      offset~,
+      default_value~,
+    ) =>
       Window(
         func~,
         arg=match arg {
@@ -1314,6 +1382,14 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
           }
         }),
         frame~,
+        offset=match offset {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
+        default_value=match default_value {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
       )
     Literal(..) | SequenceCall(..) => expr
   }
@@ -1492,7 +1568,16 @@ fn substitute_select_aliases(
           }
         }),
       )
-    Window(func~, arg~, filter~, partition_by~, order_by~, frame~) =>
+    Window(
+      func~,
+      arg~,
+      filter~,
+      partition_by~,
+      order_by~,
+      frame~,
+      offset~,
+      default_value~,
+    ) =>
       Window(
         func~,
         arg=match arg {
@@ -1514,6 +1599,14 @@ fn substitute_select_aliases(
           }
         }),
         frame~,
+        offset=match offset {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
+        default_value=match default_value {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
       )
     Literal(..) | Column(..) | SequenceCall(..) => expr
   }

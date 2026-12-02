@@ -7,9 +7,9 @@
   "corpus": {
     "files": 123,
     "judged": 2587,
-    "pass": 2396,
+    "pass": 2407,
     "mismatch": 0,
-    "unsupported": 191,
+    "unsupported": 180,
     "skip": 994
   },
   "rootCauses": [
@@ -656,27 +656,6 @@
       ]
     },
     {
-      "feature": "a window function in a grouped query",
-      "casesUnlocked": 3,
-      "files": [
-        "group_by_all_window.test"
-      ],
-      "cases": [
-        {
-          "file": "group_by_all_window.test",
-          "sql": "SELECT g, sum(sum(v)) OVER () FROM t GROUP BY ALL ORDER BY g;"
-        },
-        {
-          "file": "group_by_all_window.test",
-          "sql": "SELECT g, count(*) OVER () FROM t GROUP BY ALL ORDER BY g;"
-        },
-        {
-          "file": "group_by_all_window.test",
-          "sql": "SELECT g, sum(v) OVER () FROM t GROUP BY ALL;"
-        }
-      ]
-    },
-    {
       "feature": "aggregate state functions",
       "casesUnlocked": 3,
       "files": [
@@ -825,27 +804,6 @@
       ]
     },
     {
-      "feature": "window function fill",
-      "casesUnlocked": 3,
-      "files": [
-        "test_hugeint_cast_from_floating_bounds.test"
-      ],
-      "cases": [
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT i, fill(x) OVER (ORDER BY i) FROM (VALUES (1, 0::HUGEINT), (2, '-85070591730234615865843651857942052864'::HUGEINT), (3, NULL)) t(i, x) ORDER BY i"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT i, fill(x) OVER (ORDER BY i) FROM (VALUES     (0::BIGINT, '-170141183460469231731687303715884105728'::HUGEINT),     (1, NULL),     (4611686018427387904, '170141183460469231731687303715884105727'::HUGEINT) ) t(i, x) ORDER BY i"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT i, fill(x) OVER (ORDER BY i) FROM (VALUES     (0::BIGINT, -1::HUGEINT),     (18014398509481983, NULL),     (18014398509481984, '-170141183460469231731687303715884105728'::HUGEINT) ) t(i, x) ORDER BY i"
-        }
-      ]
-    },
-    {
       "feature": "arithmetic and comparison over LIST",
       "casesUnlocked": 2,
       "files": [
@@ -970,23 +928,6 @@
       ]
     },
     {
-      "feature": "SELECT * with GROUP BY",
-      "casesUnlocked": 2,
-      "files": [
-        "test_group_by_error.test"
-      ],
-      "cases": [
-        {
-          "file": "test_group_by_error.test",
-          "sql": "SELECT * FROM tbl GROUP BY DEFAULT"
-        },
-        {
-          "file": "test_group_by_error.test",
-          "sql": "SELECT * FROM tbl GROUP BY SUM(41)"
-        }
-      ]
-    },
-    {
       "feature": "TIME literal",
       "casesUnlocked": 2,
       "files": [
@@ -1001,23 +942,6 @@
         {
           "file": "test_printf.test",
           "sql": "SELECT printf('%s %s = %s', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')"
-        }
-      ]
-    },
-    {
-      "feature": "window function rank",
-      "casesUnlocked": 2,
-      "files": [
-        "group_by_all_window.test"
-      ],
-      "cases": [
-        {
-          "file": "group_by_all_window.test",
-          "sql": "SELECT g, sum(v), rank() OVER (ORDER BY sum(v)) FROM t GROUP BY ALL ORDER BY g;"
-        },
-        {
-          "file": "group_by_all_window.test",
-          "sql": "SELECT g, rank() OVER (ORDER BY g) FROM t GROUP BY ALL;"
         }
       ]
     },
@@ -1317,19 +1241,6 @@
         {
           "file": "common_operator_coverage.test",
           "sql": "SELECT TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 2"
-        }
-      ]
-    },
-    {
-      "feature": "window function lag",
-      "casesUnlocked": 1,
-      "files": [
-        "group_by_all_window.test"
-      ],
-      "cases": [
-        {
-          "file": "group_by_all_window.test",
-          "sql": "SELECT g, sum(v) AS s, lag(sum(v)) OVER (ORDER BY g) FROM t GROUP BY ALL;"
         }
       ]
     }

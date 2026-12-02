@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2587 pass=2396 mismatch=0 unsupported=191 skip=994
+SQLLOGICTEST judged=2587 pass=2407 mismatch=0 unsupported=180 skip=994
 SLTCORPUS files=123
 ```
 
@@ -32,7 +32,6 @@ SLTCORPUS files=123
 | `type: TIMESTAMP WITH TIME ZONE` | 4 | 2 | `SELECT list_unique(['2021-08-20'::TIMESTAMPTZ])` |
 | `type: TIMESTAMP_MS` | 4 | 2 | `SELECT list_unique(['2021-08-20 00:00:00.123'::TIMESTAMP_MS])` |
 | `type: TIMESTAMP_NS` | 4 | 2 | `SELECT list_unique(['2021-08-20 00:00:00.123456'::TIMESTAMP_NS])` |
-| `a window function in a grouped query` | 3 | 1 | `SELECT g, sum(sum(v)) OVER () FROM t GROUP BY ALL ORDER BY g;` |
 | `aggregate state functions` | 3 | 1 | `SELECT finalize(to_aggregate_state(100000000000000000000000000000000000000, 'sum', ['DECIMAL(38,2)']))::DOUBLE;` |
 | `list containment over a non-LIST operand` | 3 | 1 | `select 'hello' && l1 from tbl;` |
 | `qualified star expression` | 3 | 1 | `SELECT t1.* LIKE 'col%' FROM t1, t2` |
@@ -40,7 +39,6 @@ SLTCORPUS files=123
 | `scalar function: concat_ws` | 3 | 1 | `select CONCAT_WS()` |
 | `scalar function: hash` | 3 | 1 | `SELECT s, HASH(s) FROM structs` |
 | `scalar function: STATS (VARIANT)` | 3 | 1 | `SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)` |
-| `window function fill` | 3 | 1 | `SELECT i, fill(x) OVER (ORDER BY i) FROM (VALUES (1, 0::HUGEINT), (2, '-85070591730234615865843651857942052864'::HUGEINT), (3, NULL)) t(i, x) ORDER BY i` |
 | `arithmetic and comparison over LIST` | 2 | 2 | `select case when i=[1] then [3] else [4] end from a` |
 | `BLOB literal` | 2 | 2 | `SELECT format('{}', BLOB '\x00hello')` |
 | `CASE with a base expression` | 2 | 2 | `SELECT MIN ( DISTINCT + CAST ( NULL AS INTEGER ) ) * COUNT ( * ) * - + 16 * CASE + + AVG ( ALL 97 ) WHEN ( + NULLIF ( SUM ( CAST ( NULL AS REAL ) ), 6 ) ) THEN ` |
@@ -48,9 +46,7 @@ SLTCORPUS files=123
 | `parse: expected a struct field name string` | 2 | 1 | `SELECT list_concat([{a: 1}, {a: 2}], [{a: 3}, {a: 4}])` |
 | `parse: expected TABLE` | 2 | 2 | `CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')` |
 | `scalar function: edit distance` | 2 | 1 | `SELECT editdist3('hallo', 'hello')` |
-| `SELECT * with GROUP BY` | 2 | 1 | `SELECT * FROM tbl GROUP BY DEFAULT` |
 | `TIME literal` | 2 | 2 | `SELECT format('{} {} = {}', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')` |
-| `window function rank` | 2 | 1 | `SELECT g, sum(v), rank() OVER (ORDER BY sum(v)) FROM t GROUP BY ALL ORDER BY g;` |
 | `a two-argument aggregate as a window function` | 1 | 1 | `SELECT id,        approx_top_k(x, k) OVER (          ORDER BY id          ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING          EXCLUDE CURRENT ROW ` |
 | `an aggregate with a second argument` | 1 | 1 | `SELECT AVG(1, 2, 3)` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
@@ -74,11 +70,10 @@ SLTCORPUS files=123
 | `SET order_by_non_integer_literal` | 1 | 1 | `SET order_by_non_integer_literal=true` |
 | `type: TIME_NS` | 1 | 1 | `SELECT id, TRY_CAST(value AS TIME_NS) IS NULL FROM temporal_cast_input WHERE id IN (1, 3) ORDER BY id` |
 | `type: TIMESTAMPTZ_NS` | 1 | 1 | `SELECT TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 2` |
-| `window function lag` | 1 | 1 | `SELECT g, sum(v) AS s, lag(sum(v)) OVER (ORDER BY g) FROM t GROUP BY ALL;` |
 
 ## How to read this
 
-judged=2587, of which 191 were refused. 994 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2587, of which 180 were refused. 994 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

@@ -162,10 +162,12 @@ pub(all) enum AggFunc {
 ///|
 /// The function a window call computes.
 ///
-/// Three shapes are implemented: `row_number()`, `ntile(n)`, and the aggregates that can be
-/// recomputed over an arbitrary frame (`count`, `sum`, `min`, `max`, `avg`). Every other
-/// function DuckDB accepts after `OVER` is refused by name at parse time, because a window
-/// function that silently computes over the wrong frame is worse than one that says no.
+/// Every shape here is computed by one operator with one rule per function: `row_number()`,
+/// `ntile(n)`, the ranking family (`rank`, `dense_rank`, `percent_rank`, `cume_dist`),
+/// the positional family (`lag`, `lead`), `fill`, and the aggregates that can be recomputed
+/// over an arbitrary frame (`count`, `sum`, `min`, `max`, `avg`). Every other function
+/// DuckDB accepts after `OVER` is refused by name at parse time, because a window function that
+/// silently computes over the wrong frame is worse than one that says no.
 #derive(Eq, Debug)
 pub(all) enum WindowFunc {
   /// `row_number()`: the 1-based position of the row within its PARTITION, in the window's
@@ -179,6 +181,35 @@ pub(all) enum WindowFunc {
   /// over five rows answers 1,1,2,3,5); a NULL `n` answers NULL for that row and `n < 1` is an
   /// InvalidInput error. The bucket rule is stated and implemented once in `ntile_bucket`.
   Ntile
+  /// `rank()`: the 1-based position of this row's PEER GROUP in the window ordering, where a
+  /// peer group is the run of rows equal on every ORDER BY key (NULLs are equal to each other).
+  /// Gaps follow ties: values (10, 20, 20, 30) rank 1, 2, 2, 4.
+  Rank
+  /// `dense_rank()`: the peer group's 1-based ordinal with no gaps; the same values answer
+  /// 1, 2, 2, 3. BIGINT, like `rank`.
+  DenseRank
+  /// `percent_rank()`: `(rank - 1) / (rows in the partition - 1)`, DOUBLE; a one-row partition
+  /// answers 0 rather than dividing by zero.
+  PercentRank
+  /// `cume_dist()`: the number of rows up to and including this row's peer group, divided by
+  /// the partition's size, DOUBLE. Measured on 2.0.1 for every row of (10, 20, 20, NULL, 30):
+  /// 1/6, 3/6, 3/6, 6/6, 5/6 -- the sort's NULL placement decides which end the peer group
+  /// lands on, and the row's position is counted, not the number of distinct values.
+  CumeDist
+  /// `lag(expr [, offset [, default]])`: the `expr` value `offset` rows BEFORE this row in the
+  /// window ordering. `offset` defaults to 1 and is evaluated per row; a negative offset reads
+  /// forward, a NULL offset answers NULL, and outside the partition the result is `default`
+  /// (when written) or NULL. The other two arguments are carried in `Expr::Window`'s
+  /// `offset`/`default_value` fields, the same way a frame's parts are data.
+  Lag
+  /// `lead(...)`: the same rule with the sign of `offset` reversed.
+  Lead
+  /// `fill(expr)`: fills NULLs of `expr` by linear interpolation between the surrounding
+  /// non-NULL values, with the window's single ORDER BY expression as x. The whole rule -- what
+  /// happens at a partition's edges (extrapolation), how a tie in x behaves, and how the
+  /// interpolated DOUBLE converts back to the argument's type -- is derived from DuckDB's own
+  /// implementation and stated in `window.mbt`.
+  Fill
   /// An aggregate recomputed over each row's frame instead of over a whole group.
   ///
   /// Named `FrameAggregate` rather than `Aggregate` because an enum constructor and
@@ -346,6 +377,14 @@ pub(all) enum Expr {
     partition_by~ : Array[Expr],
     order_by~ : Array[OrderKey],
     frame~ : WindowFrame?,
+    /// `lag`/`lead`'s second argument: how many rows away to read. `None` means 1. Carried as
+    /// an expression because DuckDB evaluates it PER ROW (`lag(x, i)` over rows numbered 1..3
+    /// answers NULL for all three). Every other function refuses a written offset.
+    offset~ : Expr?,
+    /// `lag`/`lead`'s third argument: the value outside the partition. `None` means NULL. It is
+    /// cast to the argument's type per row, as DuckDB does (`lag(x, 1, 0.5)` over an INTEGER x
+    /// answers 1 for 0.5).
+    default_value~ : Expr?,
   )
   /// A sequence call resolved against the catalog: `nextval('name')` when `advance` is true,
   /// `currval('name')` when it is false.
@@ -550,6 +589,13 @@ pub(all) struct SelectStmt {
   order_by_all : OrderAll?
   /// GROUP BY expressions. Only plain column references are supported in P2.
   group_by : Array[Expr]
+  /// `GROUP BY ALL`: the group keys are inferred from the select list instead of written.
+  ///
+  /// A flag rather than a sentinel expression because the inference is a rule over the whole
+  /// list (every select item that binds input columns and contains no aggregate becomes a key)
+  /// and it must be distinguishable from a column named `all`, which the grammar never produces
+  /// unquoted. When this is true `group_by` is empty.
+  group_by_all : Bool
   /// Optional LIMIT expression (must evaluate to a non-negative integer).
   limit : Expr?
   /// Optional OFFSET expression.
