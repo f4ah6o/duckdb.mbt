@@ -717,6 +717,31 @@ test "sqllogictest: ingested files are classified" {
   // floating `SUM` were independently implemented on main too, so main's implementation of each
   // was kept rather than landing two.
   //
+  // A REFUSAL IS NOT A PASS. `statement error` used to pass on ANY failure, so an engine that
+  // merely refused the statement with NotSupported was scored as having rejected it correctly.
+  // The classification is now on `EngineError::category()`: binder, catalog, conversion and
+  // invalid-input are the rejections such a step asks for; NotSupported is recorded as the
+  // refusal it is, by feature name, and Internal is a mismatch because an invariant violation
+  // is never the error a file asks for. Measured on this tree the pass count moved 2097 -> 2006
+  // (unsupported 381 -> 472) over the same 3581 steps: 91 passes were refusals, in 24 files,
+  // and the drop was verified two ways before it was recorded -- each per-file delta equals the
+  // number of `statement error` steps in that file whose error category is NotSupported, and
+  // the remaining buckets did not move at all (mismatch 0, skip 1103 unchanged).
+  //
+  // The branch that introduced the rule measured 120 such passes in 33 files on its own base.
+  // Nine of those files no longer drop here because main had meanwhile implemented the path
+  // family and exact DECIMAL/BIGNUM: their former NotSupported refusals are now real rejections
+  // (binder, conversion, invalid-input) and their steps still pass, and parse_path_windows.test
+  // sits entirely behind the corpus's own `require windows` gate. Nine files and 29 passes are
+  // that difference; the other 24 files and 91 passes are the correction itself.
+  //
+  // The `Parser` category is deliberately still a pass for these steps: this engine reports
+  // `unknown type name 'UUID'` (a type DuckDB has, this engine does not) through the same
+  // variant as `expected an expression` (a statement DuckDB rejects), so the category cannot
+  // tell them apart. Of the 40 `statement error` steps that land in it, 5 are unknown-type
+  // refusals and 35 are real rejections, so 5 phantom passes remain by design until the parser
+  // raises NotSupported for an unknown DuckDB type name -- a message-text guess here would trade
+  // those five hidden refusals for a hidden pass.
   // THE EXPECTATIONS BELOW ARE GENERATED, AND STILL EXACT. They live as one row per ingested
   // file in `tests/sqllogictest/slt_expectations.json`, rendered into the test-only
   // `slt_expectations_wbtest.mbt` by `node scripts/slt_expectations.mjs`. They used to be
@@ -727,8 +752,10 @@ test "sqllogictest: ingested files are classified" {
   // Strictness is unchanged: each file's four counters are compared EXACTLY, the corpus total
   // is compared exactly, the pin must cover every ingested file and no other, and mismatch is
   // asserted to be 0 independently of the pin. A regression cannot be silently pinned: the
-  // recorder refuses a nonzero mismatch and a per-file pass drop, and `moon test --update`
-  // cannot rewrite these values because they are not snapshot literals.
+  // recorder refuses a nonzero mismatch, a pass that became UNSUPPORTED (a refusal scored as a
+  // pass, which only a named `--allow-pass-drop` with evidence in the commit may record), and a
+  // pass absorbed by any skip reason except the corpus's own `require` gate, which it names.
+  // `moon test --update` cannot rewrite these values because they are not snapshot literals.
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

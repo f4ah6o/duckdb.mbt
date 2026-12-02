@@ -320,6 +320,34 @@ fn slt_is_unsupported(error : @engine.EngineError) -> String? {
 }
 
 ///|
+/// Whether a failure is the rejection a `statement error` step asks for, rather than the engine
+/// declining to try.
+///
+/// `statement error` means "this statement is invalid and must be rejected". A `NotSupported`
+/// failure says the engine never got far enough to judge validity, so scoring it as the expected
+/// rejection would turn a refusal into a pass -- the exact defect this harness exists to prevent.
+/// `Internal` is a bug in this engine, never a rejection, so it stays a mismatch.
+///
+/// `Parser` is deliberately NOT reclassified: this engine reports `unknown type name 'UUID'`
+/// (a type DuckDB has and this engine does not) through the same variant as `expected an
+/// expression` (a statement DuckDB rejects too), so the category cannot separate a refusal from a
+/// real rejection. On this corpus, 5 of the 40 `statement error` steps that land in the category
+/// are such unknown-type refusals and 35 are real rejections. Splitting that belongs in the
+/// parser (an unknown DuckDB type name should raise NotSupported), not in a guess here; a guess
+/// would trade five hidden refusals for a hidden pass.
+fn slt_error_is_rejection(error : @engine.EngineError) -> Bool {
+  match error.category() {
+    @engine.ErrorCategory::NotSupported => false
+    @engine.ErrorCategory::Internal => false
+    @engine.ErrorCategory::Parser => true
+    @engine.ErrorCategory::Binder => true
+    @engine.ErrorCategory::Catalog => true
+    @engine.ErrorCategory::Conversion => true
+    @engine.ErrorCategory::InvalidInput => true
+  }
+}
+
+///|
 /// Run one ingested file against a fresh database.
 pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
   let db = @engine.Database::new()
@@ -358,7 +386,31 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
             report.record(
               Mismatched(sql + ": expected an error, statement succeeded"),
             )
-          Err(_) => report.record(Passed)
+          Err(error) =>
+            // The step asks for a rejection, not for any failure at all. Recording every error
+            // as a pass made an unimplemented statement look like a correctly refused one, and
+            // that inflated the pass count of every file with error steps.
+            if slt_error_is_rejection(error) {
+              report.record(Passed)
+            } else {
+              match error {
+                @engine.EngineError::NotSupported(feature~, ..) =>
+                  // A refusal, recorded by name so the missing feature stays a task instead of a
+                  // pass. The step is not marked diverged: the file expected this statement to
+                  // fail and it did, so the next step sees the state the file assumes.
+                  report.refuse(file.name, feature, sql)
+                _ =>
+                  // Internal: an invariant was violated, which is never the error a file asks
+                  // for. A mismatch keeps it visible; a pass would hide a bug.
+                  report.record(
+                    Mismatched(
+                      sql +
+                      ": expected an error, engine failed internally: " +
+                      error.message(),
+                    ),
+                  )
+              }
+            }
         }
       Query(sql, types, expected) =>
         // Float formatting is a separate problem from query semantics; comparing it as text
