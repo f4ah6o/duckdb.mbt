@@ -2,6 +2,11 @@
   "note": "Append-only record of every ingested SQLLogicTest file. The generator refuses to remove a file or reduce its step count; additions extend this list.",
   "files": [
     {
+      "name": "abs.test",
+      "steps": 1,
+      "queries": 1
+    },
+    {
       "name": "aggregate_order_by.test",
       "steps": 7,
       "queries": 0
@@ -37,6 +42,16 @@
       "queries": 7
     },
     {
+      "name": "coalesce_rowid.test",
+      "steps": 3,
+      "queries": 2
+    },
+    {
+      "name": "common_operator_coverage.test",
+      "steps": 6,
+      "queries": 4
+    },
+    {
       "name": "count_execution_paths.test",
       "steps": 3,
       "queries": 2
@@ -62,9 +77,24 @@
       "queries": 7
     },
     {
+      "name": "decimal_overflow_table.test",
+      "steps": 11,
+      "queries": 6
+    },
+    {
+      "name": "decimal_promotion.test",
+      "steps": 14,
+      "queries": 3
+    },
+    {
       "name": "duckdb_fuzzer_4313.test",
       "steps": 1,
       "queries": 1
+    },
+    {
+      "name": "float_integer_cast.test",
+      "steps": 118,
+      "queries": 67
     },
     {
       "name": "group_by_all_window.test",
@@ -82,6 +112,11 @@
       "queries": 12
     },
     {
+      "name": "hugeint_multiply.test",
+      "steps": 116,
+      "queries": 21
+    },
+    {
       "name": "hugeint_order_by_extremes.test",
       "steps": 4,
       "queries": 2
@@ -95,6 +130,11 @@
       "name": "list_case.test",
       "steps": 6,
       "queries": 5
+    },
+    {
+      "name": "list_concat.test",
+      "steps": 58,
+      "queries": 44
     },
     {
       "name": "list_constant_reference.test",
@@ -177,6 +217,11 @@
       "queries": 15
     },
     {
+      "name": "string_to_integer_many_decimals.test",
+      "steps": 5,
+      "queries": 5
+    },
+    {
       "name": "test_arithmetic_sqllogic.test",
       "steps": 14,
       "queries": 2
@@ -197,9 +242,19 @@
       "queries": 28
     },
     {
+      "name": "test_bignum_double.test",
+      "steps": 15,
+      "queries": 9
+    },
+    {
       "name": "test_bit_count.test",
       "steps": 3,
       "queries": 1
+    },
+    {
+      "name": "test_caseconvert.test",
+      "steps": 12,
+      "queries": 10
     },
     {
       "name": "test_concat_function.test",
@@ -277,6 +332,11 @@
       "queries": 9
     },
     {
+      "name": "test_hugeint_auto_cast.test",
+      "steps": 4,
+      "queries": 4
+    },
+    {
       "name": "test_hugeint_bitwise.test",
       "steps": 42,
       "queries": 28
@@ -285,6 +345,11 @@
       "name": "test_hugeint_cast_from_floating_bounds.test",
       "steps": 94,
       "queries": 30
+    },
+    {
+      "name": "test_hugeint_conversion.test",
+      "steps": 61,
+      "queries": 17
     },
     {
       "name": "test_ilike.test",
@@ -307,9 +372,19 @@
       "queries": 1
     },
     {
+      "name": "test_is_null.test",
+      "steps": 4,
+      "queries": 2
+    },
+    {
       "name": "test_jaccard.test",
       "steps": 32,
       "queries": 20
+    },
+    {
+      "name": "test_least_greatest.test",
+      "steps": 36,
+      "queries": 30
     },
     {
       "name": "test_levenshtein.test",
@@ -375,6 +450,11 @@
       "name": "test_right.test",
       "steps": 43,
       "queries": 20
+    },
+    {
+      "name": "test_scalar_executor.test",
+      "steps": 7,
+      "queries": 5
     },
     {
       "name": "test_scalar_projection.test",
@@ -467,6 +547,11 @@
       "queries": 23
     },
     {
+      "name": "test_uhugeint_auto_cast.test",
+      "steps": 4,
+      "queries": 4
+    },
+    {
       "name": "test_uhugeint_conversion.test",
       "steps": 68,
       "queries": 14
@@ -487,6 +572,11 @@
       "queries": 1
     },
     {
+      "name": "test_uuid_uhugeint_cast.test",
+      "steps": 14,
+      "queries": 10
+    },
+    {
       "name": "test_varchar_bignum_unhappy.test",
       "steps": 53,
       "queries": 20
@@ -500,6 +590,11 @@
       "name": "test_zonemap_segment.test",
       "steps": 25,
       "queries": 16
+    },
+    {
+      "name": "uhugeint_literal.test",
+      "steps": 4,
+      "queries": 4
     },
     {
       "name": "uhugeint_multiply.test",

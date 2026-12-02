@@ -912,26 +912,28 @@ and `true`/`false` are the same answer), matching DuckDB's own runner
 (`test/sqlite/result_helper.cpp`). Eight false mismatches disappeared; no file became ingestable
 because of it, so it did not move the corpus. The whitebox test pins the rule.
 
-## Third round: the template-placeholder defect (2026-12-02)
+## Third expansion: the template-placeholder defect, and 104 -> 123 files (2026-12-02)
 
-Re-auditing the 93 candidate files round 2 left out exposed a **harness defect** in the corpus,
-not a corpus question: 27 of the 31 `parse: unexpected character '{'` refusals were unsubstituted
-template placeholders -- `{type}`, `{FUN}`, `{val}`, `{datatype}` -- copied out of a
-`loop`/`foreach` body. DuckDB's runner expands a loop by substituting `{name}` in the statement
-text once per iteration (`LoopReplacement` in `test/sqlite/sqllogic_test_runner.cpp`); the
-generator had copied the template line, so the engine was asked a question no engine can answer,
-and the refusal was counted as a missing feature. **This correction moves a published number**:
-the `parse: unexpected character '{'` root cause in `docs/UNSUPPORTED.md` was published as 31
-cases and is now 4. The other 27 were never real refusals, and never real steps.
+The third round re-audited the 93 candidate files round 2 left out (66 mismatching, 27 clean with
+no PASS). The audit exposed a **harness defect** in the corpus, not a corpus question: 27 of the
+31 `parse: unexpected character '{'` refusals were unsubstituted template placeholders --
+`{type}`, `{FUN}`, `{val}`, `{datatype}` -- copied out of a `loop`/`foreach` body. DuckDB's runner
+expands a loop by substituting `{name}` in the statement text once per iteration
+(`LoopReplacement` in `test/sqlite/sqllogic_test_runner.cpp`); the generator had copied the
+template line, so the engine was asked a question no engine can answer and the refusal was
+counted as a missing feature. **This correction moves a published number**: the
+`parse: unexpected character '{'` root cause in `docs/UNSUPPORTED.md` was published as 31 cases
+and is now 4. The 27 cases were never real refusals; they were never real steps either.
 
 `scripts/generate_slt_corpus.py` now expands `loop name start end` (`start .. end-1`) and
 `foreach name v1 v2 ...` (comma tuples included) the way the runner does, and keeps an
 unexpandable loop -- a `<alltypes>`-style collection token, an `!` removal, a variable reference
 -- as SKIP steps carrying the reason, because that value list lives in DuckDB's runner source and
-not in the file. No placeholder reaches the engine: the only `{...}` left in the generated corpus
-is `format('{L}', 123456789)`, which is a string literal upstream too.
+not in the file. No placeholder reaches the engine: the only `{...}` left in the generated
+corpus is `format('{L}', 123456789)`, which is a string literal upstream too. Expansion is
+measured on its own, with no new files:
 
-| Metric | Before (104 files) | After (104 files) |
+| Metric | Before (104 files) | After expansion (104 files) |
 |---|---|---|
 | SQLLogicTest judged | 1995 | 2123 |
 | PASS | 1341 | 1419 |
@@ -950,3 +952,35 @@ iterations stay unjudged through an explicit `LOOP_HOLDS` entry in the generator
 handoff and emits counted SKIP steps, because a mismatch is a defect rather than a tolerance.
 The first iteration -- the coverage the corpus already had -- still runs, so the hold cannot lose
 a step that was previously judged.
+
+The 19 files that now audit clean with at least one PASS are ingested through the same provenance,
+hash and append-only guards. `float_integer_cast.test` alone contributes 77 passes (the loop
+over integer widths is the file's method, and it was previously collapsed into one template
+line); `test_hugeint_conversion.test` contributes 39. The four "rowid" files the previous section
+recorded as not ingestable now audit clean and are ingested: their rowid steps are honest
+refusals, and the rest of each file passes, so the earlier note is superseded rather than
+forgotten.
+
+| Outcome | Files |
+|---|---|
+| re-audited | 93 |
+| ingested (mismatch 0, >= 1 PASS) | 19 |
+| clean but no PASS (nothing to evidence) | 26 |
+| still mismatching (excluded) | 48 |
+
+| Metric | Before (104 files) | After (123 files) |
+|---|---|---|
+| SQLLogicTest judged | 2123 | 2475 |
+| PASS | 1419 | 1610 |
+| MISMATCH | 0 | 0 |
+| UNSUPPORTED | 704 | 865 |
+| SKIP | 965 | 1106 |
+| Compatibility (PASS / judged) | 66.8% | 65.1% |
+| Execution (judged / steps) | 68.8% | 69.1% |
+| Recorded regression corpus | 71/71 | 71/71 |
+
+The compatibility dip is the honest measurement of 161 newly judged refusals in the new files:
+the engine still does not implement UHUGEINT/BIGNUM arithmetic, DECIMAL range checks, interval
+parsing, or much of the string family, and a refusal is not a pass. The 48 files that still
+mismatch are the round-2 defect classes plus the newly exposed alias defect; they stay out, and
+none of their expectations was edited.
