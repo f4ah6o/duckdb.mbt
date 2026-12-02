@@ -209,10 +209,7 @@ fn trim_spaces(text : String) -> String {
 ///
 /// `max_digits` bounds the literal before any power of ten is built: a decimal integer with
 /// more digits than the destination type can hold is out of range, not a huge allocation.
-fn integer_from_decimal_text(
-  text : String,
-  max_digits : Int32,
-) -> @big.BigInt? {
+fn integer_from_decimal_text(text : String, max_digits : Int32) -> @big.BigInt? {
   match parse_decimal_parts(text) {
     None => None
     Some((negative, digits, power)) => {
@@ -323,3 +320,54 @@ fn binary_digit_value(c : Char) -> Int32? {
   }
 }
 
+///|
+/// -2^127: HUGEINT's minimum.
+fn hugeint_min_value() -> @big.BigInt {
+  @big.BigInt::from_int64(1L).shl(127).neg()
+}
+
+///|
+/// The exact unscaled integer of a decimal text at `scale`, or `None` when the text is not a
+/// number or the value does not fit `width` digits.
+///
+/// The rounding is half away from zero and it is applied exactly: `'2.345'::DECIMAL(10,2)` is
+/// 2.35 and `'2.344'` is 2.34, decided on the digits the user wrote rather than on a double.
+/// `'1e-9999'` is 0 (the value is far below the last representable digit) while an exponent
+/// outside Int32 is not a number DuckDB accepts and is refused.
+fn decimal_unscaled_from_text(
+  text : String,
+  width : Int32,
+  scale : Int32,
+) -> @big.BigInt? {
+  match parse_decimal_parts(text) {
+    None => None
+    Some((negative, digits, power)) => {
+      let mut magnitude = @big.BigInt::from_int64(0L)
+      if !digits.is_zero() {
+        let target_power = power.to_int64() + scale.to_int64()
+        if target_power >= 0 {
+          if target_power > 2147483647L {
+            return None
+          }
+          let shift = target_power.to_int()
+          if decimal_digit_count(digits) + shift > width {
+            return None
+          }
+          magnitude = digits.mul(pow10_decimal(shift))
+        } else {
+          let shift = -target_power
+          if shift > (decimal_digit_count(digits) + 1).to_int64() {
+            // |value| is below half of the last representable digit, so it rounds to zero.
+            magnitude = @big.BigInt::from_int64(0L)
+          } else {
+            magnitude = bigint_of_scaled_rounded(digits, shift.to_int())
+          }
+        }
+      }
+      if decimal_digit_count(magnitude) > width {
+        return None
+      }
+      Some(if negative { magnitude.neg() } else { magnitude })
+    }
+  }
+}

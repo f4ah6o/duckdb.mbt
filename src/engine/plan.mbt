@@ -180,7 +180,7 @@ fn contains_unnest(expr : Expr) -> Bool {
     }
     Unary(operand~, ..) => contains_unnest(operand)
     Binary(left~, right~, ..) => contains_unnest(left) || contains_unnest(right)
-    Cast(expr~, ..) => contains_unnest(expr)
+    Cast(expr~, ..) | TryCast(expr~, ..) => contains_unnest(expr)
     IsNull(expr~, ..) => contains_unnest(expr)
     IsDistinct(expr~, other~, ..) =>
       contains_unnest(expr) || contains_unnest(other)
@@ -1161,6 +1161,8 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
         right=expr_without_qualifiers(right),
       )
     Cast(expr~, target~) => Cast(expr=expr_without_qualifiers(expr), target~)
+    TryCast(expr~, target~) =>
+      TryCast(expr=expr_without_qualifiers(expr), target~)
     IsNull(expr~, negated~) =>
       IsNull(expr=expr_without_qualifiers(expr), negated~)
     IsDistinct(expr~, other~, negated~) =>
@@ -1252,7 +1254,7 @@ fn expr_mentions_column(expr : Expr, name : String) -> Bool {
     Unary(operand~, ..) => expr_mentions_column(operand, name)
     Binary(left~, right~, ..) =>
       expr_mentions_column(left, name) || expr_mentions_column(right, name)
-    Cast(expr~, ..) => expr_mentions_column(expr, name)
+    Cast(expr~, ..) | TryCast(expr~, ..) => expr_mentions_column(expr, name)
     IsNull(expr~, ..) => expr_mentions_column(expr, name)
     IsDistinct(expr~, other~, ..) =>
       expr_mentions_column(expr, name) || expr_mentions_column(other, name)
@@ -1334,6 +1336,8 @@ fn substitute_select_aliases(
       )
     Cast(expr~, target~) =>
       Cast(expr=substitute_select_aliases(expr, aliases), target~)
+    TryCast(expr~, target~) =>
+      TryCast(expr=substitute_select_aliases(expr, aliases), target~)
     IsNull(expr~, negated~) =>
       IsNull(expr=substitute_select_aliases(expr, aliases), negated~)
     IsDistinct(expr~, other~, negated~) =>

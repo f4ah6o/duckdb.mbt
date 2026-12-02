@@ -63,6 +63,8 @@ fn exprs_equivalent(left : Expr, right : Expr) -> Bool {
       a == b && exprs_equivalent(la, lb) && exprs_equivalent(ra, rb)
     (Cast(expr=a, target=ta), Cast(expr=b, target=tb)) =>
       ta == tb && exprs_equivalent(a, b)
+    (TryCast(expr=a, target=ta), TryCast(expr=b, target=tb)) =>
+      ta == tb && exprs_equivalent(a, b)
     (IsNull(expr=a, negated=na), IsNull(expr=b, negated=nb)) =>
       na == nb && exprs_equivalent(a, b)
     (

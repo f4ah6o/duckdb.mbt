@@ -91,6 +91,8 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
         right=resolve_sequence_expr(db, right),
       )
     Cast(expr~, target~) => Cast(expr=resolve_sequence_expr(db, expr), target~)
+    TryCast(expr~, target~) =>
+      TryCast(expr=resolve_sequence_expr(db, expr), target~)
     IsDistinct(expr~, other~, negated~) =>
       IsDistinct(
         expr=resolve_sequence_expr(db, expr),

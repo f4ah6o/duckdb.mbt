@@ -50,6 +50,19 @@ pub fn binary_result_type(
       }
     Add | Subtract | Multiply | Divide | IntDivide | Modulo =>
       if left.is_numeric() && right.is_numeric() {
+        // A DECIMAL operand with a non-floating partner fixes the result type by DuckDB's
+        // documented width/scale rules. The VALUE arithmetic is still refused at evaluation
+        // (see eval_arith_scalar); deciding the TYPE here keeps `typeof(decimal_expr)` -- which
+        // the binder folds from the type it just computed -- from naming a type DuckDB would not.
+        if (left is Decimal(_, _) || right is Decimal(_, _)) &&
+          !left.is_floating() &&
+          !right.is_floating() {
+          match op {
+            Add | Subtract | Multiply | Modulo =>
+              return decimal_arithmetic_type(op, left, right)
+            _ => ()
+          }
+        }
         // DuckDB's `/` always produces a floating result; the integer-preserving
         // division operator is a separate feature scheduled for P2.
         if op == Divide {
@@ -97,14 +110,35 @@ fn binary_result_type_exprs(
   right : Expr,
   right_type : LogicalType,
 ) -> LogicalType raise EngineError {
+  binary_result_type_with_literals(
+    op,
+    left_type,
+    integer_literal_is_unsigned(left),
+    right_type,
+    integer_literal_is_unsigned(right),
+  )
+}
+
+///|
+/// The binary result type, with only the operand LITERALNESS known.
+///
+/// The binder has bound expressions rather than expressions, so the literal flag is passed in
+/// instead of re-deriving it from an Expr; both callers share the one rule.
+fn binary_result_type_with_literals(
+  op : BinaryOp,
+  left_type : LogicalType,
+  left_is_unsigned_literal : Bool,
+  right_type : LogicalType,
+  right_is_unsigned_literal : Bool,
+) -> LogicalType raise EngineError {
   let arithmetic = match op {
     Add | Subtract | Multiply | Divide | IntDivide | Modulo => true
     _ => false
   }
-  if arithmetic && left_type == UHugeInt && integer_literal_is_unsigned(right) {
+  if arithmetic && left_type == UHugeInt && right_is_unsigned_literal {
     return UHugeInt
   }
-  if arithmetic && right_type == UHugeInt && integer_literal_is_unsigned(left) {
+  if arithmetic && right_type == UHugeInt && left_is_unsigned_literal {
     return UHugeInt
   }
   binary_result_type(op, left_type, right_type)
@@ -389,7 +423,7 @@ pub fn infer_expr_type(
       }
     IsNull(..) => Boolean
     IsDistinct(..) => Boolean
-    Cast(target~, ..) => target
+    Cast(target~, ..) | TryCast(target~, ..) => target
     Unary(op~, operand~) => {
       let inner = infer_expr_type(rel, operand)
       if op == Not {
@@ -437,6 +471,8 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
     ListLiteral(..) =>
       eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
     IsDistinct(..) =>
+      eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
+    TryCast(..) =>
       eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
     Literal(value~, logical_type~) => {
       let type_ = if logical_type == Null {
@@ -614,4 +650,61 @@ fn uhugeint_arithmetic_checked(
     )
   }
   value
+}
+
+///|
+/// The DECIMAL result type of an arithmetic operator, from DuckDB's width/scale rules.
+///
+/// Oracle-checked against 2.0.1:
+/// - addition and subtraction: scale = max(s1,s2), width = max(w1-s1, w2-s2) + scale + 1;
+/// - modulo: the same, without the carry digit;
+/// - multiplication: scale = s1+s2, width = w1+w2, and a scale above 38 is an out-of-range
+///   error rather than a clamped result;
+/// - every width is capped at 38, and an integer operand counts as its DECIMAL width
+///   (TINYINT 3, SMALLINT 5, INTEGER 10, BIGINT 19, HUGEINT/UHUGEINT 38 at scale 0).
+fn decimal_arithmetic_type(
+  op : BinaryOp,
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType raise EngineError {
+  let (w1, s1) = decimal_operand_size(left)
+  let (w2, s2) = decimal_operand_size(right)
+  let scale = if s1 > s2 { s1 } else { s2 }
+  let integer_digits = if w1 - s1 > w2 - s2 { w1 - s1 } else { w2 - s2 }
+  match op {
+    Multiply => {
+      let product_scale = s1 + s2
+      if product_scale > 38 {
+        raise EngineError::InvalidInput(
+          message="needed scale " +
+            product_scale.to_string() +
+            " to represent the multiplication exactly; DECIMAL supports at most 38",
+        )
+      }
+      let width = w1 + w2
+      Decimal(if width > 38 { 38 } else { width }, product_scale)
+    }
+    Modulo => {
+      let width = integer_digits + scale
+      Decimal(if width > 38 { 38 } else { width }, scale)
+    }
+    _ => {
+      let width = integer_digits + scale + 1
+      Decimal(if width > 38 { 38 } else { width }, scale)
+    }
+  }
+}
+
+///|
+/// A numeric logical type's DECIMAL shape for the arithmetic width rules.
+fn decimal_operand_size(type_ : LogicalType) -> (Int32, Int32) {
+  match type_ {
+    Decimal(width, scale) => (width, scale)
+    TinyInt => (3, 0)
+    SmallInt => (5, 0)
+    Integer => (10, 0)
+    BigInt => (19, 0)
+    HugeInt | UHugeInt => (38, 0)
+    _ => (38, 0)
+  }
 }

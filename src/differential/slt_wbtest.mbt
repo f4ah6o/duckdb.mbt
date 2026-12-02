@@ -343,10 +343,43 @@ test "sqllogictest: ingested files are classified" {
   // tests). The three approx_top_k mismatches a first attempt produced were this landing's own
   // defect -- a masking error in the floating-point-to-integer rounder that turned every
   // [0.5,1) value into 0.5 -- and are fixed, not hidden: mismatch is 0.
+  //
+  // THE MOVE TO 1238/1995 (pass 1238, mismatch 0, unsupported 757, skip 908) IS THE TEXT AND
+  // TYPE CASTS: VARCHAR -> DECIMAL and VARCHAR -> HUGEINT, DOUBLE/FLOAT -> HUGEINT, TRY_CAST,
+  // and the DECIMAL arithmetic RESULT TYPE rule.
+  //  - VARCHAR -> DECIMAL parses DuckDB's numeric grammar (leading/trailing spaces, sign, a
+  //    point with digits on either side, an exponent) and rounds half AWAY from zero at the
+  //    destination scale on the digits the user wrote; the width is the destination's, counted
+  //    after the exponent moves the point (0.92e19 is DECIMAL(19,0) but not DECIMAL(17,0)).
+  //    An empty or sign-only string, a second point, a comma, or a value needing more integer
+  //    digits than the width allows is a conversion error, never a truncated answer.
+  //  - VARCHAR -> HUGEINT is the same grammar plus the 0x/0b integer notation, rounded half
+  //    away from zero and range-checked exactly.
+  //  - DOUBLE/FLOAT -> HUGEINT/UHUGEINT rounds half to EVEN, taken exactly from the IEEE bits
+  //    (1e30 is 1000000000000000019884624838656, not 10^30) and then range-checked; the same
+  //    rounder now backs DOUBLE -> BIGINT, which fixes 2.5 -> 2 (it answered 3).
+  //  - TRY_CAST answers NULL where the CONVERSION fails and still refuses a cast the engine
+  //    has no rule for, because DuckDB's TRY_CAST suppresses a cast failure, not a binder one.
+  //  - The DECIMAL arithmetic result type obeys DuckDB's width/scale rule, which was required
+  //    to keep mismatch at 0: once the casts started working, typeof(decimal arithmetic) became
+  //    reachable and the old operand-width promotion named DECIMAL(4,2) for a product DuckDB
+  //    types DECIMAL(5,2). Values are still refused ("arithmetic over HUGEINT or DECIMAL").
+  // Before: pass 1185, unsupported 796, skip 922, judged 1981. After: pass 1238, unsupported
+  // 757, skip 908, judged 1995. mismatch stayed 0.
+  //
+  // The skip count moves because 16 steps of decimal_arithmetic.test were skipped behind
+  // `state diverged: INSERT INTO decimals VALUES ('0.1'), ('0.2');`: the INSERT itself refused,
+  // so the rest of the file was not evidence. It now runs; 12 of those steps are honest
+  // refusals for DECIMAL value arithmetic.
+  //
+  // Still refused inside these buckets, by name: DECIMAL value arithmetic (28 steps, its own
+  // task), decimal division (31, deferred), DECIMAL modulo (6), OVERLAY (29 of the remaining
+  // "parse: expected )"), the `||` operator (12, which is why two cast_sign_only_whitespace
+  // steps still refuse), TRY(expr) (2), printf/format (2), and BIGNUM (20).
   inspect(
     report.passed,
     content=(
-      #|1185
+      #|1238
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -366,13 +399,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|796
+      #|757
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|922
+      #|908
     ),
   )
   println(

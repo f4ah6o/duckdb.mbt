@@ -775,12 +775,51 @@ fn cast_to_hugeint(value : Scalar) -> Scalar raise EngineError {
       } else {
         HugeInt(v)
       }
+    // A floating source rounds half to EVEN and is range-checked against [-2^127, 2^127-1]:
+    // 2^127 itself is one above HUGEINT's maximum and is a conversion error, while the largest
+    // DOUBLE below it converts exactly (oracle-checked, test_hugeint_cast_from_floating_bounds).
+    Float(f) => HugeInt(checked_hugeint_of_double(Float::to_double(f)))
+    Double(d) => HugeInt(checked_hugeint_of_double(d))
+    Decimal(unscaled, scale) =>
+      HugeInt(checked_hugeint_size(bigint_of_scaled_rounded(unscaled, scale)))
+    String(text) =>
+      match integer_from_prefixed_text(text) {
+        Some(v) => HugeInt(checked_hugeint_size(v))
+        None =>
+          match integer_from_decimal_text(text, 39) {
+            Some(v) => HugeInt(checked_hugeint_size(v))
+            None =>
+              raise EngineError::Conversion(
+                message="Could not convert string '" + text + "' to HUGEINT",
+              )
+          }
+      }
     _ =>
       raise EngineError::NotSupported(
         feature="CAST to HUGEINT from this type",
-        detail="only integral sources are converted exactly; scale and rounding rules are pending",
+        detail="only numeric, text and decimal sources are converted exactly",
       )
   }
+}
+
+///|
+/// Check a value against HUGEINT's range, -2^127 .. 2^127-1, and return it.
+fn checked_hugeint_size(value : @big.BigInt) -> @big.BigInt raise EngineError {
+  if value.compare(hugeint_min_value()) < 0 ||
+    value.compare(hugeint_max_value()) > 0 {
+    raise EngineError::Conversion(
+      message="value " +
+        value.to_string() +
+        " is out of range for the destination type HUGEINT",
+    )
+  }
+  value
+}
+
+///|
+/// The exact integer a DOUBLE denotes, rounded half to even, checked against HUGEINT's range.
+fn checked_hugeint_of_double(value : Double) -> @big.BigInt raise EngineError {
+  checked_hugeint_size(bigint_of_double_rounded(value))
 }
 
 ///|
@@ -825,10 +864,28 @@ fn cast_to_decimal(
           )
         }
       }
+    // A text source parses DuckDB's numeric grammar and rounds half away from zero at the
+    // destination scale, exactly: 2.345 at scale 2 is 2.35, not 2.34 and not a floating
+    // approximation of either. A value that needs more integer digits than the width allows, or
+    // that is not a number at all, is a conversion error rather than a truncated answer.
+    String(text) =>
+      match decimal_unscaled_from_text(text, width, scale) {
+        Some(unscaled) => Decimal(unscaled, scale)
+        None =>
+          raise EngineError::Conversion(
+            message="Could not convert string '" +
+              text +
+              "' to DECIMAL(" +
+              width.to_string() +
+              "," +
+              scale.to_string() +
+              ")",
+          )
+      }
     _ =>
       raise EngineError::NotSupported(
         feature="CAST to DECIMAL from this type",
-        detail="only integral and decimal sources are converted exactly",
+        detail="only integral, decimal and text sources are converted exactly",
       )
   }
 }

@@ -1151,14 +1151,18 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       ignore(p.bump())
       Literal(value=Scalar::Null, logical_type=LogicalType::Null)
     }
-    "cast" => {
+    "cast" | "try_cast" => {
       ignore(p.bump())
       p.expect_kind(LParen, "(")
       let expr = parse_expr(p)
       p.expect_keyword("as")
       let target = parse_type(p)
       p.expect_kind(RParen, ")")
-      Cast(expr~, target~)
+      if lower == "try_cast" {
+        TryCast(expr~, target~)
+      } else {
+        Cast(expr~, target~)
+      }
     }
     "date" | "timestamp" => {
       ignore(p.bump())

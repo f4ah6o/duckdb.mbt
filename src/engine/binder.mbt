@@ -21,6 +21,8 @@ pub(all) enum BoundExpr {
   BUnary(UnaryOp, BoundExpr, LogicalType)
   BBinary(BinaryOp, BoundExpr, BoundExpr, LogicalType)
   BCast(BoundExpr, LogicalType)
+  /// `TRY_CAST`: a cast that answers NULL where the conversion fails.
+  BTryCast(BoundExpr, LogicalType)
   BIsNull(BoundExpr, Bool)
   /// `a IS [NOT] DISTINCT FROM b`. The flag is true for the NOT spelling, matching IsNull's.
   BIsDistinct(BoundExpr, BoundExpr, Bool)
@@ -66,6 +68,7 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BUnary(_, _, type_) => type_
     BBinary(_, _, _, type_) => type_
     BCast(_, type_) => type_
+    BTryCast(_, type_) => type_
     BIsNull(_, _) => Boolean
     BIsDistinct(_, _, _) => Boolean
     BNullIf(_, _, type_) => type_
@@ -123,18 +126,25 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
     Binary(op~, left~, right~) => {
       let l = bind_expr(schema, left)
       let r = bind_expr(schema, right)
-      // Coerce first and take the result type from the COERCED operands: an untyped integer
-      // literal beside an UHUGEINT is cast to UHUGEINT, so the operator's result type must be
-      // read from the cast operands rather than from the literal's own INTEGER type.
-      let (left, right) = coerce_pair(op, l, r)
-      let result_type = binary_result_type(
+      // The result type is read from the ORIGINAL operand types plus one fact the types cannot
+      // carry: whether an operand is an untyped integer literal. An untyped integer literal
+      // beside an UHUGEINT keeps the UHUGEINT type (`'340...'::UHUGEINT + 1` is exact) while a
+      // typed INTEGER operand widens the pair to DOUBLE. DECIMAL operands are likewise NOT
+      // coerced to each other before the result type is decided: DuckDB's width/scale rule
+      // combines the two original widths, so coercing 0.1::DECIMAL(2,1) and 10.0::DECIMAL(3,1)
+      // to one of them first would report DECIMAL(4,2) instead of DECIMAL(5,2).
+      let result_type = binary_result_type_with_literals(
         op,
-        left.bound_type(),
-        right.bound_type(),
+        l.bound_type(),
+        unsigned_integer_literal(l),
+        r.bound_type(),
+        unsigned_integer_literal(r),
       )
+      let (left, right) = coerce_pair(op, l, r)
       BBinary(op, left, right, result_type)
     }
     Cast(expr~, target~) => BCast(bind_expr(schema, expr), target)
+    TryCast(expr~, target~) => BTryCast(bind_expr(schema, expr), target)
     IsNull(expr~, negated~) => BIsNull(bind_expr(schema, expr), negated)
     IsDistinct(expr~, other~, negated~) => {
       let l = bind_expr(schema, expr)
@@ -848,6 +858,27 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       }
       column_from_scalars(target, values)
     }
+    BTryCast(inner, target) => {
+      let column = eval_bound(rel, inner)
+      let inner_type = column.logical_type
+      let values : Array[Scalar] = []
+      for i = 0; i < rel.row_count; i = i + 1 {
+        // Only a CONVERSION failure becomes NULL. A construct the engine does not implement is
+        // still refused: DuckDB's TRY_CAST suppresses a cast failure, never a binder error, and
+        // answering NULL for an unimplemented cast would dress a missing feature as a value.
+        let converted : Scalar? = Some(
+          cast_scalar(column.value_at(i), inner_type, target),
+        ) catch {
+          EngineError::Conversion(_) => None
+          error => raise error
+        }
+        match converted {
+          Some(value) => values.push(value)
+          None => values.push(Scalar::Null)
+        }
+      }
+      column_from_scalars(target, values)
+    }
     BUnary(op, operand, type_) => {
       let column = eval_bound(rel, operand)
       let values : Array[Scalar] = []
@@ -939,6 +970,19 @@ fn coerce_pair(
   }
   if rt == UHugeInt && unsigned_integer_literal(l) {
     return (BCast(l, UHugeInt), r)
+  }
+  // DECIMAL arithmetic is decided by DuckDB's width/scale rule from the ORIGINAL operand
+  // types, not by casting the pair to one common type; leave the operands alone. A floating
+  // partner is excluded because a DECIMAL mixed with FLOAT/DOUBLE really does widen to it.
+  let decimal_arithmetic = match op {
+    Add | Subtract | Multiply | Modulo => true
+    _ => false
+  }
+  if decimal_arithmetic &&
+    !lt.is_floating() &&
+    !rt.is_floating() &&
+    (lt is Decimal(_, _) || rt is Decimal(_, _)) {
+    return (l, r)
   }
   let common = match op {
     Divide => (Double : LogicalType)
@@ -1114,7 +1158,7 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
     BUnary(_, inner, _) => inner.contains_sequence()
     BBinary(_, left, right, _) =>
       left.contains_sequence() || right.contains_sequence()
-    BCast(inner, _) => inner.contains_sequence()
+    BCast(inner, _) | BTryCast(inner, _) => inner.contains_sequence()
     BIsNull(inner, _) => inner.contains_sequence()
     BIsDistinct(left, right, _) =>
       left.contains_sequence() || right.contains_sequence()
