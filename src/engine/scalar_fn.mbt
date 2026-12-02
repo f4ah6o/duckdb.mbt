@@ -661,6 +661,39 @@ fn scalar_type_for_call(
       }
       Boolean
     }
+    // `list_intersect`/`array_intersect`: one template `(T[], T[]) -> T[]`, so the element
+    // types must be deducible to one type exactly as they are for list_has_any/list_has_all.
+    "list_intersect" | "array_intersect" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message=name + " takes exactly two list arguments",
+        )
+      }
+      let ok = match (arg_types[0], arg_types[1]) {
+        (List(left), List(right)) => list_has_element_types_ok(left, right)
+        (List(_), Null) | (Null, List(_)) | (Null, Null) => true
+        _ => false
+      }
+      if !ok {
+        raise EngineError::Binder(
+          message="Cannot deduce template type for " + name,
+        )
+      }
+      match (arg_types[0], arg_types[1]) {
+        (List(left), List(right)) => {
+          let inner = if left == LogicalType::Null {
+            right
+          } else if right == LogicalType::Null || left == right {
+            left
+          } else {
+            promote_numeric(left, right)
+          }
+          List(inner)
+        }
+        (List(inner), Null) | (Null, List(inner)) => List(inner)
+        _ => List(LogicalType::Null)
+      }
+    }
     "concat" => Varchar
     // TRIM/LTRIM/RTRIM take one VARCHAR, or a VARCHAR and a VARCHAR set of characters.
     // DuckDB 2.0.1 does not implicitly cast any of them.
@@ -1392,6 +1425,7 @@ fn scalar_apply_typed(
           Scalar::Bool(list_has_apply(true, left, right))
         _ => Scalar::Null
       }
+    "list_intersect" | "array_intersect" => list_intersect_apply(args)
     "nextval" | "currval" =>
       // Unreachable through the engine, which resolves these calls before evaluation; kept so a
       // direct caller of this registry gets a refusal instead of a value with no state behind it.

@@ -124,6 +124,84 @@ test "list_has: element semantics" {
 }
 
 ///|
+/// Render a `list_intersect` result as canonical text, or `ERR` when the call refuses.
+fn list_intersect_text(args : Array[Scalar]) -> String {
+  try {
+    let value = scalar_apply_typed(
+      "list_intersect",
+      args,
+      LogicalType::List(LogicalType::Integer),
+    )
+    value.to_canonical_string()
+  } catch {
+    _ => "ERR"
+  }
+}
+
+///|
+/// `list_intersect`/`array_intersect`, pinned against the 2.0.1 oracle.
+///
+/// The order is the SECOND list's, not a sort; a NULL element never matches and is never
+/// emitted; a NULL first list answers NULL while a NULL second list answers the empty list.
+test "list_intersect: order and NULL rules" {
+  inspect(
+    list_intersect_text([
+      Scalar::List(list_has_ints([1L, 2L, 3L])),
+      Scalar::List(list_has_ints([2L, 3L, 4L])),
+    ]),
+    content="[2, 3]",
+  )
+  // The result follows the second list's order, which is not sorted.
+  inspect(
+    list_intersect_text([
+      Scalar::List(list_has_ints([1L, 2L, 3L])),
+      Scalar::List(list_has_ints([3L, 1L, 2L])),
+    ]),
+    content="[3, 1, 2]",
+  )
+  // A repeated element in the second list is emitted once.
+  inspect(
+    list_intersect_text([
+      Scalar::List(list_has_ints([1L, 2L, 3L])),
+      Scalar::List(list_has_ints([2L, 2L, 3L, 3L])),
+    ]),
+    content="[2, 3]",
+  )
+  // NULL never matches anything, including another NULL.
+  inspect(
+    list_intersect_text([
+      Scalar::List([Scalar::Null, Scalar::Int(1L)]),
+      Scalar::List([Scalar::Int(1L), Scalar::Null]),
+    ]),
+    content="[1]",
+  )
+  // A NULL FIRST list answers NULL; a NULL SECOND list answers the empty list.
+  inspect(
+    list_intersect_text([Scalar::Null, Scalar::List(list_has_ints([1L, 2L]))]),
+    content="NULL",
+  )
+  inspect(
+    list_intersect_text([Scalar::List(list_has_ints([1L, 2L])), Scalar::Null]),
+    content="[]",
+  )
+  inspect(list_intersect_text([Scalar::Null, Scalar::Null]), content="NULL")
+  // Nested lists are compared structurally.
+  inspect(
+    list_intersect_text([
+      Scalar::List([
+        Scalar::List(list_has_ints([1L, 2L])),
+        Scalar::List(list_has_ints([3L])),
+      ]),
+      Scalar::List([
+        Scalar::List(list_has_ints([3L])),
+        Scalar::List(list_has_ints([1L, 2L])),
+      ]),
+    ]),
+    content="[[3], [1, 2]]",
+  )
+}
+
+///|
 /// The binder rules: exactly two lists, and element types that can be deduced to one.
 fn list_has_bind_text(types : Array[LogicalType]) -> String {
   let outcome = Some(scalar_type("list_has_any", types)) catch { _ => None }
