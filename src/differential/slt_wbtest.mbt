@@ -434,10 +434,15 @@ test "sqllogictest: ingested files are classified" {
   // refused now pass (5 LIST_VALUE, 4 LIST_WHERE), and `[[1], [NULL]]` is INTEGER[][] instead of
   // a mixed-type refusal. The tenth former list-functions case, `string_split`, stays refused.
   // Before: pass 1341, mismatch 0, unsupported 654, skip 908 (judged 1995).
+  //
+  // The move to 1357/1995 (pass 1357, mismatch 0, unsupported 638, skip 908) is UTINYINT,
+  // USMALLINT, UINTEGER and UBIGINT as real logical types: all 7 `parse: unknown type name`
+  // steps in test_printf and test_format_extensions now pass (4 uppercase, 3 lowercase).
+  // Before: pass 1350, mismatch 0, unsupported 645, skip 908 (judged 1995).
   inspect(
     report.passed,
     content=(
-      #|1350
+      #|1357
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -457,7 +462,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|645
+      #|638
     ),
   )
   inspect(

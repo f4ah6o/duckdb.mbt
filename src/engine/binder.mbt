@@ -282,6 +282,31 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
               ),
               Boolean,
             )
+          // The unsigned types use their own maximum as the sentinel, oracle-checked:
+          // is_histogram_other_bin(255::UTINYINT) is true.
+          UTinyInt =>
+            BBinary(Eq, inner, BLiteral(Scalar::Int(255L), UTinyInt), Boolean)
+          USmallInt =>
+            BBinary(
+              Eq,
+              inner,
+              BLiteral(Scalar::Int(65535L), USmallInt),
+              Boolean,
+            )
+          UInteger =>
+            BBinary(
+              Eq,
+              inner,
+              BLiteral(Scalar::Int(4294967295L), UInteger),
+              Boolean,
+            )
+          UBigInt =>
+            BBinary(
+              Eq,
+              inner,
+              BLiteral(Scalar::UHugeInt(ubigint_max_value()), UBigInt),
+              Boolean,
+            )
           Decimal(width, scale) => {
             // The sentinel of DECIMAL(p,s) is the largest value the precision can hold: p
             // nines, read at scale s (DuckDB answers true for 999.9::DECIMAL(4,1)).
@@ -889,6 +914,14 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       column_from_scalars(target, values)
     }
     BUnary(op, operand, type_) => {
+      // DuckDB refuses to negate an unsigned value even when it is zero: the result would leave
+      // the type's range, and there is no negative zero in an integer type. This is a value
+      // error (InvalidInput), not a missing feature.
+      if op == Negate && is_unsigned_type(type_) {
+        raise EngineError::InvalidInput(
+          message="out of range: negation of an unsigned value",
+        )
+      }
       let column = eval_bound(rel, operand)
       let values : Array[Scalar] = []
       for i = 0; i < rel.row_count; i = i + 1 {

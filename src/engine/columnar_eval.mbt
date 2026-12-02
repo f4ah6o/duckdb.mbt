@@ -14,6 +14,12 @@ fn binary_column_fast(
   left : Column,
   right : Column,
 ) -> Column? raise EngineError {
+  // An unsigned width is never computed by the typed integer path: that path returns an INTEGER
+  // column with the raw 64-bit result, while UINT8/UINT16/UINT32 arithmetic must be range-checked
+  // against its own width and keep its own type. The generic path below owns those rules.
+  if is_unsigned_type(left.logical_type) || is_unsigned_type(right.logical_type) {
+    return None
+  }
   match (left.kind, right.kind) {
     (Flat(ColumnData::Int32(a)), Flat(ColumnData::Int32(b))) =>
       if integer_op_supported(op) {

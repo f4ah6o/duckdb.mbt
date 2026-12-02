@@ -316,9 +316,13 @@ pub fn LogicalPlan::describe(Self) -> String
 pub(all) enum LogicalType {
   Boolean
   TinyInt
+  UTinyInt
   SmallInt
+  USmallInt
   Integer
+  UInteger
   BigInt
+  UBigInt
   HugeInt
   UHugeInt
   Decimal(Int32, Int32)
