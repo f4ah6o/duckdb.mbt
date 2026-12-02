@@ -6,234 +6,16 @@
   },
   "corpus": {
     "files": 123,
-    "judged": 2524,
-    "pass": 2228,
+    "judged": 2587,
+    "pass": 2396,
     "mismatch": 0,
-    "unsupported": 296,
-    "skip": 1057
+    "unsupported": 191,
+    "skip": 994
   },
   "rootCauses": [
     {
-      "feature": "scalar function: regex",
-      "casesUnlocked": 52,
-      "files": [
-        "regex_extract.test",
-        "regex_single_byte.test"
-      ],
-      "cases": [
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'b..')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'B..')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'B..', 0, 'i')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'b..', 1)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)', 1)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)', 2)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)', -1)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)', 42)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, p, i) FROM test"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, p, 0) FROM test"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, 'b..', 0) FROM test"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, '(b..)(b..)', i) FROM test"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', NULL, 0)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'b..', NULL)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(NULL, 'b..')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'b..', '1')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('I am the DUCKIEST duck to ever duck', 'D..k', 'c')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('I am the DUCKIEST duck to ever duck', 'duck', 'il')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('bibitybobbitybarbazity', '(b..)(b..)', 'i')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('to quack or not to quack', 'lalalala', 'g')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, p, o) FROM test_opts"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('all hail Anas platyrhynchos', 'zzzz', 'k')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('glory to Anas platyrhynchos', 'p....', 'k')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('how much good would a good duck duck if a good duck could duck good????', 'g..', '')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'B..', CAST(NULL as CHAR))"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('abcdefg', 'A..', 'i', 'c');"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(zzz)', 1, 'k')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)', 1, 'k')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('FOOBARBAZ', '(zzz)', 1, 'ik')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('FOOBARBAZ', '(b..)', 1, 'ik')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_replace('foobarbaz', 'b..', 'X', 'k')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, pattern, 1) FROM (VALUES ('abc', '(b)'), ('def', '(x)')) t(s, pattern);"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace('ä', '\\C', 'x')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract('ä', '\\C')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract('ä', '(\\C)', ['g'])"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract_all('ä', '\\C')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract_all('ä', '(\\C)', ['g'])"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT string_split_regex('aäb', 'a\\C')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace(s, p, 'x') FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace(s2, p2, '', 'g') FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract(s, p) FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract_all(s, p) FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT string_split_regex(s2, p2) FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT strip_accents(regexp_replace(s, p, '')) FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT instr(regexp_replace(s, p, '') || 'b', 'b') FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace('abc', '\\C', 'x')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace('äb', '\\C\\C', 'x')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace(s, p, '', 'g') FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT string_split_regex('ä', '\\C')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_matches('ä', '\\C')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract_all(s2, '([a])\\C|', 1) FROM t"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: grapheme",
-      "casesUnlocked": 24,
+      "casesUnlocked": 25,
       "files": [
         "test_right.test",
         "test_substring_utf8.test"
@@ -333,269 +115,11 @@
         },
         {
           "file": "test_substring_utf8.test",
+          "sql": "SELECT name, template, o, l FROM clusters, windows WHERE substring_grapheme(replace(template, 'C', c), o, l) <> replace(expected, 'C', c);"
+        },
+        {
+          "file": "test_substring_utf8.test",
           "sql": "SELECT substring_grapheme(s, -3), substring_grapheme(s, -4, 1), substring_grapheme(s, -5, 1),        substring_grapheme(s, -5, 2) FROM (SELECT 'x' || repeat('🇳', 7) || 'abc' AS s);"
-        }
-      ]
-    },
-    {
-      "feature": "operator: regex match",
-      "casesUnlocked": 22,
-      "files": [
-        "regex_operators.test",
-        "test_similar_to.test"
-      ],
-      "cases": [
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ 'b'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' !~ 'b'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ '^a'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ '^b'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'ABC' ~ 'a'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'ABC' ~* 'a'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'ABC' !~* 'a'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT * ~ 'b' FROM regex_columns_partial"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT * ~* 'B' FROM regex_columns_partial"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ ANY(['b', 'z'])"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~* ANY(['Z', 'B'])"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' !~* ALL(['z', 'y'])"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ ANY(['z', NULL]) IS NULL"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ ALL(['abc', NULL]) IS NULL"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ ANY([]::VARCHAR[])"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ ALL([]::VARCHAR[])"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' ~ 'aaa'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' !~ 'bbb'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' ~ '^a'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' ~ '^a+'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' ~ '(a|b)*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'abc' ~ '^(b|c)'"
-        }
-      ]
-    },
-    {
-      "feature": "operator: SIMILAR TO",
-      "casesUnlocked": 19,
-      "files": [
-        "test_similar_to.test"
-      ],
-      "cases": [
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'bbb'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'aaa'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '.*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'a.*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '.*a'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '.*b'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'b.*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'a[a-z]a'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'a[a-z]{2}'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'a[a-z].*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '[a-z][a-z].*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '[a-z]{3}'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' NOT SIMILAR TO '[b-z]{3}'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '^a'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT s FROM strings WHERE s SIMILAR TO 'ab.*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT s FROM strings WHERE 'aba' SIMILAR TO p"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT s FROM strings WHERE s SIMILAR TO p"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT s FROM strings WHERE s NOT SIMILAR TO p"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT s FROM strings WHERE s SIMILAR TO 'ab.*%' {escape ''}"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: trim/pad/translate",
-      "casesUnlocked": 17,
-      "files": [
-        "test_pad.test",
-        "test_translate.test",
-        "test_trim.test"
-      ],
-      "cases": [
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD()"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD(1)"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD(1, 2)"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD('a', 100000000000000000, 0)"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD()"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD(1)"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD(1, 2)"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD('a', 100000000000000000, 0)"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(1)"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(1, 2)"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(1, 2, 3, 4)"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select LTRIM()"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select LTRIM('hello', 'world', 'aaa')"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select RTRIM()"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select RTRIM('hello', 'world', 'aaa')"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select TRIM()"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select TRIM('hello', 'world', 'aaa')"
         }
       ]
     },
@@ -657,67 +181,6 @@
         {
           "file": "variant_cast_stats.test",
           "sql": "SELECT count(*) FROM obj WHERE (o::VARIANT).a::BIGINT = 25;"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected trailing input",
-      "casesUnlocked": 12,
-      "files": [
-        "histogram_table_function.test",
-        "list_where.test",
-        "test_string_slice.test",
-        "test_substring_utf8.test",
-        "test_transitive_filters.test"
-      ],
-      "cases": [
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT * FROM histogram_values(integers, i, bin_count := 2)"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(i, j) FROM integers, selections order by all"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "select g, list_where(l, s) l from lists, bools"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[off:length+off] FROM strings, nulltable"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[NULL:length+NULL] FROM strings, nulltable"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[off:NULL+off] FROM strings, nulltable"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[NULL:NULL+NULL] FROM strings, nulltable"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT name, template, o, l FROM clusters, windows WHERE substring_grapheme(replace(template, 'C', c), o, l) <> replace(expected, 'C', c);"
-        },
-        {
-          "file": "test_transitive_filters.test",
-          "sql": "SELECT * FROM vals1, vals2 WHERE i>9 AND j<=l AND k>=i AND l<11 ORDER BY 2 DESC, 4 DESC"
-        },
-        {
-          "file": "test_transitive_filters.test",
-          "sql": "SELECT * FROM vals1, vals2 WHERE i>9 AND j>=i AND k>=j ORDER by l"
-        },
-        {
-          "file": "test_transitive_filters.test",
-          "sql": "SELECT * FROM vals1, vals2 WHERE i>9 AND k>=j AND j>=i AND l>=k"
-        },
-        {
-          "file": "test_transitive_filters.test",
-          "sql": "SELECT * FROM vals1, vals2 WHERE i<1 AND k<=j AND j<=i AND l<=k"
         }
       ]
     },
@@ -878,8 +341,50 @@
       ]
     },
     {
+      "feature": "temporal cast",
+      "casesUnlocked": 8,
+      "files": [
+        "list_unique.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20'::DATE])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMP])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::date])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['2021-08-20'::DATE], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['2021-08-20'::TIMESTAMP], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::date], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::timestamp], [true])"
+        }
+      ]
+    },
+    {
       "feature": "scalar function",
-      "casesUnlocked": 5,
+      "casesUnlocked": 6,
       "files": [
         "regex_single_byte.test",
         "test_printf.test",
@@ -889,7 +394,11 @@
       "cases": [
         {
           "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_split_to_array('aäb', 'a\\C')"
+          "sql": "SELECT strip_accents(regexp_replace(s, p, '')) FROM t"
+        },
+        {
+          "file": "regex_single_byte.test",
+          "sql": "SELECT instr(regexp_replace(s, p, '') || 'b', 'b') FROM t"
         },
         {
           "file": "test_printf.test",
@@ -906,6 +415,37 @@
         {
           "file": "test_substring_utf8.test",
           "sql": "SELECT name FROM clusters WHERE length_grapheme(c) <> 1;"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIMESTAMP_S",
+      "casesUnlocked": 5,
+      "files": [
+        "common_operator_coverage.test",
+        "list_unique.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "common_operator_coverage.test",
+          "sql": "SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 1"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMP_S])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp_s])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['2021-08-20'::TIMESTAMP_S], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::timestamp_s], [true])"
         }
       ]
     },
@@ -986,27 +526,132 @@
       ]
     },
     {
-      "feature": "temporal cast",
+      "feature": "type: TIME",
       "casesUnlocked": 4,
       "files": [
-        "list_unique.test"
+        "list_unique.test",
+        "list_where.test"
       ],
       "cases": [
         {
           "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20'::DATE])"
+          "sql": "SELECT list_unique(['14:59:37'::TIME])"
         },
         {
           "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMP])"
+          "sql": "SELECT list_unique([NULL::time])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['14:59:37'::TIME], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::time], [true])"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIME WITH TIME ZONE",
+      "casesUnlocked": 4,
+      "files": [
+        "list_unique.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['14:59:37'::TIMETZ])"
         },
         {
           "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::date])"
+          "sql": "SELECT list_unique([NULL::timetz])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['14:59:37'::TIMETZ], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::timetz], [true])"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIMESTAMP WITH TIME ZONE",
+      "casesUnlocked": 4,
+      "files": [
+        "list_unique.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMPTZ])"
         },
         {
           "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp])"
+          "sql": "SELECT list_unique([NULL::timestamptz])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['2021-08-20'::TIMESTAMPTZ], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::timestamptz], [true])"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIMESTAMP_MS",
+      "casesUnlocked": 4,
+      "files": [
+        "list_unique.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123'::TIMESTAMP_MS])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp_ms])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['2021-08-20 00:00:00.123'::TIMESTAMP_MS], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::timestamp_ms], [true])"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIMESTAMP_NS",
+      "casesUnlocked": 4,
+      "files": [
+        "list_unique.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123456'::TIMESTAMP_NS])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp_ns])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['2021-08-20 00:00:00.123456'::TIMESTAMP_NS], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::timestamp_ns], [true])"
         }
       ]
     },
@@ -1180,28 +825,6 @@
       ]
     },
     {
-      "feature": "type: TIMESTAMP_S",
-      "casesUnlocked": 3,
-      "files": [
-        "common_operator_coverage.test",
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "common_operator_coverage.test",
-          "sql": "SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 1"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMP_S])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp_s])"
-        }
-      ]
-    },
-    {
       "feature": "window function fill",
       "casesUnlocked": 3,
       "files": [
@@ -1312,6 +935,24 @@
       ]
     },
     {
+      "feature": "parse: expected TABLE",
+      "casesUnlocked": 2,
+      "files": [
+        "list_unique.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
+        }
+      ]
+    },
+    {
       "feature": "scalar function: edit distance",
       "casesUnlocked": 2,
       "files": [
@@ -1346,23 +987,6 @@
       ]
     },
     {
-      "feature": "star expression modifiers: SIMILAR TO",
-      "casesUnlocked": 2,
-      "files": [
-        "select_star_like.test"
-      ],
-      "cases": [
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * SIMILAR TO '.*col.*' FROM integers"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * EXCLUDE (col1) SIMILAR TO '.*col.*' FROM integers"
-        }
-      ]
-    },
-    {
       "feature": "TIME literal",
       "casesUnlocked": 2,
       "files": [
@@ -1377,91 +1001,6 @@
         {
           "file": "test_printf.test",
           "sql": "SELECT printf('%s %s = %s', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIME",
-      "casesUnlocked": 2,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['14:59:37'::TIME])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::time])"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIME WITH TIME ZONE",
-      "casesUnlocked": 2,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['14:59:37'::TIMETZ])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timetz])"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIMESTAMP WITH TIME ZONE",
-      "casesUnlocked": 2,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMPTZ])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamptz])"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIMESTAMP_MS",
-      "casesUnlocked": 2,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123'::TIMESTAMP_MS])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp_ms])"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIMESTAMP_NS",
-      "casesUnlocked": 2,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123456'::TIMESTAMP_NS])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp_ns])"
         }
       ]
     },
@@ -1535,15 +1074,15 @@
       ]
     },
     {
-      "feature": "current_setting",
+      "feature": "CAST to BLOB",
       "casesUnlocked": 1,
       "files": [
-        "regex_operators.test"
+        "list_where.test"
       ],
       "cases": [
         {
-          "file": "regex_operators.test",
-          "sql": "SELECT current_setting('regex_match_operator_semantics')"
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['{a: 1}'::BLOB, '{a: 3}'::BLOB], [true, false])"
         }
       ]
     },
@@ -1665,19 +1204,6 @@
       ]
     },
     {
-      "feature": "parse: expected TABLE",
-      "casesUnlocked": 1,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
-        }
-      ]
-    },
-    {
       "feature": "parse: expected VALUES",
       "casesUnlocked": 1,
       "files": [
@@ -1687,6 +1213,19 @@
         {
           "file": "histogram_table_function.test",
           "sql": "INSERT INTO integers FROM range(127)"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unexpected trailing input",
+      "casesUnlocked": 1,
+      "files": [
+        "histogram_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "histogram_table_function.test",
+          "sql": "SELECT * FROM histogram_values(integers, i, bin_count := 2)"
         }
       ]
     },
@@ -1752,19 +1291,6 @@
         {
           "file": "test_order_by.test",
           "sql": "SET order_by_non_integer_literal=true"
-        }
-      ]
-    },
-    {
-      "feature": "SET regex_match_operator_semantics",
-      "casesUnlocked": 1,
-      "files": [
-        "regex_operators.test"
-      ],
-      "cases": [
-        {
-          "file": "regex_operators.test",
-          "sql": "SET regex_match_operator_semantics = 'full'"
         }
       ]
     },

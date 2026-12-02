@@ -31,6 +31,9 @@ pub(all) struct Database {
   /// without the rewrites. Optimized-vs-unoptimized verification needs both paths to exist and
   /// to be executable on demand, not one of them to be a comment.
   optimize : Bool
+  /// `regex_match_operator_semantics = 'full'`. A session setting that changes what `~` means,
+  /// so it is carried and read by the parser rather than ignored.
+  mut regex_match_operator_full : Bool
 }
 
 ///|
@@ -48,6 +51,7 @@ pub fn Database::new() -> Database {
     sequences: [],
     vector_size: engine_default_vector_size,
     optimize: true,
+    regex_match_operator_full: false,
   }
 }
 
@@ -62,7 +66,13 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
   } else {
     engine_default_vector_size
   }
-  { tables: [], sequences: [], vector_size: size, optimize: true, }
+  {
+    tables: [],
+    sequences: [],
+    vector_size: size,
+    optimize: true,
+    regex_match_operator_full: false,
+  }
 }
 
 ///|
@@ -76,6 +86,7 @@ pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
     sequences: self.sequences,
     vector_size: self.vector_size,
     optimize: enabled,
+    regex_match_operator_full: self.regex_match_operator_full,
   }
 }
 
@@ -100,7 +111,7 @@ pub fn Database::execute(
   self : Database,
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
-  match parse_sql(sql) {
+  match parse_sql_with(sql, self.regex_match_operator_full) {
     Err(error) => Err(error)
     Ok(statement) =>
       Ok(execute_statement(self, statement)) catch {
@@ -118,7 +129,7 @@ pub fn Database::execute_reference(
   self : Database,
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
-  match parse_sql(sql) {
+  match parse_sql_with(sql, self.regex_match_operator_full) {
     Err(error) => Err(error)
     Ok(statement) =>
       match statement {
@@ -412,7 +423,30 @@ fn execute_statement(
       })
       QueryOutput::empty()
     }
-    Set(name~, ..) => {
+    Set(name~, value~) => {
+      // `SET regex_match_operator_semantics` is a real session setting: `full` makes `~` a full
+      // match instead of a partial one. DuckDB accepts `partial`/`full` case-insensitively and
+      // rejects anything else, so an unknown value is an invalid-input error rather than a
+      // silently accepted default.
+      if name.to_lower() == "regex_match_operator_semantics" {
+        let text = match value {
+          Literal(value=String(text), ..) => text
+          _ =>
+            raise EngineError::Binder(
+              message="SET regex_match_operator_semantics requires a string literal",
+            )
+        }
+        match text.to_lower() {
+          "partial" => db.regex_match_operator_full = false
+          "full" => db.regex_match_operator_full = true
+          _ =>
+            raise EngineError::InvalidInput(
+              message="unrecognized value for setting regex_match_operator_semantics: " +
+                text,
+            )
+        }
+        return QueryOutput::empty()
+      }
       // `SET threads = n` is accepted as an explicit, documented no-op. This engine plans and
       // executes every query on one thread -- there is no parallel operator to configure --
       // so the setting cannot change a single value it computes, which is the only kind of
@@ -425,7 +459,18 @@ fn execute_statement(
       if name.to_lower() != "threads" {
         raise EngineError::NotSupported(
           feature="SET " + name,
-          detail="only `SET threads` is accepted, as a documented no-op: this engine executes every plan on one thread, so the value cannot change a result. A setting that could change semantics is refused instead of silently ignored",
+          detail="only `SET threads` is accepted as a documented no-op, plus SET regex_match_operator_semantics to 'partial' or 'full': this engine executes every plan on one thread, and every other setting could change semantics and would be a lie if ignored",
+        )
+      }
+      QueryOutput::empty()
+    }
+    Reset(name~) => {
+      if name.to_lower() == "regex_match_operator_semantics" {
+        db.regex_match_operator_full = false
+      } else {
+        raise EngineError::NotSupported(
+          feature="RESET " + name,
+          detail="only RESET regex_match_operator_semantics is implemented; resetting a setting this engine does not carry would be a no-op whose value nobody checked",
         )
       }
       QueryOutput::empty()
@@ -849,6 +894,13 @@ fn build_source(
         execute_reference_relation(db, resolve_sequences_in_select(db, query)),
         as_name,
         column_names,
+      )
+    // `FROM a, b` is a CROSS JOIN: each item is materialised through this same route, then every
+    // combination of rows is produced. `cross_relations` refuses a product above its named bound
+    // instead of allocating it.
+    Some(CrossRef(items~)) =>
+      cross_relations(
+        items.map(fn(item) raise EngineError { build_source(db, Some(item)) }),
       )
   }
 }
@@ -1329,13 +1381,16 @@ fn apply_order_by(
   rel : Relation,
   keys : Array[OrderKey],
 ) -> Relation raise EngineError {
-  if keys.length() == 0 || rel.row_count <= 1 {
+  if keys.length() == 0 {
     return rel
   }
-  let key_columns : Array[Column] = []
-  let descending : Array[Bool] = []
-  let nulls_first : Array[Bool] = []
   let sort_schema : Schema = { names: rel.names, types: rel.types, }
+  // The keys are BOUND before the row-count shortcut decides there is nothing to sort. A one-row
+  // (or empty) relation still has to reject an ORDER BY DuckDB rejects: an unknown column, a
+  // position out of range, or a name that more than one source of a comma-separated FROM
+  // provides. Returning early first made `select * from a, b order by x` answer a row on this
+  // route while the plan route rejected it, and an error was never the query's answer.
+  let bounds : Array[BoundExpr] = []
   for key in keys {
     // A bare integer in ORDER BY is a POSITION in the output, as in DuckDB and in the plan
     // path's binder. Reading it as a constant would make `ORDER BY 1` a no-op sort, which is a
@@ -1352,7 +1407,17 @@ fn apply_order_by(
       // sort starts, not during the comparison that first touches it.
       other => bind_expr(sort_schema, other)
     }
-    key_columns.push(eval_bound(rel, bound))
+    bounds.push(bound)
+  }
+  if rel.row_count <= 1 {
+    return rel
+  }
+  let key_columns : Array[Column] = []
+  let descending : Array[Bool] = []
+  let nulls_first : Array[Bool] = []
+  for i = 0; i < keys.length(); i = i + 1 {
+    let key = keys[i]
+    key_columns.push(eval_bound(rel, bounds[i]))
     descending.push(key.descending)
     // DuckDB's default is NULLS LAST in both directions (oracle-checked).
     nulls_first.push(

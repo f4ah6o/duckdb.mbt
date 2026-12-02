@@ -104,12 +104,25 @@ test "lpad/rpad: types and invalid padding are refused" {
     sql in [
       "select lpad()", "select lpad('a')", "select lpad('a', 2)", "select lpad('a', 3, 'x', 'y')",
       "select lpad(1, 2, 'x')", "select lpad('a', 3::BIGINT, 'x')", "select lpad('a', 3, 1)",
+    ] {
+    match db.execute(sql) {
+      Ok(_) => fail("expected a refusal for: " + sql)
+      // 2.0.1 rejects a call outside the one overload at BIND time ("No function matches the
+      // given name and argument types"), so the category must be Binder. A NotSupported here
+      // would be a refusal, and test_pad.test's `statement error` steps ask for a rejection.
+      Err(error) => inspect(error.category() is Binder, content="true")
+    }
+  }
+  // An empty fill, and a result above the maximum string size, are INVALID INPUT errors raised
+  // while executing, not refusals: DuckDB computes the size then rejects it.
+  for
+    sql in [
       "select lpad('Hello', 10, '')", "select rpad('Hello', 10, '')", "select lpad('', 1100000000, '😀')",
       "select lpad('abc', 2147483647, 'xyz')",
     ] {
     match db.execute(sql) {
       Ok(_) => fail("expected a refusal for: " + sql)
-      Err(_) => ()
+      Err(error) => inspect(error.category() is InvalidInput, content="true")
     }
   }
   // Truncation ignores the fill, so an empty fill is only invalid when padding is needed.

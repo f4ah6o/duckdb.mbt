@@ -819,45 +819,65 @@ fn scalar_type_for_call(
     }
     // TRIM/LTRIM/RTRIM take one VARCHAR, or a VARCHAR and a VARCHAR set of characters.
     // DuckDB 2.0.1 does not implicitly cast any of them.
+    //
+    // Every call outside those two overloads is a BINDER error, not an unimplemented feature:
+    // the oracle answers `ltrim()` and `ltrim('hello','world','aaa')` with "Binder Error: No
+    // function matches the given name and argument types" (test_trim.test pins exactly that
+    // message). Recording it as NotSupported made two `statement error` steps look like
+    // refusals instead of the rejections they ask for. (DuckDB's grammar rejects the
+    // zero-argument `TRIM()` earlier, as a Parser Error, because TRIM is written with its own
+    // syntax; this engine parses it as an ordinary call and rejects it here, at bind time,
+    // which is also a real rejection of the same invalid statement.)
     "trim" | "ltrim" | "rtrim" => {
       if arity != 1 && arity != 2 {
-        raise EngineError::NotSupported(
-          feature="scalar function: trim/pad/translate",
-          detail=name + " takes one or two VARCHAR arguments",
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)': " +
+            name +
+            " takes one or two VARCHAR arguments",
         )
       }
       for ty in arg_types {
         match ty {
           Varchar | Null | Unknown => ()
           _ =>
-            raise EngineError::NotSupported(
-              feature="scalar function: trim/pad/translate",
-              detail=name +
-                " takes VARCHAR arguments; " +
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(" +
                 ty.sql_name() +
-                " is not implicitly cast in 2.0.1",
+                ")': " +
+                ty.sql_name() +
+                " is not implicitly cast to VARCHAR",
             )
         }
       }
       Varchar
     }
-    // TRANSLATE takes exactly three VARCHAR arguments; 2.0.1 does not implicitly cast them.
+    // TRANSLATE takes exactly three VARCHAR arguments; 2.0.1 does not implicitly cast them, so
+    // any other call is a binder error at overload resolution (oracle-checked: translate(1) and
+    // translate(1,2,3,4) both report "Binder Error: No function matches ...").
     "translate" => {
       if arity != 3 {
-        raise EngineError::NotSupported(
-          feature="scalar function: trim/pad/translate",
-          detail="translate takes exactly three VARCHAR arguments",
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)': translate takes exactly three VARCHAR arguments",
         )
       }
       for ty in arg_types {
         match ty {
           Varchar | Null | Unknown => ()
           _ =>
-            raise EngineError::NotSupported(
-              feature="scalar function: trim/pad/translate",
-              detail="translate takes VARCHAR arguments; " +
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(" +
                 ty.sql_name() +
-                " is not implicitly cast in 2.0.1",
+                ")': " +
+                ty.sql_name() +
+                " is not implicitly cast to VARCHAR",
             )
         }
       }
@@ -1012,48 +1032,62 @@ fn scalar_type_for_call(
           )
       }
     }
-    // LPAD/RPAD take exactly three arguments: VARCHAR, INTEGER, VARCHAR. 2.0.1 has no two-argument
-    // overload and casts neither the count nor the fill, so a BIGINT count or an INTEGER fill is
-    // refused rather than coerced.
+    // LPAD/RPAD take exactly three arguments: VARCHAR, INTEGER, VARCHAR. 2.0.1 has no other
+    // overload and casts neither the count nor the fill, so a BIGINT count or an INTEGER fill
+    // is rejected at overload resolution, not coerced.
+    //
+    // The rejection is a BINDER error (oracle: "Binder Error: No function matches the given
+    // name and argument types 'lpad(STRING_LITERAL, INTEGER_LITERAL, INTEGER_LITERAL)'" with the
+    // one candidate `lpad(string VARCHAR, count INTEGER, "character" VARCHAR)`). Refusing it as
+    // NotSupported recorded test_pad.test's eight `statement error` steps as unimplemented
+    // features instead of the Binder errors they ask for.
     "lpad" | "rpad" => {
       if arity != 3 {
-        raise EngineError::NotSupported(
-          feature="scalar function: trim/pad/translate",
-          detail=name +
-            " takes exactly three arguments: VARCHAR, INTEGER, VARCHAR",
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)': " +
+            name +
+            " takes (VARCHAR, INTEGER, VARCHAR)",
         )
       }
       match arg_types[0] {
         Varchar | Null | Unknown => ()
         other =>
-          raise EngineError::NotSupported(
-            feature="scalar function: trim/pad/translate",
-            detail=name +
-              " takes a VARCHAR string; " +
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(" +
               other.sql_name() +
-              " is not implicitly cast",
+              ", ...)': " +
+              other.sql_name() +
+              " is not implicitly cast to VARCHAR",
           )
       }
       match arg_types[1] {
         Integer | SmallInt | TinyInt | Null | Unknown => ()
         other =>
-          raise EngineError::NotSupported(
-            feature="scalar function: trim/pad/translate",
-            detail=name +
-              " takes an INTEGER count; " +
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(..., " +
               other.sql_name() +
-              " is not implicitly cast in 2.0.1",
+              ", ...)': " +
+              other.sql_name() +
+              " is not implicitly cast to INTEGER",
           )
       }
       match arg_types[2] {
         Varchar | Null | Unknown => ()
         other =>
-          raise EngineError::NotSupported(
-            feature="scalar function: trim/pad/translate",
-            detail=name +
-              " takes a VARCHAR fill; " +
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(..., " +
               other.sql_name() +
-              " is not implicitly cast in 2.0.1",
+              ")': " +
+              other.sql_name() +
+              " is not implicitly cast to VARCHAR",
           )
       }
       Varchar
@@ -1169,6 +1203,18 @@ fn scalar_type_for_call(
       }
       Varchar
     }
+    // The regular-expression family. Its typing rules depend on CONSTANT arguments (the
+    // regexp_extract group index and every options string), so they live next to the
+    // implementation in regex_functions.mbt rather than being guessed from types here.
+    "regexp_matches"
+    | "regexp_full_match"
+    | "regexp_replace"
+    | "regexp_extract"
+    | "regexp_extract_all"
+    | "string_split_regex"
+    | "regexp_split_to_array"
+    | "regex quantifier operator" =>
+      re_scalar_result_type(name.to_lower(), args)
     other =>
       raise EngineError::NotSupported(
         feature=missing_scalar_feature(other),
@@ -1231,6 +1277,17 @@ fn scalar_apply_typed(
   result_type : LogicalType,
 ) -> Scalar raise EngineError {
   match name.to_lower() {
+    // The regular-expression family: one implementation for every spelling, with the
+    // binder-chosen result type passed through for the group-name STRUCT variants.
+    "regexp_matches"
+    | "regexp_full_match"
+    | "regexp_replace"
+    | "regexp_extract"
+    | "regexp_extract_all"
+    | "string_split_regex"
+    | "regexp_split_to_array"
+    | "regex quantifier operator" =>
+      re_scalar_apply(name.to_lower(), args, result_type)
     "equi_width_bins" =>
       match result_type {
         List(inner) => equi_width_bins_apply(inner, args)

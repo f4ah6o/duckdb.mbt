@@ -384,9 +384,18 @@ pub(all) enum StarFilter {
   )
   /// `* SIMILAR TO pattern`. Kept as data rather than refused in the parser so the parse-time
   /// conflicts (`* REPLACE ... SIMILAR TO ...`) are reported as the parser errors DuckDB
-  /// reports; a SIMILAR TO filter that survives that check is refused at expansion because this
-  /// engine has no regular-expression engine.
+  /// reports. It matches the column name with the FULL regular-expression semantics DuckDB
+  /// gives `SIMILAR TO`.
   StarSimilarTo(pattern~ : String, negated~ : Bool)
+  /// `* ~ pattern`, `* ~* pattern`, `* !~ pattern`, `* !~* pattern`: a column-name filter with
+  /// DuckDB's regex-match operators. `full` records the `regex_match_operator_semantics`
+  /// setting at parse time, because the operator is desugared then.
+  StarRegex(
+    pattern~ : String,
+    case_insensitive~ : Bool,
+    negated~ : Bool,
+    full~ : Bool,
+  )
   /// `COLUMNS(lambda x: predicate)`: the predicate is evaluated once per column with `x` bound
   /// to the column NAME as a VARCHAR, which is what DuckDB's star lambda receives.
   StarColumns(parameter~ : String, predicate~ : Expr)
@@ -445,6 +454,15 @@ pub(all) enum FromSource {
     as_name~ : String?,
     column_names~ : Array[String],
   )
+  /// `FROM a, b, ...`: SQL's comma-separated FROM, which is the CROSS JOIN of its items.
+  ///
+  /// It is a node of its own rather than a `JoinRef` because nothing about it is conditional:
+  /// every combination of one row from each item is produced, in FROM order, and the output
+  /// columns are the items' columns in that same order, a repeated name kept twice. A reference
+  /// to such a repeated name is then ambiguous, which DuckDB rejects and so does this engine.
+  /// `ON`/`USING` have no meaning here, so `JOIN ... ON` stays unimplemented and is not
+  /// silently parsed as this.
+  CrossRef(items~ : Array[FromSource])
 }
 
 ///|
@@ -572,4 +590,6 @@ pub(all) enum Statement {
   /// `threads` is a documented no-op; every other setting is refused by name, because
   /// ignoring a setting that could change a result would answer a different question.
   Set(name~ : String, value~ : Expr)
+  /// `RESET <name>`: restore a session setting's default.
+  Reset(name~ : String)
 }

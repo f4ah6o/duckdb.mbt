@@ -166,16 +166,17 @@ test "star: COLUMNS lambda binds the column NAME, not its value" {
 ///|
 test "star: refusals are by name and keep mismatch impossible" {
   let db = star_fixture()
-  // SIMILAR TO is a regular-expression match and this engine has no regex engine.
+  // SIMILAR TO is a full regular-expression match over the column NAME; it selects the two
+  // `col` columns, and EXCLUDE removes one of them before the output is built.
   inspect(
-    star_error_category(db, "SELECT * SIMILAR TO '.*col.*' FROM integers"),
-    content="not_supported",
+    text_of(run(db, "SELECT * SIMILAR TO '.*col.*' FROM integers")),
+    content="1|2",
   )
   inspect(
-    star_error_category(
-      db, "SELECT * EXCLUDE (col1) SIMILAR TO '.*col.*' FROM integers",
+    text_of(
+      run(db, "SELECT * EXCLUDE (col1) SIMILAR TO '.*col.*' FROM integers"),
     ),
-    content="not_supported",
+    content="2",
   )
   // The parser errors DuckDB reports: a non-constant pattern, and REPLACE/RENAME combined with
   // a filtering operation.
