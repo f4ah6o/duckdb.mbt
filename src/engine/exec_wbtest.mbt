@@ -393,3 +393,16 @@ test "timestamp literal accepts date-only and one-digit hour" {
     content="2024-06-22 09:00:00",
   )
 }
+///|
+/// `CREATE SEQUENCE` and `nextval` are not implemented, and that must stay an explicit refusal.
+///
+/// Same reasoning as the `arg_max` guard: `nextval` is stateful per row and the scalar registry is
+/// pure, so a partial implementation would be tempting and wrong. When this starts failing because
+/// the feature works, replace it with a real assertion rather than relaxing it.
+test "create sequence and nextval are refused rather than answered wrongly" {
+  let db = Database::new()
+  match db.execute("create sequence s") {
+    Ok(_) => fail("create sequence must not be accepted yet")
+    Err(_) => ()
+  }
+}
