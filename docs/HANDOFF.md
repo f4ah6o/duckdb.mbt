@@ -260,6 +260,38 @@ storage (`Table::row_at(i)`) built from `value_at`, which is slower per row than
 replaces. Since the streaming path is the one that must not materialise, this needs measuring
 before it is assumed acceptable.
 
+## Compatibility phase: what moved, and what did not
+
+| | start | now |
+|---|---|---|
+| pass | 36 | 55 |
+| judged | 129 | 154 |
+| skip | 128 | 103 |
+| mismatch | 5 | 5 |
+
+Two structural statements -- `CREATE TABLE AS SELECT` and `INSERT ... SELECT` -- account for
+seventeen of those passing steps. Eleven scalar functions, `range()`, `typeof` and date literals
+added capability and moved **none** of the counts, because the steps that use them also need
+constructs the engine still lacks. Before starting the next function, ask which chain it closes.
+
+### Traps paid for in this phase
+
+- `0.5` is a **DECIMAL** literal here, by design: match on the literal's value, never assume Double.
+- `cast_scalar(value, from_type, to_type)` takes three arguments and **raises**; parse helpers
+  report through `p.fail`, so a cast there must be avoided or contained.
+- A function appended at end-of-file has no trailing `///|`, so a patch script looking for one
+  raises and changes nothing. Run `python3 patch.py; echo EXIT=$?; grep -c new_symbol`.
+- The parser had no lookahead; `Parser::peek_at` exists now and is what keeps a column named
+  `date` working while `DATE '...'` is recognised.
+
+### Next candidates, with their real cost
+
+| Item | Size | Note |
+|---|---|---|
+| `arg_max` / `approx_top_k` | large | need an `ORDER BY` inside the call, which `quantile_cont` avoided |
+| `CREATE SEQUENCE` + `nextval` | medium | 31 skips; `nextval` is per-row stateful, the registry is pure |
+| `GROUP BY <expr>` | medium | planner work, not a function |
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,
