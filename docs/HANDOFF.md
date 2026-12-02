@@ -69,11 +69,16 @@ fills the columns is not the whole story: the data is converted **twice**.
 ```
 table.rows : Array[Array[Scalar]]        the stored form
   -> Array[Array[Scalar]]                transposed copy in materialise_source
-  -> Column (typed FixedArray)           via column_from_scalars
+  -> validity pass over Array[Scalar]    column_from_scalars, pass 1
+  -> typed FixedArray fill               column_from_scalars, pass 2
 ```
 
-The intermediate copy exists only because `Relation::from_columns` takes scalars and converts.
-Building each typed column directly from `table.rows` would remove one full pass and one temporary.
+**Three passes over every cell, not two.** This note originally said two; reading
+`column_from_scalars` showed a validity scan before the type-dispatched fill, so the stored form
+is converted, scanned, then filled.
+
+Building each typed column directly from `table.rows` would remove one copy *and* fold the
+validity check into the fill, because a null is visible at the same moment the value is read.
 
 The cost is that it means writing a per-type transpose (`Int32`, `Int64`, `Double`, `Bool`,
 `Varchar`, `HugeInt`, `Decimal`, temporal) where `column_from_scalars` already encodes those
