@@ -589,7 +589,10 @@ fn eval_aggregate(
 /// The micros field is deliberately NOT renormalised into days, because DuckDB does not
 /// renormalise it either: `AVG` of 13 rows summing to 12 months 11 days 4.311985 seconds answers
 /// `27 days 36:55:23.408616`, with a time part larger than a day.
-fn avg_interval(column : Column, rows : Array[Int32]) -> Scalar raise EngineError {
+fn avg_interval(
+  column : Column,
+  rows : Array[Int32],
+) -> Scalar raise EngineError {
   let mut months : Int64 = 0L
   let mut days : Int64 = 0L
   let mut micros : Int64 = 0L
@@ -618,9 +621,7 @@ fn avg_interval(column : Column, rows : Array[Int32]) -> Scalar raise EngineErro
   let days_out = days / count + carried_days / count
   let days_remainder = days % count + carried_days % count
   let carried_micros = interval_product(
-    days_remainder,
-    86400000000L,
-    "day remainder",
+    days_remainder, 86400000000L, "day remainder",
   )
   let micros_out = carried_micros / count + micros / count + micros % count
   // The output has to fit the storage fields DuckDB uses; a sum that does not is refused rather
@@ -646,7 +647,11 @@ fn avg_interval(column : Column, rows : Array[Int32]) -> Scalar raise EngineErro
 
 ///|
 /// Add one interval field to a running sum, refusing rather than wrapping on overflow.
-fn interval_sum_field(total : Int64, value : Int64, field : String) -> Int64 raise EngineError {
+fn interval_sum_field(
+  total : Int64,
+  value : Int64,
+  field : String,
+) -> Int64 raise EngineError {
   match interval_checked_add(total, value) {
     Some(sum) => sum
     None =>
@@ -659,16 +664,23 @@ fn interval_sum_field(total : Int64, value : Int64, field : String) -> Int64 rai
 
 ///|
 /// Multiply an interval-field remainder, refusing rather than wrapping on overflow.
-fn interval_product(value : Int64, factor : Int64, what : String) -> Int64 raise EngineError {
+fn interval_product(
+  value : Int64,
+  factor : Int64,
+  what : String,
+) -> Int64 raise EngineError {
   match interval_checked_mul(value, factor) {
     Some(product) => product
     None =>
       raise EngineError::NotSupported(
         feature="AVG over INTERVAL",
-        detail="the " + what + " overflows before it can be carried into the next field",
+        detail="the " +
+          what +
+          " overflows before it can be carried into the next field",
       )
   }
 }
+
 ///|
 /// `min(value, n)` / `max(value, n)`: the `n` smallest (or largest) non-NULL values as a
 /// LIST.

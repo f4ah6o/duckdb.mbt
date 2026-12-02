@@ -736,8 +736,8 @@ test "interval values are stored, rendered and refused where unimplemented" {
   // a value computed by some invented rule.
   let refused : Array[String] = [
     "select interval '1 day' + interval '1 day'", "select interval '1 day' = interval '1 day'",
-    "select cast(interval '1 day' as varchar)", "select cast(1 as interval)",
-    "select sum(itvl) from intervals", "select min(itvl) from intervals",
+    "select cast(interval '1 day' as varchar)", "select cast(1 as interval)", "select sum(itvl) from intervals",
+    "select min(itvl) from intervals",
   ]
   for sql in refused {
     match db.execute(sql) {
@@ -796,11 +796,15 @@ test "avg over interval follows duckdb fieldwise division" {
   inspect(text_of(run(db, "select avg(x) from iv")), content="06:51:25.714285")
   // Division truncates toward zero, which is what makes a negative interval split symmetrically.
   ignore(run(db, "create or replace table iv(x interval)"))
-  ignore(run(db, "insert into iv values ('-1 second'), ('0 second'), ('0 second')"))
+  ignore(
+    run(db, "insert into iv values ('-1 second'), ('0 second'), ('0 second')"),
+  )
   inspect(text_of(run(db, "select avg(x) from iv")), content="-00:00:00.333334")
   // AVG(DISTINCT) divides by the number of distinct non-NULL values, as DuckDB does.
   ignore(run(db, "create or replace table iv(x interval)"))
-  ignore(run(db, "insert into iv values ('1 second'), ('0 second'), ('1 second')"))
+  ignore(
+    run(db, "insert into iv values ('1 second'), ('0 second'), ('1 second')"),
+  )
   inspect(
     text_of(run(db, "select avg(distinct x) from iv")),
     content="00:00:00.5",
