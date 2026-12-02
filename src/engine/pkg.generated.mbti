@@ -12,6 +12,12 @@ pub fn binary_result_type(BinaryOp, LogicalType, LogicalType) -> LogicalType rai
 
 pub fn bind_expr(Schema, Expr) -> BoundExpr raise EngineError
 
+pub fn blob_compare(Bytes, Bytes) -> Int32
+
+pub fn blob_from_varchar(String) -> Bytes raise EngineError
+
+pub fn blob_text(Bytes) -> String
+
 pub fn build_plan_source(Database, FromSource?) -> (PlanSource, Array[String]) raise EngineError
 
 pub fn cast_scalar(Scalar, LogicalType, LogicalType) -> Scalar raise EngineError
@@ -79,6 +85,8 @@ pub fn plan_select(Database, SelectStmt) -> LogicalPlan raise EngineError
 pub fn range_column_name(String?, Array[String]) -> String
 
 pub fn range_relation(RangeSource) -> Relation raise EngineError
+
+pub fn re_star_alias_captures(String, String) -> Array[String]? raise EngineError
 
 pub fn scalar_apply(String, Array[Scalar]) -> Scalar raise EngineError
 

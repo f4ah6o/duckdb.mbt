@@ -294,7 +294,25 @@ fn parse_statement(p : Parser) -> Statement {
       Ident(word) => word.to_lower() == "sequence"
       _ => false
     }
-    if is_sequence {
+    let is_user_type = match p.peek_at(1).kind {
+      Ident(word) => word.to_lower() == "type" || word.to_lower() == "domain"
+      _ => false
+    }
+    if is_user_type {
+      // DuckDB's `CREATE TYPE ... AS ENUM (...)` needs a catalogue of user-defined types AND
+      // an ENUM logical type with its own comparison order. Without both, accepting the
+      // statement would let the corpus's next steps (`CREATE TABLE enums (e mood[])` and
+      // `INSERT INTO enums VALUES (['happy', 'sad'])`) read a type that has no value rule.
+      // Refused BY NAME so docs/UNSUPPORTED.md can rank it; measured: 2 corpus steps
+      // (list_where.test and list_unique.test) open with it.
+      p.fail(
+        EngineError::NotSupported(
+          feature="CREATE TYPE (ENUM and other user-defined types)",
+          detail="a user-defined type needs a catalogue entry and an ENUM logical type with its own label order; neither exists here, so the CREATE TYPE statement is refused rather than accepted without defining anything",
+        ),
+      )
+      parse_create_table(p)
+    } else if is_sequence {
       parse_create_sequence(p)
     } else {
       parse_create_table(p)
@@ -514,6 +532,18 @@ fn parse_select_item(p : Parser) -> SelectItem {
     }
     _ => ()
   }
+  // `label: expr` names the output column, which DuckDB accepts in a select list. Measured on
+  // 2.0.1: `SELECT A:'a' || 'b'` is ONE column named A with the value 'ab', so the label
+  // covers the whole expression to its right; `SELECT A:'a' AS x` is a syntax error there, so
+  // no alias is parsed after the expression.
+  match (p.peek().kind, p.peek_at(1).kind) {
+    (Ident(name), Colon) => {
+      ignore(p.bump())
+      ignore(p.bump())
+      return Item(expr=parse_expr(p), as_name=Some(name))
+    }
+    _ => ()
+  }
   let expr = parse_expr(p)
   let as_name = parse_optional_alias(p)
   Item(expr~, as_name~)
@@ -526,6 +556,48 @@ fn parse_optional_alias(p : Parser) -> String? {
       Ident(name) => {
         ignore(p.bump())
         Some(name)
+      }
+      _ => {
+        p.fail(EngineError::parse_at("expected an alias name", p.peek().offset))
+        None
+      }
+    }
+  } else {
+    match p.upper_keyword() {
+      Some(word) =>
+        if is_reserved_word(word) {
+          None
+        } else {
+          match p.peek().kind {
+            Ident(name) => {
+              ignore(p.bump())
+              Some(name)
+            }
+            _ => None
+          }
+        }
+      None => None
+    }
+  }
+}
+
+///|
+/// A star expression's alias, which may be a STRING literal: `* SIMILAR TO 'number(\d+)' AS
+/// 'c\1'` names each expanded column through the pattern's capture groups.
+///
+/// Measured on 2.0.1: the string form is accepted for ANY star (`SELECT * AS 'x'` names the
+/// selected column x), while only SIMILAR TO substitutes `\N`. The bare-identifier form keeps
+/// the ordinary alias rules, including refusing a reserved word.
+fn parse_star_alias(p : Parser) -> String? {
+  if p.eat_keyword("as") {
+    match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        Some(name)
+      }
+      String(text) => {
+        ignore(p.bump())
+        Some(text)
       }
       _ => {
         p.fail(EngineError::parse_at("expected an alias name", p.peek().offset))
@@ -1649,14 +1721,28 @@ fn parse_primary(p : Parser) -> Expr {
       ignore(p.bump())
       let fields : Array[(String, Expr)] = []
       while !p.failed() && !p.at_kind(RBrace) {
-        // A field name is a STRING literal in this syntax, not an identifier: {'a': 1}. DuckDB
-        // accepts only the string form, so an identifier here is a parse error rather than a
-        // silently accepted second spelling.
+        // A field name is a STRING literal ({'a': 1}) or an unquoted identifier ({a: 1}).
+        // Oracle-checked on 2.0.1: both spellings produce the same struct_pack fields, and a
+        // RESERVED word as the unquoted form is a syntax error there (`SELECT {select: 1}`),
+        // so it stays a parse error here rather than becoming a silently accepted third form.
         let name = match p.peek().kind {
           String(text) => {
             ignore(p.bump())
             text
           }
+          Ident(text) =>
+            if is_reserved_word(text.to_lower()) {
+              p.fail(
+                EngineError::parse_at(
+                  "expected a struct field name",
+                  p.peek().offset,
+                ),
+              )
+              ""
+            } else {
+              ignore(p.bump())
+              text
+            }
           _ => {
             p.fail(
               EngineError::parse_at(
@@ -1750,18 +1836,27 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
     )
     return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
   }
-  // `BLOB '\x00'` is a typed literal whose ESCAPE syntax this engine does not parse. The
-  // lookahead keeps a column named `blob` readable; when a string DOES follow, the refusal names
-  // the missing literal instead of letting the string surface as `expected )`.
+  // `BLOB '\x00'` is a typed literal. The lookahead keeps a column named `blob` readable;
+  // when a string DOES follow, its escapes are decoded with the SAME decoder the
+  // VARCHAR-to-BLOB cast uses, so `BLOB 'x'` and `'x'::BLOB` cannot disagree. An invalid
+  // escape is a CONVERSION error, which is the category the oracle reports for both spellings.
   if lower == "blob" && follows_string {
+    let text = match p.peek_at(1).kind {
+      String(t) => t
+      _ => ""
+    }
     ignore(p.bump())
-    p.fail(
-      EngineError::NotSupported(
-        feature="BLOB literal",
-        detail="BLOB is stored and rendered, but its literal escape syntax is not parsed",
-      ),
-    )
-    return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+    ignore(p.bump())
+    // The decoder raises a CONVERSION error (the category the oracle reports). The parser
+    // records failures instead of raising, so the error is parked on the parser and the
+    // statement fails with the decoder's own message.
+    let decoded = blob_from_varchar(text) catch {
+      error => {
+        p.fail(error)
+        Bytes::make(0, b'\x00')
+      }
+    }
+    return Literal(value=Scalar::Blob(decoded), logical_type=LogicalType::Blob)
   }
   // Typed temporal literals: `DATE '...'`, `TIMESTAMP '...'`, `TIMESTAMP_S/MS/NS '...'`,
   // `TIMESTAMPTZ[_NS] '...'`, `TIME[_NS] '...'` and `TIMETZ '...'`, plus DuckDB's multi-word
@@ -1900,7 +1995,7 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
         match aggregate_from_keyword(lower) {
           Some(func) => {
             ignore(p.bump())
-            return parse_aggregate(p, func)
+            return parse_aggregate(p, func, lower)
           }
           None => ()
         }
@@ -2790,9 +2885,20 @@ fn parse_frame_bound(p : Parser) -> FrameBound {
 
 ///|
 /// Parse `func([DISTINCT] expr|*)`.
-fn parse_aggregate(p : Parser, func : AggFunc) -> Expr {
+fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
   p.expect_kind(LParen, "(")
   let distinct = p.eat_keyword("distinct")
+  // `COUNT()` with no argument counts the rows, exactly like `COUNT(*)`. Measured on 2.0.1:
+  // `SELECT COUNT()` answers 1 for one row and `COUNT(DISTINCT)` stays a parse error there
+  // ("DISTINCT requires at least one argument"), so the empty form is accepted only without
+  // DISTINCT.
+  if func == AggFunc::Count && !distinct && p.at_kind(RParen) {
+    ignore(p.bump())
+    return parse_window_tail(
+      p,
+      Aggregate(func~, arg=None, extra=None, distinct~, order_by=[]),
+    )
+  }
   if p.at_kind(Star) {
     ignore(p.bump())
     p.expect_kind(RParen, ")")
@@ -2818,10 +2924,15 @@ fn parse_aggregate(p : Parser, func : AggFunc) -> Expr {
       AggFunc::Min => func = AggFunc::MinN(parse_aggregate_count(p, "min"))
       AggFunc::Max => func = AggFunc::MaxN(parse_aggregate_count(p, "max"))
       _ => {
+        // The aggregate itself exists but the extra argument does not: DuckDB has no overload
+        // for this call and answers a BINDER error ("No function matches the given name and
+        // argument types 'avg(INTEGER_LITERAL, ...)'", measured on 2.0.1). The argument types
+        // are not known at parse time, so the message names the function instead.
         p.fail(
-          EngineError::NotSupported(
-            feature="an aggregate with a second argument",
-            detail="only `min(v, n)` and `max(v, n)` take a count; the other aggregates here take exactly one argument",
+          EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(...)': this aggregate takes exactly one argument",
           ),
         )
         return Aggregate(func~, arg=Some(arg), extra=None, distinct~, order_by=[])

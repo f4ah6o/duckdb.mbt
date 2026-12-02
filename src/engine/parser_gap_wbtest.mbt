@@ -389,13 +389,21 @@ test "list containment operators: @>, <@ and &&" {
     ),
     content="true|true|true",
   )
-  // A pair without two LISTs is a BINDER error, which is what DuckDB 2.0.1 answers for every
-  // such pair (`1 && 2` included): there is no overload, so the statement is invalid rather
-  // than unimplemented. This is also what makes the corpus's `select 'hello' && l1` a
-  // `statement error` for the same reason the oracle rejects it.
+  // A non-LIST operand is invalid SQL in DuckDB too, not a missing feature: measured on 2.0.1,
+  // `SELECT 'hello' && [1,2,3]` is a CONVERSION error ("Type VARCHAR with value 'hello' can't
+  // be cast to the destination type INTEGER[]") and `SELECT 1 && [2]` is a BINDER error. Both
+  // categories are rejections, which is what makes the corpus's `select 'hello' && l1` a
+  // `statement error` step.
   inspect(
-    grammar_refusal(db, "SELECT 'hello' && [1]"),
-    content="No function matches the given name and argument types '&&(VARCHAR, INTEGER[])'",
+    match db.execute("SELECT 'hello' && [1, 2, 3]") {
+      Ok(_) => "executed"
+      Err(error) => error.category().name()
+    },
+    content="conversion",
+  )
+  inspect(
+    grammar_refusal(db, "SELECT 1 && [2]"),
+    content="No function matches the given name and argument types '&&(INTEGER, INTEGER[])'",
   )
   inspect(
     grammar_refusal(db, "SELECT 1 @> 2"),
@@ -500,5 +508,77 @@ test "named arguments: refused by name" {
   inspect(
     grammar_refusal(db, "SELECT histogram(1, bin_count := 2)"),
     content="named arguments is not supported: f(name := value) names a function parameter; this engine's functions have no parameter names to bind it to",
+  )
+}
+
+///|
+/// Three spellings DuckDB 2.0.1 accepts that the grammar used to reject, each measured
+/// against the pinned library: `COUNT()` with no argument, an unquoted STRUCT field name,
+/// and the `label: expr` select item.
+test "count(), unquoted struct fields and label: expr" {
+  let db = Database::new()
+  // COUNT() counts rows exactly like COUNT(*): 3 rows, then 1 and 2 in the two groups.
+  inspect(
+    text_of(run(db, "SELECT COUNT() FROM (VALUES (1), (2), (3)) t(i)")),
+    content="3",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT i, COUNT() FROM (VALUES (2), (3), (3)) t(i) GROUP BY i ORDER BY i",
+      ),
+    ),
+    content="2|1 ; 3|2",
+  )
+  // COUNT(DISTINCT) stays a parse error, as it is in DuckDB ("DISTINCT requires at
+  // least one argument").
+  match db.execute("SELECT COUNT(DISTINCT)") {
+    Ok(_) => fail("COUNT(DISTINCT) with no argument was accepted")
+    Err(error) => inspect(error.category() is Parser, content="true")
+  }
+  // {a: 1} and {'a': 1} are the same struct, in the written field order.
+  inspect(
+    text_of(run(db, "SELECT {a: 1, b: 2, 'c': 3}")),
+    content="{'a': 1, 'b': 2, 'c': 3}",
+  )
+  inspect(
+    text_of(run(db, "SELECT typeof({a: 1})")),
+    content="STRUCT(a INTEGER)",
+  )
+  // A reserved word is not a field name in either spelling; DuckDB rejects `{select: 1}`.
+  match db.execute("SELECT {select: 1}") {
+    Ok(_) => fail("a reserved word was accepted as a struct field name")
+    Err(error) => inspect(error.category() is Parser, content="true")
+  }
+  // `label: expr` names the column and covers the whole expression to its right.
+  inspect(text_of(run(db, "SELECT A:'a', B:'b'")), content="a|b")
+  inspect(text_of(run(db, "SELECT A:'a' || 'b'")), content="ab")
+  inspect(
+    run(
+      db, "SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c')",
+    )
+    |> text_of,
+    content="a/b/c/b/a",
+  )
+}
+
+///|
+/// CREATE TYPE stays REFUSED BY NAME (2 corpus steps): a half-implementation would answer a
+/// wrong value. A qualified star LEFT this list when #283 implemented it, so the shape DuckDB
+/// still rejects -- a star nested inside an expression -- replaces that assertion instead of
+/// being deleted; it is a binder error in DuckDB, and one here too.
+test "nested star is a binder error and CREATE TYPE is refused by name" {
+  let db = Database::new()
+  inspect(
+    grammar_refusal(db, "SELECT 1 + t1.*").contains(
+      "STAR expression is only allowed as the root element of an expression",
+    ),
+    content="true",
+  )
+  inspect(
+    grammar_refusal(db, "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')").contains(
+      "CREATE TYPE",
+    ),
+    content="true",
   )
 }

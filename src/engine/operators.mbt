@@ -303,15 +303,29 @@ fn list_operator_result_type(
     (List(_), List(_)) => Boolean
     (List(_), Null) | (Null, List(_)) => Boolean
     (Null, Null) => Boolean
+    // A VARCHAR beside a LIST is the one pair DuckDB resolves: it picks the list overload and
+    // then fails to cast the text to the element type, which the oracle reports as a
+    // CONVERSION error. Measured on 2.0.1: `SELECT 'hello' && [1,2,3]` is "Conversion Error:
+    // Type VARCHAR with value 'hello' can't be cast to the destination type INTEGER[]". The
+    // value is not known at bind time, so this message names the types instead.
+    (Varchar, List(element)) | (List(element), Varchar) =>
+      raise EngineError::Conversion(
+        message="Type VARCHAR can't be cast to the destination type " +
+          LogicalType::List(element).sql_name(),
+      )
+    // Every other pair has no overload at all, which DuckDB reports as a binder error. That is
+    // a rejection of invalid SQL, not a missing feature: the operators themselves are
+    // implemented for LIST operands, so a `statement error` step is a correct rejection here.
     _ =>
       // Measured on 2.0.1: every pair without two LISTs is REJECTED, and DuckDB's own wording
       // is a binder error -- "No function matches the given name and argument types
       // '&&(INTEGER_LITERAL, INTEGER[])'" -- including `1 && 2`. A VARCHAR operand reaches a
       // conversion error instead ("Type VARCHAR with value 'hello' can't be cast to the
       // destination type INTEGER[]"), which is still an error rather than an answer, so the
-      // binder error is what this engine reports for the whole family. It is a rejection, not
-      // a refusal: claiming the feature is missing would turn `select 'hello' && l1` from a
-      // correctly rejected statement into a pass for the wrong reason.
+      // VARCHAR arm above reports that conversion while every other pair reports the binder
+      // error below. Both are rejections, not refusals: claiming the feature is missing would
+      // turn `select 'hello' && l1` from a correctly rejected statement into a pass for the
+      // wrong reason.
       raise EngineError::Binder(
         message="No function matches the given name and argument types '" +
           list_operator_symbol(op) +

@@ -194,10 +194,19 @@ test "try_cast: conversion failures are null, refusals are not" {
     ),
     content="42 | UHUGEINT",
   )
-  // String to BLOB is a feature the engine does not implement; TRY_CAST must not invent NULL
-  // for it, because that would dress a missing feature as a value.
+  // String to BLOB is an implemented cast now, and its escape decoder fails as a CONVERSION
+  // error, so TRY_CAST answers NULL exactly where the oracle does and keeps the value where
+  // the oracle keeps it.
   inspect(
-    dt_run(db, "select TRY_CAST('abc' AS BLOB)"),
+    dt_run(db, "select TRY_CAST('abc' AS BLOB), TRY_CAST('\\xZZ' AS BLOB)"),
+    content="abc | NULL",
+  )
+  // TRY_CAST suppresses a CONVERSION failure, not a refusal: a cast the engine still has no
+  // rule for stays an error, because NULL would dress a missing feature as a value.
+  inspect(
+    dt_run(
+      db, "select TRY_CAST('550e8400-e29b-41d4-a716-446655440000'::UUID AS BLOB)",
+    ),
     content="ERROR[not_supported]",
   )
 }
