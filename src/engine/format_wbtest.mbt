@@ -320,6 +320,35 @@ test "format: non-finite and string padding" {
 }
 
 ///|
+/// Width and precision count Unicode code points, not bytes and not UTF-16 units.
+test "format: multi-byte width and precision" {
+  // `a🦆` is two code points, so a width of five pads with three spaces.
+  inspect(
+    fmt_test_printf("%5s|", [Scalar::String("a🦆")]),
+    content="   a🦆|",
+  )
+  inspect(
+    fmt_test_printf("%-5s|", [Scalar::String("a🦆")]),
+    content="a🦆   |",
+  )
+  inspect(fmt_test_printf("%5s|", [Scalar::String("éé")]), content="   éé|")
+  // A precision of one keeps one code point, not one byte.
+  inspect(fmt_test_printf("%.1s", [Scalar::String("🦆ab")]), content="🦆")
+  inspect(
+    fmt_test_printf("%.2s|", [Scalar::String("🦆ab")]),
+    content="🦆a|",
+  )
+  inspect(
+    fmt_test_format("{:5}|", [Scalar::String("a🦆")]),
+    content="a🦆   |",
+  )
+  inspect(
+    fmt_test_format("{:.1s}|", [Scalar::String("🦆ab")]),
+    content="🦆|",
+  )
+}
+
+///|
 /// The brace grammar: automatic and manual indexes, escaping, and the specifier forms.
 test "format: brace grammar" {
   inspect(fmt_test_format("hello", []), content="hello")
