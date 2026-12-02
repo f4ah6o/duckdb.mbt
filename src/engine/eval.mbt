@@ -66,6 +66,28 @@ pub fn binary_result_type(
           detail="BIGNUM values are exact; +, -, *, /, // and % over them are not implemented",
         )
       }
+      // An untyped NULL beside an INTEGER takes the integer's type: oracle-checked against
+      // 2.0.1, typeof(NULL + 1) is INTEGER, typeof(NULL + 1::BIGINT) is BIGINT, and
+      // typeof(NULL + NULL) is BIGINT. Only the TYPE was missing here: eval_binary_scalar
+      // already answers NULL for any NULL operand, so the binder used to reject the legal query
+      // before evaluation. A NULL beside a floating or DECIMAL operand is a different rule --
+      // DuckDB types typeof(NULL + 1.5) as NULL, not as DECIMAL -- so it is refused by name
+      // instead of being given a plausible type this engine cannot justify.
+      if left == Null || right == Null {
+        if left == Null && right == Null {
+          return if op == Divide { Double } else { BigInt }
+        }
+        let other = if left == Null { right } else { left }
+        if other.is_integer() {
+          return if op == Divide { Double } else { other }
+        }
+        raise EngineError::NotSupported(
+          feature="arithmetic with an untyped NULL",
+          detail="an integer beside an untyped NULL is implemented; DuckDB's type rule for a NULL beside a " +
+            other.sql_name() +
+            " operand is not",
+        )
+      }
       if left.is_numeric() && right.is_numeric() {
         // A DECIMAL operand with a non-floating partner fixes the result type by DuckDB's
         // width/scale rules, and the exact value arithmetic lives in eval_arith_decimal.
@@ -507,6 +529,31 @@ fn eval_arith_scalar(
 }
 
 ///|
+/// One call argument plus the constant it contributes at bind time.
+///
+/// `infer_expr_type` answers a call's type from the syntax, so it must see the same constant a
+/// literal argument gives the binder. Without it `typeof` and the planner could disagree about
+/// `decimal_division`'s explicit-scale result type depending on which path asked. Only a literal
+/// (optionally signed) is folded; a computed scale is left for the registry to refuse by name.
+fn expr_scalar_arg(
+  rel : Relation,
+  expr : Expr,
+) -> ScalarCallArg raise EngineError {
+  let literal = match expr {
+    Literal(value~, ..) => Some(value)
+    Unary(op=Negate, operand=Literal(value=Int(value), ..)) =>
+      if value == -9223372036854775808L {
+        None
+      } else {
+        Some(Int(-value))
+      }
+    Unary(op=Plus, operand~) => expr_scalar_arg(rel, operand).literal
+    _ => None
+  }
+  { type_: infer_expr_type(rel, expr), literal, }
+}
+
+///|
 /// Infer the logical type of an expression without evaluating it, so that an empty
 /// input still yields a correctly typed result.
 pub fn infer_expr_type(
@@ -549,7 +596,7 @@ pub fn infer_expr_type(
           )
       }
     Call(name~, args~) =>
-      scalar_type(name, args.map(a => infer_expr_type(rel, a)))
+      scalar_type_for_call(name, args.map(arg => expr_scalar_arg(rel, arg)))
     // `unnest` produces its list's element type, which is the type of one expanded row.
     Unnest(operand~) => unnest_element_type(infer_expr_type(rel, operand))
     // A resolved sequence call is BIGINT, like DuckDB's `nextval` and `currval`.
@@ -1260,17 +1307,27 @@ fn decimal_arithmetic_type(
 ///|
 /// A numeric logical type's DECIMAL shape for the arithmetic width rules.
 fn decimal_operand_size(type_ : LogicalType) -> (Int32, Int32) {
+  match decimal_operand_shape(type_) {
+    Some(shape) => shape
+    // The arithmetic rule only runs for a numeric pair; keeping the helper total without
+    // changing that contract is why the old fallback is still here.
+    None => (38, 0)
+  }
+}
+
+///|
+/// The DECIMAL shape of a type: `(width, scale)` for DECIMAL and the integer family, `None` for
+/// a type with no DECIMAL representation. `decimal_division` needs the `None` case to refuse a
+/// DOUBLE, FLOAT, VARCHAR or BIGNUM argument by name instead of typing it as a 38-digit DECIMAL.
+fn decimal_operand_shape(type_ : LogicalType) -> (Int32, Int32)? {
   match type_ {
-    Decimal(width, scale) => (width, scale)
-    TinyInt => (3, 0)
-    UTinyInt => (3, 0)
-    SmallInt => (5, 0)
-    USmallInt => (5, 0)
-    Integer => (10, 0)
-    UInteger => (10, 0)
-    BigInt => (19, 0)
-    UBigInt => (20, 0)
-    HugeInt | UHugeInt => (38, 0)
-    _ => (38, 0)
+    Decimal(width, scale) => Some((width, scale))
+    TinyInt | UTinyInt => Some((3, 0))
+    SmallInt | USmallInt => Some((5, 0))
+    Integer | UInteger => Some((10, 0))
+    BigInt => Some((19, 0))
+    UBigInt => Some((20, 0))
+    HugeInt | UHugeInt => Some((38, 0))
+    _ => None
   }
 }

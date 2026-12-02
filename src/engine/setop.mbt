@@ -257,9 +257,41 @@ fn concat_relations(left : Relation, right : Relation) -> Relation {
 fn row_bucket_key(rel : Relation, row : Int32) -> String {
   let parts : Array[String] = []
   for column in rel.columns {
-    parts.push(column.value_at(row).to_canonical_string())
+    parts.push(identity_bucket_text(column.value_at(row)))
   }
   parts.join("\u{0}")
+}
+
+///|
+/// The bucket text of one value, chosen so that two values the engine calls IDENTICAL always
+/// produce the same text.
+///
+/// `to_canonical_string` is a display form, and display and identity disagree in one place:
+/// a nested `-0.0` prints as `-0.0` (DuckDB prints it that way too) while `values_identical`
+/// says it equals `0.0`. Using the display form as a bucket key therefore put two equal rows in
+/// different buckets and let UNION and SELECT DISTINCT return both -- oracle-checked against
+/// 2.0.1, where both answer one row for `[0.0]` and `[-0.0]`. Zero is normalized here, per
+/// element, because the nesting is where the difference survives.
+///
+/// The text is only a hint: different values may share a bucket, and the caller confirms
+/// equality cell by cell.
+fn identity_bucket_text(value : Scalar) -> String {
+  match value {
+    Float(f) => if f == 0.0 { "0" } else { f.to_string() }
+    Double(d) => if d == 0.0 { "0" } else { d.to_string() }
+    List(values) =>
+      "[" + values.map(fn(v) { identity_bucket_text(v) }).join(",") + "]"
+    Struct(fields) =>
+      "{" +
+      fields
+      .map(fn(field) {
+        let (name, nested) = field
+        name + ":" + identity_bucket_text(nested)
+      })
+      .join(",") +
+      "}"
+    other => other.to_canonical_string()
+  }
 }
 
 ///|
@@ -445,13 +477,9 @@ fn dedupe_relation(rel : Relation) -> Relation raise EngineError {
   let buckets : Map[String, Array[Int32]] = Map([], capacity=64)
   let kept : Array[Int32] = []
   for row = 0; row < rel.row_count; row = row + 1 {
-    let parts : Array[String] = []
-    for column in rel.columns {
-      parts.push(column.value_at(row).to_canonical_string())
-    }
     // The joined text is only a bucket key. Two different rows may collide here; the exact
     // comparison below is what decides duplicate-hood, so a collision costs time, not rows.
-    let key = parts.join("\u{0}")
+    let key = row_bucket_key(rel, row)
     let bucket = match buckets.get(key) {
       Some(existing) => existing
       None => {

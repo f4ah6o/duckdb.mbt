@@ -269,6 +269,8 @@ fn resolve_sequences_in_select(
     items.push(
       match item {
         Star => Star
+        StarExpr(spec~) =>
+          StarExpr(spec=resolve_sequences_in_star_spec(db, spec))
         Item(expr~, as_name~) =>
           Item(expr=resolve_sequence_expr(db, expr), as_name~)
       },
@@ -318,5 +320,34 @@ fn resolve_sequences_in_select(
     limit,
     offset,
     set_ops,
+  }
+}
+
+///|
+/// Resolve sequence calls inside a star expression's REPLACE expressions and COLUMNS
+/// predicate. The spec is still DATA when sequences are resolved, so this walk has to happen
+/// before expansion rather than relying on the later Item rewrite.
+fn resolve_sequences_in_star_spec(
+  db : Database,
+  spec : StarSpec,
+) -> StarSpec raise EngineError {
+  let filter = match spec.filter {
+    Some(StarColumns(parameter~, predicate~)) =>
+      Some(
+        StarColumns(parameter~, predicate=resolve_sequence_expr(db, predicate)),
+      )
+    other => other
+  }
+  let replace : Array[(String, Expr)] = []
+  for entry in spec.replace {
+    let (name, expr) = entry
+    replace.push((name, resolve_sequence_expr(db, expr)))
+  }
+  {
+    filter,
+    exclude: spec.exclude,
+    replace,
+    rename: spec.rename,
+    as_name: spec.as_name,
   }
 }

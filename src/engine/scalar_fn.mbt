@@ -38,7 +38,6 @@ fn missing_scalar_feature(name : String) -> String {
     | "array_extract"
     | "list_extract"
     | "string_split" => "scalar function: list functions"
-    "decimal_division" => "scalar function: decimal division"
     // round(x) had a type rule but no application rule, so every call was refused at
     // evaluation with the generic key. It is its own root cause: round(x, precision) is the
     // form the corpus asks for, and the single-argument form is not implemented either.
@@ -96,11 +95,41 @@ fn missing_scalar_detail(name : String) -> String {
 }
 
 ///|
-/// Result type of a scalar call, or an explicit refusal.
+/// One scalar-call argument at bind time: its logical type, plus its value when the argument is
+/// a constant the binder could read.
+///
+/// A function's result TYPE can depend on a constant argument, not only on the argument types:
+/// `decimal_division`'s explicit scale chooses the result scale, so the scale value decides
+/// `DECIMAL(width, scale)`. The binder and the AST type inference both know that literal, so
+/// they pass it here instead of the registry guessing a type it cannot see.
+priv struct ScalarCallArg {
+  type_ : LogicalType
+  literal : Scalar?
+}
+
+///|
+/// Result type of a scalar call from argument TYPES alone, or an explicit refusal.
+///
+/// This is the entry point for callers that know only the types. It is exactly
+/// `scalar_type_for_call` with no literals, so a function that needs one refuses by name rather
+/// than inventing a result type.
 pub fn scalar_type(
   name : String,
   arg_types : Array[LogicalType],
 ) -> LogicalType raise EngineError {
+  scalar_type_for_call(
+    name,
+    arg_types.map(fn(type_) { { type_, literal: None, } }),
+  )
+}
+
+///|
+/// Result type of a scalar call, with each argument's bind-time constant when one exists.
+fn scalar_type_for_call(
+  name : String,
+  args : Array[ScalarCallArg],
+) -> LogicalType raise EngineError {
+  let arg_types = args.map(arg => arg.type_)
   let arity = arg_types.length()
   match name.to_lower() {
     // UCASE/LCASE are DuckDB's SQL-standard spellings of upper/lower.
@@ -177,6 +206,46 @@ pub fn scalar_type(
           raise EngineError::NotSupported(
             feature="scalar function: list functions",
             detail=name + " takes a VARCHAR or a LIST, not " + other.sql_name(),
+          )
+      }
+    }
+    // `x[begin:end]` on a VARCHAR or a LIST. The name has a space so it cannot be written as a
+    // function: DuckDB spells this array_slice, but its user-callable array_slice takes a step
+    // and coerces its bounds differently, so the postfix form keeps its own internal name.
+    //
+    // The bounds rule is oracle-checked against DuckDB 2.0.1 and differs from array_extract:
+    // `'hello'[0:2]` is 'he' (begin below 1 clamps to 1) while `'hello'[0]` is '' (0 selects
+    // nothing). See slice_apply.
+    "slice operator" => {
+      if arity != 2 && arity != 3 {
+        raise EngineError::NotSupported(
+          feature="slice operator",
+          detail="a slice takes a source and a begin, or a source, a begin and an end",
+        )
+      }
+      let mut i = 1
+      while i < arity {
+        if !integer_argument_type(arg_types[i]) {
+          raise EngineError::NotSupported(
+            feature="slice operator",
+            detail="a slice bound must be an integer; " +
+              arg_types[i].sql_name() +
+              " is not one",
+          )
+        }
+        i = i + 1
+      }
+      match arg_types[0] {
+        List(inner) => List(inner)
+        Varchar | Unknown => Varchar
+        // An untyped NULL source keeps DuckDB's NULL result type
+        // (typeof(NULL[1:2]) is "NULL"); a typed VARCHAR source is VARCHAR.
+        Null => Null
+        other =>
+          raise EngineError::NotSupported(
+            feature="slice operator",
+            detail="a slice operates on a LIST or a VARCHAR, not " +
+              other.sql_name(),
           )
       }
     }
@@ -260,6 +329,10 @@ pub fn scalar_type(
           }
       }
     }
+    // Decimal division is the first function here whose result WIDTH and SCALE depend on a
+    // constant argument VALUE, not only on the argument types. Its binding rules live in
+    // decimal_division.mbt so the type rule and the value rule stay next to each other.
+    "decimal_division" => decimal_division_type(args)
     // `overlay(string PLACING replacement FROM start [FOR count])` and
     // `substring(string FROM start [FOR count])`. Their keyword spellings are rewritten into
     // these calls by the parser, so one type rule covers both spellings.
@@ -913,6 +986,7 @@ fn scalar_apply_typed(
         _ => Scalar::Null
       }
     "array_extract" | "list_extract" => array_extract_apply(args)
+    "slice operator" => slice_apply(args)
     "abs" =>
       match args[0] {
         Int(v) => Scalar::Int(if v < 0L { -v } else { v })
@@ -1034,6 +1108,9 @@ fn scalar_apply_typed(
           _ => Scalar::Null
         }
       }
+    // `decimal_division` computes from the BOUND DECIMAL(width, scale): the scale is part of the
+    // result type the binder decided, so execution never re-derives it.
+    "decimal_division" => decimal_division_apply(args, result_type)
     "floor" =>
       match numeric_to_double(args[0]) {
         Some(v) => Scalar::Double(@math.floor(v))
@@ -1254,6 +1331,113 @@ fn character_at(text : String, index : Int64) -> String raise EngineError {
     ""
   } else {
     characters[position.to_int()].to_string()
+  }
+}
+
+///|
+/// The half-open `[from, to)` code-point range a slice selects, or `(0, 0)` for empty.
+///
+/// Oracle-checked against DuckDB 2.0.1 (`'hello'[0:2]` = 'he', `[-4:-2]` = 'ell',
+/// `[1:0]` = '', `[-3000000000:]` = the whole string):
+///   * indexes are 1-based and both ends are INCLUSIVE;
+///   * a NEGATIVE index counts from the end: `n + index + 1`;
+///   * a begin below 1 clamps to 1, an end above `n` clamps to `n`;
+///   * begin > end, begin > n, or end < 1 is empty.
+///
+/// The additions are guarded so an Int64 bound cannot overflow: `n` is at most 2^31, so a bound
+/// at or below `-(n + 1)` is simply the out-of-range side rather than `n + bound + 1`.
+fn slice_positions(n : Int64, begin : Int64, end : Int64) -> (Int64, Int64) {
+  let raw_begin = if begin >= 0L {
+    begin
+  } else if begin <= -n - 1L {
+    0L
+  } else {
+    n + begin + 1L
+  }
+  let raw_end = if end >= 0L {
+    end
+  } else if end <= -n - 1L {
+    0L
+  } else {
+    n + end + 1L
+  }
+  let lo = clamp_int64(raw_begin, 1L, n + 1L)
+  let hi = clamp_int64(raw_end, 0L, n)
+  if hi < lo {
+    (0L, 0L)
+  } else {
+    (lo - 1L, hi)
+  }
+}
+
+///|
+/// `source[begin:end]`, DuckDB's array_slice for a VARCHAR or a LIST.
+///
+/// Any NULL argument answers NULL. The string form is measured in Unicode code points, which is
+/// what DuckDB counts; the list form selects the elements in the range.
+fn slice_apply(args : Array[Scalar]) -> Scalar raise EngineError {
+  for value in args {
+    if value.is_null() {
+      return Scalar::Null
+    }
+  }
+  let begin = match integer_argument(args[1]) {
+    Some(value) => value
+    None =>
+      raise EngineError::Internal(
+        message="a slice was bound with a non-integer begin",
+      )
+  }
+  match args[0] {
+    String(text) => {
+      let characters = text.to_array()
+      let length = characters.length().to_int64()
+      let end = match args.length() {
+        3 =>
+          match integer_argument(args[2]) {
+            Some(value) => value
+            None =>
+              raise EngineError::Internal(
+                message="a slice was bound with a non-integer end",
+              )
+          }
+        _ => length
+      }
+      let (from, to) = slice_positions(length, begin, end)
+      let out = StringBuilder()
+      let mut i = from
+      while i < to {
+        out.write_char(characters[i.to_int()])
+        i = i + 1L
+      }
+      Scalar::String(out.to_string())
+    }
+    List(values) => {
+      let length = values.length().to_int64()
+      let end = match args.length() {
+        3 =>
+          match integer_argument(args[2]) {
+            Some(value) => value
+            None =>
+              raise EngineError::Internal(
+                message="a slice was bound with a non-integer end",
+              )
+          }
+        _ => length
+      }
+      let (from, to) = slice_positions(length, begin, end)
+      let selected : Array[Scalar] = []
+      let mut i = from
+      while i < to {
+        selected.push(values[i.to_int()])
+        i = i + 1L
+      }
+      Scalar::List(selected)
+    }
+    _ =>
+      raise EngineError::Internal(
+        message="a slice was bound with neither a VARCHAR nor a LIST",
+      )
   }
 }
 

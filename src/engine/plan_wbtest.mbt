@@ -146,6 +146,38 @@ test "physical: aggregation lowers to a hash aggregate" {
 }
 
 ///|
+/// DISTINCT is its own node in both plans, above the projection and below ORDER BY / LIMIT.
+///
+/// The position is the part worth pinning: deduplicating after a sort would keep one row per
+/// value but order the result by an arbitrary one of that value's occurrences, and
+/// deduplicating after a LIMIT would return fewer distinct rows than asked for.
+test "physical: DISTINCT lowers to a deduplication node below the sort" {
+  let db = plan_fixture()
+  let statement = match
+    parse_sql("select distinct a from t order by a limit 2") {
+    Ok(value) => value
+    Err(_) => fail("parse failed")
+  }
+  match statement {
+    Select(stmt) => {
+      let logical = plan_select(db, stmt) catch { _ => fail("plan failed") }
+      inspect(
+        logical.describe(),
+        content="Limit(2, 0, Sort(1, Distinct(Project(1, Scan(4 rows, 2 cols)))))",
+      )
+      let physical = compile_physical(logical) catch {
+        _ => fail("lowering failed")
+      }
+      inspect(
+        physical.describe(),
+        content="Limit(2, 0, MergeSort(1, Distinct(Project(1, Scan(4 rows, 2 cols)))))",
+      )
+    }
+    _ => fail("not a select")
+  }
+}
+
+///|
 /// The optimizer must not change any answer, only the work.
 ///
 /// This is the test that makes the rewrite falsifiable: the same queries run with the optimizer
@@ -331,6 +363,7 @@ test "binder: comparison operands share a type" {
       let item = match stmt.items[0] {
         Item(expr~, ..) => expr
         Star => fail("unexpected star")
+        StarExpr(..) => fail("unexpected star expression")
       }
       match bind_expr(schema, item) {
         BBinary(_, left, right, _) => {

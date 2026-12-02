@@ -1254,7 +1254,7 @@ pub fn execute_aggregate(
   let mut position = 0
   for item in items {
     match item {
-      Star =>
+      Star | StarExpr(..) =>
         raise EngineError::NotSupported(
           feature="SELECT * with GROUP BY",
           detail="list the grouped columns explicitly in P2",

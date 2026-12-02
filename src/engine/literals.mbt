@@ -49,6 +49,42 @@ pub fn logical_type_is_supported(t : LogicalType) -> Bool {
 }
 
 ///|
+/// The canonical name of a DuckDB type that this engine parses but does not implement, or
+/// `None` when the word is not one of DuckDB's types at all.
+///
+/// Every spelling below is a cast target the pinned oracle (DuckDB 2.0.1) accepts, taken from
+/// its own `duckdb_types()` catalogue. The parser reports one of these as `NotSupported` rather
+/// than as a syntax error because the SQL is valid DuckDB: the engine lacks the type, and a
+/// `statement error` step that happened to use one would otherwise be scored as a correct
+/// rejection -- a refusal counted as a pass.
+///
+/// A word DuckDB does NOT accept as a type stays a parse error. `POINTER`, `HASH` and `ANY`
+/// appear in the corpus (`hash_func.test` casts NULL to each of them), but DuckDB rejects those
+/// casts itself: a catalog error for POINTER and HASH and a syntax error for ANY. Calling them
+/// "not supported" would claim a capability the oracle does not have, so they are deliberately
+/// absent here.
+fn unimplemented_duckdb_type_name(word : String) -> String? {
+  match word.to_lower() {
+    "uuid" | "guid" => Some("UUID")
+    "variant" => Some("VARIANT")
+    // JSON is backed by VARCHAR in 2.0.1 but is still a separate logical type there
+    // (typeof(NULL::JSON) is JSON), so it is unimplemented rather than silently VARCHAR.
+    "json" => Some("JSON")
+    "bit" | "bitstring" => Some("BIT")
+    "geometry" => Some("GEOMETRY")
+    "time" => Some("TIME")
+    "time_ns" => Some("TIME_NS")
+    "timetz" => Some("TIME WITH TIME ZONE")
+    "timestamptz" => Some("TIMESTAMP WITH TIME ZONE")
+    "timestamptz_ns" => Some("TIMESTAMPTZ_NS")
+    "timestamp_s" => Some("TIMESTAMP_S")
+    "timestamp_ms" => Some("TIMESTAMP_MS")
+    "timestamp_ns" => Some("TIMESTAMP_NS")
+    _ => None
+  }
+}
+
+///|
 /// The largest magnitude a signed 128-bit integer can hold, per sign. HUGEINT is
 /// -2^127 .. 2^127-1, so the negative side has one more value than the positive side.
 let hugeint_max_magnitude : String = "170141183460469231731687303715884105727"

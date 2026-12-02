@@ -1,0 +1,239 @@
+///|
+/// Star-expression modifiers: `* LIKE`/`ILIKE`/`SIMILAR TO`, `EXCLUDE`, `REPLACE`, `RENAME`,
+/// `COLUMNS(lambda ...)` and the alias applied to the expanded columns.
+///
+/// Every expected value and every refusal below was recorded from DuckDB 2.0.1. The parser keeps
+/// the modifiers as data and expansion happens against the source schema, so the tests go
+/// through the full statement rather than a parser-only helper.
+
+///|
+fn star_error_category(db : Database, sql : String) -> String {
+  match db.execute(sql) {
+    Ok(_) => "ok"
+    Err(error) => error.category().name()
+  }
+}
+
+///|
+fn star_fixture() -> Database raise {
+  let db = Database::new()
+  ignore(
+    run(db, "CREATE TABLE integers(col1 INTEGER, col2 INTEGER, k INTEGER)"),
+  )
+  ignore(run(db, "INSERT INTO integers VALUES (1, 2, 3)"))
+  db
+}
+
+///|
+test "star: LIKE, NOT LIKE, ILIKE and a filtering alias" {
+  let db = star_fixture()
+  inspect(text_of(run(db, "SELECT * LIKE 'col%' FROM integers")), content="1|2")
+  inspect(
+    run(db, "SELECT * LIKE 'col%' FROM integers").names.join(","),
+    content="col1,col2",
+  )
+  inspect(
+    text_of(run(db, "SELECT * NOT LIKE 'col%' FROM integers")),
+    content="3",
+  )
+  // ILIKE folds ASCII case in the pattern and in the column names.
+  inspect(
+    text_of(run(db, "SELECT * ILIKE 'COL%' FROM integers")),
+    content="1|2",
+  )
+  // The alias applies to EVERY expanded column, so duplicates are legal in the output.
+  inspect(
+    run(db, "SELECT * LIKE 'col%' AS val FROM integers").names.join(","),
+    content="val,val",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT val FROM (SELECT * NOT LIKE '%number%' AS val FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end))",
+      ),
+    ),
+    content="3",
+  )
+  // ESCAPE: `\_` is a literal underscore, so only `_number2` matches.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT * LIKE '\\_%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)",
+      ),
+    ),
+    content="2",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT * NOT LIKE '\\_%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)",
+      ),
+    ),
+    content="1",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT * ILIKE '\\_NUM%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)",
+      ),
+    ),
+    content="2",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT * NOT ILIKE '\\_NUM%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)",
+      ),
+    ),
+    content="1",
+  )
+  // A bare star with an alias is legal and names every column the same way.
+  inspect(
+    run(db, "SELECT * AS val FROM integers").names.join(","),
+    content="val,val,val",
+  )
+}
+
+///|
+test "star: EXCLUDE, REPLACE and RENAME compose in DuckDB's grammar order" {
+  let db = star_fixture()
+  inspect(
+    text_of(run(db, "SELECT * EXCLUDE (col1) FROM integers")),
+    content="2|3",
+  )
+  inspect(
+    text_of(run(db, "SELECT * EXCLUDE (col1) LIKE 'col%' FROM integers")),
+    content="2",
+  )
+  inspect(
+    text_of(run(db, "SELECT * REPLACE (col1 + 42 AS col1) FROM integers")),
+    content="43|2|3",
+  )
+  // The REPLACE list's spelling is the output name, not the source column's.
+  inspect(
+    run(db, "SELECT * REPLACE (col1 + 42 AS COL1) FROM integers").names.join(
+      ",",
+    ),
+    content="COL1,col2,k",
+  )
+  inspect(
+    text_of(run(db, "SELECT * RENAME (col1 AS other_) FROM integers")),
+    content="1|2|3",
+  )
+  inspect(
+    run(db, "SELECT * RENAME (col1 AS other_) FROM integers").names.join(","),
+    content="other_,col2,k",
+  )
+  // A RENAME target that does not exist is IGNORED, which is DuckDB's rule.
+  inspect(
+    text_of(run(db, "SELECT * RENAME (nope AS x) FROM integers")),
+    content="1|2|3",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT * EXCLUDE (col1) REPLACE (col2 + 1 AS col2) RENAME (k AS kk) FROM integers",
+      ),
+    ),
+    content="3|3",
+  )
+  // Match is case-insensitive.
+  inspect(
+    text_of(run(db, "SELECT * EXCLUDE (COL1) FROM integers")),
+    content="2|3",
+  )
+}
+
+///|
+test "star: COLUMNS lambda binds the column NAME, not its value" {
+  let db = star_fixture()
+  // Oracle: COLUMNS(lambda x: x = 'col1') returns the column NAMED col1; if the lambda saw the
+  // column VALUE, `x = 'col1'` could never be true for an INTEGER column.
+  inspect(
+    text_of(run(db, "SELECT COLUMNS(lambda x: x LIKE 'col%') FROM integers")),
+    content="1|2",
+  )
+  inspect(
+    text_of(run(db, "SELECT COLUMNS(lambda x: x = 'col1') FROM integers")),
+    content="1",
+  )
+  inspect(
+    text_of(run(db, "SELECT COLUMNS(lambda x: x LIKE '%2') FROM integers")),
+    content="2",
+  )
+}
+
+///|
+test "star: refusals are by name and keep mismatch impossible" {
+  let db = star_fixture()
+  // SIMILAR TO is a regular-expression match and this engine has no regex engine.
+  inspect(
+    star_error_category(db, "SELECT * SIMILAR TO '.*col.*' FROM integers"),
+    content="not_supported",
+  )
+  inspect(
+    star_error_category(
+      db, "SELECT * EXCLUDE (col1) SIMILAR TO '.*col.*' FROM integers",
+    ),
+    content="not_supported",
+  )
+  // The parser errors DuckDB reports: a non-constant pattern, and REPLACE/RENAME combined with
+  // a filtering operation.
+  inspect(
+    star_error_category(
+      db, "SELECT * SIMILAR TO pattern FROM integers, (SELECT '.*col.*') t(pattern)",
+    ),
+    content="parser",
+  )
+  inspect(
+    star_error_category(
+      db, "SELECT * REPLACE (col1 + 42 AS col1) SIMILAR TO '.*col.*' FROM integers",
+    ),
+    content="parser",
+  )
+  inspect(
+    star_error_category(
+      db, "SELECT * RENAME (col1 AS other_) SIMILAR TO '.*col.*' FROM integers",
+    ),
+    content="parser",
+  )
+  // Binder errors: an unknown EXCLUDE target, and a filter that selects no column at all.
+  inspect(
+    star_error_category(db, "SELECT * EXCLUDE (nope) FROM integers"),
+    content="binder",
+  )
+  inspect(
+    star_error_category(db, "SELECT * LIKE 'zzz%' FROM integers"),
+    content="binder",
+  )
+  // A qualified star with a filter still needs a qualifier-aware expansion and a multi-source
+  // FROM; both are absent, so the form is refused by name rather than expanded against the
+  // wrong table.
+  inspect(
+    star_error_category(db, "SELECT t1.* LIKE 'col%' FROM t1, t2"),
+    content="not_supported",
+  )
+}
+
+///|
+test "star: the plan path and the reference path agree" {
+  let db = star_fixture()
+  let queries : Array[String] = [
+    "SELECT * LIKE 'col%' FROM integers", "SELECT * NOT LIKE 'col%' FROM integers",
+    "SELECT * ILIKE 'COL%' FROM integers", "SELECT * EXCLUDE (col1) LIKE 'col%' FROM integers",
+    "SELECT * EXCLUDE (col1) REPLACE (col2 + 1 AS col2) RENAME (k AS kk) FROM integers",
+    "SELECT COLUMNS(lambda x: x LIKE 'col%') FROM integers", "SELECT * REPLACE (col1 + col2 AS col1) FROM integers",
+  ]
+  for sql in queries {
+    let planned = match db.execute(sql) {
+      Ok(value) => text_of(value)
+      Err(error) => fail(sql + " failed on the plan path: " + error.message())
+    }
+    let reference = match db.execute_reference(sql) {
+      Ok(value) => text_of(value)
+      Err(error) =>
+        fail(sql + " failed on the reference path: " + error.message())
+    }
+    inspect(planned, content=reference)
+  }
+}

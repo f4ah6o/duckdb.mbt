@@ -323,6 +323,7 @@ pub(all) enum LogicalPlan {
   PFilter(LogicalPlan, BoundExpr)
   PProject(LogicalPlan, Array[PlanItem])
   PUnnest(LogicalPlan, Array[PlanItem])
+  PDistinct(LogicalPlan)
   PAggregate(LogicalPlan, Array[SelectItem], Array[Expr])
   PWindow(LogicalPlan, Array[WindowSpec])
   PSort(LogicalPlan, Array[PlanSortKey])
@@ -387,6 +388,7 @@ pub(all) enum PhysicalPlan {
   PhysicalFilter(PhysicalPlan, BoundExpr)
   PhysicalProject(PhysicalPlan, Array[PlanItem])
   PhysicalUnnest(PhysicalPlan, Array[PlanItem])
+  PhysicalDistinct(PhysicalPlan)
   PhysicalHashAggregate(PhysicalPlan, Array[SelectItem], Array[Expr])
   PhysicalWindow(PhysicalPlan, Array[WindowSpec])
   PhysicalMergeSort(PhysicalPlan, Array[PlanSortKey])
@@ -472,6 +474,7 @@ pub(all) struct Schema {
 
 pub(all) enum SelectItem {
   Star
+  StarExpr(spec~ : StarSpec)
   Item(expr~ : Expr, as_name~ : String?)
 }
 
@@ -508,6 +511,20 @@ pub(all) enum SetOpKind {
   Except
   IntersectAll
   ExceptAll
+}
+
+pub(all) enum StarFilter {
+  StarLike(pattern~ : String, escape~ : String?, case_insensitive~ : Bool, negated~ : Bool)
+  StarSimilarTo(pattern~ : String, negated~ : Bool)
+  StarColumns(parameter~ : String, predicate~ : Expr)
+}
+
+pub(all) struct StarSpec {
+  filter : StarFilter?
+  exclude : Array[String]
+  replace : Array[(String, Expr)]
+  rename : Array[(String, String)]
+  as_name : String?
 }
 
 pub(all) enum Statement {

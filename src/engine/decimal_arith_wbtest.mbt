@@ -273,3 +273,38 @@ test "decimal: division is DOUBLE and the wide modulo fallback is refused" {
     content="ERROR[not_supported]",
   )
 }
+
+///|
+/// DECIMAL type parameters: DuckDB reads `DECIMAL(n)` as `(n, 0)` and rejects a width outside
+/// 1..38 or a scale larger than the width. Oracle-checked against 2.0.1:
+/// `typeof(1::DECIMAL(18))` is DECIMAL(18,0), `1::DECIMAL(2,5)` is "Binder Error: DECIMAL type
+/// scale cannot be greater than width", and `1::DECIMAL(99,2)` is "Binder Error: DECIMAL type
+/// width must be between 1 and 38". Accepting an impossible pair answered a value for a type the
+/// oracle refuses, which is the plausible-wrong-answer failure this project refuses by name.
+test "decimal: type parameters are validated, not guessed" {
+  let db = Database::new()
+  inspect(
+    decimal_arith_run(db, "select typeof(1::DECIMAL(18))"),
+    content="DECIMAL(18,0)",
+  )
+  inspect(
+    decimal_arith_run(db, "select typeof(1::DECIMAL(18,3))"),
+    content="DECIMAL(18,3)",
+  )
+  inspect(
+    decimal_arith_run(db, "select typeof(1::DECIMAL)"),
+    content="DECIMAL(18,3)",
+  )
+  inspect(
+    decimal_arith_run(db, "select 1::DECIMAL(0,0)"),
+    content="ERROR[binder]",
+  )
+  inspect(
+    decimal_arith_run(db, "select 1::DECIMAL(39,0)"),
+    content="ERROR[binder]",
+  )
+  inspect(
+    decimal_arith_run(db, "select 1::DECIMAL(2,5)"),
+    content="ERROR[binder]",
+  )
+}

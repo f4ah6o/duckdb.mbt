@@ -436,46 +436,12 @@ fn parse_select_core(p : Parser) -> SelectStmt {
 fn parse_select_item(p : Parser) -> SelectItem {
   if p.at_kind(Star) {
     ignore(p.bump())
-    // DuckDB's star expressions select COLUMNS by pattern (`* LIKE 'col%'`, `* EXCLUDE (x)`,
-    // `* ~ 'regex'`). They are legal SQL this engine does not expand, so they are refused by
-    // name instead of leaving the modifier as trailing input.
-    if p.at_kind(Tilde) ||
-      p.at_kind(TildeStar) ||
-      p.at_kind(NotTilde) ||
-      p.at_kind(NotTildeStar) {
-      p.fail(
-        EngineError::NotSupported(
-          feature="operator: regex match",
-          detail="DuckDB's ~, ~*, !~ and !~* select columns by regular expression; this engine has no regular-expression engine",
-        ),
-      )
-      return Star
-    }
-    let negated_modifier = p.at_keyword("not") &&
-      (match p.peek_at(1).kind {
-        Ident(word) =>
-          match word.to_lower() {
-            "like" | "ilike" | "similar" => true
-            _ => false
-          }
-        _ => false
-      })
-    if p.at_keyword("like") ||
-      p.at_keyword("ilike") ||
-      p.at_keyword("similar") ||
-      p.at_keyword("exclude") ||
-      p.at_keyword("rename") ||
-      p.at_keyword("replace") ||
-      negated_modifier {
-      p.fail(
-        EngineError::NotSupported(
-          feature="star expression modifiers",
-          detail="* LIKE / ILIKE / SIMILAR TO / EXCLUDE / RENAME / REPLACE select columns by pattern or name; this engine expands only a bare *",
-        ),
-      )
-      return Star
-    }
-    return Star
+    return parse_star_modifiers(p)
+  }
+  // `COLUMNS(lambda x: ...)` selects columns by a predicate over their names. It is a star
+  // expression in DuckDB, so it expands through the same StarSpec path.
+  if p.at_keyword("columns") && p.peek_at(1).kind == LParen {
+    return parse_columns_star(p)
   }
   // A qualified star (`t.*`) is accepted syntactically and expanded by the binder,
   // which is where the qualifier can actually be checked.
@@ -825,15 +791,35 @@ fn parse_base_type(p : Parser) -> LogicalType {
       }
       match logical_type_from_keyword(word) {
         Some(t) => t
-        None => {
-          p.fail(
-            EngineError::parse_at(
-              "unknown type name '" + word + "'",
-              p.peek().offset,
-            ),
-          )
-          Unknown
-        }
+        None =>
+          match unimplemented_duckdb_type_name(word) {
+            // A type DuckDB has and this engine does not. Refused by name, not as a syntax
+            // error: the SQL is valid DuckDB, so a `statement error` step that used it must not
+            // be scored as a correct rejection. A word that is NOT a DuckDB type -- including
+            // POINTER, HASH and ANY, which the oracle rejects itself -- still fails below.
+            Some(name) => {
+              p.fail(
+                EngineError::NotSupported(
+                  feature="type: " + name,
+                  detail="'" +
+                    word +
+                    "' names DuckDB's " +
+                    name +
+                    " type, which this engine does not implement",
+                ),
+              )
+              Unknown
+            }
+            None => {
+              p.fail(
+                EngineError::parse_at(
+                  "unknown type name '" + word + "'",
+                  p.peek().offset,
+                ),
+              )
+              Unknown
+            }
+          }
       }
     }
     _ => {
@@ -1201,6 +1187,11 @@ fn parse_cast_tail(p : Parser, initial : Expr) -> Expr {
     if p.eat_kind(Cast) {
       let target = parse_type(p)
       expr = Cast(expr~, target~)
+    } else if p.eat_kind(LBracket) {
+      // `x[i]` and `x[begin:end]`. They are POSTFIX here, so a cast written before them cannot
+      // swallow the bracket: `NULL::VARCHAR[1:2]` dies in parse_type on the type suffix, which is
+      // exactly DuckDB's rule (`x::TYPE[1:3]` is a parser error; wrap the cast in parentheses).
+      expr = parse_subscript(p, expr)
     } else if p.eat_kind(Dot) {
       // A field read written after a value: {'a': 1}.a, or the second step of s.child_stats.min.
       // The first step, a bare name followed by one dot, is parsed in the primary path as a
@@ -1226,6 +1217,70 @@ fn parse_cast_tail(p : Parser, initial : Expr) -> Expr {
     }
   }
   expr
+}
+
+///|
+/// One `[...]` subscript or slice after an operand, with the opening bracket already consumed.
+///
+/// A single index becomes `array_extract`, whose rules this engine already has and which DuckDB
+/// itself names in the binder error for `x[i]` (1-based, 0 selects nothing, a negative index
+/// counts from the end). A slice is a DIFFERENT operation: DuckDB's `x[begin:end]` is
+/// array_slice, where begin below 1 clamps to 1, end past the length clamps to the length, and
+/// begin > end is empty. `'hello'[0:2]` is 'he' while `'hello'[0]` is '', so the two are never
+/// routed through the same node. The open end is carried by the CALL'S ARITY, not by a NULL:
+/// `s[2:]` is "to the end" while `s[2:NULL]` is NULL.
+fn parse_subscript(p : Parser, base : Expr) -> Expr {
+  if p.at_kind(RBracket) {
+    p.fail(
+      EngineError::parse_at(
+        "empty subscript '[]' is not allowed",
+        p.peek().offset,
+      ),
+    )
+    ignore(p.bump())
+    return base
+  }
+  let mut begin : Expr? = None
+  if !p.eat_kind(Colon) {
+    begin = Some(parse_expr(p))
+    if p.eat_kind(RBracket) {
+      // A single subscript. `base[index]` is `array_extract(base, index)`, including its
+      // out-of-range answer (the empty string for VARCHAR, NULL for a LIST).
+      return match begin {
+        Some(index) => Call(name="array_extract", args=[base, index])
+        None => base
+      }
+    }
+    p.expect_kind(Colon, ":")
+  }
+  let end : Expr? = if p.at_kind(RBracket) { None } else { Some(parse_expr(p)) }
+  if p.at_kind(Colon) {
+    // DuckDB has strided slices for LISTs and refuses them for strings; this engine implements
+    // neither, so the stride is refused by name rather than silently dropped.
+    p.fail(
+      EngineError::NotSupported(
+        feature="slice with step",
+        detail="x[begin:end:step] needs strided slicing, which this engine does not implement",
+      ),
+    )
+    ignore(p.bump())
+    if !p.at_kind(RBracket) {
+      ignore(parse_expr(p))
+    }
+    ignore(p.eat_kind(RBracket))
+    return base
+  }
+  p.expect_kind(RBracket, "]")
+  // An omitted begin is 1 for both strings and lists, so it is written as such. An omitted end
+  // is the source's own length, which only execution knows, so it is the two-argument form.
+  let start = match begin {
+    Some(value) => value
+    None => Literal(value=Scalar::Int(1L), logical_type=LogicalType::Integer)
+  }
+  match end {
+    Some(stop) => Call(name="slice operator", args=[base, start, stop])
+    None => Call(name="slice operator", args=[base, start])
+  }
 }
 
 ///|
@@ -1574,6 +1629,19 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
         let args : Array[Expr] = []
         while !p.failed() && !p.at_kind(RParen) {
           args.push(parse_expr(p))
+          // `f(name := value)` is DuckDB's named-argument syntax. This engine's function
+          // registry has no parameter names to bind it to, so the form is refused by name
+          // instead of surfacing as `expected )`. struct_pack's `:=` is a different spelling of
+          // its literal and is parsed on its own path before this loop.
+          if p.at_kind(ColonEq) {
+            p.fail(
+              EngineError::NotSupported(
+                feature="named arguments",
+                detail="f(name := value) names a function parameter; this engine's functions have no parameter names to bind it to",
+              ),
+            )
+            break
+          }
           if !p.eat_kind(Comma) {
             break
           }
@@ -2369,36 +2437,63 @@ fn parse_two_argument_aggregate(p : Parser, func : AggFunc) -> Expr {
 }
 
 ///|
-/// Parse the optional `(width, scale)` of DECIMAL, defaulting to DECIMAL(18,3).
+/// Parse the optional `(width[, scale])` of DECIMAL, defaulting to DECIMAL(18,3).
 ///
 /// The default matches DuckDB, so `CAST(1 AS DECIMAL)` and `CAST(1 AS DECIMAL(18,3))` mean the
-/// same thing rather than the first being an error.
+/// same thing rather than the first being an error. A one-argument spelling is DuckDB's
+/// `DECIMAL(n, 0)`: the oracle reports DECIMAL(18,0) for `typeof(1::DECIMAL(18))`, so reading it
+/// as a missing scale would refuse a type DuckDB has.
+///
+/// The width and scale are validated here because DuckDB rejects an impossible pair before any
+/// row is read: width must be between 1 and 38 and scale must not exceed it. Accepting the pair
+/// made `1::DECIMAL(2,5)` answer a value for a type the oracle refuses -- a plausible wrong
+/// answer. The category is Binder, which is how the oracle classifies the same mistakes.
 fn parse_decimal_type(p : Parser) -> LogicalType {
   if p.peek().kind != LParen {
     return Decimal(18, 3)
   }
   ignore(p.bump())
   let width = parse_type_modifier(p, "DECIMAL width")
-  match p.peek().kind {
-    Comma => ignore(p.bump())
-    _ =>
-      p.fail(
-        EngineError::parse_at(
-          "expected a comma after the DECIMAL width",
-          p.peek().offset,
-        ),
-      )
+  let scale = if p.eat_kind(RParen) {
+    0
+  } else {
+    match p.peek().kind {
+      Comma => ignore(p.bump())
+      _ =>
+        p.fail(
+          EngineError::parse_at(
+            "expected a comma after the DECIMAL width",
+            p.peek().offset,
+          ),
+        )
+    }
+    let value = parse_type_modifier(p, "DECIMAL scale")
+    match p.peek().kind {
+      RParen => ignore(p.bump())
+      _ =>
+        p.fail(
+          EngineError::parse_at(
+            "expected a closing paren after the DECIMAL scale",
+            p.peek().offset,
+          ),
+        )
+    }
+    value
   }
-  let scale = parse_type_modifier(p, "DECIMAL scale")
-  match p.peek().kind {
-    RParen => ignore(p.bump())
-    _ =>
+  if !p.failed() {
+    if width < 1 || width > 38 {
       p.fail(
-        EngineError::parse_at(
-          "expected a closing paren after the DECIMAL scale",
-          p.peek().offset,
+        EngineError::Binder(
+          message="DECIMAL type width must be between 1 and 38",
         ),
       )
+    } else if scale > width {
+      p.fail(
+        EngineError::Binder(
+          message="DECIMAL type scale cannot be greater than width",
+        ),
+      )
+    }
   }
   Decimal(width, scale)
 }

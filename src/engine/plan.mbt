@@ -69,6 +69,13 @@ pub(all) enum LogicalPlan {
   /// an operator above it must not assume one output row per input row, and the executor's
   /// unnest expansion is a different body of code from the projection's.
   PUnnest(LogicalPlan, Array[PlanItem])
+  /// Remove duplicate output rows, keeping the first occurrence of each.
+  ///
+  /// `SELECT DISTINCT` semantics: two rows are duplicates when every output column is equal,
+  /// and NULLs are equal to each other for this purpose (DuckDB groups them the same way). A
+  /// separate node rather than a flag on `PProject` because it changes the cardinality and
+  /// because a blocking operator above it (ORDER BY, LIMIT) must see the deduplicated rows.
+  PDistinct(LogicalPlan)
   /// Aggregate. The group keys remain AST because the aggregate path still binds them itself;
   /// that is the next piece of binder work, not a hidden shortcut.
   PAggregate(LogicalPlan, Array[SelectItem], Array[Expr])
@@ -123,6 +130,7 @@ pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
       "Project(" + items.length().to_string() + ", " + input.describe() + ")"
     PUnnest(input, items) =>
       "Unnest(" + items.length().to_string() + ", " + input.describe() + ")"
+    PDistinct(input) => "Distinct(" + input.describe() + ")"
     PAggregate(input, items, groups) =>
       "Aggregate(" +
       items.length().to_string() +
@@ -219,7 +227,7 @@ fn contains_unnest(expr : Expr) -> Bool {
 fn items_have_unnest(items : Array[SelectItem]) -> Bool {
   for item in items {
     match item {
-      Star => ()
+      Star | StarExpr(..) => ()
       Item(expr~, ..) => if contains_unnest(expr) { return true }
     }
   }
@@ -411,6 +419,35 @@ fn plan_resolved_select(
         match bind_sort_keys(projected_schema, order_by) {
           Some(keys) => PSort(shaped, keys)
           None => {
+            // DISTINCT changes what ORDER BY may read. DuckDB accepts a key over a source
+            // column the projection drops -- it groups by the output and sorts by the FIRST
+            // input row of each group -- and this engine keeps no per-group representative, so
+            // sorting the input before deduplicating would order by a DIFFERENT row's value.
+            // That shape is refused by name. A key that binds to neither scope is still a
+            // binder error: DuckDB rejects it too, so it must not become an UNSUPPORTED.
+            if body.distinct {
+              for key in order_by {
+                match key.expr {
+                  // A positional key is an output position; out of range is a rejection, not
+                  // an unimplemented feature.
+                  Literal(value=Scalar::Int(position), ..) => {
+                    let index = position.to_int() - 1
+                    if index < 0 || index >= projected_schema.types.length() {
+                      raise EngineError::Binder(
+                        message="ORDER BY position is out of range",
+                      )
+                    }
+                  }
+                  _ => ()
+                }
+              }
+              if bind_sort_keys(body.source_schema, order_by) is Some(_) {
+                raise EngineError::NotSupported(
+                  feature="SELECT DISTINCT with ORDER BY on a column it does not project",
+                  detail="DuckDB groups by the projected values and orders by the first row of each group; this engine deduplicates the projected rows and implements ORDER BY only over them",
+                )
+              }
+            }
             let input_keys = match
               bind_sort_keys(body.source_schema, order_by) {
               Some(keys) => keys
@@ -484,6 +521,14 @@ priv struct SelectBody {
   /// their positions in the window's output.
   sortable : LogicalPlan
   source_schema : Schema
+  /// Whether this body is a `SELECT DISTINCT`.
+  ///
+  /// Kept so the ORDER BY step can enforce the rule DISTINCT adds: a key may only be ordered by
+  /// if it is a function of the deduplicated output. DuckDB answers an ORDER BY over a source
+  /// column by grouping on the output and sorting by the FIRST row of each group; this engine
+  /// deduplicates the output and implements ORDER BY over it, so the other shape is refused by
+  /// name instead of sorted by a value the executor did not keep.
+  distinct : Bool
 }
 
 ///|
@@ -492,15 +537,6 @@ fn plan_select_body(
   db : Database,
   stmt : SelectStmt,
 ) -> SelectBody raise EngineError {
-  // Every body is checked, including the right-hand bodies of a set operation: a DISTINCT on
-  // a UNION ALL branch changes that branch's rows, so ignoring it would be an answer to a
-  // different query.
-  if stmt.distinct {
-    raise EngineError::NotSupported(
-      feature="SELECT DISTINCT",
-      detail="set-semantics operators are scheduled for P2",
-    )
-  }
   let source = build_plan_source(db, stmt.from)
   let source_schema : Schema = { names: source.names(), types: source.types(), }
   let filtered = match stmt.where_ {
@@ -521,7 +557,11 @@ fn plan_select_body(
   // Select-list aliases are expanded before anything binds the list: DuckDB makes an earlier
   // alias visible to later expressions in the same list, and doing it on the AST keeps every
   // consumer (projection, aggregate, ORDER BY) working with ordinary expressions.
-  let items = resolve_select_aliases(lift_windows(stmt.items, window_calls))
+  // A modified star (`* LIKE ...`, `* EXCLUDE (...)`, `COLUMNS(lambda ...)`) is expanded
+  // against the source schema before any other stage looks at the list, so every consumer
+  // below sees ordinary expressions and only the bare `*` keeps its own rules.
+  let expanded_items = expand_star_items(source_schema.names, stmt.items)
+  let items = resolve_select_aliases(lift_windows(expanded_items, window_calls))
   let aggregated = stmt.group_by.length() > 0 || items_have_aggregate(items)
   // `unnest` changes the number of result rows, so it becomes its own node. DuckDB expands
   // AFTER the grouping step; this engine does not implement that combination, so it refuses it
@@ -570,7 +610,7 @@ fn plan_select_body(
     // in GROUP BY" rule still belongs to the aggregate path, which knows the group list.
     for item in items {
       match item {
-        Star =>
+        Star | StarExpr(..) =>
           raise EngineError::NotSupported(
             feature="SELECT * with GROUP BY",
             detail="list the grouped columns explicitly in P2",
@@ -588,7 +628,7 @@ fn plan_select_body(
     let mut position = 0
     for item in items {
       match item {
-        Star =>
+        Star | StarExpr(..) =>
           for c = 0; c < source_schema.names.length(); c = c + 1 {
             plan_items.push({
               bound: BColumn(c, source_schema.types[c]),
@@ -611,7 +651,11 @@ fn plan_select_body(
       PProject(windowed, plan_items)
     }
   }
-  { plan, sortable: windowed, source_schema, }
+  // DISTINCT applies to the projected rows, before ORDER BY and before a set operation folds
+  // this body into a larger query. Every body is wrapped, including the right-hand bodies of a
+  // set operation: a DISTINCT on a UNION ALL branch changes that branch's rows.
+  let plan = if stmt.distinct { PDistinct(plan) } else { plan }
+  { plan, sortable: windowed, source_schema, distinct: stmt.distinct, }
 }
 
 ///|
@@ -809,7 +853,7 @@ fn projection_index_in_items(items : Array[SelectItem], expr : Expr) -> Int32? {
         if exprs_equivalent(target, expr) {
           return Some(index)
         }
-      Star => ()
+      Star | StarExpr(..) => ()
     }
     index = index + 1
   }
@@ -824,12 +868,14 @@ pub fn plan_output_names(plan : LogicalPlan) -> Array[String] raise EngineError 
     PFilter(input, _) => plan_output_names(input)
     PProject(_, items) => items.map(fn(item) { item.name })
     PUnnest(_, items) => items.map(fn(item) { item.name })
+    // Deduplication removes rows, never columns.
+    PDistinct(input) => plan_output_names(input)
     PAggregate(_, items, _) => {
       let names : Array[String] = []
       let mut position = 0
       for item in items {
         match item {
-          Star =>
+          Star | StarExpr(..) =>
             raise EngineError::NotSupported(
               feature="SELECT * with GROUP BY",
               detail="list the grouped columns explicitly in P2",
@@ -873,6 +919,7 @@ pub fn plan_output_types(
     // An unnested item's bound type is its ELEMENT type, which is exactly the type of one
     // expanded row, so the plan's schema needs no special case here.
     PUnnest(_, items) => items.map(fn(item) { item.bound.bound_type() })
+    PDistinct(input) => plan_output_types(input)
     PAggregate(input, items, _) => {
       let schema : Schema = {
         names: plan_output_names(input),
@@ -881,7 +928,7 @@ pub fn plan_output_types(
       let types : Array[LogicalType] = []
       for item in items {
         match item {
-          Star =>
+          Star | StarExpr(..) =>
             raise EngineError::NotSupported(
               feature="SELECT * with GROUP BY",
               detail="list the grouped columns explicitly in P2",
@@ -1467,7 +1514,7 @@ fn resolve_select_aliases(
   let resolved : Array[SelectItem] = []
   for item in items {
     match item {
-      Star => resolved.push(Star)
+      Star | StarExpr(..) => resolved.push(item)
       Item(expr~, as_name~) => {
         match as_name {
           Some(own_name) =>
@@ -1526,7 +1573,7 @@ fn resolve_group_aliases(
                   }
                 None => ()
               }
-            Star => ()
+            Star | StarExpr(..) => ()
           }
         }
         match found {
@@ -1573,7 +1620,7 @@ fn resolve_order_aliases(
                 }
                 found = Some(Column(name=output_name, qualifier=None))
               }
-            Star => ()
+            Star | StarExpr(..) => ()
           }
           position = position + 1
         }

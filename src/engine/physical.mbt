@@ -18,6 +18,12 @@ pub(all) enum PhysicalPlan {
   /// upward, and because the expansion rule below is a body of code the projection does not
   /// share.
   PhysicalUnnest(PhysicalPlan, Array[PlanItem])
+  /// Remove duplicate rows, keeping the first occurrence of each.
+  ///
+  /// A blocking operator: the first occurrence of a value can be confirmed only after every
+  /// row has been seen. NULL equals NULL for duplicate elimination, matching DuckDB's grouping
+  /// rule, and the rows themselves are compared exactly rather than through their display text.
+  PhysicalDistinct(PhysicalPlan)
   /// Group with a hash table over the group keys.
   PhysicalHashAggregate(PhysicalPlan, Array[SelectItem], Array[Expr])
   /// Compute window columns over the whole input and append them.
@@ -51,6 +57,7 @@ pub fn compile_physical(plan : LogicalPlan) -> PhysicalPlan raise EngineError {
       PhysicalFilter(compile_physical(input), predicate)
     PProject(input, items) => PhysicalProject(compile_physical(input), items)
     PUnnest(input, items) => PhysicalUnnest(compile_physical(input), items)
+    PDistinct(input) => PhysicalDistinct(compile_physical(input))
     PAggregate(input, items, groups) =>
       PhysicalHashAggregate(compile_physical(input), items, groups)
     PWindow(input, specs) => PhysicalWindow(compile_physical(input), specs)
@@ -96,6 +103,7 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
       let expanded = execute_physical_unnest(rel, items)
       expanded
     }
+    PhysicalDistinct(input) => dedupe_relation(execute_physical_full(input))
     PhysicalHashAggregate(input, items, groups) =>
       match counts_only_table(input, items, groups) {
         Some(row_count) =>
@@ -265,6 +273,7 @@ pub fn PhysicalPlan::describe(self : PhysicalPlan) -> String {
       "Project(" + items.length().to_string() + ", " + input.describe() + ")"
     PhysicalUnnest(input, items) =>
       "Unnest(" + items.length().to_string() + ", " + input.describe() + ")"
+    PhysicalDistinct(input) => "Distinct(" + input.describe() + ")"
     PhysicalHashAggregate(input, items, groups) =>
       "HashAggregate(" +
       items.length().to_string() +
@@ -488,6 +497,7 @@ pub fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
       PhysicalProject(optimize_physical(input), items)
     PhysicalUnnest(input, items) =>
       PhysicalUnnest(optimize_physical(input), items)
+    PhysicalDistinct(input) => PhysicalDistinct(optimize_physical(input))
     PhysicalHashAggregate(input, items, groups) =>
       PhysicalHashAggregate(optimize_physical(input), items, groups)
     PhysicalWindow(input, specs) =>

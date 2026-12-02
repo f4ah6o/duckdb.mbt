@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 123,
-    "judged": 2478,
-    "pass": 2006,
+    "judged": 2524,
+    "pass": 2133,
     "mismatch": 0,
-    "unsupported": 472,
-    "skip": 1103
+    "unsupported": 391,
+    "skip": 1057
   },
   "rootCauses": [
     {
@@ -654,351 +654,6 @@
       ]
     },
     {
-      "feature": "scalar function: decimal division",
-      "casesUnlocked": 51,
-      "files": [
-        "decimal_division.test"
-      ],
-      "cases": [
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(10.00, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.00::DECIMAL(5,2), 3.000::DECIMAL(5,3));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(-7.00, 2.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.00, 0.25);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.00, 0.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT typeof(decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1)));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT typeof(decimal_division(1000.000::DECIMAL(9,3), 4.00::DECIMAL(6,2)));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1000.000::DECIMAL(9,3), 4.00::DECIMAL(6,2));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT typeof(decimal_division(100000.00000::DECIMAL(15,5), 8.000::DECIMAL(12,3)));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(100000.00000::DECIMAL(15,5), 8.000::DECIMAL(12,3));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(10000000000.00000000::DECIMAL(28,8), 4.00000::DECIMAL(20,5));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(3::decimal(38,2), 16384::decimal(37,2));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT typeof(decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 2));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 2);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT typeof(decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 0));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 0);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 1);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT typeof(decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 10));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 10);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.00::DECIMAL(3,2), 3.00::DECIMAL(3,2), 17);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.00::DECIMAL(3,2), 3.00::DECIMAL(3,2), 35);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::DECIMAL(2,0), 8::DECIMAL(1,0), 2),        decimal_division(3::DECIMAL(2,0), 8::DECIMAL(1,0), 2),        decimal_division(5::DECIMAL(2,0), 8::DECIMAL(1,0), 2),        decimal_division(7::DECIMAL(2,0), 8::DECIMAL(1,0), 2);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(-1::DECIMAL(2,0), 8::DECIMAL(1,0), 2),        decimal_division(3::DECIMAL(2,0), -8::DECIMAL(1,0), 2),        decimal_division(-5::DECIMAL(2,0), -8::DECIMAL(1,0), 2),        decimal_division(-7::DECIMAL(2,0), 8::DECIMAL(1,0), 2);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::DECIMAL(19,0), 8::DECIMAL(19,0), 2),        decimal_division(3::DECIMAL(19,0), 8::DECIMAL(19,0), 2);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(10000000000000000000::DECIMAL(38,0),                         20000000000000000000::DECIMAL(38,0), 0),        decimal_division(30000000000000000000::DECIMAL(38,0),                         20000000000000000000::DECIMAL(38,0), 0);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(9223372036854775808::DECIMAL(20,0),                         18446744073709551614::DECIMAL(20,0), 0),        decimal_division(27670116110564327421::DECIMAL(20,0),                         18446744073709551614::DECIMAL(20,0), 0);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(9.99::DECIMAL(3,2), 0.1::DECIMAL(1,1), 0);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.0::DECIMAL(4,1), 3.0::DECIMAL(4,1), -1);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.0::DECIMAL(4,1), 3.0::DECIMAL(4,1), 39);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(127, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(10, 4);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::TINYINT, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::SMALLINT, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::INTEGER, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::BIGINT, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::UTINYINT, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::USMALLINT, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::UINTEGER, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::UBIGINT, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(10::HUGEINT, 4::DECIMAL(1,0), 0), typeof(decimal_division(10::HUGEINT, 4::DECIMAL(1,0), 0));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::HUGEINT, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(170141183460469231731687303715884105727::HUGEINT, 2::DECIMAL(1,0), 0);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(10::UHUGEINT, 4::DECIMAL(1,0), 0), typeof(decimal_division(10::UHUGEINT, 4::DECIMAL(1,0), 0));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::UHUGEINT, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(170141183460469231731687303715884105727::UHUGEINT, 2::DECIMAL(1,0), 0);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(x, y), typeof(decimal_division(x, y)), decimal_division(dx, dy), decimal_division(y, x) FROM cross_tier;"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(127, 4.00, 2);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.5::DECIMAL(18,1), 4.00), typeof(decimal_division(1.5::DECIMAL(18,1), 4.00));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::BIGINT, 4.00), typeof(decimal_division(1::BIGINT, 4.00));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.5::DECIMAL(4,1), 4.00::DECIMAL(18,2)), typeof(decimal_division(1.5::DECIMAL(4,1), 4.00::DECIMAL(18,2)));"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected trailing input",
-      "casesUnlocked": 30,
-      "files": [
-        "histogram_table_function.test",
-        "list_where.test",
-        "test_string_slice.test",
-        "test_substring_utf8.test"
-      ],
-      "cases": [
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT * FROM histogram_values(integers, i, bin_count := 2)"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(i, j) FROM integers, selections order by all"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "select g, list_where(l, s) l from lists, bools"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT '🦆ab'[0:0], 'abc'[0:0]"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT 'MotörHead'[:5]"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[0:2] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[1:3] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[2:3] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[off:length+off] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[off:2+off] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[0:length] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT 'hello'[off:length+off] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[off:length+off] FROM strings, nulltable"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT 'hello'[NULL:length+NULL] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT 'hello'[off:NULL+off] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT 'hello'[off+1:NULL+off] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[NULL:length+NULL] FROM strings, nulltable"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT 'hello'[NULL:NULL+NULL] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[off:NULL+off] FROM strings, nulltable"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[NULL:NULL+NULL] FROM strings, nulltable"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[-2:] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[0:1] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[-4:-2] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[1:0] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[2:] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[(2147483647-1):1] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[(2147483647-1):-1] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[(-2147483646-1):-1] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[(-2147483646-1):-2147483647] FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT name, template, o, l FROM clusters, windows WHERE substring_grapheme(replace(template, 'C', c), o, l) <> replace(expected, 'C', c);"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: grapheme",
       "casesUnlocked": 24,
       "files": [
@@ -1367,72 +1022,7 @@
       ]
     },
     {
-      "feature": "star expression modifiers",
-      "casesUnlocked": 14,
-      "files": [
-        "select_star_like.test"
-      ],
-      "cases": [
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * LIKE 'col%' FROM integers"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * NOT LIKE 'col%' FROM integers"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * ILIKE 'COL%' FROM integers"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * SIMILAR TO '.*col.*' FROM integers"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * EXCLUDE (col1) SIMILAR TO '.*col.*' FROM integers"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT c2, c1 FROM ( SELECT * SIMILAR TO 'number(\\d+)' AS 'c\\1' FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end) )"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT val FROM ( SELECT * NOT LIKE '%number%' AS val FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end) )"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * LIKE '\\_%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * NOT LIKE '\\_%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * ILIKE '\\_NUM%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * NOT ILIKE '\\_NUM%' ESCAPE '\\' AS val FROM (SELECT 1 AS number1, 2 AS _number2)"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * SIMILAR TO pattern FROM integers, (SELECT '.*col.*') t(pattern)"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * REPLACE (col1 + 42 AS col1) SIMILAR TO '.*col.*' FROM integers"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * RENAME (col1 AS other_) SIMILAR TO '.*col.*' FROM integers"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'VARIANT'",
+      "feature": "type: VARIANT",
       "casesUnlocked": 13,
       "files": [
         "variant_cast_stats.test"
@@ -1493,6 +1083,124 @@
       ]
     },
     {
+      "feature": "parse: unexpected trailing input",
+      "casesUnlocked": 12,
+      "files": [
+        "histogram_table_function.test",
+        "list_where.test",
+        "test_string_slice.test",
+        "test_substring_utf8.test",
+        "test_transitive_filters.test"
+      ],
+      "cases": [
+        {
+          "file": "histogram_table_function.test",
+          "sql": "SELECT * FROM histogram_values(integers, i, bin_count := 2)"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(i, j) FROM integers, selections order by all"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "select g, list_where(l, s) l from lists, bools"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT n[off:length+off] FROM strings, nulltable"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT n[NULL:length+NULL] FROM strings, nulltable"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT n[off:NULL+off] FROM strings, nulltable"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT n[NULL:NULL+NULL] FROM strings, nulltable"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT name, template, o, l FROM clusters, windows WHERE substring_grapheme(replace(template, 'C', c), o, l) <> replace(expected, 'C', c);"
+        },
+        {
+          "file": "test_transitive_filters.test",
+          "sql": "SELECT * FROM vals1, vals2 WHERE i>9 AND j<=l AND k>=i AND l<11 ORDER BY 2 DESC, 4 DESC"
+        },
+        {
+          "file": "test_transitive_filters.test",
+          "sql": "SELECT * FROM vals1, vals2 WHERE i>9 AND j>=i AND k>=j ORDER by l"
+        },
+        {
+          "file": "test_transitive_filters.test",
+          "sql": "SELECT * FROM vals1, vals2 WHERE i>9 AND k>=j AND j>=i AND l>=k"
+        },
+        {
+          "file": "test_transitive_filters.test",
+          "sql": "SELECT * FROM vals1, vals2 WHERE i<1 AND k<=j AND j<=i AND l<=k"
+        }
+      ]
+    },
+    {
+      "feature": "type: UUID",
+      "casesUnlocked": 12,
+      "files": [
+        "test_uuid_uhugeint_cast.test"
+      ],
+      "cases": [
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT '00000000-0000-0000-0000-000000000000'::UUID::UHUGEINT;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT 0::UHUGEINT::UUID;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT '00112233-4455-6677-8899-aabbccddeeff'::UUID::UHUGEINT::UUID;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT 123456789::UHUGEINT::UUID::UHUGEINT;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT 340282366920938463463374607431768211455::UHUGEINT::UUID::UHUGEINT;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff'::UUID::UHUGEINT;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT NULL::UUID::UHUGEINT;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT NULL::UHUGEINT::UUID;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT try_cast(try_cast('12345678-1234-5678-1234-567812345678'::UUID AS UHUGEINT) as uuid);"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT '12345678-9abc-def0-1234-56789abcdef0'::UUID::UHUGEINT::UUID;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT '00000000-0000-0000-0000-000000000000'::UUID::HUGEINT;"
+        },
+        {
+          "file": "test_uuid_uhugeint_cast.test",
+          "sql": "SELECT 0::HUGEINT::UUID;"
+        }
+      ]
+    },
+    {
       "feature": "scalar function: non-ASCII case mapping",
       "casesUnlocked": 11,
       "files": [
@@ -1543,55 +1251,6 @@
         {
           "file": "test_pad.test",
           "sql": "select LPAD(a, 12, b), RPAD(a, 12, b), UCASE(a), LCASE(a) FROM strings WHERE b IS NOT NULL"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'UUID'",
-      "casesUnlocked": 10,
-      "files": [
-        "test_uuid_uhugeint_cast.test"
-      ],
-      "cases": [
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT '00000000-0000-0000-0000-000000000000'::UUID::UHUGEINT;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT 0::UHUGEINT::UUID;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT '00112233-4455-6677-8899-aabbccddeeff'::UUID::UHUGEINT::UUID;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT 123456789::UHUGEINT::UUID::UHUGEINT;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT 340282366920938463463374607431768211455::UHUGEINT::UUID::UHUGEINT;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT 'ffffffff-ffff-ffff-ffff-ffffffffffff'::UUID::UHUGEINT;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT NULL::UUID::UHUGEINT;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT NULL::UHUGEINT::UUID;"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT try_cast(try_cast('12345678-1234-5678-1234-567812345678'::UUID AS UHUGEINT) as uuid);"
-        },
-        {
-          "file": "test_uuid_uhugeint_cast.test",
-          "sql": "SELECT '12345678-9abc-def0-1234-56789abcdef0'::UUID::UHUGEINT::UUID;"
         }
       ]
     },
@@ -1805,29 +1464,6 @@
       ]
     },
     {
-      "feature": "parse: expected )",
-      "casesUnlocked": 3,
-      "files": [
-        "path_join.test",
-        "select_star_like.test",
-        "variant_cast_stats.test"
-      ],
-      "cases": [
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c');"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT COLUMNS(lambda x: x LIKE 'col%') FROM integers"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.shredding_state FROM (SELECT stats(MAP {'k': n}::VARIANT) s FROM t LIMIT 1);"
-        }
-      ]
-    },
-    {
       "feature": "qualified star expression",
       "casesUnlocked": 3,
       "files": [
@@ -1934,6 +1570,28 @@
       ]
     },
     {
+      "feature": "type: TIMESTAMP_S",
+      "casesUnlocked": 3,
+      "files": [
+        "common_operator_coverage.test",
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "common_operator_coverage.test",
+          "sql": "SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 1"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMP_S])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp_s])"
+        }
+      ]
+    },
+    {
       "feature": "window function fill",
       "casesUnlocked": 3,
       "files": [
@@ -2009,6 +1667,24 @@
       ]
     },
     {
+      "feature": "parse: expected )",
+      "casesUnlocked": 2,
+      "files": [
+        "path_join.test",
+        "variant_cast_stats.test"
+      ],
+      "cases": [
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c');"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state FROM (SELECT stats(MAP {'k': n}::VARIANT) s FROM t LIMIT 1);"
+        }
+      ]
+    },
+    {
       "feature": "parse: expected a struct field name string",
       "casesUnlocked": 2,
       "files": [
@@ -2022,24 +1698,6 @@
         {
           "file": "list_concat.test",
           "sql": "SELECT list_concat([{a: 1}, {a: 2}], [{a: 3}, {a: 4}], [{a: 5}, {a: 6}])"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'TIMESTAMP_S'",
-      "casesUnlocked": 2,
-      "files": [
-        "common_operator_coverage.test",
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "common_operator_coverage.test",
-          "sql": "SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 1"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMP_S])"
         }
       ]
     },
@@ -2078,20 +1736,19 @@
       ]
     },
     {
-      "feature": "SELECT DISTINCT",
+      "feature": "star expression modifiers: SIMILAR TO",
       "casesUnlocked": 2,
       "files": [
-        "test_arithmetic_sqllogic.test",
-        "test_transitive_filters.test"
+        "select_star_like.test"
       ],
       "cases": [
         {
-          "file": "test_arithmetic_sqllogic.test",
-          "sql": "SELECT DISTINCT - col2 AS col2 FROM tab1 WHERE NOT 18 BETWEEN NULL AND ( + col0 * + CAST ( NULL AS INTEGER ) + - 3 / col2 ) OR NOT col0 BETWEEN col2 + + col1 AND NULL ORDER BY 1 DESC;"
+          "file": "select_star_like.test",
+          "sql": "SELECT * SIMILAR TO '.*col.*' FROM integers"
         },
         {
-          "file": "test_transitive_filters.test",
-          "sql": "INSERT INTO vals1 SELECT DISTINCT(i), i-1 FROM vals1 ORDER by i"
+          "file": "select_star_like.test",
+          "sql": "SELECT * EXCLUDE (col1) SIMILAR TO '.*col.*' FROM integers"
         }
       ]
     },
@@ -2110,6 +1767,91 @@
         {
           "file": "test_printf.test",
           "sql": "SELECT printf('%s %s = %s', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIME",
+      "casesUnlocked": 2,
+      "files": [
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['14:59:37'::TIME])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::time])"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIME WITH TIME ZONE",
+      "casesUnlocked": 2,
+      "files": [
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['14:59:37'::TIMETZ])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timetz])"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIMESTAMP WITH TIME ZONE",
+      "casesUnlocked": 2,
+      "files": [
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMPTZ])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamptz])"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIMESTAMP_MS",
+      "casesUnlocked": 2,
+      "files": [
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123'::TIMESTAMP_MS])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp_ms])"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIMESTAMP_NS",
+      "casesUnlocked": 2,
+      "files": [
+        "list_unique.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123456'::TIMESTAMP_NS])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp_ns])"
         }
       ]
     },
@@ -2287,6 +2029,19 @@
       ]
     },
     {
+      "feature": "parse: expected an alias name",
+      "casesUnlocked": 1,
+      "files": [
+        "select_star_like.test"
+      ],
+      "cases": [
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT c2, c1 FROM ( SELECT * SIMILAR TO 'number(\\d+)' AS 'c\\1' FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end) )"
+        }
+      ]
+    },
+    {
       "feature": "parse: expected an expression",
       "casesUnlocked": 1,
       "files": [
@@ -2322,175 +2077,6 @@
         {
           "file": "histogram_table_function.test",
           "sql": "INSERT INTO integers FROM range(127)"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'TIME_NS'",
-      "casesUnlocked": 1,
-      "files": [
-        "common_operator_coverage.test"
-      ],
-      "cases": [
-        {
-          "file": "common_operator_coverage.test",
-          "sql": "SELECT id, TRY_CAST(value AS TIME_NS) IS NULL FROM temporal_cast_input WHERE id IN (1, 3) ORDER BY id"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'time'",
-      "casesUnlocked": 1,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::time])"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'TIME'",
-      "casesUnlocked": 1,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['14:59:37'::TIME])"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'timestamp_ms'",
-      "casesUnlocked": 1,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp_ms])"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'TIMESTAMP_MS'",
-      "casesUnlocked": 1,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123'::TIMESTAMP_MS])"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'timestamp_ns'",
-      "casesUnlocked": 1,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp_ns])"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'TIMESTAMP_NS'",
-      "casesUnlocked": 1,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123456'::TIMESTAMP_NS])"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'timestamp_s'",
-      "casesUnlocked": 1,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp_s])"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'TIMESTAMPTZ_NS'",
-      "casesUnlocked": 1,
-      "files": [
-        "common_operator_coverage.test"
-      ],
-      "cases": [
-        {
-          "file": "common_operator_coverage.test",
-          "sql": "SELECT TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 2"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'timestamptz'",
-      "casesUnlocked": 1,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamptz])"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'TIMESTAMPTZ'",
-      "casesUnlocked": 1,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMPTZ])"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'timetz'",
-      "casesUnlocked": 1,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timetz])"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'TIMETZ'",
-      "casesUnlocked": 1,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['14:59:37'::TIMETZ])"
         }
       ]
     },
@@ -2569,6 +2155,32 @@
         {
           "file": "regex_operators.test",
           "sql": "SET regex_match_operator_semantics = 'full'"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIME_NS",
+      "casesUnlocked": 1,
+      "files": [
+        "common_operator_coverage.test"
+      ],
+      "cases": [
+        {
+          "file": "common_operator_coverage.test",
+          "sql": "SELECT id, TRY_CAST(value AS TIME_NS) IS NULL FROM temporal_cast_input WHERE id IN (1, 3) ORDER BY id"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIMESTAMPTZ_NS",
+      "casesUnlocked": 1,
+      "files": [
+        "common_operator_coverage.test"
+      ],
+      "cases": [
+        {
+          "file": "common_operator_coverage.test",
+          "sql": "SELECT TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 2"
         }
       ]
     },

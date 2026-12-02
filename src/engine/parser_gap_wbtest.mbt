@@ -433,3 +433,60 @@ test "regex and JSON operators are refused by name, not as lexer errors" {
     content="true",
   )
 }
+
+///|
+/// An unknown DuckDB type name is a REFUSAL, not a syntax error: the SQL is valid in the
+/// oracle, so a `statement error` step that used one must not be scored as a correct rejection.
+/// A name the oracle rejects itself stays a parse error, because calling it "not supported"
+/// would claim a capability DuckDB does not have.
+test "type names: DuckDB types are refused by name, non-types stay parse errors" {
+  let db = Database::new()
+  let refused : Array[(String, String)] = [
+    ("select null::UUID", "type: UUID"),
+    ("select null::variant", "type: VARIANT"),
+    ("select null::JSON", "type: JSON"),
+    ("select null::TIMESTAMP_MS", "type: TIMESTAMP_MS"),
+    ("select null::timetz", "type: TIME WITH TIME ZONE"),
+    ("select null::timestamptz", "type: TIMESTAMP WITH TIME ZONE"),
+  ]
+  for entry in refused {
+    let (sql, feature) = entry
+    match db.execute(sql) {
+      Ok(_) => fail(sql + " was accepted")
+      Err(error) =>
+        match error {
+          NotSupported(..) =>
+            inspect(error.message().contains(feature), content="true")
+          _ => fail(sql + " was classified as " + error.category().name())
+        }
+    }
+  }
+  // Oracle-checked: DuckDB rejects these casts itself -- a catalog error for POINTER and HASH
+  // and a syntax error for ANY -- so they must stay parse errors rather than become refusals.
+  for
+    sql in [
+      "select null::pointer", "select null::hash", "select null::any", "select null::not_a_type",
+    ] {
+    match db.execute(sql) {
+      Ok(_) => fail(sql + " was accepted")
+      Err(error) => inspect(error.category() is Parser, content="true")
+    }
+  }
+  // A well-formed type with a broken tail is still a syntax error.
+  match db.execute("select 1::integer(") {
+    Ok(_) => fail("a malformed type was accepted")
+    Err(error) => inspect(error.category() is Parser, content="true")
+  }
+}
+
+///|
+/// `f(name := value)` is DuckDB's named-argument syntax. The function registry here has no
+/// parameter names to bind it to (struct_pack's `:=` is a different spelling of its literal and
+/// has its own path), so the form is refused by name instead of surfacing as `expected )`.
+test "named arguments: refused by name" {
+  let db = Database::new()
+  inspect(
+    grammar_refusal(db, "SELECT histogram(1, bin_count := 2)"),
+    content="named arguments is not supported: f(name := value) names a function parameter; this engine's functions have no parameter names to bind it to",
+  )
+}
