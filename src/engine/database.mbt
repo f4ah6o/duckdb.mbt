@@ -50,6 +50,12 @@ pub(all) struct Database {
   /// `regex_match_operator_semantics = 'full'`. A session setting that changes what `~` means,
   /// so it is carried and read by the parser rather than ignored.
   mut regex_match_operator_full : Bool
+  /// `order_by_non_integer_literal = true`: DuckDB refuses a non-integer literal as an ORDER BY
+  /// key by default ("ORDER BY non-integer literal has no effect.") and accepts it as a
+  /// constant, no-op key once the setting is on. The setting is carried because the answer
+  /// differs between the two states -- one rejects the statement, the other sorts by the
+  /// remaining keys -- so ignoring it would answer a question the user did not ask.
+  mut order_by_non_integer_literal : Bool
 }
 
 ///|
@@ -68,6 +74,7 @@ pub fn Database::new() -> Database {
     vector_size: engine_default_vector_size,
     optimize: true,
     regex_match_operator_full: false,
+    order_by_non_integer_literal: false,
   }
 }
 
@@ -88,6 +95,7 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
     vector_size: size,
     optimize: true,
     regex_match_operator_full: false,
+    order_by_non_integer_literal: false,
   }
 }
 
@@ -103,6 +111,7 @@ pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
     vector_size: self.vector_size,
     optimize: enabled,
     regex_match_operator_full: self.regex_match_operator_full,
+    order_by_non_integer_literal: self.order_by_non_integer_literal,
   }
 }
 
@@ -470,13 +479,47 @@ fn execute_statement(
         }
         return QueryOutput::empty()
       }
+      // `order_by_non_integer_literal` is a real boolean session setting. DuckDB's default
+      // rejects a non-integer literal ORDER BY key; with the setting the same key is a
+      // constant with no effect. Both states are implemented (see `BindSortKeys`), so this
+      // setting cannot be a lie: it changes whether a statement is rejected, and nothing has
+      // to be silently ignored. Value forms measured on 2.0.1: the boolean literal, 1/0, and
+      // the strings 'true'/'false'; anything else is an invalid-input error.
+      if name.to_lower() == "order_by_non_integer_literal" {
+        let enabled = match value {
+          Literal(value=Bool(flag), ..) => Some(flag)
+          Literal(value=Int(number), ..) =>
+            if number == 1L {
+              Some(true)
+            } else if number == 0L {
+              Some(false)
+            } else {
+              None
+            }
+          Literal(value=String(text), ..) =>
+            match text.to_lower() {
+              "true" => Some(true)
+              "false" => Some(false)
+              _ => None
+            }
+          _ => None
+        }
+        match enabled {
+          Some(flag) => db.order_by_non_integer_literal = flag
+          None =>
+            raise EngineError::InvalidInput(
+              message="SET order_by_non_integer_literal requires a boolean value",
+            )
+        }
+        return QueryOutput::empty()
+      }
       // `SET threads = n` is accepted as an explicit, documented no-op. This engine plans and
       // executes every query on one thread -- there is no parallel operator to configure --
       // so the setting cannot change a single value it computes, which is the only kind of
       // setting that may be accepted here.
       //
-      // Every other setting is REFUSED BY NAME. `order_by_non_integer_literal`,
-      // `enable_optimizer`, `timezone` and `default_null_order` all change what a query means,
+      // Every other setting is REFUSED BY NAME. `enable_optimizer`, `timezone` and
+      // `default_null_order` all change what a query means,
       // and silently ignoring one would answer a question the user did not ask while
       // reporting success. Naming the setting is what makes the refusal actionable.
       if name.to_lower() == "timezone" || name.to_lower() == "time_zone" {
@@ -496,10 +539,12 @@ fn execute_statement(
     Reset(name~) => {
       if name.to_lower() == "regex_match_operator_semantics" {
         db.regex_match_operator_full = false
+      } else if name.to_lower() == "order_by_non_integer_literal" {
+        db.order_by_non_integer_literal = false
       } else {
         raise EngineError::NotSupported(
           feature="RESET " + name,
-          detail="only RESET regex_match_operator_semantics is implemented; resetting a setting this engine does not carry would be a no-op whose value nobody checked",
+          detail="only RESET regex_match_operator_semantics and RESET order_by_non_integer_literal are implemented; resetting a setting this engine does not carry would be a no-op whose value nobody checked",
         )
       }
       QueryOutput::empty()
@@ -899,6 +944,13 @@ fn execute_reference_relation(
     Some(all) => expand_order_all(projected.types, all)
     None => stmt.order_by
   }
+  // The same non-integer-literal rule the plan path applies, from the same helper: the two
+  // routes must reject and sort identically or an optimized/unoptimized comparison would
+  // disagree about a statement one accepts.
+  let order_by = order_by_keys_without_non_integer_literals(
+    order_by,
+    db.order_by_non_integer_literal,
+  )
   // DISTINCT removes duplicate values from the projected rows before they are ordered, using
   // the same all-columns-are-equal rule (NULL equals NULL) the set-operation path uses. The
   // ORDER BY that DISTINCT allows is narrower than an ordinary one, so the keys are checked

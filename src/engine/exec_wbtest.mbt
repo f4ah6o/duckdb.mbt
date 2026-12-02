@@ -281,6 +281,21 @@ test "aggregates: counts, empty input, and NULL grouping keys" {
     ),
     content="1|3",
   )
+  // `ALL` is DuckDB's explicit no-DISTINCT marker: `AVG(ALL x)` is `AVG(x)`. Measured on
+  // 2.0.1, it is accepted in every aggregate's argument list, while `COUNT(ALL)` stays a parse
+  // error ("ALL requires at least one argument") and is not silently read as `COUNT(*)`.
+  inspect(
+    text_of(
+      run(
+        db, "select count(all x) as c, sum(all x) as s, avg(all x) as a from (values (1), (2)) t(x)",
+      ),
+    ),
+    content="2|3|1.5",
+  )
+  match db.execute("select count(all) from (values (1)) t(x)") {
+    Ok(_) => fail("COUNT(ALL) must not be read as COUNT(*)")
+    Err(error) => inspect(error.category().name(), content="parser")
+  }
 }
 
 ///|
@@ -719,6 +734,27 @@ test "case when" {
     content="8",
   )
   inspect(text_of(run(db, "select case when 1 = 2 then 7 end")), content="NULL")
+  // The simple form is DuckDB's own rewrite to an equality per arm: the oracle's logical plan
+  // prints `CASE WHEN ((1 = 1)) THEN ...`, so these answers are the equality's answers.
+  inspect(
+    text_of(run(db, "select case 5 when 5 then 'five' else 'other' end")),
+    content="five",
+  )
+  inspect(
+    text_of(run(db, "select case 5 when 4 then 'four' else 'other' end")),
+    content="other",
+  )
+  // A NULL base matches no arm, because `NULL = NULL` is NULL and never TRUE (2.0.1).
+  inspect(
+    text_of(run(db, "select case null when null then 1 else 2 end")),
+    content="2",
+  )
+  // No arm at all is a parse error, as in DuckDB ("syntax error at or near END"), rather than
+  // an empty CASE that would answer NULL.
+  match db.execute("select case 1 end") {
+    Ok(_) => fail("a CASE with no WHEN must not be answered")
+    Err(error) => inspect(error.category().name(), content="parser")
+  }
 }
 
 ///|
@@ -726,8 +762,9 @@ test "case when" {
 ///
 /// This is the widening the CTAS in DuckDB's own count_execution_paths.test needs:
 /// `CASE WHEN i < 64 THEN i WHEN i < 128 THEN NULL ... END`. It is exact because a NULL arm
-/// contributes no value, and it is the only widening performed -- a mixture of two concrete
-/// types is still refused by name rather than coerced.
+/// contributes no value. A pair of INTEGER types additionally widens with the arithmetic
+/// promotion (see the CASE branch tests below); every other mixture of two concrete types is
+/// still refused by name rather than coerced.
 test "case branches widen a NULL arm to the concrete branch type" {
   let db = Database::new()
   inspect(
@@ -1226,8 +1263,9 @@ test "create or replace table replaces, and its CTAS reads the old table" {
 ///
 /// This engine executes every plan on one thread, so `threads` cannot change a value it
 /// computes. Every other setting is refused BY NAME rather than silently ignored, because a
-/// setting such as `order_by_non_integer_literal` or `enable_optimizer` changes what a query
-/// means: accepting and dropping it would report success for a different question.
+/// setting such as `enable_optimizer` changes what a query means: accepting and dropping it
+/// would report success for a different question. `order_by_non_integer_literal` is implemented
+/// in both states instead (see the test below), so it is not in this list.
 test "SET accepts threads as a no-op and refuses every other setting by name" {
   let db = Database::new()
   // Both spellings DuckDB accepts, and the name is case-insensitive.
@@ -1239,9 +1277,6 @@ test "SET accepts threads as a no-op and refuses every other setting by name" {
   // A setting that could change the answer is refused by name, not ignored.
   for
     (sql, name_) in [
-      (
-        "SET order_by_non_integer_literal = true", "SET order_by_non_integer_literal",
-      ),
       ("SET enable_optimizer = false", "SET enable_optimizer"),
       ("SET threads_really = 4", "SET threads_really"),
     ] {
@@ -1257,6 +1292,74 @@ test "SET accepts threads as a no-op and refuses every other setting by name" {
   match db.execute("SET threads") {
     Ok(_) => fail("SET without a value must not be accepted")
     Err(error) => inspect(error.category().name(), content="parser")
+  }
+}
+
+///|
+/// `order_by_non_integer_literal` is a real boolean session setting, so it is implemented in
+/// both states rather than accepted as a no-op.
+///
+/// DuckDB's default rejects a non-integer literal as an ORDER BY key; with the setting the same
+/// key is a constant with no effect and the remaining keys decide the order. Both were measured
+/// on 2.0.1, including the value forms (`true`, `1`, `'true'`) and RESET.
+test "order_by_non_integer_literal switches the non-integer literal ORDER BY key" {
+  let db = Database::new()
+  let sql = "select a from (values (12), (11), (13)) t(a) order by 'hello world', a"
+  // Default: rejected, by the rule the corpus's own `statement error` step names.
+  match db.execute(sql) {
+    Ok(_) =>
+      fail("a non-integer literal ORDER BY key must be refused by default")
+    Err(error) => {
+      inspect(error.category().name(), content="binder")
+      inspect(
+        error.message().contains("ORDER BY non-integer literal has no effect"),
+        content="true",
+      )
+    }
+  }
+  // 1.5, true and NULL are the same rule on 2.0.1, and none of them is a column name.
+  for
+    bad in [
+      "select a from (values (12), (11), (13)) t(a) order by 1.5, a", "select a from (values (12), (11), (13)) t(a) order by true, a",
+      "select a from (values (12), (11), (13)) t(a) order by null, a",
+    ] {
+    match db.execute(bad) {
+      Ok(_) => fail(bad + " must be refused by default")
+      Err(error) => inspect(error.category().name(), content="binder")
+    }
+  }
+  // With the setting on, the literal key has no effect and the remaining key decides.
+  ignore(run(db, "SET order_by_non_integer_literal = true"))
+  inspect(text_of(run(db, sql)), content="11 ; 12 ; 13")
+  inspect(
+    text_of(
+      run(db, "select a from (values (12), (11), (13)) t(a) order by 1.5, a"),
+    ),
+    content="11 ; 12 ; 13",
+  )
+  // The reference route applies the same rule, so the two executors agree.
+  match db.execute_reference(sql) {
+    Ok(output) => inspect(text_of(output), content="11 ; 12 ; 13")
+    Err(error) =>
+      fail("the reference route must accept it too: " + error.message())
+  }
+  // RESET restores the default.
+  ignore(run(db, "RESET order_by_non_integer_literal"))
+  match db.execute(sql) {
+    Ok(_) => fail("RESET must restore the default rejection")
+    Err(error) => inspect(error.category().name(), content="binder")
+  }
+  // Value forms measured on 2.0.1: 1/0 and 'true'/'false' as well as the boolean literal.
+  ignore(run(db, "SET order_by_non_integer_literal = 1"))
+  inspect(text_of(run(db, sql)), content="11 ; 12 ; 13")
+  ignore(run(db, "SET order_by_non_integer_literal = 'false'"))
+  match db.execute(sql) {
+    Ok(_) => fail("'false' must switch the setting off")
+    Err(error) => inspect(error.category().name(), content="binder")
+  }
+  match db.execute("SET order_by_non_integer_literal = 2") {
+    Ok(_) => fail("2 is not a boolean setting value")
+    Err(error) => inspect(error.category().name(), content="invalid_input")
   }
 }
 
@@ -1375,10 +1478,41 @@ test "CASE gives a NULL branch the other branches' type" {
     content="9|INTEGER",
   )
   // Two non-NULL branches of different types are still refused: INTEGER and BIGINT need a
-  // coercion rule the engine does not implement, and guessing it would change the answer type.
-  match db.execute("select case when true then 1 else 2::bigint end as a") {
-    Ok(_) => fail("mixed CASE branch types must be refused")
-    Err(error) => inspect(error.category() is NotSupported, content="true")
+  // A pair of INTEGER types widens with the same promotion arithmetic uses. 2.0.1's typeof is
+  // BIGINT for INTEGER with BIGINT and SMALLINT for TINYINT with SMALLINT, and no value changes
+  // (0 stays 0), which is what makes this widening exact enough to perform.
+  inspect(
+    text_of(
+      run(
+        db, "select case when true then 1 else 2::bigint end as a, typeof(case when true then 1 else 2::bigint end) as t",
+      ),
+    ),
+    content="1|BIGINT",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select case when false then 1::tinyint else 2::smallint end as a, typeof(case when false then 1::tinyint else 2::smallint end) as t",
+      ),
+    ),
+    content="2|SMALLINT",
+  )
+  // Anything else is refused by name, not coerced: 2.0.1 answers DECIMAL(11,1) for INTEGER
+  // with DECIMAL(2,1), which would change the 1 into 1.0, and a string arm would turn into 0.
+  for
+    bad in [
+      "select case when true then 1 else 2.5 end as a", "select case when true then 1 else 'x' end as a",
+    ] {
+    match db.execute(bad) {
+      Ok(_) => fail(bad + " must be refused, not coerced")
+      Err(error) => {
+        inspect(error.category() is NotSupported, content="true")
+        inspect(
+          error.message().contains("CASE branches of different types"),
+          content="true",
+        )
+      }
+    }
   }
 }
 

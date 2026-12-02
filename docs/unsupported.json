@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 123,
-    "judged": 2635,
-    "pass": 2592,
+    "judged": 2636,
+    "pass": 2598,
     "mismatch": 0,
-    "unsupported": 43,
-    "skip": 946
+    "unsupported": 38,
+    "skip": 945
   },
   "rootCauses": [
     {
@@ -118,24 +118,6 @@
       ]
     },
     {
-      "feature": "CASE with a base expression",
-      "casesUnlocked": 2,
-      "files": [
-        "test_arithmetic_sqllogic.test",
-        "test_scalar_projection.test"
-      ],
-      "cases": [
-        {
-          "file": "test_arithmetic_sqllogic.test",
-          "sql": "SELECT MIN ( DISTINCT + CAST ( NULL AS INTEGER ) ) * COUNT ( * ) * - + 16 * CASE + + AVG ( ALL 97 ) WHEN ( + NULLIF ( SUM ( CAST ( NULL AS REAL ) ), 6 ) ) THEN 51 * 31 + - 6 WHEN + 48 * - 34 THEN NULL WHEN 91 * + ( SUM ( CAST ( NULL AS INTEGER ) ) ) THEN NULL END * - 4 + - 67;"
-        },
-        {
-          "file": "test_scalar_projection.test",
-          "sql": "SELECT + CASE WHEN NOT + 84 NOT BETWEEN - 78 + 98 * 51 AND - ( ( - 28 ) ) * COUNT ( * ) + + - 65 THEN NULL ELSE 16 // + 34 + + - 98 END // + 70 - ( - - CASE - COALESCE ( + 73, + - 66 * - 89 * - 72 ) WHEN COUNT ( * ) // + 4 * CAST ( - - 18 AS INTEGER ) + + + COUNT ( * ) - - 88 THEN NULL WHEN 92 THEN NULL ELSE COUNT ( * ) END ) AS col0"
-        }
-      ]
-    },
-    {
       "feature": "CREATE TYPE (ENUM and other user-defined types)",
       "casesUnlocked": 2,
       "files": [
@@ -154,19 +136,6 @@
       ]
     },
     {
-      "feature": "a two-argument aggregate as a window function",
-      "casesUnlocked": 1,
-      "files": [
-        "approx_top_k.test"
-      ],
-      "cases": [
-        {
-          "file": "approx_top_k.test",
-          "sql": "SELECT id,        approx_top_k(x, k) OVER (          ORDER BY id          ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING          EXCLUDE CURRENT ROW        ) AS actual FROM (VALUES   (1, 100, 1),   (2,   1, 2),   (3,  50, 3),   (4,   2, 1),   (5,  49, 2) ) AS t(id, x, k) ORDER BY id;"
-        }
-      ]
-    },
-    {
       "feature": "arg_max/arg_min with a count over tied keys",
       "casesUnlocked": 1,
       "files": [
@@ -176,19 +145,6 @@
         {
           "file": "arg_min_max_n.test",
           "sql": "SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;"
-        }
-      ]
-    },
-    {
-      "feature": "CASE branches of different types",
-      "casesUnlocked": 1,
-      "files": [
-        "approx_top_k.test"
-      ],
-      "cases": [
-        {
-          "file": "approx_top_k.test",
-          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
         }
       ]
     },
@@ -323,6 +279,19 @@
       ]
     },
     {
+      "feature": "range() materialisation",
+      "casesUnlocked": 1,
+      "files": [
+        "approx_top_k.test"
+      ],
+      "cases": [
+        {
+          "file": "approx_top_k.test",
+          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
+        }
+      ]
+    },
+    {
       "feature": "scalar function",
       "casesUnlocked": 1,
       "files": [
@@ -384,32 +353,6 @@
         {
           "file": "test_division_by_zero.test",
           "sql": "SET integer_division=true;"
-        }
-      ]
-    },
-    {
-      "feature": "set operation with different column types",
-      "casesUnlocked": 1,
-      "files": [
-        "test_setops.test"
-      ],
-      "cases": [
-        {
-          "file": "test_setops.test",
-          "sql": "SELECT 1 UNION ALL SELECT 'asdf'"
-        }
-      ]
-    },
-    {
-      "feature": "SET order_by_non_integer_literal",
-      "casesUnlocked": 1,
-      "files": [
-        "test_order_by.test"
-      ],
-      "cases": [
-        {
-          "file": "test_order_by.test",
-          "sql": "SET order_by_non_integer_literal=true"
         }
       ]
     }

@@ -13,12 +13,30 @@ fn is_integer_logical_type(type_ : LogicalType) -> Bool {
 }
 
 ///|
+/// Whether a type is a single SQL value that DuckDB casts to VARCHAR with the ordinary cast.
+///
+/// The nested types are excluded on purpose. `SELECT [1] UNION ALL SELECT 'a'` is an INTEGER[]
+/// result on 2.0.1 -- VARCHAR is NOT the common type there -- and its VARCHAR branch then fails
+/// to cast, so LIST/STRUCT/TUPLE/VARIANT are not absorbed by VARCHAR and stay refused here
+/// rather than being given an invented common type.
+fn is_scalar_varchar_target(type_ : LogicalType) -> Bool {
+  match type_ {
+    List(_) | Struct(_) | Tuple(_) | Variant => false
+    Null | Unknown => false
+    _ => true
+  }
+}
+
+///|
 /// The one type a set-operation output column has, or an explicit refusal.
 ///
-/// Identical types and integer widening are the cases this engine can do exactly: widening a
-/// narrower integer to a wider one preserves every value. DECIMAL scale, FLOAT/DOUBLE and
-/// VARCHAR coercion each have a rule of their own in DuckDB, and inventing one here would be a
-/// plausible wrong type, so they are refused by name.
+/// Identical types, integer widening, and VARCHAR absorbing a scalar branch are the cases this
+/// engine can do exactly: widening a narrower integer preserves every value, and DuckDB's own
+/// rule for VARCHAR with a scalar is to cast the other branch through the ordinary VARCHAR cast
+/// (oracle-checked on 2.0.1: `typeof(x)` is VARCHAR for `SELECT 1 AS x UNION ALL SELECT
+/// 'asdf'`, and the same holds for DOUBLE, BOOLEAN and DATE, with 1 rendering as '1'). DECIMAL
+/// scale and FLOAT/DOUBLE coercion have a rule of their own in DuckDB, and inventing one here
+/// would be a plausible wrong type, so those stay refused by name.
 fn unify_setop_type(
   left : LogicalType,
   right : LogicalType,
@@ -32,6 +50,12 @@ fn unify_setop_type(
   if right == LogicalType::Null {
     return left
   }
+  if left == LogicalType::Varchar && is_scalar_varchar_target(right) {
+    return LogicalType::Varchar
+  }
+  if right == LogicalType::Varchar && is_scalar_varchar_target(left) {
+    return LogicalType::Varchar
+  }
   if is_integer_logical_type(left) && is_integer_logical_type(right) {
     return promote_numeric(left, right)
   }
@@ -41,7 +65,8 @@ fn unify_setop_type(
       left.sql_name() +
       " and the right branch " +
       right.sql_name() +
-      "; identical types and integer widening are the only cases implemented",
+      "; identical types, integer widening, and VARCHAR over a scalar branch are the only" +
+      " cases implemented",
   )
 }
 

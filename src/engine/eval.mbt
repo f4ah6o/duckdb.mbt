@@ -767,11 +767,19 @@ pub fn infer_expr_type(
   expr : Expr,
 ) -> LogicalType raise EngineError {
   match expr {
-    Case(results~, ..) =>
-      match results.length() {
-        0 => LogicalType::Null
-        _ => infer_expr_type(rel, results[0])
+    // The same rule the binder applies, not "the first arm's type": after a widening pair the
+    // arms disagree, and answering the first arm's type here would make the type depend on
+    // which path asked.
+    Case(results~, else_~, ..) => {
+      let then_types = results.map(fn(value) raise EngineError {
+        infer_expr_type(rel, value)
+      })
+      let else_type = match else_ {
+        Some(value) => Some(infer_expr_type(rel, value))
+        None => None
       }
+      case_result_type(then_types, else_type)
+    }
     Literal(logical_type~, ..) => logical_type
     ListLiteral(elements~) => {
       let types = elements.map(e => infer_expr_type(rel, e))

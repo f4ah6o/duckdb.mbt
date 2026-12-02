@@ -660,10 +660,13 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
 /// The result type of a `CASE`: all arms must agree, except that a NULL arm adopts the one
 /// concrete type the other arms produce.
 ///
-/// This is the same widening a LIST literal uses, and it is deliberately the ONLY one here.
-/// `CASE WHEN c THEN 1 ELSE 2.5 END` would need DuckDB's numeric coercion (it picks DECIMAL),
-/// and inventing a common type would change the values that come out; that mixture stays
-/// refused by name. The widening is exact for NULL because a NULL arm contributes no value.
+/// A pair of INTEGER types widens with the SAME promotion the arithmetic operators use, which
+/// is exact and is DuckDB's own implicit cast for the pair: `typeof(CASE WHEN c THEN 0 ELSE
+/// 100000::BIGINT END)` is `BIGINT` on 2.0.1, as are `TINYINT`/`SMALLINT` -> `SMALLINT` and
+/// `UINTEGER`/`INTEGER` -> `BIGINT`. That is the only widening here. `CASE WHEN c THEN 1 ELSE
+/// 2.5 END` is `DECIMAL(11,1)` on 2.0.1 and `... ELSE 2.5::DOUBLE` is `DOUBLE`; both change
+/// the values the arms contribute (the 1 becomes 1.0), so those mixtures stay refused by
+/// name. The NULL widening is exact because a NULL arm contributes no value.
 ///
 /// The ELSE arm is included, which the previous check omitted: without it, `CASE WHEN c THEN 1
 /// ELSE 'x' END` was labelled with the THEN type and the string was converted to 0 by
@@ -685,17 +688,45 @@ fn case_result_type(
     if found == LogicalType::Null {
       found = type_
     } else if found != type_ {
-      raise EngineError::NotSupported(
-        feature="CASE branches of different types",
-        detail="every branch must produce the same type; DuckDB would coerce " +
-          found.sql_name() +
-          " and " +
-          type_.sql_name() +
-          " to a common type, and this engine refuses rather than coerce values it would have to change",
-      )
+      match case_branch_widening(found, type_) {
+        Some(widened) => found = widened
+        None =>
+          raise EngineError::NotSupported(
+            feature="CASE branches of different types",
+            detail="every branch must produce the same type; DuckDB would coerce " +
+              found.sql_name() +
+              " and " +
+              type_.sql_name() +
+              " to a common type, and this engine refuses rather than coerce values it would have to change",
+          )
+      }
     }
   }
   found
+}
+
+///|
+/// The common type two `CASE` arms of different types widen to, or `None` when there is no
+/// widening that cannot change a value.
+///
+/// Only integer pairs widen, and only into the integer `promote_numeric` chooses: that is the
+/// same implicit cast DuckDB applies between the arms (oracle-verified above). The check that
+/// the promoted type is still an integer matters because `promote_numeric` answers a FLOATING
+/// type for a mixed signed/unsigned pair that has no exact integer home (`UHUGEINT` with
+/// `BIGINT` widens to `DOUBLE`); such a pair stays refused.
+fn case_branch_widening(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType? {
+  if !left.is_integer() || !right.is_integer() {
+    return None
+  }
+  let promoted = promote_numeric(left, right)
+  if promoted.is_integer() {
+    Some(promoted)
+  } else {
+    None
+  }
 }
 
 ///|

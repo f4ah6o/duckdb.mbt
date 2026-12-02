@@ -2592,6 +2592,25 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
         return base
       }
       if extra is Some(_) {
+        // DuckDB validates `approx_top_k`'s `k` while it binds the aggregate's arguments,
+        // which happens before the window is planned. A non-constant k is therefore the
+        // Binder error it reports for the plain aggregate form, not a window-shape
+        // refusal; the shape below is the one `approx_top_k_literal` accepts as a constant,
+        // so the two sites cannot disagree about what a constant k is. A CONSTANT k still
+        // reaches the refusal below, because the two-argument window aggregate itself is not
+        // implemented and answering the sketch's values is not this engine's contract.
+        match (func, extra) {
+          (AggFunc::ApproxTopK, Some(k)) =>
+            if !approx_top_k_window_constant(k) {
+              p.fail(
+                EngineError::Binder(
+                  message="approx_top_k requires a constant k, not a column or an expression",
+                ),
+              )
+              return base
+            }
+          _ => ()
+        }
         p.fail(
           EngineError::NotSupported(
             feature="a two-argument aggregate as a window function",
@@ -2636,6 +2655,21 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
       )
       base
     }
+  }
+}
+
+///|
+/// Whether a written `approx_top_k` `k` has the shape the binder treats as a constant.
+///
+/// The same two shapes `approx_top_k_literal` folds: a literal, or a negation of an integer
+/// literal (`-1` is a negation of `1` in the AST, and folding it is what lets the binder say
+/// "k value must be > 0" instead of "k must be constant"). Anything else -- a column, a
+/// computed expression, a function call -- is not a constant `k` here either.
+fn approx_top_k_window_constant(k : Expr) -> Bool {
+  match k {
+    Literal(..) => true
+    Unary(op=Negate, operand=Literal(value=Int(_), ..)) => true
+    _ => false
   }
 }
 
@@ -2888,11 +2922,18 @@ fn parse_frame_bound(p : Parser) -> FrameBound {
 fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
   p.expect_kind(LParen, "(")
   let distinct = p.eat_keyword("distinct")
+  // `ALL` is DuckDB's explicit "not DISTINCT" marker: `AVG(ALL 97)` is `AVG(97)`. It is eaten
+  // only where DISTINCT could stand, which is where DuckDB's grammar puts it. With DISTINCT
+  // already written DuckDB answers a parse error; leaving the word to `parse_expr` produces the
+  // same rejection here instead of a silently different aggregate.
+  let all_written = if distinct { false } else { p.eat_keyword("all") }
   // `COUNT()` with no argument counts the rows, exactly like `COUNT(*)`. Measured on 2.0.1:
   // `SELECT COUNT()` answers 1 for one row and `COUNT(DISTINCT)` stays a parse error there
   // ("DISTINCT requires at least one argument"), so the empty form is accepted only without
   // DISTINCT.
-  if func == AggFunc::Count && !distinct && p.at_kind(RParen) {
+  // DuckDB also rejects `COUNT(ALL)` ("ALL requires at least one argument"), so the empty form
+  // stays tied to the spelling that has no argument marker at all.
+  if func == AggFunc::Count && !distinct && !all_written && p.at_kind(RParen) {
     ignore(p.bump())
     return parse_window_tail(
       p,
@@ -3413,24 +3454,41 @@ fn literal_as_double(value : Scalar) -> Double? {
 }
 
 ///|
-/// Parse `CASE WHEN cond THEN result ... [ELSE expr] END`.
+/// Parse `CASE [base] WHEN ... THEN ... [ELSE expr] END`.
 ///
-/// The searched form only: `CASE x WHEN 1 THEN ...` needs an equality rewrite, so it is refused.
+/// Both forms produce one node, because the simple form is exactly the rewrite DuckDB's own
+/// transformer performs: `CASE x WHEN v THEN r` becomes `CASE WHEN x = v THEN r`. The arm
+/// comparison is therefore the ordinary `=` -- normal comparison coercion and three-valued
+/// logic, so a NULL base matches no arm. The rewrite is the oracle's, not an approximation:
+/// DuckDB 2.0.1's own logical plan prints `CASE WHEN ((2 = 1.5)) THEN ...` for `CASE 2 WHEN 1.5`.
 fn parse_case(p : Parser) -> Expr {
-  if !p.at_keyword("when") {
-    p.fail(
-      EngineError::NotSupported(
-        feature="CASE with a base expression",
-        detail="only `CASE WHEN <condition> THEN ...` is supported",
-      ),
-    )
+  let base : Expr? = if p.at_keyword("when") {
+    None
+  } else {
+    Some(parse_expr(p))
   }
   let conditions : Array[Expr] = []
   let results : Array[Expr] = []
   while p.eat_keyword("when") {
-    conditions.push(parse_expr(p))
+    let value = parse_expr(p)
+    conditions.push(
+      match base {
+        Some(operand) => Binary(op=Eq, left=operand, right=value)
+        None => value
+      },
+    )
     p.expect_keyword("then")
     results.push(parse_expr(p))
+  }
+  // `CASE 1 END` has no arm. DuckDB rejects it ("syntax error at or near END"); an empty
+  // CASE node would instead answer NULL for every row.
+  if conditions.length() == 0 {
+    p.fail(
+      EngineError::parse_at(
+        "CASE requires at least one WHEN clause",
+        p.peek().offset,
+      ),
+    )
   }
   let else_ : Expr? = if p.eat_keyword("else") {
     Some(parse_expr(p))
