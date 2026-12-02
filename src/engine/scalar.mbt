@@ -133,7 +133,10 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
     Float(f) => f.to_string()
     Double(d) => d.to_string()
     String(s) => s
-    Blob(b) => b.to_string()
+    // A BLOB's canonical form is DuckDB's own escape rendering. It is injective (a literal
+    // backslash always begins an escape), so it is a safe equality key for grouping and
+    // set-operation deduplication as well as the display text.
+    Blob(b) => blob_text(b)
     Date(d) => date_string(d.to_int64())
     Timestamp(t) => timestamp_string(t)
     // TIMESTAMP_S/MS/NS, TIMESTAMP[TZ], TIME, TIME_NS and TIMETZ each render in their own unit,
@@ -186,7 +189,11 @@ fn list_element_string(value : Scalar) -> String {
     Float(f) => duckdb_double_string(Float::to_double(f))
     Double(d) => duckdb_double_string(d)
     String(s) => nested_string_text(s)
-    Blob(b) => b.to_string()
+    // A blob element is the BLOB's escape text, then the ordinary VARCHAR element rule: quote
+    // it when it contains a character the list syntax would misread, and double the backslashes
+    // inside the quotes. Oracle-checked on 2.0.1: [BLOB '\x00', BLOB 'A', BLOB '{a: 1}']
+    // renders ['\\x00', A, '{a: 1}'].
+    Blob(b) => nested_string_text(blob_text(b))
     Date(d) => date_string(d.to_int64())
     // Oracle-checked against DuckDB 2.0.1: a TIMESTAMP element is quoted inside a list, while a
     // DATE or VARCHAR element is not.

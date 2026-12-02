@@ -740,13 +740,22 @@ fn equi_width_bins_element_type(
     (max_type.is_integer() || double_like(max_type)) {
     Double
   } else {
+    // VARCHAR has no overload in DuckDB at all and is rejected as a BINDER error there:
+    // measured on 2.0.1, `equi_width_bins('a'::VARCHAR, 'z'::VARCHAR, 2, true)` answers
+    // "Binder Error: Unsupported type "VARCHAR" for equi_width_bins". That is a rejection of
+    // invalid SQL rather than a missing overload, so a `statement error` step is a pass.
+    if min_type == Varchar || max_type == Varchar {
+      raise EngineError::Binder(
+        message="Unsupported type \"VARCHAR\" for equi_width_bins",
+      )
+    }
     raise EngineError::NotSupported(
       feature="equi_width_bins over " +
         min_type.sql_name() +
         " and " +
         max_type.sql_name(),
       detail="only the INTEGER, BIGINT and DOUBLE overloads are ported; DATE, TIMESTAMP, FLOAT " +
-        "and VARCHAR are refused",
+        "and the remaining types are refused",
     )
   }
 }

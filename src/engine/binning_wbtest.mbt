@@ -189,7 +189,11 @@ test "equi_width_bins rejects invalid and unsupported inputs" {
   )
   inspect(
     list_run(db, "select equi_width_bins('a'::VARCHAR, 'z'::VARCHAR, 2, true)"),
-    content="ERROR[not_supported]",
+    // Measured on 2.0.1: DuckDB has NO varchar overload and rejects the call with a binder
+    // error ("Unsupported type \"VARCHAR\" for equi_width_bins"), so the rejection is invalid
+    // SQL rather than a missing feature. The DATE overload below is a genuine gap and is still
+    // refused by name.
+    content="ERROR[binder]",
   )
   inspect(
     list_run(

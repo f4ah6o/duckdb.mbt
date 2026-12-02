@@ -1182,3 +1182,38 @@ fn re_star_match(
     re_partial_match(prog, bytes)
   }
 }
+
+///|
+/// The capture texts of a FULL `SIMILAR TO` match of `name` against `pattern`.
+///
+/// Index 0 is the whole match and 1.. are the parenthesised groups. An unmatched group is the
+/// empty string, which is how DuckDB renders a `\N` the pattern does not have: measured on
+/// 2.0.1, `* SIMILAR TO 'col\d' AS 'c\1'` names the column `c` (no group 1 in the
+/// pattern, so the substitution is empty). A name that does not match at all answers None; the
+/// caller only asks for columns the same filter already selected.
+pub fn re_star_alias_captures(
+  name : String,
+  pattern : String,
+) -> Array[String]? raise EngineError {
+  let bytes = re_utf8_bytes(name)
+  let prog = re_compile(pattern, false, false, false)
+  re_check_input(prog, bytes)
+  match re_full_match(prog, bytes) {
+    None => None
+    Some((_, _, caps)) => {
+      let out : Array[String] = []
+      let mut group = 0
+      while group <= prog.ngroups {
+        let start = caps[group * 2]
+        let stop = caps[group * 2 + 1]
+        if start >= 0 && stop >= start {
+          out.push(re_bytes_to_string(bytes, start, stop - start))
+        } else {
+          out.push("")
+        }
+        group = group + 1
+      }
+      Some(out)
+    }
+  }
+}
