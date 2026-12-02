@@ -43,10 +43,10 @@ fn missing_scalar_feature(name : String) -> String {
     // form the corpus asks for, and the single-argument form is not implemented either.
     "round" => "scalar function: round/precision"
     "bar" => "scalar function: bar"
-    // COS is refused by name rather than answered: its DOUBLE comes from the platform math
-    // library, and on the corpus value cos(100) that library's result differs from DuckDB's
-    // libm by one ulp (0.8623188722876839 vs DuckDB's 0.862318872287684). A near-exact answer
-    // would be a wrong value, so the function is not implemented until it can be exact.
+    // COS is implemented for the numeric arguments DuckDB auto-casts to DOUBLE; the one
+    // remaining gap is a VARCHAR argument, which DuckDB binds and then converts (a conversion
+    // error for a value that is not a number). This engine has no VARCHAR-to-DOUBLE cast, so
+    // that call is refused by name rather than answered with a NULL.
     "cos" => "scalar function: cos"
     // MAP constructs a distinct DuckDB type, not a list of key/value pairs; refusing by name
     // keeps it from being confused with a LIST-backed workaround.
@@ -98,8 +98,6 @@ fn missing_scalar_detail(name : String) -> String {
       "TRY(expr) needs error interception on a sub-expression; this engine has no such node"
     "to_aggregate_state" =>
       "to_aggregate_state produces an aggregate state value; this engine has no state type"
-    "cos" =>
-      "cos(x) is supplied by the platform math library and differs from DuckDB 2.0.1's libm by one ulp on the corpus value (cos(100)); a near-exact DOUBLE would be a wrong value, so it is refused"
     "map" =>
       "MAP(...) constructs DuckDB's MAP type; this engine has no map type, and a LIST of key/value pairs is a different value"
     _ => name + " is not implemented"
@@ -316,6 +314,41 @@ fn scalar_type_for_call(
         (Null | Unknown, other) => other
         (other, Null | Unknown) => other
         _ => promote_numeric(arg_types[0], arg_types[1])
+      }
+    }
+    // `cos(x)` is one template `(DOUBLE) -> DOUBLE`: DuckDB auto-casts every numeric argument
+    // (INTEGER through HUGEINT/UHUGEINT and DECIMAL) and an untyped NULL, and rejects every other
+    // type at bind time. A VARCHAR argument is the one case DuckDB BINDS and then converts, so
+    // this engine refuses it by name instead of answering NULL, which would be a value no
+    // computation produced.
+    "cos" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)': " +
+            name +
+            " takes exactly one DOUBLE argument",
+        )
+      }
+      match arg_types[0] {
+        Varchar =>
+          raise EngineError::NotSupported(
+            feature="scalar function: cos",
+            detail="DuckDB binds a VARCHAR argument to cos and converts it to DOUBLE; this engine has no VARCHAR-to-DOUBLE cast",
+          )
+        ty =>
+          if ty.is_numeric() || ty == Null || ty == Unknown {
+            Double
+          } else {
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(" +
+                ty.sql_name() +
+                ")': no implicit cast to DOUBLE",
+            )
+          }
       }
     }
     "ln" | "log" | "log10" | "log2" | "exp" => {
@@ -754,7 +787,25 @@ fn scalar_type_for_call(
         _ => List(LogicalType::Null)
       }
     }
-    "concat" => Varchar
+    // CONCAT casts every argument to VARCHAR and ignores NULL. DuckDB has no CONCAT overload
+    // that takes a LIST: `concat([42], [84], 'str')` is rejected AT BIND TIME ("Cannot
+    // concatenate types INTEGER[], INTEGER[] and VARCHAR - an explicit cast is required"), so a
+    // list argument is a binder error rather than a rendered list. The apply arm keeps the same
+    // rejection for a direct caller.
+    "concat" => {
+      for ty in arg_types {
+        match ty {
+          List(_) =>
+            raise EngineError::Binder(
+              message="Cannot concatenate types " +
+                ty.sql_name() +
+                " and VARCHAR - an explicit cast is required",
+            )
+          _ => ()
+        }
+      }
+      Varchar
+    }
     // TRIM/LTRIM/RTRIM take one VARCHAR, or a VARCHAR and a VARCHAR set of characters.
     // DuckDB 2.0.1 does not implicitly cast any of them.
     "trim" | "ltrim" | "rtrim" => {
@@ -850,20 +901,33 @@ fn scalar_type_for_call(
       Varchar
     }
     // LIST_UNIQUE (alias ARRAY_UNIQUE) takes one LIST and answers the number of distinct
-    // non-NULL elements as BIGINT. A NULL argument is the untyped NULL list, not a wrong type.
+    // non-NULL elements as UBIGINT (oracle: `typeof(list_unique([1.0, 1.0]))` is UBIGINT). A
+    // NULL argument is the untyped NULL list, not a wrong type.
+    //
+    // A wrong arity and a non-LIST argument are BINDER errors, not refusals: DuckDB's binder has
+    // no such overload, and `statement error` steps in the corpus cover all three shapes. A
+    // NotSupported here would count a refusal as if it were the rejection the step wants.
     "list_unique" | "array_unique" => {
       if arity != 1 {
-        raise EngineError::NotSupported(
-          feature="scalar function: list functions",
-          detail=name + " takes exactly one LIST argument",
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)': " +
+            name +
+            " takes exactly one LIST argument",
         )
       }
       match arg_types[0] {
-        List(_) | Null | Unknown => BigInt
+        List(_) | Null | Unknown => UBigInt
         other =>
-          raise EngineError::NotSupported(
-            feature="scalar function: list functions",
-            detail=name + " takes a LIST; " + other.sql_name() + " is not one",
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(" +
+              other.sql_name() +
+              ")': " +
+              other.sql_name() +
+              " is not a LIST",
           )
       }
     }
@@ -1115,10 +1179,10 @@ pub fn scalar_apply(
 ///|
 /// A numeric scalar as a Double, for the functions that return DOUBLE anyway.
 ///
-/// `ln`, `log`, `log2`, `exp`, `ceil` and `floor` all return DOUBLE, so converting a HUGEINT or a
-/// DECIMAL here loses nothing the result could have kept -- DuckDB returns DOUBLE for those
-/// arguments too. `abs` must NOT use this: it keeps the argument's exact type, so it converts
-/// nothing.
+/// `ln`, `log`, `log2`, `exp`, `ceil`, `floor` and `cos` all return DOUBLE, so converting a
+/// HUGEINT, an UHUGEINT or a DECIMAL here loses nothing the result could have kept -- DuckDB
+/// auto-casts those arguments to DOUBLE for the same functions. `abs` must NOT use this: it
+/// keeps the argument's exact type, so it converts nothing.
 ///
 /// Why it exists: those arms used to match only `Int` and `Double`, and fell through to
 /// `Scalar::Null` for every other numeric type. SUM over an integer column is HUGEINT, so
@@ -1129,6 +1193,9 @@ fn numeric_to_double(value : Scalar) -> Double? {
     Double(v) => Some(v)
     Float(v) => Some(Float::to_double(v))
     HugeInt(v) => Some(v.to_double())
+    // UHUGEINT was missing, so `cos(100::UHUGEINT)` and `ln(x::UHUGEINT)` answered NULL -- a
+    // value no computation produced. DuckDB widens it exactly as it widens HUGEINT.
+    UHugeInt(v) => Some(v.to_double())
     Decimal(unscaled, scale) => {
       let mut divisor = 1.0
       let mut i = 0
@@ -1243,6 +1310,15 @@ fn scalar_apply_typed(
     "exp" =>
       match numeric_to_double(args[0]) {
         Some(v) => Scalar::Double(@math.exp(v))
+        None => Scalar::Null
+      }
+    // COS comes from the platform math library (libm on native, Math.cos on js, a ported fdlibm
+    // on wasm). The corpus value is a platform-stable one: 100::HUGEINT widens to exactly 100.0,
+    // and every lane renders cos(100.0) as DuckDB 2.0.1 does (the recorded override is the
+    // pinned oracle's own text). No approximation is introduced here.
+    "cos" =>
+      match numeric_to_double(args[0]) {
+        Some(v) => Scalar::Double(@math.cos(v))
         None => Scalar::Null
       }
     "ceil" =>

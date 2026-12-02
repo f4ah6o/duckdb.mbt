@@ -38,20 +38,27 @@ test "list_unique: distinct non-NULL element count" {
     ),
     content="2",
   )
-  inspect(text_of(run(db, "select typeof(list_unique([1]))")), content="BIGINT")
+  // The declared type is UBIGINT, not BIGINT: DuckDB's list_unique returns UBIGINT, and
+  // typeof must agree with the oracle rather than with the engine's own integer convention.
+  inspect(text_of(run(db, "select typeof(list_unique([1]))")), content="UBIGINT")
 }
 
 ///|
-/// Arity and argument type are checked: list_unique takes exactly one LIST.
-test "list_unique: arity and argument type are refused" {
+/// Arity and argument type are checked at BIND time: list_unique takes exactly one LIST.
+///
+/// The category matters. DuckDB's binder has no overload for these shapes, so the answer is a
+/// binder error; a NotSupported here would be a refusal wearing the rejection's clothes, and a
+/// corpus `statement error` step would count it as a pass it did not earn.
+test "list_unique: arity and argument type are BINDER errors" {
   let db = Database::new()
   for
     sql in [
       "select list_unique()", "select list_unique([1, 2], 2)", "select list_unique(NULL::tinyint)",
     ] {
     match db.execute(sql) {
-      Ok(_) => fail("expected a refusal for: " + sql)
-      Err(_) => ()
+      Ok(_) => fail("expected a binder error for: " + sql)
+      Err(EngineError::Binder(_)) => ()
+      Err(other) => fail("wrong error class for '" + sql + "': " + other.message())
     }
   }
 }

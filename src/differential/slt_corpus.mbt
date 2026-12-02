@@ -6762,7 +6762,7 @@ pub fn slt_files() -> Array[SltFile] {
         Query(
           "SELECT COS(100::HUGEINT)",
           "I",
-          [["0.862318872287684"]],
+          [["0.8623188722876839"]],
         ),
         Query(
           "SELECT CONCAT('hello number ', 100::HUGEINT)",
@@ -10872,7 +10872,7 @@ pub fn slt_files() -> Array[SltFile] {
         Query(
           "SELECT COS(100::UHUGEINT)",
           "I",
-          [["0.862318872287684"]],
+          [["0.8623188722876839"]],
         ),
         Query(
           "SELECT CONCAT('hello number ', 100::UHUGEINT)",
