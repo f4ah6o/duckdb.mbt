@@ -60,6 +60,22 @@ pub fn scalar_type(
         )
       }
     }
+    "ln" | "log" | "log10" | "log2" | "exp" => {
+      if arity != 1 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail=name + " takes exactly one argument",
+        )
+      }
+      if arg_types[0].is_numeric() {
+        Double
+      } else {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail=name + " takes a numeric argument",
+        )
+      }
+    }
     "round" => {
       if arity != 1 {
         raise EngineError::NotSupported(
@@ -125,6 +141,42 @@ pub fn scalar_apply(
         Int(v) => Scalar::Int(if v < 0L { -v } else { v })
         Double(v) => Scalar::Double(if v < 0.0 { -v } else { v })
         Float(v) => Scalar::Float(if v < 0.0F { -v } else { v })
+        _ => Scalar::Null
+      }
+    "ln" =>
+      match args[0] {
+        Double(v) => Scalar::Double(@math.ln(v))
+        Int(v) => Scalar::Double(@math.ln(v.to_double()))
+        _ => Scalar::Null
+      }
+    "log" | "log10" =>
+      match args[0] {
+        Double(v) => Scalar::Double(@math.log10(v))
+        Int(v) => Scalar::Double(@math.log10(v.to_double()))
+        _ => Scalar::Null
+      }
+    "log2" =>
+      match args[0] {
+        Double(v) => Scalar::Double(@math.log2(v))
+        Int(v) => Scalar::Double(@math.log2(v.to_double()))
+        _ => Scalar::Null
+      }
+    "exp" =>
+      match args[0] {
+        Double(v) => Scalar::Double(@math.exp(v))
+        Int(v) => Scalar::Double(@math.exp(v.to_double()))
+        _ => Scalar::Null
+      }
+    "ceil" =>
+      match args[0] {
+        Double(v) => Scalar::Double(@math.ceil(v))
+        Int(v) => Scalar::Double(@math.ceil(v.to_double()))
+        _ => Scalar::Null
+      }
+    "floor" =>
+      match args[0] {
+        Double(v) => Scalar::Double(@math.floor(v))
+        Int(v) => Scalar::Double(@math.floor(v.to_double()))
         _ => Scalar::Null
       }
     "concat" => {

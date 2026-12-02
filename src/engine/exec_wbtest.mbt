@@ -261,3 +261,11 @@ test "range() yields integers" {
     content="0 ; 2 ; 4",
   )
 }
+
+///|
+/// `log` is base-10 in DuckDB, so it maps onto the core `log10`; `ln` stays natural.
+test "math functions: log is base ten, ln is natural" {
+  let db = Database::new()
+  inspect(text_of(run(db, "select log(100)")), content="2")
+  inspect(text_of(run(db, "select ln(1)")), content="0")
+}
