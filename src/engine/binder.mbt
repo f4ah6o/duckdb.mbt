@@ -34,6 +34,14 @@ pub(all) enum BoundExpr {
   BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
   /// A LIST literal: element expressions and the LIST type they produce.
   BList(Array[BoundExpr], LogicalType)
+  /// A STRUCT literal: field names, their bound values, and the STRUCT type they produce.
+  ///
+  /// Both `{'a': 1}` and `struct_pack(a := 1)` arrive here, so the two spellings cannot end up
+  /// with different field order or different types.
+  BStruct(Array[(String, BoundExpr)], LogicalType)
+  /// A field read from a STRUCT value: the base expression, the field INDEX, and the field's
+  /// type. The index is resolved here, so execution never searches by name.
+  BStructField(BoundExpr, Int32, LogicalType)
   /// A scalar call with resolved arguments and a decided result type.
   BCall(String, Array[BoundExpr], LogicalType)
   /// `unnest(list)`: bound for its TYPE, but expanded by the unnest operator and never by
@@ -75,6 +83,8 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BCall(_, _, type_) => type_
     BCase(_, _, _, type_) => type_
     BList(_, type_) => type_
+    BStruct(_, type_) => type_
+    BStructField(_, _, type_) => type_
     BAggregate(_, _, _, _, _, type_) => type_
     BUnnest(_, type_) => type_
     BSequenceNext(_, type_) => type_
@@ -88,25 +98,32 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
   match expr {
     Literal(value~, logical_type~) =>
       BLiteral(value, if logical_type == Null { Null } else { logical_type })
-    Column(name~, ..) =>
+    Column(name~, qualifier~) =>
       match find_in_schema(schema, name) {
         Some(index) => BColumn(index, schema.types[index])
         None =>
-          // DuckDB exposes a hidden per-table rowid that this engine does not track. It is a
-          // real feature DuckDB has, so it is a named refusal rather than "no such column" --
-          // and it must not be answered with the scan position, which is not the row's identity
-          // after a DELETE or UPDATE.
-          if name.to_lower() == "rowid" {
-            raise EngineError::NotSupported(
-              feature="rowid",
-              detail="implicit row identifiers are not implemented; a table's internal row id is not tracked",
-            )
-          } else {
-            raise EngineError::Binder(
-              message="column '" +
-                name +
-                "' does not exist in the current scope",
-            )
+          // `s.child_stats`: when the name after the dot is not a column, DuckDB reads the name
+          // BEFORE the dot as a value and the one after it as a STRUCT field. Trying the plain
+          // column first is what keeps `t.col` meaning a qualified column reference.
+          match qualify_struct_field(schema, qualifier, name) {
+            Some(field) => field
+            None =>
+              // DuckDB exposes a hidden per-table rowid that this engine does not track. It is
+              // a real feature DuckDB has, so it is a named refusal rather than "no such
+              // column" -- and it must not be answered with the scan position, which is not
+              // the row's identity after a DELETE or UPDATE.
+              if name.to_lower() == "rowid" {
+                raise EngineError::NotSupported(
+                  feature="rowid",
+                  detail="implicit row identifiers are not implemented; a table's internal row id is not tracked",
+                )
+              } else {
+                raise EngineError::Binder(
+                  message="column '" +
+                    name +
+                    "' does not exist in the current scope",
+                )
+              }
           }
       }
     Unary(op~, operand~) => {
@@ -200,6 +217,48 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       let bound = elements.map(e => bind_expr(schema, e))
       let inner = list_element_type(bound.map(b => b.bound_type()))
       BList(bound, LogicalType::List(inner))
+    }
+    StructLiteral(fields~) => {
+      // Duplicate names are refused here, which is where DuckDB refuses them and with the same
+      // reason: two fields of one name would make rendering, typeof and field access disagree
+      // about which value a name means.
+      let seen : Array[String] = []
+      let bound : Array[(String, BoundExpr)] = []
+      let field_types : Array[StructField] = []
+      for field in fields {
+        let (name, expr) = field
+        let lower = name.to_lower()
+        if seen.contains(lower) {
+          raise EngineError::Binder(
+            message="Duplicate named argument \"" +
+              name +
+              "\" in function call to \"struct_pack\"",
+          )
+        }
+        seen.push(lower)
+        let value = bind_expr(schema, expr)
+        field_types.push({ name, type_: value.bound_type(), })
+        bound.push((name, value))
+      }
+      BStruct(bound, LogicalType::Struct(field_types))
+    }
+    FieldAccess(expr~, field~) => {
+      let base = bind_expr(schema, expr)
+      match base.bound_type() {
+        Struct(fields) =>
+          match struct_field_index(fields, field) {
+            Some(index) => BStructField(base, index, fields[index].type_)
+            None =>
+              raise EngineError::Binder(
+                message="Could not find key \"" + field + "\" in struct",
+              )
+          }
+        other =>
+          raise EngineError::Binder(
+            message="field access '.' requires a STRUCT value, got " +
+              other.sql_name(),
+          )
+      }
     }
     Call(name~, args~) => {
       // `NULLIF(a, b)` is defined as `CASE WHEN a = b THEN NULL ELSE a END`, but the
@@ -792,6 +851,44 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       })
       column_from_scalars(type_, out)
     }
+    BStruct(fields, type_) => {
+      let columns = fields.map(fn(field) raise EngineError {
+        let (_, expr) = field
+        eval_bound(rel, expr)
+      })
+      let names = fields.map(fn(field) {
+        let (name, _) = field
+        name
+      })
+      let rows = rel.row_count
+      let out : Array[Scalar] = Array::makei(rows, fn(i) {
+        Scalar::Struct(
+          Array::makei(names.length(), fn(k) {
+            (names[k], columns[k].value_at(i))
+          }),
+        )
+      })
+      column_from_scalars(type_, out)
+    }
+    BStructField(base, index, type_) => {
+      let column = eval_bound(rel, base)
+      let values : Array[Scalar] = Array::makei(rel.row_count, fn(i) {
+        // The field order in the value is the declared type's order, so the stored index is the
+        // whole lookup. A non-struct value or a short row answers NULL rather than inventing a
+        // field; neither can be produced by the binder.
+        match column.value_at(i) {
+          Struct(fields) =>
+            if index < fields.length() {
+              let (_, value) = fields[index]
+              value
+            } else {
+              Scalar::Null
+            }
+          _ => Scalar::Null
+        }
+      })
+      column_from_scalars(type_, values)
+    }
     BColumn(index, _) => rel.columns[index]
     BCall(name, args, type_) => {
       let columns = args.map(a => eval_bound(rel, a))
@@ -958,6 +1055,21 @@ fn coerce_pair(
   let rt = r.bound_type()
   if lt == rt || lt == Null || rt == Null {
     return (l, r)
+  }
+  // Two structs that differ only in a NULL field type compare after the narrower one adopts the
+  // wider type. The cast changes no value (type_cast_is_exact), which is what makes the pair
+  // comparable at all; any other struct pair falls through and the result type refuses it.
+  match (lt, rt) {
+    (Struct(_), Struct(_)) =>
+      if type_cast_is_exact(lt, rt) {
+        // The LEFT side is the narrower one, so it adopts the right's type.
+        return (BCast(l, rt), r)
+      } else if type_cast_is_exact(rt, lt) {
+        return (l, BCast(r, lt))
+      } else {
+        return (l, r)
+      }
+    _ => ()
   }
   if !(lt.is_numeric() && rt.is_numeric()) {
     return (l, r)
@@ -1174,6 +1286,14 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
       in_else
     }
     BList(elements, _) => elements.iter().any(fn(e) { e.contains_sequence() })
+    BStruct(fields, _) =>
+      fields
+      .iter()
+      .any(fn(field) {
+        let (_, value) = field
+        value.contains_sequence()
+      })
+    BStructField(base, _, _) => base.contains_sequence()
     BCall(_, args, _) => args.iter().any(fn(a) { a.contains_sequence() })
     BUnnest(operand, _) => operand.contains_sequence()
     BAggregate(_, arg, extra, _, order_by, _) => {
@@ -1190,5 +1310,61 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
         .any(fn(key) { key.bound.contains_sequence() })
       in_arg || in_extra || in_order
     }
+  }
+}
+
+///|
+/// The index of `name` among a struct type's fields, matched case-insensitively.
+///
+/// DuckDB matches identifiers case-insensitively, and a field name is an identifier for this
+/// purpose: {'A': 1}.a reads the same field as .A (oracle-checked against 2.0.1). The index is
+/// what the bound node stores, so execution never compares names per row.
+fn struct_field_index(fields : Array[StructField], name : String) -> Int32? {
+  let lower = name.to_lower()
+  for i = 0; i < fields.length(); i = i + 1 {
+    if fields[i].name.to_lower() == lower {
+      return Some(i)
+    }
+  }
+  None
+}
+
+///|
+/// Resolve `base.field` as a STRUCT field read when `base` is a column of STRUCT type.
+///
+/// Answers None when `base` is not a column, or is a column of another type, so the caller can
+/// report the ordinary missing-column error. A base that IS a struct but has no such field is a
+/// different error -- the key is missing from a type that exists -- and it is raised here with
+/// DuckDB's own wording rather than flattened into "no such column".
+fn qualify_struct_field(
+  schema : Schema,
+  qualifier : String?,
+  name : String,
+) -> BoundExpr? raise EngineError {
+  let base_name = match qualifier {
+    Some(value) => value
+    None => return None
+  }
+  let index = match find_in_schema(schema, base_name) {
+    Some(found) => found
+    None => return None
+  }
+  match schema.types[index] {
+    Struct(fields) =>
+      match struct_field_index(fields, name) {
+        Some(field) =>
+          Some(
+            BStructField(
+              BColumn(index, schema.types[index]),
+              field,
+              fields[field].type_,
+            ),
+          )
+        None =>
+          raise EngineError::Binder(
+            message="Could not find key \"" + name + "\" in struct",
+          )
+      }
+    _ => None
   }
 }

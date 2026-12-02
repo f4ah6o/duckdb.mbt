@@ -170,6 +170,15 @@ fn comparable(left : LogicalType, right : LogicalType) -> Bool {
     true
   } else if left == Boolean && right == Boolean {
     true
+  } else if left is Struct(_) && right is Struct(_) {
+    // DuckDB compares structs field by field. This engine does that for two structs of the same
+    // shape, and for the exact widening VALUES unification produces (a NULL field type beside
+    // the concrete one), which changes no value. A pair whose field NAMES differ is refused by
+    // name: DuckDB breaks a tie between equal field values by comparing the field names, and
+    // that ordering has not been verified here.
+    type_cast_is_exact(left, right) || type_cast_is_exact(right, left)
+  } else if left is Struct(_) || right is Struct(_) {
+    false
   } else {
     left == Null || right == Null
   }
@@ -407,6 +416,30 @@ pub fn infer_expr_type(
       let types = elements.map(e => infer_expr_type(rel, e))
       LogicalType::List(list_element_type(types))
     }
+    StructLiteral(fields~) => {
+      let field_types : Array[StructField] = []
+      for field in fields {
+        let (name, value) = field
+        field_types.push({ name, type_: infer_expr_type(rel, value), })
+      }
+      LogicalType::Struct(field_types)
+    }
+    FieldAccess(expr~, field~) =>
+      match infer_expr_type(rel, expr) {
+        Struct(fields) =>
+          match struct_field_index(fields, field) {
+            Some(index) => fields[index].type_
+            None =>
+              raise EngineError::Binder(
+                message="Could not find key \"" + field + "\" in struct",
+              )
+          }
+        other =>
+          raise EngineError::Binder(
+            message="field access '.' requires a STRUCT value, got " +
+              other.sql_name(),
+          )
+      }
     Call(name~, args~) =>
       scalar_type(name, args.map(a => infer_expr_type(rel, a)))
     // `unnest` produces its list's element type, which is the type of one expanded row.
@@ -468,7 +501,7 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
       eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
     Case(..) =>
       eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
-    ListLiteral(..) =>
+    ListLiteral(..) | StructLiteral(..) | FieldAccess(..) =>
       eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
     IsDistinct(..) =>
       eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))

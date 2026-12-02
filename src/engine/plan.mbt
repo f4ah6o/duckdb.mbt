@@ -185,6 +185,14 @@ fn contains_unnest(expr : Expr) -> Bool {
     IsDistinct(expr~, other~, ..) =>
       contains_unnest(expr) || contains_unnest(other)
     ListLiteral(elements~) => elements.iter().any(fn(e) { contains_unnest(e) })
+    StructLiteral(fields~) =>
+      fields
+      .iter()
+      .any(fn(field) {
+        let (_, value) = field
+        contains_unnest(value)
+      })
+    FieldAccess(expr~, ..) => contains_unnest(expr)
     Aggregate(arg~, extra~, order_by~, ..) => {
       let in_arg = match arg {
         Some(inner) => contains_unnest(inner)
@@ -1188,6 +1196,15 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
       ListLiteral(
         elements=elements.map(fn(element) { expr_without_qualifiers(element) }),
       )
+    StructLiteral(fields~) =>
+      StructLiteral(
+        fields=fields.map(fn(field) {
+          let (name, value) = field
+          (name, expr_without_qualifiers(value))
+        }),
+      )
+    FieldAccess(expr~, field~) =>
+      FieldAccess(expr=expr_without_qualifiers(expr), field~)
     Unnest(operand~) => Unnest(operand=expr_without_qualifiers(operand))
     Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
       Aggregate(
@@ -1271,6 +1288,14 @@ fn expr_mentions_column(expr : Expr, name : String) -> Bool {
     }
     ListLiteral(elements~) =>
       elements.iter().any(fn(element) { expr_mentions_column(element, name) })
+    StructLiteral(fields~) =>
+      fields
+      .iter()
+      .any(fn(field) {
+        let (_, value) = field
+        expr_mentions_column(value, name)
+      })
+    FieldAccess(expr~, ..) => expr_mentions_column(expr, name)
     Unnest(operand~) => expr_mentions_column(operand, name)
     Aggregate(arg~, extra~, order_by~, ..) => {
       let in_arg = match arg {
@@ -1370,6 +1395,15 @@ fn substitute_select_aliases(
           substitute_select_aliases(element, aliases)
         }),
       )
+    StructLiteral(fields~) =>
+      StructLiteral(
+        fields=fields.map(fn(field) {
+          let (name, value) = field
+          (name, substitute_select_aliases(value, aliases))
+        }),
+      )
+    FieldAccess(expr~, field~) =>
+      FieldAccess(expr=substitute_select_aliases(expr, aliases), field~)
     Unnest(operand~) =>
       Unnest(operand=substitute_select_aliases(operand, aliases))
     Aggregate(func~, arg~, extra~, distinct~, order_by~) =>

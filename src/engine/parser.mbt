@@ -778,6 +778,12 @@ fn parse_base_type(p : Parser) -> LogicalType {
       if lower == "decimal" || lower == "numeric" {
         return parse_decimal_type(p)
       }
+      // STRUCT(a INTEGER, b VARCHAR) names the fields and their types in order. DuckDB's ROW
+      // type is the same type under another name -- DESCRIBE reports STRUCT for a column
+      // declared ROW(a INTEGER) -- so both spellings build the same LogicalType.
+      if lower == "struct" || lower == "row" {
+        return parse_struct_type(p)
+      }
       match logical_type_from_keyword(word) {
         Some(t) => t
         None => {
@@ -987,9 +993,33 @@ fn parse_unary(p : Parser) -> Expr {
 ///|
 fn parse_postfix(p : Parser) -> Expr {
   let mut expr = parse_primary(p)
-  while !p.failed() && p.eat_kind(Cast) {
-    let target = parse_type(p)
-    expr = Cast(expr~, target~)
+  while !p.failed() {
+    if p.eat_kind(Cast) {
+      let target = parse_type(p)
+      expr = Cast(expr~, target~)
+    } else if p.eat_kind(Dot) {
+      // A field read written after a value: {'a': 1}.a, or the second step of s.child_stats.min.
+      // The first step, a bare name followed by one dot, is parsed in the primary path as a
+      // qualified column reference, because table.column must keep meaning what it did.
+      let field = match p.peek().kind {
+        Ident(name) => {
+          ignore(p.bump())
+          name
+        }
+        _ => {
+          p.fail(
+            EngineError::parse_at(
+              "expected a field name after '.'",
+              p.peek().offset,
+            ),
+          )
+          ""
+        }
+      }
+      expr = FieldAccess(expr~, field~)
+    } else {
+      break
+    }
   }
   expr
 }
@@ -1029,6 +1059,37 @@ fn parse_primary(p : Parser) -> Expr {
       }
       p.expect_kind(RBracket, "]")
       ListLiteral(elements~)
+    }
+    LBrace => {
+      ignore(p.bump())
+      let fields : Array[(String, Expr)] = []
+      while !p.failed() && !p.at_kind(RBrace) {
+        // A field name is a STRING literal in this syntax, not an identifier: {'a': 1}. DuckDB
+        // accepts only the string form, so an identifier here is a parse error rather than a
+        // silently accepted second spelling.
+        let name = match p.peek().kind {
+          String(text) => {
+            ignore(p.bump())
+            text
+          }
+          _ => {
+            p.fail(
+              EngineError::parse_at(
+                "expected a struct field name string",
+                p.peek().offset,
+              ),
+            )
+            ""
+          }
+        }
+        p.expect_kind(Colon, ":")
+        fields.push((name, parse_expr(p)))
+        if !p.eat_kind(Comma) {
+          break
+        }
+      }
+      p.expect_kind(RBrace, "}")
+      StructLiteral(fields~)
     }
     _ => {
       p.fail(EngineError::parse_at("expected an expression", p.peek().offset))
@@ -1192,6 +1253,13 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       if lower == "approx_top_k" && p.peek_at(1).kind == LParen {
         ignore(p.bump())
         return parse_window_tail(p, parse_approx_top_k(p))
+      }
+      // struct_pack(a := 1, b := 'x') is the same constructor as {'a': 1, 'b': 'x'}, and DuckDB
+      // treats the two as one function: both are named-argument calls to struct_pack. Parsing
+      // it into the literal node keeps one binder rule for both spellings.
+      if lower == "struct_pack" && p.peek_at(1).kind == LParen {
+        ignore(p.bump())
+        return parse_struct_pack(p)
       }
       // `quantile_cont(expr, p)` and `approx_quantile(expr, p)` take a second argument, so they
       // parse on their own path: the percentile is carried in the aggregate itself, which keeps
@@ -2417,4 +2485,70 @@ fn parse_case(p : Parser) -> Expr {
   }
   p.expect_keyword("end")
   Case(conditions~, results~, else_~)
+}
+
+///|
+/// Parse struct_pack's argument list: `name := expr` pairs separated by commas.
+///
+/// Only the named form is accepted. DuckDB's positional form is a different constructor with
+/// generated field names, and inventing those names here would be a plausible wrong type.
+fn parse_struct_pack(p : Parser) -> Expr {
+  p.expect_kind(LParen, "(")
+  let fields : Array[(String, Expr)] = []
+  while !p.failed() && !p.at_kind(RParen) {
+    let name = match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        name
+      }
+      _ => {
+        p.fail(
+          EngineError::parse_at(
+            "struct_pack requires named arguments (name := value)",
+            p.peek().offset,
+          ),
+        )
+        ""
+      }
+    }
+    p.expect_kind(ColonEq, ":=")
+    fields.push((name, parse_expr(p)))
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  StructLiteral(fields~)
+}
+
+///|
+/// Parse `STRUCT(name type, ...)`, the type spelling of a struct.
+///
+/// DuckDB's `ROW(a INTEGER, b INTEGER)` type is the same type: a column declared ROW(...) is
+/// reported by DESCRIBE as STRUCT(a INTEGER, b INTEGER), so the two spellings share this parse
+/// and produce one LogicalType.
+fn parse_struct_type(p : Parser) -> LogicalType {
+  p.expect_kind(LParen, "(")
+  let fields : Array[StructField] = []
+  while !p.failed() && !p.at_kind(RParen) {
+    let name = match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        name
+      }
+      _ => {
+        p.fail(
+          EngineError::parse_at("expected a struct field name", p.peek().offset),
+        )
+        ""
+      }
+    }
+    let type_ = parse_type(p)
+    fields.push({ name, type_, })
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  LogicalType::Struct(fields)
 }

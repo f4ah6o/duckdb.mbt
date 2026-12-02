@@ -23,6 +23,10 @@ pub(all) enum TokenKind {
   LBracket
   /// `]`
   RBracket
+  /// `{`, which opens a STRUCT literal: {'a': 1}.
+  LBrace
+  /// `}`
+  RBrace
   /// `.`
   Dot
   /// `*`
@@ -51,6 +55,10 @@ pub(all) enum TokenKind {
   GtEq
   /// `::`
   Cast
+  /// `:` inside a STRUCT literal: {'a': 1}.
+  Colon
+  /// `:=`, the named-argument separator: struct_pack(a := 1).
+  ColonEq
   /// `;`
   Semicolon
   /// End of input.
@@ -185,6 +193,14 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
           i = i + 1
           RBracket
         }
+        '{' => {
+          i = i + 1
+          LBrace
+        }
+        '}' => {
+          i = i + 1
+          RBrace
+        }
         '.' => {
           i = i + 1
           Dot
@@ -253,8 +269,14 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
           if i + 1 < n && chars[i + 1] == ':' {
             i = i + 2
             Cast
+          } else if i + 1 < n && chars[i + 1] == '=' {
+            // The named-argument separator. It is its own token, not ':' followed by '=', so a
+            // struct literal's ':' and struct_pack's ':=' cannot be confused by the parser.
+            i = i + 2
+            ColonEq
           } else {
-            return Err(EngineError::parse_at("unexpected character ':'", start))
+            i = i + 1
+            Colon
           }
         _ =>
           return Err(

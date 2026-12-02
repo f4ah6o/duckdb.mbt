@@ -429,10 +429,32 @@ test "sqllogictest: ingested files are classified" {
   //    written (string_to_int64 -> parse_decimal_text -> decimal_to_int64);
   //  - `round(x, precision)` is DuckDB's scalar, whose rule is half away from zero as well,
   //    but it is computed from the DOUBLE's exact binary value, not from decimal digits.
+  // MOVE TO 1345/2001 (pass 1345, mismatch 0, unsupported 656, skip 902), from pass 1341,
+  // mismatch 0, unsupported 654, skip 908. THE STRUCT LANDING. Its three measured effects,
+  // taken one at a time by diffing the refusal list rather than by reading a total:
+  //  - three steps leave the refusal list and PASS: `approx_top_k({'i': skewed_groups}, 5)`
+  //    (a struct value is a grouping key, and the aggregate then answers exactly),
+  //    `CREATE TABLE struct_table(a ROW(a INTEGER, b INTEGER)[])` (DuckDB's ROW type IS its
+  //    STRUCT type), and the `hash_func.test` struct CTAS.
+  //  - one step that was SKIPPED is now judged and passes: the `hash_func.test` list CTAS.
+  //    It needs VALUES to unify `"NULL"[]` with `INTEGER[]`, which this landing also added
+  //    because otherwise the struct CTAS one line above became a MISMATCH -- a StatementOk step
+  //    answered with a binder error. `"NULL"[]` beside `INTEGER[]` is one `INTEGER[]` column:
+  //    an empty list has no elements to convert. A LIST-typed struct field needed the same rule
+  //    one level down, so the field-type unification and the field-wise struct cast are one
+  //    rule, not two.
+  //  - five steps that were SKIPPED are now judged and REFUSED by name: three `HASH(struct)`/
+  //    `HASH(list)` steps, the `MAP(...)` CTAS (no MAP type), and the `ROW(...)` INSERT (ROW is
+  //    a TUPLE value, not a STRUCT). They were unreachable while the setup statement before
+  //    them was refused, so this is the corpus seeing further, not a regression: 654 - 3 + 5 =
+  //    656 refused. The refusal FEATURES move too: the `parse: unexpected character '{'` and
+  //    `':'` buckets disappear because those characters now tokenise; their steps are refused
+  //    later and more sharply (`expected a struct field name string`, `expected )`), so no
+  //    judged step changed bucket into a pass by accident.
   inspect(
     report.passed,
     content=(
-      #|1341
+      #|1345
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -452,13 +474,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|654
+      #|656
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|908
+      #|902
     ),
   )
   println(

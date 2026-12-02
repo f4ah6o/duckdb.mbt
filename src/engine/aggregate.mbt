@@ -22,6 +22,14 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
       contains_aggregate(expr) || contains_aggregate(other)
     ListLiteral(elements~) =>
       elements.iter().any(fn(e) { contains_aggregate(e) })
+    StructLiteral(fields~) =>
+      fields
+      .iter()
+      .any(fn(field) {
+        let (_, value) = field
+        contains_aggregate(value)
+      })
+    FieldAccess(expr~, ..) => contains_aggregate(expr)
     Unnest(operand~) => contains_aggregate(operand)
     // A window call is not an aggregate: it does not collapse the relation into groups, and the
     // planner lifts it into its own operator before this question is asked. An aggregate inside
@@ -1189,6 +1197,15 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
     }
     ListLiteral(elements~) =>
       ListLiteral(elements=elements.map(fn(e) { lift_aggregates(e, found) }))
+    StructLiteral(fields~) =>
+      StructLiteral(
+        fields=fields.map(fn(field) {
+          let (name, value) = field
+          (name, lift_aggregates(value, found))
+        }),
+      )
+    FieldAccess(expr~, field~) =>
+      FieldAccess(expr=lift_aggregates(expr, found), field~)
     Unnest(operand~) => Unnest(operand=lift_aggregates(operand, found))
     // A window call is lifted by the planner, not here. Leaving the node in place means the
     // grouped path binds it and `bind_expr` refuses it by name, instead of this pass silently

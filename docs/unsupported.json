@@ -6,18 +6,18 @@
   },
   "corpus": {
     "files": 104,
-    "judged": 1995,
-    "pass": 1341,
+    "judged": 2001,
+    "pass": 1345,
     "mismatch": 0,
-    "unsupported": 654,
-    "skip": 908
+    "unsupported": 656,
+    "skip": 902
   },
   "rootCauses": [
     {
       "feature": "parse: unexpected trailing input",
-      "casesUnlocked": 163,
+      "casesUnlocked": 188,
       "files": [
-        "list_stats.test",
+        "histogram_table_function.test",
         "list_where.test",
         "select_star_like.test",
         "test_glob.test",
@@ -26,12 +26,12 @@
         "test_like.test",
         "test_like_escape.test",
         "test_similar_to.test",
-        "variant_cast_stats.test"
+        "test_string_slice.test"
       ],
       "cases": [
         {
-          "file": "list_stats.test",
-          "sql": "SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)"
+          "file": "histogram_table_function.test",
+          "sql": "SELECT * FROM histogram_values(integers, i, bin_count := 2)"
         },
         {
           "file": "list_where.test",
@@ -678,8 +678,108 @@
           "sql": "SELECT s FROM strings WHERE s SIMILAR TO p"
         },
         {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT stats(n::VARIANT) s FROM t LIMIT 1);"
+          "file": "test_string_slice.test",
+          "sql": "SELECT '🦆ab'[0:0], 'abc'[0:0]"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT 'MotörHead'[:5]"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[0:2] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[1:3] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[2:3] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[off:length+off] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[off:2+off] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[0:length] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT 'hello'[off:length+off] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT n[off:length+off] FROM strings, nulltable"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT 'hello'[NULL:length+NULL] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT 'hello'[off:NULL+off] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT 'hello'[off+1:NULL+off] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT n[NULL:length+NULL] FROM strings, nulltable"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT 'hello'[NULL:NULL+NULL] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT n[off:NULL+off] FROM strings, nulltable"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT n[NULL:NULL+NULL] FROM strings, nulltable"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[-2:] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[0:1] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[-4:-2] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[1:0] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[2:] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[(2147483647-1):1] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[(2147483647-1):-1] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[(-2147483646-1):-1] FROM strings"
+        },
+        {
+          "file": "test_string_slice.test",
+          "sql": "SELECT s[(-2147483646-1):-2147483647] FROM strings"
         }
       ]
     },
@@ -1160,9 +1260,10 @@
     },
     {
       "feature": "parse: expected )",
-      "casesUnlocked": 39,
+      "casesUnlocked": 41,
       "files": [
         "overlay.test",
+        "path_join.test",
         "select_star_like.test",
         "test_format.test",
         "test_format_extensions.test",
@@ -1287,6 +1388,14 @@
           "sql": "SELECT overlay(s PLACING '__' FROM 2 FOR 2) FROM t"
         },
         {
+          "file": "path_join.test",
+          "sql": "SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c');"
+        },
+        {
+          "file": "select_star_like.test",
+          "sql": "SELECT COLUMNS(lambda x: x LIKE 'col%') FROM integers"
+        },
+        {
           "file": "select_star_like.test",
           "sql": "SELECT c2, c1 FROM ( SELECT * SIMILAR TO 'number(\\d+)' AS 'c\\1' FROM (SELECT 1 AS number1, 2 AS number2, 3 AS end) )"
         },
@@ -1325,148 +1434,6 @@
         {
           "file": "test_substring_utf8.test",
           "sql": "SELECT substring(s from 15 for 7) FROM strings"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected character '{'",
-      "casesUnlocked": 31,
-      "files": [
-        "approx_top_k.test",
-        "decimal_division.test",
-        "hash_func.test",
-        "list_has_any_and_has_all.test",
-        "list_unique.test",
-        "test_division_by_zero.test",
-        "test_format_extensions.test",
-        "test_hugeint_cast_from_floating_bounds.test",
-        "test_right.test",
-        "test_substring_utf8.test"
-      ],
-      "cases": [
-        {
-          "file": "approx_top_k.test",
-          "sql": "SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::{type}, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(10::{type}, 4::DECIMAL(1,0), 0), typeof(decimal_division(10::{type}, 4::DECIMAL(1,0), 0));"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT HASH(NULL::{datatype});"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "CREATE TABLE structs AS  SELECT * FROM (VALUES   ({'i': 5, 's': 'string'}),   ({'i': -2, 's': NULL}),   ({'i': NULL, 's': 'not null'}),   ({'i': NULL, 's': NULL}),   (NULL) ) tbl(s);"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select {f}(list_intersect(l1, l2), list_intersect(l2, l1)) from tbl;"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([1::{type}, NULL, 1::{type}])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::{type}])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([1::{type}])"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::{type} // 2::{type}, 7::{type} % 2::{type}"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::{type} % 2::{type}"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT TRY(7::{type} // 0::{type}), TRY(7::{type} % 0::{type})"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%,.f', {val}::double) = printf('%,d', {val}::bigint);"
-        },
-        {
-          "file": "test_hugeint_cast_from_floating_bounds.test",
-          "sql": "SELECT TRY_CAST('{value}'::{type} AS {target})"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT {FUN}('abcd', 0), {FUN}('abc', 1), {FUN}('abc', 2), {FUN}('abc', 3), {FUN}('abc', 4)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT {FUN}('🦆ab', 0), {FUN}('🦆ab', 1), {FUN}('🦆ab', 2), {FUN}('🦆ab', 3), {FUN}('🦆ab', 4)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT {FUN}('abcd', 0), {FUN}('abc', -1), {FUN}('abc', -2), {FUN}('abc', -3), {FUN}('abc', -4)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT {FUN}('🦆ab', 0), {FUN}('🦆ab', -1), {FUN}('🦆ab', -2), {FUN}('🦆ab', -3), {FUN}('🦆ab', -4)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT {FUN}(NULL, 0), {FUN}('abc', NULL), {FUN}(NULL, NULL)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT {FUN}(NULL, 0), {FUN}('🦆ab', NULL), {FUN}(NULL, NULL)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT {FUN}(a, b) FROM strings"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT {FUN}(a, b) FROM strings"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT {FUN}(a, b) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, -4, 4) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, -1, -4) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, 0, -4) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, 0, 5) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, 5, -5) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, 5) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, -12345678, 12) FROM strings"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT {FUN}(s, -2147483648, 2) FROM strings"
         }
       ]
     },
@@ -1600,134 +1567,6 @@
         {
           "file": "decimal_division.test",
           "sql": "SELECT decimal_division(1.5::DECIMAL(4,1), 4.00::DECIMAL(18,2)), typeof(decimal_division(1.5::DECIMAL(4,1), 4.00::DECIMAL(18,2)));"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected character ':'",
-      "casesUnlocked": 29,
-      "files": [
-        "histogram_table_function.test",
-        "path_join.test",
-        "select_star_like.test",
-        "test_string_slice.test"
-      ],
-      "cases": [
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT * FROM histogram_values(integers, i, bin_count := 2)"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join(A, B, C, B, A) FROM (SELECT A:'a', B: 'b', C: 'c');"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT COLUMNS(lambda x: x LIKE 'col%') FROM integers"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT '🦆ab'[0:0], 'abc'[0:0]"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT 'MotörHead'[:5]"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[0:2] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[1:3] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[2:3] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[off:length+off] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[off:2+off] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[0:length] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT 'hello'[off:length+off] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[off:length+off] FROM strings, nulltable"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT 'hello'[NULL:length+NULL] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT 'hello'[off:NULL+off] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT 'hello'[off+1:NULL+off] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[NULL:length+NULL] FROM strings, nulltable"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT 'hello'[NULL:NULL+NULL] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[off:NULL+off] FROM strings, nulltable"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[NULL:NULL+NULL] FROM strings, nulltable"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[-2:] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[0:1] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[-4:-2] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[1:0] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[2:] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[(2147483647-1):1] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[(2147483647-1):-1] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[(-2147483646-1):-1] FROM strings"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT s[(-2147483646-1):-2147483647] FROM strings"
         }
       ]
     },
@@ -2276,6 +2115,94 @@
       ]
     },
     {
+      "feature": "parse: expected a struct field name string",
+      "casesUnlocked": 19,
+      "files": [
+        "list_has_any_and_has_all.test",
+        "test_format_extensions.test",
+        "test_right.test",
+        "test_substring_utf8.test"
+      ],
+      "cases": [
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select {f}(list_intersect(l1, l2), list_intersect(l2, l1)) from tbl;"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select printf('%,.f', {val}::double) = printf('%,d', {val}::bigint);"
+        },
+        {
+          "file": "test_right.test",
+          "sql": "SELECT {FUN}('abcd', 0), {FUN}('abc', 1), {FUN}('abc', 2), {FUN}('abc', 3), {FUN}('abc', 4)"
+        },
+        {
+          "file": "test_right.test",
+          "sql": "SELECT {FUN}('🦆ab', 0), {FUN}('🦆ab', 1), {FUN}('🦆ab', 2), {FUN}('🦆ab', 3), {FUN}('🦆ab', 4)"
+        },
+        {
+          "file": "test_right.test",
+          "sql": "SELECT {FUN}('abcd', 0), {FUN}('abc', -1), {FUN}('abc', -2), {FUN}('abc', -3), {FUN}('abc', -4)"
+        },
+        {
+          "file": "test_right.test",
+          "sql": "SELECT {FUN}('🦆ab', 0), {FUN}('🦆ab', -1), {FUN}('🦆ab', -2), {FUN}('🦆ab', -3), {FUN}('🦆ab', -4)"
+        },
+        {
+          "file": "test_right.test",
+          "sql": "SELECT {FUN}(NULL, 0), {FUN}('abc', NULL), {FUN}(NULL, NULL)"
+        },
+        {
+          "file": "test_right.test",
+          "sql": "SELECT {FUN}(NULL, 0), {FUN}('🦆ab', NULL), {FUN}(NULL, NULL)"
+        },
+        {
+          "file": "test_right.test",
+          "sql": "SELECT {FUN}(a, b) FROM strings"
+        },
+        {
+          "file": "test_right.test",
+          "sql": "SELECT {FUN}(a, b) FROM strings"
+        },
+        {
+          "file": "test_right.test",
+          "sql": "SELECT {FUN}(a, b) FROM strings"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT {FUN}(s, -4, 4) FROM strings"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT {FUN}(s, -1, -4) FROM strings"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT {FUN}(s, 0, -4) FROM strings"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT {FUN}(s, 0, 5) FROM strings"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT {FUN}(s, 5, -5) FROM strings"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT {FUN}(s, 5) FROM strings"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT {FUN}(s, -12345678, 12) FROM strings"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT {FUN}(s, -2147483648, 2) FROM strings"
+        }
+      ]
+    },
+    {
       "feature": "parse: unknown type name 'BIGNUM'",
       "casesUnlocked": 19,
       "files": [
@@ -2421,6 +2348,59 @@
         {
           "file": "variant_cast_stats.test",
           "sql": "CREATE TABLE s AS SELECT 'val_' || range AS v FROM range(10);"
+        }
+      ]
+    },
+    {
+      "feature": "parse: expected a type name",
+      "casesUnlocked": 10,
+      "files": [
+        "decimal_division.test",
+        "hash_func.test",
+        "list_unique.test",
+        "test_division_by_zero.test",
+        "test_hugeint_cast_from_floating_bounds.test"
+      ],
+      "cases": [
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1::{type}, 4.00);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(10::{type}, 4::DECIMAL(1,0), 0), typeof(decimal_division(10::{type}, 4::DECIMAL(1,0), 0));"
+        },
+        {
+          "file": "hash_func.test",
+          "sql": "SELECT HASH(NULL::{datatype});"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([1::{type}, NULL, 1::{type}])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::{type}])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([1::{type}])"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT 7::{type} // 2::{type}, 7::{type} % 2::{type}"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT 7::{type} % 2::{type}"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT TRY(7::{type} // 0::{type}), TRY(7::{type} % 0::{type})"
+        },
+        {
+          "file": "test_hugeint_cast_from_floating_bounds.test",
+          "sql": "SELECT TRY_CAST('{value}'::{type} AS {target})"
         }
       ]
     },
@@ -2642,6 +2622,56 @@
       ]
     },
     {
+      "feature": "ROW constructor",
+      "casesUnlocked": 4,
+      "files": [
+        "list_value_nested_lists.test"
+      ],
+      "cases": [
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3), NULL]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(NULL, 2)], [NULL], [ROW(3, 3)]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "INSERT INTO STRUCT_TABLE VALUES ([ROW(1, 1), ROW(2, 2)], [ROW(3, 3), ROW(4, 4)], [ROW(5, 5), ROW(6, 6)]);"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function",
+      "casesUnlocked": 4,
+      "files": [
+        "hash_func.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_func.test",
+          "sql": "SELECT s, HASH(s) FROM structs"
+        },
+        {
+          "file": "hash_func.test",
+          "sql": "SELECT li, HASH(li) FROM lists"
+        },
+        {
+          "file": "hash_func.test",
+          "sql": "SELECT lg, HASH(lg) FROM lists"
+        },
+        {
+          "file": "hash_func.test",
+          "sql": "CREATE TABLE maps AS  SELECT * FROM (VALUES   (MAP([1], ['TGTA'])),   (MAP([1, 2], ['CGGT', 'CCTC'])),   (MAP([], [])),   (MAP([1, 2, 3], ['TCTA', NULL, 'CGGT'])),   (MAP([1, 2, 3, 4, 5], ['TGTA', 'CGGT', 'CCTC', 'TCTA', 'AGGG'])),   (NULL) ) tbl(m);"
+        }
+      ]
+    },
+    {
       "feature": "parse: expected a column name after '.'",
       "casesUnlocked": 3,
       "files": [
@@ -2685,27 +2715,6 @@
       ]
     },
     {
-      "feature": "ROW constructor",
-      "casesUnlocked": 3,
-      "files": [
-        "list_value_nested_lists.test"
-      ],
-      "cases": [
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3), NULL]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(NULL, 2)], [NULL], [ROW(3, 3)]);"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: bitwise",
       "casesUnlocked": 3,
       "files": [
@@ -2724,6 +2733,27 @@
         {
           "file": "test_hugeint_bitwise.test",
           "sql": "select xor(51290852742897895128414::HUGEINT, 4923847238975289723895239078235::HUGEINT)"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: STRUCT-returning",
+      "casesUnlocked": 3,
+      "files": [
+        "list_stats.test"
+      ],
+      "cases": [
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT STATS(['hello', 'world'])"
         }
       ]
     },
@@ -2793,23 +2823,6 @@
         {
           "file": "overlay.test",
           "sql": "SELECT overlay('abcdef', 'XX', 3, 0)"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: STRUCT-returning",
-      "casesUnlocked": 2,
-      "files": [
-        "list_stats.test"
-      ],
-      "cases": [
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)"
-        },
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT STATS(['hello', 'world'])"
         }
       ]
     },
@@ -3009,19 +3022,6 @@
       ]
     },
     {
-      "feature": "parse: unknown type name 'ROW'",
-      "casesUnlocked": 1,
-      "files": [
-        "list_value_nested_lists.test"
-      ],
-      "cases": [
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "CREATE TABLE struct_table(a ROW(a INTEGER, b INTEGER)[], b ROW(a INTEGER, b INTEGER)[], c ROW(a INTEGER, b INTEGER)[]);"
-        }
-      ]
-    },
-    {
       "feature": "parse: unknown type name 'ubigint'",
       "casesUnlocked": 1,
       "files": [
@@ -3070,6 +3070,19 @@
         {
           "file": "test_printf.test",
           "sql": "select printf('%x', 255::utinyint);"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unknown type name 'VARIANT'",
+      "casesUnlocked": 1,
+      "files": [
+        "variant_cast_stats.test"
+      ],
+      "cases": [
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT stats(n::VARIANT) s FROM t LIMIT 1);"
         }
       ]
     },

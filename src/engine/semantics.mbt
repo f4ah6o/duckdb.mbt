@@ -454,6 +454,9 @@ fn cast_to_varchar(value : Scalar) -> Scalar raise EngineError {
     UHugeInt(v) => String(v.to_string())
     Decimal(unscaled, scale) =>
       String(decimal_canonical_string(unscaled, scale))
+    // A STRUCT becomes exactly the text a struct column displays, which is what DuckDB's
+    // CAST to VARCHAR produces for a nested value: {'a': 1, 'b': x}.
+    Struct(_) => String(value.to_duckdb_string())
     Null => Null
     _ =>
       raise EngineError::Conversion(message="cannot cast this value to VARCHAR")
@@ -474,6 +477,11 @@ pub fn cast_scalar(
   // SQL NULL into a list column stores NULL instead of being read as a CAST to LIST.
   // Every other target keeps its previous rule, including the temporal refusal.
   if from == Null && target is List(_) {
+    return value
+  }
+  // An untyped NULL into a STRUCT column stores SQL NULL. The temporal refusal below stays for
+  // every other target, so this is a named widening of exactly one rule, not a general one.
+  if from == Null && target is Struct(_) {
     return value
   }
   // A LIST keeps its own values; the only cast this engine can perform exactly is the identity
@@ -498,6 +506,32 @@ pub fn cast_scalar(
       raise EngineError::NotSupported(
         feature="CAST to or from LIST",
         detail="only the identity cast is implemented",
+      )
+    // A STRUCT keeps its own field values; the identity cast is exact, and anything else would
+    // have to align fields by name or convert every field, which this engine does not implement.
+    (Struct(_), Struct(_)) =>
+      // A struct cast is exact when it only RELABELS the value: the same fields in the same
+      // order, and every field either already the target type or NULL. That is the case VALUES
+      // unification produces -- ({'i': 2, 's': NULL}) in a column of STRUCT(i INTEGER,
+      // s VARCHAR) -- so no value is converted and the value is returned as it stands. A field
+      // that would need a real conversion (INTEGER to BIGINT, say) is refused by name rather
+      // than converted field by field.
+      if type_cast_is_exact(from, target) {
+        return value
+      } else {
+        raise EngineError::NotSupported(
+          feature="CAST between STRUCT types",
+          detail="a struct cast is implemented only when every field is already the target type or NULL",
+        )
+      }
+    // A struct to VARCHAR is a display conversion, and the renderer's rules for it are pinned
+    // (cast_to_varchar), so it falls through to the target dispatch below instead of being
+    // refused.
+    (Struct(_), Varchar) => ()
+    (Struct(_), _) | (_, Struct(_)) =>
+      raise EngineError::NotSupported(
+        feature="CAST to or from STRUCT",
+        detail="only the identity cast (and NULL) is implemented",
       )
     _ => ()
   }
@@ -529,6 +563,11 @@ pub fn cast_scalar(
         raise EngineError::NotSupported(
           feature="CAST to LIST",
           detail="only the identity cast is implemented",
+        )
+      Struct(_) =>
+        raise EngineError::NotSupported(
+          feature="CAST to STRUCT",
+          detail="only the identity cast is implemented; a struct cast would have to align fields by name, which is not implemented",
         )
       Blob =>
         match value {
@@ -611,6 +650,12 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
         feature="comparison over LIST",
         detail="list ordering is not implemented",
       )
+    // A struct is compared field by field, in declaration order. Measured against 2.0.1: a NULL
+    // field is EQUAL to another NULL field and sorts AFTER every non-NULL value, which is why
+    // {'a': NULL} = {'a': NULL} is true and {'a': 1} < {'a': NULL} is true. That nested rule is
+    // not SQL's three-valued comparison: it applies to the fields INSIDE the struct, while a
+    // NULL struct value still makes the whole comparison NULL (the caller checks that first).
+    (Struct(a), Struct(b)) => compare_struct_values(a, b)
     (Bool(a), Bool(b)) => if a == b { 0 } else if a { 1 } else { -1 }
     (String(a), String(b)) => compare_strings(a, b)
     _ =>
@@ -632,6 +677,45 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
               )
           }
       }
+  }
+}
+
+///|
+/// Order two struct values field by field, in declaration order.
+///
+/// The ordering and equality rules are the ones measured on DuckDB 2.0.1: a NULL field equals
+/// another NULL field and sorts after every non-NULL value; otherwise the field values use the
+/// ordinary comparison. Two structs whose arities differ are ordered shorter-first, which is a
+/// total order for the unreachable case -- the binder only lets two structs of the SAME type
+/// reach here, so no query depends on that arm.
+fn compare_struct_values(
+  left : Array[(String, Scalar)],
+  right : Array[(String, Scalar)],
+) -> Int32 raise EngineError {
+  let n = if left.length() < right.length() {
+    left.length()
+  } else {
+    right.length()
+  }
+  for i = 0; i < n; i = i + 1 {
+    let (_, left_value) = left[i]
+    let (_, right_value) = right[i]
+    let ordering = match (left_value, right_value) {
+      (Null, Null) => 0
+      (Null, _) => 1
+      (_, Null) => -1
+      _ => compare_scalars(left_value, right_value)
+    }
+    if ordering != 0 {
+      return ordering
+    }
+  }
+  if left.length() == right.length() {
+    0
+  } else if left.length() < right.length() {
+    -1
+  } else {
+    1
   }
 }
 
@@ -668,6 +752,24 @@ fn values_identical(left : Scalar, right : Scalar) -> Bool raise EngineError {
         let mut same = true
         for i = 0; i < a.length(); i = i + 1 {
           if !values_identical(a[i], b[i]) {
+            same = false
+            break
+          }
+        }
+        same
+      }
+    // A NULL field is equal to a NULL field here: measured on 2.0.1, {'a': NULL} IS NOT DISTINCT
+    // FROM {'a': NULL} is true, and struct equality agrees. This is the nested rule, not the
+    // three-valued one that a NULL struct VALUE still follows.
+    (Struct(a), Struct(b)) =>
+      if a.length() != b.length() {
+        false
+      } else {
+        let mut same = true
+        for i = 0; i < a.length(); i = i + 1 {
+          let (_, left_value) = a[i]
+          let (_, right_value) = b[i]
+          if !values_identical(left_value, right_value) {
             same = false
             break
           }
@@ -983,4 +1085,52 @@ fn uhugeint_range_checked(value : @big.BigInt) -> @big.BigInt raise EngineError 
     )
   }
   value
+}
+
+///|
+/// Whether casting from one STRUCT type to another changes no value.
+///
+/// It does not when the two have the same fields in the same order and every field is either
+/// already the target's type or NULL: a NULL field stays NULL under any field type, and an
+/// identical field needs no conversion. Names are compared case-insensitively because a struct
+/// field name is an identifier. Anything else -- a different arity, a reordered field, a field
+/// that would need a real value conversion -- answers false and the caller refuses by name.
+fn struct_cast_is_exact(
+  from_fields : Array[StructField],
+  to_fields : Array[StructField],
+) -> Bool {
+  if from_fields.length() != to_fields.length() {
+    return false
+  }
+  for i = 0; i < from_fields.length(); i = i + 1 {
+    if from_fields[i].name.to_lower() != to_fields[i].name.to_lower() {
+      return false
+    }
+    if !type_cast_is_exact(from_fields[i].type_, to_fields[i].type_) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Whether a cast from `from` to `to` can only RELABEL a value, never change one.
+///
+/// Two cases are exact without inspecting data: the untyped NULL type becomes anything (a NULL
+/// value stays NULL), and the empty list's NULL element type becomes any element type (there are
+/// no elements to convert). A struct is exact when every field is, recursively. Nothing else is,
+/// which is why a real conversion -- INTEGER to BIGINT inside a struct, say -- is refused by name
+/// rather than implemented field by field.
+fn type_cast_is_exact(from : LogicalType, to : LogicalType) -> Bool {
+  if from == to {
+    return true
+  }
+  if from == LogicalType::Null {
+    return true
+  }
+  match (from, to) {
+    (List(inner), List(_)) => inner == LogicalType::Null
+    (Struct(a), Struct(b)) => struct_cast_is_exact(a, b)
+    _ => false
+  }
 }

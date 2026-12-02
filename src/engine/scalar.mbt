@@ -40,6 +40,15 @@ pub(all) enum Scalar {
   /// two values rather than a list with a missing slot. The element type lives in the
   /// column's `LogicalType::List`, which is what gives an empty list a declared type.
   List(Array[Scalar])
+  /// SQL STRUCT: the field values in field order, each paired with its field name.
+  ///
+  /// The names travel with the value because a struct value is self-describing here, exactly
+  /// as DuckDB's own nested Value carries its children's names: rendering and equality then
+  /// need no type argument. The columnar payload is positional (see ColumnData::Struct), and
+  /// Column::value_at re-attaches the COLUMN TYPE's field names, so a value whose order
+  /// disagrees with its declared type shows up as a visibly mis-ordered struct instead of
+  /// being masked by the value's own names.
+  Struct(Array[(String, Scalar)])
 }
 
 ///|
@@ -74,6 +83,19 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
     Decimal(u, scale) => decimal_canonical_string(u, scale)
     List(values) =>
       "[" + values.map(fn(v) { list_element_string(v) }).join(", ") + "]"
+    // A struct is rendered the way DuckDB prints one: field names in single quotes, in
+    // declaration order, with the nested value rules of list_element_string. The canonical
+    // form and the display form are the same text here because neither DOUBLE inside a
+    // struct nor anything else has a second spelling.
+    Struct(fields) =>
+      "{" +
+      fields
+      .map(fn(field) {
+        let (name, value) = field
+        "'" + name + "': " + list_element_string(value)
+      })
+      .join(", ") +
+      "}"
   }
 }
 
@@ -92,7 +114,7 @@ fn list_element_string(value : Scalar) -> String {
     Int(i) => i.to_string()
     Float(f) => duckdb_double_string(Float::to_double(f))
     Double(d) => duckdb_double_string(d)
-    String(s) => s
+    String(s) => nested_string_text(s)
     Blob(b) => b.to_string()
     Date(d) => date_string(d.to_int64())
     // Oracle-checked against DuckDB 2.0.1: a TIMESTAMP element is quoted inside a list, while a
@@ -104,6 +126,15 @@ fn list_element_string(value : Scalar) -> String {
     Decimal(u, scale) => decimal_canonical_string(u, scale)
     List(values) =>
       "[" + values.map(fn(v) { list_element_string(v) }).join(", ") + "]"
+    Struct(fields) =>
+      "{" +
+      fields
+      .map(fn(field) {
+        let (name, value) = field
+        "'" + name + "': " + list_element_string(value)
+      })
+      .join(", ") +
+      "}"
   }
 }
 
@@ -293,4 +324,93 @@ pub fn Scalar::decimal_of_text(unscaled : String, scale : Int32) -> Scalar {
       abort("recorded DECIMAL unscaled value is not an integer: " + unscaled)
   }
   Decimal(parsed, scale)
+}
+
+///|
+/// Nest a VARCHAR the way DuckDB renders one inside a LIST or STRUCT.
+///
+/// Measured against 2.0.1 rather than guessed. A string is single-quoted when it is EMPTY or
+/// contains one of: comma, apostrophe, double quote, brace, bracket, colon, parenthesis,
+/// equals sign, backslash, newline or tab. Inside the quotes a backslash and an apostrophe are
+/// backslash-escaped. Everything else is written bare, which is why the oracle prints
+/// [a b] and [a|b] unquoted but ['a,b'] and [''] quoted. The quoting is what keeps a nested
+/// value unambiguous: {'s': 'a,b'} is one field, not a field and then a second element.
+pub fn nested_string_text(value : String) -> String {
+  let mut quote = value.length() == 0
+  for ch in value {
+    if ch == ',' ||
+      ch == '\'' ||
+      ch == '"' ||
+      ch == '{' ||
+      ch == '}' ||
+      ch == '[' ||
+      ch == ']' ||
+      ch == ':' ||
+      ch == '(' ||
+      ch == ')' ||
+      ch == '=' ||
+      ch == '\\' ||
+      ch == '\n' ||
+      ch == '\t' {
+      quote = true
+    }
+  }
+  if !quote {
+    return value
+  }
+  let sb = StringBuilder()
+  sb.write_char('\'')
+  for ch in value {
+    if ch == '\'' || ch == '\\' {
+      sb.write_char('\\')
+    }
+    sb.write_char(ch)
+  }
+  sb.write_char('\'')
+  sb.to_string()
+}
+
+///|
+/// Pair a positional struct row with its field NAMES, taken from the declared type.
+///
+/// The names come from the column's type, never from the stored row, so a mismatch between the
+/// two surfaces as a value under the wrong name -- visible in a rendering -- rather than as a
+/// value that silently renames itself to agree. A row shorter than the type answers NULL for
+/// the missing field: the constructors prevent that, and answering NULL keeps the renderer total
+/// without inventing a value.
+pub fn struct_row(
+  fields : Array[StructField],
+  values : Array[Scalar],
+) -> Scalar {
+  Scalar::Struct(
+    Array::makei(fields.length(), fn(i) {
+      (
+        fields[i].name,
+        if i < values.length() {
+          values[i]
+        } else {
+          Scalar::Null
+        },
+      )
+    }),
+  )
+}
+
+///|
+/// The positional values of a struct scalar, with the field names dropped.
+///
+/// Used when a value goes back into columnar storage, which keeps one schema per chunk instead
+/// of one per row.
+pub fn Scalar::struct_values(self : Scalar) -> Array[Scalar] {
+  match self {
+    Struct(fields) => {
+      let values : Array[Scalar] = []
+      for field in fields {
+        let (_, value) = field
+        values.push(value)
+      }
+      values
+    }
+    _ => []
+  }
 }

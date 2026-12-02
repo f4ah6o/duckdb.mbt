@@ -52,6 +52,8 @@ pub fn logical_type_is_supported(LogicalType) -> Bool
 
 pub fn materialise_source(PlanSource, Int32) -> Relation raise EngineError
 
+pub fn nested_string_text(String) -> String
+
 pub fn optimize_physical(PhysicalPlan) -> PhysicalPlan
 
 pub fn parse_date_literal(String) -> Int32?
@@ -79,6 +81,8 @@ pub fn range_relation(RangeSource) -> Relation raise EngineError
 pub fn scalar_apply(String, Array[Scalar]) -> Scalar raise EngineError
 
 pub fn scalar_type(String, Array[LogicalType]) -> LogicalType raise EngineError
+
+pub fn struct_row(Array[StructField], Array[Scalar]) -> Scalar
 
 pub fn timestamp_string(Int64) -> String
 
@@ -152,6 +156,8 @@ pub(all) enum BoundExpr {
   BNullIf(BoundExpr, BoundExpr, LogicalType)
   BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
   BList(Array[BoundExpr], LogicalType)
+  BStruct(Array[(String, BoundExpr)], LogicalType)
+  BStructField(BoundExpr, Int32, LogicalType)
   BCall(String, Array[BoundExpr], LogicalType)
   BUnnest(BoundExpr, LogicalType)
   BSequenceNext(Sequence, LogicalType)
@@ -215,6 +221,7 @@ pub(all) enum ColumnData {
   Decimal(Array[@bigint.BigInt])
   Interval(Array[Interval])
   List(Array[Array[Scalar]])
+  Struct(Array[Array[Scalar]])
 }
 
 pub(all) enum ColumnKind {
@@ -268,6 +275,8 @@ pub(all) enum Expr {
   Unnest(operand~ : Expr)
   Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
   ListLiteral(elements~ : Array[Expr])
+  StructLiteral(fields~ : Array[(String, Expr)])
+  FieldAccess(expr~ : Expr, field~ : String)
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool, order_by~ : Array[OrderKey])
   Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?)
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
@@ -330,12 +339,14 @@ pub(all) enum LogicalType {
   Timestamp
   Interval
   List(LogicalType)
+  Struct(Array[StructField])
   Null
   Unknown
 }
 pub fn LogicalType::is_floating(Self) -> Bool
 pub fn LogicalType::is_integer(Self) -> Bool
 pub fn LogicalType::is_numeric(Self) -> Bool
+pub fn LogicalType::nested_name(Self) -> String
 pub fn LogicalType::numeric_rank(Self) -> Int32
 pub fn LogicalType::sql_name(Self) -> String
 
@@ -429,10 +440,12 @@ pub(all) enum Scalar {
   UHugeInt(@bigint.BigInt)
   Decimal(@bigint.BigInt, Int32)
   List(Array[Scalar])
+  Struct(Array[(String, Scalar)])
 }
 pub fn Scalar::decimal_of_text(String, Int32) -> Self
 pub fn Scalar::hugeint_of_text(String) -> Self
 pub fn Scalar::is_null(Self) -> Bool
+pub fn Scalar::struct_values(Self) -> Array[Self]
 pub fn Scalar::to_canonical_string(Self) -> String
 pub fn Scalar::to_duckdb_string(Self) -> String
 
@@ -492,6 +505,12 @@ pub(all) enum Statement {
   Set(name~ : String, value~ : Expr)
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) struct StructField {
+  name : String
+  type_ : LogicalType
+}
+
 pub(all) struct Table {
   name : String
   columns : Array[String]
@@ -519,6 +538,8 @@ pub(all) enum TokenKind {
   RParen
   LBracket
   RBracket
+  LBrace
+  RBrace
   Dot
   Star
   Plus
@@ -533,6 +554,8 @@ pub(all) enum TokenKind {
   Gt
   GtEq
   Cast
+  Colon
+  ColonEq
   Semicolon
   Eof
 }

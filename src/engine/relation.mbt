@@ -162,6 +162,10 @@ pub fn column_from_scalars(
           }
         }),
       )
+    // A struct row is stored positional; the field names already live in the column's type, so
+    // repeating them per row would be a second copy of the schema that could drift.
+    Struct(_) =>
+      ColumnData::Struct(Array::makei(n, fn(i) { values[i].struct_values() }))
     Null | Unknown => ColumnData::Bool(FixedArray::make(n, false))
   }
   Column::from_data_with_validity(logical_type, data, validity)
