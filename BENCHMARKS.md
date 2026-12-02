@@ -347,3 +347,25 @@ columnar path still cannot engage.
 That is the correct trade for now -- a right answer that is slow beats a fast answer that compares
 an integer against a decimal without saying so -- but it is not free, and the next step is a typed
 cast in `eval_bound`, not another binder change.
+### Why the typed cast did not help
+
+A typed fast path converting `Int32` straight to `Double` was added and measured: no change,
+38.7 ms against 38.2 ms. It was reverted.
+
+The reason is that **the common type is not `Double`**. A literal such as `2.5` binds as
+`DECIMAL(2,1)`, so `a > 2.5` coerces the integer column to DECIMAL, not DOUBLE. Converting a
+column to DECIMAL means one `BigInt` per value, which is intrinsically more expensive than the
+boxing it replaced.
+
+So the 4.5x is not a missing fast path -- it is the price of comparing an integer against an
+*exact decimal*. DuckDB pays something similar; the difference is a native 128-bit type versus
+allocation here.
+
+What would actually help, in order of honesty:
+
+1. a decimal-backed `ColumnData` storing unscaled values in a contiguous integer array instead of
+   one `BigInt` per row -- the real item 6 work
+2. comparing an integer column against a decimal constant without materialising the cast
+
+Both are structural. Neither is a fast path bolted onto the cast, which two attempts assumed and
+the measurement refused.
