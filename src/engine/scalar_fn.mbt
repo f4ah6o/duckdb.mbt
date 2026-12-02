@@ -5,6 +5,86 @@
 /// and an application rule, and an unknown name is an explicit refusal rather than a parse error.
 
 ///|
+/// The root-cause bucket a missing scalar function belongs to.
+///
+/// "scalar function" used to be one 526-step bucket in docs/UNSUPPORTED.md even though it held
+/// twenty-five unrelated families. The feature name *is* the engine's refusal key and the
+/// published ranking groups by it, so the split belongs here: each family is then ranked by the
+/// cases it actually blocks. A name that is not listed falls back to plain "scalar function", so
+/// a new function cannot silently join an already-measured family.
+fn missing_scalar_feature(name : String) -> String {
+  match name {
+    "levenshtein" | "damerau_levenshtein" | "editdist3" | "jaccard" =>
+      "scalar function: edit distance"
+    "concat_ws" => "scalar function: concat_ws"
+    "printf" | "format" => "scalar function: printf/format"
+    "trim" | "ltrim" | "rtrim" | "lpad" | "rpad" | "translate" =>
+      "scalar function: trim/pad/translate"
+    "parse_path"
+    | "parse_filename"
+    | "parse_dirname"
+    | "parse_dirpath"
+    | "path_join" => "scalar function: path parsing"
+    "regexp_extract"
+    | "regexp_replace"
+    | "regexp_matches"
+    | "regexp_extract_all"
+    | "string_split_regex" => "scalar function: regex"
+    "list_unique"
+    | "list_has_any"
+    | "list_has_all"
+    | "list_where"
+    | "list_value"
+    | "array_unique"
+    | "array_extract"
+    | "list_extract"
+    | "string_split" => "scalar function: list functions"
+    "decimal_division" => "scalar function: decimal division"
+    "bar" => "scalar function: bar"
+    "overlay" => "scalar function: overlay"
+    "xor" | "bit_count" => "scalar function: bitwise"
+    "right_grapheme" | "substring_grapheme" => "scalar function: grapheme"
+    "stats" => "scalar function: STRUCT-returning"
+    // These four are not string/number scalar functions at all: a call is the syntax they are
+    // written with, not their implementation cost, so they get their own root causes.
+    "try" => "TRY(expr) error handling"
+    "row" => "ROW constructor"
+    "current_setting" => "current_setting"
+    "to_aggregate_state" => "aggregate state functions"
+    _ => "scalar function"
+  }
+}
+
+///|
+/// Why a missing scalar function is refused, in the words that make the missing capability
+/// discoverable. The generic sentence only names the function; families whose blocker is not
+/// "write the function body" say what is actually absent.
+fn missing_scalar_detail(name : String) -> String {
+  match name {
+    "parse_path" | "parse_filename" | "parse_dirname" | "parse_dirpath" =>
+      name +
+      " returns a STRUCT, and this engine has no STRUCT type; it is not a missing string body"
+    "regexp_extract"
+    | "regexp_replace"
+    | "regexp_matches"
+    | "regexp_extract_all"
+    | "string_split_regex" =>
+      name + " needs a regular-expression engine; this engine has none"
+    "right_grapheme" | "substring_grapheme" =>
+      name +
+      " needs Unicode grapheme-cluster segmentation; this engine counts code points only"
+    "stats" => "stats returns a STRUCT, and this engine has no STRUCT type"
+    "row" =>
+      "the ROW constructor produces a STRUCT, and this engine has no STRUCT type"
+    "try" =>
+      "TRY(expr) needs error interception on a sub-expression; this engine has no such node"
+    "to_aggregate_state" =>
+      "to_aggregate_state produces an aggregate state value; this engine has no state type"
+    _ => name + " is not implemented"
+  }
+}
+
+///|
 /// Result type of a scalar call, or an explicit refusal.
 pub fn scalar_type(
   name : String,
@@ -154,9 +234,9 @@ pub fn scalar_type(
     }
     other =>
       raise EngineError::NotSupported(
-        feature="scalar function",
-        detail=other +
-          " is not implemented; supported: upper, lower, length, abs, coalesce",
+        feature=missing_scalar_feature(other),
+        detail=missing_scalar_detail(other) +
+          "; supported: upper, lower, length, abs, coalesce",
       )
   }
 }
@@ -370,8 +450,8 @@ fn scalar_apply_typed(
       )
     other =>
       raise EngineError::NotSupported(
-        feature="scalar function",
-        detail=other + " is not implemented",
+        feature=missing_scalar_feature(other),
+        detail=missing_scalar_detail(other),
       )
   }
 }

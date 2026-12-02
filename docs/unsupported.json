@@ -14,2150 +14,6 @@
   },
   "rootCauses": [
     {
-      "feature": "scalar function",
-      "casesUnlocked": 526,
-      "files": [
-        "decimal_division.test",
-        "decimal_mod.test",
-        "list_has_any_and_has_all.test",
-        "list_stats.test",
-        "list_unique.test",
-        "list_value_nested_lists.test",
-        "list_where.test",
-        "overlay.test",
-        "parse_path.test",
-        "parse_path_windows.test",
-        "path_join.test",
-        "regex_extract.test",
-        "regex_operators.test",
-        "regex_single_byte.test",
-        "test_array_extract.test",
-        "test_bar.test",
-        "test_bit_count.test",
-        "test_concat_ws.test",
-        "test_damerau_levenshtein.test",
-        "test_format.test",
-        "test_format_extensions.test",
-        "test_hugeint_bitwise.test",
-        "test_jaccard.test",
-        "test_levenshtein.test",
-        "test_pad.test",
-        "test_printf.test",
-        "test_right.test",
-        "test_substring_utf8.test",
-        "test_sum_decimal_overflow.test",
-        "test_translate.test",
-        "test_trim.test",
-        "test_try_filter_doesnt_mutate_columns.test"
-      ],
-      "cases": [
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(10.00, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.00::DECIMAL(5,2), 3.000::DECIMAL(5,3));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(-7.00, 2.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.00, 0.25);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT typeof(decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1)));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT typeof(decimal_division(1000.000::DECIMAL(9,3), 4.00::DECIMAL(6,2)));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1000.000::DECIMAL(9,3), 4.00::DECIMAL(6,2));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT typeof(decimal_division(100000.00000::DECIMAL(15,5), 8.000::DECIMAL(12,3)));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(100000.00000::DECIMAL(15,5), 8.000::DECIMAL(12,3));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT typeof(decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 2));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 2);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT typeof(decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 0));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 0);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 1);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT typeof(decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 10));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 10);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.00::DECIMAL(3,2), 3.00::DECIMAL(3,2), 17);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.00::DECIMAL(3,2), 3.00::DECIMAL(3,2), 35);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::DECIMAL(2,0), 8::DECIMAL(1,0), 2),        decimal_division(3::DECIMAL(2,0), 8::DECIMAL(1,0), 2),        decimal_division(5::DECIMAL(2,0), 8::DECIMAL(1,0), 2),        decimal_division(7::DECIMAL(2,0), 8::DECIMAL(1,0), 2);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(-1::DECIMAL(2,0), 8::DECIMAL(1,0), 2),        decimal_division(3::DECIMAL(2,0), -8::DECIMAL(1,0), 2),        decimal_division(-5::DECIMAL(2,0), -8::DECIMAL(1,0), 2),        decimal_division(-7::DECIMAL(2,0), 8::DECIMAL(1,0), 2);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::DECIMAL(19,0), 8::DECIMAL(19,0), 2),        decimal_division(3::DECIMAL(19,0), 8::DECIMAL(19,0), 2);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(10000000000000000000::DECIMAL(38,0),                         20000000000000000000::DECIMAL(38,0), 0),        decimal_division(30000000000000000000::DECIMAL(38,0),                         20000000000000000000::DECIMAL(38,0), 0);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(9223372036854775808::DECIMAL(20,0),                         18446744073709551614::DECIMAL(20,0), 0),        decimal_division(27670116110564327421::DECIMAL(20,0),                         18446744073709551614::DECIMAL(20,0), 0);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(127, 4.00);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(10, 4);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(x, y), typeof(decimal_division(x, y)), decimal_division(dx, dy), decimal_division(y, x) FROM cross_tier;"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(127, 4.00, 2);"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.5::DECIMAL(18,1), 4.00), typeof(decimal_division(1.5::DECIMAL(18,1), 4.00));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1::BIGINT, 4.00), typeof(decimal_division(1::BIGINT, 4.00));"
-        },
-        {
-          "file": "decimal_division.test",
-          "sql": "SELECT decimal_division(1.5::DECIMAL(4,1), 4.00::DECIMAL(18,2)), typeof(decimal_division(1.5::DECIMAL(4,1), 4.00::DECIMAL(18,2)));"
-        },
-        {
-          "file": "decimal_mod.test",
-          "sql": "SELECT TRY(10.0 % 0.0)"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any([1,2,3], [2,3,4]);"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all([1,2,3], [2,3,4]);"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any(l1, l2) from list_data;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l1, l2) from list_data;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any(l1, l2) from list_of_list;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l1, l2) from list_of_list;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any(l1, l2) from list_of_strings;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l1, l2) from list_of_strings;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_any(l1, l2) from tbl;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l1, l2) from tbl;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select list_has_all(l2, l1) from tbl;"
-        },
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)"
-        },
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT STATS(['hello', 'world'])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(NULL)"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([]) WHERE 1 = 0"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([1, 1, 2, 2, 2, 3])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([1, 1, NULL, 2, 2, 2, 3, NULL, NULL])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([1, 1, -5, 10, 10, 2])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(l) FROM integers"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT array_unique([1, 2, 2, NULL])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([True, True, False, NULL])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::BOOLEAN])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['aa', 'aa', 'cd', NULL, '42'])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::VARCHAR])"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], [3], NULL);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [2], NULL, [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 7], [NULL], [2], [3]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE(c1, c2, c3) FROM test_table;"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3), NULL]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(NULL, 2)], [NULL], [ROW(3, 3)]);"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([0, 1, 2], [true, false, false])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(i, [true, false, true]) FROM integers"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([1,2,3], [True, True, False, False]);"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([1,2,3], [True, False]);"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT OVERLAY('abcdef', 'XX', 3)"
-        },
-        {
-          "file": "overlay.test",
-          "sql": "SELECT overlay('abcdef', 'XX', 3, 0)"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT * FROM (VALUES (parse_path('path/to/file.csv', 'system')), (parse_path('path/to/file.csv\\file2.csv', 'both_slash')), (parse_path('path/to/file.csv', 'forward_slash')), (parse_path('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_path('path/to/file.csv\\file2.csv');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_path('file.csv', 'both_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_path('/path/to/file.csv', 'forward_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "select parse_path('\\path\\to\\file', 'forward_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_path('//path/to//file.csv', 'forward_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_path('p@th\\t0\\wh@t3ve%\\42/12 ch,ars.sth', 'both_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_path('path/to/file.csv','@');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_path('path/to/file.csv', NULL);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_path(NULL, NULL);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_path(NULL, '');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_path('');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_path('', '');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "select parse_path('/');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "select parse_path('///');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_path('/\\\\/', 'both_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT * FROM (VALUES (parse_dirname('path/to/file.csv', 'system')), (parse_dirname('path/to/file.csv\\file2.csv', 'both_slash')), (parse_dirname('path/to/file.csv', 'forward_slash')), (parse_dirname('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirname('path/to/file.csv\\file2.csv');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirname('file.csv', 'backslash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirname('\\', 'backslash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirname('/', 'backslash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirname('/path/to/file.csv', 'forward_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirname('\\path\\to\\file', 'forward_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirname('///path/to//file.csv', 'forward_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirname('wh@t3ve%\\42/12 ch,ars.sth', 'both_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirname('path/to/file.csv','@');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirname('path/to/file.csv', NULL);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirname(NULL, NULL);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirname(NULL, '');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirname('');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirname('', '');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT * FROM (VALUES (parse_dirpath('path/to/file.csv', 'system')), (parse_dirpath('path/to/file.csv\\file2.csv', 'both_slash')), (parse_dirpath('path/to/file.csv', 'forward_slash')), (parse_dirpath('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirpath('path/to/file.csv\\file2.csv');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirpath('file.csv', 'backslash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirpath('\\', 'backslash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirpath('/', 'backslash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirpath('/path/to/file.csv', 'forward_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirpath('\\path\\to\\file', 'forward_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirpath('///path/to//file.csv', 'forward_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirpath('wh@t3ve%\\42/12 ch,ars.sth', 'both_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirpath('path/to/file.csv','@');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirpath('path/to/file.csv', NULL);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirpath(NULL, NULL);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirpath(NULL, '');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirpath('');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_dirpath('', '');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT * FROM (VALUES (parse_filename('path/to/file.csv', 'system')), (parse_filename('path/to/file.csv\\file2.csv', 'both_slash')), (parse_filename('path/to/file.csv', 'forward_slash')), (parse_filename('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('path/to/file.csv\\file2.csv');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('/path/to/file.csv\\file2.csv', true);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('/path/to/file.csv\\file2.csv', false);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT * FROM (VALUES (parse_filename('path/to/file.csv', true, 'system')), (parse_filename('path/to/file.csv\\file2.csv', true, 'both_slash')), (parse_filename('path/to/file.csv', true, 'forward_slash')), (parse_filename('path\\to\\file.csv/file2.csv', true, 'backslash'))) tbl(i);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('path/to/file.csv\\file2', true, 'forward_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('path/to/file.csv', 'true', 'system');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('path/to/file.csv', 'false', 'system');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('file.csv', 'backslash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('file.csv', true, 'backslash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "select parse_filename('/');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "select parse_filename('//');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "select parse_filename('/', 'backslash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('/', true, 'forward_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('path/to/', 'forward_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('path/to///', true, 'forward_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('wh@t3ve%\\42/12 ch,ars.sth', 'both_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('wh@t3ve%\\42/12 ch,ars.sth', true, 'both_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('path/to/file.csv','@');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('path/to/file', true, 'both_slash');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename(NULL, true, 'system');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('path/to/file.csv', NULL);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('path/to/file.csv', NULL, NULL);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename(NULL, NULL, NULL);"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename(NULL, '');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('', '');"
-        },
-        {
-          "file": "parse_path.test",
-          "sql": "SELECT parse_filename('');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT * FROM (VALUES (parse_path('path\\to\\file.csv/file2.csv', 'system')), (parse_path('path/to/file.csv\\file2.csv', 'both_slash')), (parse_path('path/to/file.csv', 'forward_slash')), (parse_path('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_path('home/user/documents/file.csv\\file2.csv');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_path('file.csv', 'both_slash');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_path('//path/to///file.csv', 'forward_slash');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_path(NULL, NULL);"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_path('');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT * FROM (VALUES (parse_dirname('path\\to\\file.csv/file2.csv', 'system')), (parse_dirname('path/to/file.csv\\file2.csv', 'both_slash')), (parse_dirname('path/to/file.csv', 'forward_slash')), (parse_dirname('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_dirname('path/to/file.csv\\file2.csv');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_dirname('///path/to//file.csv', 'forward_slash');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "select parse_dirname('file.csv');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_dirname('');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT * FROM (VALUES (parse_dirpath('path\\to\\file.csv/file2.csv', 'system')), (parse_dirpath('path/to/file.csv\\file2.csv', 'both_slash')), (parse_dirpath('path/to/file.csv', 'forward_slash')), (parse_dirpath('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_dirpath('path/to/file.csv\\file2.csv');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_dirpath('///path/to//file.csv', 'forward_slash');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "select parse_dirpath('file.csv');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_dirpath('');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT * FROM (VALUES (parse_filename('path\\to\\file.csv/file2.csv', 'system')), (parse_filename('path/to/file.csv\\file2.csv', 'both_slash')), (parse_filename('path/to/file.csv', 'forward_slash')), (parse_filename('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_filename('file2.csv/', 'forward_slash');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_filename('path/to/file.csv\\file2.csv');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_filename('path/to/file.csv\\file2', true, 'backslash');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_filename('/path/to/file.csv\\file2.csv', true, 'forward_slash');"
-        },
-        {
-          "file": "parse_path_windows.test",
-          "sql": "SELECT parse_filename('');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('dir//subdir/', './file');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('dir/subdir', '../sibling');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('dir///', 'nested///child');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('dir', 'subdir', 'file.txt');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('dir/..', '../..');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('/usr/local', '../..');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('/', 'usr/local');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('file:/usr/local', '../bin');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('s3://foo', 'bar/baz');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('s3://foo', '..');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('s3://foo', '../..');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('', '');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join(NULL);"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join(NULL, NULL);"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join(NULL, 'dir');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('dir', NULL);"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('base', NULL, 'dir');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('asdfoijasdofijasdofijasüîø✅xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy-/QQQQ/',  'IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('file://localhost');"
-        },
-        {
-          "file": "path_join.test",
-          "sql": "SELECT path_join('file://localhost', 'a/b');"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'b..')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'B..')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'B..', 0, 'i')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'b..', 1)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)', 1)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)', 2)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, p, 0) FROM test"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, 'b..', 0) FROM test"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', NULL, 0)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'b..', NULL)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(NULL, 'b..')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('I am the DUCKIEST duck to ever duck', 'D..k', 'c')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('I am the DUCKIEST duck to ever duck', 'duck', 'il')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('bibitybobbitybarbazity', '(b..)(b..)', 'i')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('all hail Anas platyrhynchos', 'zzzz', 'k')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('glory to Anas platyrhynchos', 'p....', 'k')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('how much good would a good duck duck if a good duck could duck good????', 'g..', '')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(zzz)', 1, 'k')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)', 1, 'k')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('FOOBARBAZ', '(zzz)', 1, 'ik')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('FOOBARBAZ', '(b..)', 1, 'ik')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, pattern, 1) FROM (VALUES ('abc', '(b)'), ('def', '(x)')) t(s, pattern);"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT current_setting('regex_match_operator_semantics')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace('abc', '\\C', 'x')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace('äb', '\\C\\C', 'x')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace(s, p, '', 'g') FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT string_split_regex('ä', '\\C')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_matches('ä', '\\C')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract_all(s2, '([a])\\C|', 1) FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT string_split('aäb', 'a\\C')"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract('🦆ab', 4), array_extract('abc', 4)"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 2) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 3) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, off) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 2) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract('hello', off) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, off) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract('hello', NULL) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, NULL) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, off) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(NULL::VARCHAR, NULL) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, -1) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 1) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 6) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, 2147483646) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT array_extract(s, -2147483647) FROM strings"
-        },
-        {
-          "file": "test_array_extract.test",
-          "sql": "SELECT list_extract('1', -1);"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(x * x, 0, 100) from range(0, 11) t(x)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(9, 10, 20)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(120, -10, 100, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(40, 20, 0)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(100, 200, 0)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(-10, 20, 0)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar('nan'::double, 0, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar('infinity'::double, 0, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar('-infinity'::double, 0, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(null, 0, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 'nan'::double, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 'infinity'::double, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, null, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 'nan'::double)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, '-infinity'::double)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 'infinity'::double)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 10, 1000)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 10, 1)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(10, 10, 10, 10)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 1.125)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 1.25)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 1.375)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 1.5)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 1.625)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 1.75)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 1.875)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, 2)"
-        },
-        {
-          "file": "test_bar.test",
-          "sql": "select bar(1, 0, 1, width) from (values (1), (1.125), (1.25), (1.375), (1.5), (1.625), (1.75), (1.875), (2)) as _(width);"
-        },
-        {
-          "file": "test_bit_count.test",
-          "sql": "select bit_count(t), bit_count(s), bit_count(i), bit_count(b), bit_count(h) from bits"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',',a, 'SUFFIX') FROM strings"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS('@','PREFIX', b) FROM strings"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS('$',a, b) FROM strings"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(a, b, 'SUFFIX') FROM strings"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(a, b, b) FROM strings"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS('@','1', '2', '3', '4', '5', '6', '7', '8', '9')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(b, '[', ']') FROM strings ORDER BY a"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', a, 'SUFFIX') FROM strings WHERE a != 'Hello'"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', 'hello')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(NULL, 'hello')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', NULL)"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(NULL, b, 'SUFFIX') FROM strings"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', NULL, 'SUFFIX') FROM strings"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', '', '')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', '', '', '')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', NULL, NULL)"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', NULL, NULL, NULL)"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', NULL, NULL, 'hello')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(a, '', NULL, '') FROM strings ORDER BY a"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(a, NULL, '', '') FROM strings ORDER BY a;"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(a, NULL, b, '') FROM strings ORDER BY a"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', ['a', 'b', 'c'])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', ['a', 'b'], 'c')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', 'a', ['b', 'c'])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', ['a', 'b'], ['c', 'd'])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', ['a', NULL, 'b'])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', [])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', ['a', ''])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', [1, 2, 3])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', ['a', 'b'], 5)"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', NULL::VARCHAR[], 'a')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(NULL, ['a', 'b'])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', [NULL, NULL])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', [], 'a', ['b','c'])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "SELECT CONCAT_WS(sep, l) FROM lists ORDER BY rowid"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', NULL::VARCHAR[], ['c', 'd'])"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('out', 'out')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('three', 'there')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('potion', 'option')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('letter', 'lettre')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('three', 'there')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('out', 'to')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('to', 'out')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('laos', 'also')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('tomato', 'otamot')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('abcdefg', 'bacedgf')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('abcdefg', 'bacedgf')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('abcdefghi', 'bzacdefig')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('bzacdefig', 'abcdefghi')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('at', 'tarokk')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('tarokk', 'at')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('organ', 'no')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('trips', 'strip')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('cat', 'cats')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('rat', 'brat')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('amanaplanacanalpanama', 'm23aanaplancaanaalnama')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('', 'great')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('great', '')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('', '')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(NULL, 'drive')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('drive', NULL)"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(NULL, NULL)"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('', NULL)"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(NULL, '')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, 'theres') FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('herse', s) FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(NULL, s) FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(NULL, s) FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('', s) FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, '') FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, NULL) from strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(NULL, s) from strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('test', s) from strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, 'test') from strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('null', s) from strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('', s)  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, '')  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(NULL, s)  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, NULL)  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, '')  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('', s)  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, 'test')  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('test', s)  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('null', s)  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s_left, s_right) FROM strings"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('hello'), format(NULL)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{}', 'hello'), format('{}: {}', 'hello', 'world')"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{}', NULL), format(NULL, 'hello', 'world')"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{} {}', TRUE, FALSE)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{}', 33), format('{} + {} = {}', 3, 5, 3 + 5)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{}', 120381902481294715712::HUGEINT)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{:.3f}', '1.234'::DECIMAL)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{:04d}', 33), format('{} {:02d}:{:02d}:{:02d} {}', 'time', 12, 3, 16, 'AM'), format('{:10d}', 1992)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{1} {1} {0} {0}', 1, 2)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "select format('{:x}', 123456789)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "select format('{:b}', 123456789)"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "select format('{:.2}', 0.00023404094995959);"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "select format('{:.3}', 0.0);"
-        },
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{}', 'hello', 'world')"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%,d', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:d}', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%,d', 123456789123456789123456789::HUGEINT)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%.d', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%_d', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%''d', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%.0d', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:,}', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:_}', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:''}', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:t }', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:t|}', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:tss}', 123456789)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:,}', 123456789.123)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{:_}', 123456789.123)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%,.3f', 123456.789::DOUBLE)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%+,.0f', -5::TINYINT), printf('%+,.0f', -5::SMALLINT), printf('%+,.0f', -5::INTEGER), printf('%+,.0f', -5::BIGINT), printf('%+,.0f', -5::HUGEINT)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select printf('%,.0e', -5::BIGINT), printf('%,.0f', -5::BIGINT), printf('%,.3g', -5::BIGINT), printf('%,.0a', -5::BIGINT)"
-        },
-        {
-          "file": "test_format_extensions.test",
-          "sql": "select format('{0:d} {0:L}', 123456789)"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select xor(1::HUGEINT, 3::HUGEINT)"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select xor(51290852742897895128414::HUGEINT, 4923847238975289723895239078235::HUGEINT)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('hello', 'hello')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('hello', NULL)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard(NULL, 'hello')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard(NULL, NULL)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('ab', 'aabb')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('aabb', 'ab')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('ab', 'cd')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('cd', 'ab')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ab', 'aabbcc'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('aabbcc', 'ab'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('aabbccddeeff', 'ab'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ab', 'aabbccddeeff'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('aabbccddeeffg', 'ab'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ab', 'aaaabbbccddeeffgabcccc'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ababababababba', 'aaaabbbccddeeffgabcccc'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(s, t), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(s, 'hallo'), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard('hallo', t), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(NULL, t), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(s, NULL), 1) from strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hallo', 'hallo')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hallo', 'hello')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hello', 'hallo')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('lawn', 'flaw')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('flaw', 'lawn')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('kitten', 'sitting')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('sitting', 'kitten')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hallo', 'hoi')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hoi', 'hallo')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(NULL, 'hi')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hi', NULL)"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(NULL, NULL)"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('', NULL)"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(NULL, '')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('', 'hi')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hi', '')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('', '')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, 'hallo') FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hallo', s) FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(NULL, s) FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(NULL, s) FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('', s) FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, '') FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, NULL) from strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(NULL, s) from strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hi', s) from strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, 'hi') from strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('', s)  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, '')  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(NULL, s)  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, NULL)  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, '')  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('', s)  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, 'hi')  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein('hi', s)  FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT editdist3('hallo', 'hello')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT editdist3(s, 'hello') FROM strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT levenshtein(s, t) ld FROM strings"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD(NULL, 7, '-'), LPAD('Base', NULL, '-'), LPAD('Base', 7, NULL), LPAD(NULL, NULL, '-'), LPAD(NULL, 7, NULL), LPAD('Base', NULL, NULL), LPAD(NULL, NULL, NULL)"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD(NULL, 7, '-'), RPAD('Base', NULL, '-'), RPAD('Base', 7, NULL), RPAD(NULL, NULL, '-'), RPAD(NULL, 7, NULL), RPAD('Base', NULL, NULL), RPAD(NULL, NULL, NULL)"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD('Base', 7, '-'), LPAD('Base', 4, '-'), LPAD('Base', 2, ''), LPAD('Base', -1, '-')"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD('Base', 7, '-'), RPAD('Base', 4, '-'), RPAD('Base', 2, ''), RPAD('Base', -1, '-')"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD('Base', 7, '-|'), LPAD('Base', 6, '-|'), LPAD('Base', 5, '-|'), LPAD('Base', 4, '-|')"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD('Base', 7, '-|'), RPAD('Base', 6, '-|'), RPAD('Base', 5, '-|'), RPAD('Base', 4, '-|')"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD('MotörHead', 16, 'RÄcks'), LPAD('MotörHead', 12, 'RÄcks'), LPAD('MotörHead', 10, 'RÄcks')"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD('MotörHead', 16, 'RÄcks'), RPAD('MotörHead', 12, 'RÄcks'), RPAD('MotörHead', 10, 'RÄcks')"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD(a, 16, b), RPAD(a, 16, b) FROM strings"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD(a, 12, b), RPAD(a, 12, b), UCASE(a), LCASE(a) FROM strings WHERE b IS NOT NULL"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD('ab', 7, 'xy😀')"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD('ab', 7, 'xy😀')"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('hello'), printf(NULL)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%s', 'hello'), printf('%s: %s', 'hello', 'world')"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%s', NULL), printf(NULL, 'hello', 'world')"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', TRUE)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', 33), printf('%d + %d = %d', 3, 5, 3 + 5)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%04d', 33), printf('%s %02d:%02d:%02d %s', 'time', 12, 3, 16, 'AM'), printf('%10d', 1992)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%hhd %hd %d %lld', 33::TINYINT, 12::SMALLINT, 40::INTEGER, 80::BIGINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d %lld %hhd %hd', 33::TINYINT, 12::SMALLINT, 40::INTEGER, 80::BIGINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', 120381902481294715712::HUGEINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', '-170141183460469231731687303715884105728'::HUGEINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d', '170141183460469231731687303715884105727'::HUGEINT)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%.3f', '1.234'::DECIMAL)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d %x %o %#x %#o', 100, 100, 100, 100, 100)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "select printf('%b', '-170141183460469231731687303715884105728'::HUGEINT);"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%c', 65)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%*d', 5, 10)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%.2f', 10.0::FLOAT), printf('%.4f', 0.5)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('floats: %4.2f %+.0e %E', 3.1416, 3.1416, 3.1416)"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%s', 'hello', 'world')"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf(CASE WHEN pint < 15 THEN NULL ELSE pint::VARCHAR END) FROM strings ORDER BY idx"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf(fmt, pint, pstring) FROM strings ORDER BY idx"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf(fmt, 10, pstring) FROM strings ORDER BY idx"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%s: %s', pstring, pstring) FROM strings ORDER BY idx"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%s: %s', pstring, pstring) FROM strings WHERE idx <> 2 ORDER BY idx"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%d %d %d %d', 100::tinyint, 1000::smallint, 1000::int, 1000::bigint);"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', 1), RIGHT_GRAPHEME('🦆🤦S̈', 2), RIGHT_GRAPHEME('🦆🤦S̈', 3)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', -1), RIGHT_GRAPHEME('🦆🤦S̈', -2), RIGHT_GRAPHEME('🦆🤦S̈', -3)"
-        },
-        {
-          "file": "test_right.test",
-          "sql": "SELECT right_grapheme('a', -9223372036854775808);"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme('ääääää', -10, 2), substring_grapheme('ääääää', -10, 5), substring_grapheme('ääääää', -10, 6)"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT substring_grapheme('xyé', -4, 1), substring_grapheme('xyé', -3, -1), substring_grapheme('xyzwé', -5, 1),        substring_grapheme('xyzwé', -5, 2), substring_grapheme('xyzwé', -6, 2), substring('xyzwé', -5, 2);"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT o, l FROM (VALUES (-6, 3), (-5, 1), (-4, 2), (-2, -2), (-1, 1), (-7, 4)) t(o, l) WHERE substring_grapheme('abcdé', o, l) <> substring('abcdé', o, l);"
-        },
-        {
-          "file": "test_sum_decimal_overflow.test",
-          "sql": "SELECT finalize(to_aggregate_state(99999999999999999999999999999999999999, 'sum', ['DECIMAL(38,2)']));"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('This is the main test string', NULL, 'ALT')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(NULL, 'main', 'ALT')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('This is the main test string', 'main', NULL)"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('12', '2', 'a')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('abcde', 'abcde', 'fghij')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('abcde', 'aabcc', '14235')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('https://dxyzdb.org', 'zyx.orghttps:/', 'kcu')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('12345', '14367', 'ax')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('hacco worcdxxx', 'acx2', 'el')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('hacCo worcd', 'acC', 'ellaabb')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('RÄcks', 'Ä', 'A')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('🦆', '🦆', 'D')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('MotörHeadΩ', 'aeΩ', 'eÄ')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('This is 🐱.', '🐱', '🦆')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('Äañt₡Xá你好世界我', 'ñá世界我xyz', 'naDBá')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(a, 'öHl', 'oA-') FROM strings"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(a, 'loD', '🦆') FROM strings"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(b, 'ÄW🦆l', 'ow🐱') FROM strings"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(a, 'oel', 'OEL') FROM strings WHERE b IS NOT NULL"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select LTRIM(''), LTRIM('Neither'), LTRIM(' Leading'), LTRIM('Trailing   '), LTRIM(' Both '), LTRIM(NULL), LTRIM('     ')"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select RTRIM(''), RTRIM('Neither'), RTRIM(' Leading'), RTRIM('Trailing   '), RTRIM(' Both '), RTRIM(NULL), RTRIM('    ')"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select TRIM(''), TRIM('Neither'), TRIM(' Leading'), TRIM('Trailing   '), TRIM(' Both '), TRIM(NULL), TRIM('     ')"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select LTRIM(a) FROM strings"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select LTRIM(b) FROM strings"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select LTRIM(a) FROM strings WHERE b IS NOT NULL"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select RTRIM(a) FROM strings"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select RTRIM(b) FROM strings"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select RTRIM(a) FROM strings WHERE b IS NOT NULL"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select LTRIM('', 'ho'), LTRIM('hello', 'ho'), LTRIM('papapapa', 'pa'), LTRIM('blaHblabla', 'bla'), LTRIM('blabla', NULL), LTRIM(NULL, 'blabla'), LTRIM('blabla', '')"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select RTRIM('', 'ho'), RTRIM('hello', 'ho'), RTRIM('papapapa', 'pa'), RTRIM('blaHblabla', 'bla'), RTRIM('blabla', NULL), RTRIM(NULL, 'blabla'), RTRIM('blabla', '')"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select TRIM('', 'ho'), TRIM('hello', 'ho'), TRIM('papapapa', 'pa'), TRIM('blaHblabla', 'bla'), TRIM('blabla', NULL), TRIM(NULL, 'blabla'), TRIM('blabla', '')"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "SELECT LTRIM(a, b), RTRIM(a, b), TRIM(a, b) FROM trim_test"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT t0.c1, t0.c0 FROM t0 WHERE TRY(t0.c1 - t0.c0) IS NULL ORDER BY t0.c0;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t1 WHERE TRY(c1 - c0) IS NULL ORDER BY c0 NULLS LAST;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1, TRY(c1 - c0) FROM t1 WHERE TRY(c1 - c0) IS NOT NULL ORDER BY c0;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t_big WHERE TRY(c1 - c0) IS NULL ORDER BY c0 NULLS LAST;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t_double WHERE TRY(c1 - c0) IS NULL ORDER BY c0 NULLS LAST;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t_decimal WHERE TRY(c1 / c0) IS NULL ORDER BY c0 NULLS LAST;"
-        },
-        {
-          "file": "test_try_filter_doesnt_mutate_columns.test",
-          "sql": "SELECT c0, c1 FROM t_varchar WHERE TRY(c1::INTEGER - c0::INTEGER) IS NULL ORDER BY c0 NULLS LAST;"
-        }
-      ]
-    },
-    {
       "feature": "parse: unexpected trailing input",
       "casesUnlocked": 163,
       "files": [
@@ -2828,6 +684,1163 @@
       ]
     },
     {
+      "feature": "scalar function: path parsing",
+      "casesUnlocked": 116,
+      "files": [
+        "parse_path.test",
+        "parse_path_windows.test",
+        "path_join.test"
+      ],
+      "cases": [
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT * FROM (VALUES (parse_path('path/to/file.csv', 'system')), (parse_path('path/to/file.csv\\file2.csv', 'both_slash')), (parse_path('path/to/file.csv', 'forward_slash')), (parse_path('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_path('path/to/file.csv\\file2.csv');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_path('file.csv', 'both_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_path('/path/to/file.csv', 'forward_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "select parse_path('\\path\\to\\file', 'forward_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_path('//path/to//file.csv', 'forward_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_path('p@th\\t0\\wh@t3ve%\\42/12 ch,ars.sth', 'both_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_path('path/to/file.csv','@');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_path('path/to/file.csv', NULL);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_path(NULL, NULL);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_path(NULL, '');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_path('');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_path('', '');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "select parse_path('/');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "select parse_path('///');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_path('/\\\\/', 'both_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT * FROM (VALUES (parse_dirname('path/to/file.csv', 'system')), (parse_dirname('path/to/file.csv\\file2.csv', 'both_slash')), (parse_dirname('path/to/file.csv', 'forward_slash')), (parse_dirname('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirname('path/to/file.csv\\file2.csv');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirname('file.csv', 'backslash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirname('\\', 'backslash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirname('/', 'backslash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirname('/path/to/file.csv', 'forward_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirname('\\path\\to\\file', 'forward_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirname('///path/to//file.csv', 'forward_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirname('wh@t3ve%\\42/12 ch,ars.sth', 'both_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirname('path/to/file.csv','@');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirname('path/to/file.csv', NULL);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirname(NULL, NULL);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirname(NULL, '');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirname('');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirname('', '');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT * FROM (VALUES (parse_dirpath('path/to/file.csv', 'system')), (parse_dirpath('path/to/file.csv\\file2.csv', 'both_slash')), (parse_dirpath('path/to/file.csv', 'forward_slash')), (parse_dirpath('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirpath('path/to/file.csv\\file2.csv');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirpath('file.csv', 'backslash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirpath('\\', 'backslash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirpath('/', 'backslash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirpath('/path/to/file.csv', 'forward_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirpath('\\path\\to\\file', 'forward_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirpath('///path/to//file.csv', 'forward_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirpath('wh@t3ve%\\42/12 ch,ars.sth', 'both_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirpath('path/to/file.csv','@');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirpath('path/to/file.csv', NULL);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirpath(NULL, NULL);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirpath(NULL, '');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirpath('');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_dirpath('', '');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT * FROM (VALUES (parse_filename('path/to/file.csv', 'system')), (parse_filename('path/to/file.csv\\file2.csv', 'both_slash')), (parse_filename('path/to/file.csv', 'forward_slash')), (parse_filename('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('path/to/file.csv\\file2.csv');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('/path/to/file.csv\\file2.csv', true);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('/path/to/file.csv\\file2.csv', false);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT * FROM (VALUES (parse_filename('path/to/file.csv', true, 'system')), (parse_filename('path/to/file.csv\\file2.csv', true, 'both_slash')), (parse_filename('path/to/file.csv', true, 'forward_slash')), (parse_filename('path\\to\\file.csv/file2.csv', true, 'backslash'))) tbl(i);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('path/to/file.csv\\file2', true, 'forward_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('path/to/file.csv', 'true', 'system');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('path/to/file.csv', 'false', 'system');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('file.csv', 'backslash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('file.csv', true, 'backslash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "select parse_filename('/');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "select parse_filename('//');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "select parse_filename('/', 'backslash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('/', true, 'forward_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('path/to/', 'forward_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('path/to///', true, 'forward_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('wh@t3ve%\\42/12 ch,ars.sth', 'both_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('wh@t3ve%\\42/12 ch,ars.sth', true, 'both_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('path/to/file.csv','@');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('path/to/file', true, 'both_slash');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename(NULL, true, 'system');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('path/to/file.csv', NULL);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('path/to/file.csv', NULL, NULL);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename(NULL, NULL, NULL);"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename(NULL, '');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('', '');"
+        },
+        {
+          "file": "parse_path.test",
+          "sql": "SELECT parse_filename('');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT * FROM (VALUES (parse_path('path\\to\\file.csv/file2.csv', 'system')), (parse_path('path/to/file.csv\\file2.csv', 'both_slash')), (parse_path('path/to/file.csv', 'forward_slash')), (parse_path('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_path('home/user/documents/file.csv\\file2.csv');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_path('file.csv', 'both_slash');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_path('//path/to///file.csv', 'forward_slash');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_path(NULL, NULL);"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_path('');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT * FROM (VALUES (parse_dirname('path\\to\\file.csv/file2.csv', 'system')), (parse_dirname('path/to/file.csv\\file2.csv', 'both_slash')), (parse_dirname('path/to/file.csv', 'forward_slash')), (parse_dirname('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_dirname('path/to/file.csv\\file2.csv');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_dirname('///path/to//file.csv', 'forward_slash');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "select parse_dirname('file.csv');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_dirname('');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT * FROM (VALUES (parse_dirpath('path\\to\\file.csv/file2.csv', 'system')), (parse_dirpath('path/to/file.csv\\file2.csv', 'both_slash')), (parse_dirpath('path/to/file.csv', 'forward_slash')), (parse_dirpath('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_dirpath('path/to/file.csv\\file2.csv');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_dirpath('///path/to//file.csv', 'forward_slash');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "select parse_dirpath('file.csv');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_dirpath('');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT * FROM (VALUES (parse_filename('path\\to\\file.csv/file2.csv', 'system')), (parse_filename('path/to/file.csv\\file2.csv', 'both_slash')), (parse_filename('path/to/file.csv', 'forward_slash')), (parse_filename('path\\to\\file.csv/file2.csv', 'backslash'))) tbl(i);"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_filename('file2.csv/', 'forward_slash');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_filename('path/to/file.csv\\file2.csv');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_filename('path/to/file.csv\\file2', true, 'backslash');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_filename('/path/to/file.csv\\file2.csv', true, 'forward_slash');"
+        },
+        {
+          "file": "parse_path_windows.test",
+          "sql": "SELECT parse_filename('');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('dir//subdir/', './file');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('dir/subdir', '../sibling');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('dir///', 'nested///child');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('dir', 'subdir', 'file.txt');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('dir/..', '../..');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('/usr/local', '../..');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('/', 'usr/local');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('file:/usr/local', '../bin');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('s3://foo', 'bar/baz');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('s3://foo', '..');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('s3://foo', '../..');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('', '');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join(NULL);"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join(NULL, NULL);"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join(NULL, 'dir');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('dir', NULL);"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('base', NULL, 'dir');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('asdfoijasdofijasdofijasüîø✅xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy-/QQQQ/',  'IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('file://localhost');"
+        },
+        {
+          "file": "path_join.test",
+          "sql": "SELECT path_join('file://localhost', 'a/b');"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: edit distance",
+      "casesUnlocked": 107,
+      "files": [
+        "test_damerau_levenshtein.test",
+        "test_jaccard.test",
+        "test_levenshtein.test"
+      ],
+      "cases": [
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('out', 'out')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('three', 'there')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('potion', 'option')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('letter', 'lettre')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('three', 'there')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('out', 'to')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('to', 'out')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('laos', 'also')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('tomato', 'otamot')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('abcdefg', 'bacedgf')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('abcdefg', 'bacedgf')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('abcdefghi', 'bzacdefig')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('bzacdefig', 'abcdefghi')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('at', 'tarokk')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('tarokk', 'at')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('organ', 'no')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('trips', 'strip')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('cat', 'cats')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('rat', 'brat')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('amanaplanacanalpanama', 'm23aanaplancaanaalnama')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('', 'great')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('great', '')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('', '')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(NULL, 'drive')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('drive', NULL)"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(NULL, NULL)"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('', NULL)"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(NULL, '')"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(s, 'theres') FROM strings ORDER BY s"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('herse', s) FROM strings ORDER BY s"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(NULL, s) FROM strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(NULL, s) FROM strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('', s) FROM strings ORDER BY s"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(s, '') FROM strings ORDER BY s"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(s, NULL) from strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(NULL, s) from strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('test', s) from strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(s, 'test') from strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('null', s) from strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('', s)  FROM strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(s, '')  FROM strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(NULL, s)  FROM strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(s, NULL)  FROM strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(s, '')  FROM strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('', s)  FROM strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(s, 'test')  FROM strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('test', s)  FROM strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein('null', s)  FROM strings"
+        },
+        {
+          "file": "test_damerau_levenshtein.test",
+          "sql": "SELECT damerau_levenshtein(s_left, s_right) FROM strings"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard('hello', 'hello')"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard('hello', NULL)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard(NULL, 'hello')"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard(NULL, NULL)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard('ab', 'aabb')"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard('aabb', 'ab')"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard('ab', 'cd')"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard('cd', 'ab')"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('ab', 'aabbcc'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('aabbcc', 'ab'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('aabbccddeeff', 'ab'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('ab', 'aabbccddeeff'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('aabbccddeeffg', 'ab'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('ab', 'aaaabbbccddeeffgabcccc'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('ababababababba', 'aaaabbbccddeeffgabcccc'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard(s, t), 1) from strings"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard(s, 'hallo'), 1) from strings"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard('hallo', t), 1) from strings"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard(NULL, t), 1) from strings"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard(s, NULL), 1) from strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('hallo', 'hallo')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('hallo', 'hello')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('hello', 'hallo')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('lawn', 'flaw')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('flaw', 'lawn')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('kitten', 'sitting')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('sitting', 'kitten')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('hallo', 'hoi')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('hoi', 'hallo')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(NULL, 'hi')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('hi', NULL)"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(NULL, NULL)"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('', NULL)"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(NULL, '')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('', 'hi')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('hi', '')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('', '')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(s, 'hallo') FROM strings ORDER BY s"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('hallo', s) FROM strings ORDER BY s"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(NULL, s) FROM strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(NULL, s) FROM strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('', s) FROM strings ORDER BY s"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(s, '') FROM strings ORDER BY s"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(s, NULL) from strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(NULL, s) from strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('hi', s) from strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(s, 'hi') from strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('', s)  FROM strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(s, '')  FROM strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(NULL, s)  FROM strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(s, NULL)  FROM strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(s, '')  FROM strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('', s)  FROM strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(s, 'hi')  FROM strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein('hi', s)  FROM strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT editdist3('hallo', 'hello')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT editdist3(s, 'hello') FROM strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT levenshtein(s, t) ld FROM strings"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: printf/format",
+      "casesUnlocked": 58,
+      "files": [
+        "test_format.test",
+        "test_format_extensions.test",
+        "test_printf.test"
+      ],
+      "cases": [
+        {
+          "file": "test_format.test",
+          "sql": "SELECT format('hello'), format(NULL)"
+        },
+        {
+          "file": "test_format.test",
+          "sql": "SELECT format('{}', 'hello'), format('{}: {}', 'hello', 'world')"
+        },
+        {
+          "file": "test_format.test",
+          "sql": "SELECT format('{}', NULL), format(NULL, 'hello', 'world')"
+        },
+        {
+          "file": "test_format.test",
+          "sql": "SELECT format('{} {}', TRUE, FALSE)"
+        },
+        {
+          "file": "test_format.test",
+          "sql": "SELECT format('{}', 33), format('{} + {} = {}', 3, 5, 3 + 5)"
+        },
+        {
+          "file": "test_format.test",
+          "sql": "SELECT format('{}', 120381902481294715712::HUGEINT)"
+        },
+        {
+          "file": "test_format.test",
+          "sql": "SELECT format('{:.3f}', '1.234'::DECIMAL)"
+        },
+        {
+          "file": "test_format.test",
+          "sql": "SELECT format('{:04d}', 33), format('{} {:02d}:{:02d}:{:02d} {}', 'time', 12, 3, 16, 'AM'), format('{:10d}', 1992)"
+        },
+        {
+          "file": "test_format.test",
+          "sql": "SELECT format('{1} {1} {0} {0}', 1, 2)"
+        },
+        {
+          "file": "test_format.test",
+          "sql": "select format('{:x}', 123456789)"
+        },
+        {
+          "file": "test_format.test",
+          "sql": "select format('{:b}', 123456789)"
+        },
+        {
+          "file": "test_format.test",
+          "sql": "select format('{:.2}', 0.00023404094995959);"
+        },
+        {
+          "file": "test_format.test",
+          "sql": "select format('{:.3}', 0.0);"
+        },
+        {
+          "file": "test_format.test",
+          "sql": "SELECT format('{}', 'hello', 'world')"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select printf('%,d', 123456789)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select format('{:d}', 123456789)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select printf('%,d', 123456789123456789123456789::HUGEINT)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select printf('%.d', 123456789)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select printf('%_d', 123456789)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select printf('%''d', 123456789)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select printf('%.0d', 123456789)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select format('{:,}', 123456789)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select format('{:_}', 123456789)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select format('{:''}', 123456789)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select format('{:t }', 123456789)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select format('{:t|}', 123456789)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select format('{:tss}', 123456789)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select format('{:,}', 123456789.123)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select format('{:_}', 123456789.123)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select printf('%,.3f', 123456.789::DOUBLE)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select printf('%+,.0f', -5::TINYINT), printf('%+,.0f', -5::SMALLINT), printf('%+,.0f', -5::INTEGER), printf('%+,.0f', -5::BIGINT), printf('%+,.0f', -5::HUGEINT)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select printf('%,.0e', -5::BIGINT), printf('%,.0f', -5::BIGINT), printf('%,.3g', -5::BIGINT), printf('%,.0a', -5::BIGINT)"
+        },
+        {
+          "file": "test_format_extensions.test",
+          "sql": "select format('{0:d} {0:L}', 123456789)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('hello'), printf(NULL)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%s', 'hello'), printf('%s: %s', 'hello', 'world')"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%s', NULL), printf(NULL, 'hello', 'world')"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%d', TRUE)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%d', 33), printf('%d + %d = %d', 3, 5, 3 + 5)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%04d', 33), printf('%s %02d:%02d:%02d %s', 'time', 12, 3, 16, 'AM'), printf('%10d', 1992)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%hhd %hd %d %lld', 33::TINYINT, 12::SMALLINT, 40::INTEGER, 80::BIGINT)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%d %lld %hhd %hd', 33::TINYINT, 12::SMALLINT, 40::INTEGER, 80::BIGINT)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%d', 120381902481294715712::HUGEINT)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%d', '-170141183460469231731687303715884105728'::HUGEINT)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%d', '170141183460469231731687303715884105727'::HUGEINT)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%.3f', '1.234'::DECIMAL)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%d %x %o %#x %#o', 100, 100, 100, 100, 100)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "select printf('%b', '-170141183460469231731687303715884105728'::HUGEINT);"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%c', 65)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%*d', 5, 10)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%.2f', 10.0::FLOAT), printf('%.4f', 0.5)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('floats: %4.2f %+.0e %E', 3.1416, 3.1416, 3.1416)"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%s', 'hello', 'world')"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf(CASE WHEN pint < 15 THEN NULL ELSE pint::VARCHAR END) FROM strings ORDER BY idx"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf(fmt, pint, pstring) FROM strings ORDER BY idx"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf(fmt, 10, pstring) FROM strings ORDER BY idx"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%s: %s', pstring, pstring) FROM strings ORDER BY idx"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%s: %s', pstring, pstring) FROM strings WHERE idx <> 2 ORDER BY idx"
+        },
+        {
+          "file": "test_printf.test",
+          "sql": "SELECT printf('%d %d %d %d', 100::tinyint, 1000::smallint, 1000::int, 1000::bigint);"
+        }
+      ]
+    },
+    {
       "feature": "parse: unknown type name 'UHUGEINT'",
       "casesUnlocked": 54,
       "files": [
@@ -3055,6 +2068,224 @@
         {
           "file": "uhugeint_multiply.test",
           "sql": "SELECT 10376293541461622783::UHUGEINT * 10376293541461622783::UHUGEINT"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: list functions",
+      "casesUnlocked": 51,
+      "files": [
+        "list_has_any_and_has_all.test",
+        "list_unique.test",
+        "list_value_nested_lists.test",
+        "list_where.test",
+        "regex_single_byte.test",
+        "test_array_extract.test"
+      ],
+      "cases": [
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_any([1,2,3], [2,3,4]);"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_all([1,2,3], [2,3,4]);"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_any(l1, l2) from list_data;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_all(l1, l2) from list_data;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_any(l1, l2) from list_of_list;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_all(l1, l2) from list_of_list;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_any(l1, l2) from list_of_strings;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_all(l1, l2) from list_of_strings;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_any(l1, l2) from tbl;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_all(l1, l2) from tbl;"
+        },
+        {
+          "file": "list_has_any_and_has_all.test",
+          "sql": "select list_has_all(l2, l1) from tbl;"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(NULL)"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([]) WHERE 1 = 0"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([1, 1, 2, 2, 2, 3])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([1, 1, NULL, 2, 2, 2, 3, NULL, NULL])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([1, 1, -5, 10, 10, 2])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(l) FROM integers"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT array_unique([1, 2, 2, NULL])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([True, True, False, NULL])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::BOOLEAN])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['aa', 'aa', 'cd', NULL, '42'])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::VARCHAR])"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [2], [3]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [2], [3], NULL);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [2], NULL, [3]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 7], [NULL], [2], [3]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE(c1, c2, c3) FROM test_table;"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([0, 1, 2], [true, false, false])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(i, [true, false, true]) FROM integers"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([1,2,3], [True, True, False, False]);"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([1,2,3], [True, False]);"
+        },
+        {
+          "file": "regex_single_byte.test",
+          "sql": "SELECT string_split('aäb', 'a\\C')"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract('🦆ab', 4), array_extract('abc', 4)"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 2) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 3) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, off) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 2) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract('hello', off) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(NULL::VARCHAR, off) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract('hello', NULL) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(NULL::VARCHAR, NULL) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(NULL::VARCHAR, off) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(NULL::VARCHAR, NULL) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, -1) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 1) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 6) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, 2147483646) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT array_extract(s, -2147483647) FROM strings"
+        },
+        {
+          "file": "test_array_extract.test",
+          "sql": "SELECT list_extract('1', -1);"
         }
       ]
     },
@@ -3464,6 +2695,346 @@
       ]
     },
     {
+      "feature": "scalar function: trim/pad/translate",
+      "casesUnlocked": 44,
+      "files": [
+        "test_pad.test",
+        "test_translate.test",
+        "test_trim.test"
+      ],
+      "cases": [
+        {
+          "file": "test_pad.test",
+          "sql": "select LPAD(NULL, 7, '-'), LPAD('Base', NULL, '-'), LPAD('Base', 7, NULL), LPAD(NULL, NULL, '-'), LPAD(NULL, 7, NULL), LPAD('Base', NULL, NULL), LPAD(NULL, NULL, NULL)"
+        },
+        {
+          "file": "test_pad.test",
+          "sql": "select RPAD(NULL, 7, '-'), RPAD('Base', NULL, '-'), RPAD('Base', 7, NULL), RPAD(NULL, NULL, '-'), RPAD(NULL, 7, NULL), RPAD('Base', NULL, NULL), RPAD(NULL, NULL, NULL)"
+        },
+        {
+          "file": "test_pad.test",
+          "sql": "select LPAD('Base', 7, '-'), LPAD('Base', 4, '-'), LPAD('Base', 2, ''), LPAD('Base', -1, '-')"
+        },
+        {
+          "file": "test_pad.test",
+          "sql": "select RPAD('Base', 7, '-'), RPAD('Base', 4, '-'), RPAD('Base', 2, ''), RPAD('Base', -1, '-')"
+        },
+        {
+          "file": "test_pad.test",
+          "sql": "select LPAD('Base', 7, '-|'), LPAD('Base', 6, '-|'), LPAD('Base', 5, '-|'), LPAD('Base', 4, '-|')"
+        },
+        {
+          "file": "test_pad.test",
+          "sql": "select RPAD('Base', 7, '-|'), RPAD('Base', 6, '-|'), RPAD('Base', 5, '-|'), RPAD('Base', 4, '-|')"
+        },
+        {
+          "file": "test_pad.test",
+          "sql": "select LPAD('MotörHead', 16, 'RÄcks'), LPAD('MotörHead', 12, 'RÄcks'), LPAD('MotörHead', 10, 'RÄcks')"
+        },
+        {
+          "file": "test_pad.test",
+          "sql": "select RPAD('MotörHead', 16, 'RÄcks'), RPAD('MotörHead', 12, 'RÄcks'), RPAD('MotörHead', 10, 'RÄcks')"
+        },
+        {
+          "file": "test_pad.test",
+          "sql": "select LPAD(a, 16, b), RPAD(a, 16, b) FROM strings"
+        },
+        {
+          "file": "test_pad.test",
+          "sql": "select LPAD(a, 12, b), RPAD(a, 12, b), UCASE(a), LCASE(a) FROM strings WHERE b IS NOT NULL"
+        },
+        {
+          "file": "test_pad.test",
+          "sql": "select LPAD('ab', 7, 'xy😀')"
+        },
+        {
+          "file": "test_pad.test",
+          "sql": "select RPAD('ab', 7, 'xy😀')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('This is the main test string', NULL, 'ALT')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE(NULL, 'main', 'ALT')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('This is the main test string', 'main', NULL)"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('12', '2', 'a')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('abcde', 'abcde', 'fghij')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('abcde', 'aabcc', '14235')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('https://dxyzdb.org', 'zyx.orghttps:/', 'kcu')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('12345', '14367', 'ax')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('hacco worcdxxx', 'acx2', 'el')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('hacCo worcd', 'acC', 'ellaabb')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('RÄcks', 'Ä', 'A')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('🦆', '🦆', 'D')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('MotörHeadΩ', 'aeΩ', 'eÄ')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('This is 🐱.', '🐱', '🦆')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE('Äañt₡Xá你好世界我', 'ñá世界我xyz', 'naDBá')"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE(a, 'öHl', 'oA-') FROM strings"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE(a, 'loD', '🦆') FROM strings"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE(b, 'ÄW🦆l', 'ow🐱') FROM strings"
+        },
+        {
+          "file": "test_translate.test",
+          "sql": "select TRANSLATE(a, 'oel', 'OEL') FROM strings WHERE b IS NOT NULL"
+        },
+        {
+          "file": "test_trim.test",
+          "sql": "select LTRIM(''), LTRIM('Neither'), LTRIM(' Leading'), LTRIM('Trailing   '), LTRIM(' Both '), LTRIM(NULL), LTRIM('     ')"
+        },
+        {
+          "file": "test_trim.test",
+          "sql": "select RTRIM(''), RTRIM('Neither'), RTRIM(' Leading'), RTRIM('Trailing   '), RTRIM(' Both '), RTRIM(NULL), RTRIM('    ')"
+        },
+        {
+          "file": "test_trim.test",
+          "sql": "select TRIM(''), TRIM('Neither'), TRIM(' Leading'), TRIM('Trailing   '), TRIM(' Both '), TRIM(NULL), TRIM('     ')"
+        },
+        {
+          "file": "test_trim.test",
+          "sql": "select LTRIM(a) FROM strings"
+        },
+        {
+          "file": "test_trim.test",
+          "sql": "select LTRIM(b) FROM strings"
+        },
+        {
+          "file": "test_trim.test",
+          "sql": "select LTRIM(a) FROM strings WHERE b IS NOT NULL"
+        },
+        {
+          "file": "test_trim.test",
+          "sql": "select RTRIM(a) FROM strings"
+        },
+        {
+          "file": "test_trim.test",
+          "sql": "select RTRIM(b) FROM strings"
+        },
+        {
+          "file": "test_trim.test",
+          "sql": "select RTRIM(a) FROM strings WHERE b IS NOT NULL"
+        },
+        {
+          "file": "test_trim.test",
+          "sql": "select LTRIM('', 'ho'), LTRIM('hello', 'ho'), LTRIM('papapapa', 'pa'), LTRIM('blaHblabla', 'bla'), LTRIM('blabla', NULL), LTRIM(NULL, 'blabla'), LTRIM('blabla', '')"
+        },
+        {
+          "file": "test_trim.test",
+          "sql": "select RTRIM('', 'ho'), RTRIM('hello', 'ho'), RTRIM('papapapa', 'pa'), RTRIM('blaHblabla', 'bla'), RTRIM('blabla', NULL), RTRIM(NULL, 'blabla'), RTRIM('blabla', '')"
+        },
+        {
+          "file": "test_trim.test",
+          "sql": "select TRIM('', 'ho'), TRIM('hello', 'ho'), TRIM('papapapa', 'pa'), TRIM('blaHblabla', 'bla'), TRIM('blabla', NULL), TRIM(NULL, 'blabla'), TRIM('blabla', '')"
+        },
+        {
+          "file": "test_trim.test",
+          "sql": "SELECT LTRIM(a, b), RTRIM(a, b), TRIM(a, b) FROM trim_test"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: concat_ws",
+      "casesUnlocked": 36,
+      "files": [
+        "test_concat_ws.test"
+      ],
+      "cases": [
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',',a, 'SUFFIX') FROM strings"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS('@','PREFIX', b) FROM strings"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS('$',a, b) FROM strings"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(a, b, 'SUFFIX') FROM strings"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(a, b, b) FROM strings"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS('@','1', '2', '3', '4', '5', '6', '7', '8', '9')"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(b, '[', ']') FROM strings ORDER BY a"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', a, 'SUFFIX') FROM strings WHERE a != 'Hello'"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', 'hello')"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(NULL, 'hello')"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', NULL)"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(NULL, b, 'SUFFIX') FROM strings"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', NULL, 'SUFFIX') FROM strings"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', '', '')"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', '', '', '')"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', NULL, NULL)"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', NULL, NULL, NULL)"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', NULL, NULL, 'hello')"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(a, '', NULL, '') FROM strings ORDER BY a"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(a, NULL, '', '') FROM strings ORDER BY a;"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(a, NULL, b, '') FROM strings ORDER BY a"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', ['a', 'b', 'c'])"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', ['a', 'b'], 'c')"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', 'a', ['b', 'c'])"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', ['a', 'b'], ['c', 'd'])"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', ['a', NULL, 'b'])"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', [])"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', ['a', ''])"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', [1, 2, 3])"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', ['a', 'b'], 5)"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', NULL::VARCHAR[], 'a')"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(NULL, ['a', 'b'])"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', [NULL, NULL])"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', [], 'a', ['b','c'])"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "SELECT CONCAT_WS(sep, l) FROM lists ORDER BY rowid"
+        },
+        {
+          "file": "test_concat_ws.test",
+          "sql": "select CONCAT_WS(',', NULL::VARCHAR[], ['c', 'd'])"
+        }
+      ]
+    },
+    {
       "feature": "parse: unexpected character '{'",
       "casesUnlocked": 31,
       "files": [
@@ -3606,6 +3177,139 @@
       ]
     },
     {
+      "feature": "scalar function: decimal division",
+      "casesUnlocked": 31,
+      "files": [
+        "decimal_division.test"
+      ],
+      "cases": [
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(10.00, 4.00);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1.00::DECIMAL(5,2), 3.000::DECIMAL(5,3));"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(-7.00, 2.00);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1.00, 0.25);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT typeof(decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1)));"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1));"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT typeof(decimal_division(1000.000::DECIMAL(9,3), 4.00::DECIMAL(6,2)));"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1000.000::DECIMAL(9,3), 4.00::DECIMAL(6,2));"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT typeof(decimal_division(100000.00000::DECIMAL(15,5), 8.000::DECIMAL(12,3)));"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(100000.00000::DECIMAL(15,5), 8.000::DECIMAL(12,3));"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT typeof(decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 2));"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 2);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT typeof(decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 0));"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 0);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 1);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT typeof(decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 10));"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(12.34::DECIMAL(4,2), 3.5::DECIMAL(4,1), 10);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1.00::DECIMAL(3,2), 3.00::DECIMAL(3,2), 17);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1.00::DECIMAL(3,2), 3.00::DECIMAL(3,2), 35);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1::DECIMAL(2,0), 8::DECIMAL(1,0), 2),        decimal_division(3::DECIMAL(2,0), 8::DECIMAL(1,0), 2),        decimal_division(5::DECIMAL(2,0), 8::DECIMAL(1,0), 2),        decimal_division(7::DECIMAL(2,0), 8::DECIMAL(1,0), 2);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(-1::DECIMAL(2,0), 8::DECIMAL(1,0), 2),        decimal_division(3::DECIMAL(2,0), -8::DECIMAL(1,0), 2),        decimal_division(-5::DECIMAL(2,0), -8::DECIMAL(1,0), 2),        decimal_division(-7::DECIMAL(2,0), 8::DECIMAL(1,0), 2);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1::DECIMAL(19,0), 8::DECIMAL(19,0), 2),        decimal_division(3::DECIMAL(19,0), 8::DECIMAL(19,0), 2);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(10000000000000000000::DECIMAL(38,0),                         20000000000000000000::DECIMAL(38,0), 0),        decimal_division(30000000000000000000::DECIMAL(38,0),                         20000000000000000000::DECIMAL(38,0), 0);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(9223372036854775808::DECIMAL(20,0),                         18446744073709551614::DECIMAL(20,0), 0),        decimal_division(27670116110564327421::DECIMAL(20,0),                         18446744073709551614::DECIMAL(20,0), 0);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(127, 4.00);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(10, 4);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(x, y), typeof(decimal_division(x, y)), decimal_division(dx, dy), decimal_division(y, x) FROM cross_tier;"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(127, 4.00, 2);"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1.5::DECIMAL(18,1), 4.00), typeof(decimal_division(1.5::DECIMAL(18,1), 4.00));"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1::BIGINT, 4.00), typeof(decimal_division(1::BIGINT, 4.00));"
+        },
+        {
+          "file": "decimal_division.test",
+          "sql": "SELECT decimal_division(1.5::DECIMAL(4,1), 4.00::DECIMAL(18,2)), typeof(decimal_division(1.5::DECIMAL(4,1), 4.00::DECIMAL(18,2)));"
+        }
+      ]
+    },
+    {
       "feature": "parse: unexpected character ':'",
       "casesUnlocked": 29,
       "files": [
@@ -3730,6 +3434,253 @@
         {
           "file": "test_string_slice.test",
           "sql": "SELECT s[(-2147483646-1):-2147483647] FROM strings"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: regex",
+      "casesUnlocked": 29,
+      "files": [
+        "regex_extract.test",
+        "regex_single_byte.test"
+      ],
+      "cases": [
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('foobarbaz', 'b..')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('foobarbaz', 'B..')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('foobarbaz', 'B..', 0, 'i')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('foobarbaz', 'b..', 1)"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)', 1)"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)', 2)"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract(s, p, 0) FROM test"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract(s, 'b..', 0) FROM test"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('foobarbaz', NULL, 0)"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('foobarbaz', 'b..', NULL)"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract(NULL, 'b..')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('I am the DUCKIEST duck to ever duck', 'D..k', 'c')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('I am the DUCKIEST duck to ever duck', 'duck', 'il')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('bibitybobbitybarbazity', '(b..)(b..)', 'i')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('all hail Anas platyrhynchos', 'zzzz', 'k')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('glory to Anas platyrhynchos', 'p....', 'k')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('how much good would a good duck duck if a good duck could duck good????', 'g..', '')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('foobarbaz', '(zzz)', 1, 'k')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('foobarbaz', '(b..)', 1, 'k')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('FOOBARBAZ', '(zzz)', 1, 'ik')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract('FOOBARBAZ', '(b..)', 1, 'ik')"
+        },
+        {
+          "file": "regex_extract.test",
+          "sql": "SELECT regexp_extract(s, pattern, 1) FROM (VALUES ('abc', '(b)'), ('def', '(x)')) t(s, pattern);"
+        },
+        {
+          "file": "regex_single_byte.test",
+          "sql": "SELECT regexp_replace('abc', '\\C', 'x')"
+        },
+        {
+          "file": "regex_single_byte.test",
+          "sql": "SELECT regexp_replace('äb', '\\C\\C', 'x')"
+        },
+        {
+          "file": "regex_single_byte.test",
+          "sql": "SELECT regexp_replace(s, p, '', 'g') FROM t"
+        },
+        {
+          "file": "regex_single_byte.test",
+          "sql": "SELECT string_split_regex('ä', '\\C')"
+        },
+        {
+          "file": "regex_single_byte.test",
+          "sql": "SELECT regexp_matches('ä', '\\C')"
+        },
+        {
+          "file": "regex_single_byte.test",
+          "sql": "SELECT regexp_extract_all(s2, '([a])\\C|', 1) FROM t"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: bar",
+      "casesUnlocked": 28,
+      "files": [
+        "test_bar.test"
+      ],
+      "cases": [
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(x * x, 0, 100) from range(0, 11) t(x)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(9, 10, 20)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(120, -10, 100, 10)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(40, 20, 0)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(100, 200, 0)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(-10, 20, 0)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar('nan'::double, 0, 10)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar('infinity'::double, 0, 10)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar('-infinity'::double, 0, 10)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(null, 0, 10)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 'nan'::double, 10)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 'infinity'::double, 10)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, null, 10)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 0, 'nan'::double)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 0, '-infinity'::double)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 0, 'infinity'::double)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 0, 10, 1000)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 0, 10, 1)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(10, 10, 10, 10)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 0, 1, 1.125)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 0, 1, 1.25)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 0, 1, 1.375)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 0, 1, 1.5)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 0, 1, 1.625)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 0, 1, 1.75)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 0, 1, 1.875)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 0, 1, 2)"
+        },
+        {
+          "file": "test_bar.test",
+          "sql": "select bar(1, 0, 1, width) from (values (1), (1.125), (1.25), (1.375), (1.5), (1.625), (1.75), (1.875), (2)) as _(width);"
         }
       ]
     },
@@ -4177,6 +4128,48 @@
       ]
     },
     {
+      "feature": "TRY(expr) error handling",
+      "casesUnlocked": 8,
+      "files": [
+        "decimal_mod.test",
+        "test_try_filter_doesnt_mutate_columns.test"
+      ],
+      "cases": [
+        {
+          "file": "decimal_mod.test",
+          "sql": "SELECT TRY(10.0 % 0.0)"
+        },
+        {
+          "file": "test_try_filter_doesnt_mutate_columns.test",
+          "sql": "SELECT t0.c1, t0.c0 FROM t0 WHERE TRY(t0.c1 - t0.c0) IS NULL ORDER BY t0.c0;"
+        },
+        {
+          "file": "test_try_filter_doesnt_mutate_columns.test",
+          "sql": "SELECT c0, c1 FROM t1 WHERE TRY(c1 - c0) IS NULL ORDER BY c0 NULLS LAST;"
+        },
+        {
+          "file": "test_try_filter_doesnt_mutate_columns.test",
+          "sql": "SELECT c0, c1, TRY(c1 - c0) FROM t1 WHERE TRY(c1 - c0) IS NOT NULL ORDER BY c0;"
+        },
+        {
+          "file": "test_try_filter_doesnt_mutate_columns.test",
+          "sql": "SELECT c0, c1 FROM t_big WHERE TRY(c1 - c0) IS NULL ORDER BY c0 NULLS LAST;"
+        },
+        {
+          "file": "test_try_filter_doesnt_mutate_columns.test",
+          "sql": "SELECT c0, c1 FROM t_double WHERE TRY(c1 - c0) IS NULL ORDER BY c0 NULLS LAST;"
+        },
+        {
+          "file": "test_try_filter_doesnt_mutate_columns.test",
+          "sql": "SELECT c0, c1 FROM t_decimal WHERE TRY(c1 / c0) IS NULL ORDER BY c0 NULLS LAST;"
+        },
+        {
+          "file": "test_try_filter_doesnt_mutate_columns.test",
+          "sql": "SELECT c0, c1 FROM t_varchar WHERE TRY(c1::INTEGER - c0::INTEGER) IS NULL ORDER BY c0 NULLS LAST;"
+        }
+      ]
+    },
+    {
       "feature": "arithmetic over HUGEINT or DECIMAL",
       "casesUnlocked": 7,
       "files": [
@@ -4212,6 +4205,40 @@
         {
           "file": "test_modulo_min_by_minus_one.test",
           "sql": "SELECT (-170141183460469231731687303715884105728)::HUGEINT % (-1)::HUGEINT;"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: grapheme",
+      "casesUnlocked": 6,
+      "files": [
+        "test_right.test",
+        "test_substring_utf8.test"
+      ],
+      "cases": [
+        {
+          "file": "test_right.test",
+          "sql": "SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', 1), RIGHT_GRAPHEME('🦆🤦S̈', 2), RIGHT_GRAPHEME('🦆🤦S̈', 3)"
+        },
+        {
+          "file": "test_right.test",
+          "sql": "SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', -1), RIGHT_GRAPHEME('🦆🤦S̈', -2), RIGHT_GRAPHEME('🦆🤦S̈', -3)"
+        },
+        {
+          "file": "test_right.test",
+          "sql": "SELECT right_grapheme('a', -9223372036854775808);"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT substring_grapheme('ääääää', -10, 2), substring_grapheme('ääääää', -10, 5), substring_grapheme('ääääää', -10, 6)"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT substring_grapheme('xyé', -4, 1), substring_grapheme('xyé', -3, -1), substring_grapheme('xyzwé', -5, 1),        substring_grapheme('xyzwé', -5, 2), substring_grapheme('xyzwé', -6, 2), substring('xyzwé', -5, 2);"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT o, l FROM (VALUES (-6, 3), (-5, 1), (-4, 2), (-2, -2), (-1, 1), (-7, 4)) t(o, l) WHERE substring_grapheme('abcdé', o, l) <> substring('abcdé', o, l);"
         }
       ]
     },
@@ -4369,6 +4396,49 @@
       ]
     },
     {
+      "feature": "ROW constructor",
+      "casesUnlocked": 3,
+      "files": [
+        "list_value_nested_lists.test"
+      ],
+      "cases": [
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3), NULL]);"
+        },
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(NULL, 2)], [NULL], [ROW(3, 3)]);"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: bitwise",
+      "casesUnlocked": 3,
+      "files": [
+        "test_bit_count.test",
+        "test_hugeint_bitwise.test"
+      ],
+      "cases": [
+        {
+          "file": "test_bit_count.test",
+          "sql": "select bit_count(t), bit_count(s), bit_count(i), bit_count(b), bit_count(h) from bits"
+        },
+        {
+          "file": "test_hugeint_bitwise.test",
+          "sql": "select xor(1::HUGEINT, 3::HUGEINT)"
+        },
+        {
+          "file": "test_hugeint_bitwise.test",
+          "sql": "select xor(51290852742897895128414::HUGEINT, 4923847238975289723895239078235::HUGEINT)"
+        }
+      ]
+    },
+    {
       "feature": "a window function in a grouped query",
       "casesUnlocked": 2,
       "files": [
@@ -4400,6 +4470,40 @@
         {
           "file": "test_scalar_projection.test",
           "sql": "SELECT + CASE WHEN NOT + 84 NOT BETWEEN - 78 + 98 * 51 AND - ( ( - 28 ) ) * COUNT ( * ) + + - 65 THEN NULL ELSE 16 // + 34 + + - 98 END // + 70 - ( - - CASE - COALESCE ( + 73, + - 66 * - 89 * - 72 ) WHEN COUNT ( * ) // + 4 * CAST ( - - 18 AS INTEGER ) + + + COUNT ( * ) - - 88 THEN NULL WHEN 92 THEN NULL ELSE COUNT ( * ) END ) AS col0"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: overlay",
+      "casesUnlocked": 2,
+      "files": [
+        "overlay.test"
+      ],
+      "cases": [
+        {
+          "file": "overlay.test",
+          "sql": "SELECT OVERLAY('abcdef', 'XX', 3)"
+        },
+        {
+          "file": "overlay.test",
+          "sql": "SELECT overlay('abcdef', 'XX', 3, 0)"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: STRUCT-returning",
+      "casesUnlocked": 2,
+      "files": [
+        "list_stats.test"
+      ],
+      "cases": [
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT STATS(['hello', 'world'])"
         }
       ]
     },
@@ -4456,6 +4560,19 @@
       ]
     },
     {
+      "feature": "aggregate state functions",
+      "casesUnlocked": 1,
+      "files": [
+        "test_sum_decimal_overflow.test"
+      ],
+      "cases": [
+        {
+          "file": "test_sum_decimal_overflow.test",
+          "sql": "SELECT finalize(to_aggregate_state(99999999999999999999999999999999999999, 'sum', ['DECIMAL(38,2)']));"
+        }
+      ]
+    },
+    {
       "feature": "arg_max/arg_min with a count over tied keys",
       "casesUnlocked": 1,
       "files": [
@@ -4491,6 +4608,19 @@
         {
           "file": "approx_top_k.test",
           "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
+        }
+      ]
+    },
+    {
+      "feature": "current_setting",
+      "casesUnlocked": 1,
+      "files": [
+        "regex_operators.test"
+      ],
+      "cases": [
+        {
+          "file": "regex_operators.test",
+          "sql": "SELECT current_setting('regex_match_operator_semantics')"
         }
       ]
     },
