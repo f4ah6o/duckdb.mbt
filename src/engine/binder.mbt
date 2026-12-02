@@ -1125,6 +1125,9 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
     BColumn(index, _) => rel.columns[index]
     BCall(name, args, type_) => {
       let columns = args.map(a => eval_bound(rel, a))
+      // The argument types travel with the values because a few functions need the SOURCE type:
+      // bit_count counts ones at the source width, and a boxed Int64 does not carry its width.
+      let arg_types = args.map(a => a.bound_type())
       let rows = rel.row_count
       let out : Array[Scalar] = Array::make(rows, Scalar::Null)
       for i = 0; i < rows; i = i + 1 {
@@ -1132,7 +1135,7 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
         for c in columns {
           values.push(c.value_at(i))
         }
-        out[i] = scalar_apply_typed(name, values, type_)
+        out[i] = scalar_apply_typed(name, values, type_, arg_types~)
       }
       column_from_scalars(type_, out)
     }
