@@ -49,65 +49,6 @@
         ]
       ],
       "why": "The upstream file records 5e+307 for a DOUBLE that libduckdb 2.0.1 computes as the adjacent double 4.999999999999999e+307; in 2.0.1 `x = 5e307` is FALSE for that row. DuckDB's own runner passes the file because it compares doubles numerically, while this harness compares an `I` column as exact text. The replacement is DuckDB's own CAST(... AS VARCHAR) text, read from libduckdb 2.0.1 through its C API."
-    },
-    {
-      "file": "test_printf.test",
-      "sql": "SELECT printf('%04d', 33), printf('%s %02d:%02d:%02d %s', 'time', 12, 3, 16, 'AM'), printf('%10d', 1992)",
-      "types": "TTT",
-      "upstream_rows": [
-        [
-          "0033",
-          "time 12:03:16 AM",
-          "1992"
-        ]
-      ],
-      "oracle_sql": "SELECT printf('%04d', 33), printf('%s %02d:%02d:%02d %s', 'time', 12, 3, 16, 'AM'), printf('%10d', 1992)",
-      "oracle_rows": [
-        [
-          "0033",
-          "time 12:03:16 AM",
-          "      1992"
-        ]
-      ],
-      "why": "The expected cell is space-padded by the width specifier and the padding is the value: libduckdb 2.0.1 renders leading spaces, while generate_slt_corpus.py trims every expected cell (it has to, because the test files pad columns for readability). The trimmed upstream text is recorded separately, so this entry only restores the spaces DuckDB itself returns."
-    },
-    {
-      "file": "test_printf.test",
-      "sql": "SELECT printf('%*d', 5, 10)",
-      "types": "T",
-      "upstream_rows": [
-        [
-          "10"
-        ]
-      ],
-      "oracle_sql": "SELECT printf('%*d', 5, 10)",
-      "oracle_rows": [
-        [
-          "   10"
-        ]
-      ],
-      "why": "The expected cell is space-padded by the width specifier and the padding is the value: libduckdb 2.0.1 renders leading spaces, while generate_slt_corpus.py trims every expected cell (it has to, because the test files pad columns for readability). The trimmed upstream text is recorded separately, so this entry only restores the spaces DuckDB itself returns."
-    },
-    {
-      "file": "test_format.test",
-      "sql": "SELECT format('{:04d}', 33), format('{} {:02d}:{:02d}:{:02d} {}', 'time', 12, 3, 16, 'AM'), format('{:10d}', 1992)",
-      "types": "TTT",
-      "upstream_rows": [
-        [
-          "0033",
-          "time 12:03:16 AM",
-          "1992"
-        ]
-      ],
-      "oracle_sql": "SELECT format('{:04d}', 33), format('{} {:02d}:{:02d}:{:02d} {}', 'time', 12, 3, 16, 'AM'), format('{:10d}', 1992)",
-      "oracle_rows": [
-        [
-          "0033",
-          "time 12:03:16 AM",
-          "      1992"
-        ]
-      ],
-      "why": "The expected cell is space-padded by the width specifier and the padding is the value: libduckdb 2.0.1 renders leading spaces, while generate_slt_corpus.py trims every expected cell (it has to, because the test files pad columns for readability). The trimmed upstream text is recorded separately, so this entry only restores the spaces DuckDB itself returns."
     }
   ]
 }
