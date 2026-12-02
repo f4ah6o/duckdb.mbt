@@ -478,6 +478,36 @@ fn cast_to_interval(value : Scalar) -> Scalar raise EngineError {
 }
 
 ///|
+/// Compare two VARCHARs the way DuckDB does: by Unicode code point, with the shorter string
+/// first only when it is a prefix of the longer.
+///
+/// Why not the built-in String comparison: MoonBit orders strings SHORTLEX (length first), so
+/// there 'z' < 'aa', while DuckDB answers 'z' > 'aa'. The difference is observable in ORDER BY,
+/// MIN/MAX and any comparison of two VARCHARs of different lengths: sorting
+/// 'aloha','ducks','fello','fellow','hallo','hello' put 'fellow' last here and between 'fello'
+/// and 'hallo' in DuckDB. That was a latent wrong answer; it became reachable when a scalar
+/// function query that had been refused started reaching the sort.
+fn compare_strings(left : String, right : String) -> Int32 {
+  let a = left.to_array()
+  let b = right.to_array()
+  let n = a.length()
+  let m = b.length()
+  let common = if n < m { n } else { m }
+  for i = 0; i < common; i = i + 1 {
+    if a[i] != b[i] {
+      return if a[i] < b[i] { -1 } else { 1 }
+    }
+  }
+  if n == m {
+    0
+  } else if n < m {
+    -1
+  } else {
+    1
+  }
+}
+
+///|
 /// Compare two non-NULL scalars numerically, as text, or as booleans.
 fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
   match (left, right) {
@@ -489,7 +519,7 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
         detail="list ordering is not implemented",
       )
     (Bool(a), Bool(b)) => if a == b { 0 } else if a { 1 } else { -1 }
-    (String(a), String(b)) => if a == b { 0 } else if a < b { -1 } else { 1 }
+    (String(a), String(b)) => compare_strings(a, b)
     _ =>
       // DECIMAL participates in comparisons exactly: the values are aligned at a common
       // scale as integers, so 1 = 1.0 is decided without floating point.
