@@ -158,6 +158,11 @@ fn int32_binary(
           if b[right.offset + i] == 0 {
             // Oracle-checked: integer modulo by zero is an error in DuckDB 2.x, not NULL.
             raise EngineError::InvalidInput(message="division by zero")
+          } else if a[left.offset + i].to_int64() == -2147483648L &&
+            b[right.offset + i].to_int64() == -1L {
+            // INT32_MIN % -1 is 0, but the remainder would use a 32-bit idiv on x86-64 and
+            // raise SIGFPE. See the INT64_MIN modulo -1 note in eval.mbt.
+            0
           } else {
             a[left.offset + i] % b[right.offset + i]
           }
@@ -214,6 +219,11 @@ fn int64_binary(
         Modulo =>
           if b[right.offset + i] == 0L {
             raise EngineError::InvalidInput(message="division by zero")
+          } else if a[left.offset + i] == -9223372036854775808L &&
+            b[right.offset + i] == -1L {
+            // INT64_MIN % -1 is 0 in DuckDB, but the remainder raises SIGFPE on x86-64. The
+            // corpus executes this pair through this columnar path, not only through eval.mbt.
+            0L
           } else {
             a[left.offset + i] % b[right.offset + i]
           }
