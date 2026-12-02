@@ -7,9 +7,9 @@
   "corpus": {
     "files": 104,
     "judged": 1967,
-    "pass": 997,
+    "pass": 1032,
     "mismatch": 0,
-    "unsupported": 970,
+    "unsupported": 935,
     "skip": 946
   },
   "rootCauses": [
@@ -2443,159 +2443,6 @@
       ]
     },
     {
-      "feature": "scalar function: concat_ws",
-      "casesUnlocked": 36,
-      "files": [
-        "test_concat_ws.test"
-      ],
-      "cases": [
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',',a, 'SUFFIX') FROM strings"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS('@','PREFIX', b) FROM strings"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS('$',a, b) FROM strings"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(a, b, 'SUFFIX') FROM strings"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(a, b, b) FROM strings"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS('@','1', '2', '3', '4', '5', '6', '7', '8', '9')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(b, '[', ']') FROM strings ORDER BY a"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', a, 'SUFFIX') FROM strings WHERE a != 'Hello'"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', 'hello')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(NULL, 'hello')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', NULL)"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(NULL, b, 'SUFFIX') FROM strings"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', NULL, 'SUFFIX') FROM strings"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', '', '')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', '', '', '')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', NULL, NULL)"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', NULL, NULL, NULL)"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', NULL, NULL, 'hello')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(a, '', NULL, '') FROM strings ORDER BY a"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(a, NULL, '', '') FROM strings ORDER BY a;"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(a, NULL, b, '') FROM strings ORDER BY a"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', ['a', 'b', 'c'])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', ['a', 'b'], 'c')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', 'a', ['b', 'c'])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', ['a', 'b'], ['c', 'd'])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', ['a', NULL, 'b'])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', [])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', ['a', ''])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', [1, 2, 3])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', ['a', 'b'], 5)"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', NULL::VARCHAR[], 'a')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(NULL, ['a', 'b'])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', [NULL, NULL])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', [], 'a', ['b','c'])"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "SELECT CONCAT_WS(sep, l) FROM lists ORDER BY rowid"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', NULL::VARCHAR[], ['c', 'd'])"
-        }
-      ]
-    },
-    {
       "feature": "parse: unexpected character '{'",
       "casesUnlocked": 31,
       "files": [
@@ -4449,6 +4296,19 @@
         {
           "file": "test_avg.test",
           "sql": "CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)"
+        }
+      ]
+    },
+    {
+      "feature": "rowid",
+      "casesUnlocked": 1,
+      "files": [
+        "test_concat_ws.test"
+      ],
+      "cases": [
+        {
+          "file": "test_concat_ws.test",
+          "sql": "SELECT CONCAT_WS(sep, l) FROM lists ORDER BY rowid"
         }
       ]
     },

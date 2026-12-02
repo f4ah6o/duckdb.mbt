@@ -313,7 +313,16 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
               for i = 0; i < expected.length(); i = i + 1 {
                 let row : Array[String] = []
                 for c = 0; c < expected[i].length(); c = c + 1 {
-                  let cell = expected[i][c]
+                  // DuckDB's own SQLLogicTest runner writes an empty string as "(empty)" on
+                  // the result side (test/sqlite/result_helper.cpp). The upstream files
+                  // therefore use "(empty)" for the empty string in expected rows; comparing
+                  // it literally turned a correct '' into a mismatch once concat_ws started
+                  // returning empty strings.
+                  let cell = if expected[i][c] == "(empty)" {
+                    ""
+                  } else {
+                    expected[i][c]
+                  }
                   let is_float = c < type_chars.length() &&
                     type_chars[c].to_string() == "R"
                   if is_float && cell != "NULL" {

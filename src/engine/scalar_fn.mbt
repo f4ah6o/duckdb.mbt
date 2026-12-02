@@ -225,6 +225,28 @@ pub fn scalar_type(
     }
     "equi_width_bins" => equi_width_bins_type(arg_types)
     "concat" => Varchar
+    // CONCAT_WS needs a VARCHAR separator plus at least one string argument. DuckDB 2.0.1 does
+    // not implicitly cast the separator (concat_ws(1, 'a') is a binder error), and it flattens a
+    // LIST argument one level.
+    "concat_ws" => {
+      if arity < 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function: concat_ws",
+          detail="concat_ws takes a VARCHAR separator and at least one argument",
+        )
+      }
+      match arg_types[0] {
+        Varchar | Null => ()
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: concat_ws",
+            detail="concat_ws takes a VARCHAR separator; " +
+              other.sql_name() +
+              " is not implicitly cast in 2.0.1",
+          )
+      }
+      Varchar
+    }
     "replace" => Varchar
     // `nextval`/`currval` are stateful and are resolved against the sequence catalog before
     // binding. This registry is pure and has no handle, so a call that reaches it unresolved is
@@ -421,6 +443,13 @@ fn scalar_apply_typed(
         }
       }
       Scalar::String(out)
+    }
+    "concat_ws" => {
+      let rest : Array[Scalar] = []
+      for i = 1; i < args.length(); i = i + 1 {
+        rest.push(args[i])
+      }
+      concat_ws_value(args[0], rest)
     }
     "replace" =>
       match args[0] {

@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=1967 pass=997 mismatch=0 unsupported=970 skip=946
+SQLLOGICTEST judged=1967 pass=1032 mismatch=0 unsupported=935 skip=946
 SLTCORPUS files=104
 ```
 
@@ -24,7 +24,6 @@ SLTCORPUS files=104
 | `parse: expected )` | 49 | 10 | `SELECT TRY_CAST('- ' AS DECIMAL(10,2)), TRY_CAST('+ ' AS DECIMAL(18,3))` |
 | `CAST to DECIMAL from this type` | 45 | 3 | `SELECT '-1 '::BIGINT, '+2  '::INTEGER, '-3.50 '::DECIMAL(10,2)` |
 | `scalar function: trim/pad/translate` | 44 | 3 | `select LPAD(NULL, 7, '-'), LPAD('Base', NULL, '-'), LPAD('Base', 7, NULL), LPAD(NULL, NULL, '-'), LPAD(NULL, 7, NULL), LPAD('Base', NULL, NULL), LPAD(NULL, NULL` |
-| `scalar function: concat_ws` | 36 | 1 | `select CONCAT_WS(',',a, 'SUFFIX') FROM strings` |
 | `parse: unexpected character '{'` | 31 | 10 | `SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers` |
 | `scalar function: decimal division` | 31 | 1 | `SELECT decimal_division(10.00, 4.00);` |
 | `parse: unexpected character ':'` | 29 | 4 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
@@ -72,6 +71,7 @@ SLTCORPUS files=104
 | `parse: unknown type name 'utinyint'` | 1 | 1 | `select printf('%x', 255::utinyint);` |
 | `parse: unknown type name 'VARINT'` | 1 | 1 | `select '+0'::VARINT` |
 | `range()` | 1 | 1 | `CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)` |
+| `rowid` | 1 | 1 | `SELECT CONCAT_WS(sep, l) FROM lists ORDER BY rowid` |
 | `SET integer_division` | 1 | 1 | `SET integer_division=true;` |
 | `set operation with different column types` | 1 | 1 | `SELECT 1 UNION ALL SELECT 'asdf'` |
 | `SET order_by_non_integer_literal` | 1 | 1 | `SET order_by_non_integer_literal=true` |
@@ -80,7 +80,7 @@ SLTCORPUS files=104
 
 ## How to read this
 
-judged=1967, of which 970 were refused. 946 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=1967, of which 935 were refused. 946 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

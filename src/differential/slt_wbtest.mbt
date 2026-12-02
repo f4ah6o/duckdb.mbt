@@ -242,10 +242,28 @@ test "sqllogictest: ingested files are classified" {
   // The BOOLEAN cell rule is part of the measurement: DuckDB's runner compares a BOOLEAN result
   // by value (1/0, also accepting true/false) rather than by spelling, so a correct boolean
   // answer is no longer reported as a mismatch.
+  //
+  // THE MOVE TO 1032/1967 (pass 1032, mismatch 0, unsupported 935, skip 946) IS THE FIRST
+  // SCALAR-STRING INCREMENT: levenshtein (36 steps), damerau_levenshtein (49, unrestricted
+  // Lowrance-Wagner -- 'CA' vs 'ABC' is 2, where optimal string alignment says 3), and
+  // concat_ws (36). Two gaps those functions exposed had to be fixed in the same landing or
+  // mismatch would not have stayed 0:
+  //   - VARCHAR comparison used MoonBit's SHORTLEX order (length first), so ORDER BY over
+  //     aloha/ducks/fello/fellow/hallo/hello put 'fellow' last; compare_strings now walks code
+  //     points, which is DuckDB's order. That defect was latent behind the refusals.
+  //   - the harness compared the expected cell "(empty)" literally, but DuckDB's runner prints
+  //     an empty result as "(empty)" (test/sqlite/result_helper.cpp), so seven correct ''
+  //     answers were mismatches until slt_run normalised the expected cell.
+  // The one concat_ws case that still does not pass orders by rowid; rowid is now a NAMED
+  // refusal ("rowid", not a generic scope binder error), which is why unsupported is 935 rather
+  // than 934: 36 concat_ws steps left the bucket, 35 passed and 1 became an honest rowid
+  // refusal. No step was relabelled into the pass column. Before: pass 912, unsupported 1055.
+  // Deltas measured one function at a time: levenshtein 912 -> 948, damerau 948 -> 997,
+  // concat_ws with the two gap fixes 997 -> 1032.
   inspect(
     report.passed,
     content=(
-      #|912
+      #|1032
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -265,7 +283,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|1055
+      #|935
     ),
   )
   inspect(
@@ -372,4 +390,21 @@ test "sqllogictest: BOOLEAN cells compare by value, not spelling" {
     report.samples[0],
     content="SELECT '1': row 1 column 1 expected true, got 1",
   )
+}
+///|
+/// "(empty)" in an expected row is SQLLogicTest's spelling of the empty string, because
+/// DuckDB's runner prints an empty result that way. It must compare equal to an engine ''.
+test "sqllogictest: an expected (empty) cell is the empty string" {
+  let report = SltReport::new()
+  let file : SltFile = {
+    name: "empty.test",
+    steps: [
+      Query("SELECT ''", "T", [["(empty)"]]),
+      Query("SELECT ''", "T", [[""]]),
+      Query("SELECT 'x'", "T", [["(empty)"]]),
+    ],
+  }
+  run_slt_file(file, report)
+  inspect(report.passed, content="2")
+  inspect(report.mismatched, content="1")
 }
