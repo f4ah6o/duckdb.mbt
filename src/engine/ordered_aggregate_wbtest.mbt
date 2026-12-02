@@ -275,6 +275,20 @@ test "min and max with a count return a LIST in DuckDB's order" {
     text_of(run(db, "select min(v, 2) from (values (2),(null),(1)) t(v)")),
     content="[1, 2]",
   )
+  // DISTINCT deduplicates values first, then takes the n extremes -- DuckDB 2.0.1 answers
+  // [1, 2] for the min and [3, 2] for the max over (3),(1),(1),(2).
+  inspect(
+    text_of(
+      run(db, "select min(distinct v, 2) from (values (3),(1),(1),(2)) t(v)"),
+    ),
+    content="[1, 2]",
+  )
+  inspect(
+    text_of(
+      run(db, "select max(distinct v, 2) from (values (3),(1),(1),(2)) t(v)"),
+    ),
+    content="[3, 2]",
+  )
 }
 
 ///|
