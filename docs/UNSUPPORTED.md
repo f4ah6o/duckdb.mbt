@@ -14,13 +14,14 @@ SQLLOGICTEST judged=173 pass=149 mismatch=0 unsupported=24 skip=84
 | Feature | Steps refused | Representative statement |
 |---|---|---|
 | `parse: unexpected trailing input` | 5 | `SELECT a-10 AS k FROM test UNION SELECT a-10 AS l FROM test ORDER BY k;` |
-| `subquery in FROM` | 3 | `SELECT count(*) FROM (     SELECT g, list_sort(approx_top_k(v, 5 ORDER BY v)) AS ordered,               list_sort(approx_top_k(v, 5)) AS unordered     FROM orde` |
+| `scalar function` | 4 | `SELECT g FROM (SELECT g, approx_top_k(v, 3 ORDER BY v DESC) k FROM ordered_groups GROUP BY g) WHERE len(k) <> 3;` |
 | `arg_max/arg_min with a count` | 3 | `SELECT arg_max(val, arg, 3 ORDER BY val DESC) FROM t1;` |
-| `scalar function` | 3 | `SELECT unnest(equi_width_bins(0.0, 9.0, 7, false));` |
 | `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 2 | `SET threads=4;` |
 | `AVG over INTERVAL` | 2 | `SELECT AVG(itvl), AVG(DISTINCT itvl) FROM intervals` |
 | `approx_quantile with a list of percentiles` | 1 | `SELECT approx_quantile(x, 0.5), typeof(approx_quantile(x, 0.5)), approx_quantile(x, [0.5]), quantile_cont(x, 0.5) FROM (VALUES (1.5::DECIMAL(4,1)), (2.5), (3.5)` |
 | `parse: unexpected character '{'` | 1 | `SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers` |
+| `parse: expected NULL` | 1 | `SELECT count(*) FROM (     SELECT g, list_sort(approx_top_k(v, 5 ORDER BY v)) AS ordered,               list_sort(approx_top_k(v, 5)) AS unordered     FROM orde` |
+| `parse: expected )` | 1 | `SELECT list(rs.val) FROM (SELECT val, arg, row_number() OVER (ORDER BY arg DESC) as rid FROM t1 ORDER BY val) as rs WHERE rid < 4;` |
 | `min/max with a count` | 1 | `SELECT min(v), max(v), min(v, 2), max(v, 2) FROM (VALUES (1),(4),(1),(NULL)) input(v);` |
 | `CASE branches of different types` | 1 | `CREATE TABLE count_validity AS SELECT i,        CASE            WHEN i < 64 THEN i            WHEN i < 128 THEN NULL            WHEN i % 2 = 0 THEN i           ` |
 | `parse: expected TABLE` | 1 | `CREATE OR REPLACE TABLE timestamps AS 	SELECT range AS ts 	FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)` |

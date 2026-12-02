@@ -322,14 +322,25 @@ fn parse_optional_alias(p : Parser) -> String? {
 
 ///|
 fn parse_from(p : Parser) -> FromSource {
+  if p.at_keyword("lateral") {
+    // A LATERAL source is correlated by definition: each of its rows may read the sources to its
+    // left. This engine has one FROM source per query and no per-outer-row execution, so there is
+    // no honest implementation. Refuse by name instead of parsing it as an ordinary join.
+    p.fail(
+      EngineError::NotSupported(
+        feature="LATERAL",
+        detail="correlated FROM sources are not supported; a derived table cannot reference another source",
+      ),
+    )
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
   if p.eat_keyword("values") {
     let rows = parse_values_body(p)
     let as_name = parse_optional_alias(p)
     let column_names = parse_optional_column_list(p)
     ValuesRef(rows~, as_name~, column_names~)
   } else if p.at_kind(LParen) {
-    // Parenthesised source: `( VALUES ... )`. A parenthesised SELECT is a real
-    // subquery and is rejected explicitly rather than mis-parsed.
+    // Parenthesised source: `( VALUES ... )` or a derived table `( SELECT ... )`.
     ignore(p.bump())
     if p.at_keyword("values") {
       ignore(p.bump())
@@ -338,11 +349,19 @@ fn parse_from(p : Parser) -> FromSource {
       let as_name = parse_optional_alias(p)
       let column_names = parse_optional_column_list(p)
       ValuesRef(rows~, as_name~, column_names~)
+    } else if p.at_keyword("select") {
+      let query = parse_select(p)
+      p.expect_kind(RParen, ")")
+      let as_name = parse_optional_alias(p)
+      let column_names = parse_optional_column_list(p)
+      SubqueryRef(query~, as_name~, column_names~)
     } else {
+      // Redundant parentheses around a source, a table in parentheses, or a malformed query.
+      // None of those is a derived table, so each is refused by name rather than guessed at.
       p.fail(
         EngineError::NotSupported(
-          feature="subquery in FROM",
-          detail="parenthesised subqueries are scheduled for P3",
+          feature="parenthesised FROM source",
+          detail="FROM accepts (VALUES ...) and (SELECT ...) only",
         ),
       )
       ValuesRef(rows=[], as_name=None, column_names=[])

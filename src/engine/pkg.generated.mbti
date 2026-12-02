@@ -252,6 +252,7 @@ pub(all) enum Expr {
 pub(all) enum FromSource {
   TableRef(name~ : String, as_name~ : String?)
   ValuesRef(rows~ : Array[Array[Expr]], as_name~ : String?, column_names~ : Array[String])
+  SubqueryRef(query~ : SelectStmt, as_name~ : String?, column_names~ : Array[String])
 }
 
 #derive(Eq, @debug.Debug)
