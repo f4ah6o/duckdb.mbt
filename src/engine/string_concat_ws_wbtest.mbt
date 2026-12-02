@@ -45,11 +45,13 @@ test "concat_ws: LIST arguments are flattened" {
   )
   inspect(text_of(run(db, "select concat_ws(',', [], 'a')")), content="a")
   inspect(text_of(run(db, "select concat_ws(',', [NULL, NULL])")), content="")
-  // A nested list cannot be flattened into text; 2.0.1 refuses it too.
-  match db.execute("select concat_ws(',', [['a'], ['b']])") {
-    Ok(_) => fail("a nested LIST must not be flattened")
-    Err(_) => ()
-  }
+  // A nested list cannot be flattened into text; 2.0.1 refuses it with a BINDER error, so the
+  // category is asserted rather than only the fact that it failed: a NotSupported refusal would
+  // be an unimplemented feature instead of a correctly rejected call.
+  inspect(
+    error_name(db, "select concat_ws(',', [['a'], ['b']])"),
+    content="binder",
+  )
 }
 
 ///|
@@ -74,15 +76,18 @@ test "concat_ws: non-string arguments render as VARCHAR" {
 ///|
 /// Arity and separator type are checked: concat_ws needs a VARCHAR separator and at least one
 /// value, and 2.0.1 does not implicitly cast the separator.
-test "concat_ws: arity and separator type are refused" {
+///
+/// Every one of these is a BINDER error in 2.0.1 ("No function matches ..." / "concat_ws() does
+/// not support nested lists"), so the CATEGORY is asserted. A regression back to NotSupported
+/// would restore a phantom pass in the differential corpus: the harness counts a binder
+/// rejection as a correctly refused step and a NotSupported refusal as an unimplemented feature.
+test "concat_ws: arity, separator type and nested lists are BINDER errors" {
   let db = Database::new()
   for
     sql in [
       "select concat_ws()", "select concat_ws(',')", "select concat_ws(1, 'a')",
+      "select concat_ws(',', [['a'], ['b']])",
     ] {
-    match db.execute(sql) {
-      Ok(_) => fail("expected a refusal for: " + sql)
-      Err(_) => ()
-    }
+    inspect(error_name(db, sql), content="binder")
   }
 }

@@ -227,14 +227,16 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
           match qualify_struct_field(schema, qualifier, name) {
             Some(field) => field
             None =>
-              // DuckDB exposes a hidden per-table rowid that this engine does not track. It is
-              // a real feature DuckDB has, so it is a named refusal rather than "no such
-              // column" -- and it must not be answered with the scan position, which is not
-              // the row's identity after a DELETE or UPDATE.
+              // `rowid` resolves to the hidden per-table identity when the scope has one; the
+              // earlier `find_in_schema` already tried that. Reaching here means this scope has
+              // no table identity to report -- a VALUES list, a derived table, a range, or a
+              // comma-separated FROM with no single table. DuckDB rejects most of those too, but
+              // the shape is still refused by NAME rather than answered: a scan position would
+              // look right on the first scan and change meaning after a DELETE.
               if name.to_lower() == "rowid" {
                 raise EngineError::NotSupported(
                   feature="rowid",
-                  detail="implicit row identifiers are not implemented; a table's internal row id is not tracked",
+                  detail="rowid is a table's stored row identity; this scope has no table whose identity it could report",
                 )
               } else {
                 raise EngineError::Binder(
@@ -774,7 +776,18 @@ fn find_in_schema(schema : Schema, name : String) -> Int32? raise EngineError {
       }
     }
   }
-  found
+  match found {
+    Some(_) => found
+    // `rowid` is the one name that can resolve to a column the scope does not list: the hidden
+    // per-table row identity. A real column named `rowid` is found above and wins, which is what
+    // DuckDB does (an explicit column shadows the virtual one).
+    None =>
+      if target == "rowid" {
+        hidden_rowid_index(schema.names)
+      } else {
+        None
+      }
+  }
 }
 
 ///|
@@ -1125,6 +1138,9 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
     BColumn(index, _) => rel.columns[index]
     BCall(name, args, type_) => {
       let columns = args.map(a => eval_bound(rel, a))
+      // The argument types travel with the values because a few functions need the SOURCE type:
+      // bit_count counts ones at the source width, and a boxed Int64 does not carry its width.
+      let arg_types = args.map(a => a.bound_type())
       let rows = rel.row_count
       let out : Array[Scalar] = Array::make(rows, Scalar::Null)
       for i = 0; i < rows; i = i + 1 {
@@ -1132,7 +1148,7 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
         for c in columns {
           values.push(c.value_at(i))
         }
-        out[i] = scalar_apply_typed(name, values, type_)
+        out[i] = scalar_apply_typed(name, values, type_, arg_types~)
       }
       column_from_scalars(type_, out)
     }

@@ -1,4 +1,46 @@
 ///|
+/// The column a table scan carries the row's identity in.
+///
+/// It is a REAL column of the scanned relation, so every operator -- filter, sort, slice, cross
+/// join, window -- moves it together with its row without knowing what it is. That is the point:
+/// the identity cannot drift away from the row it belongs to.
+///
+/// It is HIDDEN from `*`. The leading NUL cannot be written by SQL text, so no user column can
+/// collide with it and no star expansion can select it by accident. Table scans append it; every
+/// projection drops it, which is why it never reaches a result.
+let hidden_rowid_column : String = "\u{0}rowid"
+
+///|
+/// Whether a source column is one of the engine's hidden columns.
+fn is_hidden_column(name : String) -> Bool {
+  name == hidden_rowid_column
+}
+
+///|
+/// The index of the hidden row identity column in a scope, or None when the scope has no table to
+/// take an identity from (a VALUES list, a derived table, a range).
+///
+/// MORE THAN ONE such column means an unqualified `rowid` covers two tables. DuckDB rejects that
+/// as an ambiguous reference rather than picking a side, and so does this: answering one table's
+/// identity where the query named neither would be a plausible wrong value. The marker is not
+/// named in the message because the user never wrote it.
+fn hidden_rowid_index(names : Array[String]) -> Int32? raise EngineError {
+  let mut found : Int32? = None
+  for i = 0; i < names.length(); i = i + 1 {
+    if is_hidden_column(names[i]) {
+      match found {
+        None => found = Some(i)
+        Some(_) =>
+          raise EngineError::Binder(
+            message="Ambiguous reference to column name \"rowid\"",
+          )
+      }
+    }
+  }
+  found
+}
+
+///|
 /// A fully materialized intermediate relation: names, types, and one scalar array per
 /// column.
 ///
@@ -153,7 +195,17 @@ fn Relation::find_column(
       }
     }
   }
-  found
+  match found {
+    Some(_) => found
+    // The AST-walking reference path resolves `rowid` here, exactly as the binder's
+    // `find_in_schema` does, so both routes read the same stored identity.
+    None =>
+      if target == "rowid" {
+        hidden_rowid_index(self.names)
+      } else {
+        None
+      }
+  }
 }
 
 ///|
