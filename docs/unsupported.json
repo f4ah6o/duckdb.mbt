@@ -7,9 +7,9 @@
   "corpus": {
     "files": 123,
     "judged": 2587,
-    "pass": 2396,
+    "pass": 2437,
     "mismatch": 0,
-    "unsupported": 191,
+    "unsupported": 150,
     "skip": 994
   },
   "rootCauses": [
@@ -341,48 +341,6 @@
       ]
     },
     {
-      "feature": "temporal cast",
-      "casesUnlocked": 8,
-      "files": [
-        "list_unique.test",
-        "list_where.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20'::DATE])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMP])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::date])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(['2021-08-20'::DATE], [true])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(['2021-08-20'::TIMESTAMP], [true])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([NULL::date], [true])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([NULL::timestamp], [true])"
-        }
-      ]
-    },
-    {
       "feature": "scalar function",
       "casesUnlocked": 6,
       "files": [
@@ -419,37 +377,6 @@
       ]
     },
     {
-      "feature": "type: TIMESTAMP_S",
-      "casesUnlocked": 5,
-      "files": [
-        "common_operator_coverage.test",
-        "list_unique.test",
-        "list_where.test"
-      ],
-      "cases": [
-        {
-          "file": "common_operator_coverage.test",
-          "sql": "SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 1"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMP_S])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp_s])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(['2021-08-20'::TIMESTAMP_S], [true])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([NULL::timestamp_s], [true])"
-        }
-      ]
-    },
-    {
       "feature": "operator: ILIKE",
       "casesUnlocked": 4,
       "files": [
@@ -476,31 +403,6 @@
       ]
     },
     {
-      "feature": "parse: malformed date or timestamp literal 'infinity'",
-      "casesUnlocked": 4,
-      "files": [
-        "test_least_greatest.test"
-      ],
-      "cases": [
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(DATE '1992-01-01', DATE '1994-02-02', DATE '1991-01-01', DATE 'infinity', DATE '-infinity')"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT GREATEST(DATE '1992-01-01', DATE '1994-02-02', DATE '1991-01-01', DATE 'infinity', DATE '-infinity')"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(TIMESTAMP '1992-01-01 13:45:21.890123', TIMESTAMP '1994-02-02 05:43:21', TIMESTAMP '1991-01-01 01:23:45', TIMESTAMP 'infinity', TIMESTAMP '-infinity')"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT GREATEST(TIMESTAMP '1992-01-01 13:45:21.890123', TIMESTAMP '1994-02-02 05:43:21', TIMESTAMP '1991-01-01 01:23:45', TIMESTAMP 'infinity', TIMESTAMP '-infinity')"
-        }
-      ]
-    },
-    {
       "feature": "ROW constructor",
       "casesUnlocked": 4,
       "files": [
@@ -522,136 +424,6 @@
         {
           "file": "list_value_nested_lists.test",
           "sql": "INSERT INTO STRUCT_TABLE VALUES ([ROW(1, 1), ROW(2, 2)], [ROW(3, 3), ROW(4, 4)], [ROW(5, 5), ROW(6, 6)]);"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIME",
-      "casesUnlocked": 4,
-      "files": [
-        "list_unique.test",
-        "list_where.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['14:59:37'::TIME])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::time])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(['14:59:37'::TIME], [true])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([NULL::time], [true])"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIME WITH TIME ZONE",
-      "casesUnlocked": 4,
-      "files": [
-        "list_unique.test",
-        "list_where.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['14:59:37'::TIMETZ])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timetz])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(['14:59:37'::TIMETZ], [true])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([NULL::timetz], [true])"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIMESTAMP WITH TIME ZONE",
-      "casesUnlocked": 4,
-      "files": [
-        "list_unique.test",
-        "list_where.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMPTZ])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamptz])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(['2021-08-20'::TIMESTAMPTZ], [true])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([NULL::timestamptz], [true])"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIMESTAMP_MS",
-      "casesUnlocked": 4,
-      "files": [
-        "list_unique.test",
-        "list_where.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123'::TIMESTAMP_MS])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp_ms])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(['2021-08-20 00:00:00.123'::TIMESTAMP_MS], [true])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([NULL::timestamp_ms], [true])"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIMESTAMP_NS",
-      "casesUnlocked": 4,
-      "files": [
-        "list_unique.test",
-        "list_where.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123456'::TIMESTAMP_NS])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp_ns])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(['2021-08-20 00:00:00.123456'::TIMESTAMP_NS], [true])"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where([NULL::timestamp_ns], [true])"
         }
       ]
     },
@@ -987,24 +759,6 @@
       ]
     },
     {
-      "feature": "TIME literal",
-      "casesUnlocked": 2,
-      "files": [
-        "test_format.test",
-        "test_printf.test"
-      ],
-      "cases": [
-        {
-          "file": "test_format.test",
-          "sql": "SELECT format('{} {} = {}', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT printf('%s %s = %s', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')"
-        }
-      ]
-    },
-    {
       "feature": "window function rank",
       "casesUnlocked": 2,
       "files": [
@@ -1291,32 +1045,6 @@
         {
           "file": "test_order_by.test",
           "sql": "SET order_by_non_integer_literal=true"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIME_NS",
-      "casesUnlocked": 1,
-      "files": [
-        "common_operator_coverage.test"
-      ],
-      "cases": [
-        {
-          "file": "common_operator_coverage.test",
-          "sql": "SELECT id, TRY_CAST(value AS TIME_NS) IS NULL FROM temporal_cast_input WHERE id IN (1, 3) ORDER BY id"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIMESTAMPTZ_NS",
-      "casesUnlocked": 1,
-      "files": [
-        "common_operator_coverage.test"
-      ],
-      "cases": [
-        {
-          "file": "common_operator_coverage.test",
-          "sql": "SELECT TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 2"
         }
       ]
     },

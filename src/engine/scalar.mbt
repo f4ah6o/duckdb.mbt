@@ -1,4 +1,32 @@
 ///|
+/// The unit and zone a `Scalar::Temporal` value is stored in.
+///
+/// The unit is part of the VALUE here, not a formatting flag: TIMESTAMP_S holds whole seconds,
+/// TIMESTAMP_NS holds nanoseconds, and a cast between units is a real conversion with a
+/// rounding rule. The zone-aware members hold a UTC instant (TIMESTAMPTZ, TIMESTAMPTZ_NS) or a
+/// local time plus the offset it was written with (TIMETZ); the session time zone that turns a
+/// UTC instant into display text is fixed to UTC by this engine (`civil.mbt`).
+#derive(Eq, Debug)
+pub(all) enum TemporalKind {
+  /// TIMESTAMP_S: seconds since 1970-01-01 00:00:00.
+  TimestampSeconds
+  /// TIMESTAMP_MS: milliseconds since 1970-01-01 00:00:00.
+  TimestampMilliseconds
+  /// TIMESTAMP_NS: nanoseconds since 1970-01-01 00:00:00.
+  TimestampNanoseconds
+  /// TIMESTAMP WITH TIME ZONE: microseconds since the epoch, UTC.
+  TimestampTzMicros
+  /// TIMESTAMPTZ_NS: nanoseconds since the epoch, UTC.
+  TimestampTzNanos
+  /// TIME: microseconds since midnight.
+  TimeMicros
+  /// TIME_NS: nanoseconds since midnight.
+  TimeNanos
+  /// TIME WITH TIME ZONE: microseconds since midnight LOCAL, plus the written UTC offset.
+  TimeTzMicros
+}
+
+///|
 /// A single SQL value with its MoonBit representation, independent of the logical
 /// type that gives it meaning.
 ///
@@ -24,6 +52,14 @@ pub(all) enum Scalar {
   Date(Int32)
   /// TIMESTAMP, as microseconds since 1970-01-01 00:00:00.
   Timestamp(Int64)
+  /// One of the unit-specific or zone-aware temporal values. `offset` is the written UTC
+  /// offset in seconds and is meaningful only for `TimeTzMicros`; every other kind stores 0.
+  ///
+  /// These are separate from `Timestamp` rather than a flagged Timestamp because their
+  /// storage units differ: rendering TIMESTAMP_NS at nanosecond resolution and TIMESTAMP_S
+  /// without a fraction are value rules, and a single microsecond payload could not hold a
+  /// nanosecond timestamp exactly.
+  Temporal(kind~ : TemporalKind, value~ : Int64, offset~ : Int32)
   /// INTERVAL, as DuckDB's independent months, days and microseconds. Never folded into a
   /// single unit, because a month and a day are not fixed lengths.
   Interval(Interval)
@@ -79,6 +115,11 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
     Blob(b) => b.to_string()
     Date(d) => date_string(d.to_int64())
     Timestamp(t) => timestamp_string(t)
+    // TIMESTAMP_S/MS/NS, TIMESTAMP[TZ], TIME, TIME_NS and TIMETZ each render in their own unit,
+    // because the unit is part of the value: TIMESTAMP_S never prints a fraction and
+    // TIMESTAMP_NS prints up to nine digits. A zone-aware kind renders in the engine's fixed
+    // session zone (UTC), so the suffix is the session offset.
+    Temporal(kind~, value~, offset~) => temporal_display(kind, value, offset)
     Interval(iv) => iv.to_text()
     HugeInt(h) => h.to_string()
     UHugeInt(h) => h.to_string()
@@ -123,6 +164,10 @@ fn list_element_string(value : Scalar) -> String {
     // Oracle-checked against DuckDB 2.0.1: a TIMESTAMP element is quoted inside a list, while a
     // DATE or VARCHAR element is not.
     Timestamp(t) => "'" + timestamp_string(t) + "'"
+    // The unit-specific and zone-aware temporal kinds are time-like values, so they follow the
+    // TIMESTAMP quoting rule; DATE is the one temporal type DuckDB leaves unquoted.
+    Temporal(kind~, value~, offset~) =>
+      "'" + temporal_display(kind, value, offset) + "'"
     Interval(iv) => iv.to_text()
     HugeInt(h) => h.to_string()
     UHugeInt(h) => h.to_string()

@@ -756,6 +756,29 @@ test "sqllogictest: ingested files are classified" {
   // pass, which only a named `--allow-pass-drop` with evidence in the commit may record), and a
   // pass absorbed by any skip reason except the corpus's own `require` gate, which it names.
   // `moon test --update` cannot rewrite these values because they are not snapshot literals.
+  // THE MOVE TO 2437/2587 (pass 2437, mismatch 0, unsupported 150, skip 994) IS THE TEMPORAL
+  // TYPE FAMILY, measured on 9b7246b whose guard was pass 2396, mismatch 0, unsupported 191.
+  // 41 steps left UNSUPPORTED for PASS, taken from the diffed refusal list rather than
+  // estimated:
+  //  - 16 in list_where.test and 16 in list_unique.test: the eight temporal cast targets
+  //    (DATE, TIME, TIMESTAMP, TIMESTAMP_S, TIMESTAMP_MS, TIMESTAMP_NS, TIMETZ, TIMESTAMPTZ)
+  //    and their NULL forms. DATE and TIMESTAMP were refused as `temporal cast`; the other six
+  //    as `type: ...`. Each file keeps two unrelated refusals (ENUM, BLOB/FLOAT), which is why
+  //    the bucket does not fall to zero.
+  //  - 3 in common_operator_coverage.test: the TRY_CAST probes for TIMESTAMP_S, TIMESTAMP_MS
+  //    and TIMESTAMPTZ_NS, where malformed or out-of-range text must answer NULL and nothing
+  //    else.
+  //  - 4 in test_least_greatest.test: DATE/TIMESTAMP 'infinity' and '-infinity' literals,
+  //    stored as each type's extreme sentinel and ordered by the stored value, so LEAST is
+  //    -infinity and GREATEST is infinity exactly as DuckDB answers.
+  //  - 1 in test_format.test and 1 in test_printf.test: `TIME '12:01:00'` as a typed literal.
+  // The types are unit-exact: TIMESTAMP_S stores whole seconds, TIMESTAMP_MS milliseconds and
+  // TIMESTAMP_NS nanoseconds. Casting from text rounds half away from zero at second and
+  // millisecond resolution but TRUNCATES below nanosecond resolution, both measured against
+  // libduckdb 2.0.1. The session time zone is FIXED TO UTC, stated in temporal.mbt: the wasm
+  // targets have no zone database and the corpus's own zone-aware expectations are recorded
+  // with +00. `SET TimeZone` is refused by name rather than accepted and ignored. Nothing
+  // moved from PASS to UNSUPPORTED or to SKIP: skip stayed 994 and mismatch stayed 0.
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

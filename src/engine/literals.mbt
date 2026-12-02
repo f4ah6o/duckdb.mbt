@@ -31,6 +31,17 @@ pub fn logical_type_from_keyword(word : String) -> LogicalType? {
     "blob" | "bytea" | "binary" | "varbinary" => Some(Blob)
     "date" => Some(Date)
     "timestamp" | "datetime" => Some(Timestamp)
+    // The unit-specific timestamp types and the time-of-day family. TIMESTAMPTZ/TIMETZ are also
+    // spelled as the multi-word `TIMESTAMP WITH TIME ZONE` / `TIME WITH TIME ZONE`, which
+    // `parse_base_type` folds onto the same logical types.
+    "timestamp_s" => Some(TimestampS)
+    "timestamp_ms" => Some(TimestampMs)
+    "timestamp_ns" => Some(TimestampNs)
+    "timestamptz" => Some(TimestampTz)
+    "timestamptz_ns" => Some(TimestampTzNs)
+    "time" => Some(Time)
+    "time_ns" => Some(TimeNs)
+    "timetz" => Some(TimeTz)
     "interval" => Some(Interval)
     _ => None
   }
@@ -42,8 +53,11 @@ pub fn logical_type_from_keyword(word : String) -> LogicalType? {
 /// Kept as a separate predicate so the parser can emit `NotSupported` with a precise
 /// feature name, and so the support manifest has a single place to consult.
 pub fn logical_type_is_supported(t : LogicalType) -> Bool {
+  // Every recognised logical type is now executable: the temporal family's casts landed with
+  // this increment, so there is no parsed-but-unimplemented type left. The predicate is kept as
+  // the single gate the parser and CREATE TABLE consult, and it stays separate from
+  // `unimplemented_duckdb_type_name`, which names types this engine does not parse at all.
   match t {
-    Date | Timestamp => false
     _ => true
   }
 }
@@ -72,14 +86,6 @@ fn unimplemented_duckdb_type_name(word : String) -> String? {
     "json" => Some("JSON")
     "bit" | "bitstring" => Some("BIT")
     "geometry" => Some("GEOMETRY")
-    "time" => Some("TIME")
-    "time_ns" => Some("TIME_NS")
-    "timetz" => Some("TIME WITH TIME ZONE")
-    "timestamptz" => Some("TIMESTAMP WITH TIME ZONE")
-    "timestamptz_ns" => Some("TIMESTAMPTZ_NS")
-    "timestamp_s" => Some("TIMESTAMP_S")
-    "timestamp_ms" => Some("TIMESTAMP_MS")
-    "timestamp_ns" => Some("TIMESTAMP_NS")
     _ => None
   }
 }

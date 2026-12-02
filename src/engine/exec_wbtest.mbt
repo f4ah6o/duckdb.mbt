@@ -506,14 +506,17 @@ test "create or replace keeps the old table when the new schema is refused" {
   let db = Database::new()
   ignore(run(db, "create table t(i integer)"))
   ignore(run(db, "insert into t values (7)"))
-  match db.execute("create or replace table t (a integer, b date)") {
-    Ok(_) => fail("DATE columns are refused")
+  // The refused type is UUID: a DuckDB type this engine names but does not implement. DATE was
+  // the example here until the temporal family's casts landed, at which point a DATE column
+  // became legal and the case no longer exercised a refusal.
+  match db.execute("create or replace table t (a integer, b uuid)") {
+    Ok(_) => fail("UUID columns are refused")
     Err(error) => inspect(error.category() is NotSupported, content="true")
   }
   inspect(text_of(run(db, "select * from t")), content="7")
   // A plain CREATE TABLE that is refused must not create an empty table either.
-  match db.execute("create table fresh (a date)") {
-    Ok(_) => fail("DATE columns are refused")
+  match db.execute("create table fresh (a uuid)") {
+    Ok(_) => fail("UUID columns are refused")
     Err(_) => ()
   }
   inspect(db.execute("select * from fresh") is Err(_), content="true")
@@ -873,11 +876,13 @@ test "timestamp literal carries fractional seconds" {
   )
   inspect(timestamp_string(999000L), content="1970-01-01 00:00:00.999")
   inspect(timestamp_string(-1L), content="1969-12-31 23:59:59.999999")
-  // A seventh digit is finer than a microsecond: refuse it instead of rounding to .999999.
-  match db.execute("select timestamp '1992-01-01 01:23:37.9999999'") {
-    Ok(_) => fail("a seventh fractional digit must not be accepted")
-    Err(error) => inspect(error.category().name(), content="parser")
-  }
+  // A seventh digit is finer than a microsecond. DuckDB TRUNCATES it (`...9999999` prints
+  // `...999999`), measured against 2.0.1, so the literal is accepted and the extra digit is
+  // dropped rather than rounding a value the caller wrote.
+  inspect(
+    text_of(run(db, "select timestamp '1992-01-01 01:23:37.9999999'")),
+    content="1992-01-01 01:23:37.999999",
+  )
   // A dot followed by no digits is not a fraction.
   match db.execute("select timestamp '1992-01-01 01:23:37.'") {
     Ok(_) => fail("an empty fraction must not be accepted")

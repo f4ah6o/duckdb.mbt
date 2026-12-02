@@ -1,0 +1,301 @@
+///|
+/// The temporal type family: TIMESTAMP_S/MS/NS, TIMESTAMP WITH TIME ZONE, TIMESTAMPTZ_NS,
+/// TIME, TIME_NS and TIME WITH TIME ZONE, plus DATE/TIMESTAMP infinity.
+///
+/// Every expected string and boolean below was measured on libduckdb 2.0.1 through its C API
+/// with `SET TimeZone='UTC'`, because this engine's session time zone is fixed to UTC
+/// (see `temporal.mbt`). The corpus was recorded under the same zone, which is why its own
+/// TIMESTAMPTZ expectations are written `+00`. The tests deliberately state the SESSION rule
+/// as well as the values: a formatter that silently used the host zone would still pass the
+/// corpus and would be wrong everywhere else.
+
+///|
+test "temporal: unit-exact display text matches DuckDB 2.0.1" {
+  let db = Database::new()
+  // TIMESTAMP_S never prints a fraction, and a cast from a finer text rounds half away from
+  // zero (oracle: ...00.999999999 and ...59.5 both round AWAY, including the negative).
+  inspect(
+    list_run(db, "select '2021-08-20'::TIMESTAMP_S"),
+    content="2021-08-20 00:00:00",
+  )
+  inspect(
+    list_run(db, "select '2021-08-20 00:00:00.999999999'::TIMESTAMP_S"),
+    content="2021-08-20 00:00:01",
+  )
+  inspect(
+    list_run(db, "select '1969-12-31 23:59:59.5'::TIMESTAMP_S"),
+    content="1969-12-31 23:59:59",
+  )
+  // TIMESTAMP_MS prints up to three digits with trailing zeros trimmed.
+  inspect(
+    list_run(db, "select '2021-08-20 00:00:00.123'::TIMESTAMP_MS"),
+    content="2021-08-20 00:00:00.123",
+  )
+  inspect(
+    list_run(db, "select '2021-08-20 00:00:00.0005'::TIMESTAMP_MS"),
+    content="2021-08-20 00:00:00.001",
+  )
+  inspect(
+    list_run(db, "select '1969-12-31 23:59:59.9995'::TIMESTAMP_MS"),
+    content="1969-12-31 23:59:59.999",
+  )
+  // TIMESTAMP_NS keeps up to nine digits and DROPS digits beyond nine (no rounding).
+  inspect(
+    list_run(db, "select '2021-08-20 00:00:00.123456789'::TIMESTAMP_NS"),
+    content="2021-08-20 00:00:00.123456789",
+  )
+  inspect(
+    list_run(db, "select '2021-08-20 00:00:00.120000000'::TIMESTAMP_NS"),
+    content="2021-08-20 00:00:00.12",
+  )
+  inspect(
+    list_run(db, "select '2021-08-20 00:00:00.9999999999'::TIMESTAMP_NS"),
+    content="2021-08-20 00:00:00.999999999",
+  )
+  // TIME and TIME_NS: one-digit fields are accepted, 24:00:00 is the inclusive end.
+  inspect(list_run(db, "select '14:59:37'::TIME"), content="14:59:37")
+  inspect(list_run(db, "select '14:59:37.12'::TIME"), content="14:59:37.12")
+  inspect(
+    list_run(db, "select '14:59:37.123456789'::TIME_NS"),
+    content="14:59:37.123456789",
+  )
+  inspect(list_run(db, "select '24:00:00'::TIME"), content="24:00:00")
+  inspect(list_run(db, "select '1:2:3'::TIME"), content="01:02:03")
+  // TIMETZ stores the LOCAL time plus the written offset, so both are printed; a value with no
+  // written offset takes the session offset (+00).
+  inspect(list_run(db, "select '14:59:37+02'::TIMETZ"), content="14:59:37+02")
+  inspect(
+    list_run(db, "select '14:59:37-05:30'::TIMETZ"),
+    content="14:59:37-05:30",
+  )
+  inspect(
+    list_run(db, "select '14:59:37+02:30:45'::TIMETZ"),
+    content="14:59:37+02:30:45",
+  )
+  inspect(list_run(db, "select '14:59:37'::TIMETZ"), content="14:59:37+00")
+  // TIMESTAMPTZ is a UTC instant displayed through the fixed UTC session zone; a written
+  // offset is converted to the instant it names.
+  inspect(
+    list_run(db, "select '2021-08-20'::TIMESTAMPTZ"),
+    content="2021-08-20 00:00:00+00",
+  )
+  inspect(
+    list_run(db, "select '2021-08-20 00:00:00.123456'::TIMESTAMPTZ"),
+    content="2021-08-20 00:00:00.123456+00",
+  )
+  inspect(
+    list_run(db, "select '2021-08-20 00:00:00.123456789'::TIMESTAMPTZ_NS"),
+    content="2021-08-20 00:00:00.123456789+00",
+  )
+  inspect(
+    list_run(db, "select '2021-08-20 05:00:00+05'::TIMESTAMPTZ"),
+    content="2021-08-20 00:00:00+00",
+  )
+  // Typed literals use the same parser, including the multi-word zone spellings.
+  inspect(
+    list_run(db, "select timestamp with time zone '2021-08-20'"),
+    content="2021-08-20 00:00:00+00",
+  )
+  inspect(
+    list_run(db, "select time with time zone '14:59:37+02'"),
+    content="14:59:37+02",
+  )
+  inspect(
+    list_run(db, "select timestamp_ns '2021-08-20 00:00:00.123456789'"),
+    content="2021-08-20 00:00:00.123456789",
+  )
+  inspect(
+    list_run(db, "select time_ns '14:59:37.123456789'"),
+    content="14:59:37.123456789",
+  )
+  // The same value through CAST to VARCHAR, so the display rule and the cast rule agree.
+  inspect(
+    list_run(db, "select cast('2021-08-20' as timestamp_s)::VARCHAR"),
+    content="2021-08-20 00:00:00",
+  )
+}
+
+///|
+test "temporal: infinity literals and the least/greatest fold" {
+  let db = Database::new()
+  // Oracle-measured: DATE and every TIMESTAMP unit use the type's extreme sentinel and print
+  // the words, so ordering falls out of the stored value.
+  inspect(list_run(db, "select date 'infinity'"), content="infinity")
+  inspect(list_run(db, "select date '-infinity'"), content="-infinity")
+  inspect(list_run(db, "select timestamp 'infinity'"), content="infinity")
+  inspect(list_run(db, "select timestamp_s 'infinity'"), content="infinity")
+  inspect(
+    list_run(db, "select timestamptz_ns '-infinity'"),
+    content="-infinity",
+  )
+  inspect(list_run(db, "select 'inf'::DATE"), content="infinity")
+  inspect(list_run(db, "select 'Infinity'::TIMESTAMP"), content="infinity")
+  inspect(
+    list_run(
+      db, "select least(date '1992-01-01', date '1994-02-02', date '1991-01-01', date 'infinity', date '-infinity')",
+    ),
+    content="-infinity",
+  )
+  inspect(
+    list_run(
+      db, "select greatest(timestamp '1992-01-01 13:45:21.890123', timestamp '1994-02-02 05:43:21', timestamp '1991-01-01 01:23:45', timestamp 'infinity', timestamp '-infinity')",
+    ),
+    content="infinity",
+  )
+  // infinity is not a NUMBER, and the cast path must not turn it into one.
+  inspect(
+    list_run(db, "select cast(timestamp 'infinity' as varchar)"),
+    content="infinity",
+  )
+}
+
+///|
+test "temporal: TRY_CAST nulls, out-of-range refusals and multi-word types" {
+  let db = Database::new()
+  // Oracle-measured: a malformed text is NULL; a value outside the unit's range is NULL too.
+  inspect(
+    list_run(
+      db, "select try_cast('not-a-temporal-value' as timestamp_s) is null",
+    ),
+    content="true",
+  )
+  inspect(
+    list_run(
+      db, "select try_cast('not-a-temporal-value' as timestamptz_ns) is null",
+    ),
+    content="true",
+  )
+  inspect(
+    list_run(db, "select try_cast('24:00:00.000001' as time_ns) is null"),
+    content="true",
+  )
+  inspect(
+    list_run(
+      db, "select try_cast('294247-01-10 04:00:54.775806' as timestamptz_ns) is null",
+    ),
+    content="true",
+  )
+  // The same value IS representable as a microsecond TIMESTAMPTZ; the ns range is the tight one.
+  inspect(
+    list_run(
+      db, "select try_cast('294247-01-10 04:00:54.775806' as timestamptz)",
+    ),
+    content="294247-01-10 04:00:54.775806+00",
+  )
+  // Multi-word spellings are the SAME logical types as TIMESTAMPTZ/TIMETZ, not parser errors.
+  inspect(
+    list_run(
+      db, "select typeof(cast('2021-08-20' as timestamp with time zone))",
+    ),
+    content="TIMESTAMP WITH TIME ZONE",
+  )
+  inspect(
+    list_run(db, "select typeof(cast('14:59:37' as time with time zone))"),
+    content="TIME WITH TIME ZONE",
+  )
+  inspect(
+    list_run(
+      db, "select typeof(cast('2021-08-20' as timestamp without time zone))",
+    ),
+    content="TIMESTAMP",
+  )
+  inspect(
+    list_run(db, "select cast('2021-08-20' as timestamp with time zone)"),
+    content="2021-08-20 00:00:00+00",
+  )
+  inspect(
+    list_run(db, "select cast('14:59:37+02' as time with time zone)"),
+    content="14:59:37+02",
+  )
+  // A malformed text is a CONVERSION error (never a value); a cross-type temporal cast is
+  // refused BY NAME rather than approximated.
+  inspect(
+    list_run(db, "select '2021-02-30'::DATE"),
+    content="ERROR[conversion]",
+  )
+  inspect(
+    list_run(db, "select '2021-08-20 00:00:00'::TIMESTAMP::DATE"),
+    content="ERROR[not_supported]",
+  )
+  inspect(
+    list_run(db, "select '2021-08-20'::TIMESTAMP_S::TIMESTAMP_MS"),
+    content="ERROR[not_supported]",
+  )
+  inspect(
+    list_run(db, "select '2021-08-20'::DATE::INTEGER"),
+    content="ERROR[not_supported]",
+  )
+}
+
+///|
+test "temporal: the session time zone is fixed to UTC and SET TimeZone is refused by name" {
+  let db = Database::new()
+  // A zone-aware value with no written offset is read in the session zone, so it is midnight
+  // UTC, and it is displayed with the session offset. Both halves of the rule are asserted.
+  inspect(
+    list_run(db, "select '2021-08-20'::TIMESTAMP WITH TIME ZONE"),
+    content="2021-08-20 00:00:00+00",
+  )
+  inspect(
+    list_run(db, "select '14:59:37'::TIME WITH TIME ZONE"),
+    content="14:59:37+00",
+  )
+  // Accepting another zone and ignoring it would answer a question the user did not ask, so
+  // SET TimeZone is a named refusal rather than a silent no-op.
+  inspect(
+    list_run(db, "set TimeZone='Asia/Tokyo'"),
+    content="ERROR[not_supported]",
+  )
+  inspect(list_run(db, "set timezone='UTC'"), content="ERROR[not_supported]")
+}
+
+///|
+test "temporal: list elements are quoted like TIMESTAMP, and only DATE is bare" {
+  let db = Database::new()
+  // Oracle-measured: inside a list DuckDB quotes every time-like temporal element (including
+  // TIMETZ and TIMESTAMPTZ) and leaves DATE unquoted.
+  inspect(list_run(db, "select ['2021-08-20'::DATE]"), content="[2021-08-20]")
+  inspect(
+    list_run(db, "select ['2021-08-20'::TIMESTAMP_S]"),
+    content="['2021-08-20 00:00:00']",
+  )
+  inspect(list_run(db, "select ['14:59:37'::TIME]"), content="['14:59:37']")
+  inspect(
+    list_run(db, "select ['14:59:37+02'::TIMETZ]"),
+    content="['14:59:37+02']",
+  )
+  inspect(
+    list_run(db, "select ['2021-08-20'::TIMESTAMPTZ]"),
+    content="['2021-08-20 00:00:00+00']",
+  )
+}
+
+///|
+/// Temporal values are not numbers: the aggregate paths must not add day or microsecond counts.
+///
+/// MIN/MAX ARE defined for the family (they are the type's order), so they must return the typed
+/// value -- a DATE, not a day number -- while SUM/AVG are refused by name. SUM over DATE is the
+/// case a payload-only fast path would have answered as a bare integer.
+test "temporal: aggregates either return the typed value or refuse by name" {
+  let db = Database::new()
+  inspect(
+    list_run(
+      db, "select min(d) from (values (date '2021-01-01'), (date '2020-05-05')) t(d)",
+    ),
+    content="2020-05-05",
+  )
+  inspect(
+    list_run(
+      db, "select max(t) from (values (timestamp_s '2021-01-01'), (timestamp_s '2020-05-05')) t(t)",
+    ),
+    content="2021-01-01 00:00:00",
+  )
+  inspect(
+    list_run(db, "select sum(d) from (values (date '2021-01-01')) t(d)"),
+    content="ERROR[not_supported]",
+  )
+  inspect(
+    list_run(db, "select avg(t) from (values (timestamp '2021-01-01')) t(t)"),
+    content="ERROR[not_supported]",
+  )
+}

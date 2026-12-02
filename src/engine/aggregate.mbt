@@ -528,6 +528,12 @@ fn eval_aggregate(
       }
     AggFunc::Sum => {
       let column = argument.unwrap()
+      if is_temporal_type(column.logical_type) {
+        raise EngineError::NotSupported(
+          feature="SUM over " + column.logical_type.sql_name(),
+          detail="an instant or a time of day has no additive meaning; DuckDB's calendar SUM rule is not implemented here, and adding the stored unit would be a plausible wrong number",
+        )
+      }
       // The aggregate's own ORDER BY orders its INPUT, and floating-point addition is not
       // associative, so the order is part of the question. Sorting first is what makes
       // `sum(n ORDER BY ABS(n))` answer what it asks; see `ordered_group_rows`.
@@ -543,14 +549,21 @@ fn eval_aggregate(
       // for every row only to add it up and discard it.
       match column.kind {
         Flat(ColumnData::Int32(values)) =>
-          match sum_int32_exact(values, column.validity, rows) {
-            Some(result) => return result
-            None => return Scalar::Null
+          // The physical payload is Int32 for DATE as well as for the integer types, so the
+          // fast path is taken only when the LOGICAL type is an integer. Without this guard a
+          // SUM over a DATE column would add day counts and answer a plausible wrong number.
+          if column.logical_type.is_integer() {
+            match sum_int32_exact(values, column.validity, rows) {
+              Some(result) => return result
+              None => return Scalar::Null
+            }
           }
         Flat(ColumnData::Int64(values)) =>
-          match sum_int64_exact(values, column.validity, rows) {
-            Some(result) => return result
-            None => return Scalar::Null
+          if column.logical_type.is_integer() {
+            match sum_int64_exact(values, column.validity, rows) {
+              Some(result) => return result
+              None => return Scalar::Null
+            }
           }
         _ => ()
       }
@@ -605,6 +618,12 @@ fn eval_aggregate(
     }
     AggFunc::Avg => {
       let column = argument.unwrap()
+      if is_temporal_type(column.logical_type) {
+        raise EngineError::NotSupported(
+          feature="AVG over " + column.logical_type.sql_name(),
+          detail="DuckDB has calendar rules for AVG over DATE/TIMESTAMP and the fieldwise rule for INTERVAL; neither is implemented for this type here",
+        )
+      }
       // Same rule as SUM: an ordered AVG accumulates in the requested order. DuckDB does too
       // (checked against 2.0.1: the ordered average over (1e16, 1, 1, -1e16) is 0.5, the
       // unordered one is 0).
@@ -616,9 +635,15 @@ fn eval_aggregate(
       }
       match column.kind {
         Flat(ColumnData::Int32(values)) =>
-          return avg_int32(values, column.validity, rows)
+          // Same rule as SUM: DATE shares the Int32 payload, and averaging day counts is a
+          // plausible wrong number rather than a refusal.
+          if column.logical_type.is_integer() {
+            return avg_int32(values, column.validity, rows)
+          }
         Flat(ColumnData::Int64(values)) =>
-          return avg_int64(values, column.validity, rows)
+          if column.logical_type.is_integer() {
+            return avg_int64(values, column.validity, rows)
+          }
         Flat(ColumnData::Double(values)) =>
           return avg_double(values, column.validity, rows)
         _ => ()
@@ -645,14 +670,21 @@ fn eval_aggregate(
       let want_min = func == AggFunc::Min
       match column.kind {
         Flat(ColumnData::Int32(values)) =>
-          match min_max_int32(want_min, values, column.validity, rows) {
-            Some(result) => return result
-            None => return Scalar::Null
+          // DATE shares Int32 and TIMESTAMP shares Int64; the generic path below returns the
+          // properly TYPED value (Scalar::Date / Scalar::Timestamp) instead of a raw day or
+          // microsecond count, so the fast path is integers only.
+          if column.logical_type.is_integer() {
+            match min_max_int32(want_min, values, column.validity, rows) {
+              Some(result) => return result
+              None => return Scalar::Null
+            }
           }
         Flat(ColumnData::Int64(values)) =>
-          match min_max_int64(want_min, values, column.validity, rows) {
-            Some(result) => return result
-            None => return Scalar::Null
+          if column.logical_type.is_integer() {
+            match min_max_int64(want_min, values, column.validity, rows) {
+              Some(result) => return result
+              None => return Scalar::Null
+            }
           }
         Flat(ColumnData::Double(values)) =>
           match min_max_double(want_min, values, column.validity, rows) {

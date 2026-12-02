@@ -84,6 +84,10 @@ pub fn scalar_apply(String, Array[Scalar]) -> Scalar raise EngineError
 
 pub fn scalar_type(String, Array[LogicalType]) -> LogicalType raise EngineError
 
+pub let session_time_zone_name : String
+
+pub let session_time_zone_offset_seconds : Int32
+
 pub fn struct_row(Array[StructField], Array[Scalar]) -> Scalar
 
 pub fn timestamp_string(Int64) -> String
@@ -224,6 +228,7 @@ pub(all) enum ColumnData {
   Bool(FixedArray[Bool])
   Int32(FixedArray[Int32])
   Int64(FixedArray[Int64])
+  TimeTz(Array[TimeWithZone])
   Float(FixedArray[Float])
   Double(FixedArray[Double])
   Varchar(Array[String])
@@ -357,6 +362,14 @@ pub(all) enum LogicalType {
   Blob
   Date
   Timestamp
+  TimestampS
+  TimestampMs
+  TimestampNs
+  TimestampTz
+  TimestampTzNs
+  Time
+  TimeNs
+  TimeTz
   Interval
   List(LogicalType)
   Struct(Array[StructField])
@@ -457,6 +470,7 @@ pub(all) enum Scalar {
   Blob(Bytes)
   Date(Int32)
   Timestamp(Int64)
+  Temporal(kind~ : TemporalKind, value~ : Int64, offset~ : Int32)
   Interval(Interval)
   HugeInt(@bigint.BigInt)
   UHugeInt(@bigint.BigInt)
@@ -562,6 +576,23 @@ pub(all) struct Table {
 pub fn Table::flush(Self) -> Unit
 pub fn Table::row_at(Self, Int32) -> Array[Scalar]
 pub fn Table::row_count(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TemporalKind {
+  TimestampSeconds
+  TimestampMilliseconds
+  TimestampNanoseconds
+  TimestampTzMicros
+  TimestampTzNanos
+  TimeMicros
+  TimeNanos
+  TimeTzMicros
+}
+
+pub(all) struct TimeWithZone {
+  time : Int64
+  offset : Int32
+}
 
 pub(all) struct Token {
   kind : TokenKind

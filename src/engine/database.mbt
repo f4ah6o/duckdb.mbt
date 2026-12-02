@@ -197,7 +197,7 @@ fn execute_statement(
           if !logical_type_is_supported(column_type) {
             raise EngineError::NotSupported(
               feature="column type " + column_type.sql_name(),
-              detail="temporal columns are scheduled for P3",
+              detail="this engine has no executable rule for this column type yet",
             )
           }
           names.push(column_name)
@@ -456,6 +456,12 @@ fn execute_statement(
       // `enable_optimizer`, `timezone` and `default_null_order` all change what a query means,
       // and silently ignoring one would answer a question the user did not ask while
       // reporting success. Naming the setting is what makes the refusal actionable.
+      if name.to_lower() == "timezone" || name.to_lower() == "time_zone" {
+        raise EngineError::NotSupported(
+          feature="SET " + name,
+          detail="this engine's session time zone is FIXED to UTC (see temporal.mbt): the posix subset has no time zone database, and the pinned corpus records its zone-aware answers with +00; accepting another zone and ignoring it would change no value while claiming it did",
+        )
+      }
       if name.to_lower() != "threads" {
         raise EngineError::NotSupported(
           feature="SET " + name,

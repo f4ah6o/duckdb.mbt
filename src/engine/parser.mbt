@@ -852,7 +852,7 @@ fn parse_base_type(p : Parser) -> LogicalType {
         return parse_struct_type(p)
       }
       match logical_type_from_keyword(word) {
-        Some(t) => t
+        Some(t) => parse_time_zone_modifier(p, t)
         None =>
           match unimplemented_duckdb_type_name(word) {
             // A type DuckDB has and this engine does not. Refused by name, not as a syntax
@@ -889,6 +889,46 @@ fn parse_base_type(p : Parser) -> LogicalType {
       Unknown
     }
   }
+}
+
+///|
+/// Fold DuckDB's multi-word zone spellings onto the same logical types as TIMESTAMPTZ and
+/// TIMETZ.
+///
+/// `TIMESTAMP WITH TIME ZONE` is TIMESTAMPTZ and `TIMESTAMP WITHOUT TIME ZONE` is plain
+/// TIMESTAMP; likewise for TIME. Both spellings are real DuckDB types, so leaving one as a
+/// Parser error would be phantom-pass material for any `statement error` step that touches it.
+fn parse_time_zone_modifier(p : Parser, base : LogicalType) -> LogicalType {
+  if base != Timestamp && base != Time {
+    return base
+  }
+  if p.at_keyword("with") {
+    ignore(p.bump())
+    if p.eat_keyword("time") && p.eat_keyword("zone") {
+      return if base == Timestamp { TimestampTz } else { TimeTz }
+    }
+    p.fail(
+      EngineError::parse_at(
+        "expected TIME ZONE after WITH in a temporal type",
+        p.peek().offset,
+      ),
+    )
+    return base
+  }
+  if p.at_keyword("without") {
+    ignore(p.bump())
+    if p.eat_keyword("time") && p.eat_keyword("zone") {
+      return base
+    }
+    p.fail(
+      EngineError::parse_at(
+        "expected TIME ZONE after WITHOUT in a temporal type",
+        p.peek().offset,
+      ),
+    )
+    return base
+  }
+  base
 }
 
 ///|
@@ -1432,6 +1472,103 @@ fn parse_subscript(p : Parser, base : Expr) -> Expr {
 }
 
 ///|
+/// The logical type a typed-literal keyword names, or `None` when the word is not one.
+fn temporal_literal_type(lower : String) -> LogicalType? {
+  match lower {
+    "date" => Some(Date)
+    "timestamp" => Some(Timestamp)
+    "timestamp_s" => Some(TimestampS)
+    "timestamp_ms" => Some(TimestampMs)
+    "timestamp_ns" => Some(TimestampNs)
+    "timestamptz" => Some(TimestampTz)
+    "timestamptz_ns" => Some(TimestampTzNs)
+    "time" => Some(Time)
+    "time_ns" => Some(TimeNs)
+    "timetz" => Some(TimeTz)
+    _ => None
+  }
+}
+
+///|
+/// Whether a token is the identifier `word`, case-insensitively.
+fn token_is_keyword(token : Token, word : String) -> Bool {
+  match token.kind {
+    Ident(text) => text.to_lower() == word
+    _ => false
+  }
+}
+
+///|
+/// A typed temporal literal at the current position, consuming it, or `None` to leave the
+/// token stream untouched.
+///
+/// Beyond the one-word spellings, DuckDB accepts the multi-word `TIMESTAMP WITH TIME ZONE` and
+/// `TIME WITH TIME ZONE` before a literal. A multi-word type that fell through to the ordinary
+/// identifier path would surface as a Parser error, which is phantom-pass material for any
+/// `statement error` step, so it is recognised here.
+fn temporal_literal_here(p : Parser, lower : String) -> (LogicalType, String)? {
+  match p.peek_at(1).kind {
+    String(text) =>
+      match temporal_literal_type(lower) {
+        Some(target) => {
+          ignore(p.bump())
+          ignore(p.bump())
+          Some((target, text))
+        }
+        None => None
+      }
+    _ =>
+      if (lower == "timestamp" || lower == "time") &&
+        token_is_keyword(p.peek_at(1), "with") &&
+        token_is_keyword(p.peek_at(2), "time") &&
+        token_is_keyword(p.peek_at(3), "zone") {
+        match p.peek_at(4).kind {
+          String(text) => {
+            ignore(p.bump())
+            ignore(p.bump())
+            ignore(p.bump())
+            ignore(p.bump())
+            ignore(p.bump())
+            Some(
+              (if lower == "timestamp" { TimestampTz } else { TimeTz }, text),
+            )
+          }
+          _ => None
+        }
+      } else {
+        None
+      }
+  }
+}
+
+///|
+/// The scalar a typed temporal literal produces, or `None` for a malformed text.
+fn literal_temporal_scalar(target : LogicalType, text : String) -> Scalar? {
+  match target {
+    Date =>
+      match parse_date_literal(text) {
+        Some(days) => Some(Scalar::Date(days))
+        None => None
+      }
+    Timestamp =>
+      match parse_timestamp_literal(text) {
+        Some(micros) => Some(Scalar::Timestamp(micros))
+        None => None
+      }
+    _ =>
+      match temporal_kind_of_type(target) {
+        Some(kind) =>
+          match parse_temporal_text(text, kind) {
+            Some(parts) =>
+              Some(Scalar::Temporal(kind~, value=parts.0, offset=parts.1))
+            None => None
+          }
+        None => None
+      }
+  }
+}
+
+///|
 fn parse_primary(p : Parser) -> Expr {
   match p.peek().kind {
     Number(text) => {
@@ -1584,52 +1721,36 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
     )
     return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
   }
-  // `TIME '12:01:00'` and `BLOB '\x00'` are typed literals this engine does not have. The
-  // lookahead keeps a column named `time` or `blob` readable; when a string DOES follow, the
-  // refusal names the missing literal instead of letting the string surface as `expected )`.
-  if (lower == "time" || lower == "blob") && follows_string {
+  // `BLOB '\x00'` is a typed literal whose ESCAPE syntax this engine does not parse. The
+  // lookahead keeps a column named `blob` readable; when a string DOES follow, the refusal names
+  // the missing literal instead of letting the string surface as `expected )`.
+  if lower == "blob" && follows_string {
     ignore(p.bump())
-    let (feature, detail) = if lower == "time" {
-      (
-        "TIME literal", "this engine has no TIME type, so TIME '...' has no value to produce",
-      )
-    } else {
-      (
-        "BLOB literal", "BLOB is stored and rendered, but its literal escape syntax is not parsed",
-      )
-    }
-    p.fail(EngineError::NotSupported(feature~, detail~))
+    p.fail(
+      EngineError::NotSupported(
+        feature="BLOB literal",
+        detail="BLOB is stored and rendered, but its literal escape syntax is not parsed",
+      ),
+    )
     return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
   }
-  if (lower == "date" || lower == "timestamp") && follows_string {
-    let text = match p.peek_at(1).kind {
-      String(t) => t
-      _ => ""
-    }
-    ignore(p.bump())
-    ignore(p.bump())
-    if lower == "date" {
-      match parse_date_literal(text) {
-        Some(days) =>
-          return Literal(
-            value=Scalar::Date(days),
-            logical_type=LogicalType::Date,
-          )
-        None => ()
-      }
-    } else {
-      match parse_timestamp_literal(text) {
-        Some(micros) =>
-          return Literal(
-            value=Scalar::Timestamp(micros),
-            logical_type=LogicalType::Timestamp,
-          )
-        None => ()
-      }
+  // Typed temporal literals: `DATE '...'`, `TIMESTAMP '...'`, `TIMESTAMP_S/MS/NS '...'`,
+  // `TIMESTAMPTZ[_NS] '...'`, `TIME[_NS] '...'` and `TIMETZ '...'`, plus DuckDB's multi-word
+  // `TIMESTAMP WITH TIME ZONE '...'` / `TIME WITH TIME ZONE '...'`. Every spelling goes through
+  // the SAME parser the CAST path uses, so `DATE 'x'`, `'x'::DATE` and `TRY_CAST('x' AS DATE)`
+  // cannot disagree. A malformed text stays a parse error, which is what the corpus's
+  // `parse: malformed date or timestamp literal 'infinity'` bucket measured before the
+  // infinity sentinels were parsed.
+  let literal_type_and_text = temporal_literal_here(p, lower)
+  if literal_type_and_text is Some(literal) {
+    let (target, text) = literal
+    match literal_temporal_scalar(target, text) {
+      Some(value) => return Literal(value~, logical_type=target)
+      None => ()
     }
     p.fail(
       EngineError::parse_at(
-        "malformed date or timestamp literal '" + text + "'",
+        "malformed temporal literal '" + text + "'",
         p.peek().offset,
       ),
     )
@@ -1676,7 +1797,7 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       p.fail(
         EngineError::NotSupported(
           feature="date and timestamp literals",
-          detail="typed temporal literals are scheduled for P3",
+          detail="a DATE or TIMESTAMP keyword must be followed by a quoted literal, or used as a type in CAST and DDL",
         ),
       )
       Literal(value=Scalar::Null, logical_type=LogicalType::Null)

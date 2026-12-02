@@ -1184,6 +1184,10 @@ fn fmt_coerce(value : Scalar) -> FmtArg raise EngineError {
     String(s) => FmtArgString(s)
     Date(d) => FmtArgString(date_string(d.to_int64()))
     Timestamp(t) => FmtArgString(timestamp_string(t))
+    // Every unit-specific and zone-aware temporal kind formats as its own display text, the
+    // same text `CAST(value AS VARCHAR)` produces.
+    Temporal(kind~, value~, offset~) =>
+      FmtArgString(temporal_display(kind, value, offset))
     Interval(iv) => FmtArgString(iv.to_text())
     // A BLOB and a LIST also become VARCHAR in DuckDB, but through display renderers this
     // engine has not pinned for that path. Refusing names the gap instead of printing a
