@@ -78,3 +78,59 @@ pub fn timestamp_string(micros : Int64) -> String {
   ":" +
   pad(secs, 2)
 }
+
+///|
+/// Parse `DATE 'YYYY-MM-DD'` text into a day count. Malformed text is a parse error, never a
+/// silently wrong date.
+pub fn parse_date_literal(text : String) -> Int32? {
+  if text.length() != 10 || text[4] != '-' || text[7] != '-' {
+    return None
+  }
+  let year = literal_field(text, 0, 4)
+  let month = literal_field(text, 5, 7)
+  let day = literal_field(text, 8, 10)
+  match (year, month, day) {
+    (Some(y), Some(m), Some(d)) =>
+      if m < 1 || m > 12 || d < 1 || d > 31 {
+        None
+      } else {
+        Some(days_from_civil(y, m, d).to_int())
+      }
+    _ => None
+  }
+}
+
+///|
+/// Parse `TIMESTAMP 'YYYY-MM-DD HH:MM:SS'` text into microseconds.
+pub fn parse_timestamp_literal(text : String) -> Int64? {
+  if text.length() < 19 || text[10] != ' ' || text[13] != ':' || text[16] != ':' {
+    return None
+  }
+  match parse_date_literal(text[0:10].to_owned()) {
+    Some(days) =>
+      match
+        (
+          literal_field(text, 11, 13),
+          literal_field(text, 14, 16),
+          literal_field(text, 17, 19),
+        ) {
+        (Some(h), Some(mi), Some(se)) =>
+          if h > 23 || mi > 59 || se > 59 {
+            None
+          } else {
+            let day_micros : Int64 = 86400000000L
+            Some(
+              days.to_int64() * day_micros +
+              (h * 3600 + mi * 60 + se).to_int64() * 1000000L,
+            )
+          }
+        _ => None
+      }
+    None => None
+  }
+}
+
+///|
+fn literal_field(text : String, start : Int32, stop : Int32) -> Int32? {
+  try_parse_int64(text[start:stop].to_owned()).map(fn(v) { v.to_int() })
+}

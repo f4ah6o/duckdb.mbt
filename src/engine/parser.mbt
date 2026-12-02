@@ -40,6 +40,18 @@ fn Parser::peek(self : Parser) -> Token {
 }
 
 ///|
+/// Peek `n` tokens ahead without consuming, so `DATE 'x'` can be recognised as a literal
+/// without first eating an identifier that might be a column named `date`.
+fn Parser::peek_at(self : Parser, n : Int32) -> Token {
+  let index = self.pos.val + n
+  if index < self.tokens.length() {
+    self.tokens[index]
+  } else {
+    self.tokens[self.tokens.length() - 1]
+  }
+}
+
+///|
 fn Parser::bump(self : Parser) -> Token {
   let token = self.peek()
   if self.pos.val + 1 < self.tokens.length() {
@@ -728,6 +740,46 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
     _ => ""
   }
   let lower = word.to_lower()
+  // `DATE 'YYYY-MM-DD'` and `TIMESTAMP '...'` literals. The lookahead is what keeps a column
+  // named `date` working: the keyword is only consumed when a string literal follows it.
+  let follows_string = match p.peek_at(1).kind {
+    String(_) => true
+    _ => false
+  }
+  if (lower == "date" || lower == "timestamp") && follows_string {
+    let text = match p.peek_at(1).kind {
+      String(t) => t
+      _ => ""
+    }
+    ignore(p.bump())
+    ignore(p.bump())
+    if lower == "date" {
+      match parse_date_literal(text) {
+        Some(days) =>
+          return Literal(
+            value=Scalar::Date(days),
+            logical_type=LogicalType::Date,
+          )
+        None => ()
+      }
+    } else {
+      match parse_timestamp_literal(text) {
+        Some(micros) =>
+          return Literal(
+            value=Scalar::Timestamp(micros),
+            logical_type=LogicalType::Timestamp,
+          )
+        None => ()
+      }
+    }
+    p.fail(
+      EngineError::parse_at(
+        "malformed date or timestamp literal '" + text + "'",
+        p.peek().offset,
+      ),
+    )
+    return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+  }
   match lower {
     "true" => {
       ignore(p.bump())
