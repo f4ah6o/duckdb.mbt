@@ -115,6 +115,9 @@ fn scalar_key(value : @engine.Scalar) -> String {
     @engine.Scalar::HugeInt(h) => "H" + h.to_string()
     @engine.Scalar::Decimal(u, scale) =>
       "M" + scale.to_string() + ":" + u.to_string()
+    // An interval is a three-field value, not a number; the tag keeps it out of the numeric
+    // namespaces and the canonical text keeps the fields distinguishable.
+    @engine.Scalar::Interval(iv) => "V" + iv.to_text()
   }
 }
 

@@ -24,6 +24,9 @@ pub(all) enum Scalar {
   Date(Int32)
   /// TIMESTAMP, as microseconds since 1970-01-01 00:00:00.
   Timestamp(Int64)
+  /// INTERVAL, as DuckDB's independent months, days and microseconds. Never folded into a
+  /// single unit, because a month and a day are not fixed lengths.
+  Interval(Interval)
   /// HUGEINT, exact. Never widened to Double.
   HugeInt(@big.BigInt)
   /// DECIMAL, as an exact unscaled integer plus the scale that interprets it. `2.50` at
@@ -57,6 +60,7 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
     Blob(b) => b.to_string()
     Date(d) => date_string(d.to_int64())
     Timestamp(t) => timestamp_string(t)
+    Interval(iv) => iv.to_text()
     HugeInt(h) => h.to_string()
     Decimal(u, scale) => decimal_canonical_string(u, scale)
   }

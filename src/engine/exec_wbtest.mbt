@@ -557,3 +557,84 @@ test "create sequence and nextval advance real state" {
     Err(error) => inspect(error.category() is Catalog, content="true")
   }
 }
+
+///|
+/// INTERVAL parses, stores and renders, and every operation this increment does not implement is
+/// refused explicitly instead of answered with a plausible value.
+///
+/// The insert lists are the ones upstream `test_avg.test` uses, so the corpus steps that insert
+/// intervals exercise the same text forms rather than a convenient subset.
+test "interval values are stored, rendered and refused where unimplemented" {
+  let db = Database::new()
+  // Typed literals, both the quoted form and the `INTERVAL 1 DAY` shorthand.
+  inspect(text_of(run(db, "select interval '1 day'")), content="1 day")
+  inspect(text_of(run(db, "select interval '2 hours'")), content="02:00:00")
+  inspect(text_of(run(db, "select interval 1 day")), content="1 day")
+  inspect(text_of(run(db, "select interval 7 minutes")), content="00:07:00")
+  inspect(
+    text_of(run(db, "select cast('5 months 12 hours' as interval)")),
+    content="5 months 12:00:00",
+  )
+  inspect(text_of(run(db, "select cast(null as interval)")), content="NULL")
+  // A table stores the three fields by value, and reading them back renders them unchanged.
+  ignore(run(db, "create table intervals(itvl interval)"))
+  ignore(
+    run(
+      db, "insert into intervals values ('1 day'), ('30 days'), ('30 days'), ('30 days'), ('30 days')",
+    ),
+  )
+  inspect(
+    text_of(run(db, "select itvl from intervals")),
+    content="1 day ; 30 days ; 30 days ; 30 days ; 30 days",
+  )
+  ignore(run(db, "create table interval_tbl(f1 interval)"))
+  ignore(
+    run(
+      db, "insert into interval_tbl (f1) values ('@ 1 minute'), ('@ 5 hour'), ('@ 10 day'), ('@ 34 year'), ('@ 3 months'), ('@ 14 seconds ago'), ('1 day 2 hours 3 minutes 4 seconds'), ('6 years'), ('5 months'), ('5 months 12 hours')",
+    ),
+  )
+  inspect(text_of(run(db, "select count(*) from interval_tbl")), content="10")
+  // DISTINCT and COUNT use the canonical text, so the three fields stay distinguishable.
+  inspect(
+    text_of(run(db, "select count(distinct itvl) from intervals")),
+    content="2",
+  )
+  inspect(text_of(run(db, "select count(itvl) from intervals")), content="5")
+  // A typed literal inserts through the same interval path as an implicitly cast string.
+  ignore(run(db, "insert into intervals values (interval '2 hours')"))
+  inspect(text_of(run(db, "select count(*) from intervals")), content="6")
+  inspect(
+    text_of(run(db, "select f1 from interval_tbl")),
+    content="00:01:00 ; 05:00:00 ; 10 days ; 34 years ; 3 months ; -00:00:14 ; 1 day 02:03:04 ; 6 years ; 5 months ; 5 months 12:00:00",
+  )
+  // Malformed text is a parse or conversion error, never a zero or a truncated value.
+  match db.execute("select interval '1.5 days'") {
+    Ok(_) => fail("a fractional interval literal must not be accepted")
+    Err(error) => inspect(error.category() is Parser, content="true")
+  }
+  match db.execute("select interval '1-2'") {
+    Ok(_) => fail("the SQL-standard year-month form must not be accepted")
+    Err(error) => inspect(error.category() is Parser, content="true")
+  }
+  match db.execute("insert into interval_tbl values ('not an interval')") {
+    Ok(_) => fail("unparseable interval text must not be inserted")
+    Err(error) => inspect(error.category() is Conversion, content="true")
+  }
+  // Arithmetic, comparison and casts are not implemented, and each says so instead of returning
+  // a value computed by some invented rule.
+  let refused : Array[String] = [
+    "select interval '1 day' + interval '1 day'", "select interval '1 day' = interval '1 day'",
+    "select cast(interval '1 day' as varchar)", "select cast(1 as interval)", "select avg(itvl) from intervals",
+    "select sum(itvl) from intervals", "select min(itvl) from intervals",
+  ]
+  for sql in refused {
+    match db.execute(sql) {
+      Ok(_) => fail("'" + sql + "' must be refused, not answered")
+      Err(error) => inspect(error.category() is NotSupported, content="true")
+    }
+  }
+  // A column named `interval` still resolves as a column when no literal follows the word.
+  ignore(run(db, "create table named(interval integer)"))
+  ignore(run(db, "insert into named values (7)"))
+  inspect(text_of(run(db, "select interval from named")), content="7")
+}

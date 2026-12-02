@@ -139,6 +139,15 @@ pub fn column_from_scalars(
           }
         }),
       )
+    Interval =>
+      ColumnData::Interval(
+        Array::makei(n, fn(i) {
+          match values[i] {
+            Interval(iv) => iv
+            _ => Interval::zero()
+          }
+        }),
+      )
     Null | Unknown => ColumnData::Bool(FixedArray::make(n, false))
   }
   Column::from_data_with_validity(logical_type, data, validity)

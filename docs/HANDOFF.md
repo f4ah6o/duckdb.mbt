@@ -264,9 +264,9 @@ before it is assumed acceptable.
 
 | | start | now |
 |---|---|---|
-| pass | 36 | 58 |
-| judged | 129 | 154 |
-| skip | 128 | 103 |
+| pass | 36 | 75 |
+| judged | 129 | 173 |
+| skip | 128 | 84 |
 | mismatch | 5 | 4 |
 
 Two structural statements -- `CREATE TABLE AS SELECT` and `INSERT ... SELECT` -- account for
@@ -398,6 +398,24 @@ Effect on the numbers: judged 154 -> 161, pass 58 -> 65, skip 103 -> 96. The 31 
 skipped after `CREATE SEQUENCE seq;` are now judgeable until `CREATE TABLE intervals(itvl
 INTERVAL)` diverges, which accounts for 24 of them; the other 7 pass. The refusal list lost
 `parse: expected TABLE` and gained `parse: unknown type name 'INTERVAL'`.
+
+**Update (INTERVAL, stacked on the sequence branch).** `INTERVAL` is now a logical type with
+DuckDB's three independent `months`/`days`/`micros` fields; its text forms (including `@`,
+`ago`, `INTERVAL 1 DAY` and time-only input) parse exactly or are refused, storage is
+`ColumnData::Interval`, and rendering matches DuckDB 2.0.1. Arithmetic, comparison, casts
+from it and `AVG` over it raise `NotSupported` rather than producing a value by an unverified
+rule. Effect: judged 161 -> 173, pass 65 -> 75, skip 96 -> 84, unsupported 92 -> 94. The 24
+skips after `CREATE TABLE intervals(itvl INTERVAL)` fell to 9; the two `AVG(INTERVAL)` steps
+are now judged and refused with a named feature instead of being skipped. The remaining nine
+begin at `CREATE OR REPLACE TABLE ... range(DATE, DATE, INTERVAL 1 DAY)`, which needs temporal
+range and (later in the same file) `TIMETZ`, not the interval type.
+
+Two separate blockers sit behind those queries. The corpus generator splits expected values on
+all whitespace, so any value containing a space (every interval and timestamp average in
+`test_avg.test`) is recorded as several rows; that must be fixed in
+`scripts/generate_slt_corpus.py` before such a query can pass. And DuckDB's `AVG(INTERVAL)`
+does not use plain fieldwise truncation: `1 second / 3` comes back as `00:00:00.333334` and
+`1e6 microseconds / 6` as `166670`, a rounding rule that was measured but not derived.
 
 ## Do these next, in this order
 

@@ -30,14 +30,18 @@ test "sqllogictest: ingested files are classified" {
     println("SLTMISMATCH " + sample)
   }
   // Guards. These numbers are the point: the hand-written corpus says 61/61, and DuckDB's own
-  // test files say 65 of 161 judged. The gap is the honest measure of what is not implemented,
-  // and any change to it has to be deliberate. The move from 58/154 to 65/161 is the sequence
-  // work: `CREATE SEQUENCE` now passes and stops diverging, which makes the steps after it
-  // judgeable until the next unimplemented statement (an INTERVAL column type).
+  // test files say 75 of 173 judged. The gap is the honest measure of what is not implemented,
+  // and any change to it has to be deliberate. The move from 58/154 to 65/161 was the sequence
+  // work. The move from 65/161 (pass 65, mismatch 4, unsupported 92, skip 96) to 75/173 (pass
+  // 75, mismatch 4, unsupported 94, skip 84) is the INTERVAL increment: the interval table, its
+  // inserts and the PostgreSQL text forms now pass; two `AVG(INTERVAL)` queries are judged and
+  // refused explicitly instead of being skipped behind a diverged setup; and the remaining nine
+  // skips are the temporal-range CTAS (`CREATE OR REPLACE TABLE ... range(DATE, DATE, INTERVAL)`
+  // with TIMETZ later in the same file), not the INTERVAL type itself.
   inspect(
     report.passed,
     content=(
-      #|65
+      #|75
     ),
   )
   inspect(
@@ -49,13 +53,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|92
+      #|94
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|96
+      #|84
     ),
   )
   println(
