@@ -61,6 +61,25 @@ So item 9's remaining value is correctness under a memory budget, not throughput
 starts it expecting a speedup will measure no change and conclude it failed, exactly as three
 earlier LIMIT attempts did for a different reason.
 
+### Where the scan cost actually goes
+
+`where a > 50000` over 100 000 rows costs about 7 ms, which is ~70 ns per row. The loop that
+fills the columns is not the whole story: the data is converted **twice**.
+
+```
+table.rows : Array[Array[Scalar]]        the stored form
+  -> Array[Array[Scalar]]                transposed copy in materialise_source
+  -> Column (typed FixedArray)           via column_from_scalars
+```
+
+The intermediate copy exists only because `Relation::from_columns` takes scalars and converts.
+Building each typed column directly from `table.rows` would remove one full pass and one temporary.
+
+The cost is that it means writing a per-type transpose (`Int32`, `Int64`, `Double`, `Bool`,
+`Varchar`, `HugeInt`, `Decimal`, temporal) where `column_from_scalars` already encodes those
+cases once. Duplicating them is how two type-switch tables drift apart, so do it by extracting the
+fill logic from `column_from_scalars` rather than writing a second copy.
+
 ## Do these next, in this order
 
 1. **Resumable scan.** The bounded filter re-reads overlapping prefixes because the scan cannot
