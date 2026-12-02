@@ -225,10 +225,27 @@ test "sqllogictest: ingested files are classified" {
   // range still refuses DATE/INTERVAL arguments because temporal columns are P3. The
   // `range()` bucket therefore fell from 2 to 1 without a case changing bucket total; the
   // feature list moved one step to `CASE branches of different types`.
+  //
+  // THE MOVE TO 912/1967 (pass 912, mismatch 0, unsupported 1055, skip 946, 2913 steps) IS THE
+  // SECOND UPSTREAM-CORPUS EXPANSION: 63 additional DuckDB v2.0.1 files. The 68 files that the
+  // first round rejected were re-audited, and the candidate directories were scanned for files
+  // that had never been audited at all; 156 candidates were run through the current engine.
+  // Sixty-three of them now have mismatch 0 and at least one passing step, so they are ingested
+  // through the same generator and the same provenance/cumulative guards. They add 553 passes,
+  // 1041 honest refusals and 852 skips. The ratio moves from 359/373 (96.2%) to 912/1967
+  // (46.4%) because the new files are DuckDB's own tests of features this engine has not
+  // implemented -- HUGEINT/UHUGEINT arithmetic, DECIMAL promotion, interval parsing, the string
+  // function family -- and a refusal is not a pass. Nothing was relabelled and mismatch is still
+  // 0: every one of the 267 mismatching steps found by the audit is a defect and every
+  // mismatching file stayed out.
+  //
+  // The BOOLEAN cell rule is part of the measurement: DuckDB's runner compares a BOOLEAN result
+  // by value (1/0, also accepting true/false) rather than by spelling, so a correct boolean
+  // answer is no longer reported as a mismatch.
   inspect(
     report.passed,
     content=(
-      #|359
+      #|912
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -248,13 +265,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|14
+      #|1055
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|94
+      #|946
     ),
   )
   println(
@@ -318,4 +335,41 @@ test "sqllogictest: DOUBLE columns render with DuckDB's text" {
       }
     Err(error) => fail(error.message())
   }
+}
+
+///|
+/// DuckDB'\''s own SQLLogicTest runner compares a BOOLEAN result by value, not by spelling.
+///
+/// It renders the result as "1"/"0" and accepts "true"/"1" or "false"/"0" on the expected side
+/// (test/sqlite/result_helper.cpp). This engine renders "true"/"false"; without the rule a
+/// file whose expectations are numeric would be called wrong for a correct answer.
+test "sqllogictest: BOOLEAN cells compare by value, not spelling" {
+  inspect(slt_boolean_cell_matches("true", "1"), content="true")
+  inspect(slt_boolean_cell_matches("true", "TRUE"), content="true")
+  inspect(slt_boolean_cell_matches("true", "true"), content="true")
+  inspect(slt_boolean_cell_matches("false", "0"), content="true")
+  inspect(slt_boolean_cell_matches("false", "False"), content="true")
+  inspect(slt_boolean_cell_matches("false", "false"), content="true")
+  // Anything else is still a mismatch: the rule is an equivalence, not a wildcard.
+  inspect(slt_boolean_cell_matches("true", "0"), content="false")
+  inspect(slt_boolean_cell_matches("false", "13"), content="false")
+  inspect(slt_boolean_cell_matches("true", "yes"), content="false")
+  // End to end: an upstream file that writes 0 for a BOOLEAN column passes, and a VARCHAR
+  // cell that happens to read "true" does not get the boolean rule.
+  let report = SltReport::new()
+  let file : SltFile = {
+    name: "boolean.test",
+    steps: [
+      Query("SELECT 1 <> 1", "I", [["0"]]),
+      Query("SELECT 1 <> 0", "I", [["1"]]),
+      Query("SELECT '1'", "T", [["true"]]),
+    ],
+  }
+  run_slt_file(file, report)
+  inspect(report.passed, content="2")
+  inspect(report.mismatched, content="1")
+  inspect(
+    report.samples[0],
+    content="SELECT '1': row 1 column 1 expected true, got 1",
+  )
 }

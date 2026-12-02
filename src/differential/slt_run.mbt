@@ -157,6 +157,25 @@ fn normalise_float_text(cell : String) -> String {
 }
 
 ///|
+/// Whether an actual BOOLEAN cell matches an expected SQLLogicTest cell.
+///
+/// DuckDB's own runner does not compare a BOOLEAN result as text: it converts the value to
+/// "1"/"0", lowercases the expected cell, and accepts "true"/"1" for true and "false"/"0" for
+/// false (test/sqlite/result_helper.cpp). Comparing the spelling exactly made a correct
+/// boolean answer a mismatch. The rule is restricted to cells whose actual value IS a boolean,
+/// so a VARCHAR '1' is still compared as text.
+fn slt_boolean_cell_matches(actual : String, expected : String) -> Bool {
+  let want = expected.to_lower()
+  if actual == "true" {
+    want == "true" || want == "1"
+  } else if actual == "false" {
+    want == "false" || want == "0"
+  } else {
+    false
+  }
+}
+
+///|
 /// A double to exactly three decimal places, half away from zero, matching SQLLogicTest's `R`.
 fn format_three_decimals(value : Double) -> String {
   let negative = value < 0.0
@@ -246,9 +265,14 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
               }
             Ok(output) => {
               let actual : Array[Array[String]] = []
+              // One flag per actual cell: TRUE when the engine produced a BOOLEAN value. The
+              // comparator needs the type because SQLLogicTest compares BOOLEAN cells
+              // differently from text cells (see slt_boolean_cell_matches).
+              let actual_bool : Array[Array[Bool]] = []
               for chunk in output.chunks {
                 for r = 0; r < chunk.row_count; r = r + 1 {
                   let row : Array[String] = []
+                  let bool_row : Array[Bool] = []
                   for c = 0; c < chunk.columns.length(); c = c + 1 {
                     // One character per column in the type string.
                     let type_char = if c < types.length() {
@@ -257,10 +281,14 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                     } else {
                       "I"
                     }
-                    let rendered = slt_render_typed(
-                      chunk.value_at(r, c),
-                      type_char,
+                    let value = chunk.value_at(r, c)
+                    bool_row.push(
+                      match value {
+                        @engine.Scalar::Bool(_) => true
+                        _ => false
+                      },
                     )
+                    let rendered = slt_render_typed(value, type_char)
                     // `R` means "compare as a float rounded to three decimals", and it has to
                     // apply to THIS side too. Normalising only the expected text made `24` and
                     // `24.000` disagree for the same value.
@@ -274,6 +302,7 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                     )
                   }
                   actual.push(row)
+                  actual_bool.push(bool_row)
                 }
               }
               // SQLLogicTest's `R` means "compare as floats rounded to three decimals", applied
@@ -314,7 +343,17 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                   } else {
                     for c = 0; c < normalised[i].length(); c = c + 1 {
                       if actual[i][c] != normalised[i][c] {
-                        same = false
+                        // A BOOLEAN cell is compared by value, not by spelling: DuckDB's own
+                        // SQLLogicTest runner renders it as 1/0 and accepts true/false/1/0 on
+                        // the expected side (test/sqlite/result_helper.cpp). Comparing the
+                        // text exactly made a correct boolean answer a mismatch.
+                        if !(actual_bool[i][c] &&
+                          slt_boolean_cell_matches(
+                            actual[i][c],
+                            normalised[i][c],
+                          )) {
+                          same = false
+                        }
                       }
                     }
                   }
@@ -328,7 +367,13 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                   for i = 0; i < normalised.length() && !reported; i = i + 1 {
                     if actual[i].length() == normalised[i].length() {
                       for c = 0; c < normalised[i].length(); c = c + 1 {
-                        if !reported && actual[i][c] != normalised[i][c] {
+                        if !reported &&
+                          actual[i][c] != normalised[i][c] &&
+                          !(actual_bool[i][c] &&
+                          slt_boolean_cell_matches(
+                            actual[i][c],
+                            normalised[i][c],
+                          )) {
                           detail = sql +
                             ": row " +
                             (i + 1).to_string() +

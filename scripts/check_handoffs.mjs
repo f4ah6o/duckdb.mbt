@@ -40,6 +40,19 @@ const strip = (path) =>
     .trim()
     .replace(/;\s*$/, "");
 
+// A handoff whose upstream case is "this query must be rejected" carries
+// `-- expect: error` in its script and the literal text ERROR in its .expected file. It is
+// verified differently from a value handoff: the pinned oracle must reject the query, and the
+// engine must reject it with a semantic error -- not by refusing to implement the construct
+// (NOT_SUPPORTED) and not with an internal failure. Treating a refusal as the expected error
+// would let the handoff flip to passing while the defect is still there.
+const expectError = (path) =>
+  readFileSync(path, "utf8")
+    .split("\n")
+    .some((line) => line.trim() === "-- expect: error");
+
+const engineSemanticError = /^ERROR \[(conversion|invalid_input|binder|catalog)\]/;
+
 const instance = await DuckDBInstance.create(":memory:");
 const oracleFailures = [];
 const engineFailures = [];
@@ -51,6 +64,51 @@ for (const file of files) {
   const expectedPath = file.replace(/\.sql$/, ".expected");
   const expected = readFileSync(expectedPath, "utf8").trimEnd();
   const connection = await instance.connect();
+  const wantsError = expectError(file);
+  if (wantsError) {
+    if (expected !== "ERROR") {
+      oracleFailures.push(file + ": an error handoff must record ERROR as its expectation");
+      connection.closeSync();
+      continue;
+    }
+    let oracleRejected = false;
+    try {
+      const result = await connection.run(
+        `SELECT COLUMNS(*)::VARCHAR FROM (${sql}) t`,
+      );
+      await result.getRows();
+    } catch {
+      oracleRejected = true;
+    } finally {
+      connection.closeSync();
+    }
+    if (!oracleRejected) {
+      oracleFailures.push(file + ": DuckDB 2.0.1 accepted a query the handoff says it rejects");
+      continue;
+    }
+    console.log(`oracle ok ${file}`);
+    let engine;
+    try {
+      engine = execFileSync(
+        "moon",
+        ["run", "--target", "native", "src/cmd/handoff", "--", sql],
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+      ).trimEnd();
+    } catch (error) {
+      engine = "ERROR [runner] " + String(error.stderr || error.message).trim();
+    }
+    if (engineSemanticError.test(engine)) {
+      console.log(`engine ok ${file}`);
+    } else {
+      const report = `${file}: expected a semantic error, engine got\n${engine}`;
+      if (file.startsWith(fixedDir + "/")) {
+        engineFailures.push(report);
+      } else {
+        openFailures.push(report);
+      }
+    }
+    continue;
+  }
   try {
     const result = await connection.run(`SELECT COLUMNS(*)::VARCHAR FROM (${sql}) t`);
     const rows = await result.getRows();

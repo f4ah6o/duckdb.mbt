@@ -33,6 +33,16 @@ entries: a mismatch is a defect, and the corpus rule says mismatch must stay 0, 
 defect may be hidden. The rest are refused steps that are already in the corpus as UNSUPPORTED
 backlog; they appear here because a refusal should come with a runnable target.
 
+## Handoffs for a query DuckDB rejects
+
+An upstream case can also be a step that must *fail*: an overflowing integer addition, a CAST
+that does not fit, an ORDER BY literal with no effect. Such a handoff puts `-- expect: error` in
+its script and the literal text `ERROR` in its `.expected` file. The checker verifies the other
+direction: DuckDB 2.0.1 must reject the query, and this engine must reject it with a semantic
+error (`conversion`, `invalid_input`, `binder` or `catalog`). A `not_supported` refusal does
+**not** satisfy an error handoff, because refusing to implement the construct is not the same
+answer as rejecting an invalid value.
+
 ## Provenance
 
 | Field | Value |

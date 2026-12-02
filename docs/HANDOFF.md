@@ -827,3 +827,87 @@ the ingested set, into standalone SQL plus the exact output the pinned DuckDB 2.
 
 Nothing here changes the recorded regression corpus in `tests/differential/`; the two metrics
 are reported side by side in `CONFORMANCE.md` and neither is allowed to move the other.
+
+## Upstream corpus: second expansion (2026-12-02)
+
+Round 1 rejected 68 candidate files because they exposed 159 mismatching steps. Those files were
+re-audited against the current engine, together with 88 candidate files in the same directories
+that no round-1 audit had covered (156 in all; the list is
+`tests/sqllogictest/audit-round2.txt`). The audit is reproducible:
+
+```
+python3 scripts/audit_slt_candidates.py --upstream-root <duckdb v2.0.1 checkout> \
+    --list tests/sqllogictest/audit-round2.txt --results /tmp/audit-round2
+```
+
+It copies the module to a throwaway directory (so it cannot touch the shared `_build/`),
+generates its corpus with `scripts/generate_slt_corpus.py`'s own parser, and exits non-zero when
+any candidate mismatches. A candidate is only ingested when the audit reports `mismatch=0` and at
+least one PASS; a file with nothing but refusals and skips adds no passing evidence.
+
+| Outcome | Files |
+|---|---|
+| re-audited | 156 |
+| ingested (mismatch 0, >= 1 PASS) | 63 |
+| clean but no PASS (nothing to evidence) | 27 |
+| still mismatching (excluded) | 66 |
+
+Of the 68 previously rejected files, 20 now audit clean (13 ingested) and 48 still have a
+mismatch (117 steps). The 88 newly audited files add 70 clean files (50 ingested) and 18
+mismatching ones (150 steps). Every one of the 267 mismatching steps stays out of the corpus;
+each is either a new handoff under `docs/handoffs/` or named below as a defect the current
+handoff format cannot express.
+
+| Metric | Before (41 files) | After (104 files) |
+|---|---|---|
+| SQLLogicTest judged | 373 | 1967 |
+| PASS | 359 | 912 |
+| MISMATCH | 0 | 0 |
+| UNSUPPORTED | 14 | 1055 |
+| SKIP | 94 | 946 |
+| Compatibility (PASS / judged) | 96.2% | 46.4% |
+| Execution (judged / steps) | 79.9% | 67.5% |
+| Recorded regression corpus | 71/71 | 71/71 |
+
+The compatibility drop is the honest measurement of what DuckDB's own tests exercise beyond the
+curated set: 1041 newly judged steps are refused, because this engine does not implement
+UHUGEINT/BIGNUM, DECIMAL promotion and range checks, interval parsing, most of the string and
+regex function family, or SQL-standard aliasing and pseudocolumns. A refusal is not a pass, and
+the new files were not filtered by their refusal count. The fixed regression corpus is untouched
+and stays 71/71 on js, wasm-gc, wasm and native.
+
+Twenty-eight handoffs were added (`10-*` through `37-*`), each recorded from DuckDB 2.0.1:
+GROUP BY ALL, select-list alias in WHERE, NULL arithmetic, implicit comparison coercion,
+VARCHAR ordering, CASE truthiness, `replace` over all occurrences, Unicode case and grapheme
+length, MIN over VARCHAR, AVG over DATE, HUGEINT cast and rendering, UHUGEINT literals, INTERVAL
+parsing and ordering, LIST ordering, DECIMAL promotion, FLOAT/DOUBLE text, VALUES list
+inference, COALESCE short-circuiting, `abs(-0.0)`, and eight queries DuckDB rejects but this
+engine accepts (integer arithmetic overflow, minimum / -1, CAST range, DECIMAL range, ORDER BY
+non-ordinal literal, fractional exponent cast, unary plus on VARCHAR, mixed concat types). The
+last eight use a new `-- expect: error` handoff form: the checker verifies that the oracle
+rejects the query and that the engine rejects it with a semantic error, not with a
+`not_supported` refusal.
+
+Four defect classes are not representable as handoffs and are recorded here instead:
+
+- **`rowid`.** DuckDB exposes `rowid` only on a base table, and a handoff is one query; the
+  four upstream files that use it (`coalesce_rowid.test`, `test_is_null.test`,
+  `test_least_greatest.test`, `test_scalar_executor.test`) stay out.
+- **INSERT validation.** A column-count mismatch and the `DEFAULT` keyword are statement
+  errors, not a value query (`test_insert_invalid.test`, `test_big_insert.test`,
+  `test_simple_projection.test`).
+- **Exact-text equality on numerically equal DECIMAL/FLOAT output.** DuckDB's runner compares a
+  numeric result by value, so it accepts `100` for `100.000`; this corpus compares `I` columns
+  as exact text, so rows the oracle prints as `100.000` against an upstream `100` stay out. Some
+  of the 47 remaining mismatches in `cast_to_decimal.test` are that text difference; the file
+  also has genuine range errors, so it is not ingestable either way. This is the documented
+  exact-text rule, not an engine answer, and no expectation was relaxed to hide it.
+- **Aggregate typing and the `ALL` quantifier.** `AVG` over VARCHAR/BOOLEAN/DATE must be a
+  binder error, `SUM(DATE)` must be an error, and `MAX(ALL x)` must parse; the files that mix
+  these with a genuine wrong answer (`test_aggregate_types.test`,
+  `test_aggregate_types_scalar.test`, `signed_cast_repro.test`) stay out.
+
+The audit also corrected one measurement rule: a BOOLEAN result is compared as a value (`1`/`0`
+and `true`/`false` are the same answer), matching DuckDB's own runner
+(`test/sqlite/result_helper.cpp`). Eight false mismatches disappeared; no file became ingestable
+because of it, so it did not move the corpus. The whitebox test pins the rule.
