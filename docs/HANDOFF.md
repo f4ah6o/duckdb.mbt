@@ -96,6 +96,25 @@ the fix ships with tests rather than alone.
 this is a real gap, pinned by a test so the boundary is visible. It also blocks the only query
 shape that would verify promotion end to end.
 
+## Attempted and reverted: `coerce_pair` in the binder
+
+After fixing promotion, inserting casts between mixed-type operands was tried and **reverted**.
+
+The change was small -- cast each operand to `promote_numeric(lt, rt)` when the types differ --
+and it broke a corpus case immediately:
+
+```
+case 'compare_int_double': result vs error (expected a result set, actual not_supported)
+```
+
+The query is `select 1 < 2.5 as a`. Casting the integer literal to `Double` should be trivial,
+so the `not_supported` comes from somewhere the obvious reading does not explain. **Root cause
+not yet isolated.** Do not re-land this until it is: a binder that inserts casts the evaluator
+cannot execute turns working queries into errors, which is worse than a per-row coercion.
+
+The lesson is the same one the LIMIT work taught: the change that looks like plumbing depends on
+something underneath it, and the corpus finds out in one run.
+
 ## Trap: do not reuse `promote_numeric` for binder-side coercion
 
 Item 7 needs the binder to insert implicit casts between mixed-type operands. The obvious
