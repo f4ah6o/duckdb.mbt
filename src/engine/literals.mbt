@@ -46,6 +46,10 @@ pub fn logical_type_from_keyword(word : String) -> LogicalType? {
     "time_ns" => Some(TimeNs)
     "timetz" => Some(TimeTz)
     "interval" => Some(Interval)
+    // VARIANT is DuckDB's dynamically typed value. The TYPE is now parsed because the value
+    // rules exist (cast in and out, typed comparison, field access, STATS); see
+    // variant_value.mbt. It was previously refused as a type name this engine did not have.
+    "variant" => Some(Variant)
     _ => None
   }
 }
@@ -82,7 +86,6 @@ pub fn logical_type_is_supported(t : LogicalType) -> Bool {
 /// absent here.
 fn unimplemented_duckdb_type_name(word : String) -> String? {
   match word.to_lower() {
-    "variant" => Some("VARIANT")
     // JSON is backed by VARCHAR in 2.0.1 but is still a separate logical type there
     // (typeof(NULL::JSON) is JSON), so it is unimplemented rather than silently VARCHAR.
     "json" => Some("JSON")

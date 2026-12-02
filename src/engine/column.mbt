@@ -682,9 +682,9 @@ fn append_growable(
           }
         }),
       )
-    // A VARIANT column only ever grows with VARIANT values: the cast that would put another
-    // type into one is refused, and a value whose variant does not match its column is stored
-    // as NULL rather than relabelled.
+    // A VARIANT column only ever grows with VARIANT values: a cast into it wraps the value, so
+    // the column never receives a bare scalar, and a value whose variant does not match its
+    // column is stored as NULL rather than relabelled.
     Variant(a) =>
       ColumnData::Variant(
         Array::makei(total, fn(i) {

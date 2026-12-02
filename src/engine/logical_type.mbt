@@ -134,11 +134,13 @@ pub(all) enum LogicalType {
   /// SQL VARIANT: DuckDB's dynamically typed value, whose run-time type is part of the VALUE
   /// rather than of this type.
   ///
-  /// This engine has the type only as far as `STATS(expr)` needs it: a VARIANT column holds a
-  /// `Scalar::Variant` and every field read returns another VARIANT. There is no CAST to or from
-  /// VARIANT and no comparison over one; both are refused by name rather than approximated,
-  /// because DuckDB's variant representation (a typed tag plus shredded sub-values) is not
-  /// modelled here.
+  /// A VARIANT column holds a `Scalar::Variant`, every field read returns another VARIANT, and
+  /// the value crosses the type system the way DuckDB's does: a cast in encodes any value, a cast
+  /// out converts the carried value (or renders it for VARCHAR), and two variants compare through
+  /// DuckDB's variant order -- a type rank first, the value second. The rules live in
+  /// variant_value.mbt; what is NOT modelled is DuckDB's shredded sub-value representation, so a
+  /// variant of a LIST/STRUCT does not remember its children's SQL types and the casts that need
+  /// them are refused by name.
   Variant
   /// The type of the untyped NULL literal.
   Null

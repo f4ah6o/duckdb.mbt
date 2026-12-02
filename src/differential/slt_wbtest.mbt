@@ -851,6 +851,40 @@ test "sqllogictest: ingested files are classified" {
   // targets have no zone database and the corpus's own zone-aware expectations are recorded
   // with +00. `SET TimeZone` is refused by name rather than accepted and ignored. Nothing
   // moved from PASS to UNSUPPORTED or to SKIP: skip stayed 994 and mismatch stayed 0.
+
+  // THE MOVE TO 2527/2611 (pass 2527, mismatch 0, unsupported 84, skip 970, total 3581) IS THE
+  // VARIANT VALUE, on a base measured at e9f1963 (pass 2522, mismatch 0, unsupported 89, skip
+  // 970). ONLY ONE FILE MOVES, and it moves by exactly the five steps that are VARIANT values
+  // rather than VARIANT statistics: variant_cast_stats.test 5/0/14 -> 10/0/9.
+  //  - The five are `m::VARIANT = 50::BIGINT::VARIANT`, the 5000 and >90 forms beside it, and
+  //    the two `(o::VARIANT).a::BIGINT` comparisons. They need a cast in (BIGINT and STRUCT
+  //    encode to a variant), a field read, a typed comparison over two variants, and a cast
+  //    back out; the engine had the type, the display and the field read, and the value rules
+  //    landed in variant_value.mbt, pinned against the 2.0.1 oracle by variant_value_wbtest.mbt.
+  //    The comparison is DuckDB's own variant order -- a TYPE RANK first (BOOLEAN < NUMBER <
+  //    REAL < VARCHAR < ... < ARRAY < OBJECT < a nested NULL) and the value second -- so the
+  //    engine answers the corpus's BIGINT = BIGINT case without inventing a numeric coercion
+  //    that would also make `1::VARIANT = 1::DOUBLE::VARIANT` true (the oracle answers false).
+  //  - The nine that stay UNSUPPORTED are the STATS over a `::VARIANT` cast: eight of them ask
+  //    for a variant's SHREDDING statistics (shredding_state, fully_shredded.stats.min, ...) and
+  //    one is `stats(MAP {'k': n}::VARIANT)`, which is refused earlier by the MAP type. Those
+  //    eight used to be the parser's `type: VARIANT` refusal and are now refused where the
+  //    real gap is: seven as `scalar function: STATS over a non-constant expression` and one --
+  //    `stats((l::VARIANT)[1])` -- as `scalar function: list index over VARIANT`, because the
+  //    index has DuckDB's variant-specific errors (0 is a binder error, a negative index an
+  //    invalid-input error) rather than the plain LIST rule. The bucket census moves with them:
+  //    `type: VARIANT` 13 -> 0, `STATS over a non-constant` 6 -> 13, and a new one-case
+  //    `list index over VARIANT`.
+  //  - NO PASS BECAME UNSUPPORTED OR SKIP: unsupported fell by exactly the five new passes, and
+  //    skip (970) and mismatch (0) did not move. The recorder accepted the per-file row without
+  //    an --allow-pass-drop.
+  //  - The STATS-over-a-non-constant refusal is unchanged and is a decision, not an oversight:
+  //    DuckDB answers it from scan ZONEMAPs after filter propagation. Measured on 2.0.1 this
+  //    round: `stats(i) FROM ai WHERE i > 5` reports min 5 (the filter narrowed the zonemap),
+  //    and `stats(l[1])` over a LIST column reports the LIST's CHILD bounds 3..4 with
+  //    has_null true even when every element is 3 -- so answering them by scanning the rows
+  //    would be a wrong answer that looks right. Implementing the propagator is a separate
+  //    increment; the engine has no statistics of any kind to propagate.
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

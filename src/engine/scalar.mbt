@@ -102,11 +102,11 @@ pub(all) enum Scalar {
   Tuple(Array[Scalar])
   /// SQL VARIANT: a dynamically typed value.
   ///
-  /// The engine produces one only from `STATS(expr)`, which wraps the statistics it computed
-  /// for a constant expression. The wrapped value is a STRUCT whose fields are the statistics,
-  /// but the VARIANT is what makes the field set depend on the argument instead of on a fixed
-  /// schema. No cast to or from VARIANT exists, so a variant is only read by field access and
-  /// by rendering; both are implemented, everything else is refused by name.
+  /// The engine produces one from `STATS(expr)` (wrapping the statistics it computed for a
+  /// constant expression) and from any `value::VARIANT` cast. A STATS variant wraps a STRUCT
+  /// whose fields are the statistics, which is what makes the field set depend on the argument
+  /// instead of on a fixed schema; a cast variant wraps the value itself. Field access, rendering
+  /// and the value's own order are DuckDB's (variant_value.mbt).
   Variant(Scalar)
 }
 
@@ -222,16 +222,16 @@ fn list_element_string(value : Scalar) -> String {
     // A TUPLE element is positional and unquoted, so a list of tuples prints
     // [(1, 1), (2, 2)] -- the corpus's list_value_nested_lists.test value.
     Tuple(values) => tuple_display_string(values)
-    // A VARIANT element renders as the value it carries, with the variant's own object rule
-    // (sorted keys) applied by variant_display_string.
-    Variant(inner) => variant_display_string(inner)
+    // A VARIANT element renders as the value it carries, with the variant's own nested rule
+    // (sorted keys, quoted temporal elements) applied by variant_nested_string.
+    Variant(inner) => variant_nested_string(inner)
   }
 }
 
 ///|
 /// Render a TUPLE value the way DuckDB displays one: positionally, in field order, with the
-/// nested element rules of `list_element_string`, and a trailing comma when there is exactly one
-/// field (`ROW(1)::VARCHAR` is `(1,)` on 2.0.1).
+/// nested element rules of `list_element_string`, and a trailing comma when there is exactly
+/// one field (`ROW(1)::VARCHAR` is `(1,)` on 2.0.1).
 fn tuple_display_string(values : Array[Scalar]) -> String {
   let parts = values.map(fn(value) { list_element_string(value) })
   if parts.length() == 1 {
@@ -242,17 +242,35 @@ fn tuple_display_string(values : Array[Scalar]) -> String {
 }
 
 ///|
-/// Render a value the way DuckDB displays one INSIDE a VARIANT.
+/// Render a value the way DuckDB displays a VARIANT's value.
 ///
-/// A VARIANT's display is the underlying value's display with one rule of its own: an
-/// OBJECT'S KEYS ARE SORTED. Oracle-checked against 2.0.1: `{'b': 1, 'a': 2}::VARIANT` renders
-/// `{'a': 2, 'b': 1}`, while the same STRUCT value without the cast keeps declaration order; a
-/// nested object is sorted at every level and a list keeps its order. Scalars use the element
-/// rendering, which is also how DuckDB writes a value inside a list: a VARCHAR is bare unless
-/// it needs quoting, an INTERVAL is `1 year`, and a DOUBLE keeps its `.0`.
+/// Two rules make this its own renderer rather than the column renderer:
+///   * an OBJECT'S KEYS ARE SORTED. Oracle-checked against 2.0.1: `{'b': 1, 'a': 2}::VARIANT`
+///     renders `{'a': 2, 'b': 1}`, while the same STRUCT value without the cast keeps its
+///     declaration order; a nested object is sorted at every level and a list keeps its order;
+///   * a TOP-LEVEL temporal scalar is UNQUOTED while a NESTED one is quoted, which is the one
+///     place the top level and the element level disagree. Measured: TIMESTAMP
+///     '2020-01-01'::VARIANT renders `2020-01-01 00:00:00`, but ['2020-01-01 00:00:00']::VARIANT
+///     renders `['2020-01-01 00:00:00']` and {'a': TIMESTAMP '2020-01-01'}::VARIANT renders
+///     `{'a': '2020-01-01 00:00:00'}`. DATE stays unquoted at both levels.
 fn variant_display_string(value : Scalar) -> String {
   match value {
     Variant(inner) => variant_display_string(inner)
+    Struct(_) | List(_) => variant_nested_string(value)
+    // A top-level scalar keeps the plain column display: an unquoted TIMESTAMP, a bare VARCHAR,
+    // and a DOUBLE with its floating-point spelling.
+    other => other.to_duckdb_string()
+  }
+}
+
+///|
+/// Render one value NESTED inside a variant's list or object.
+///
+/// The element rules are DuckDB's list rules (an INTERVAL is `1 year`, a DOUBLE keeps its `.0`,
+/// a TIMESTAMP is quoted), applied at every depth.
+fn variant_nested_string(value : Scalar) -> String {
+  match value {
+    Variant(inner) => variant_nested_string(inner)
     Struct(fields) => {
       let names : Array[String] = fields.map(fn(field) {
         let (name, _) = field
@@ -266,13 +284,13 @@ fn variant_display_string(value : Scalar) -> String {
       order
       .map(fn(i) {
         let (name, field_value) = fields[i]
-        "'" + name + "': " + variant_display_string(field_value)
+        "'" + name + "': " + variant_nested_string(field_value)
       })
       .join(", ") +
       "}"
     }
     List(values) =>
-      "[" + values.map(fn(v) { variant_display_string(v) }).join(", ") + "]"
+      "[" + values.map(fn(v) { variant_nested_string(v) }).join(", ") + "]"
     other => list_element_string(other)
   }
 }

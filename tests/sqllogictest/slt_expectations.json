@@ -123,6 +123,6 @@
     {"name": "uhugeint_multiply.test", "pass": 31, "mismatch": 0, "unsupported": 0, "skip": 34},
     {"name": "union_aggregate.test", "pass": 7, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "union_order_by_expression.test", "pass": 9, "mismatch": 0, "unsupported": 1, "skip": 2},
-    {"name": "variant_cast_stats.test", "pass": 5, "mismatch": 0, "unsupported": 14, "skip": 0}
+    {"name": "variant_cast_stats.test", "pass": 10, "mismatch": 0, "unsupported": 9, "skip": 0}
   ]
 }

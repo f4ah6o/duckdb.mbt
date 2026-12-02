@@ -7,19 +7,44 @@
   "corpus": {
     "files": 123,
     "judged": 2635,
-    "pass": 2587,
+    "pass": 2592,
     "mismatch": 0,
-    "unsupported": 48,
+    "unsupported": 43,
     "skip": 946
   },
   "rootCauses": [
     {
-      "feature": "type: VARIANT",
+      "feature": "scalar function: STATS over a non-constant expression",
       "casesUnlocked": 13,
       "files": [
+        "list_stats.test",
         "variant_cast_stats.test"
       ],
       "cases": [
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        },
         {
           "file": "variant_cast_stats.test",
           "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT stats(n::VARIANT) s FROM t LIMIT 1);"
@@ -47,63 +72,6 @@
         {
           "file": "variant_cast_stats.test",
           "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((o::VARIANT).b) s FROM obj LIMIT 1);"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((l::VARIANT)[1]) s FROM obj LIMIT 1);"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT count(*) FROM big WHERE m::VARIANT = 50::BIGINT::VARIANT;"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT count(*) FROM big WHERE m::VARIANT = 5000::BIGINT::VARIANT;"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT count(*) FROM big WHERE m::VARIANT > 90::BIGINT::VARIANT;"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT count(*) FROM obj WHERE (o::VARIANT).a::BIGINT = 9999;"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT count(*) FROM obj WHERE (o::VARIANT).a::BIGINT = 25;"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: STATS over a non-constant expression",
-      "casesUnlocked": 6,
-      "files": [
-        "list_stats.test"
-      ],
-      "cases": [
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)"
-        },
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)"
-        },
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
-        },
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
-        },
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
-        },
-        {
-          "file": "list_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
         }
       ]
     },
@@ -377,6 +345,19 @@
         {
           "file": "list_value_nested_lists.test",
           "sql": "SELECT LIST_VALUE([1, 1], ['a', 'a'], [ROW(2, 2), ROW(3, 3)]);"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: list index over VARIANT",
+      "casesUnlocked": 1,
+      "files": [
+        "variant_cast_stats.test"
+      ],
+      "cases": [
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((l::VARIANT)[1]) s FROM obj LIMIT 1);"
         }
       ]
     },
