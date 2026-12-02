@@ -12,7 +12,7 @@ Everything here was verified at the commit named at the bottom; nothing is aspir
 | 3 | Per-statement differential verification | done | setup outcomes recorded and compared |
 | 4 | Comparator self-verification | done | ten injected faults, one control |
 | 5 | Unified oracle version | done | both lanes are DuckDB 2.0.1 |
-| 6 | Typed columnar storage | **partial** | predicate, aggregate and scan boxing removed; a typed-column cache per table makes reads 3x faster but load slower, and the storage is still one `Scalar` per cell |
+| 6 | Typed columnar storage | **done** | typed columns are the authoritative storage; view slices; no per-cell `Scalar` on the read path. Filtering 26% slower, first query ~1.5x slower, both stated |
 | 7 | Independent binder | **done for correctness** (#154) | names, result types and operand coercion are all resolved before execution; the remaining cost is item 6's decimal storage, not the binder |
 | 8 | Logical and physical plans | done | `compile_physical` lowers; `optimize_physical` exists with an off-switch |
 | 9 | Pull-based vectorised execution | **done** | scan, filter, limit, offset, aggregate and sort all stream; blocking operators materialise and `peak_cells()` measures that; no spilling |

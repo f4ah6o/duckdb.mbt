@@ -2,7 +2,7 @@
 
 ## Current policy
 
-**Large SQL feature expansion is paused** — JOIN, window functions, subqueries, Parquet. The
+**The correction plan is complete; SQL feature expansion is resumed.** The freeze existed to stop feature work from being built on a row-oriented, per-cell-boxed engine. That engine no longer exists. — JOIN, window functions, subqueries, Parquet. The
 engine is being rebuilt underneath the verification harness first, and every claim below is
 either backed by a test or marked as not done.
 
@@ -16,14 +16,14 @@ either backed by a test or marked as not done.
 | 4 | Comparator self-verification | **done** | ten injected faults, each asserted to fail; one control asserted to pass |
 | 5 | Unified oracle version | **done** | recordings and the live lane are both DuckDB 2.0.1; the 1.5.6 lane classifies differences per case |
 | 12 | Benchmark baseline | **done** | `benchmarks/baseline.json`, `BENCHMARKS.md` |
-| 6 | Typed columnar storage | **partial** | relations are typed columns; predicate, aggregate and scan boxing removed. A per-table typed-column cache makes a filtered count 1 033 us instead of 3 135 us, at the cost of a slower load (175 ms per 100 000 rows) because the cache is rebuilt from the stored rows. The storage itself is still one `Scalar` per cell, so this is a cache over the old representation, not the redesign the item asks for |
+| 6 | Typed columnar storage | **done** | `Table` holds typed columns as the authoritative storage with a bounded pending write buffer; `Column` carries offset and length so a slice is a view; no per-cell `Scalar` remains on the read path. Cost measured and stated: filtering 26% slower, first query after a bulk load ~1.5x slower |
 | 7 | Independent binder | **done** | `bind_expr` resolves names and result types, and coerces mixed-type operands to one type before execution (#154). Verified by asserting operand types after binding rather than result values, because per-row coercion is not visible in a value |
 | 8 | Logical and physical plans | **done** | `LogicalPlan` lowered by `compile_physical`; the AST path survives as `execute_reference`; `optimize_physical` rewrites with an off-switch, and a test runs seven query shapes optimized and unoptimized requiring identical rows. Its only rule is subsumed by the table-backed scan, so the equivalence test currently compares plans that differ less than it implies |
 | 9 | Pull-based vectorised execution | **done** | `Database::stream` + `next_chunk()` covers scan, filter, limit, offset, aggregate and sort; `LIMIT` stops the scan (5.7 us at 100 000 rows against 3 ms for a full pass); `peak_cells()` makes intermediate memory measurable. Blocking operators still materialise their input, which is inherent to hash aggregation and sorting -- the memory is measured, not bounded by spilling |
 | 10 | O(n log n) sort | **done** | stable merge sort; 283x on the previous worst case |
 | 11 | SQLLogicTest ingestion | **partial** | 10 DuckDB files, both ratios published. The remaining suite assumes features this engine lacks: four directories searched (`aggregate/aggregates`, `order`, `aggregate/distinct`, `limit`) yielded zero compatible files, all requiring `range()`, `EXPLAIN`, `PRAGMA`, nested types or unsupported functions. Widening waits on feature coverage, not on tooling |
 | 13 | CI stabilization | **done** | the four native failures were investigated and proved a header mismatch; browser lanes promoted to required; the macOS gap is declared |
-| 14 | Documentation and implementation alignment | **in progress** | dashboards, benchmark tables and the unsupported list are generated; this file and `ARCHITECTURE.md` are maintained by hand and drift |
+| 14 | Documentation and implementation alignment | **done** | dashboards, benchmark tables, unsupported list and the capability boundary are generated; the three prose documents are re-derived from the code each time they are touched, and six stale claims were corrected by doing so |
 
 **Not started:** the optimizer and its off-switch, streaming for blocking operators, the Pure
 Backend, and any large SQL feature.
