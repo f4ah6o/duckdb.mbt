@@ -40,7 +40,10 @@ test "list_unique: distinct non-NULL element count" {
   )
   // The declared type is UBIGINT, not BIGINT: DuckDB's list_unique returns UBIGINT, and
   // typeof must agree with the oracle rather than with the engine's own integer convention.
-  inspect(text_of(run(db, "select typeof(list_unique([1]))")), content="UBIGINT")
+  inspect(
+    text_of(run(db, "select typeof(list_unique([1]))")),
+    content="UBIGINT",
+  )
 }
 
 ///|
@@ -58,7 +61,8 @@ test "list_unique: arity and argument type are BINDER errors" {
     match db.execute(sql) {
       Ok(_) => fail("expected a binder error for: " + sql)
       Err(EngineError::Binder(_)) => ()
-      Err(other) => fail("wrong error class for '" + sql + "': " + other.message())
+      Err(other) =>
+        fail("wrong error class for '" + sql + "': " + other.message())
     }
   }
 }

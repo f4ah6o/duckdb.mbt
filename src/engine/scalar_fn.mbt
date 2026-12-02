@@ -42,6 +42,10 @@ fn missing_scalar_feature(name : String) -> String {
     // evaluation with the generic key. It is its own root cause: round(x, precision) is the
     // form the corpus asks for, and the single-argument form is not implemented either.
     "round" => "scalar function: round/precision"
+    // HASH is refused by name rather than answered with *a* 64-bit hash. DuckDB's value is its
+    // own algorithm over the value's bytes and, for a nested type, a fold over its children's
+    // hashes; a different hash under the same name would be a wrong value.
+    "hash" => "scalar function: hash"
     "bar" => "scalar function: bar"
     // COS is implemented for the numeric arguments DuckDB auto-casts to DOUBLE; the one
     // remaining gap is a VARCHAR argument, which DuckDB binds and then converts (a conversion
@@ -98,6 +102,13 @@ fn missing_scalar_detail(name : String) -> String {
       "TRY(expr) needs error interception on a sub-expression; this engine has no such node"
     "to_aggregate_state" =>
       "to_aggregate_state produces an aggregate state value; this engine has no state type"
+    // The observed values are kept as evidence for whoever has the 2.0.1 source: hash(NULL) is
+    // 13787848793156543929 (= 0xbf58476d1ce4e5b9) for every type; hash(0) and hash(0.0) are 0;
+    // hash([1]) equals hash(1) and is 4717996019076358352; hash([]) equals hash(NULL);
+    // hash([1, 2]) is 6530802887144669425 and hash([1, 2, 3]) is 12722334483198565868. A fold
+    // that matches these ten numbers is still not the algorithm, so none of it is shipped.
+    "hash" =>
+      "hash(x) is DuckDB's own 64-bit hash (murmur-style over the value's bytes, folding the children of a LIST or STRUCT); reproducing it from observed values alone would be guessing, and a merely different hash is a wrong value"
     "map" =>
       "MAP(...) constructs DuckDB's MAP type; this engine has no map type, and a LIST of key/value pairs is a different value"
     _ => name + " is not implemented"

@@ -5,6 +5,7 @@
 /// BIND TIME with "Cannot concatenate types INTEGER[], INTEGER[] and VARCHAR - an explicit cast
 /// is required". The corpus marks that step `statement error`, so classifying the rejection as
 /// Binder is what makes the step a pass; a NotSupported would be a refusal instead.
+
 ///|
 /// Render one statement's result, joining cells with `|`, or its error category.
 fn concat_list_run(db : Database, sql : String) -> String {
@@ -29,12 +30,19 @@ fn concat_list_run(db : Database, sql : String) -> String {
     Err(error) => "ERROR[" + error.category().name() + "]"
   }
 }
+
 ///|
 test "concat: a LIST argument is a BINDER error" {
   let db = Database::new()
   // The corpus step, and the one-list variant, are both rejected by the binder.
-  inspect(concat_list_run(db, "select concat([42], [84], 'str')"), content="ERROR[binder]")
-  inspect(concat_list_run(db, "select concat([42], 'x')"), content="ERROR[binder]")
+  inspect(
+    concat_list_run(db, "select concat([42], [84], 'str')"),
+    content="ERROR[binder]",
+  )
+  inspect(
+    concat_list_run(db, "select concat([42], 'x')"),
+    content="ERROR[binder]",
+  )
   // The rest of concat keeps working: NULL arguments are ignored and a non-string scalar
   // contributes its DuckDB display text (oracle: concat('a', NULL, 1) is 'a1').
   inspect(concat_list_run(db, "select concat('a', NULL, 1)"), content="a1")

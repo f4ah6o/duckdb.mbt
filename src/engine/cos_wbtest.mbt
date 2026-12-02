@@ -11,6 +11,7 @@
 /// `test_hugeint_auto_cast.test` records 0.862318872287684, which is one ulp ABOVE the value
 /// the oracle computes; that substitution is audited in
 /// tests/sqllogictest/oracle_text_overrides.json, not hidden here.
+
 ///|
 /// Run one statement and render its result as canonical text, or its error category.
 fn cos_run(db : Database, sql : String) -> String {
@@ -35,6 +36,7 @@ fn cos_run(db : Database, sql : String) -> String {
     Err(error) => "ERROR[" + error.category().name() + "]"
   }
 }
+
 ///|
 test "cos: the corpus value and the auto-cast sources agree with 2.0.1" {
   let db = Database::new()
@@ -42,7 +44,10 @@ test "cos: the corpus value and the auto-cast sources agree with 2.0.1" {
   // exactly 100.0 in both 128-bit types, so no precision is lost before the call.
   inspect(cos_run(db, "select cos(100)"), content="0.8623188722876839")
   inspect(cos_run(db, "select cos(100::HUGEINT)"), content="0.8623188722876839")
-  inspect(cos_run(db, "select cos(100::UHUGEINT)"), content="0.8623188722876839")
+  inspect(
+    cos_run(db, "select cos(100::UHUGEINT)"),
+    content="0.8623188722876839",
+  )
   inspect(cos_run(db, "select cos(0)"), content="1.0")
   inspect(cos_run(db, "select cos(-1)"), content="0.5403023058681398")
   // An untyped NULL is the DOUBLE overload with a NULL value, not a wrong type.
@@ -50,6 +55,7 @@ test "cos: the corpus value and the auto-cast sources agree with 2.0.1" {
   inspect(cos_run(db, "select typeof(cos(1))"), content="DOUBLE")
   inspect(cos_run(db, "select typeof(cos(NULL))"), content="DOUBLE")
 }
+
 ///|
 test "cos: a wrong arity or a non-numeric type is a BINDER error" {
   let db = Database::new()
