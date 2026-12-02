@@ -282,7 +282,8 @@ fn parse_decimal_text(text : String) -> (@big.BigInt, Int32)? {
 /// CAST a string to a BIGINT exactly, using DuckDB's numeric-string grammar.
 ///
 /// `CAST('1e1' AS INTEGER)` is 10: the exponent and a fractional part are accepted, and the
-/// value is rounded half away from zero, the same rule the DOUBLE source uses.
+/// value is rounded half away from zero. A DOUBLE/FLOAT source differs deliberately: that
+/// path rounds half to even, which is what DuckDB's CAST does for a binary source.
 fn string_to_int64(text : String) -> Int64? {
   match try_parse_int64(text.trim().to_owned()) {
     Some(value) => Some(value)
@@ -362,8 +363,11 @@ fn integer_range_checked(
 }
 
 ///|
-/// Round half away from zero, which is what DuckDB's DOUBLE/FLOAT to integer CAST does
+/// Round half away from zero, used by the numeric-STRING to integer path
 /// (oracle-checked: 2.9 -> 3, -2.9 -> -3, 2.5 -> 3, -2.5 -> -3, 2.4 -> 2).
+///
+/// A DOUBLE/FLOAT source does NOT use this rule: it rounds half to even
+/// (2.5 -> 2, 3.5 -> 4, -2.5 -> -2), pinned by "cast: double to integer rounds half to even".
 ///
 /// Truncation would be wrong here, so the behaviour is implemented explicitly rather
 /// than relying on any library tie-breaking rule.
