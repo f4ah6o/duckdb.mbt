@@ -369,3 +369,22 @@ What would actually help, in order of honesty:
 
 Both are structural. Neither is a fast path bolted onto the cast, which two attempts assumed and
 the measurement refused.
+## After filling typed columns directly and counting without gathering
+
+Two changes, each removing a pass the query did not need:
+
+1. a table read converted every cell three times (intermediate `Array[Scalar]`, validity scan,
+   typed fill); integer, float and boolean columns now fill directly from the stored rows,
+   computing validity as they go
+2. `count(*) WHERE ...` gathered the surviving rows into fresh columns so the aggregate could
+   count them and discard them; it now counts the mask
+
+| 100 000 rows, native | Before | After |
+|---|---|---|
+| `count(*) WHERE a > 50000` | 7 084 us | **4 136 us** |
+| `count(*) WHERE a % 3 = 0` | 8 922 us | **5 808 us** |
+
+41% and 35%. The remaining cost is the stored form itself: `Table.rows` is
+`Array[Array[Scalar]]`, so reading a cell is a pointer chase and a variant match. That is item 6's
+real work, and no loop restructuring reaches it -- the two changes above removed what could be
+removed around it.
