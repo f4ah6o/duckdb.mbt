@@ -144,6 +144,12 @@ test "sqllogictest: ingested files are classified" {
   // query pass (96), and the window query behind it is now judged and refused as
   // "parse: expected )" instead of being skipped: the refusal count is unchanged at 16, but
   // two steps moved from skip to pass and one from skip to a named refusal.
+  //
+  // The move to 175/190 (pass 175, mismatch 0, unsupported 15, skip 67) is ordered floating SUM:
+  // `sum(x ORDER BY k)` now folds the group in that order instead of being refused, so
+  // test_sum.test's `sum(n ORDER BY ABS(n))` over (2^53, 1, 1, 0) is 2^53 + 2, which is what
+  // DuckDB answers. The unordered `sum(n)` stays 2^53, and the difference is the point.
+  // `AVG` over a floating type with an ORDER BY is still refused by name.
   inspect(
     report.mismatched,
     content=(
