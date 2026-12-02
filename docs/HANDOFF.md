@@ -145,6 +145,25 @@ So item 11 cannot be widened by fixing the harness or the parser. It needs SQL f
 the current policy freezes until items 6, 8 and 9 are done -- or a different selection of `.test`
 files that exercises features this engine already has.
 
+### Streaming ORDER BY: attempted, blocked on bound sort keys
+
+`Database::stream` supports `GROUP BY` by computing the whole result on the first pull and slicing
+it, so extending the same treatment to `ORDER BY` looked mechanical. It is not:
+
+- the streaming path uses the **reference** primitives (`build_source`, `apply_filter`,
+  `apply_order_by`), which take raw AST `OrderKey` values
+- `apply_order_by` expects keys that have already been bound, because the materialising path binds
+  them in `plan_select`
+
+So the streaming path raises `Binder` as soon as a sort is involved. Two ways forward, both
+shapes of work rather than one-line fixes: bind the keys inside the streaming path, or have the
+blocking branch delegate to the reference executor for the whole statement, which returns a
+`QueryOutput` that would need converting back to a `Relation`.
+
+The attempt was reverted; the refusal (`streaming ORDER BY`) is correct until one of those is
+done. The lesson is the same one the derived-table probe taught: a supported-looking shape is not
+the same as a supported path.
+
 ## Do these next, in this order
 
 1. **Resumable scan.** The bounded filter re-reads overlapping prefixes because the scan cannot
