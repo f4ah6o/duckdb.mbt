@@ -225,6 +225,51 @@ Accepted as **one coherent change**. A second authoritative representation is fo
 permanent compatibility shim. A temporary reference implementation used only for differential
 verification is allowed.
 
+### Migration design
+
+`Column` gains `offset` and `length`; the payload stays a full-length `FixedArray` and `validity`
+stays sized to the payload. Invariants:
+
+```
+0 <= offset;  offset + length <= payload length;  validity length == payload length
+```
+
+Consequences that must hold everywhere:
+
+- `row_count()` returns `length`, never the payload length
+- `value_at(i)` reads `payload[offset + i]` and `validity.is_valid(offset + i)`
+- `slice(start, n)` returns a **view**: same payload, `offset + start`, length `n`, O(1)
+- `gather(indices)` allocates a new payload with `offset = 0`
+- every direct `Flat(ColumnData::...)` site bounds its loop by `length` and indexes
+  `offset + i`. These are the 22 sites; the compiler cannot catch a missed one, which is why the
+  boundary tests below matter more than the corpus for this change
+
+### Pre-migration baseline (native, 100 000 rows, `main` @ 6324608)
+
+```
+load              175 005 us
+scan_count              6.8 us
+filter_count        3 884.9 us
+filter_gt             981.7 us
+filter_mod          1 804.4 us
+aggregate           6 043.6 us
+aggregate_sum       6 182.1 us
+aggregate_avg       6 043.4 us
+aggregate_min       6 121.2 us
+limit_10                5.0 us
+filter_limit            9.9 us
+time_to_first_chunk 1 109.2 us
+```
+
+### Affected surface, enumerated
+
+| File | Sites |
+|---|---|
+| `columnar_eval.mbt` | 9 |
+| `aggregate.mbt` | 8 |
+| `binder.mbt` | 3 |
+| `physical.mbt` | 1 |
+| `plan.mbt` | 1 |
 Verification required before merge:
 
 1. enumerate every affected read and write path
