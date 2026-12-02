@@ -155,17 +155,13 @@ pub fn Database::stream(
     Select(stmt) => {
       let aggregated = stmt.group_by.length() > 0 ||
         items_have_aggregate(stmt.items)
-      if stmt.offset is Some(_) {
-        return Err(
-          EngineError::NotSupported(
-            feature="streaming OFFSET",
-            detail="not implemented for the pull-based path; use the materialising path",
-          ),
-        )
-      }
       // ORDER BY is blocking: compute the sorted result now and emit it in chunks. This reuses the
       // bound plan path, because the streaming primitives take raw AST sort keys.
-      let sorted : Relation? = if stmt.order_by.length() > 0 {
+      // ORDER BY and OFFSET are both blocking: neither can decide what to emit until the input is
+      // fully known. Both are computed once here through the bound plan path, which already applies
+      // LIMIT and OFFSET, and the blocking emitter then slices the result.
+      let blocking = stmt.order_by.length() > 0 || stmt.offset is Some(_)
+      let sorted : Relation? = if blocking {
         let logical = plan_select(self, stmt) catch {
           error => return Err(error)
         }
@@ -205,7 +201,7 @@ pub fn Database::stream(
         table: table_name,
         items: stmt.items,
         predicate: stmt.where_,
-        aggregate: aggregated || stmt.order_by.length() > 0,
+        aggregate: aggregated || blocking,
         group_by: stmt.group_by,
         // ORDER BY is blocking, so the sorted result is computed here and emitted in chunks.
         // Computing it eagerly reuses the bound plan path; the streaming primitives take raw AST

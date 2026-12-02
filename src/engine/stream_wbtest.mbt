@@ -78,10 +78,11 @@ test "stream: blocking operators are supported and refuse only what they must" {
     Ok(_) => ()
     Err(error) => fail("ORDER BY was refused: " + error.message())
   }
-  // OFFSET is still refused: it is not implemented on this path at all.
+  // OFFSET is blocking in the same way: the skipping cannot be decided before the whole input is
+  // known, so it is computed once and sliced.
   match db.stream("select a from t limit 2 offset 1") {
-    Ok(_) => fail("OFFSET was accepted by the pull-based path")
-    Err(_) => ()
+    Ok(_) => ()
+    Err(error) => fail("OFFSET was refused: " + error.message())
   }
   // Aggregation is blocking but supported: the input is consumed once and the result is
   // emitted in chunks, so the refusal was about API shape rather than possibility.
