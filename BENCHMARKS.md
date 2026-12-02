@@ -388,3 +388,19 @@ Two changes, each removing a pass the query did not need:
 `Array[Array[Scalar]]`, so reading a cell is a pointer chase and a variant match. That is item 6's
 real work, and no loop restructuring reaches it -- the two changes above removed what could be
 removed around it.
+## After keeping literals scalar
+
+`eval_bound` turned every literal into a full column, so `a > 50000` allocated 100 000 copies of
+50000 and `a % 3 = 0` allocated 100 000 threes before doing anything with them.
+
+| 100 000 rows, native | Round 82 start | Now |
+|---|---|---|
+| `count(*) WHERE a > 50000` | 7 084 us | **3 023 us** |
+| `count(*) WHERE a % 3 = 0` | 8 922 us | **4 021 us** |
+
+57% and 55% from four changes, each removing work the query did not need: a typed fill instead of
+three conversions, no gather for a count, and no column materialised for a literal.
+
+The path here is worth recording because three of the four were found by measuring something that
+did *not* work: a typed-column cache returned 1-2% and was reverted, which is what ruled out the
+read path and pointed at the predicate.
