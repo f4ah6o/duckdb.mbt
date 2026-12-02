@@ -8,7 +8,7 @@ by how many judged steps implementing it would unblock, which is the only rankin
 can actually justify.
 
 ```
-SQLLOGICTEST judged=154 pass=55 mismatch=5 unsupported=94 skip=103
+SQLLOGICTEST judged=154 pass=57 mismatch=5 unsupported=92 skip=103
 ```
 
 | Feature | Steps refused | Representative statement |
@@ -19,7 +19,6 @@ SQLLOGICTEST judged=154 pass=55 mismatch=5 unsupported=94 skip=103
 | `subquery in FROM` | 3 | `SELECT count(*) FROM (     SELECT g, list_sort(approx_top_k(v, 5 ORDER BY v)) AS ordered,               list_sort(approx_top_k(v, 5)) AS unordered     FROM orde` |
 | `parse: unexpected character '['` | 2 | `SELECT approx_quantile(x, 0.5), typeof(approx_quantile(x, 0.5)), approx_quantile(x, [0.5]), quantile_cont(x, 0.5) FROM (VALUES (1.5::DECIMAL(4,1)), (2.5), (3.5)` |
 | `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 2 | `SET threads=4;` |
-| `GROUP BY expression` | 2 | `SELECT b % 2 AS f, SUM(a) FROM test GROUP BY f ORDER BY f;` |
 | `parse: unexpected character '{'` | 1 | `SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers` |
 | `parse: malformed date or timestamp literal '1992-01-01'` | 1 | `SELECT equi_width_bins(timestamp '1992-01-01', timestamp '2000-01-01', 2, true)` |
 | `parse: malformed date or timestamp literal '2024-06-22 9:00:00'` | 1 | `select equi_width_bins(timestamp '2024-06-21 15:00:00', timestamp '2024-06-22 9:00:00', 4, true);` |
@@ -30,7 +29,7 @@ SQLLOGICTEST judged=154 pass=55 mismatch=5 unsupported=94 skip=103
 
 ## How to read this
 
-judged=154, of which 94 were refused. 103 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
+judged=154, of which 92 were refused. 103 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
 excluded from the ratio, not hidden inside it.
 
 A large `parser` cluster usually means one missing construct, not ninety separate gaps: several

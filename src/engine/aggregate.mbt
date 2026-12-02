@@ -270,12 +270,7 @@ fn group_key_columns(
     match expr {
       // Bound once, so an unknown grouping column is a binder error here rather than during
       // the hash build, and the name is not resolved again for every evaluation.
-      Column(..) => keys.push(eval_bound(rel, bind_expr(schema, expr)))
-      _ =>
-        raise EngineError::NotSupported(
-          feature="GROUP BY expression",
-          detail="P2 groups by column references only",
-        )
+      _ => keys.push(eval_bound(rel, bind_expr(schema, expr)))
     }
   }
   keys
@@ -417,10 +412,31 @@ pub fn execute_aggregate(
                 )
             }
           }
-          _ =>
-            raise EngineError::Binder(
-              message="expression must be a grouping key or an aggregate in a grouped query",
+          other => {
+            let bound = bind_expr(
+              { names: rel.names, types: rel.types, },
+              other,
             )
+            let column = eval_bound(rel, bound)
+            let values : Array[Scalar] = []
+            for group in groups {
+              let first = column.value_at(group.first_row)
+              let first_text = first.to_canonical_string()
+              for row in group.rows {
+                if column.value_at(row).to_canonical_string() != first_text {
+                  // A distinct message from the old blanket refusal, so a measurement can
+                  // tell "still refused" from "accepted but not constant".
+                  raise EngineError::Binder(
+                    message="expression is not constant within the group",
+                  )
+                }
+              }
+              values.push(first)
+            }
+            names.push(default_output_name(other, position))
+            types.push(column.logical_type)
+            data.push(values)
+          }
         }
       }
     }
