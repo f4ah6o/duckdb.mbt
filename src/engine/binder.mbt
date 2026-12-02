@@ -83,7 +83,18 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
     Call(name~, args~) => {
       let bound = args.map(a => bind_expr(schema, a))
       let types = bound.map(b => b.bound_type())
-      BCall(name, bound, scalar_type(name, types))
+      // `typeof` reports the type the binder already decided, so it needs no evaluation.
+      if name.to_lower() == "typeof" {
+        if bound.length() != 1 {
+          raise EngineError::NotSupported(
+            feature="scalar function",
+            detail="typeof takes exactly one argument",
+          )
+        }
+        BLiteral(Scalar::String(types[0].sql_name()), Varchar)
+      } else {
+        BCall(name, bound, scalar_type(name, types))
+      }
     }
     Aggregate(func~, arg~, distinct~) => {
       let bound_arg = match arg {

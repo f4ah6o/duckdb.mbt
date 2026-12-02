@@ -284,3 +284,15 @@ test "insert into select" {
   ignore(run(db, "insert into t select i from range(5) r(i)"))
   inspect(text_of(run(db, "select count(*) from t")), content="5")
 }
+
+///|
+/// `typeof` reports the type the binder decided, without evaluating the argument.
+test "typeof reports the bound type" {
+  let db = Database::new()
+  inspect(
+    text_of(run(db, "select typeof(1)")),
+    content=(
+      #|INTEGER
+    ),
+  )
+}

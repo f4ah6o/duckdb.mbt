@@ -359,6 +359,8 @@ pub(all) struct SelectStmt {
 pub(all) enum Statement {
   Select(SelectStmt)
   CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], if_not_exists~ : Bool)
+  CreateTableAs(name~ : String, query~ : SelectStmt)
+  InsertSelect(table~ : String, columns~ : Array[String], query~ : SelectStmt)
   DropTable(name~ : String, if_exists~ : Bool)
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
 }
