@@ -618,6 +618,8 @@ fn aggregate_result_type_from(
         Some(type_) =>
           match type_ {
             TinyInt | SmallInt | Integer | BigInt | HugeInt => HugeInt
+            // Oracle-checked: SUM(DECIMAL(p,s)) is DECIMAL(38,s), not the argument's width.
+            Decimal(_, scale) => Decimal(38, scale)
             other => other
           }
         None => BigInt

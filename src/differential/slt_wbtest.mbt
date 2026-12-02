@@ -439,10 +439,24 @@ test "sqllogictest: ingested files are classified" {
   // USMALLINT, UINTEGER and UBIGINT as real logical types: all 7 `parse: unknown type name`
   // steps in test_printf and test_format_extensions now pass (4 uppercase, 3 lowercase).
   // Before: pass 1350, mismatch 0, unsupported 645, skip 908 (judged 1995).
+  //
+  // The move to 1369/1995 (pass 1369, mismatch 0, unsupported 626, skip 908) is `TRY(expr)`,
+  // which needed typed integer range checks to be honest (+9 steps: the whole TRY bucket except
+  // `TRY(10.0 % 0.0)`, whose decimal modulo is still refused by name, so that step moved INTO
+  // the arithmetic bucket), and checked HUGEINT arithmetic (+3: the two modulo-minimum handoff
+  // queries and one more step that no longer refuses on HUGEINT). TRY catches only
+  // Conversion/InvalidInput, so an unimplemented inner construct still refuses. Before: pass
+  // 1357, mismatch 0, unsupported 638, skip 908 (judged 1995).
+  //
+  // The move to 1372/1995 (pass 1372, mismatch 0, unsupported 623, skip 908) is `string_split`
+  // (+1, the last step the list-functions bucket refused) and SUM over DECIMAL (+2, the two
+  // exact sums that fit in DECIMAL(38,s); the overflow sums were already refused and still
+  // refuse, now as an arithmetic overflow). Before: pass 1369, mismatch 0, unsupported 626,
+  // skip 908 (judged 1995).
   inspect(
     report.passed,
     content=(
-      #|1357
+      #|1372
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -462,7 +476,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|638
+      #|623
     ),
   )
   inspect(
