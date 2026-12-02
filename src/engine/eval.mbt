@@ -298,6 +298,7 @@ pub fn infer_expr_type(
           )
       }
     IsNull(..) => Boolean
+    IsDistinct(..) => Boolean
     Cast(target~, ..) => target
     Unary(op~, operand~) => {
       let inner = infer_expr_type(rel, operand)
@@ -336,6 +337,8 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
     Case(..) =>
       eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
     ListLiteral(..) =>
+      eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
+    IsDistinct(..) =>
       eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
     Literal(value~, logical_type~) => {
       let type_ = if logical_type == Null {

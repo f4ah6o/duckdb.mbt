@@ -91,6 +91,12 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
         right=resolve_sequence_expr(db, right),
       )
     Cast(expr~, target~) => Cast(expr=resolve_sequence_expr(db, expr), target~)
+    IsDistinct(expr~, other~, negated~) =>
+      IsDistinct(
+        expr=resolve_sequence_expr(db, expr),
+        other=resolve_sequence_expr(db, other),
+        negated~,
+      )
     ListLiteral(elements~) => {
       let resolved : Array[Expr] = []
       for element in elements {
@@ -245,6 +251,15 @@ fn resolve_sequences_in_select(
     Some(expr) => Some(resolve_sequence_expr(db, expr))
     None => None
   }
+  // A set operation's right-hand bodies are separate scopes: a nextval in one must be resolved
+  // against the catalog exactly like one in the first body.
+  let set_ops : Array[SetOp] = []
+  for op in stmt.set_ops {
+    set_ops.push({
+      kind: op.kind,
+      query: resolve_sequences_in_select(db, op.query),
+    })
+  }
   {
     distinct: stmt.distinct,
     items,
@@ -254,5 +269,6 @@ fn resolve_sequences_in_select(
     group_by,
     limit,
     offset,
+    set_ops,
   }
 }

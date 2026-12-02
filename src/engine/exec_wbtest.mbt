@@ -692,3 +692,32 @@ test "interval values are stored, rendered and refused where unimplemented" {
   ignore(run(db, "insert into named values (7)"))
   inspect(text_of(run(db, "select interval from named")), content="7")
 }
+
+///|
+test "create or replace table replaces, and its CTAS reads the old table" {
+  let db = Database::new()
+  ignore(run(db, "create table t (a integer)"))
+  ignore(run(db, "insert into t values (1), (2)"))
+  // Replacing with an explicit schema drops the rows and the old schema.
+  ignore(run(db, "create or replace table t (a integer, b integer)"))
+  inspect(text_of(run(db, "select count(*) from t")), content="0")
+  inspect(run(db, "select a, b from t").names.join(","), content="a,b")
+  // The CTAS query is evaluated against the OLD table, then the name is replaced.
+  ignore(run(db, "create table u as select 1 as a"))
+  ignore(run(db, "insert into u values (2)"))
+  ignore(run(db, "create or replace table u as select a, a + 1 as b from u"))
+  inspect(
+    text_of(run(db, "select a, b from u order by a")),
+    content="1|2 ; 2|3",
+  )
+  // Without OR REPLACE the same CTAS is still a catalog error.
+  match db.execute("create table u as select 1 as a") {
+    Ok(_) => fail("CREATE TABLE must not overwrite an existing table")
+    Err(error) => inspect(error.category() is Catalog, content="true")
+  }
+  // OR REPLACE and IF NOT EXISTS contradict each other and are refused by name.
+  match db.execute("create or replace table if not exists u (a integer)") {
+    Ok(_) => fail("OR REPLACE with IF NOT EXISTS must be refused")
+    Err(error) => inspect(error.category() is NotSupported, content="true")
+  }
+}

@@ -34,6 +34,7 @@ Everything here was verified at the commit named at the bottom; nothing is aspir
 | bounded filter | 528x on `WHERE ... LIMIT` | `BENCHMARKS.md` |
 | LIST type + `equi_width_bins` | SQLLogicTest pass 80 -> 144 of 173 (mismatch 4 -> 0, refused 89 -> 29) | `docs/UNSUPPORTED.md` |
 | ordered aggregates + `approx_top_k` + `list_sort` | pass 144 -> 149 of 173 (mismatch 0, refused 29 -> 24) | `docs/UNSUPPORTED.md` |
+| `UNION`/`UNION ALL`, `IS DISTINCT FROM`, `len(list)`, negative `range()`, `CREATE OR REPLACE TABLE` | pass 149 -> 171 of 188 (mismatch 0, refused 24 -> 17, skipped 84 -> 69); `CREATE OR REPLACE` alone only relabelled the temporal CTAS refusal `parse: expected TABLE` -> `range()` | `docs/UNSUPPORTED.md` |
 
 ## The failure that took three rounds, and why it is worth remembering
 

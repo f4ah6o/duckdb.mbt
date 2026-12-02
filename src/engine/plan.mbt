@@ -63,6 +63,12 @@ pub(all) enum LogicalPlan {
   PSort(LogicalPlan, Array[PlanSortKey])
   /// OFFSET then LIMIT.
   PLimit(LogicalPlan, Int32, Int32)
+  /// `UNION` / `UNION ALL`: concatenate the two inputs, removing duplicate rows for UNION.
+  ///
+  /// The node is a set operation, not a join: it has no ON clause and both sides must have the
+  /// same width. Types are unified by `unify_setop_type`, which refuses a pair it cannot bring
+  /// to one type instead of inventing a coercion.
+  PSetOp(LogicalPlan, LogicalPlan, SetOpKind)
 }
 
 ///|
@@ -114,6 +120,15 @@ pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
       ", " +
       input.describe() +
       ")"
+    PSetOp(left, right, kind) =>
+      (match kind {
+        Union => "Union("
+        UnionAll => "UnionAll("
+      }) +
+      left.describe() +
+      ", " +
+      right.describe() +
+      ")"
   }
 }
 
@@ -134,6 +149,90 @@ fn plan_resolved_select(
   db : Database,
   stmt : SelectStmt,
 ) -> LogicalPlan raise EngineError {
+  let body = plan_select_body(db, stmt)
+  // A set operation wraps the first body; the outer ORDER BY and LIMIT still belong to the
+  // combined result, which is why they are handled below rather than inside the branch body.
+  let built = if stmt.set_ops.length() == 0 {
+    { plan: body.plan, branch_names: [], }
+  } else {
+    plan_set_ops(db, stmt, body.plan)
+  }
+  let shaped = built.plan
+  // ORDER BY resolves against the projected scope so output aliases work, and falls back to the
+  // input scope so `SELECT b FROM t ORDER BY a` works too -- DuckDB's own tests exercise both.
+  // When a key needs the input scope the sort has to run *below* the projection, because the
+  // column it orders by is not in the output.
+  let projected_schema : Schema = {
+    names: plan_output_names(shaped),
+    types: plan_output_types(shaped),
+  }
+  let sorted = if stmt.order_by.length() == 0 {
+    shaped
+  } else if stmt.set_ops.length() > 0 {
+    // A set operation's ORDER BY is resolved against the combined output only. DuckDB does
+    // not let it read a branch's input columns, and it resolves an expression that a branch
+    // projects to that output column; both rules are enforced here rather than guessed.
+    PSort(
+      shaped,
+      bind_set_op_sort_keys(stmt, built.branch_names, projected_schema),
+    )
+  } else {
+    // An ORDER BY expression that is exactly the expression behind an output alias resolves
+    // to that alias, which is how DuckDB names unnamed outputs.
+    let order_by = resolve_order_aliases(stmt.items, stmt.order_by)
+    match bind_sort_keys(projected_schema, order_by) {
+      Some(keys) => PSort(shaped, keys)
+      None => {
+        let input_keys = match bind_sort_keys(body.source_schema, order_by) {
+          Some(keys) => keys
+          None =>
+            raise EngineError::Binder(
+              message="ORDER BY references a column that is not in scope",
+            )
+        }
+        // Reuse the projection that was already bound rather than binding it twice.
+        match shaped {
+          PProject(_, plan_items) =>
+            PProject(PSort(body.filtered, input_keys), plan_items)
+          _ =>
+            raise EngineError::Binder(
+              message="ORDER BY references a column that is not in scope",
+            )
+        }
+      }
+    }
+  }
+  let limit = match stmt.limit {
+    Some(expr) => const_int(expr, "LIMIT")
+    None => 2147483647
+  }
+  let offset = match stmt.offset {
+    Some(expr) => const_int(expr, "OFFSET")
+    None => 0
+  }
+  PLimit(sorted, limit, offset)
+}
+
+///|
+/// One SELECT body before set operations and before the outer ORDER BY / LIMIT.
+///
+/// `filtered` and `source_schema` are kept because an ORDER BY key that reads an input column
+/// has to be bound below the projection; the set-operation path does not use them.
+priv struct SelectBody {
+  plan : LogicalPlan
+  filtered : LogicalPlan
+  source_schema : Schema
+}
+
+///|
+/// The plan for one SELECT body: FROM, WHERE, then projection or aggregation.
+fn plan_select_body(
+  db : Database,
+  stmt : SelectStmt,
+) -> SelectBody raise EngineError {
+  // Every body is checked, including the right-hand bodies of a set operation: a DISTINCT on
+  // a UNION ALL branch changes that branch's rows, so ignoring it would be an answer to a
+  // different query.
   if stmt.distinct {
     raise EngineError::NotSupported(
       feature="SELECT DISTINCT",
@@ -154,7 +253,7 @@ fn plan_resolved_select(
   }
   let aggregated = stmt.group_by.length() > 0 ||
     items_have_aggregate(stmt.items)
-  let shaped = if aggregated {
+  let plan = if aggregated {
     // Bind the aggregate items and the group keys while planning, so an unknown column is
     // reported before the hash table is built rather than during it. The "column must appear
     // in GROUP BY" rule still belongs to the aggregate path, which knows the group list.
@@ -197,51 +296,180 @@ fn plan_resolved_select(
     }
     PProject(filtered, items)
   }
-  // ORDER BY resolves against the projected scope so output aliases work, and falls back to the
-  // input scope so `SELECT b FROM t ORDER BY a` works too -- DuckDB's own tests exercise both.
-  // When a key needs the input scope the sort has to run *below* the projection, because the
-  // column it orders by is not in the output.
-  let projected_schema : Schema = {
-    names: plan_output_names(shaped),
-    types: plan_output_types(shaped),
+  { plan, filtered, source_schema, }
+}
+
+///|
+/// A planned set operation plus the output names each branch produced.
+///
+/// The names are kept because DuckDB resolves a bare ORDER BY name against the output of
+/// either branch: `SELECT a AS k ... UNION SELECT a AS l ... ORDER BY l` sorts by the first
+/// output column even though the combined output is named `k`.
+priv struct SetOpPlan {
+  plan : LogicalPlan
+  branch_names : Array[Array[String]]
+}
+
+///|
+/// Fold `UNION` / `UNION ALL` terms onto the first body, left to right.
+fn plan_set_ops(
+  db : Database,
+  stmt : SelectStmt,
+  left : LogicalPlan,
+) -> SetOpPlan raise EngineError {
+  let mut plan = left
+  let branch_names : Array[Array[String]] = [plan_output_names(plan)]
+  let width = branch_names[0].length()
+  for op in stmt.set_ops {
+    let right = plan_select_body(db, op.query).plan
+    let right_names = plan_output_names(right)
+    if right_names.length() != width {
+      raise EngineError::Binder(
+        message="set operation branches return different numbers of columns: " +
+          width.to_string() +
+          " and " +
+          right_names.length().to_string(),
+      )
+    }
+    // Unify here, not during execution, so an incompatible pair is reported before any row is
+    // read. The same function runs again when the result's types are needed.
+    let left_types = plan_output_types(plan)
+    let right_types = plan_output_types(right)
+    for c = 0; c < width; c = c + 1 {
+      ignore(unify_setop_type(left_types[c], right_types[c]))
+    }
+    branch_names.push(right_names)
+    plan = PSetOp(plan, right, op.kind)
   }
-  let sorted = if stmt.order_by.length() == 0 {
-    shaped
-  } else {
-    // An ORDER BY expression that is exactly the expression behind an output alias resolves
-    // to that alias, which is how DuckDB names unnamed outputs.
-    let order_by = resolve_order_aliases(stmt.items, stmt.order_by)
-    match bind_sort_keys(projected_schema, order_by) {
-      Some(keys) => PSort(shaped, keys)
-      None => {
-        let input_keys = match bind_sort_keys(source_schema, order_by) {
-          Some(keys) => keys
+  { plan, branch_names, }
+}
+
+///|
+/// Bind the ORDER BY of a set operation against its combined output.
+///
+/// Three resolutions are possible, matching DuckDB: a bare name from either branch's output, a
+/// positional reference, or an expression over the output columns. An expression that does not
+/// bind there but that a branch projects is replaced by that output column -- DuckDB sorts by
+/// the output value, not by recomputing the expression per row. Anything else is refused by
+/// name rather than sorted by a guessed key.
+fn bind_set_op_sort_keys(
+  stmt : SelectStmt,
+  branch_names : Array[Array[String]],
+  schema : Schema,
+) -> Array[PlanSortKey] raise EngineError {
+  let keys : Array[PlanSortKey] = []
+  for key in stmt.order_by {
+    let bound = match key.expr {
+      Literal(value=Scalar::Int(position), ..) => {
+        let index = position.to_int() - 1
+        if index < 0 || index >= schema.types.length() {
+          raise EngineError::Binder(message="ORDER BY position is out of range")
+        }
+        BColumn(index, schema.types[index])
+      }
+      // As in an ordinary SELECT, a bare string literal in ORDER BY is a column name.
+      Literal(value=Scalar::String(name), ..) =>
+        match set_op_column_index(branch_names, name) {
+          Some(index) => BColumn(index, schema.types[index])
           None =>
             raise EngineError::Binder(
-              message="ORDER BY references a column that is not in scope",
+              message="ORDER BY names column '" +
+                name +
+                "', which is not in the set operation's output",
             )
         }
-        // Reuse the projection that was already bound rather than binding it twice.
-        match shaped {
-          PProject(_, plan_items) =>
-            PProject(PSort(filtered, input_keys), plan_items)
-          _ =>
-            raise EngineError::Binder(
-              message="ORDER BY references a column that is not in scope",
+      Column(name~, qualifier~) =>
+        match qualifier {
+          Some(_) =>
+            raise EngineError::NotSupported(
+              feature="ORDER BY with a table qualifier after a set operation",
+              detail="the combined result has no table name",
             )
+          None =>
+            match set_op_column_index(branch_names, name) {
+              Some(index) => BColumn(index, schema.types[index])
+              None =>
+                raise EngineError::Binder(
+                  message="ORDER BY names column '" +
+                    name +
+                    "', which is not in the set operation's output",
+                )
+            }
         }
+      other =>
+        match (Some(bind_expr(schema, other)) catch { _ => None }) {
+          Some(value) => value
+          None =>
+            match set_op_projection_index(stmt, other) {
+              Some(index) => BColumn(index, schema.types[index])
+              None =>
+                raise EngineError::Binder(
+                  message="ORDER BY expression is not in the set operation's output and no " +
+                    "branch projects it",
+                )
+            }
+        }
+    }
+    keys.push({
+      bound,
+      descending: key.descending,
+      nulls_first: match key.nulls_first {
+        Some(value) => value
+        None => false
+      },
+    })
+  }
+  keys
+}
+
+///|
+/// The output index a bare ORDER BY name refers to, searching the left branch first.
+fn set_op_column_index(
+  branch_names : Array[Array[String]],
+  name : String,
+) -> Int32? {
+  let target = name.to_lower()
+  for names in branch_names {
+    for i = 0; i < names.length(); i = i + 1 {
+      if names[i].to_lower() == target {
+        return Some(i)
       }
     }
   }
-  let limit = match stmt.limit {
-    Some(expr) => const_int(expr, "LIMIT")
-    None => 2147483647
+  None
+}
+
+///|
+/// The output index of the branch projection that is the same expression as `expr`.
+fn set_op_projection_index(stmt : SelectStmt, expr : Expr) -> Int32? {
+  match projection_index_in_items(stmt.items, expr) {
+    Some(index) => Some(index)
+    None => {
+      for op in stmt.set_ops {
+        match projection_index_in_items(op.query.items, expr) {
+          Some(index) => return Some(index)
+          None => ()
+        }
+      }
+      None
+    }
   }
-  let offset = match stmt.offset {
-    Some(expr) => const_int(expr, "OFFSET")
-    None => 0
+}
+
+///|
+fn projection_index_in_items(items : Array[SelectItem], expr : Expr) -> Int32? {
+  let mut index = 0
+  for item in items {
+    match item {
+      Item(expr=target, ..) =>
+        if exprs_equivalent(target, expr) {
+          return Some(index)
+        }
+      Star => ()
+    }
+    index = index + 1
   }
-  PLimit(sorted, limit, offset)
+  None
 }
 
 ///|
@@ -275,6 +503,9 @@ pub fn plan_output_names(plan : LogicalPlan) -> Array[String] raise EngineError 
     }
     PSort(input, _) => plan_output_names(input)
     PLimit(input, _, _) => plan_output_names(input)
+    // The combined output is named by the LEFT branch, as DuckDB does. The right branch's
+    // names still resolve in ORDER BY; `bind_set_op_sort_keys` carries them separately.
+    PSetOp(left, _, _) => plan_output_names(left)
   }
 }
 
@@ -307,6 +538,15 @@ pub fn plan_output_types(
     }
     PSort(input, _) => plan_output_types(input)
     PLimit(input, _, _) => plan_output_types(input)
+    PSetOp(left, right, _) => {
+      let left_types = plan_output_types(left)
+      let right_types = plan_output_types(right)
+      let types : Array[LogicalType] = []
+      for c = 0; c < left_types.length(); c = c + 1 {
+        types.push(unify_setop_type(left_types[c], right_types[c]))
+      }
+      types
+    }
   }
 }
 
@@ -504,7 +744,16 @@ pub fn materialise_source(source : PlanSource, limit : Int32) -> Relation {
       // a null is known at the moment the value is read, so one pass suffices.
       // The table owns its typed storage; pending rows are merged once, here.
       table.flush()
-      let built = table.typed.unwrap()
+      // A table that has never received a row still has typed = None: flush returns early for
+      // an empty pending list, so unwrapping here panicked on `CREATE TABLE t(...); SELECT *
+      // FROM t`. Empty columns of the declared types are the correct materialisation.
+      let built = match table.typed {
+        Some(columns) => columns
+        None =>
+          Array::makei(table.types.length(), fn(c) {
+            Column::nulls(table.types[c], 0)
+          })
+      }
       let columns : Array[Column] = built.map(fn(column) {
         if count < column.row_count() {
           column.slice(0, count)

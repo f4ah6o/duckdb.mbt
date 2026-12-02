@@ -138,48 +138,72 @@ pub fn Database::execute_reference(
 }
 
 ///|
+/// Remove a table by name, returning whether one was found.
+///
+/// The catalog is an array, so removal keeps the order of the other tables. One helper is used
+/// by DROP and by CREATE OR REPLACE so the two cannot disagree about which table disappears.
+fn forget_table(db : Database, name : String) -> Bool {
+  let mut found = false
+  let kept : Array[Table] = []
+  for table in db.tables {
+    if table.name.to_lower() == name.to_lower() {
+      found = true
+    } else {
+      kept.push(table)
+    }
+  }
+  db.tables.clear()
+  for table in kept {
+    db.tables.push(table)
+  }
+  found
+}
+
+///|
 fn execute_statement(
   db : Database,
   statement : Statement,
 ) -> QueryOutput raise EngineError {
   match statement {
     Select(stmt) => execute_select(db, stmt)
-    CreateTable(name~, columns~, if_not_exists~) => {
-      match db.find_table(name) {
-        Some(_) =>
-          if !if_not_exists {
-            raise EngineError::Catalog(
-              message="table '" + name + "' already exists",
+    CreateTable(name~, columns~, if_not_exists~, or_replace~) => {
+      let existing = db.find_table(name) is Some(_)
+      if existing && !or_replace {
+        if !if_not_exists {
+          raise EngineError::Catalog(
+            message="table '" + name + "' already exists",
+          )
+        }
+      } else {
+        if existing {
+          ignore(forget_table(db, name))
+        }
+        let names : Array[String] = []
+        let types : Array[LogicalType] = []
+        for column in columns {
+          let (column_name, column_type) = column
+          if !logical_type_is_supported(column_type) {
+            raise EngineError::NotSupported(
+              feature="column type " + column_type.sql_name(),
+              detail="temporal columns are scheduled for P3",
             )
           }
-        None => {
-          let names : Array[String] = []
-          let types : Array[LogicalType] = []
-          for column in columns {
-            let (column_name, column_type) = column
-            if !logical_type_is_supported(column_type) {
-              raise EngineError::NotSupported(
-                feature="column type " + column_type.sql_name(),
-                detail="temporal columns are scheduled for P3",
-              )
-            }
-            names.push(column_name)
-            types.push(column_type)
-          }
-          db.tables.push({
-            name,
-            columns: names,
-            types,
-            pending: [],
-            typed: None,
-            typed_dirty: false,
-          })
+          names.push(column_name)
+          types.push(column_type)
         }
+        db.tables.push({
+          name,
+          columns: names,
+          types,
+          pending: [],
+          typed: None,
+          typed_dirty: false,
+        })
       }
       QueryOutput::empty()
     }
-    CreateTableAs(name~, query~) => {
-      if db.find_table(name) is Some(_) {
+    CreateTableAs(name~, query~, or_replace~) => {
+      if db.find_table(name) is Some(_) && !or_replace {
         raise EngineError::Catalog(
           message="table '" + name + "' already exists",
         )
@@ -196,6 +220,10 @@ fn execute_statement(
           rows.push(row)
         }
       }
+      // DuckDB evaluates the query against the OLD table and replaces it afterwards, so
+      // `CREATE OR REPLACE TABLE t AS SELECT ... FROM t` sees the rows it is replacing. The
+      // drop therefore happens after the query has been read, not before it.
+      ignore(forget_table(db, name))
       db.tables.push({
         name,
         columns: output.names,
@@ -236,23 +264,11 @@ fn execute_statement(
       QueryOutput::empty()
     }
     DropTable(name~, if_exists~) => {
-      let mut found = false
-      let kept : Array[Table] = []
-      for table in db.tables {
-        if table.name.to_lower() == name.to_lower() {
-          found = true
-        } else {
-          kept.push(table)
-        }
-      }
+      let found = forget_table(db, name)
       if !found && !if_exists {
         raise EngineError::Catalog(
           message="table '" + name + "' does not exist",
         )
-      }
-      db.tables.clear()
-      for table in kept {
-        db.tables.push(table)
       }
       QueryOutput::empty()
     }
@@ -591,6 +607,16 @@ fn execute_reference_relation(
     raise EngineError::NotSupported(
       feature="SELECT DISTINCT",
       detail="set-semantics operators are scheduled for P2",
+    )
+  }
+  // This route walks the AST and is the independent witness for the plan. It does not implement
+  // set operations, and silently returning the first branch would be a plausible wrong answer,
+  // so it refuses them by name instead. The plan path is the implemented route for UNION.
+  if stmt.set_ops.length() > 0 {
+    raise EngineError::NotSupported(
+      feature="set operations on the reference execution path",
+      detail="UNION is implemented by the plan path; the AST-walking reference path refuses it " +
+        "rather than returning only the first branch",
     )
   }
   let source = build_source(db, stmt.from)

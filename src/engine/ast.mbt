@@ -98,6 +98,13 @@ pub(all) enum Expr {
   Cast(expr~ : Expr, target~ : LogicalType)
   /// `expr IS NULL` / `expr IS NOT NULL`.
   IsNull(expr~ : Expr, negated~ : Bool)
+  /// `a IS DISTINCT FROM b` / `a IS NOT DISTINCT FROM b`: a total, never-NULL comparison.
+  ///
+  /// It is its own node rather than a desugaring: the SQL definition treats NULLs as equal to
+  /// each other and returns a value for every row, and expressing that with the existing
+  /// three-valued operators needs a boolean `IS TRUE` test the AST does not have. Keeping it
+  /// explicit also lets the evaluator compare LISTs structurally, which `=` refuses to do.
+  IsDistinct(expr~ : Expr, other~ : Expr, negated~ : Bool)
   /// A scalar function call. Names are resolved by the binder, so an unknown one is an explicit
   /// error rather than a column reference with a stray parenthesis.
   Call(name~ : String, args~ : Array[Expr])
@@ -178,6 +185,29 @@ pub(all) struct OrderKey {
 }
 
 ///|
+/// Which set operation joins two SELECT bodies.
+pub(all) enum SetOpKind {
+  /// `UNION`: concatenate and remove duplicate rows.
+  Union
+  /// `UNION ALL`: concatenate and keep every row.
+  UnionAll
+}
+
+///|
+/// One `UNION [ALL] <select body>` term, left-associative with the body before it.
+///
+/// `INTERSECT` and `EXCEPT` are refused by name in the parser rather than parsed into a kind
+/// this engine cannot execute: their semantics differ in more than the join step (duplicate
+/// treatment is per-operator in SQL), and a kind enum that pretends otherwise would invite a
+/// wrong answer later.
+pub(all) struct SetOp {
+  kind : SetOpKind
+  /// The right-hand SELECT body. It carries no ORDER BY or LIMIT of its own: those belong to
+  /// the combined result, which is how the grammar reads them.
+  query : SelectStmt
+}
+
+///|
 /// A SELECT statement.
 pub(all) struct SelectStmt {
   /// `DISTINCT` requested. P1 reports this as not supported rather than ignoring it.
@@ -196,6 +226,10 @@ pub(all) struct SelectStmt {
   limit : Expr?
   /// Optional OFFSET expression.
   offset : Expr?
+  /// `UNION` / `UNION ALL` terms applied, left to right, after this SELECT body. Empty for an
+  /// ordinary query. The body's own ORDER BY and LIMIT apply to the combined result, not to
+  /// this body alone, which is why they stay on the outer `SelectStmt`.
+  set_ops : Array[SetOp]
 }
 
 ///|
@@ -208,9 +242,11 @@ pub(all) enum Statement {
     name~ : String,
     columns~ : Array[(String, LogicalType)],
     if_not_exists~ : Bool,
+    /// `OR REPLACE`: drop an existing table of the same name before creating this one.
+    or_replace~ : Bool,
   )
   /// CREATE TABLE ... AS SELECT.
-  CreateTableAs(name~ : String, query~ : SelectStmt)
+  CreateTableAs(name~ : String, query~ : SelectStmt, or_replace~ : Bool)
   /// INSERT INTO ... SELECT ....
   InsertSelect(table~ : String, columns~ : Array[String], query~ : SelectStmt)
   /// DROP TABLE.

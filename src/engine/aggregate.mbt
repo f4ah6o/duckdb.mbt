@@ -18,6 +18,8 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
       contains_aggregate(left) || contains_aggregate(right)
     Cast(expr~, ..) => contains_aggregate(expr)
     IsNull(expr~, ..) => contains_aggregate(expr)
+    IsDistinct(expr~, other~, ..) =>
+      contains_aggregate(expr) || contains_aggregate(other)
     ListLiteral(elements~) =>
       elements.iter().any(fn(e) { contains_aggregate(e) })
     Literal(..) | Column(..) | SequenceCall(..) => false
@@ -712,6 +714,12 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
     Cast(expr~, target~) => Cast(expr=lift_aggregates(expr, found), target~)
     IsNull(expr~, negated~) =>
       IsNull(expr=lift_aggregates(expr, found), negated~)
+    IsDistinct(expr~, other~, negated~) =>
+      IsDistinct(
+        expr=lift_aggregates(expr, found),
+        other=lift_aggregates(other, found),
+        negated~,
+      )
     Call(name~, args~) =>
       Call(name~, args=args.map(fn(a) { lift_aggregates(a, found) }))
     Case(conditions~, results~, else_~) => {
@@ -892,7 +900,11 @@ pub fn execute_aggregate(
                 out_type = result.logical_type
                 values.push(result.value_at(0))
               }
-              names.push(default_output_name(other, position))
+              // The ALIAS, not the expression text: an output column called `ordered` must be
+              // named `ordered` here as well as in plan_output_names, or a derived table's
+              // schema and its materialised relation disagree and the outer query cannot find
+              // the column it was told exists.
+              names.push(name)
               types.push(out_type)
               data.push(values)
             } else {
@@ -912,7 +924,7 @@ pub fn execute_aggregate(
                 }
                 values.push(first)
               }
-              names.push(default_output_name(other, position))
+              names.push(name)
               types.push(column.logical_type)
               data.push(values)
             }
