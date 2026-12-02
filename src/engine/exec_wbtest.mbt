@@ -499,6 +499,28 @@ test "insert into select casts to the target type and checks the width" {
 }
 
 ///|
+/// `CREATE OR REPLACE TABLE` validates the new schema before it drops the old table.
+/// Oracle-checked against DuckDB 2.0.1: a failing `create or replace table t (...)` leaves
+/// the previous `t` and its rows in place. This engine used to forget `t` first, so a refused
+/// replacement destroyed a table that the statement never replaced.
+test "create or replace keeps the old table when the new schema is refused" {
+  let db = Database::new()
+  ignore(run(db, "create table t(i integer)"))
+  ignore(run(db, "insert into t values (7)"))
+  match db.execute("create or replace table t (a integer, b date)") {
+    Ok(_) => fail("DATE columns are refused")
+    Err(error) => inspect(error.category() is NotSupported, content="true")
+  }
+  inspect(text_of(run(db, "select * from t")), content="7")
+  // A plain CREATE TABLE that is refused must not create an empty table either.
+  match db.execute("create table fresh (a date)") {
+    Ok(_) => fail("DATE columns are refused")
+    Err(_) => ()
+  }
+  inspect(db.execute("select * from fresh") is Err(_), content="true")
+}
+
+///|
 /// Dates and timestamps render as ISO text, not as their internal counts.
 ///
 /// They used to print the raw day and microsecond counts, which is a plausible-looking wrong answer

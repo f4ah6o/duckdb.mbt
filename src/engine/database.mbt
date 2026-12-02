@@ -175,9 +175,10 @@ fn execute_statement(
           )
         }
       } else {
-        if existing {
-          ignore(forget_table(db, name))
-        }
+        // Validate the replacement schema BEFORE the old table is dropped. `CREATE OR REPLACE`
+        // used to forget the table first, so an unsupported column type destroyed the table it
+        // was supposed to replace -- a partial catalog write. DuckDB leaves the old table in
+        // place when the statement fails.
         let names : Array[String] = []
         let types : Array[LogicalType] = []
         for column in columns {
@@ -190,6 +191,9 @@ fn execute_statement(
           }
           names.push(column_name)
           types.push(column_type)
+        }
+        if existing {
+          ignore(forget_table(db, name))
         }
         db.tables.push({
           name,
