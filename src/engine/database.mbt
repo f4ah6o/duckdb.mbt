@@ -5,6 +5,8 @@ pub(all) struct Table {
   columns : Array[String]
   types : Array[LogicalType]
   rows : Array[Array[Scalar]]
+  /// Typed columns built when rows are inserted.
+  mut typed : Array[Column]?
 }
 
 ///|
@@ -148,7 +150,7 @@ fn execute_statement(
             names.push(column_name)
             types.push(column_type)
           }
-          db.tables.push({ name, columns: names, types, rows: [], })
+          db.tables.push({ name, columns: names, types, rows: [], typed: None, })
         }
       }
       QueryOutput::empty()
@@ -230,6 +232,16 @@ fn execute_statement(
         }
         target.rows.push(stored)
       }
+      target.typed = Some(
+        Array::makei(target.types.length(), fn(c) {
+          column_from_table_rows(
+            target.types[c],
+            target.rows,
+            c,
+            target.rows.length(),
+          )
+        }),
+      )
       QueryOutput::empty()
     }
   }
