@@ -443,6 +443,58 @@ test "timestamp literal accepts date-only and one-digit hour" {
 }
 
 ///|
+/// Fractional seconds render the way DuckDB does, and a fraction this engine cannot store is a
+/// parse error rather than a rounded timestamp.
+///
+/// DuckDB prints a non-zero fraction with trailing zeros trimmed (`...:37.999`, `...:37.3`,
+/// `...:37.000001`) and no fraction at all when it is zero. The rendering is checked against the
+/// installed DuckDB 2.0.0, whose output for the same literals is exactly these strings.
+test "timestamp literal carries fractional seconds" {
+  let db = Database::new()
+  inspect(
+    text_of(run(db, "select timestamp '1992-01-01 01:23:37.999'")),
+    content="1992-01-01 01:23:37.999",
+  )
+  inspect(
+    text_of(run(db, "select timestamp '1992-01-01 01:23:37.3'")),
+    content="1992-01-01 01:23:37.3",
+  )
+  inspect(
+    text_of(run(db, "select timestamp '1992-01-01 01:23:37.000001'")),
+    content="1992-01-01 01:23:37.000001",
+  )
+  inspect(
+    text_of(run(db, "select timestamp '1992-01-01 01:23:37.100000'")),
+    content="1992-01-01 01:23:37.1",
+  )
+  inspect(
+    text_of(run(db, "select timestamp '1992-01-01 01:23:37.000'")),
+    content="1992-01-01 01:23:37",
+  )
+  // Trimming must only touch trailing zeros: leading zeros in a fraction are significant.
+  inspect(
+    text_of(run(db, "select timestamp '1992-01-01 00:00:00.012340'")),
+    content="1992-01-01 00:00:00.01234",
+  )
+  inspect(
+    text_of(run(db, "select timestamp '2024-06-22 9:00:00.5'")),
+    content="2024-06-22 09:00:00.5",
+  )
+  inspect(timestamp_string(999000L), content="1970-01-01 00:00:00.999")
+  inspect(timestamp_string(-1L), content="1969-12-31 23:59:59.999999")
+  // A seventh digit is finer than a microsecond: refuse it instead of rounding to .999999.
+  match db.execute("select timestamp '1992-01-01 01:23:37.9999999'") {
+    Ok(_) => fail("a seventh fractional digit must not be accepted")
+    Err(error) => inspect(error.category().name(), content="parser")
+  }
+  // A dot followed by no digits is not a fraction.
+  match db.execute("select timestamp '1992-01-01 01:23:37.'") {
+    Ok(_) => fail("an empty fraction must not be accepted")
+    Err(error) => inspect(error.category().name(), content="parser")
+  }
+}
+
+///|
 /// `CREATE SEQUENCE` and the sequence functions are real state, not a per-call guess.
 ///
 /// This replaces the explicit-refusal test, as its comment instructed. The coverage is the state
