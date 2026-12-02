@@ -131,6 +131,7 @@ pub(all) enum BoundExpr {
   BBinary(BinaryOp, BoundExpr, BoundExpr, LogicalType)
   BCast(BoundExpr, LogicalType)
   BIsNull(BoundExpr, Bool)
+  BIsDistinct(BoundExpr, BoundExpr, Bool)
   BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
   BList(Array[BoundExpr], LogicalType)
   BCall(String, Array[BoundExpr], LogicalType)
@@ -242,6 +243,7 @@ pub(all) enum Expr {
   Binary(op~ : BinaryOp, left~ : Expr, right~ : Expr)
   Cast(expr~ : Expr, target~ : LogicalType)
   IsNull(expr~ : Expr, negated~ : Bool)
+  IsDistinct(expr~ : Expr, other~ : Expr, negated~ : Bool)
   Call(name~ : String, args~ : Array[Expr])
   Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
   ListLiteral(elements~ : Array[Expr])
@@ -272,6 +274,7 @@ pub(all) enum LogicalPlan {
   PAggregate(LogicalPlan, Array[SelectItem], Array[Expr])
   PSort(LogicalPlan, Array[PlanSortKey])
   PLimit(LogicalPlan, Int32, Int32)
+  PSetOp(LogicalPlan, LogicalPlan, SetOpKind)
 }
 pub fn LogicalPlan::describe(Self) -> String
 
@@ -320,6 +323,7 @@ pub(all) enum PhysicalPlan {
   PhysicalHashAggregate(PhysicalPlan, Array[SelectItem], Array[Expr])
   PhysicalMergeSort(PhysicalPlan, Array[PlanSortKey])
   PhysicalLimit(PhysicalPlan, Int32, Int32)
+  PhysicalSetOp(PhysicalPlan, PhysicalPlan, SetOpKind)
 }
 pub fn PhysicalPlan::describe(Self) -> String
 
@@ -399,6 +403,7 @@ pub(all) struct SelectStmt {
   group_by : Array[Expr]
   limit : Expr?
   offset : Expr?
+  set_ops : Array[SetOp]
 }
 
 pub(all) struct Sequence {
@@ -409,10 +414,20 @@ pub(all) struct Sequence {
 pub fn Sequence::current(Self) -> Int64 raise EngineError
 pub fn Sequence::next(Self) -> Int64 raise EngineError
 
+pub(all) struct SetOp {
+  kind : SetOpKind
+  query : SelectStmt
+}
+
+pub(all) enum SetOpKind {
+  Union
+  UnionAll
+}
+
 pub(all) enum Statement {
   Select(SelectStmt)
-  CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], if_not_exists~ : Bool)
-  CreateTableAs(name~ : String, query~ : SelectStmt)
+  CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], if_not_exists~ : Bool, or_replace~ : Bool)
+  CreateTableAs(name~ : String, query~ : SelectStmt, or_replace~ : Bool)
   InsertSelect(table~ : String, columns~ : Array[String], query~ : SelectStmt)
   DropTable(name~ : String, if_exists~ : Bool)
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])

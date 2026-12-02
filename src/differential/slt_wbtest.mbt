@@ -67,10 +67,28 @@ test "sqllogictest: ingested files are classified" {
   // it is. Nothing was hidden: the five steps previously refused as "parse: expected )" are now
   // refused by name (`arg_max/arg_min with a count`, `min/max with a count`), so they moved between
   // buckets rather than into the pass column.
+  // The move to 171/188 (pass 171, mismatch 0, unsupported 17, skip 69) is four increments,
+  // measured one at a time:
+  //   * `IS DISTINCT FROM` (1 step). It also exposed a real bug: a scalar-over-aggregate output
+  //     kept its expression text instead of its alias in the aggregate path, so a derived
+  //     table's planned schema and its materialised relation disagreed. Fixing that turned the
+  //     step from a binder mismatch into a pass.
+  //   * `len(list)` (1 step). `len` is length's alias, and a LIST's length is its element count.
+  //   * a negative `range()` step (1 refusal plus 15 previously skipped steps, 13 of which
+  //     pass). The lexer keeps the sign separate from the number, so the argument folding now
+  //     goes through unary minus. The one newly judged step that is refused by name is
+  //     `ORDER BY inside SUM over a floating type`, not a wrong answer.
+  //   * `UNION` / `UNION ALL` (5 steps): identical types and integer widening only, exact
+  //     duplicate elimination (NULLs are duplicates of each other), and ORDER BY resolved
+  //     against the combined output with branch-projection expressions mapped to their output
+  //     column, as DuckDB does.
+  // `CREATE OR REPLACE TABLE` also landed, but it only relabels the temporal CTAS refusal from
+  // `parse: expected TABLE` to `range()`: that statement still needs a DATE range with an
+  // INTERVAL step, so no counter moved for it.
   inspect(
     report.passed,
     content=(
-      #|149
+      #|171
     ),
   )
   inspect(
@@ -82,13 +100,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|24
+      #|17
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|84
+      #|69
     ),
   )
   println(

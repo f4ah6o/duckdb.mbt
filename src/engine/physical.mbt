@@ -19,6 +19,12 @@ pub(all) enum PhysicalPlan {
   PhysicalMergeSort(PhysicalPlan, Array[PlanSortKey])
   /// OFFSET then LIMIT over sliced columns.
   PhysicalLimit(PhysicalPlan, Int32, Int32)
+  /// `UNION` / `UNION ALL`: concatenate, removing duplicate rows for UNION.
+  ///
+  /// This is a blocking operator: it needs both inputs before it can emit the first row for
+  /// UNION, because a later duplicate can invalidate an earlier one. UNION ALL could stream,
+  /// but there is no streaming consumer here yet, so the two share one honest implementation.
+  PhysicalSetOp(PhysicalPlan, PhysicalPlan, SetOpKind)
 }
 
 ///|
@@ -38,6 +44,8 @@ pub fn compile_physical(plan : LogicalPlan) -> PhysicalPlan raise EngineError {
     PSort(input, keys) => PhysicalMergeSort(compile_physical(input), keys)
     PLimit(input, limit, offset) =>
       PhysicalLimit(compile_physical(input), limit, offset)
+    PSetOp(left, right, kind) =>
+      PhysicalSetOp(compile_physical(left), compile_physical(right), kind)
   }
 }
 
@@ -117,6 +125,12 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
         row_count: count,
       }
     }
+    PhysicalSetOp(left, right, kind) =>
+      execute_set_op(
+        kind,
+        execute_physical_full(left),
+        execute_physical_full(right),
+      )
   }
 }
 
@@ -150,6 +164,15 @@ pub fn PhysicalPlan::describe(self : PhysicalPlan) -> String {
       offset.to_string() +
       ", " +
       input.describe() +
+      ")"
+    PhysicalSetOp(left, right, kind) =>
+      (match kind {
+        Union => "SetOpUnion("
+        UnionAll => "SetOpUnionAll("
+      }) +
+      left.describe() +
+      ", " +
+      right.describe() +
       ")"
   }
 }
@@ -332,6 +355,8 @@ pub fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
       PhysicalMergeSort(optimize_physical(input), keys)
     PhysicalLimit(input, limit, offset) =>
       PhysicalLimit(optimize_physical(input), limit, offset)
+    PhysicalSetOp(left, right, kind) =>
+      PhysicalSetOp(optimize_physical(left), optimize_physical(right), kind)
     PhysicalScan(source) => PhysicalScan(source)
   }
 }

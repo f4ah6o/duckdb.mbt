@@ -28,19 +28,21 @@ pub fn scalar_type(
           )
       }
     }
-    "length" => {
+    // DuckDB spells the same function both ways: len is an alias of length. It answers for a
+    // VARCHAR, a BLOB, and a LIST, where a LIST's length is its element count as BIGINT.
+    "length" | "len" => {
       if arity != 1 {
         raise EngineError::NotSupported(
           feature="scalar function",
-          detail="length takes exactly one argument",
+          detail=name + " takes exactly one argument",
         )
       }
       match arg_types[0] {
-        Varchar | Blob => BigInt
+        Varchar | Blob | List(_) => BigInt
         _ =>
           raise EngineError::NotSupported(
             feature="scalar function",
-            detail="length takes a VARCHAR or BLOB argument",
+            detail=name + " takes a VARCHAR, BLOB or LIST argument",
           )
       }
     }
@@ -215,10 +217,11 @@ fn scalar_apply_typed(
         String(s) => Scalar::String(s.to_lower())
         _ => Scalar::Null
       }
-    "length" =>
+    "length" | "len" =>
       match args[0] {
         String(s) => Scalar::Int(s.length().to_int64())
         Blob(b) => Scalar::Int(b.length().to_int64())
+        List(values) => Scalar::Int(values.length().to_int64())
         _ => Scalar::Null
       }
     "abs" =>

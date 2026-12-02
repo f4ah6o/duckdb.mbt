@@ -22,6 +22,8 @@ pub(all) enum BoundExpr {
   BBinary(BinaryOp, BoundExpr, BoundExpr, LogicalType)
   BCast(BoundExpr, LogicalType)
   BIsNull(BoundExpr, Bool)
+  /// `a IS [NOT] DISTINCT FROM b`. The flag is true for the NOT spelling, matching IsNull's.
+  BIsDistinct(BoundExpr, BoundExpr, Bool)
   BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
   /// A LIST literal: element expressions and the LIST type they produce.
   BList(Array[BoundExpr], LogicalType)
@@ -55,6 +57,7 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BBinary(_, _, _, type_) => type_
     BCast(_, type_) => type_
     BIsNull(_, _) => Boolean
+    BIsDistinct(_, _, _) => Boolean
     BCall(_, _, type_) => type_
     BCase(_, _, _, type_) => type_
     BList(_, type_) => type_
@@ -101,6 +104,40 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
     }
     Cast(expr~, target~) => BCast(bind_expr(schema, expr), target)
     IsNull(expr~, negated~) => BIsNull(bind_expr(schema, expr), negated)
+    IsDistinct(expr~, other~, negated~) => {
+      let l = bind_expr(schema, expr)
+      let r = bind_expr(schema, other)
+      let lt = l.bound_type()
+      let rt = r.bound_type()
+      // The operands are compared for equality, so they obey the comparison operators'
+      // coercion rule. A pair that cannot be brought to one type is refused by name rather
+      // than compared across types with an invented rule.
+      let (l, r) = if lt == rt || lt == Null || rt == Null {
+        (l, r)
+      } else if lt.is_numeric() && rt.is_numeric() {
+        coerce_pair(BinaryOp::Eq, l, r)
+      } else {
+        raise EngineError::NotSupported(
+          feature="IS DISTINCT FROM between different types",
+          detail=lt.sql_name() +
+            " and " +
+            rt.sql_name() +
+            " have no implemented comparison coercion",
+        )
+      }
+      let common_l = l.bound_type()
+      let common_r = r.bound_type()
+      if common_l != common_r && common_l != Null && common_r != Null {
+        raise EngineError::NotSupported(
+          feature="IS DISTINCT FROM between different types",
+          detail=common_l.sql_name() +
+            " and " +
+            common_r.sql_name() +
+            " have no implemented comparison coercion",
+        )
+      }
+      BIsDistinct(l, r, negated)
+    }
     Case(conditions~, results~, else_~) => {
       let bound_conditions = conditions.map(c => bind_expr(schema, c))
       let bound_results = results.map(r => bind_expr(schema, r))
@@ -520,6 +557,24 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       })
       column_from_scalars(Boolean, values)
     }
+    BIsDistinct(left, right, negated) => {
+      let l = eval_bound(rel, left)
+      let r = eval_bound(rel, right)
+      let values : Array[Scalar] = []
+      for i = 0; i < rel.row_count; i = i + 1 {
+        let a = l.value_at(i)
+        let b = r.value_at(i)
+        // Two NULLs are not distinct from each other; exactly one NULL always is. Otherwise
+        // the values are compared structurally, which is the only comparison LISTs have here.
+        let distinct = match (a, b) {
+          (Null, Null) => false
+          (Null, _) | (_, Null) => true
+          _ => !values_identical(a, b)
+        }
+        values.push(Scalar::Bool(if negated { !distinct } else { distinct }))
+      }
+      column_from_scalars(Boolean, values)
+    }
     BCast(inner, target) => {
       let column = eval_bound(rel, inner)
       let inner_type = column.logical_type
@@ -765,6 +820,8 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
       left.contains_sequence() || right.contains_sequence()
     BCast(inner, _) => inner.contains_sequence()
     BIsNull(inner, _) => inner.contains_sequence()
+    BIsDistinct(left, right, _) =>
+      left.contains_sequence() || right.contains_sequence()
     BCase(conditions, results, else_, _) => {
       let in_else = match else_ {
         Some(value) => value.contains_sequence()

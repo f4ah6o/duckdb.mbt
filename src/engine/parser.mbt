@@ -210,6 +210,7 @@ fn parse_statement(p : Parser) -> Statement {
       group_by: [],
       limit: None,
       offset: None,
+      set_ops: [],
     })
   } else if p.at_keyword("create") {
     // `CREATE TABLE` and `CREATE SEQUENCE` share a prefix; the next token decides which
@@ -243,12 +244,68 @@ fn parse_statement(p : Parser) -> Statement {
       group_by: [],
       limit: None,
       offset: None,
+      set_ops: [],
     })
   }
 }
 
 ///|
 fn parse_select(p : Parser) -> SelectStmt {
+  let body = parse_select_core(p)
+  // Set operations bind left to right and the combined result takes the ORDER BY and LIMIT that
+  // follow the last term, so the body parsed above carries neither. UNION without ALL removes
+  // duplicate rows; UNION ALL does not.
+  let set_ops : Array[SetOp] = []
+  while !p.failed() {
+    let kind = if p.eat_keyword("union") {
+      if p.eat_keyword("all") {
+        SetOpKind::UnionAll
+      } else {
+        // UNION DISTINCT is the explicit spelling of bare UNION.
+        ignore(p.eat_keyword("distinct"))
+        SetOpKind::Union
+      }
+    } else if p.at_keyword("intersect") || p.at_keyword("except") {
+      p.fail(
+        EngineError::NotSupported(
+          feature="INTERSECT and EXCEPT",
+          detail="only UNION and UNION ALL are implemented; the other set operations have " +
+            "per-operator duplicate semantics this engine does not implement",
+        ),
+      )
+      break
+    } else {
+      break
+    }
+    let right = parse_select_core(p)
+    set_ops.push({ kind, query: right, })
+  }
+  let order_by = if p.eat_keyword("order") {
+    p.expect_keyword("by")
+    parse_order_by(p)
+  } else {
+    []
+  }
+  let limit = if p.eat_keyword("limit") { Some(parse_expr(p)) } else { None }
+  let offset = if p.eat_keyword("offset") { Some(parse_expr(p)) } else { None }
+  {
+    distinct: body.distinct,
+    items: body.items,
+    from: body.from,
+    where_: body.where_,
+    order_by,
+    group_by: body.group_by,
+    limit,
+    offset,
+    set_ops,
+  }
+}
+
+///|
+/// Parse one SELECT body: the projection through GROUP BY, without ORDER BY, LIMIT or set
+/// operations. Those belong to the whole set-operation expression, so they are parsed once by
+/// parse_select after the last term.
+fn parse_select_core(p : Parser) -> SelectStmt {
   p.expect_keyword("select")
   let distinct = p.eat_keyword("distinct")
   let items : Array[SelectItem] = []
@@ -264,15 +321,17 @@ fn parse_select(p : Parser) -> SelectStmt {
   } else {
     []
   }
-  let order_by = if p.eat_keyword("order") {
-    p.expect_keyword("by")
-    parse_order_by(p)
-  } else {
-    []
+  {
+    distinct,
+    items,
+    from,
+    where_,
+    order_by: [],
+    group_by,
+    limit: None,
+    offset: None,
+    set_ops: [],
   }
-  let limit = if p.eat_keyword("limit") { Some(parse_expr(p)) } else { None }
-  let offset = if p.eat_keyword("offset") { Some(parse_expr(p)) } else { None }
-  { distinct, items, from, where_, order_by, group_by, limit, offset, }
 }
 
 ///|
@@ -450,11 +509,27 @@ fn parse_value_row(p : Parser) -> Array[Expr] {
 ///|
 fn parse_create_table(p : Parser) -> Statement {
   p.expect_keyword("create")
+  // CREATE OR REPLACE TABLE replaces an existing table. The flag is carried to execution
+  // rather than acted on here: parsing must not mutate the catalog.
+  let or_replace = if p.eat_keyword("or") {
+    p.expect_keyword("replace")
+    true
+  } else {
+    false
+  }
   p.expect_keyword("table")
   let if_not_exists = p.eat_keyword("if")
   if if_not_exists {
     p.expect_keyword("not")
     p.expect_keyword("exists")
+  }
+  if or_replace && if_not_exists {
+    p.fail(
+      EngineError::NotSupported(
+        feature="CREATE OR REPLACE TABLE IF NOT EXISTS",
+        detail="OR REPLACE and IF NOT EXISTS contradict each other; use one",
+      ),
+    )
   }
   let name = match p.peek().kind {
     Ident(n) => {
@@ -475,7 +550,7 @@ fn parse_create_table(p : Parser) -> Statement {
   if is_as {
     ignore(p.bump())
     let query = parse_select(p)
-    return CreateTableAs(name~, query~)
+    return CreateTableAs(name~, query~, or_replace~)
   }
   let columns : Array[(String, LogicalType)] = []
   p.expect_kind(LParen, "(")
@@ -497,7 +572,7 @@ fn parse_create_table(p : Parser) -> Statement {
     }
   }
   p.expect_kind(RParen, ")")
-  CreateTable(name~, columns~, if_not_exists~)
+  CreateTable(name~, columns~, if_not_exists~, or_replace~)
 }
 
 ///|
@@ -683,8 +758,16 @@ fn parse_comparison(p : Parser) -> Expr {
       // than at a lower precedence level.
       if p.eat_keyword("is") {
         let negated = p.eat_keyword("not")
-        p.expect_keyword("null")
-        IsNull(expr=left, negated~)
+        // IS [NOT] DISTINCT FROM binds like a comparison and is a total predicate: it is
+        // never NULL, which is the whole reason it is a separate node rather than `=`.
+        if p.eat_keyword("distinct") {
+          p.expect_keyword("from")
+          let other = parse_additive(p)
+          IsDistinct(expr=left, other~, negated~)
+        } else {
+          p.expect_keyword("null")
+          IsNull(expr=left, negated~)
+        }
       } else if p.eat_keyword("between") {
         let low = parse_additive(p)
         p.expect_keyword("and")
@@ -1386,10 +1469,34 @@ fn parse_type_modifier(p : Parser, what : String) -> Int32 {
 }
 
 ///|
+/// Fold an integer literal that may carry a unary sign.
+///
+/// The lexer keeps the sign separate from the number, so `-1000` parses as
+/// `Negate(Literal(1000))` rather than as a negative literal. range() needs the value, and this
+/// is the only place that asks for one, so the folding lives here instead of widening the AST.
+fn range_int_literal(expr : Expr) -> Int64? {
+  match expr {
+    Literal(value=Int(value), ..) => Some(value)
+    Unary(op=Negate, operand=Literal(value=Int(value), ..)) =>
+      // Negating BIGINT's minimum would overflow; refusing is exact, guessing would not be.
+      if value == -9223372036854775808L {
+        None
+      } else {
+        Some(-value)
+      }
+    Unary(op=Plus, operand~) => range_int_literal(operand)
+    _ => None
+  }
+}
+
+///|
 /// Parse `range(...)` into a VALUES source.
 ///
 /// Desugaring keeps the planner unchanged, but it materialises every row at parse time, so a
 /// range large enough to explode is refused explicitly instead of exhausting memory.
+///
+/// A negative step is a first-class case: `range(0, -1000, -1)` is the descending range DuckDB
+/// documents, and one of its own test files uses it to grow a table downwards.
 fn parse_range_ref(p : Parser) -> FromSource {
   ignore(p.bump())
   let args : Array[Expr] = []
@@ -1407,9 +1514,9 @@ fn parse_range_ref(p : Parser) -> FromSource {
   }
   let ints : Array[Int64] = []
   for arg in args {
-    match arg {
-      Literal(value=Int(v), ..) => ints.push(v)
-      _ =>
+    match range_int_literal(arg) {
+      Some(value) => ints.push(value)
+      None =>
         p.fail(
           EngineError::NotSupported(
             feature="range()",

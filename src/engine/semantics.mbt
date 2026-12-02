@@ -395,6 +395,60 @@ fn numeric_value(value : Scalar) -> Double? {
 }
 
 ///|
+/// Whether two values are the same value, with NULL equal to NULL and LISTs compared
+/// structurally.
+///
+/// This is the equality SQL uses in two places where the ordinary comparison operators cannot
+/// be reused: duplicate elimination for UNION (where two NULL rows ARE duplicates) and
+/// IS DISTINCT FROM (which must never answer NULL). It is exact for every pair it accepts --
+/// integers and DECIMALs are never routed through Double -- and it raises for a pair it has no
+/// rule for rather than returning a plausible false.
+fn values_identical(left : Scalar, right : Scalar) -> Bool raise EngineError {
+  match (left, right) {
+    (Null, Null) => true
+    (Null, _) | (_, Null) => false
+    (List(a), List(b)) =>
+      if a.length() != b.length() {
+        false
+      } else {
+        let mut same = true
+        for i = 0; i < a.length(); i = i + 1 {
+          if !values_identical(a[i], b[i]) {
+            same = false
+            break
+          }
+        }
+        same
+      }
+    (Int(a), Int(b)) => a == b
+    (Bool(a), Bool(b)) => a == b
+    (String(a), String(b)) => a == b
+    (Blob(a), Blob(b)) => a == b
+    (Date(a), Date(b)) => a == b
+    (Timestamp(a), Timestamp(b)) => a == b
+    (Interval(a), Interval(b)) => a == b
+    (HugeInt(a), HugeInt(b)) => a.compare(b) == 0
+    (Decimal(a, sa), Decimal(b, sb)) => {
+      // Compare at a common scale as integers, so 2.50 and 2.5 are one value without any
+      // floating point in the path.
+      let scale = if sa > sb { sa } else { sb }
+      let ca = a.mul(pow10_decimal(scale - sa))
+      let cb = b.mul(pow10_decimal(scale - sb))
+      ca.compare(cb) == 0
+    }
+    // DuckDB treats NaN as equal to itself for both comparison and sorting; IEEE `==` does
+    // not, so NaN is handled by name instead of by falling through to a false.
+    (Float(a), Float(b)) => a == b || (a != a && b != b)
+    (Double(a), Double(b)) => a == b || (a != a && b != b)
+    _ =>
+      raise EngineError::NotSupported(
+        feature="value equality between different types",
+        detail="no exact equality rule for these two runtime values",
+      )
+  }
+}
+
+///|
 /// 10^scale as an exact integer, for DECIMAL alignment. Scale is bounded by DuckDB's 38-digit
 /// precision, so the loop is short.
 fn pow10_decimal(scale : Int32) -> @big.BigInt {
