@@ -114,10 +114,16 @@ test "sqllogictest: ingested files are classified" {
   // refusal. The refusal count did not fall because the failing CTAS had been hiding the two
   // steps behind it: one passes, the other is a window function (`count(*) FILTER (WHERE ...)
   // OVER (... EXCLUDE CURRENT ROW)`) and is refused as `parse: expected )`. 13 + 1 = 14.
+  //
+  // The move to 178/191 (pass 178, mismatch 0, unsupported 13, skip 66) is `ORDER BY` inside
+  // `SUM`/`AVG`: the clause is now HONOURED, by sorting the group before it is accumulated,
+  // rather than refused. It cannot be treated as a no-op -- over (9007199254740992, 1, 1, 0)
+  // the ordered sum is 9007199254740994 and the scan-order sum is 9007199254740992 -- so the
+  // one refused step is now a pass and the refusal bucket is gone.
   inspect(
     report.passed,
     content=(
-      #|177
+      #|178
     ),
   )
   inspect(
@@ -129,7 +135,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|14
+      #|13
     ),
   )
   inspect(

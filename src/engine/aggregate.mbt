@@ -48,6 +48,27 @@ priv struct GroupOrder {
 }
 
 ///|
+/// One group's rows in the aggregate's own `ORDER BY` order, or unchanged when it has none.
+///
+/// The clause orders the aggregate's INPUT, and for a floating-point SUM or AVG that changes
+/// the answer: addition of doubles is not associative, so `sum(n ORDER BY ABS(n))` over
+/// (9007199254740992, 1, 1, 0) is 9007199254740994, while the scan order gives 9007199254740992.
+/// DuckDB sorts the aggregate's input and accumulates in that order -- checked against DuckDB
+/// 2.0.1, which answers 9007199254740994 for that query and 9007199254740992 for `sum(n)` -- and
+/// so does this. The sort is the same stable merge sort the aggregate path already used, so a
+/// tie in the ORDER BY keeps input order and the answer stays a function of the rows.
+fn ordered_group_rows(rows : Array[Int32], order : GroupOrder?) -> Array[Int32] {
+  match order {
+    None => rows
+    Some(spec) => {
+      let copy = rows.copy()
+      sort_index_array(copy, spec.columns, spec.descending, spec.nulls_first)
+      copy
+    }
+  }
+}
+
+///|
 /// Evaluate one aggregate over one group.
 ///
 /// `key` is the aggregate's SECOND argument: the comparison key of `arg_max`/`arg_min`, and the
@@ -312,6 +333,10 @@ fn eval_aggregate(
       }
     AggFunc::Sum => {
       let column = argument.unwrap()
+      // The aggregate's own ORDER BY orders its INPUT, and floating-point addition is not
+      // associative, so the order is part of the question. Sorting first is what makes
+      // `sum(n ORDER BY ABS(n))` answer what it asks; see `ordered_group_rows`.
+      let rows = ordered_group_rows(rows, order)
       // Typed fast path: integer sums are the common case and the generic path builds a Scalar
       // for every row only to add it up and discard it.
       match column.kind {
@@ -378,6 +403,10 @@ fn eval_aggregate(
     }
     AggFunc::Avg => {
       let column = argument.unwrap()
+      // Same rule as SUM: an ordered AVG accumulates in the requested order. DuckDB does too
+      // (checked against 2.0.1: the ordered average over (1e16, 1, 1, -1e16) is 0.5, the
+      // unordered one is 0).
+      let rows = ordered_group_rows(rows, order)
       // DuckDB averages the three fields with its own remainder rules (a month remainder is
       // 30 days, a day remainder becomes microseconds). That rule has not been verified for
       // the general case, so an interval average is refused instead of approximated.

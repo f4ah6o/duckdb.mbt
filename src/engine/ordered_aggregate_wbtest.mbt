@@ -179,19 +179,15 @@ test "order by inside an order-insensitive aggregate is accepted" {
 
 ///|
 /// Where honouring the clause is not implemented, it is refused by name.
+///
+/// SUM/AVG used to be on this list. They are not any more: the clause is now HONOURED by
+/// sorting the group before it is accumulated, which is what makes the answer the one the
+/// query asked for rather than the scan-order approximation. `sum honours its own ORDER BY`
+/// below is the measurement that forced that change.
 test "order by inside an aggregate it would change is refused" {
   let db = Database::new()
   ignore(run(db, "create table refused(v double, k integer)"))
   ignore(run(db, "insert into refused values (1.5, 1), (2.5, 2)"))
-  // Floating-point addition is not associative, so ignoring the order could change the result.
-  match db.execute("select sum(v order by v) from refused") {
-    Ok(_) => fail("SUM over DOUBLE with an ORDER BY must not be answered")
-    Err(error) =>
-      inspect(
-        error.message().contains("ORDER BY inside SUM over a floating type"),
-        content="true",
-      )
-  }
   // ARG_MAX breaks ties by keeping the first row, so an input ORDER BY would change the answer.
   match db.execute("select arg_max(v, k order by v) from refused") {
     Ok(_) => fail("arg_max with an ORDER BY must not be answered")
@@ -377,5 +373,76 @@ test "arg_max with a count refuses a tie among the selected keys" {
       ),
     ),
     content="[10, 20]",
+  )
+}
+
+///|
+/// `SUM` and `AVG` HONOUR their own `ORDER BY`, because for floating point it changes the
+/// answer: addition of doubles is not associative.
+///
+/// The witness is DuckDB's own: `sum(n ORDER BY ABS(n))` over (9007199254740992, 1, 1, 0)
+/// accumulates 1 + 1 first and answers 9007199254740994, while the scan order loses both ones
+/// against 2^53 and answers 9007199254740992. Against DuckDB 2.0.1 those are exactly the two
+/// values returned by the ordered and unordered calls, so ignoring the clause would be a wrong
+/// answer -- which is why it is applied rather than dropped.
+test "sum honours its own ORDER BY over a floating type" {
+  let db = Database::new()
+  ignore(run(db, "create table doubles(n double)"))
+  ignore(
+    run(
+      db, "insert into doubles (n) values ('9007199254740992'::double), (1::double), (1::double), (0::double)",
+    ),
+  )
+  inspect(
+    text_of(run(db, "select sum(n order by abs(n))::bigint from doubles")),
+    content="9007199254740994",
+  )
+  // The same rows without the clause: 2^53 + 1 rounds back to 2^53, twice, so the two ones
+  // are lost. The difference is the proof that the clause is not decoration.
+  inspect(
+    text_of(run(db, "select sum(n)::bigint from doubles")),
+    content="9007199254740992",
+  )
+  // Descending order accumulates the big value first, so the ones are lost again.
+  inspect(
+    text_of(run(db, "select sum(n order by abs(n) desc)::bigint from doubles")),
+    content="9007199254740992",
+  )
+  // An exact type cannot change under a reordering, and the ordered path must still be exact.
+  inspect(
+    text_of(
+      run(db, "select sum(i order by i desc) from (values (1),(2),(3)) t(i)"),
+    ),
+    content="6",
+  )
+  // The clause is per group, not per query.
+  inspect(
+    text_of(
+      run(
+        db, "select sum(v order by abs(v)) from (values (1e16), (1), (1), (-1e16)) t(v)",
+      ),
+    ),
+    content="2",
+  )
+}
+
+///|
+/// `AVG` honours the same clause: DuckDB 2.0.1 answers 0.5 for the ordered average over
+/// (1e16, 1, 1, -1e16) and 0 for the unordered one, and both are reproduced here.
+test "avg honours its own ORDER BY over a floating type" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select avg(v order by abs(v)) from (values (1e16), (1), (1), (-1e16)) t(v)",
+      ),
+    ),
+    content="0.5",
+  )
+  inspect(
+    text_of(
+      run(db, "select avg(v) from (values (1e16), (1), (1), (-1e16)) t(v)"),
+    ),
+    content="0",
   )
 }

@@ -207,9 +207,7 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         Some(inner) => Some(bind_expr(schema, inner))
         None => None
       }
-      let bound_order = bind_aggregate_order_by(
-        schema, func, bound_arg, order_by,
-      )
+      let bound_order = bind_aggregate_order_by(schema, func, order_by)
       if func == AggFunc::ApproxTopK {
         // Bound here as well as checked at execution: the binder is where DuckDB reports a
         // non-constant `k`, and it fails before any row is read.
@@ -456,22 +454,20 @@ fn approx_top_k_literal(extra : BoundExpr?) -> Scalar raise EngineError {
 ///
 /// - COUNT, MIN, MAX, QUANTILE_CONT and APPROX_QUANTILE are decided by the multiset alone, so the
 ///   clause is provably a no-op and is accepted for compatibility.
-/// - SUM and AVG are order-insensitive only for exact types. Floating-point addition is not
-///   associative, so an ignored ORDER BY there could change the last bits; those are refused.
+/// - SUM and AVG are HONOURED for every numeric type: the group's rows are sorted by the clause
+///   and accumulated in that order. Floating-point addition is not associative, so the order is
+///   part of the question rather than decoration -- `sum(n ORDER BY ABS(n))` over
+///   (9007199254740992, 1, 1, 0) is 9007199254740994, where the scan order gives
+///   9007199254740992. Ignoring the clause would answer a different query.
 /// - ARG_MAX/ARG_MIN break ties by keeping the first row in scan order, so an ORDER BY would
 ///   change the answer. Refused.
 fn bind_aggregate_order_by(
   schema : Schema,
   func : AggFunc,
-  arg : BoundExpr?,
   order_by : Array[OrderKey],
 ) -> Array[PlanSortKey] raise EngineError {
   if order_by.length() == 0 {
     return []
-  }
-  let arg_type = match arg {
-    Some(inner) => Some(inner.bound_type())
-    None => None
   }
   match func {
     AggFunc::ApproxTopK => ()
@@ -493,22 +489,9 @@ fn bind_aggregate_order_by(
     // reason COUNT/MIN/MAX above accept it. A group with a repeated key is refused at
     // execution, by name.
     AggFunc::ArgMaxN(_) | AggFunc::ArgMinN(_) => ()
-    AggFunc::Sum | AggFunc::Avg =>
-      match arg_type {
-        Some(TinyInt)
-        | Some(SmallInt)
-        | Some(Integer)
-        | Some(BigInt)
-        | Some(HugeInt)
-        | Some(Decimal(_, _)) => ()
-        _ =>
-          raise EngineError::NotSupported(
-            feature="ORDER BY inside " +
-              (if func == AggFunc::Sum { "SUM" } else { "AVG" }) +
-              " over a floating type",
-            detail="floating-point addition is not associative, so ignoring the order could change the result; only exact argument types accept an ORDER BY here",
-          )
-      }
+    // Honoured, not ignored: the group is sorted by these keys before it is accumulated, in
+    // `eval_aggregate`. See `ordered_group_rows`.
+    AggFunc::Sum | AggFunc::Avg => ()
   }
   let keys : Array[PlanSortKey] = []
   for key in order_by {
