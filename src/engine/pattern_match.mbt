@@ -6,35 +6,36 @@
 /// They work on Unicode code points, which is what DuckDB counts.
 
 ///|
-/// Whether any character is outside ASCII. ILIKE's case folding here is ASCII-only, so a
-/// non-ASCII operand is refused instead of being folded with a rule DuckDB does not use.
-fn has_non_ascii(chars : Array[Char]) -> Bool {
-  for c in chars {
-    if c.to_int() > 127 {
-      return true
-    }
-  }
-  false
-}
-
-///|
-/// One character compared for equality, honouring ILIKE's ASCII case folding.
+/// One character compared for equality, honouring ILIKE's case folding.
+///
+/// The fold is DuckDB's SIMPLE LOWERCASE mapping, measured over every code point by
+/// scripts/generate_case_tables.mjs, and it is applied to both operands and to the ESCAPE
+/// character. It is NOT Unicode case folding: 'ß' does not match 'SS', 'ı' does not match 'I'
+/// and 'ς' does not match 'Σ' (oracle-checked; see case.mbt). Using upper() instead would
+/// answer true for those two pairs, which is why the fold is lower and nothing else.
 fn pattern_char_equal(a : Char, b : Char, case_insensitive : Bool) -> Bool {
   if case_insensitive {
-    a.to_ascii_lowercase() == b.to_ascii_lowercase()
+    unicode_lower_char(a) == unicode_lower_char(b)
   } else {
     a == b
   }
 }
 
 ///|
-/// The escape character of a LIKE pattern: `None` for the empty string, `Some(c)` for one
-/// code point. Oracle-checked: DuckDB accepts '' and one character, and rejects two or more.
+/// The escape character of a LIKE/ILIKE pattern: `None` for the empty string, `Some(c)` for one
+/// code point.
+///
+/// Oracle-checked: DuckDB accepts '' and ONE UTF-8 BYTE, and rejects anything longer -- a
+/// multi-byte character such as 'Σ' is refused even though it is one code point
+/// (`'abc' LIKE 'abc' ESCAPE 'Σ'` errors in 2.0.1). The check is therefore on the byte length,
+/// which for a single code point means "ASCII". This matters for ILIKE: the oracle lowercases
+/// the pattern before matching, so the escape is folded too, and an escape character that is
+/// always ASCII can only collide with an ASCII pattern character.
 fn like_escape_char(value : String) -> Char? raise EngineError {
   let chars = value.to_array()
   if chars.length() == 0 {
     None
-  } else if chars.length() == 1 {
+  } else if chars.length() == 1 && chars[0].to_int() < 128 {
     Some(chars[0])
   } else {
     raise EngineError::InvalidInput(
@@ -66,8 +67,11 @@ fn like_match(
     let mut advanced = false
     if j < m {
       let p = pattern[j]
+      // ILIKE folds the pattern before matching, and the oracle lowercases the ESCAPE value
+      // with it, so escape detection uses the same comparison as a literal character. (Oracle:
+      // 'ab' ILIKE 'aA' ESCAPE 'A' is false, not the raw-pattern trailing-escape error.)
       let is_escape = match escape {
-        Some(e) => p == e
+        Some(e) => pattern_char_equal(p, e, case_insensitive)
         None => false
       }
       if is_escape {
@@ -110,7 +114,7 @@ fn like_match(
   while j < m {
     let p = pattern[j]
     let is_escape = match escape {
-      Some(e) => p == e
+      Some(e) => pattern_char_equal(p, e, case_insensitive)
       None => false
     }
     if is_escape {
@@ -239,10 +243,13 @@ fn glob_match(text : Array[Char], pattern : Array[Char]) -> Bool {
 
 ///|
 /// `text LIKE pattern [ESCAPE escape]` / `ILIKE`. Any NULL argument answers NULL.
+///
+/// ILIKE is LIKE with the simple lowercase fold applied to both operands and to the escape
+/// character; DuckDB implements it that way (it lowercases the pattern before matching, which
+/// is observable through the trailing-escape error), so there is nothing else to it.
 fn like_value(
   args : Array[Scalar],
   case_insensitive : Bool,
-  feature : String,
 ) -> Scalar raise EngineError {
   for value in args {
     if value.is_null() {
@@ -259,17 +266,14 @@ fn like_value(
       } else {
         None
       }
-      let text_chars = text.to_array()
-      let pattern_chars = pattern.to_array()
-      // DuckDB folds Unicode case in ILIKE; this engine only has an ASCII mapping.
-      if case_insensitive &&
-        (has_non_ascii(text_chars) || has_non_ascii(pattern_chars)) {
-        raise EngineError::NotSupported(
-          feature~,
-          detail="ILIKE folds Unicode case in DuckDB; this engine has only an ASCII case mapping, and answering a non-ASCII pattern with it would be a wrong match",
-        )
-      }
-      Bool(like_match(text_chars, pattern_chars, escape, case_insensitive))
+      Bool(
+        like_match(
+          text.to_array(),
+          pattern.to_array(),
+          escape,
+          case_insensitive,
+        ),
+      )
     }
     _ =>
       raise EngineError::Internal(

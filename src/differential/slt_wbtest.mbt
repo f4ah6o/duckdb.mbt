@@ -742,7 +742,35 @@ test "sqllogictest: ingested files are classified" {
   // refusals and 35 are real rejections, so 5 phantom passes remain by design until the parser
   // raises NotSupported for an unknown DuckDB type name -- a message-text guess here would trade
   // those five hidden refusals for a hidden pass.
-  // THE EXPECTATIONS BELOW ARE GENERATED, AND STILL EXACT. They live as one row per ingested
+  // THE MOVE TO 2411/2587 (pass 2411, mismatch 0, unsupported 176, skip 994, total 3581) IS
+  // UNICODE CASE MAPPING AND ILIKE'S FOLD. The 15 steps that move are exactly the two refusal
+  // buckets this corpus carried: "scalar function: non-ASCII case mapping" 11 (test_caseconvert
+  // 2 -> 12, test_pad 28 -> 29) and "operator: ILIKE" 4 (test_ilike 26 -> 29,
+  // test_ilike_escape 20 -> 21). pass and unsupported moved by the same 15 in opposite
+  // directions, so JUDGED (2587), SKIP (994) and the total did not move at all, and mismatch
+  // stayed 0.
+  //
+  // The mapping is not hand-written. The pinned 2.0.1 oracle was probed over all 1,112,064 code
+  // points a string can hold, and node scripts/generate_case_tables.mjs derives the 1,451
+  // uppercase and 1,433 lowercase (from, to) pairs it found, asserting on the way that the
+  // mapping is SIMPLE and CONTEXT-FREE: every result is one code point (so upper(U+00DF) is
+  // U+1E9E, not two S characters, and lower(U+0130) is "i", not "i" plus a combining dot), and
+  // lower(A-SIGMA) is alpha-sigma rather than final sigma. The generator also probes the ILIKE
+  // fold: every code point satisfies chr(c) ILIKE lower(chr(c)), and over all 2,956 case-relevant
+  // code points (8,732,024 ordered pairs) ILIKE agrees exactly with "lowercases are equal".
+  // That is what says the fold is lower() and not upper() or Unicode case folding -- the oracle
+  // answers FALSE for dotless-i against "I" and for final sigma against SIGMA (which upper()
+  // would make true) and FALSE for sharp-s against "SS" (which case folding would make true),
+  // while dotted capital I against "i" is TRUE. Measured, not assumed; the probe is re-run by
+  // the generator and the two generated files must come back byte-identical afterwards.
+  //
+  // Landing it also corrected two things the ASCII version could not state: an ILIKE ESCAPE
+  // character is folded with the pattern, because DuckDB lowercases the pattern before it
+  // matches ('ab' ILIKE 'aA' ESCAPE 'A' is FALSE, not the raw-pattern trailing-escape error), and
+  // an ESCAPE string must be one BYTE for both LIKE and ILIKE, so a one-code-point multi-byte
+  // character such as SIGMA is refused instead of being accepted as "one character".
+  //
+    // THE EXPECTATIONS BELOW ARE GENERATED, AND STILL EXACT. They live as one row per ingested
   // file in `tests/sqllogictest/slt_expectations.json`, rendered into the test-only
   // `slt_expectations_wbtest.mbt` by `node scripts/slt_expectations.mjs`. They used to be
   // four snapshot literals here, so every feature branch rewrote these same lines and every

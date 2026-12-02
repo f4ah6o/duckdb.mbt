@@ -1299,7 +1299,7 @@ fn scalar_apply_typed(
       }
     "upper" | "ucase" =>
       match args[0] {
-        String(s) => Scalar::String(ascii_case(s, true, name))
+        String(s) => Scalar::String(case_map_string(s, true))
         _ => Scalar::Null
       }
     "levenshtein" =>
@@ -1316,7 +1316,7 @@ fn scalar_apply_typed(
       }
     "lower" | "lcase" =>
       match args[0] {
-        String(s) => Scalar::String(ascii_case(s, false, name))
+        String(s) => Scalar::String(case_map_string(s, false))
         _ => Scalar::Null
       }
     "length" | "len" =>
@@ -1491,8 +1491,8 @@ fn scalar_apply_typed(
       }
       Scalar::String(out)
     }
-    "like operator" => like_value(args, false, "operator: LIKE")
-    "ilike operator" => like_value(args, true, "operator: ILIKE")
+    "like operator" => like_value(args, false)
+    "ilike operator" => like_value(args, true)
     "glob operator" => glob_value(args)
     "chr" => chr_value(args)
     "right" => right_value(args)
