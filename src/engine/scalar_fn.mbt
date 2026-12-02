@@ -132,6 +132,47 @@ pub fn scalar_type(
           )
       }
     }
+    // ARRAY_EXTRACT / LIST_EXTRACT: the i-th element of a LIST or the i-th character of a
+    // VARCHAR, 1-based with negatives counting from the end. The result type is the argument's
+    // own: an element type for a list, VARCHAR for a string. The index must be an integer;
+    // DuckDB refuses `array_extract('ab', 1.5)` at bind time.
+    "array_extract" | "list_extract" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function: list functions",
+          detail=name + " takes exactly two arguments",
+        )
+      }
+      let index_is_integer = match arg_types[1] {
+        TinyInt
+        | SmallInt
+        | Integer
+        | BigInt
+        | HugeInt
+        | UHugeInt
+        | Null
+        | Unknown => true
+        _ => false
+      }
+      if !index_is_integer {
+        raise EngineError::NotSupported(
+          feature="scalar function: list functions",
+          detail=name +
+            " takes an integer index; " +
+            arg_types[1].sql_name() +
+            " is not one",
+        )
+      }
+      match arg_types[0] {
+        List(inner) => inner
+        Varchar | Null | Unknown => Varchar
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail=name + " takes a VARCHAR or a LIST, not " + other.sql_name(),
+          )
+      }
+    }
     "abs" => {
       if arity != 1 {
         raise EngineError::NotSupported(
@@ -524,6 +565,7 @@ fn scalar_apply_typed(
         List(values) => Scalar::Int(values.length().to_int64())
         _ => Scalar::Null
       }
+    "array_extract" | "list_extract" => array_extract_apply(args)
     "abs" =>
       match args[0] {
         Int(v) => Scalar::Int(if v < 0L { -v } else { v })
@@ -691,5 +733,47 @@ fn scalar_apply_typed(
         feature=missing_scalar_feature(other),
         detail=missing_scalar_detail(other),
       )
+  }
+}
+
+///|
+/// `array_extract(list_or_string, index)` / `list_extract(...)`.
+///
+/// Oracle-checked against DuckDB 2.0.1: the index is 1-based, a negative index counts from the
+/// end, an index of 0 selects nothing, and an offset outside the argument answers NULL for a
+/// LIST but the EMPTY STRING for a VARCHAR. A NULL list, string or index answers NULL. A
+/// string offset beyond DuckDB's 32-bit bound is an out-of-range error, not an empty string.
+fn array_extract_apply(args : Array[Scalar]) -> Scalar raise EngineError {
+  match (args[0], args[1]) {
+    (String(text), Int(index)) => Scalar::String(character_at(text, index))
+    (List(values), Int(index)) => {
+      let n = values.length().to_int64()
+      let position = if index > 0L { index - 1L } else { n + index }
+      if position < 0L || position >= n {
+        Scalar::Null
+      } else {
+        values[position.to_int()]
+      }
+    }
+    _ => Scalar::Null
+  }
+}
+
+///|
+/// One character of a VARCHAR, as a Unicode code point.
+fn character_at(text : String, index : Int64) -> String raise EngineError {
+  if index > 4294967295L || index < -4294967296L {
+    raise EngineError::InvalidInput(
+      message="substring offset outside of supported range: " +
+        index.to_string(),
+    )
+  }
+  let characters = text.to_array()
+  let length = characters.length().to_int64()
+  let position = if index > 0L { index - 1L } else { length + index }
+  if position < 0L || position >= length {
+    ""
+  } else {
+    characters[position.to_int()].to_string()
   }
 }

@@ -376,10 +376,28 @@ test "sqllogictest: ingested files are classified" {
   // task), decimal division (31, deferred), DECIMAL modulo (6), OVERLAY (29 of the remaining
   // "parse: expected )"), the `||` operator (12, which is why two cast_sign_only_whitespace
   // steps still refuse), TRY(expr) (2), printf/format (2), and BIGNUM (20).
+  //
+  // THE MOVE TO 1255/1995 (pass 1255, mismatch 0, unsupported 740, skip 908) IS
+  // ARRAY_EXTRACT / LIST_EXTRACT plus the corpus-level "(empty)" translation:
+  //  - array_extract(list_or_string, i) is 1-based, a negative index counts from the end, an
+  //    index of 0 selects nothing, an offset outside a LIST answers NULL while an offset outside
+  //    a VARCHAR answers the EMPTY STRING, and a string offset beyond DuckDB's 32-bit bound is
+  //    an out-of-range error. The result type is the list's element type or VARCHAR. All 17
+  //    steps of test_array_extract.test pass.
+  //  - DuckDB's runner spells an empty result "(empty)", so upstream expected cells carry that
+  //    spelling for the empty string. The translation now happens ONCE, in the corpus generator
+  //    (result_rows), so the generated data holds the value and not the spelling; the
+  //    comparator's "(empty)" special case is gone, and a data-level test asserts no generated
+  //    cell is the spelling. Provenance is untouched: the upstream .test files are not rewritten,
+  //    the rule is a documented format rule like the tab cell delimiter. The comparator test for
+  //    the old behaviour was rewritten to the new contract, not deleted: it now also proves a
+  //    literal "(empty)" is distinguishable from "", which the old translation hid.
+  // Before: pass 1238, unsupported 757, skip 908, judged 1995. After: pass 1255, unsupported
+  // 740, skip 908, judged 1995. mismatch stayed 0 and no step changed bucket.
   inspect(
     report.passed,
     content=(
-      #|1238
+      #|1255
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -399,7 +417,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|757
+      #|740
     ),
   )
   inspect(
@@ -509,21 +527,50 @@ test "sqllogictest: BOOLEAN cells compare by value, not spelling" {
 }
 
 ///|
-/// "(empty)" in an expected row is SQLLogicTest's spelling of the empty string, because
-/// DuckDB's runner prints an empty result that way. It must compare equal to an engine ''.
-test "sqllogictest: an expected (empty) cell is the empty string" {
+/// SQLLogicTest's "(empty)" spelling is translated ONCE, at corpus generation, because DuckDB's
+/// writer prints an empty result that way (test/sqlite/result_helper.cpp). The comparator
+/// therefore compares the empty string as ordinary text and carries no "(empty)" rule, which
+/// keeps a literal "(empty)" distinguishable from the empty string.
+test "sqllogictest: the corpus stores the empty string, not the (empty) spelling" {
+  // Data-level guard: the generated corpus may not contain the spelling anywhere. If the
+  // generator's translation is ever dropped, this fails instead of quietly reintroducing a
+  // comparator special case that only some paths would honour.
+  let mut spelling_cells = 0
+  let mut empty_cells = 0
+  for file in slt_files() {
+    for step in file.steps {
+      match step {
+        Query(_, _, expected) =>
+          for row in expected {
+            for cell in row {
+              if cell == "(empty)" {
+                spelling_cells = spelling_cells + 1
+              }
+              if cell == "" {
+                empty_cells = empty_cells + 1
+              }
+            }
+          }
+        _ => ()
+      }
+    }
+  }
+  inspect(spelling_cells, content="0")
+  inspect(empty_cells > 0, content="true")
+  // The comparator treats the stored value as text: a real empty answer matches "", the
+  // spelling is now just seven characters, and a non-empty answer does not match "".
   let report = SltReport::new()
   let file : SltFile = {
     name: "empty.test",
     steps: [
-      Query("SELECT ''", "T", [["(empty)"]]),
       Query("SELECT ''", "T", [[""]]),
-      Query("SELECT 'x'", "T", [["(empty)"]]),
+      Query("SELECT 'x'", "T", [[""]]),
+      Query("SELECT ''", "T", [["(empty)"]]),
     ],
   }
   run_slt_file(file, report)
-  inspect(report.passed, content="2")
-  inspect(report.mismatched, content="1")
+  inspect(report.passed, content="1")
+  inspect(report.mismatched, content="2")
 }
 
 ///|
