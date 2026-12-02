@@ -312,6 +312,8 @@ pub fn infer_expr_type(
     }
     Call(name~, args~) =>
       scalar_type(name, args.map(a => infer_expr_type(rel, a)))
+    // `unnest` produces its list's element type, which is the type of one expanded row.
+    Unnest(operand~) => unnest_element_type(infer_expr_type(rel, operand))
     // A resolved sequence call is BIGINT, like DuckDB's `nextval` and `currval`.
     SequenceCall(..) => BigInt
     Column(name~, ..) =>
@@ -428,6 +430,13 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
     Aggregate(..) =>
       raise EngineError::Binder(
         message="aggregate functions are only allowed in the select list of an aggregated query",
+      )
+    // The shape-changing operator is executed by the projections that expand rows, never per
+    // row: evaluating it here would have to answer one value for one row and drop the rest.
+    Unnest(..) =>
+      raise EngineError::NotSupported(
+        feature="unnest outside a top-level select-list item",
+        detail="unnest changes the NUMBER of result rows, so it is implemented only as a select-list item of its own; DuckDB refuses it anywhere else too",
       )
   }
 }

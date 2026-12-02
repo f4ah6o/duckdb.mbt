@@ -22,6 +22,7 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
       contains_aggregate(expr) || contains_aggregate(other)
     ListLiteral(elements~) =>
       elements.iter().any(fn(e) { contains_aggregate(e) })
+    Unnest(operand~) => contains_aggregate(operand)
     Literal(..) | Column(..) | SequenceCall(..) => false
   }
 }
@@ -1077,6 +1078,7 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
     }
     ListLiteral(elements~) =>
       ListLiteral(elements=elements.map(fn(e) { lift_aggregates(e, found) }))
+    Unnest(operand~) => Unnest(operand=lift_aggregates(operand, found))
     Literal(..) | Column(..) | SequenceCall(..) => expr
   }
 }

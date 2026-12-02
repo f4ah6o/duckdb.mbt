@@ -104,6 +104,7 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
       }
       ListLiteral(elements=resolved)
     }
+    Unnest(operand~) => Unnest(operand=resolve_sequence_expr(db, operand))
     IsNull(expr~, negated~) =>
       IsNull(expr=resolve_sequence_expr(db, expr), negated~)
     Case(conditions~, results~, else_~) => {

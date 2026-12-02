@@ -13,6 +13,11 @@ pub(all) enum PhysicalPlan {
   PhysicalFilter(PhysicalPlan, BoundExpr)
   /// Evaluate the select list.
   PhysicalProject(PhysicalPlan, Array[PlanItem])
+  /// Evaluate the select list and expand every input row into one output row per unnested
+  /// element. Its own node because it is the only operator here that changes cardinality
+  /// upward, and because the expansion rule below is a body of code the projection does not
+  /// share.
+  PhysicalUnnest(PhysicalPlan, Array[PlanItem])
   /// Group with a hash table over the group keys.
   PhysicalHashAggregate(PhysicalPlan, Array[SelectItem], Array[Expr])
   /// Sort with a stable merge sort.
@@ -39,6 +44,7 @@ pub fn compile_physical(plan : LogicalPlan) -> PhysicalPlan raise EngineError {
     PFilter(input, predicate) =>
       PhysicalFilter(compile_physical(input), predicate)
     PProject(input, items) => PhysicalProject(compile_physical(input), items)
+    PUnnest(input, items) => PhysicalUnnest(compile_physical(input), items)
     PAggregate(input, items, groups) =>
       PhysicalHashAggregate(compile_physical(input), items, groups)
     PSort(input, keys) => PhysicalMergeSort(compile_physical(input), keys)
@@ -77,6 +83,11 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
         columns.push(column)
       }
       { names, types, columns, row_count: rel.row_count, }
+    }
+    PhysicalUnnest(input, items) => {
+      let rel = execute_physical_full(input)
+      let expanded = execute_physical_unnest(rel, items)
+      expanded
     }
     PhysicalHashAggregate(input, items, groups) =>
       match counts_only_table(input, items, groups) {
@@ -135,6 +146,102 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
 }
 
 ///|
+/// Expand each input row into one output row per unnested element.
+///
+/// The rules are DuckDB's, checked against 2.0.1 rather than inferred:
+///
+/// - with several `unnest` items in one select list the lists are ZIPPED within the row: the
+///   LONGEST decides how many rows the input row becomes and a shorter list is padded with NULL,
+///   so `unnest([1,2]), unnest([10,20,30])` is `1|10, 2|20, NULL|30`;
+/// - a NULL or empty list contributes NO row when it is the only unnest item, and pads with NULL
+///   when it is not;
+/// - a plain item is repeated on every expanded row;
+/// - lists are never zipped ACROSS input rows: `unnest(l)` over `([1,2]), ([3])` is three rows,
+///   not two, which is why the expansion count is computed per input row.
+///
+/// The mapping from output row to (input row, offset) is built first, so every output column is
+/// filled in one pass and a plain column is a typed gather rather than a rebuilt column.
+fn execute_physical_unnest(
+  rel : Relation,
+  items : Array[PlanItem],
+) -> Relation raise EngineError {
+  let width = items.length()
+  let names : Array[String] = []
+  let types : Array[LogicalType] = []
+  let columns : Array[Column] = []
+  let expands : Array[Bool] = []
+  for item in items {
+    names.push(item.name)
+    types.push(item.bound.bound_type())
+    match item.bound {
+      BUnnest(operand, _) => {
+        columns.push(eval_bound(rel, operand))
+        expands.push(true)
+      }
+      other => {
+        columns.push(eval_bound(rel, other))
+        expands.push(false)
+      }
+    }
+  }
+  let source_of : Array[Int32] = []
+  let offset_in_row : Array[Int32] = []
+  let mut expanded = 0
+  for r = 0; r < rel.row_count; r = r + 1 {
+    let mut count = 0
+    for c = 0; c < width; c = c + 1 {
+      if expands[c] {
+        let length = unnest_row_length(columns[c].value_at(r))
+        if length > count {
+          count = length
+        }
+      }
+    }
+    for j = 0; j < count; j = j + 1 {
+      source_of.push(r)
+      offset_in_row.push(j)
+    }
+    expanded = expanded + count
+  }
+  let out_columns : Array[Column] = []
+  for c = 0; c < width; c = c + 1 {
+    if !expands[c] {
+      out_columns.push(columns[c].gather(source_of))
+    } else {
+      let values : Array[Scalar] = []
+      for i = 0; i < expanded; i = i + 1 {
+        let source = source_of[i]
+        let offset = offset_in_row[i]
+        // A shorter list is padded with NULL, which is what makes two unnests zip.
+        let value = match columns[c].value_at(source) {
+          List(elements) =>
+            if offset < elements.length() {
+              elements[offset.to_int()]
+            } else {
+              Scalar::Null
+            }
+          // Cannot happen: the binder only produces BUnnest for a LIST. Answering NULL keeps
+          // the renderer total without inventing a value.
+          _ => Scalar::Null
+        }
+        values.push(value)
+      }
+      out_columns.push(column_from_scalars(types[c], values))
+    }
+  }
+  { names, types, columns: out_columns, row_count: expanded, }
+}
+
+///|
+/// How many output rows one input row's list turns into: its element count, or zero for NULL.
+fn unnest_row_length(value : Scalar) -> Int32 {
+  match value {
+    List(elements) => elements.length()
+    _ => 0
+  }
+}
+
+///|
 /// Render a physical plan, naming the algorithm each node chose.
 pub fn PhysicalPlan::describe(self : PhysicalPlan) -> String {
   match self {
@@ -147,6 +254,8 @@ pub fn PhysicalPlan::describe(self : PhysicalPlan) -> String {
     PhysicalFilter(input, _) => "Filter(" + input.describe() + ")"
     PhysicalProject(input, items) =>
       "Project(" + items.length().to_string() + ", " + input.describe() + ")"
+    PhysicalUnnest(input, items) =>
+      "Unnest(" + items.length().to_string() + ", " + input.describe() + ")"
     PhysicalHashAggregate(input, items, groups) =>
       "HashAggregate(" +
       items.length().to_string() +
@@ -275,6 +384,19 @@ fn execute_physical_empty(plan : PhysicalPlan) -> Relation raise EngineError {
       }
     }
     PhysicalFilter(input, _) => execute_physical_empty(input)
+    // An expanding projection has no rows to expand from an empty input, but it still knows
+    // its schema, so the same shape `PhysicalProject` answers is right here too.
+    PhysicalUnnest(input, items) => {
+      ignore(execute_physical_empty(input))
+      {
+        names: items.map(fn(item) { item.name }),
+        types: items.map(fn(item) { item.bound.bound_type() }),
+        columns: items.map(fn(item) {
+          Column::nulls(item.bound.bound_type(), 0)
+        }),
+        row_count: 0,
+      }
+    }
     PhysicalScan(source) => materialise_source(source, 0)
     _ => execute_physical_full(plan)
   }
@@ -349,6 +471,8 @@ pub fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
       PhysicalFilter(optimize_physical(input), predicate)
     PhysicalProject(input, items) =>
       PhysicalProject(optimize_physical(input), items)
+    PhysicalUnnest(input, items) =>
+      PhysicalUnnest(optimize_physical(input), items)
     PhysicalHashAggregate(input, items, groups) =>
       PhysicalHashAggregate(optimize_physical(input), items, groups)
     PhysicalMergeSort(input, keys) =>

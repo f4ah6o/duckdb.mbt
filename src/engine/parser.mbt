@@ -1173,6 +1173,21 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
           }
         }
         p.expect_kind(RParen, ")")
+        // `unnest` changes the shape of the result, not just the value in it, so it becomes its
+        // own node. Left as a scalar call it would be a call the registry cannot type, and one
+        // that the evaluator would have to answer one value per input row for.
+        if name.to_lower() == "unnest" {
+          if args.length() != 1 {
+            p.fail(
+              EngineError::parse_at(
+                "UNNEST takes exactly one argument",
+                p.peek().offset,
+              ),
+            )
+            return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+          }
+          return Unnest(operand=args[0])
+        }
         Call(name~, args~)
       } else {
         Column(name~, qualifier=None)

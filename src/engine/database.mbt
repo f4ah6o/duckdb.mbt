@@ -642,9 +642,22 @@ fn execute_reference_relation(
     Some(predicate) => apply_filter(source, predicate)
     None => source
   }
-  let projected = if stmt.group_by.length() > 0 ||
-    items_have_aggregate(stmt.items) {
+  let aggregated = stmt.group_by.length() > 0 ||
+    items_have_aggregate(stmt.items)
+  let expanding = items_have_unnest(stmt.items)
+  // The same refusal the planner makes, for the same reason: DuckDB expands after grouping and
+  // this engine does not implement that combination, so the two routes must not disagree
+  // about it.
+  if aggregated && expanding {
+    raise EngineError::NotSupported(
+      feature="unnest with GROUP BY or an aggregate",
+      detail="unnest expands rows after the grouping step, which this engine does not implement; it is implemented only in a plain select list",
+    )
+  }
+  let projected = if aggregated {
     execute_aggregate(filtered, stmt.items, stmt.group_by)
+  } else if expanding {
+    project_expanding(filtered, stmt.items)
   } else {
     project(filtered, stmt.items)
   }
@@ -843,6 +856,110 @@ fn project(
     position = position + 1
   }
   { names, types, columns, row_count: rel.row_count, }
+}
+
+///|
+/// Apply the projection list, expanding every `unnest` item into rows.
+///
+/// This is the AST-walking route, and it deliberately does not go through the bound-expression
+/// unnest operator: it evaluates the AST and infers types from the relation, so it stays an
+/// independent implementation of the same rule. If the two routes disagreed, the differential
+/// test that runs every query through both would say so.
+///
+/// The rules are DuckDB's, checked against 2.0.1: an input row expands to the length of its
+/// LONGEST unnested list, shorter lists in the same row are padded with NULL, a NULL or empty
+/// list contributes no row of its own, and lists are never zipped across input rows.
+fn project_expanding(
+  rel : Relation,
+  items : Array[SelectItem],
+) -> Relation raise EngineError {
+  let names : Array[String] = []
+  let types : Array[LogicalType] = []
+  let columns : Array[Column] = []
+  let expands : Array[Bool] = []
+  let mut position = 0
+  for item in items {
+    match item {
+      Star =>
+        for c = 0; c < rel.names.length(); c = c + 1 {
+          names.push(rel.names[c])
+          types.push(rel.types[c])
+          columns.push(rel.columns[c])
+          expands.push(false)
+        }
+      Item(expr~, as_name~) => {
+        let name = match as_name {
+          Some(value) => value
+          None => default_output_name(expr, position)
+        }
+        match expr {
+          Unnest(operand~) => {
+            names.push(name)
+            types.push(unnest_element_type(infer_expr_type(rel, operand)))
+            columns.push(eval_expr(rel, operand))
+            expands.push(true)
+          }
+          other => {
+            let column = eval_expr(rel, other)
+            names.push(name)
+            types.push(column.logical_type)
+            columns.push(column)
+            expands.push(false)
+          }
+        }
+      }
+    }
+    position = position + 1
+  }
+  // The output shape is decided in one pass over the input, then every output column is filled
+  // from it. A plain item is a typed gather of the rows it repeats on.
+  let source_of : Array[Int32] = []
+  let offsets : Array[Int32] = []
+  let mut expanded = 0
+  for r = 0; r < rel.row_count; r = r + 1 {
+    let mut count = 0
+    for c = 0; c < expands.length(); c = c + 1 {
+      if expands[c] {
+        match columns[c].value_at(r) {
+          List(elements) =>
+            if elements.length() > count {
+              count = elements.length()
+            }
+          _ => ()
+        }
+      }
+    }
+    for j = 0; j < count; j = j + 1 {
+      source_of.push(r)
+      offsets.push(j)
+    }
+    expanded = expanded + count
+  }
+  let out : Array[Column] = []
+  for c = 0; c < expands.length(); c = c + 1 {
+    if expands[c] {
+      let values : Array[Scalar] = []
+      for i = 0; i < expanded; i = i + 1 {
+        // A shorter list is padded with NULL, which is what makes two unnests zip.
+        let value = match columns[c].value_at(source_of[i]) {
+          List(elements) =>
+            if offsets[i] < elements.length() {
+              elements[offsets[i].to_int()]
+            } else {
+              Scalar::Null
+            }
+          // Cannot happen: `unnest_element_type` only accepts a LIST. Answering NULL keeps the
+          // renderer total without inventing a value.
+          _ => Scalar::Null
+        }
+        values.push(value)
+      }
+      out.push(column_from_scalars(types[c], values))
+    } else {
+      out.push(columns[c].gather(source_of))
+    }
+  }
+  { names, types, columns: out, row_count: expanded, }
 }
 
 ///|

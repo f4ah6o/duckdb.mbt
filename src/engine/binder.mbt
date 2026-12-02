@@ -29,6 +29,11 @@ pub(all) enum BoundExpr {
   BList(Array[BoundExpr], LogicalType)
   /// A scalar call with resolved arguments and a decided result type.
   BCall(String, Array[BoundExpr], LogicalType)
+  /// `unnest(list)`: bound for its TYPE, but expanded by the unnest operator and never by
+  /// `eval_bound`. The payload is the list expression and the ELEMENT type the expansion
+  /// produces. This mirrors `BAggregate`, which is likewise bound for typing and executed by
+  /// another operator: a node that changes the shape of its result is not a scalar.
+  BUnnest(BoundExpr, LogicalType)
   /// `nextval('name')`: advance the sequence once per evaluated row. The payload is the catalog
   /// entry, so evaluation mutates the one state the next statement reads.
   BSequenceNext(Sequence, LogicalType)
@@ -62,6 +67,7 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BCase(_, _, _, type_) => type_
     BList(_, type_) => type_
     BAggregate(_, _, _, _, _, type_) => type_
+    BUnnest(_, type_) => type_
     BSequenceNext(_, type_) => type_
     BSequenceCurrent(_, type_) => type_
   }
@@ -183,6 +189,10 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       } else {
         BSequenceCurrent(sequence, BigInt)
       }
+    Unnest(operand~) => {
+      let inner = bind_expr(schema, operand)
+      BUnnest(inner, unnest_element_type(inner.bound_type()))
+    }
     Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
       // DuckDB rejects `COUNT(DISTINCT *)`: DISTINCT needs a value to be distinct about.
       if distinct && arg is None {
@@ -300,6 +310,27 @@ fn list_element_type(
     )
   }
   found
+}
+
+///|
+/// The element type `unnest(list)` produces, or an explicit refusal.
+///
+/// Shared by the binder (which types the node) and the AST-walking reference path (which infers
+/// the same type), because two copies of this rule would be two answers to one question.
+///
+/// `unnest(NULL)` is accepted and produces no rows, which is what DuckDB 2.0.1 answers for it.
+/// DuckDB also accepts a STRUCT here; this engine has no STRUCT type, so the refusal names the
+/// absence instead of pretending the argument is not a LIST.
+fn unnest_element_type(operand : LogicalType) -> LogicalType raise EngineError {
+  match operand {
+    List(inner) => inner
+    Null => LogicalType::Null
+    other =>
+      raise EngineError::NotSupported(
+        feature="unnest over " + other.sql_name(),
+        detail="UNNEST() can only be applied to a LIST; DuckDB also accepts STRUCTs, which this engine does not have",
+      )
+  }
 }
 
 ///|
@@ -694,6 +725,11 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       raise EngineError::Binder(
         message="aggregate functions are only allowed in the select list of an aggregated query",
       )
+    BUnnest(_, _) =>
+      raise EngineError::NotSupported(
+        feature="unnest outside a top-level select-list item",
+        detail="unnest changes the NUMBER of result rows, so it is implemented only as a select-list item of its own; DuckDB refuses it anywhere else too, and this engine refuses it rather than expanding rows in a predicate or an expression",
+      )
   }
 }
 
@@ -890,6 +926,7 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
     }
     BList(elements, _) => elements.iter().any(fn(e) { e.contains_sequence() })
     BCall(_, args, _) => args.iter().any(fn(a) { a.contains_sequence() })
+    BUnnest(operand, _) => operand.contains_sequence()
     BAggregate(_, arg, extra, _, order_by, _) => {
       let in_arg = match arg {
         Some(value) => value.contains_sequence()

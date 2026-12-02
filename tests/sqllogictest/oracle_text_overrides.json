@@ -1,0 +1,54 @@
+{
+  "oracle": {
+    "engine": "libduckdb",
+    "version": "v2.0.1",
+    "interface": "C API: duckdb_query + duckdb_value_varchar",
+    "recorder": "scripts/record_slt_oracle_text.py",
+    "command": "DUCKDB_MB_CACHE=/tmp/ddlib ./scripts/record_slt_oracle_text.py --library /tmp/ddlib/2.0.1/libduckdb.dylib",
+    "scope": "Only statements whose upstream expected text is not the text DuckDB itself renders. The upstream files under tests/sqllogictest are never edited; generate_slt_corpus.py applies these rows instead, and fails if the upstream text no longer matches `upstream_rows`.",
+    "why_upstream_differs": "DuckDB's sqllogictest runner compares FLOAT/DOUBLE results through Value::ValuesAreEqual (test/sqlite/result_helper.cpp), i.e. numerically, so an upstream file may record a rounded literal that is not the value. This harness compares an `I` column as exact text, so the corpus needs the text DuckDB renders."
+  },
+  "overrides": [
+    {
+      "file": "binning.test",
+      "sql": "SELECT unnest(equi_width_bins(-1e308, 1e308, 5, true));",
+      "types": "I",
+      "upstream_rows": [
+        [
+          "-5e+307"
+        ],
+        [
+          "-0.0"
+        ],
+        [
+          "5e+307"
+        ],
+        [
+          "1e+308"
+        ],
+        [
+          "1.5e+308"
+        ]
+      ],
+      "oracle_sql": "SELECT CAST(unnest(equi_width_bins(-1e308, 1e308, 5, true)) AS VARCHAR)",
+      "oracle_rows": [
+        [
+          "-4.999999999999999e+307"
+        ],
+        [
+          "-0.0"
+        ],
+        [
+          "4.999999999999999e+307"
+        ],
+        [
+          "9.999999999999998e+307"
+        ],
+        [
+          "1.4999999999999998e+308"
+        ]
+      ],
+      "why": "The upstream file records 5e+307 for a DOUBLE that libduckdb 2.0.1 computes as the adjacent double 4.999999999999999e+307; in 2.0.1 `x = 5e307` is FALSE for that row. DuckDB's own runner passes the file because it compares doubles numerically, while this harness compares an `I` column as exact text. The replacement is DuckDB's own CAST(... AS VARCHAR) text, read from libduckdb 2.0.1 through its C API."
+    }
+  ]
+}
