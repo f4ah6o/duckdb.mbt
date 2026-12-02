@@ -84,9 +84,33 @@ test "list operations are refused explicitly" {
     list_run(db, "select [1, 2]::VARCHAR"),
     content="ERROR[not_supported]",
   )
+  // A LIST-to-LIST cast is implemented element-wise (see the next test), so this one is the
+  // oracle's answer rather than a refusal.
+  inspect(list_run(db, "select cast([1, 2] as bigint[])"), content="[1, 2]")
+}
+
+///|
+/// A LIST-to-LIST cast converts every element through the scalar cast, which is DuckDB's rule.
+/// Pinned against the 2.0.1 oracle.
+test "list casts convert elements like duckdb" {
+  let db = Database::new()
+  inspect(list_run(db, "select cast([1, 2] as bigint[])"), content="[1, 2]")
+  inspect(list_run(db, "select [1, 2]::DOUBLE[]"), content="[1.0, 2.0]")
   inspect(
-    list_run(db, "select cast([1, 2] as bigint[])"),
-    content="ERROR[not_supported]",
+    list_run(db, "select cast(['1', '2'] as integer[])"),
+    content="[1, 2]",
+  )
+  // The element rule decides the answer: a cast DuckDB rejects is still refused.
+  inspect(
+    list_run(db, "select cast(['x'] as integer[])"),
+    content="ERROR[conversion]",
+  )
+  // list_concat takes the common element type: FLOAT[] against DOUBLE[] is DOUBLE[].
+  inspect(
+    list_run(
+      db, "select list_concat([1.000000, 2.000000]::float[], [3.000000, 4.000000]::double[])",
+    ),
+    content="[1.0, 2.0, 3.0, 4.0]",
   )
 }
 

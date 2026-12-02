@@ -626,23 +626,36 @@ pub fn cast_scalar(
   if from == Null && target is Struct(_) {
     return value
   }
-  // A LIST keeps its own values; the only cast this engine can perform exactly is the identity
-  // one. DuckDB renders a list to VARCHAR as `[a, b]`, but that is a display conversion whose
-  // exact rules (quotes around TIMESTAMP elements, NULL spelling) live in the renderer, not in
-  // the cast path, so it is refused here rather than half-implemented.
+  // A LIST-to-LIST cast converts every element through the same scalar cast, which is what
+  // DuckDB does: the element rule is the scalar rule, applied position by position. A cast the
+  // element path refuses stays refused, so nothing is approximated. DuckDB renders a list to
+  // VARCHAR as `[a, b]`, but that is a display conversion whose exact rules (quotes around
+  // TIMESTAMP elements, NULL spelling) live in the renderer, not in the cast path, so it is
+  // refused here rather than half-implemented.
   match (from, target) {
     // The empty list and a list of only NULLs have element type NULL. Casting one to a list of a
     // concrete element type adds no values and cannot change any value, so it is exact even
     // though the two types differ.
     (List(Null), List(_)) => return value
-    (List(_), List(_)) =>
+    (List(from_inner), List(to_inner)) =>
       if from == target {
         return value
       } else {
-        raise EngineError::NotSupported(
-          feature="CAST between LIST types",
-          detail="only a cast to the same list type is implemented",
-        )
+        match value {
+          List(values) => {
+            let out : Array[Scalar] = []
+            for element in values {
+              out.push(cast_scalar(element, from_inner, to_inner))
+            }
+            return Scalar::List(out)
+          }
+          // A NULL list of a declared type stays NULL; there is nothing to convert.
+          Null => return value
+          _ =>
+            raise EngineError::Internal(
+              message="a LIST cast received a non-LIST value",
+            )
+        }
       }
     (List(_), _) | (_, List(_)) =>
       raise EngineError::NotSupported(
