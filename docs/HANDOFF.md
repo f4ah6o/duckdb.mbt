@@ -205,6 +205,15 @@ anything merged so far.
    ones whose features this engine lacks. Widening needs a broader search (`test/sql/order`,
    `test/sql/types`, `test/sql/aggregate/distinct`) and a content check per file, not a quick
    copy of a few siblings.
+   Three directories were checked in this spirit and yielded nothing usable:
+   `aggregate/aggregates` (exotic aggregates), `order` (`ORDER BY ALL`, `SET`, nested lists,
+   `generate_series`), `aggregate/distinct` (`DISTINCT`, which this engine refuses). The existing
+   ten files were chosen *because* they avoid those; the remaining suite is written for a
+   full-featured engine.
+
+   So item 11's real blocker is not only the feature freeze: **DuckDB's own tests assume features
+   this engine has not implemented**, and the compatible subset is thin. Widening is a search with
+   a low hit rate, and each candidate costs a fetch and a read.
 
 ## Process lessons that cost real time
 
