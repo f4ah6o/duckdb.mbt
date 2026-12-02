@@ -23,6 +23,8 @@ pub(all) enum BoundExpr {
   BCast(BoundExpr, LogicalType)
   BIsNull(BoundExpr, Bool)
   BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
+  /// A LIST literal: element expressions and the LIST type they produce.
+  BList(Array[BoundExpr], LogicalType)
   /// A scalar call with resolved arguments and a decided result type.
   BCall(String, Array[BoundExpr], LogicalType)
   /// `nextval('name')`: advance the sequence once per evaluated row. The payload is the catalog
@@ -46,6 +48,7 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BIsNull(_, _) => Boolean
     BCall(_, _, type_) => type_
     BCase(_, _, _, type_) => type_
+    BList(_, type_) => type_
     BAggregate(_, _, _, _, type_) => type_
     BSequenceNext(_, type_) => type_
     BSequenceCurrent(_, type_) => type_
@@ -110,6 +113,11 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       }
       BCase(bound_conditions, bound_results, bound_else, result_type)
     }
+    ListLiteral(elements~) => {
+      let bound = elements.map(e => bind_expr(schema, e))
+      let inner = list_element_type(bound.map(b => b.bound_type()))
+      BList(bound, LogicalType::List(inner))
+    }
     Call(name~, args~) => {
       // `typeof` is a property of the argument's TYPE, not of its data, so it is answered at bind
       // time from the type the binder already decided. Folding it to a literal keeps it exact for
@@ -153,6 +161,45 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       BAggregate(func, bound_arg, bound_extra, distinct, result_type)
     }
   }
+}
+
+///|
+/// The element type of a LIST literal, or an explicit refusal.
+///
+/// DuckDB would coerce `[1, 2.5]` to a DECIMAL list. This engine has no coercion rule for list
+/// literals and will not invent one, so a mixture of two non-NULL types is refused. NULL
+/// elements adopt the other elements' type, which is what makes `[1, NULL]` well typed.
+fn list_element_type(
+  types : Array[LogicalType],
+) -> LogicalType raise EngineError {
+  let mut found = LogicalType::Null
+  for type_ in types {
+    if type_ == LogicalType::Null {
+      continue
+    }
+    if found == LogicalType::Null {
+      found = type_
+    } else if found != type_ {
+      raise EngineError::NotSupported(
+        feature="list literal with mixed element types",
+        detail="every element must have the same type; DuckDB coerces " +
+          found.sql_name() +
+          " and " +
+          type_.sql_name() +
+          " to a common type and this engine refuses rather than coerce",
+      )
+    }
+  }
+  // A list of FLOAT would need DuckDB's shortest-FLOAT rendering, which is not the same as the
+  // DOUBLE renderer used for list elements. No corpus step needs it, so it is refused instead of
+  // being rendered with the wrong precision.
+  if found == Float {
+    raise EngineError::NotSupported(
+      feature="list of FLOAT",
+      detail="FLOAT elements need their own shortest-round-trip renderer",
+    )
+  }
+  found
 }
 
 ///|
@@ -258,6 +305,14 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       }
       column_from_scalars(type_, out)
     }
+    BList(elements, type_) => {
+      let columns = elements.map(e => eval_bound(rel, e))
+      let rows = rel.row_count
+      let out : Array[Scalar] = Array::makei(rows, fn(i) {
+        Scalar::List(columns.map(fn(column) { column.value_at(i) }))
+      })
+      column_from_scalars(type_, out)
+    }
     BColumn(index, _) => rel.columns[index]
     BCall(name, args, type_) => {
       let columns = args.map(a => eval_bound(rel, a))
@@ -268,7 +323,7 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
         for c in columns {
           values.push(c.value_at(i))
         }
-        out[i] = scalar_apply(name, values)
+        out[i] = scalar_apply_typed(name, values, type_)
       }
       column_from_scalars(type_, out)
     }
@@ -551,6 +606,7 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
       results.iter().any(fn(r) { r.contains_sequence() }) ||
       in_else
     }
+    BList(elements, _) => elements.iter().any(fn(e) { e.contains_sequence() })
     BCall(_, args, _) => args.iter().any(fn(a) { a.contains_sequence() })
     BAggregate(_, arg, extra, _, _) => {
       let in_arg = match arg {

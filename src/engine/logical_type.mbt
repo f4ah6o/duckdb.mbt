@@ -35,6 +35,11 @@ pub(all) enum LogicalType {
   Timestamp
   /// SQL INTERVAL: DuckDB's three independent month, day and microsecond fields.
   Interval
+  /// SQL LIST: a variable-length sequence whose elements all have type `inner`.
+  ///
+  /// The element type is carried by the type, never inferred from a value, so an empty list
+  /// still has a declared type. Nested lists are lists of lists and need no separate variant.
+  List(LogicalType)
   /// The type of the untyped NULL literal.
   Null
   /// A type the binder could not determine yet.
@@ -60,6 +65,16 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
     Date => "DATE"
     Timestamp => "TIMESTAMP"
     Interval => "INTERVAL"
+    // DuckDB names a list by suffixing its element type: `INTEGER[]`, `DECIMAL(2,1)[]`, and
+    // `INTEGER[][]` for a nested list. `typeof` compares against that spelling.
+    List(inner) =>
+      // DuckDB quotes the untyped NULL element type inside a list: `typeof([])` is `"NULL"[]`,
+      // not `NULL[]`. Every other element type is spelled plainly.
+      if inner == LogicalType::Null {
+        "\"NULL\"[]"
+      } else {
+        inner.sql_name() + "[]"
+      }
     Null => "NULL"
     Unknown => "UNKNOWN"
   }

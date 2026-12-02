@@ -93,6 +93,7 @@ pub fn scalar_type(
       }
     }
     "typeof" => Varchar
+    "equi_width_bins" => equi_width_bins_type(arg_types)
     "concat" => Varchar
     "replace" => Varchar
     // `nextval`/`currval` are stateful and are resolved against the sequence catalog before
@@ -128,7 +129,29 @@ pub fn scalar_apply(
   name : String,
   args : Array[Scalar],
 ) -> Scalar raise EngineError {
+  scalar_apply_typed(name, args, LogicalType::Unknown)
+}
+
+///|
+/// Apply a scalar function when the binder has already decided the result type.
+///
+/// Most functions do not need it, but `equi_width_bins` produces a LIST whose element type is
+/// part of the value contract, so the evaluator passes the bound type through.
+fn scalar_apply_typed(
+  name : String,
+  args : Array[Scalar],
+  result_type : LogicalType,
+) -> Scalar raise EngineError {
   match name.to_lower() {
+    "equi_width_bins" =>
+      match result_type {
+        List(inner) => equi_width_bins_apply(inner, args)
+        _ =>
+          raise EngineError::NotSupported(
+            feature="scalar function",
+            detail="equi_width_bins needs its bound LIST result type",
+          )
+      }
     "upper" =>
       match args[0] {
         String(s) => Scalar::String(s.to_upper())

@@ -131,6 +131,7 @@ pub(all) enum BoundExpr {
   BCast(BoundExpr, LogicalType)
   BIsNull(BoundExpr, Bool)
   BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
+  BList(Array[BoundExpr], LogicalType)
   BCall(String, Array[BoundExpr], LogicalType)
   BSequenceNext(Sequence, LogicalType)
   BSequenceCurrent(Sequence, LogicalType)
@@ -192,6 +193,7 @@ pub(all) enum ColumnData {
   HugeInt(Array[@bigint.BigInt])
   Decimal(Array[@bigint.BigInt])
   Interval(Array[Interval])
+  List(Array[Array[Scalar]])
 }
 
 pub(all) enum ColumnKind {
@@ -241,6 +243,7 @@ pub(all) enum Expr {
   IsNull(expr~ : Expr, negated~ : Bool)
   Call(name~ : String, args~ : Array[Expr])
   Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
+  ListLiteral(elements~ : Array[Expr])
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool)
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
 }
@@ -286,6 +289,7 @@ pub(all) enum LogicalType {
   Date
   Timestamp
   Interval
+  List(LogicalType)
   Null
   Unknown
 }
@@ -367,6 +371,7 @@ pub(all) enum Scalar {
   Interval(Interval)
   HugeInt(@bigint.BigInt)
   Decimal(@bigint.BigInt, Int32)
+  List(Array[Scalar])
 }
 pub fn Scalar::decimal_of_text(String, Int32) -> Self
 pub fn Scalar::hugeint_of_text(String) -> Self

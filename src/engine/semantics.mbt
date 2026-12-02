@@ -248,6 +248,37 @@ pub fn cast_scalar(
   from : LogicalType,
   target : LogicalType,
 ) -> Scalar raise EngineError {
+  // An untyped NULL casts to any target. It is handled before the LIST rules so that inserting a
+  // SQL NULL into a list column stores NULL instead of being read as a CAST to LIST.
+  // Every other target keeps its previous rule, including the temporal refusal.
+  if from == Null && target is List(_) {
+    return value
+  }
+  // A LIST keeps its own values; the only cast this engine can perform exactly is the identity
+  // one. DuckDB renders a list to VARCHAR as `[a, b]`, but that is a display conversion whose
+  // exact rules (quotes around TIMESTAMP elements, NULL spelling) live in the renderer, not in
+  // the cast path, so it is refused here rather than half-implemented.
+  match (from, target) {
+    // The empty list and a list of only NULLs have element type NULL. Casting one to a list of a
+    // concrete element type adds no values and cannot change any value, so it is exact even
+    // though the two types differ.
+    (List(Null), List(_)) => return value
+    (List(_), List(_)) =>
+      if from == target {
+        return value
+      } else {
+        raise EngineError::NotSupported(
+          feature="CAST between LIST types",
+          detail="only a cast to the same list type is implemented",
+        )
+      }
+    (List(_), _) | (_, List(_)) =>
+      raise EngineError::NotSupported(
+        feature="CAST to or from LIST",
+        detail="only the identity cast is implemented",
+      )
+    _ => ()
+  }
   // An INTERVAL is not a number with a hidden scale: converting it to anything but itself
   // needs calendar rules and a field-by-field decision this engine has not implemented, so it
   // is refused instead of being rendered into some other type by guesswork.
@@ -269,6 +300,13 @@ pub fn cast_scalar(
       Decimal(width, scale) => cast_to_decimal(value, width, scale)
       Varchar => cast_to_varchar(value)
       Interval => cast_to_interval(value)
+      // Unreachable through the list check above; kept explicit so adding a LIST target can never
+      // fall into the temporal refusal and report the wrong missing feature.
+      List(_) =>
+        raise EngineError::NotSupported(
+          feature="CAST to LIST",
+          detail="only the identity cast is implemented",
+        )
       Blob =>
         match value {
           Blob(b) => Blob(b)
@@ -313,6 +351,13 @@ fn cast_to_interval(value : Scalar) -> Scalar raise EngineError {
 /// Compare two non-NULL scalars numerically, as text, or as booleans.
 fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
   match (left, right) {
+    // DuckDB orders lists lexicographically. That rule is not implemented, and sorting or MIN/MAX
+    // must not fall back to comparing text, so a list operand is refused by name.
+    (List(_), _) | (_, List(_)) =>
+      raise EngineError::NotSupported(
+        feature="comparison over LIST",
+        detail="list ordering is not implemented",
+      )
     (Bool(a), Bool(b)) => if a == b { 0 } else if a { 1 } else { -1 }
     (String(a), String(b)) => if a == b { 0 } else if a < b { -1 } else { 1 }
     _ =>

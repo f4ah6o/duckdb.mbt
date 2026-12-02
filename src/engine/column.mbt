@@ -25,6 +25,9 @@ pub(all) enum ColumnData {
   Decimal(Array[@big.BigInt])
   /// INTERVAL, one three-field value per row.
   Interval(Array[Interval])
+  /// LIST, one element array per row. The element type lives in the column's logical type, so an
+  /// empty list still has a declared element type and a nested list is just a list of lists.
+  List(Array[Array[Scalar]])
 }
 
 ///|
@@ -78,6 +81,7 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
     Decimal(_, _) =>
       ColumnData::Decimal(Array::make(length, @big.BigInt::from_int64(0L)))
     Interval => ColumnData::Interval(Array::make(length, Interval::zero()))
+    List(_) => ColumnData::List(Array::make(length, []))
     Null => ColumnData::Bool(FixedArray::make(length, false))
     Unknown => ColumnData::Bool(FixedArray::make(length, false))
   }
@@ -107,6 +111,7 @@ pub fn Column::from_data(
     HugeInt(a) => a.length()
     Decimal(a) => a.length()
     Interval(a) => a.length()
+    List(a) => a.length()
   }
   {
     logical_type,
@@ -149,6 +154,7 @@ pub fn ColumnKind::row_count(self : ColumnKind) -> Int32 {
         HugeInt(a) => a.length()
         Decimal(a) => a.length()
         Interval(a) => a.length()
+        List(a) => a.length()
       }
   }
 }
@@ -188,6 +194,7 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
         Varchar(a) => Scalar::String(a[self.offset + row])
         Blob(a) => Scalar::Blob(a[self.offset + row])
         Interval(a) => Scalar::Interval(a[self.offset + row])
+        List(a) => Scalar::List(a[self.offset + row])
       }
   }
 }
@@ -272,6 +279,10 @@ pub fn Column::gather(self : Column, indices : Array[Int32]) -> Column {
               )
             Interval(a) =>
               ColumnData::Interval(
+                Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
+              )
+            List(a) =>
+              ColumnData::List(
                 Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
           },
@@ -461,6 +472,19 @@ fn append_growable(
             match values[i - old] {
               Interval(iv) => iv
               _ => Interval::zero()
+            }
+          }
+        }),
+      )
+    List(a) =>
+      ColumnData::List(
+        Array::makei(total, fn(i) {
+          if i < old {
+            a[self.offset + i]
+          } else {
+            match values[i - old] {
+              List(elements) => elements
+              _ => []
             }
           }
         }),

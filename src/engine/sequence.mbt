@@ -91,6 +91,13 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
         right=resolve_sequence_expr(db, right),
       )
     Cast(expr~, target~) => Cast(expr=resolve_sequence_expr(db, expr), target~)
+    ListLiteral(elements~) => {
+      let resolved : Array[Expr] = []
+      for element in elements {
+        resolved.push(resolve_sequence_expr(db, element))
+      }
+      ListLiteral(elements=resolved)
+    }
     IsNull(expr~, negated~) =>
       IsNull(expr=resolve_sequence_expr(db, expr), negated~)
     Case(conditions~, results~, else_~) => {

@@ -18,6 +18,8 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
       contains_aggregate(left) || contains_aggregate(right)
     Cast(expr~, ..) => contains_aggregate(expr)
     IsNull(expr~, ..) => contains_aggregate(expr)
+    ListLiteral(elements~) =>
+      elements.iter().any(fn(e) { contains_aggregate(e) })
     Literal(..) | Column(..) | SequenceCall(..) => false
   }
 }

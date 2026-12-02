@@ -126,10 +126,10 @@ test "quantile_cont refuses a type it cannot convert" {
 }
 
 ///|
-/// A list literal is refused by name rather than as a lexer error, because the missing construct is
-/// the LIST type, not the token.
-test "list literals are refused by name" {
+/// A list literal used to be refused by name because the missing construct was the LIST type.
+/// That type now exists, so this pins the positive behaviour instead of the old refusal: [1, 2]
+/// parses, binds as INTEGER[] and renders exactly as DuckDB does.
+test "list literals are accepted and rendered" {
   let db = Database::new()
-  let message = refusal_of(db, "SELECT [1, 2]")
-  inspect(message.contains("list literals"), content="true")
+  inspect(text_of(run(db, "SELECT [1, 2]")), content="[1, 2]")
 }
