@@ -121,6 +121,7 @@ fn aggregate_result_type(func : AggFunc, arg : BoundExpr?) -> LogicalType {
   match func {
     AggFunc::Count => BigInt
     AggFunc::Avg => Double
+    AggFunc::QuantileCont(_) => Double
     AggFunc::Sum =>
       match arg {
         Some(inner) =>

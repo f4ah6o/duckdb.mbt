@@ -332,3 +332,13 @@ test "count distinct" {
     Err(_) => ()
   }
 }
+///|
+/// `quantile_cont` is exact: sort the group and interpolate, matching DuckDB's definition.
+test "quantile_cont interpolates" {
+  let db = Database::new()
+  ignore(run(db, "create table q(v double)"))
+  ignore(run(db, "insert into q values (1), (2), (3), (4)"))
+  inspect(text_of(run(db, "select quantile_cont(v, 0) from q")), content="1")
+  inspect(text_of(run(db, "select quantile_cont(v, 0.5) from q")), content="2.5")
+  inspect(text_of(run(db, "select quantile_cont(v, 1) from q")), content="4")
+}
