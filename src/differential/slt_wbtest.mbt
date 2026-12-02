@@ -429,10 +429,30 @@ test "sqllogictest: ingested files are classified" {
   //    written (string_to_int64 -> parse_decimal_text -> decimal_to_int64);
   //  - `round(x, precision)` is DuckDB's scalar, whose rule is half away from zero as well,
   //    but it is computed from the DOUBLE's exact binary value, not from decimal digits.
+  //
+  // THE MOVE TO 1610/2475 (pass 1610, mismatch 0, unsupported 865, skip 1106) IS CORPUS GROWTH
+  // IN TWO MEASURED STEPS ON TOP OF 1341/1995.
+  //
+  // 1. The generator now expands a `loop`/`foreach` body the way DuckDB's runner does instead of
+  //    copying the template line. Before: pass 1341, unsupported 654, skip 908 (judged 1995).
+  //    After: pass 1419, unsupported 704, skip 965 (judged 2123). The statements that carried an
+  //    unexpanded `{type}`/`{FUN}`/`{val}`/`{datatype}` placeholder -- and were counted as
+  //    refused with `parse: unexpected character '{'` -- were never questions any engine could
+  //    answer; the real per-type statements now run, so their passes and their honest refusals
+  //    both replace the placeholder refusals. That bucket moves 31 -> 4; the four that remain
+  //    are genuine STRUCT literals (`{'i': 5}`), not placeholders. `test_top_n_nulls_small.test`'s `loop i 0 2` keeps
+  //    its first iteration (LOOP_HOLDS in the generator): the second pass rebuilds the table with
+  //    `SELECT NULL i, i j`, which exposes a select-list alias shadowing the FROM column,
+  //    minimised as docs/handoffs/38-select-alias-shadows-input.sql and held as counted skips
+  //    rather than counted as a mismatch.
+  // 2. Nineteen previously rejected candidate files now audit clean with at least one PASS and
+  //    are ingested (re-audited from tests/sqllogictest/audit-round2.txt). Before: pass 1419,
+  //    unsupported 704, skip 965 (judged 2123, 104 files). After: pass 1610, unsupported 865,
+  //    skip 1106 (judged 2475, 123 files). mismatch stayed 0 at every step.
   inspect(
     report.passed,
     content=(
-      #|1341
+      #|1610
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -452,13 +472,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|654
+      #|865
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|908
+      #|1106
     ),
   )
   println(
