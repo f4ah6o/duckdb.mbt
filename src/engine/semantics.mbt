@@ -603,6 +603,9 @@ fn cast_to_varchar(value : Scalar) -> Scalar raise EngineError {
     // A STRUCT becomes exactly the text a struct column displays, which is what DuckDB's
     // CAST to VARCHAR produces for a nested value: {'a': 1, 'b': x}.
     Struct(_) => String(value.to_duckdb_string())
+    // DATE, TIMESTAMP and every unit-specific or zone-aware temporal value render through their
+    // own display rule, which is exactly what CAST(value AS VARCHAR) means in DuckDB.
+    Date(_) | Timestamp(_) | Temporal(..) => String(value.to_duckdb_string())
     Null => Null
     _ =>
       raise EngineError::Conversion(message="cannot cast this value to VARCHAR")
@@ -629,6 +632,19 @@ pub fn cast_scalar(
   // every other target, so this is a named widening of exactly one rule, not a general one.
   if from == Null && target is Struct(_) {
     return value
+  }
+  // VARIANT: only the identity cast exists. Turning a variant into a concrete type needs
+  // DuckDB's variant unwrapping (a typed tag whose mismatch is a run-time error), and building
+  // one from a value needs the variant encoder; this engine has neither, so both directions are
+  // a named refusal instead of a guessed conversion.
+  if from == LogicalType::Variant || target == LogicalType::Variant {
+    if from == target {
+      return value
+    }
+    raise EngineError::NotSupported(
+      feature="CAST to or from VARIANT",
+      detail="this engine has VARIANT only as STATS(...)'s result type; a cast in either direction is not implemented",
+    )
   }
   // A LIST-to-LIST cast converts every element through the same scalar cast, which is what
   // DuckDB does: the element rule is the scalar rule, applied position by position. A cast the
@@ -718,6 +734,81 @@ pub fn cast_scalar(
       )
     }
   }
+  // UUID is a 128-bit identifier, not a number. Exactly two conversions exist, both measured
+  // on the pinned 2.0.1 oracle: the BIT CAST to and from UHUGEINT (the natural 128-bit value,
+  // identity in both directions), and the conversion to and from the canonical text. Every
+  // other conversion -- HUGEINT, UBIGINT, the narrower integers, DOUBLE, DECIMAL, BIGNUM --
+  // is DuckDB's own CONVERSION error `Unimplemented type for cast (UUID -> HUGEINT)`. It is
+  // raised as Conversion rather than NotSupported on purpose: the SQL is valid and DuckDB
+  // rejects it, so a refusal here would turn a `statement error` step into a refusal-as-pass.
+  if from == Uuid || target == Uuid {
+    if value is Null {
+      return Null
+    }
+    if from == target {
+      return value
+    }
+    if from == Uuid && target == UHugeInt {
+      match value {
+        Uuid(bits) => return UHugeInt(bits)
+        _ =>
+          raise EngineError::Internal(
+            message="a UUID-to-UHUGEINT cast received a non-UUID value",
+          )
+      }
+    }
+    if from == UHugeInt && target == Uuid {
+      match value {
+        UHugeInt(bits) => return Uuid(bits)
+        _ =>
+          raise EngineError::Internal(
+            message="a UHUGEINT-to-UUID cast received a non-UHUGEINT value",
+          )
+      }
+    }
+    if from == Uuid && target == Varchar {
+      match value {
+        Uuid(bits) => return String(uuid_text(bits))
+        _ =>
+          raise EngineError::Internal(
+            message="a UUID-to-VARCHAR cast received a non-UUID value",
+          )
+      }
+    }
+    if from == Varchar && target == Uuid {
+      match value {
+        String(text) =>
+          match uuid_parse(text) {
+            Some(bits) => return Uuid(bits)
+            None =>
+              raise EngineError::Conversion(
+                message="Could not convert string '" + text + "' to UUID",
+              )
+          }
+        _ =>
+          raise EngineError::Internal(
+            message="a VARCHAR-to-UUID cast received a non-VARCHAR value",
+          )
+      }
+    }
+    // UUID to BLOB is a REAL DuckDB conversion (the 16 big-endian bytes of the identifier),
+    // so it is not one of the "Unimplemented type for cast" refusals. BLOB construction from a
+    // 128-bit value is not implemented here, and answering the bytes without DuckDB's blob
+    // display rules would be a plausible wrong rendering, so the missing feature is named.
+    if from == Uuid && target == Blob {
+      raise EngineError::NotSupported(
+        feature="CAST from UUID to BLOB",
+        detail="DuckDB returns the 16 bytes of the identifier; BLOB construction from a 128-bit value is not implemented",
+      )
+    }
+    raise EngineError::Conversion(
+      message="Unimplemented type for cast (" +
+        from.sql_name() +
+        " -> " +
+        target.sql_name() +
+        ")",
+    )
+  }
   // An unsigned source is range-checked against the destination, never relabelled: its values
   // are stored non-negative in a signed physical payload, so routing 255::UTINYINT through the
   // plain Int arm would answer a TINYINT 255 instead of DuckDB's conversion error.
@@ -726,6 +817,17 @@ pub fn cast_scalar(
       return value
     }
     return cast_from_unsigned(value, target)
+  }
+  // A temporal value converts to VARCHAR (its own display text), to its own type (identity), and
+  // from VARCHAR through the one text parser in `temporal.mbt`. Every other destination -- a
+  // calendar conversion to another temporal type, or a numeric projection of an instant -- is
+  // refused BY NAME: DuckDB's calendar rules are not implemented here, and answering an integer
+  // for a TIMESTAMP would be a plausible wrong number.
+  if is_temporal_type(from) && target != Varchar && !is_temporal_type(target) {
+    raise EngineError::NotSupported(
+      feature="CAST from " + from.sql_name() + " to " + target.sql_name(),
+      detail="temporal values convert to VARCHAR and to an implemented temporal type; calendar and numeric conversions are not implemented",
+    )
   }
   if !logical_type_is_supported(target) || !logical_type_is_supported(from) {
     reject_temporal(target)
@@ -737,6 +839,13 @@ pub fn cast_scalar(
       Double => cast_to_double(value)
       HugeInt => cast_to_hugeint(value)
       UHugeInt => cast_to_uhugeint(value)
+      // Unreachable: every `target == Uuid` case is decided by the UUID rule above, before this
+      // dispatch. The arm keeps the dispatch total and fails loudly if that invariant breaks,
+      // rather than answering a value that was never converted.
+      Uuid =>
+        raise EngineError::Internal(
+          message="a CAST to UUID bypassed the UUID cast rule",
+        )
       UTinyInt | USmallInt | UInteger | UBigInt =>
         cast_to_unsigned(value, target)
       Bignum => cast_to_bignum(value)
@@ -755,6 +864,14 @@ pub fn cast_scalar(
           feature="CAST to STRUCT",
           detail="only the identity cast is implemented; a struct cast would have to align fields by name, which is not implemented",
         )
+      // Unreachable through the VARIANT check at the top of cast_scalar, and repeated here so a
+      // later path that enters at the target dispatch cannot fall into a temporal refusal and
+      // report the wrong missing feature.
+      Variant =>
+        raise EngineError::NotSupported(
+          feature="CAST to or from VARIANT",
+          detail="only the identity cast is implemented",
+        )
       Blob =>
         match value {
           Blob(b) => Blob(b)
@@ -765,7 +882,17 @@ pub fn cast_scalar(
               detail="string-to-blob encoding arrives with the BLOB work in P3",
             )
         }
-      Null | Unknown | Date | Timestamp => reject_temporal(target)
+      Null | Unknown => reject_temporal(target)
+      Date
+      | Timestamp
+      | TimestampS
+      | TimestampMs
+      | TimestampNs
+      | TimestampTz
+      | TimestampTzNs
+      | Time
+      | TimeNs
+      | TimeTz => cast_to_temporal(value, target)
     }
   } else {
     reject_temporal(target)
@@ -792,6 +919,108 @@ fn cast_to_interval(value : Scalar) -> Scalar raise EngineError {
         feature="CAST to INTERVAL from this type",
         detail="only VARCHAR sources are parsed as an interval",
       )
+  }
+}
+
+///|
+/// Refuse a temporal cast whose source this engine does not convert, naming the type.
+fn temporal_cast_refused(
+  value : Scalar,
+  type_name : String,
+) -> Scalar raise EngineError {
+  raise EngineError::NotSupported(
+    feature="CAST to " + type_name + " from this value",
+    detail="only a VARCHAR source (parsed with DuckDB's text rules) and the identity cast are implemented; the source here renders as '" +
+      value.to_duckdb_string() +
+      "' and would need a calendar or unit-conversion rule this engine has not verified",
+  )
+}
+
+///|
+/// CAST one unit-specific or zone-aware temporal type: VARCHAR in, or the same type in.
+///
+/// The parser is the single string-to-temporal rule in `temporal.mbt`, so `TRY_CAST`, a plain
+/// `CAST`, a typed literal and a `::` cast cannot disagree. A malformed text is a Conversion
+/// error, which is what makes `TRY_CAST` answer NULL exactly as DuckDB does.
+fn cast_unit_temporal(
+  value : Scalar,
+  kind : TemporalKind,
+  type_name : String,
+) -> Scalar raise EngineError {
+  match value {
+    Null => Null
+    Temporal(kind=source_kind, value=raw, offset=raw_offset) =>
+      if source_kind == kind {
+        Temporal(kind~, value=raw, offset=raw_offset)
+      } else {
+        temporal_cast_refused(value, type_name)
+      }
+    String(text) =>
+      match parse_temporal_text(text, kind) {
+        Some(parts) => Temporal(kind~, value=parts.0, offset=parts.1)
+        None =>
+          raise EngineError::Conversion(
+            message="could not cast '" + text + "' to " + type_name,
+          )
+      }
+    _ => temporal_cast_refused(value, type_name)
+  }
+}
+
+///|
+/// CAST to any temporal type this engine implements.
+///
+/// DATE and TIMESTAMP accept a VARCHAR source and the identity cast; the unit-specific and
+/// zone-aware types go through `cast_unit_temporal`. A conversion between two DIFFERENT temporal
+/// types is refused by name rather than computed: `TIMESTAMP -> DATE` needs a day-boundary rule
+/// and `TIMESTAMP -> TIMESTAMP_S` needs a rounding rule per unit, and neither has been pinned
+/// here.
+fn cast_to_temporal(
+  value : Scalar,
+  target : LogicalType,
+) -> Scalar raise EngineError {
+  match target {
+    Date =>
+      match value {
+        Null => Null
+        Date(days) => Date(days)
+        String(text) =>
+          match parse_date_literal(text) {
+            Some(days) => Date(days)
+            None =>
+              raise EngineError::Conversion(
+                message="could not cast '" + text + "' to DATE",
+              )
+          }
+        _ => temporal_cast_refused(value, "DATE")
+      }
+    Timestamp =>
+      match value {
+        Null => Null
+        Timestamp(micros) => Timestamp(micros)
+        String(text) =>
+          match parse_timestamp_literal(text) {
+            Some(micros) => Timestamp(micros)
+            None =>
+              raise EngineError::Conversion(
+                message="could not cast '" + text + "' to TIMESTAMP",
+              )
+          }
+        _ => temporal_cast_refused(value, "TIMESTAMP")
+      }
+    TimestampS => cast_unit_temporal(value, TimestampSeconds, "TIMESTAMP_S")
+    TimestampMs =>
+      cast_unit_temporal(value, TimestampMilliseconds, "TIMESTAMP_MS")
+    TimestampNs =>
+      cast_unit_temporal(value, TimestampNanoseconds, "TIMESTAMP_NS")
+    TimestampTz =>
+      cast_unit_temporal(value, TimestampTzMicros, "TIMESTAMP WITH TIME ZONE")
+    TimestampTzNs =>
+      cast_unit_temporal(value, TimestampTzNanos, "TIMESTAMPTZ_NS")
+    Time => cast_unit_temporal(value, TimeMicros, "TIME")
+    TimeNs => cast_unit_temporal(value, TimeNanos, "TIME_NS")
+    TimeTz => cast_unit_temporal(value, TimeTzMicros, "TIME WITH TIME ZONE")
+    _ => temporal_cast_refused(value, target.sql_name())
   }
 }
 
@@ -829,6 +1058,14 @@ fn compare_strings(left : String, right : String) -> Int32 {
 /// Compare two non-NULL scalars numerically, as text, or as booleans.
 fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
   match (left, right) {
+    // A VARIANT compares through DuckDB's typed variant order, which is not implemented. Refused
+    // by name instead of falling into the generic "cannot compare these two values" binder error,
+    // which would read as invalid SQL rather than as a missing feature.
+    (Variant(_), _) | (_, Variant(_)) =>
+      raise EngineError::NotSupported(
+        feature="comparison over VARIANT",
+        detail="VARIANT values compare through DuckDB's typed variant order, which this engine does not implement",
+      )
     // DuckDB orders lists lexicographically. That rule is not implemented, and sorting or MIN/MAX
     // must not fall back to comparing text, so a list operand is refused by name.
     (List(_), _) | (_, List(_)) =>
@@ -854,6 +1091,38 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
         -1
       } else if a > b {
         1
+      } else {
+        0
+      }
+    // UUIDs order by the NATURAL unsigned 128-bit value: measured on 2.0.1, the uuid
+    // '80000000-...' sorts after '7fffffff-...', which is the natural order and NOT the order
+    // of the stored bits DuckDB flips its top bit for. Comparing the payload exactly also
+    // keeps MIN/MAX, ORDER BY and DISTINCT exact instead of routing 128 bits through Double.
+    (Uuid(a), Uuid(b)) => a.compare(b)
+    // A TIMESTAMPTZ holds a UTC instant, so the stored micros/nanos ARE the order. A TIMETZ is
+    // ordered by (local time, offset), NOT by the normalised instant: DuckDB 2.0.1 answers false
+    // for `'14:59:37+02'::TIMETZ = '13:59:37+01'::TIMETZ`, so the two written values are
+    // different even though they name the same instant, and 24:00:00 is not 00:00:00.
+    (
+      Temporal(kind=left_kind, value=left_value, offset=left_offset),
+      Temporal(kind=right_kind, value=right_value, offset=right_offset),
+    ) =>
+      if left_kind != right_kind {
+        raise EngineError::Binder(
+          message="cannot compare two different temporal types",
+        )
+      } else if left_value != right_value {
+        if left_value < right_value {
+          -1
+        } else {
+          1
+        }
+      } else if left_offset != right_offset {
+        if left_offset < right_offset {
+          -1
+        } else {
+          1
+        }
       } else {
         0
       }
@@ -987,6 +1256,7 @@ fn values_identical(left : Scalar, right : Scalar) -> Bool raise EngineError {
     (Interval(a), Interval(b)) => a == b
     (HugeInt(a), HugeInt(b)) => a.compare(b) == 0
     (UHugeInt(a), UHugeInt(b)) => a.compare(b) == 0
+    (Uuid(a), Uuid(b)) => a.compare(b) == 0
     (Bignum(a), Bignum(b)) => a.compare(b) == 0
     (Decimal(a, sa), Decimal(b, sb)) => {
       // Compare at a common scale as integers, so 2.50 and 2.5 are one value without any
@@ -1545,7 +1815,24 @@ fn cast_from_unsigned(
     Float => Float(Float::from_double(exact.to_double()))
     Double => Double(exact.to_double())
     Varchar => String(exact.to_string())
-    Date | Timestamp => reject_temporal(target)
+    // The UUID rule in cast_scalar decides every UUID target before an unsigned source reaches
+    // this range-checked path (and DuckDB refuses UBIGINT -> UUID anyway), so this arm is
+    // unreachable; it stays explicit instead of falling into the temporal refusal or inventing
+    // a value.
+    Uuid =>
+      raise EngineError::Internal(
+        message="an unsigned integer bypassed the UUID cast rule",
+      )
+    Date
+    | Timestamp
+    | TimestampS
+    | TimestampMs
+    | TimestampNs
+    | TimestampTz
+    | TimestampTzNs
+    | Time
+    | TimeNs
+    | TimeTz => temporal_cast_refused(value, target.sql_name())
     Blob =>
       raise EngineError::NotSupported(
         feature="CAST to BLOB",
@@ -1567,6 +1854,11 @@ fn cast_from_unsigned(
       raise EngineError::NotSupported(
         feature="CAST to STRUCT",
         detail="only the identity cast is implemented; a struct cast would have to align fields by name, which is not implemented",
+      )
+    Variant =>
+      raise EngineError::NotSupported(
+        feature="CAST to or from VARIANT",
+        detail="only the identity cast is implemented",
       )
     Null | Unknown => reject_temporal(target)
   }

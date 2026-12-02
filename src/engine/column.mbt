@@ -1,4 +1,17 @@
 ///|
+/// A TIME WITH TIME ZONE value: a local time of day plus the UTC offset it was written with.
+///
+/// The offset is part of the VALUE, not a display setting: `'14:59:37+02'` and
+/// `'14:59:37+00'` are different TIMETZ values even though they show the same clock reading, and
+/// normalising the offset away would silently change what the user wrote.
+pub(all) struct TimeWithZone {
+  /// Microseconds since midnight, LOCAL time as written.
+  time : Int64
+  /// UTC offset in seconds, exactly as written.
+  offset : Int32
+}
+
+///|
 /// Physical storage for one column.
 ///
 /// The variants mirror DuckDB's physical layout for the supported subset: integers
@@ -11,6 +24,9 @@ pub(all) enum ColumnData {
   Int32(FixedArray[Int32])
   /// BIGINT, TIMESTAMP.
   Int64(FixedArray[Int64])
+  /// TIME WITH TIME ZONE: one local time plus offset per row. This is the only temporal kind
+  /// that needs two numbers, which is why it has its own payload rather than sharing Int64.
+  TimeTz(Array[TimeWithZone])
   /// FLOAT.
   Float(FixedArray[Float])
   /// DOUBLE.
@@ -39,6 +55,13 @@ pub(all) enum ColumnData {
   /// struct column is not vectorised field-by-field, which is a performance limit, not a
   /// correctness one.
   Struct(Array[Array[Scalar]])
+  /// VARIANT, one boxed value per row.
+  ///
+  /// A VARIANT's run-time type is part of its VALUE, so unlike every other arm this payload
+  /// cannot share one storage class: each row keeps its own `Scalar::Variant`. That is the
+  /// price of a dynamically typed column, and it is paid only by the one function that produces
+  /// one (STATS); the rest of the engine still works on typed columns.
+  Variant(Array[Scalar])
 }
 
 ///|
@@ -82,13 +105,25 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
     Boolean => ColumnData::Bool(FixedArray::make(length, false))
     TinyInt | UTinyInt | SmallInt | USmallInt | Integer | Date =>
       ColumnData::Int32(FixedArray::make(length, 0))
-    BigInt | UInteger | Timestamp =>
-      ColumnData::Int64(FixedArray::make(length, 0L))
+    BigInt
+    | UInteger
+    | Timestamp
+    | TimestampS
+    | TimestampMs
+    | TimestampNs
+    | TimestampTz
+    | TimestampTzNs
+    | Time
+    | TimeNs => ColumnData::Int64(FixedArray::make(length, 0L))
+    TimeTz => ColumnData::TimeTz(Array::make(length, { time: 0L, offset: 0, }))
     Float => ColumnData::Float(FixedArray::make(length, 0.0F))
     Double => ColumnData::Double(FixedArray::make(length, 0.0))
     Varchar => ColumnData::Varchar(Array::make(length, ""))
     Blob => ColumnData::Blob(Array::make(length, Bytes::make(length, b'\x00')))
-    HugeInt | UHugeInt | UBigInt =>
+    // UUID shares the 128-bit payload for the same reason UHUGEINT does: the logical type, not
+    // the storage, says which range and rendering rule applies, and a UUID value is exactly a
+    // 128-bit unsigned integer.
+    HugeInt | UHugeInt | UBigInt | Uuid =>
       ColumnData::HugeInt(Array::make(length, @big.BigInt::from_int64(0L)))
     Decimal(_, _) =>
       ColumnData::Decimal(Array::make(length, @big.BigInt::from_int64(0L)))
@@ -97,6 +132,7 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
     Interval => ColumnData::Interval(Array::make(length, Interval::zero()))
     List(_) => ColumnData::List(Array::make(length, []))
     Struct(_) => ColumnData::Struct(Array::make(length, []))
+    Variant => ColumnData::Variant(Array::make(length, Scalar::Null))
     Null => ColumnData::Bool(FixedArray::make(length, false))
     Unknown => ColumnData::Bool(FixedArray::make(length, false))
   }
@@ -119,6 +155,7 @@ pub fn Column::from_data(
     Bool(a) => a.length()
     Int32(a) => a.length()
     Int64(a) => a.length()
+    TimeTz(a) => a.length()
     Float(a) => a.length()
     Double(a) => a.length()
     Varchar(a) => a.length()
@@ -129,6 +166,7 @@ pub fn Column::from_data(
     Interval(a) => a.length()
     List(a) => a.length()
     Struct(a) => a.length()
+    Variant(a) => a.length()
   }
   {
     logical_type,
@@ -164,6 +202,7 @@ pub fn ColumnKind::row_count(self : ColumnKind) -> Int32 {
         Bool(a) => a.length()
         Int32(a) => a.length()
         Int64(a) => a.length()
+        TimeTz(a) => a.length()
         Float(a) => a.length()
         Double(a) => a.length()
         Varchar(a) => a.length()
@@ -174,6 +213,7 @@ pub fn ColumnKind::row_count(self : ColumnKind) -> Int32 {
         Interval(a) => a.length()
         List(a) => a.length()
         Struct(a) => a.length()
+        Variant(a) => a.length()
       }
   }
 }
@@ -200,13 +240,66 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
         Int64(a) =>
           match self.logical_type {
             Timestamp => Scalar::Timestamp(a[self.offset + row])
+            // The unit-specific and zone-aware instants share Int64 storage; the LOGICAL type
+            // is what says which unit the integer is in, so it is what chooses the scalar kind.
+            TimestampS =>
+              Scalar::Temporal(
+                kind=TimestampSeconds,
+                value=a[self.offset + row],
+                offset=0,
+              )
+            TimestampMs =>
+              Scalar::Temporal(
+                kind=TimestampMilliseconds,
+                value=a[self.offset + row],
+                offset=0,
+              )
+            TimestampNs =>
+              Scalar::Temporal(
+                kind=TimestampNanoseconds,
+                value=a[self.offset + row],
+                offset=0,
+              )
+            TimestampTz =>
+              Scalar::Temporal(
+                kind=TimestampTzMicros,
+                value=a[self.offset + row],
+                offset=0,
+              )
+            TimestampTzNs =>
+              Scalar::Temporal(
+                kind=TimestampTzNanos,
+                value=a[self.offset + row],
+                offset=0,
+              )
+            Time =>
+              Scalar::Temporal(
+                kind=TimeMicros,
+                value=a[self.offset + row],
+                offset=0,
+              )
+            TimeNs =>
+              Scalar::Temporal(
+                kind=TimeNanos,
+                value=a[self.offset + row],
+                offset=0,
+              )
             _ => Scalar::Int(a[self.offset + row])
           }
+        TimeTz(a) => {
+          let value = a[self.offset + row]
+          Scalar::Temporal(
+            kind=TimeTzMicros,
+            value=value.time,
+            offset=value.offset,
+          )
+        }
         Float(a) => Scalar::Float(a[self.offset + row])
         Double(a) => Scalar::Double(a[self.offset + row])
         HugeInt(a) =>
           match self.logical_type {
             UHugeInt | UBigInt => Scalar::UHugeInt(a[self.offset + row])
+            Uuid => Scalar::Uuid(a[self.offset + row])
             _ => Scalar::HugeInt(a[self.offset + row])
           }
         Decimal(a) =>
@@ -226,6 +319,8 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
             Struct(fields) => struct_row(fields, a[self.offset + row])
             _ => Scalar::Null
           }
+        // The payload already holds the boxed variant; its run-time type travels with the value.
+        Variant(a) => a[self.offset + row]
       }
   }
 }
@@ -284,6 +379,10 @@ pub fn Column::gather(self : Column, indices : Array[Int32]) -> Column {
               ColumnData::Int64(
                 FixedArray::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
+            TimeTz(a) =>
+              ColumnData::TimeTz(
+                Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
+              )
             HugeInt(a) =>
               ColumnData::HugeInt(
                 Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
@@ -322,6 +421,10 @@ pub fn Column::gather(self : Column, indices : Array[Int32]) -> Column {
               )
             Struct(a) =>
               ColumnData::Struct(
+                Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
+              )
+            Variant(a) =>
+              ColumnData::Variant(
                 Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
           },
@@ -395,7 +498,31 @@ pub fn Column::append(self : Column, values : Array[Scalar]) -> Column {
                 match values[i - old] {
                   Int(v) => v
                   Timestamp(v) => v
+                  Temporal(kind=value_kind, value=v, ..) =>
+                    match temporal_kind_of_type(self.logical_type) {
+                      Some(expected) =>
+                        if value_kind == expected {
+                          v
+                        } else {
+                          0L
+                        }
+                      None => 0L
+                    }
                   _ => 0L
+                }
+              }
+            }),
+          )
+        TimeTz(a) =>
+          ColumnData::TimeTz(
+            Array::makei(total, fn(i) {
+              if i < old {
+                a[self.offset + i]
+              } else {
+                match values[i - old] {
+                  Temporal(kind=TimeTzMicros, value=v, offset=o) =>
+                    { time: v, offset: o, }
+                  _ => { time: 0L, offset: 0, }
                 }
               }
             }),
@@ -484,6 +611,7 @@ fn append_growable(
           } else {
             match values[i - old] {
               HugeInt(b) => b
+              Uuid(b) => b
               _ => @big.BigInt::from_int64(0L)
             }
           }
@@ -548,6 +676,22 @@ fn append_growable(
             a[self.offset + i]
           } else {
             values[i - old].struct_values()
+          }
+        }),
+      )
+    // A VARIANT column only ever grows with VARIANT values: the cast that would put another
+    // type into one is refused, and a value whose variant does not match its column is stored
+    // as NULL rather than relabelled.
+    Variant(a) =>
+      ColumnData::Variant(
+        Array::makei(total, fn(i) {
+          if i < old {
+            a[self.offset + i]
+          } else {
+            match values[i - old] {
+              Variant(inner) => Scalar::Variant(inner)
+              _ => Scalar::Null
+            }
           }
         }),
       )

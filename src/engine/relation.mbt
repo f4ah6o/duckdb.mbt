@@ -189,13 +189,40 @@ pub fn column_from_scalars(
           }
         }),
       )
-    BigInt | UInteger | Timestamp =>
+    BigInt
+    | UInteger
+    | Timestamp
+    | TimestampS
+    | TimestampMs
+    | TimestampNs
+    | TimestampTz
+    | TimestampTzNs
+    | Time
+    | TimeNs =>
       ColumnData::Int64(
         FixedArray::makei(n, fn(i) {
           match values[i] {
             Int(v) => v
             Timestamp(t) => t
+            // A Temporal payload is accepted only when its unit matches the column's type;
+            // a mismatched value is stored as zero rather than coerced, which is the same
+            // contract every other arm keeps.
+            Temporal(kind=value_kind, value=v, ..) =>
+              match temporal_kind_of_type(logical_type) {
+                Some(expected) => if value_kind == expected { v } else { 0L }
+                None => 0L
+              }
             _ => 0L
+          }
+        }),
+      )
+    TimeTz =>
+      ColumnData::TimeTz(
+        Array::makei(n, fn(i) {
+          match values[i] {
+            Temporal(kind=TimeTzMicros, value=v, offset=o) =>
+              { time: v, offset: o, }
+            _ => { time: 0L, offset: 0, }
           }
         }),
       )
@@ -235,7 +262,7 @@ pub fn column_from_scalars(
           }
         }),
       )
-    HugeInt | UHugeInt | UBigInt =>
+    HugeInt | UHugeInt | UBigInt | Uuid =>
       // UHUGEINT shares HUGEINT's 128-bit physical payload: the logical type distinguishes the
       // two ranges, exactly as Int32 stores TINYINT through INTEGER. No value is ever stored
       // outside its logical type's range, because every constructor is a range-checked cast or a
@@ -245,6 +272,7 @@ pub fn column_from_scalars(
           match values[i] {
             HugeInt(h) => h
             UHugeInt(h) => h
+            Uuid(h) => h
             Int(v) => @big.BigInt::from_int64(v)
             _ => @big.BigInt::from_int64(0L)
           }
@@ -290,6 +318,9 @@ pub fn column_from_scalars(
     // repeating them per row would be a second copy of the schema that could drift.
     Struct(_) =>
       ColumnData::Struct(Array::makei(n, fn(i) { values[i].struct_values() }))
+    // A VARIANT keeps each row's boxed value: its run-time type is part of the value, so there
+    // is no per-column storage class to normalise it into.
+    Variant => ColumnData::Variant(values)
     Null | Unknown => ColumnData::Bool(FixedArray::make(n, false))
   }
   Column::from_data_with_validity(logical_type, data, validity)

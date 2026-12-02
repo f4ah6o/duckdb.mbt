@@ -52,6 +52,15 @@ pub(all) enum LogicalType {
   /// different, and storing a value above HUGEINT's maximum in a HUGEINT-typed column
   /// would make every existing HUGEINT rule silently wrong.
   UHugeInt
+  /// SQL UUID: a 128-bit identifier, stored in the same 128-bit payload as HUGEINT/UHUGEINT.
+  ///
+  /// A separate logical type rather than a UHUGEINT with a flag: the display form is the
+  /// canonical 8-4-4-4-12 text (never the decimal integer), the only accepted casts are the
+  /// bit cast to UHUGEINT and the conversion to and from VARCHAR, and every other conversion is
+  /// DuckDB's own `Unimplemented type for cast` conversion error. The payload is the NATURAL
+  /// unsigned 128-bit value -- the same number `UUID::UHUGEINT` returns -- so the bit cast is
+  /// the identity and ordering by the payload is the oracle's ordering.
+  Uuid
   /// SQL DECIMAL: an exact fixed-point number with `width` total digits and `scale`
   /// fractional digits, stored as an unscaled integer.
   Decimal(Int32, Int32)
@@ -74,6 +83,35 @@ pub(all) enum LogicalType {
   Date
   /// SQL TIMESTAMP: microseconds since 1970-01-01 00:00:00.
   Timestamp
+  /// SQL TIMESTAMP_S: seconds since 1970-01-01 00:00:00, EXACTLY that unit.
+  ///
+  /// The unit is part of the type, as it is in DuckDB: a TIMESTAMP_S value is stored as a
+  /// whole second count, never as microseconds with a zero fraction, so a cast to it rounds
+  /// and a cast from it cannot invent sub-second digits. The rendering rules differ per unit
+  /// (TIMESTAMP_S never prints a fraction, TIMESTAMP_NS prints up to nine digits), which is
+  /// why the unit lives in the type instead of being a formatter flag.
+  TimestampS
+  /// SQL TIMESTAMP_MS: milliseconds since 1970-01-01 00:00:00.
+  TimestampMs
+  /// SQL TIMESTAMP_NS: nanoseconds since 1970-01-01 00:00:00.
+  TimestampNs
+  /// SQL TIMESTAMP WITH TIME ZONE (TIMESTAMPTZ): microseconds since the epoch, UTC.
+  ///
+  /// The instant is UTC; only the DISPLAY is zoned. This engine's session time zone is fixed
+  /// to UTC (see `civil.mbt`), so display applies a +00 offset and `SET TimeZone` is refused
+  /// rather than silently ignored.
+  TimestampTz
+  /// SQL TIMESTAMPTZ_NS: nanoseconds since the epoch, UTC, displayed through the same fixed
+  /// UTC session zone.
+  TimestampTzNs
+  /// SQL TIME: microseconds since midnight, no zone.
+  Time
+  /// SQL TIME_NS: nanoseconds since midnight, no zone.
+  TimeNs
+  /// SQL TIME WITH TIME ZONE (TIMETZ): a local time of day plus the UTC offset it was written
+  /// with. The offset is part of the VALUE, so two equal clock readings at different offsets
+  /// are different values and neither is normalised away.
+  TimeTz
   /// SQL INTERVAL: DuckDB's three independent month, day and microsecond fields.
   Interval
   /// SQL LIST: a variable-length sequence whose elements all have type `inner`.
@@ -88,6 +126,15 @@ pub(all) enum LogicalType {
   /// positional -- field values in field order -- while the names live here in the type, which
   /// is what keeps one chunk from repeating every field name for every row.
   Struct(Array[StructField])
+  /// SQL VARIANT: DuckDB's dynamically typed value, whose run-time type is part of the VALUE
+  /// rather than of this type.
+  ///
+  /// This engine has the type only as far as `STATS(expr)` needs it: a VARIANT column holds a
+  /// `Scalar::Variant` and every field read returns another VARIANT. There is no CAST to or from
+  /// VARIANT and no comparison over one; both are refused by name rather than approximated,
+  /// because DuckDB's variant representation (a typed tag plus shredded sub-values) is not
+  /// modelled here.
+  Variant
   /// The type of the untyped NULL literal.
   Null
   /// A type the binder could not determine yet.
@@ -109,6 +156,7 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
     UBigInt => "UBIGINT"
     HugeInt => "HUGEINT"
     UHugeInt => "UHUGEINT"
+    Uuid => "UUID"
     Bignum => "BIGNUM"
     Decimal(width, scale) =>
       "DECIMAL(" + width.to_string() + "," + scale.to_string() + ")"
@@ -118,6 +166,17 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
     Blob => "BLOB"
     Date => "DATE"
     Timestamp => "TIMESTAMP"
+    // The unit-specific names are DuckDB's own `typeof` spellings (oracle-checked against
+    // 2.0.1): TIMESTAMP_S, TIMESTAMP_MS, TIMESTAMP_NS, TIMESTAMPTZ_NS, TIME, TIME_NS, and the
+    // two zone-aware canonical names below.
+    TimestampS => "TIMESTAMP_S"
+    TimestampMs => "TIMESTAMP_MS"
+    TimestampNs => "TIMESTAMP_NS"
+    TimestampTz => "TIMESTAMP WITH TIME ZONE"
+    TimestampTzNs => "TIMESTAMPTZ_NS"
+    Time => "TIME"
+    TimeNs => "TIME_NS"
+    TimeTz => "TIME WITH TIME ZONE"
     Interval => "INTERVAL"
     // DuckDB names a list by suffixing its element type: `INTEGER[]`, `DECIMAL(2,1)[]`, and
     // `INTEGER[][]` for a nested list. `typeof` compares against that spelling.
@@ -138,6 +197,9 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
       .map(fn(field) { field.name + " " + field.type_.nested_name() })
       .join(", ") +
       ")"
+    // DuckDB spells the dynamically typed value's type VARIANT, whatever it holds: typeof of a
+    // VARIANT is VARIANT at every level of field extraction.
+    Variant => "VARIANT"
     Null => "NULL"
     Unknown => "UNKNOWN"
   }

@@ -742,6 +742,26 @@ test "sqllogictest: ingested files are classified" {
   // refusals and 35 are real rejections, so 5 phantom passes remain by design until the parser
   // raises NotSupported for an unknown DuckDB type name -- a message-text guess here would trade
   // those five hidden refusals for a hidden pass.
+  // STATS OVER A CONSTANT MOVES 22 STEPS FROM SKIP TO JUDGED, 19 OF THEM TO PASS.
+  // list_stats.test was 2 pass / 3 unsupported / 22 skip; it is 21 / 6 / 0, and only that
+  // file moves: pass 2396 -> 2415, unsupported 191 -> 194, skip 994 -> 972 (judged 2587 ->
+  // 2609). The 22 skipped steps sat behind `statement ok SELECT STATS(['hello','world'])`,
+  // so one refused SETUP hid them; the three refusals were all STATS over a constant, and a
+  // constant's statistics are a property of the value, which is now derived and pinned
+  // against the oracle (src/engine/variant_stats_wbtest.mbt). The SETUP statements in that
+  // newly reachable run -- STATS over an interval list, the CREATE TABLEs and the INSERTs --
+  // pass, so the file runs to the end.
+  //  - UNSUPPORTED RISES 3 -> 6, and that is the honest direction: the six newly JUDGED steps
+  //    are `STATS([i])` / `STATS(l[1])` over a table column, where DuckDB answers from the
+  //    scan's zonemaps after filter propagation. This engine has no statistics propagator, so
+  //    they are refused BY NAME ("scalar function: STATS over a non-constant expression")
+  //    rather than answered with a value-based guess: values alone give min 3 for
+  //    `STATS(l[1])` where the oracle answers 3..4, because list_extract propagates the LIST's
+  //    child bounds. Those six steps were SKIPPED before, so no PASS became UNSUPPORTED.
+  //  - The VARIANT this adds is the narrowest one that keeps STATS honest: a Scalar/LogicalType/
+  //    ColumnData variant with rendering, field access and typeof, and NO cast, NO comparison
+  //    and no variant encoder. `n::VARIANT` stays the named `type: VARIANT` refusal, so
+  //    variant_cast_stats.test is unchanged at 5 pass / 14 unsupported.
   // THE EXPECTATIONS BELOW ARE GENERATED, AND STILL EXACT. They live as one row per ingested
   // file in `tests/sqllogictest/slt_expectations.json`, rendered into the test-only
   // `slt_expectations_wbtest.mbt` by `node scripts/slt_expectations.mjs`. They used to be
@@ -756,6 +776,29 @@ test "sqllogictest: ingested files are classified" {
   // pass, which only a named `--allow-pass-drop` with evidence in the commit may record), and a
   // pass absorbed by any skip reason except the corpus's own `require` gate, which it names.
   // `moon test --update` cannot rewrite these values because they are not snapshot literals.
+  // THE MOVE TO 2437/2587 (pass 2437, mismatch 0, unsupported 150, skip 994) IS THE TEMPORAL
+  // TYPE FAMILY, measured on 9b7246b whose guard was pass 2396, mismatch 0, unsupported 191.
+  // 41 steps left UNSUPPORTED for PASS, taken from the diffed refusal list rather than
+  // estimated:
+  //  - 16 in list_where.test and 16 in list_unique.test: the eight temporal cast targets
+  //    (DATE, TIME, TIMESTAMP, TIMESTAMP_S, TIMESTAMP_MS, TIMESTAMP_NS, TIMETZ, TIMESTAMPTZ)
+  //    and their NULL forms. DATE and TIMESTAMP were refused as `temporal cast`; the other six
+  //    as `type: ...`. Each file keeps two unrelated refusals (ENUM, BLOB/FLOAT), which is why
+  //    the bucket does not fall to zero.
+  //  - 3 in common_operator_coverage.test: the TRY_CAST probes for TIMESTAMP_S, TIMESTAMP_MS
+  //    and TIMESTAMPTZ_NS, where malformed or out-of-range text must answer NULL and nothing
+  //    else.
+  //  - 4 in test_least_greatest.test: DATE/TIMESTAMP 'infinity' and '-infinity' literals,
+  //    stored as each type's extreme sentinel and ordered by the stored value, so LEAST is
+  //    -infinity and GREATEST is infinity exactly as DuckDB answers.
+  //  - 1 in test_format.test and 1 in test_printf.test: `TIME '12:01:00'` as a typed literal.
+  // The types are unit-exact: TIMESTAMP_S stores whole seconds, TIMESTAMP_MS milliseconds and
+  // TIMESTAMP_NS nanoseconds. Casting from text rounds half away from zero at second and
+  // millisecond resolution but TRUNCATES below nanosecond resolution, both measured against
+  // libduckdb 2.0.1. The session time zone is FIXED TO UTC, stated in temporal.mbt: the wasm
+  // targets have no zone database and the corpus's own zone-aware expectations are recorded
+  // with +00. `SET TimeZone` is refused by name rather than accepted and ignored. Nothing
+  // moved from PASS to UNSUPPORTED or to SKIP: skip stayed 994 and mismatch stayed 0.
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

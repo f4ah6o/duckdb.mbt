@@ -1167,6 +1167,11 @@ fn fmt_coerce(value : Scalar) -> FmtArg raise EngineError {
     // has exactly those properties (it refuses a sign, and its signed and unsigned
     // conversions agree for a non-negative value), so it is the shared representation.
     UHugeInt(v) => FmtArgHuge(v)
+    // UUID formats as the CANONICAL TEXT, not as a 128-bit number: measured on 2.0.1,
+    // format('{}', uuid) and printf('%s', uuid) both print the 8-4-4-4-12 spelling, and
+    // format('{:d}', uuid) is refused as an "Invalid type specifier for ... type string". That
+    // is exactly the VARCHAR argument's behaviour, so the argument is the rendered text.
+    Uuid(bits) => FmtArgString(uuid_text(bits))
     // BIGNUM's exact value has no printf argument here: FmtArgHuge is the 128-bit argument, and
     // formatting a wider value through it would silently truncate. Refused by name instead.
     Bignum(_) =>
@@ -1184,6 +1189,10 @@ fn fmt_coerce(value : Scalar) -> FmtArg raise EngineError {
     String(s) => FmtArgString(s)
     Date(d) => FmtArgString(date_string(d.to_int64()))
     Timestamp(t) => FmtArgString(timestamp_string(t))
+    // Every unit-specific and zone-aware temporal kind formats as its own display text, the
+    // same text `CAST(value AS VARCHAR)` produces.
+    Temporal(kind~, value~, offset~) =>
+      FmtArgString(temporal_display(kind, value, offset))
     Interval(iv) => FmtArgString(iv.to_text())
     // A BLOB and a LIST also become VARCHAR in DuckDB, but through display renderers this
     // engine has not pinned for that path. Refusing names the gap instead of printing a
@@ -1206,6 +1215,14 @@ fn fmt_coerce(value : Scalar) -> FmtArg raise EngineError {
       raise EngineError::NotSupported(
         feature="printf over STRUCT",
         detail="a struct argument's formatting text is not pinned for the printf path",
+      )
+    // A VARIANT has a display form for its wrapped value, but printf's argument coercion is a
+    // separate contract and DuckDB resolves the variant's run-time type there. The two are not
+    // assumed to agree, so the formatting path refuses by name.
+    Variant(_) =>
+      raise EngineError::NotSupported(
+        feature="printf over VARIANT",
+        detail="a variant argument's formatting text is not pinned for the printf path",
       )
     Null =>
       raise EngineError::Internal(message="NULL reached the formatting engine")
