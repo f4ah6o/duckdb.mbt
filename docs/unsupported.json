@@ -7,9 +7,9 @@
   "corpus": {
     "files": 104,
     "judged": 1967,
-    "pass": 948,
+    "pass": 997,
     "mismatch": 0,
-    "unsupported": 1019,
+    "unsupported": 970,
     "skip": 946
   },
   "rootCauses": [
@@ -1155,301 +1155,6 @@
         {
           "file": "path_join.test",
           "sql": "SELECT path_join('file://localhost', 'a/b');"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: edit distance",
-      "casesUnlocked": 71,
-      "files": [
-        "test_damerau_levenshtein.test",
-        "test_jaccard.test",
-        "test_levenshtein.test"
-      ],
-      "cases": [
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('out', 'out')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('three', 'there')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('potion', 'option')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('letter', 'lettre')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('three', 'there')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('out', 'to')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('to', 'out')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('laos', 'also')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('tomato', 'otamot')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('abcdefg', 'bacedgf')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('abcdefg', 'bacedgf')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('abcdefghi', 'bzacdefig')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('bzacdefig', 'abcdefghi')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('at', 'tarokk')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('tarokk', 'at')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('organ', 'no')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('trips', 'strip')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('cat', 'cats')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('rat', 'brat')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('amanaplanacanalpanama', 'm23aanaplancaanaalnama')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('', 'great')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('great', '')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('', '')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(NULL, 'drive')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('drive', NULL)"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(NULL, NULL)"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('', NULL)"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(NULL, '')"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, 'theres') FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('herse', s) FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(NULL, s) FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(NULL, s) FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('', s) FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, '') FROM strings ORDER BY s"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, NULL) from strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(NULL, s) from strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('test', s) from strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, 'test') from strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('null', s) from strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('', s)  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, '')  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(NULL, s)  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, NULL)  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, '')  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('', s)  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s, 'test')  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('test', s)  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein('null', s)  FROM strings"
-        },
-        {
-          "file": "test_damerau_levenshtein.test",
-          "sql": "SELECT damerau_levenshtein(s_left, s_right) FROM strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('hello', 'hello')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('hello', NULL)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard(NULL, 'hello')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard(NULL, NULL)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('ab', 'aabb')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('aabb', 'ab')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('ab', 'cd')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT jaccard('cd', 'ab')"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ab', 'aabbcc'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('aabbcc', 'ab'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('aabbccddeeff', 'ab'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ab', 'aabbccddeeff'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('aabbccddeeffg', 'ab'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ab', 'aaaabbbccddeeffgabcccc'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "SELECT round(jaccard('ababababababba', 'aaaabbbccddeeffgabcccc'), 3)"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(s, t), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(s, 'hallo'), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard('hallo', t), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(NULL, t), 1) from strings"
-        },
-        {
-          "file": "test_jaccard.test",
-          "sql": "select round(jaccard(s, NULL), 1) from strings"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT editdist3('hallo', 'hello')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT editdist3(s, 'hello') FROM strings"
         }
       ]
     },
@@ -3646,6 +3351,104 @@
         {
           "file": "test_similar_to.test",
           "sql": "SELECT s FROM strings WHERE s NOT SIMILAR TO p"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: edit distance",
+      "casesUnlocked": 22,
+      "files": [
+        "test_jaccard.test",
+        "test_levenshtein.test"
+      ],
+      "cases": [
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard('hello', 'hello')"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard('hello', NULL)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard(NULL, 'hello')"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard(NULL, NULL)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard('ab', 'aabb')"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard('aabb', 'ab')"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard('ab', 'cd')"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT jaccard('cd', 'ab')"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('ab', 'aabbcc'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('aabbcc', 'ab'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('aabbccddeeff', 'ab'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('ab', 'aabbccddeeff'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('aabbccddeeffg', 'ab'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('ab', 'aaaabbbccddeeffgabcccc'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "SELECT round(jaccard('ababababababba', 'aaaabbbccddeeffgabcccc'), 3)"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard(s, t), 1) from strings"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard(s, 'hallo'), 1) from strings"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard('hallo', t), 1) from strings"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard(NULL, t), 1) from strings"
+        },
+        {
+          "file": "test_jaccard.test",
+          "sql": "select round(jaccard(s, NULL), 1) from strings"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT editdist3('hallo', 'hello')"
+        },
+        {
+          "file": "test_levenshtein.test",
+          "sql": "SELECT editdist3(s, 'hello') FROM strings"
         }
       ]
     },

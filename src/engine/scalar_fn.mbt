@@ -178,7 +178,7 @@ pub fn scalar_type(
     // Fuzzy string distance. DuckDB 2.0.1 binds these only for VARCHAR arguments -- an INTEGER
     // argument is a binder error, not an implicit cast -- and its answer is BIGINT counted in
     // Unicode code points (oracle: levenshtein('🦆','a') = 1).
-    "levenshtein" => {
+    "levenshtein" | "damerau_levenshtein" => {
       if arity != 2 {
         raise EngineError::NotSupported(
           feature="scalar function",
@@ -334,6 +334,12 @@ fn scalar_apply_typed(
       match (args[0], args[1]) {
         (String(a), String(b)) =>
           Scalar::Int(levenshtein_distance(a, b).to_int64())
+        (_, _) => Scalar::Null
+      }
+    "damerau_levenshtein" =>
+      match (args[0], args[1]) {
+        (String(a), String(b)) =>
+          Scalar::Int(damerau_levenshtein_distance(a, b).to_int64())
         (_, _) => Scalar::Null
       }
     "lower" =>
