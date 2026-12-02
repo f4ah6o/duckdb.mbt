@@ -766,6 +766,20 @@ fn parse_primary(p : Parser) -> Expr {
       inner
     }
     Ident(_) => parse_ident_or_keyword_primary(p)
+    LBracket => {
+      // The engine has no LIST type, so a list literal is refused by name instead of surfacing as
+      // "unexpected character '['" from the lexer. Every query that needs one --
+      // `approx_quantile(x, [0.5, 0.9])`, `approx_top_k([v], 5)` -- is a LIST consumer, and the
+      // generated refusal list should say that rather than blame the grammar.
+      ignore(p.bump())
+      p.fail(
+        EngineError::NotSupported(
+          feature="list literals",
+          detail="`[a, b]` is a LIST value and the engine has no LIST type yet",
+        ),
+      )
+      Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+    }
     _ => {
       p.fail(EngineError::parse_at("expected an expression", p.peek().offset))
       Literal(value=Scalar::Null, logical_type=LogicalType::Null)
@@ -919,11 +933,12 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
           None => ()
         }
       }
-      // `quantile_cont(expr, p)` takes a second argument, so it parses on its own path: the
-      // percentile is carried in the aggregate itself, which keeps one argument slot.
-      if lower == "quantile_cont" {
+      // `quantile_cont(expr, p)` and `approx_quantile(expr, p)` take a second argument, so they
+      // parse on their own path: the percentile is carried in the aggregate itself, which keeps
+      // one argument slot.
+      if lower == "quantile_cont" || lower == "approx_quantile" {
         ignore(p.bump())
-        return parse_quantile_cont(p)
+        return parse_quantile_fn(p, lower)
       }
       match aggregate_from_keyword(lower) {
         Some(func) => {
@@ -1313,15 +1328,32 @@ fn parse_range_ref(p : Parser) -> FromSource {
 }
 
 ///|
-/// Parse `quantile_cont(expr, p)`.
+/// Parse `quantile_cont(expr, p)` and `approx_quantile(expr, p)`.
 ///
 /// The percentile must be a literal between 0 and 1; a computed percentile would need a second
 /// argument slot the aggregate AST does not have, so it is refused explicitly instead of being
 /// silently treated as a different query.
-fn parse_quantile_cont(p : Parser) -> Expr {
+///
+/// `approx_quantile(x, [p1, p2])` is DuckDB's list form and returns a LIST. The engine has no
+/// LIST type, so the call is refused here by name -- the user's question ("several percentiles")
+/// should be answered with the construct that is missing, not with "unexpected character '['".
+fn parse_quantile_fn(p : Parser, name : String) -> Expr {
   p.expect_kind(LParen, "(")
   let arg = parse_expr(p)
   p.expect_kind(Comma, ",")
+  if p.at_kind(LBracket) {
+    p.fail(
+      EngineError::NotSupported(
+        feature=name + " with a list of percentiles",
+        detail="the list form returns a LIST value and the engine has no LIST type yet; call " +
+          name +
+          " once per percentile",
+      ),
+    )
+    // Consume the bracket so the caller's loops see progress rather than the same token forever.
+    ignore(p.bump())
+    return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+  }
   let percentile_expr = parse_expr(p)
   p.expect_kind(RParen, ")")
   // `0.5` is a DECIMAL literal here, deliberately matching DuckDB's typing, so the percentile is
@@ -1333,7 +1365,7 @@ fn parse_quantile_cont(p : Parser) -> Expr {
         None => {
           p.fail(
             EngineError::parse_at(
-              "quantile_cont requires a numeric literal percentile",
+              name + " requires a numeric literal percentile",
               p.peek().offset,
             ),
           )
@@ -1343,7 +1375,7 @@ fn parse_quantile_cont(p : Parser) -> Expr {
     _ => {
       p.fail(
         EngineError::parse_at(
-          "quantile_cont requires a literal percentile, not an expression",
+          name + " requires a literal percentile, not an expression",
           p.peek().offset,
         ),
       )
@@ -1353,17 +1385,17 @@ fn parse_quantile_cont(p : Parser) -> Expr {
   if percentile < 0.0 || percentile > 1.0 {
     p.fail(
       EngineError::parse_at(
-        "quantile_cont percentile must be between 0 and 1",
+        name + " percentile must be between 0 and 1",
         p.peek().offset,
       ),
     )
   }
-  Aggregate(
-    func=AggFunc::QuantileCont(percentile),
-    arg=Some(arg),
-    extra=None,
-    distinct=false,
-  )
+  let func = if name == "approx_quantile" {
+    AggFunc::ApproxQuantile(percentile)
+  } else {
+    AggFunc::QuantileCont(percentile)
+  }
+  Aggregate(func~, arg=Some(arg), extra=None, distinct=false)
 }
 
 ///|
