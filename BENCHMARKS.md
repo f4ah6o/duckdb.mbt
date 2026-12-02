@@ -309,3 +309,23 @@ it is not perfectly flat -- that is the next thing to remove, not something clai
 The fast path is narrow on purpose: it applies only to `count(*)` with no `WHERE` and no
 `GROUP BY`. Anything that reads a column takes the ordinary route.
 
+## After removing the last O(n) from `count(*)`
+
+Round 39 stopped the scan from materialising columns, leaving one cost: the aggregate built an
+array of 100 000 row indices only to take its length. A group now carries its size explicitly, so
+`count(*)` over a whole table reads the row count and nothing else.
+
+| `select count(*) from t` | Original | After the scan fix | Now |
+|---|---|---|---|
+| 1 000 rows | 290 µs | 115 µs | **99 µs** |
+| 10 000 rows | 864 µs | 84 µs | **18 µs** |
+| 100 000 rows | 5 252 µs | 310 µs | **7.4 µs** |
+
+710x over the original, and the cost no longer grows with the table: the 100 000-row case is
+now *faster in absolute terms* than the 10 000-row one was two rounds ago.
+
+**The corpus caught the bug this introduced.** Adding `size` to the group state without updating
+it where rows are appended made grouped `count(*)` return 1 for every group; the pinned case
+`agg_group_count` failed with `expected 2, actual 1` on the first run. A change that makes one
+shape faster must not quietly break another, and this is the test that noticed.
+

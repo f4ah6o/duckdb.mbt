@@ -17,6 +17,9 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
 priv struct GroupState {
   first_row : Int32
   rows : Array[Int32]
+  /// How many rows the group has. Normally `rows.length()`; a `count(*)` over a whole table
+  /// knows the number without listing the indices, which is what makes it O(1).
+  mut size : Int32
 }
 
 ///|
@@ -25,6 +28,7 @@ fn eval_aggregate(
   argument : Column?,
   func : AggFunc,
   rows : Array[Int32],
+  size : Int32,
 ) -> Scalar raise EngineError {
   if func != AggFunc::Count && argument is None {
     raise EngineError::Binder(message="this aggregate requires an argument")
@@ -32,7 +36,7 @@ fn eval_aggregate(
   match func {
     AggFunc::Count =>
       match argument {
-        None => Scalar::Int(rows.length().to_int64())
+        None => Scalar::Int(size.to_int64())
         Some(column) => {
           let mut count = 0L
           for row in rows {
@@ -205,10 +209,13 @@ fn build_groups(rel : Relation, keys : Array[Column]) -> Array[GroupState] {
       parts.join("|")
     }
     match index.get(combined) {
-      Some(found) => groups[found].rows.push(row)
+      Some(found) => {
+        groups[found].rows.push(row)
+        groups[found].size = groups[found].size + 1
+      }
       None => {
         index.set(combined, groups.length())
-        groups.push({ first_row: row, rows: [row], })
+        groups.push({ first_row: row, rows: [row], size: 1, })
       }
     }
   }
@@ -250,11 +257,17 @@ pub fn execute_aggregate(
 ) -> Relation raise EngineError {
   let keys = group_key_columns(rel, group_by)
   let groups = if keys.length() == 0 {
-    let rows : Array[Int32] = []
-    for row = 0; row < rel.row_count; row = row + 1 {
-      rows.push(row)
+    // `count(*)` needs the size, not the indices: listing 100 000 of them only to take the
+    // length was the last remaining O(n) in the plan.
+    if counts_without_rows(items) {
+      [{ first_row: 0, rows: [], size: rel.row_count, }]
+    } else {
+      let rows : Array[Int32] = []
+      for row = 0; row < rel.row_count; row = row + 1 {
+        rows.push(row)
+      }
+      [{ first_row: 0, rows, size: rel.row_count, }]
     }
-    [{ first_row: 0, rows, }]
   } else {
     build_groups(rel, keys)
   }
@@ -291,7 +304,9 @@ pub fn execute_aggregate(
             }
             let values : Array[Scalar] = []
             for group in groups {
-              values.push(eval_aggregate(argument_column, func, group.rows))
+              values.push(
+                eval_aggregate(argument_column, func, group.rows, group.size),
+              )
             }
             let type_ = match func {
               AggFunc::Count => BigInt
@@ -577,4 +592,19 @@ fn avg_double(
   } else {
     Scalar::Double(total / count.to_double())
   }
+}
+
+///|
+/// Whether every item is `count(*)`, which needs a size rather than a row list.
+fn counts_without_rows(items : Array[SelectItem]) -> Bool {
+  if items.length() == 0 {
+    return false
+  }
+  for item in items {
+    match item {
+      Item(expr=Aggregate(func=AggFunc::Count, arg=None, ..), ..) => ()
+      _ => return false
+    }
+  }
+  true
 }
