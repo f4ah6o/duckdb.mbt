@@ -72,7 +72,10 @@ test "trim: two arguments take a character set" {
 }
 
 ///|
-/// Wrong arity and non-VARCHAR arguments are refused rather than coerced.
+/// Wrong arity and non-VARCHAR arguments are refused rather than coerced, and the refusal is a
+/// BINDER error: 2.0.1 answers "Binder Error: No function matches the given name and argument
+/// types", so the category must not be NotSupported. A `statement error` SQLLogicTest step asks
+/// for exactly this rejection, and a NotSupported there would be a refusal scored as a pass.
 test "trim: arity and argument types are refused" {
   let db = Database::new()
   for
@@ -82,7 +85,7 @@ test "trim: arity and argument types are refused" {
     ] {
     match db.execute(sql) {
       Ok(_) => fail("expected a refusal for: " + sql)
-      Err(_) => ()
+      Err(error) => inspect(error.category() is Binder, content="true")
     }
   }
 }

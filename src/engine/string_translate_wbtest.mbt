@@ -86,7 +86,10 @@ test "translate: Unicode characters" {
 }
 
 ///|
-/// Wrong arity and non-VARCHAR arguments are refused rather than coerced.
+/// Wrong arity and non-VARCHAR arguments are refused rather than coerced, as BINDER errors: the
+/// oracle reports "Binder Error: No function matches the given name and argument types" for
+/// both translate(1) and translate(1, 2, 3, 4). NotSupported would be a refusal, and the corpus's
+/// `statement error` steps ask for a rejection.
 test "translate: arity and argument types are refused" {
   let db = Database::new()
   for
@@ -96,7 +99,7 @@ test "translate: arity and argument types are refused" {
     ] {
     match db.execute(sql) {
       Ok(_) => fail("expected a refusal for: " + sql)
-      Err(_) => ()
+      Err(error) => inspect(error.category() is Binder, content="true")
     }
   }
 }

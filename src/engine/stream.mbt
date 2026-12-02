@@ -171,13 +171,18 @@ pub fn Database::stream(
       // table row by row, and a derived relation is not stored anywhere. It is computed through
       // the plan path once, then emitted in chunks, so a streamed derived table returns exactly
       // the rows `execute` would return instead of being refused for how it is delivered.
-      let from_is_derived = stmt.from is Some(SubqueryRef(..))
+      // A derived table is blocking because it is not stored anywhere. A comma-separated FROM is
+      // blocking because it is a cross product: the pull-based path would have to interleave two
+      // scans, and computing the product once through the plan path returns exactly the rows
+      // `execute` would return.
+      let from_needs_plan = stmt.from is Some(SubqueryRef(..)) ||
+        stmt.from is Some(CrossRef(..))
       // A window is blocking for the same reason ORDER BY is: a frame cannot be decided until
       // the window's ordering is known, which needs every row. Computing it once here and
       // emitting the result in chunks returns exactly the rows `execute` would return.
       let blocking = stmt.order_by.length() > 0 ||
         stmt.offset is Some(_) ||
-        from_is_derived ||
+        from_needs_plan ||
         items_have_window(stmt.items) ||
         // A modified star is expanded against the source schema, which this pull-based path
         // only sees after the scan; the plan path expands it before planning, so computing the
@@ -198,6 +203,8 @@ pub fn Database::stream(
         Some(TableRef(name~, ..)) => name
         // Never read: a derived table forces `blocking` above, so the result is already computed.
         Some(SubqueryRef(..)) => ""
+        // Never read for the same reason: a cross join is computed through the plan path above.
+        Some(CrossRef(..)) => ""
         Some(ValuesRef(..)) =>
           return Err(
             EngineError::NotSupported(

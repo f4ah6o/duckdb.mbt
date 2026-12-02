@@ -635,16 +635,29 @@ fn unnest_element_type(operand : LogicalType) -> LogicalType raise EngineError {
 }
 
 ///|
-/// Case-insensitive column lookup against a schema. Leftmost match wins, matching SQL's rule
-/// for unqualified references in a single-table scope.
-fn find_in_schema(schema : Schema, name : String) -> Int32? {
+/// Resolve a column name in a scope, or refuse when more than one column has that name.
+///
+/// `FROM a, b` concatenates both sources' columns, so the same name can appear twice; DuckDB
+/// then rejects an unqualified reference with "Binder Error: Ambiguous reference to column name
+/// \"x\" (use: 't.x' or 'u.x')". This engine's schema carries no table qualifiers, so a
+/// duplicated name cannot be disambiguated at all: taking the leftmost match would answer a value
+/// the query did not name, and that is the one outcome refused here. `Relation::find_column`
+/// applies the same rule on the reference execution path.
+fn find_in_schema(schema : Schema, name : String) -> Int32? raise EngineError {
   let target = name.to_lower()
+  let mut found : Int32? = None
   for i = 0; i < schema.names.length(); i = i + 1 {
     if schema.names[i].to_lower() == target {
-      return Some(i)
+      match found {
+        None => found = Some(i)
+        Some(_) =>
+          raise EngineError::Binder(
+            message="Ambiguous reference to column name \"" + name + "\"",
+          )
+      }
     }
   }
-  None
+  found
 }
 
 ///|

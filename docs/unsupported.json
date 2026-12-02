@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 123,
-    "judged": 2524,
-    "pass": 2228,
+    "judged": 2567,
+    "pass": 2280,
     "mismatch": 0,
-    "unsupported": 296,
-    "skip": 1057
+    "unsupported": 287,
+    "skip": 1014
   },
   "rootCauses": [
     {
@@ -233,7 +233,7 @@
     },
     {
       "feature": "scalar function: grapheme",
-      "casesUnlocked": 24,
+      "casesUnlocked": 25,
       "files": [
         "test_right.test",
         "test_substring_utf8.test"
@@ -330,6 +330,10 @@
         {
           "file": "test_substring_utf8.test",
           "sql": "SELECT o, l FROM (VALUES (-6, 3), (-5, 1), (-4, 2), (-2, -2), (-1, 1), (-7, 4)) t(o, l) WHERE substring_grapheme('abcdé', o, l) <> substring('abcdé', o, l);"
+        },
+        {
+          "file": "test_substring_utf8.test",
+          "sql": "SELECT name, template, o, l FROM clusters, windows WHERE substring_grapheme(replace(template, 'C', c), o, l) <> replace(expected, 'C', c);"
         },
         {
           "file": "test_substring_utf8.test",
@@ -521,85 +525,6 @@
       ]
     },
     {
-      "feature": "scalar function: trim/pad/translate",
-      "casesUnlocked": 17,
-      "files": [
-        "test_pad.test",
-        "test_translate.test",
-        "test_trim.test"
-      ],
-      "cases": [
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD()"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD(1)"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD(1, 2)"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select LPAD('a', 100000000000000000, 0)"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD()"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD(1)"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD(1, 2)"
-        },
-        {
-          "file": "test_pad.test",
-          "sql": "select RPAD('a', 100000000000000000, 0)"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(1)"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(1, 2)"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(1, 2, 3, 4)"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select LTRIM()"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select LTRIM('hello', 'world', 'aaa')"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select RTRIM()"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select RTRIM('hello', 'world', 'aaa')"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select TRIM()"
-        },
-        {
-          "file": "test_trim.test",
-          "sql": "select TRIM('hello', 'world', 'aaa')"
-        }
-      ]
-    },
-    {
       "feature": "type: VARIANT",
       "casesUnlocked": 13,
       "files": [
@@ -657,67 +582,6 @@
         {
           "file": "variant_cast_stats.test",
           "sql": "SELECT count(*) FROM obj WHERE (o::VARIANT).a::BIGINT = 25;"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected trailing input",
-      "casesUnlocked": 12,
-      "files": [
-        "histogram_table_function.test",
-        "list_where.test",
-        "test_string_slice.test",
-        "test_substring_utf8.test",
-        "test_transitive_filters.test"
-      ],
-      "cases": [
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT * FROM histogram_values(integers, i, bin_count := 2)"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "SELECT list_where(i, j) FROM integers, selections order by all"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "select g, list_where(l, s) l from lists, bools"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[off:length+off] FROM strings, nulltable"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[NULL:length+NULL] FROM strings, nulltable"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[off:NULL+off] FROM strings, nulltable"
-        },
-        {
-          "file": "test_string_slice.test",
-          "sql": "SELECT n[NULL:NULL+NULL] FROM strings, nulltable"
-        },
-        {
-          "file": "test_substring_utf8.test",
-          "sql": "SELECT name, template, o, l FROM clusters, windows WHERE substring_grapheme(replace(template, 'C', c), o, l) <> replace(expected, 'C', c);"
-        },
-        {
-          "file": "test_transitive_filters.test",
-          "sql": "SELECT * FROM vals1, vals2 WHERE i>9 AND j<=l AND k>=i AND l<11 ORDER BY 2 DESC, 4 DESC"
-        },
-        {
-          "file": "test_transitive_filters.test",
-          "sql": "SELECT * FROM vals1, vals2 WHERE i>9 AND j>=i AND k>=j ORDER by l"
-        },
-        {
-          "file": "test_transitive_filters.test",
-          "sql": "SELECT * FROM vals1, vals2 WHERE i>9 AND k>=j AND j>=i AND l>=k"
-        },
-        {
-          "file": "test_transitive_filters.test",
-          "sql": "SELECT * FROM vals1, vals2 WHERE i<1 AND k<=j AND j<=i AND l<=k"
         }
       ]
     },
@@ -878,6 +742,48 @@
       ]
     },
     {
+      "feature": "temporal cast",
+      "casesUnlocked": 8,
+      "files": [
+        "list_unique.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20'::DATE])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMP])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::date])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['2021-08-20'::DATE], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['2021-08-20'::TIMESTAMP], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::date], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::timestamp], [true])"
+        }
+      ]
+    },
+    {
       "feature": "scalar function",
       "casesUnlocked": 5,
       "files": [
@@ -906,6 +812,37 @@
         {
           "file": "test_substring_utf8.test",
           "sql": "SELECT name FROM clusters WHERE length_grapheme(c) <> 1;"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIMESTAMP_S",
+      "casesUnlocked": 5,
+      "files": [
+        "common_operator_coverage.test",
+        "list_unique.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "common_operator_coverage.test",
+          "sql": "SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 1"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMP_S])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp_s])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['2021-08-20'::TIMESTAMP_S], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::timestamp_s], [true])"
         }
       ]
     },
@@ -986,27 +923,132 @@
       ]
     },
     {
-      "feature": "temporal cast",
+      "feature": "type: TIME",
       "casesUnlocked": 4,
       "files": [
-        "list_unique.test"
+        "list_unique.test",
+        "list_where.test"
       ],
       "cases": [
         {
           "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20'::DATE])"
+          "sql": "SELECT list_unique(['14:59:37'::TIME])"
         },
         {
           "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMP])"
+          "sql": "SELECT list_unique([NULL::time])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['14:59:37'::TIME], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::time], [true])"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIME WITH TIME ZONE",
+      "casesUnlocked": 4,
+      "files": [
+        "list_unique.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['14:59:37'::TIMETZ])"
         },
         {
           "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::date])"
+          "sql": "SELECT list_unique([NULL::timetz])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['14:59:37'::TIMETZ], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::timetz], [true])"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIMESTAMP WITH TIME ZONE",
+      "casesUnlocked": 4,
+      "files": [
+        "list_unique.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMPTZ])"
         },
         {
           "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp])"
+          "sql": "SELECT list_unique([NULL::timestamptz])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['2021-08-20'::TIMESTAMPTZ], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::timestamptz], [true])"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIMESTAMP_MS",
+      "casesUnlocked": 4,
+      "files": [
+        "list_unique.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123'::TIMESTAMP_MS])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp_ms])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['2021-08-20 00:00:00.123'::TIMESTAMP_MS], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::timestamp_ms], [true])"
+        }
+      ]
+    },
+    {
+      "feature": "type: TIMESTAMP_NS",
+      "casesUnlocked": 4,
+      "files": [
+        "list_unique.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123456'::TIMESTAMP_NS])"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "SELECT list_unique([NULL::timestamp_ns])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['2021-08-20 00:00:00.123456'::TIMESTAMP_NS], [true])"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([NULL::timestamp_ns], [true])"
         }
       ]
     },
@@ -1180,28 +1222,6 @@
       ]
     },
     {
-      "feature": "type: TIMESTAMP_S",
-      "casesUnlocked": 3,
-      "files": [
-        "common_operator_coverage.test",
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "common_operator_coverage.test",
-          "sql": "SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 1"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMP_S])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp_s])"
-        }
-      ]
-    },
-    {
       "feature": "window function fill",
       "casesUnlocked": 3,
       "files": [
@@ -1312,6 +1332,24 @@
       ]
     },
     {
+      "feature": "parse: expected TABLE",
+      "casesUnlocked": 2,
+      "files": [
+        "list_unique.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "list_unique.test",
+          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
+        }
+      ]
+    },
+    {
       "feature": "scalar function: edit distance",
       "casesUnlocked": 2,
       "files": [
@@ -1381,91 +1419,6 @@
       ]
     },
     {
-      "feature": "type: TIME",
-      "casesUnlocked": 2,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['14:59:37'::TIME])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::time])"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIME WITH TIME ZONE",
-      "casesUnlocked": 2,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['14:59:37'::TIMETZ])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timetz])"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIMESTAMP WITH TIME ZONE",
-      "casesUnlocked": 2,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20'::TIMESTAMPTZ])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamptz])"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIMESTAMP_MS",
-      "casesUnlocked": 2,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123'::TIMESTAMP_MS])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp_ms])"
-        }
-      ]
-    },
-    {
-      "feature": "type: TIMESTAMP_NS",
-      "casesUnlocked": 2,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique(['2021-08-20 00:00:00.123456'::TIMESTAMP_NS])"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([NULL::timestamp_ns])"
-        }
-      ]
-    },
-    {
       "feature": "window function rank",
       "casesUnlocked": 2,
       "files": [
@@ -1531,6 +1484,19 @@
         {
           "file": "approx_top_k.test",
           "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
+        }
+      ]
+    },
+    {
+      "feature": "CAST to BLOB",
+      "casesUnlocked": 1,
+      "files": [
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where(['{a: 1}'::BLOB, '{a: 3}'::BLOB], [true, false])"
         }
       ]
     },
@@ -1665,19 +1631,6 @@
       ]
     },
     {
-      "feature": "parse: expected TABLE",
-      "casesUnlocked": 1,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
-        }
-      ]
-    },
-    {
       "feature": "parse: expected VALUES",
       "casesUnlocked": 1,
       "files": [
@@ -1687,6 +1640,19 @@
         {
           "file": "histogram_table_function.test",
           "sql": "INSERT INTO integers FROM range(127)"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unexpected trailing input",
+      "casesUnlocked": 1,
+      "files": [
+        "histogram_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "histogram_table_function.test",
+          "sql": "SELECT * FROM histogram_values(integers, i, bin_count := 2)"
         }
       ]
     },

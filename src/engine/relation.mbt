@@ -29,16 +29,133 @@ pub fn Relation::empty() -> Relation {
 }
 
 ///|
-/// Case-insensitive column lookup. Returns the leftmost match, matching SQL's rule for
-/// unqualified references in a single-table scope.
-fn Relation::find_column(self : Relation, name : String) -> Int32? {
-  let target = name.to_lower()
-  for i = 0; i < self.names.length(); i = i + 1 {
-    if self.names[i].to_lower() == target {
-      return Some(i)
+/// The most rows a comma-separated FROM may produce.
+///
+/// `FROM a, b` is a CROSS JOIN, so its row count is the PRODUCT of its items'. This engine has no
+/// streaming nested loop: both routes materialise the product. The bound is therefore a named
+/// refusal rather than an allocation, exactly like `max_materialised_range_rows`. The corpus's
+/// comma-FROM steps produce tens of rows; the bound exists so a mistake in the FROM list cannot
+/// exhaust the machine.
+let max_cross_join_rows : Int64 = 1000000L
+
+///|
+/// The row count a CROSS JOIN of sources with these row counts produces, or a refusal by name.
+///
+/// Computed in 64 bits: the product of two 32-bit counts is not representable in 32, and
+/// wrapping here would let a huge join through the guard. The planner calls this BEFORE
+/// materialising any item, so a product that is too large costs nothing.
+fn cross_join_row_count(counts : Array[Int32]) -> Int32 raise EngineError {
+  let mut total : Int64 = 1L
+  for count in counts {
+    total = total * count.to_int64()
+    if total > max_cross_join_rows {
+      raise EngineError::NotSupported(
+        feature="cross join row count",
+        detail="a comma-separated FROM produces " +
+          total.to_string() +
+          " rows, above this engine's bound of " +
+          max_cross_join_rows.to_string() +
+          "; every combination is materialised",
+      )
     }
   }
-  None
+  total.to_int()
+}
+
+///|
+/// The CROSS JOIN of the given relations, in FROM order.
+///
+/// SQL's comma-separated FROM means `a CROSS JOIN b`: every combination of one row from each
+/// item, with the columns concatenated in FROM order. A duplicated column name is kept twice, and
+/// a reference to it is then AMBIGUOUS: DuckDB answers "Binder Error: Ambiguous reference to
+/// column name", so `Relation::find_column` rejects it rather than picking a side. A qualified
+/// reference is not represented in the schema at all, so `t1.i` cannot be silently read as
+/// `t2.i` either.
+///
+/// Row order is the FROM-major order a nested loop produces: the LATER items vary fastest, which
+/// is why index `i` takes row `(i / repeat_k) % n_k` of item `k`, where `repeat_k` is the product of
+/// the row counts of the items after `k`.
+fn cross_relations(
+  relations : Array[Relation],
+) -> Relation raise EngineError {
+  // `SELECT` without FROM is one empty row, so an empty list is that same relation.
+  if relations.length() == 0 {
+    return Relation::unit(1)
+  }
+  let names : Array[String] = []
+  let types : Array[LogicalType] = []
+  for relation in relations {
+    for name in relation.names {
+      names.push(name)
+    }
+    for type_ in relation.types {
+      types.push(type_)
+    }
+  }
+  let count = cross_join_row_count(
+    relations.map(fn(relation) { relation.row_count }),
+  )
+  if count == 0 {
+    return {
+      names,
+      types,
+      columns: types.map(fn(type_) { Column::nulls(type_, 0) }),
+      row_count: 0,
+    }
+  }
+  // `after[k]` is how many output rows one row of item k covers: the product of the row counts
+  // of the items to its right. Built right to left so no step can overflow (the total already
+  // fits an Int32, so every suffix product does too).
+  let after : Array[Int64] = Array::make(relations.length(), 1L)
+  let mut acc : Int64 = 1L
+  let mut k = relations.length() - 1
+  while k >= 0 {
+    after[k] = acc
+    acc = acc * relations[k].row_count.to_int64()
+    k = k - 1
+  }
+  let columns : Array[Column] = []
+  for index = 0; index < relations.length(); index = index + 1 {
+    let relation = relations[index]
+    let repeat = after[index]
+    let rows = relation.row_count.to_int64()
+    for c = 0; c < relation.columns.length(); c = c + 1 {
+      let values : Array[Scalar] = Array::makei(count, fn(i) {
+        let row = i.to_int64() / repeat % rows
+        relation.columns[c].value_at(row.to_int())
+      })
+      columns.push(column_from_scalars(relation.types[c], values))
+    }
+  }
+  { names, types, columns, row_count: count, }
+}
+
+///|
+/// Case-insensitive column lookup: the one column of that name, or a refusal.
+///
+/// A scope can hold the same name twice -- `FROM a, b` (a cross join) concatenates both sources'
+/// columns -- and DuckDB then rejects an unqualified reference with "Binder Error: Ambiguous
+/// reference to column name \"x\" (use: 't.x' or 'u.x')". Returning the leftmost match would
+/// answer a value no SQL named, so ambiguity is refused here. `binder.find_in_schema` applies the
+/// same rule on the bound path; the two routes must agree about which queries they answer.
+fn Relation::find_column(
+  self : Relation,
+  name : String,
+) -> Int32? raise EngineError {
+  let target = name.to_lower()
+  let mut found : Int32? = None
+  for i = 0; i < self.names.length(); i = i + 1 {
+    if self.names[i].to_lower() == target {
+      match found {
+        None => found = Some(i)
+        Some(_) =>
+          raise EngineError::Binder(
+            message="Ambiguous reference to column name \"" + name + "\"",
+          )
+      }
+    }
+  }
+  found
 }
 
 ///|
