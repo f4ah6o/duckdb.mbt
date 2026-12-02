@@ -260,6 +260,25 @@ storage (`Table::row_at(i)`) built from `value_at`, which is slower per row than
 replaces. Since the streaming path is the one that must not materialise, this needs measuring
 before it is assumed acceptable.
 
+## A silent wrong answer: DATE and TIMESTAMP render as raw integers
+
+`Scalar::canonical_string` formats dates with `Date(d) => d.to_string()` and timestamps the same
+way. `d` is the day count since the epoch, so a DATE value is printed as `8035`, not
+`1992-01-01`, and a TIMESTAMP as a microsecond count.
+
+This is exactly the failure mode the project forbids -- a plausible-looking wrong answer rather
+than an explicit refusal -- and it is invisible to the test suite because no corpus case returns a
+date and the ingested SQLLogicTest files that would are refused earlier, at the literal.
+
+Three parts are missing, and they belong together:
+
+1. parser: `DATE '1992-01-01'` / `TIMESTAMP '...'` literals (14 refused steps)
+2. civil <-> days conversion; nothing in the engine converts, only stores
+3. ISO rendering in `canonical_string` for both types
+
+Until all three exist, a query returning a date prints a number and passes any test that does not
+compare it. The renderer should refuse or format correctly; printing the integer is neither.
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,
