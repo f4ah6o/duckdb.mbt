@@ -215,6 +215,23 @@ whoever owns the plan, and there are two honest options:
 Either is defensible. Continuing to hold item 11 at "partial" while forbidding the only work that
 would complete it is not, because it makes the completion condition unreachable by construction.
 
+## Before starting item 6, decide whether it is worth doing
+
+Three measurements make this a question rather than a task list entry:
+
+1. **Full reads already avoid a copy.** The typed cache returns the column itself, not a slice,
+   so a view would only help *partial* reads -- and `LIMIT 10` over 100 000 rows is 6 us.
+2. **There is no safe partial migration.** With every offset zero the change is a no-op that
+   proves nothing; with one non-zero offset the 22 direct-indexing sites are silently wrong,
+   because the compiler cannot see an offset.
+3. **The risk sits on the exact-numeric path.** `ColumnData` is what items 2 and 3 guarantee;
+   a half-migrated representation is where 128-bit integers and exact decimals would rot.
+
+So the honest framing is: item 6 buys **memory** and future vectorised operators, not the numbers
+in `BENCHMARKS.md`, and it costs a 22-site change that cannot be verified incrementally. Whether
+that trade is worth a day is a plan-level decision, and it should be made before the work starts
+rather than discovered halfway through.
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,
