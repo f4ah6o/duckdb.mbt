@@ -61,14 +61,25 @@ pub fn ChunkStream::next_chunk(self : ChunkStream) -> Chunk? raise EngineError {
   let start = self.cursor
   let stop = if start + batch < total { start + batch } else { total }
   self.cursor = stop
+  // Pending rows live outside the typed storage this pull path reads; merging them here is what
+  // makes the row identities below describe the same rows as the cells.
+  table.flush()
   // Only this slice is materialised; nothing beyond the current batch is touched.
   let rows : Array[Array[Scalar]] = Array::makei(stop - start, fn(i) {
     table.row_at(start + i)
   })
   let scanned = Relation::from_rows(table.columns, table.types, rows)
+  // Attach the stored identities for this slice as the hidden column, exactly as the plan and
+  // reference scans do: a streamed `rowid` must be the same value the other routes report.
+  let with_rowid = {
+    names: scanned.names + [hidden_rowid_column],
+    types: scanned.types + [BigInt],
+    columns: scanned.columns + [table.rowid_column(start, stop - start)],
+    row_count: scanned.row_count,
+  }
   let filtered = match self.predicate {
-    Some(predicate) => apply_filter(scanned, predicate)
-    None => scanned
+    Some(predicate) => apply_filter(with_rowid, predicate)
+    None => with_rowid
   }
   // LIMIT is applied before projection: rows that will not be returned are never projected.
   let remaining = self.limit - self.emitted

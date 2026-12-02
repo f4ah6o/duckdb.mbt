@@ -1800,7 +1800,20 @@ fn scalar_apply_typed(
           match args[1] {
             String(from) =>
               match args[2] {
-                String(to) => Scalar::String(s.replace(old=from, new=to))
+                // DuckDB replaces EVERY non-overlapping occurrence, left to right;
+                // `String::replace` replaces only the first one, which answered
+                // `replace('aardvark','a','x')` as 'xardvark'. An empty source matches
+                // nothing in DuckDB (it returns the input unchanged), while `replace_all` with
+                // an empty needle inserts between every character, so that case is answered
+                // explicitly.
+                String(to) =>
+                  Scalar::String(
+                    if from.length() == 0 {
+                      s
+                    } else {
+                      s.replace_all(old=from, new=to)
+                    },
+                  )
                 _ => Scalar::Null
               }
             _ => Scalar::Null

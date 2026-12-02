@@ -1054,3 +1054,34 @@ as a one-query handoff: after `CREATE TABLE t(a UHUGEINT, b UHUGEINT)` and two s
 `SELECT a - b FROM t` answers 0, 0, 0 where DuckDB raises Out of Range -- the subtraction is
 range-checked on the literal path but not over stored columns. The upstream file is
 `test/sql/types/uhugeint/uhugeint_subtract_overflow.test`; it stays out.
+
+## `rowid`: stored row identity, not scan position (2026-12-03)
+
+`rowid` on a base table is implemented. The identity is assigned at INSERT from a per-table
+monotone counter (`Table::next_rowid`) and stored with the row (`Table::rowids`), so it belongs
+to the row and not to wherever a scan finds it: a DELETE leaves the survivors' numbers unchanged
+and never reuses a removed one, and an UPDATE rewrites values while keeping the number. DuckDB's
+observable rules, checked against 2.0.1: 0-based per table; monotone across INSERTs, including
+after every row has been deleted; stable across repeated scans within one transaction; unchanged
+by UPDATE; reset by `CREATE OR REPLACE TABLE` (it builds a new table); BIGINT and never NULL;
+hidden from `*`; shadowed by a declared column named `rowid`; ambiguous when unqualified over
+two tables; and absent from VALUES, `range()`, derived tables and table functions.
+
+The scan carries the identity as a real trailing column of the relation, so filter, sort, slice
+and cross join move it with its row without knowing what it is, and every projection drops it,
+so it never reaches a result. The binder (`find_in_schema`) resolves `rowid` for the plan path and
+`Relation::find_column` does the same for the reference path; the pull-based stream materialises
+the same stored values. `SELECT *` and every star modifier see only the table's columns, which is
+what keeps `* EXCLUDE (rowid)` a binder error here exactly as it is in DuckDB.
+
+All 8 upstream steps now pass (pass 2396 -> 2404, mismatch 0, unsupported 191 -> 183, skip 994
+unchanged) in the five files the refusal named. Judging one of them exposed a real wrong answer
+the refusal had hidden: `replace(s, 'a', 'x')` replaced only the FIRST occurrence (`aardvark` ->
+`xardvark`; the oracle answers `xxrdvxrk`). `replace` now replaces every non-overlapping
+occurrence, an empty source is a no-op as DuckDB's is, and the old whitebox expectation of
+`bXana` -- the bug itself -- is corrected to `bXXa`.
+
+DELETE and UPDATE are still not statements in this engine. That is why the storage model is
+pinned by `src/engine/rowid_wbtest.mbt`, which performs those two mutations directly on the
+storage layer: the statements, when they land, can only be added on top of the stored identity,
+and a scan counter substituted for it fails the tests that already exist.
