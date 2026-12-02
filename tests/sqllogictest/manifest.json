@@ -36,7 +36,7 @@
       "name": "arg_min_max_n.test",
       "upstream": "test/sql/aggregate/aggregates/arg_min_max_n.test",
       "sha256": "2d22f9b045365ec2be73c363029e7bf9ec59a622af309ad1b4270a646d8fef21",
-      "steps": 30,
+      "steps": 62,
       "queries": 5
     },
     {
@@ -71,8 +71,8 @@
       "name": "decimal_division.test",
       "upstream": "test/sql/types/decimal/decimal_division.test",
       "sha256": "6539710c45fe7cd974846320dda33f712a2942c90e2bd757ba7b7150af054823",
-      "steps": 66,
-      "queries": 33
+      "steps": 76,
+      "queries": 41
     },
     {
       "name": "decimal_exponent.test",
@@ -106,8 +106,8 @@
       "name": "hash_func.test",
       "upstream": "test/sql/function/generic/hash_func.test",
       "sha256": "01afe27fe34828d7d42a993cc7fcd7a48be21004358b89126814871f47deb74b",
-      "steps": 26,
-      "queries": 11
+      "steps": 28,
+      "queries": 10
     },
     {
       "name": "histogram_table_function.test",
@@ -148,8 +148,8 @@
       "name": "list_has_any_and_has_all.test",
       "upstream": "test/sql/function/list/list_has_any_and_has_all.test",
       "sha256": "b469a973289c2c5efb6bd1a298931899842cefd476d7dfe1753fd5a3ab67c976",
-      "steps": 69,
-      "queries": 19
+      "steps": 79,
+      "queries": 22
     },
     {
       "name": "list_stats.test",
@@ -169,8 +169,8 @@
       "name": "list_unique.test",
       "upstream": "test/sql/function/list/list_unique.test",
       "sha256": "bd2dc5c36d87184b43cd8716db636fa4d19f472dab2211c5e156cd333bba91ac",
-      "steps": 53,
-      "queries": 30
+      "steps": 73,
+      "queries": 55
     },
     {
       "name": "list_value_nested_lists.test",
@@ -183,8 +183,8 @@
       "name": "list_where.test",
       "upstream": "test/sql/function/list/list_where.test",
       "sha256": "2909938f542985db6c93f3c2fd8c2123c9ee1973583a458133cccc735ecb8415",
-      "steps": 51,
-      "queries": 31
+      "steps": 71,
+      "queries": 54
     },
     {
       "name": "mix_aggregate_and_non_aggregate.test",
@@ -330,8 +330,8 @@
       "name": "test_division_by_zero.test",
       "upstream": "test/sql/function/operator/test_division_by_zero.test",
       "sha256": "1939514db5644c2fbd34063fddaed7a9a1c4b3bd537da41d4c3377cbc557fce2",
-      "steps": 72,
-      "queries": 14
+      "steps": 87,
+      "queries": 22
     },
     {
       "name": "test_empty_aggregate.test",
@@ -358,8 +358,8 @@
       "name": "test_format_extensions.test",
       "upstream": "test/sql/function/string/test_format_extensions.test",
       "sha256": "e5758fa8980b8e703f93be51a5d1a75eca441f5e5b9ebbe61df5b95b3933092b",
-      "steps": 43,
-      "queries": 24
+      "steps": 46,
+      "queries": 29
     },
     {
       "name": "test_glob.test",
@@ -400,8 +400,8 @@
       "name": "test_hugeint_cast_from_floating_bounds.test",
       "upstream": "test/sql/types/hugeint/test_hugeint_cast_from_floating_bounds.test",
       "sha256": "547c79b2ed1c3ccea22edfdd1d49599896c55ac0bc800563e467fd1b65b5845a",
-      "steps": 56,
-      "queries": 19
+      "steps": 94,
+      "queries": 30
     },
     {
       "name": "test_ilike.test",
@@ -526,8 +526,8 @@
       "name": "test_right.test",
       "upstream": "test/sql/function/string/test_right.test",
       "sha256": "900727b2d727c3a6be1d475cf88dd8b150664e7750c079ec2c6c0e553a6e268e",
-      "steps": 27,
-      "queries": 11
+      "steps": 43,
+      "queries": 20
     },
     {
       "name": "test_scalar_projection.test",
@@ -575,8 +575,8 @@
       "name": "test_substring_utf8.test",
       "upstream": "test/sql/function/string/test_substring_utf8.test",
       "sha256": "f37a4fb8a8f27da64e90cb2d015c8ab38c46c9a8e95b519e7354e43de9b6b015",
-      "steps": 23,
-      "queries": 17
+      "steps": 29,
+      "queries": 25
     },
     {
       "name": "test_sum.test",
@@ -603,7 +603,7 @@
       "name": "test_top_n_nulls_small.test",
       "upstream": "test/sql/topn/test_top_n_nulls_small.test",
       "sha256": "9d5d7fde838178515da77ace2cc11629f2ce654d667193ca94bbb98c982f2ae0",
-      "steps": 18,
+      "steps": 31,
       "queries": 13
     },
     {

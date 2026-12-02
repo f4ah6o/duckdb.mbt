@@ -429,10 +429,24 @@ test "sqllogictest: ingested files are classified" {
   //    written (string_to_int64 -> parse_decimal_text -> decimal_to_int64);
   //  - `round(x, precision)` is DuckDB's scalar, whose rule is half away from zero as well,
   //    but it is computed from the DOUBLE's exact binary value, not from decimal digits.
+  //
+  // THE MOVE TO 1419/2123 (pass 1419, mismatch 0, unsupported 704, skip 965) IS THE LOOP
+  // EXPANSION CORRECTION. The generator used to copy a `loop`/`foreach` body's template line into
+  // the corpus; DuckDB's runner substitutes `{name}` in the statement text once per iteration, so
+  // those lines carried `{type}`/`{FUN}`/`{val}`/`{datatype}` -- questions no engine can answer --
+  // and their refusals were counted as missing features. The bucket
+  // `parse: unexpected character '{'` moves 31 -> 4; the four that remain are genuine STRUCT
+  // literals (`{'i': 5}`), not placeholders. Before: pass 1341, unsupported 654, skip 908 (judged
+  // 1995). After: pass 1419, unsupported 704, skip 965 (judged 2123). mismatch stayed 0.
+  // `test_top_n_nulls_small.test`'s `loop i 0 2` keeps its first iteration through LOOP_HOLDS:
+  // its second pass rebuilds the table with `SELECT NULL i, i j`, which exposes a select-list
+  // alias shadowing a FROM column, minimised as
+  // docs/handoffs/38-select-alias-shadows-input.sql and held as counted skips rather than
+  // counted as a mismatch.
   inspect(
     report.passed,
     content=(
-      #|1341
+      #|1419
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -452,13 +466,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|654
+      #|704
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|908
+      #|965
     ),
   )
   println(

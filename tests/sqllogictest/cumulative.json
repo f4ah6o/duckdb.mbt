@@ -23,7 +23,7 @@
     },
     {
       "name": "arg_min_max_n.test",
-      "steps": 30,
+      "steps": 62,
       "queries": 5
     },
     {
@@ -48,8 +48,8 @@
     },
     {
       "name": "decimal_division.test",
-      "steps": 66,
-      "queries": 33
+      "steps": 76,
+      "queries": 41
     },
     {
       "name": "decimal_exponent.test",
@@ -73,8 +73,8 @@
     },
     {
       "name": "hash_func.test",
-      "steps": 26,
-      "queries": 11
+      "steps": 28,
+      "queries": 10
     },
     {
       "name": "histogram_table_function.test",
@@ -103,8 +103,8 @@
     },
     {
       "name": "list_has_any_and_has_all.test",
-      "steps": 69,
-      "queries": 19
+      "steps": 79,
+      "queries": 22
     },
     {
       "name": "list_stats.test",
@@ -118,8 +118,8 @@
     },
     {
       "name": "list_unique.test",
-      "steps": 53,
-      "queries": 30
+      "steps": 73,
+      "queries": 55
     },
     {
       "name": "list_value_nested_lists.test",
@@ -128,8 +128,8 @@
     },
     {
       "name": "list_where.test",
-      "steps": 51,
-      "queries": 31
+      "steps": 71,
+      "queries": 54
     },
     {
       "name": "mix_aggregate_and_non_aggregate.test",
@@ -233,8 +233,8 @@
     },
     {
       "name": "test_division_by_zero.test",
-      "steps": 72,
-      "queries": 14
+      "steps": 87,
+      "queries": 22
     },
     {
       "name": "test_empty_aggregate.test",
@@ -253,8 +253,8 @@
     },
     {
       "name": "test_format_extensions.test",
-      "steps": 43,
-      "queries": 24
+      "steps": 46,
+      "queries": 29
     },
     {
       "name": "test_glob.test",
@@ -283,8 +283,8 @@
     },
     {
       "name": "test_hugeint_cast_from_floating_bounds.test",
-      "steps": 56,
-      "queries": 19
+      "steps": 94,
+      "queries": 30
     },
     {
       "name": "test_ilike.test",
@@ -373,8 +373,8 @@
     },
     {
       "name": "test_right.test",
-      "steps": 27,
-      "queries": 11
+      "steps": 43,
+      "queries": 20
     },
     {
       "name": "test_scalar_projection.test",
@@ -408,8 +408,8 @@
     },
     {
       "name": "test_substring_utf8.test",
-      "steps": 23,
-      "queries": 17
+      "steps": 29,
+      "queries": 25
     },
     {
       "name": "test_sum.test",
@@ -428,7 +428,7 @@
     },
     {
       "name": "test_top_n_nulls_small.test",
-      "steps": 18,
+      "steps": 31,
       "queries": 13
     },
     {

@@ -911,3 +911,42 @@ The audit also corrected one measurement rule: a BOOLEAN result is compared as a
 and `true`/`false` are the same answer), matching DuckDB's own runner
 (`test/sqlite/result_helper.cpp`). Eight false mismatches disappeared; no file became ingestable
 because of it, so it did not move the corpus. The whitebox test pins the rule.
+
+## Third round: the template-placeholder defect (2026-12-02)
+
+Re-auditing the 93 candidate files round 2 left out exposed a **harness defect** in the corpus,
+not a corpus question: 27 of the 31 `parse: unexpected character '{'` refusals were unsubstituted
+template placeholders -- `{type}`, `{FUN}`, `{val}`, `{datatype}` -- copied out of a
+`loop`/`foreach` body. DuckDB's runner expands a loop by substituting `{name}` in the statement
+text once per iteration (`LoopReplacement` in `test/sqlite/sqllogic_test_runner.cpp`); the
+generator had copied the template line, so the engine was asked a question no engine can answer,
+and the refusal was counted as a missing feature. **This correction moves a published number**:
+the `parse: unexpected character '{'` root cause in `docs/UNSUPPORTED.md` was published as 31
+cases and is now 4. The other 27 were never real refusals, and never real steps.
+
+`scripts/generate_slt_corpus.py` now expands `loop name start end` (`start .. end-1`) and
+`foreach name v1 v2 ...` (comma tuples included) the way the runner does, and keeps an
+unexpandable loop -- a `<alltypes>`-style collection token, an `!` removal, a variable reference
+-- as SKIP steps carrying the reason, because that value list lives in DuckDB's runner source and
+not in the file. No placeholder reaches the engine: the only `{...}` left in the generated corpus
+is `format('{L}', 123456789)`, which is a string literal upstream too.
+
+| Metric | Before (104 files) | After (104 files) |
+|---|---|---|
+| SQLLogicTest judged | 1995 | 2123 |
+| PASS | 1341 | 1419 |
+| MISMATCH | 0 | 0 |
+| UNSUPPORTED | 654 | 704 |
+| SKIP | 908 | 965 |
+| `parse: unexpected character '{'` cases | 31 | 4 |
+
+Expansion also exposed a real wrong answer, which is the point of judging the real statements.
+`test_top_n_nulls_small.test`'s `loop i 0 2` runs the same statements twice against two physical
+layouts; the second pass rebuilds the table with `SELECT NULL i, i j FROM range(1000) tbl(i)`,
+and this engine answers `j` as NULL because a select-list alias shadows a FROM column of the
+same name (`fixed/06-select-alias-in-list` closed only the case where the name is not in FROM).
+It is minimised as `docs/handoffs/38-select-alias-shadows-input.sql`; the loop's later
+iterations stay unjudged through an explicit `LOOP_HOLDS` entry in the generator that names the
+handoff and emits counted SKIP steps, because a mismatch is a defect rather than a tolerance.
+The first iteration -- the coverage the corpus already had -- still runs, so the hold cannot lose
+a step that was previously judged.

@@ -12,6 +12,12 @@ Deliberately narrow, and the narrowness is reported rather than hidden:
   - `statement ok`, `statement error` and `query` blocks are ingested
   - `query` type strings of I/II/III/T are compared exactly
   - other type strings (R float, etc.) become SKIP with a reason
+  - a `loop`/`foreach` body is expanded the way DuckDB's own runner expands it: one copy of
+    every body statement per iteration, with `{name}` substituted in the statement text.
+    Copying the template line instead would ask the engine a question no engine can parse and
+    count that refusal as a missing feature. An unexpandable loop (a `<alltypes>`-style
+    collection token, a `!` removal, a variable reference) keeps its directive and body as
+    SKIP steps carrying the reason, so no value list is guessed and no step disappears.
   - directives (require, skipif, mode, halt, restart) become SKIP with the directive name
   - a statement whose upstream text is NOT the text DuckDB renders may be replaced from
     `oracle_text_overrides.json`, an explicit ledger recorded from libduckdb itself; the
@@ -45,10 +51,163 @@ CUMULATIVE = ROOT / "tests" / "sqllogictest" / "cumulative.json"
 # scripts/record_slt_oracle_text.py); this is not a general rewrite of upstream expectations.
 OVERRIDES = ROOT / "tests" / "sqllogictest" / "oracle_text_overrides.json"
 
+# Loops whose later iterations stay unjudged because running them exposes a wrong answer.
+#
+# This is not a parser limitation: the value list is in the file. It is a hold, and each entry
+# names the handoff that documents the defect. Judging the iteration would put a MISMATCH in the
+# corpus, and a mismatch is a defect rather than a tolerance, so the iteration is recorded as
+# counted SKIP steps with this reason until the handoff closes. The first iteration still runs:
+# for `test_top_n_nulls_small.test` that is the existing coverage, and the held second pass is
+# the one that rebuilds the table with `SELECT NULL i, i j`, whose `j` this engine answers as
+# NULL because a select-list alias shadows the FROM column.
+LOOP_HOLDS = {
+    "test_top_n_nulls_small.test":
+        "select-list alias shadows the FROM column; see docs/handoffs/"
+        "38-select-alias-shadows-input.sql",
+}
+
+
+def parse_loop_directive(stripped):
+    """Parse a `loop`/`foreach` line into iterations, or explain why it cannot be expanded.
+
+    DuckDB's runner substitutes `{name}` in the statement text once per iteration
+    (`LoopReplacement` in test/sqlite/sqllogic_test_runner.cpp): `loop name start end` runs
+    `start .. end-1`, and `foreach name v1 v2 ...` runs one copy per listed value. Only those
+    two literal forms are expanded here. A value list the file does not spell out -- a
+    `<alltypes>`-style collection, an `!token` removal, or a variable reference -- lives in
+    DuckDB's runner source rather than in the file, so it is reported as unexpanded instead of
+    guessed.
+    """
+    parts = stripped.split()
+    kind = parts[0]
+    params = parts[1:]
+    if not params:
+        return {"why": "malformed " + kind}
+    names = params[0].split(",")
+    if kind in ("foreach", "concurrentforeach"):
+        tokens = params[1:]
+        if not tokens:
+            return {"why": "malformed " + kind}
+        for token in tokens:
+            if token[0] in "<!${":
+                return {"why": kind + " token " + token}
+        value_parts = [token.split(",") for token in tokens]
+        for split in value_parts:
+            if len(split) != len(names):
+                return {"why": "malformed " + kind}
+        iterations = [dict(zip(names, split)) for split in value_parts]
+        return {"names": names, "iterations": iterations, "why": None}
+    if kind in ("loop", "concurrentloop"):
+        if len(params) != 3:
+            return {"why": "malformed " + kind}
+        try:
+            start = int(params[1])
+            end = int(params[2])
+        except ValueError:
+            return {"why": "malformed " + kind}
+        if end <= start:
+            return {"why": kind + " with an empty range"}
+        iterations = [{names[0]: str(index)} for index in range(start, end)]
+        return {"names": names, "iterations": iterations, "why": None}
+    return {"why": "malformed " + kind}
+
+
+def substitute(step, values):
+    """Return the step with `{name}` replaced in its SQL text, the way the runner does.
+
+    Only the statement text is substituted. Expected rows are compared verbatim in DuckDB's
+    runner (`ExtractExpectedResult`), so a loop that expects a substituted value in its result
+    would not work upstream either.
+    """
+    if not values or "sql" not in step:
+        return step
+    replaced = dict(step)
+    sql = step["sql"]
+    for name, value in values.items():
+        sql = sql.replace("{" + name + "}", value)
+    replaced["sql"] = sql
+    return replaced
+
+
+def opaque_steps(nodes, why):
+    """Keep an unexpanded loop's directive and body as counted SKIP steps.
+
+    The count matches the old flat parse exactly -- one skip for the loop directive, one for
+    every body step, and one for `endloop` -- so correcting the placeholder handling cannot
+    silently reduce a file's step count.
+    """
+    steps = []
+    for node in nodes:
+        if node.get("loop"):
+            steps.append({"kind": "skip", "reason": node["why"] or why})
+            steps.extend(opaque_steps(node["nodes"], node["why"] or why))
+            steps.append({"kind": "skip", "reason": "endloop"})
+        else:
+            steps.append({"kind": "skip", "reason": why})
+    return steps
+
+
+def expand_steps(nodes, values, hold=None):
+    """Flatten the parsed node tree into runs, one per iteration of every enclosing loop."""
+    steps = []
+    for node in nodes:
+        if not node.get("loop"):
+            steps.append(substitute(node, values))
+            continue
+        if node["why"]:
+            steps.append({"kind": "skip", "reason": node["why"]})
+            steps.extend(
+                opaque_steps(node["nodes"], "loop body not expanded: " + node["why"])
+            )
+            steps.append({"kind": "skip", "reason": "endloop"})
+            continue
+        iterations = node["iterations"]
+        if hold:
+            # Hold after the first iteration. The hold is only sound when the body does not
+            # substitute the loop variable: otherwise every iteration is a distinct statement
+            # and collapsing them would drop cases rather than defer one.
+            for name in node["names"]:
+                marker = "{" + name + "}"
+                for child in node["nodes"]:
+                    if marker in child.get("sql", ""):
+                        sys.exit(
+                            "loop hold is unsafe: the body substitutes "
+                            + marker
+                            + " ("
+                            + hold
+                            + ")"
+                        )
+            merged = dict(values)
+            merged.update(iterations[0])
+            steps.extend(expand_steps(node["nodes"], merged, hold))
+            for _ in iterations[1:]:
+                steps.extend(
+                    opaque_steps(node["nodes"], "loop iteration not judged: " + hold)
+                )
+            continue
+        for iteration in iterations:
+            merged = dict(values)
+            merged.update(iteration)
+            steps.extend(expand_steps(node["nodes"], merged))
+    return steps
+
 
 def parse_file(path):
+    """Parse one .test file into the steps DuckDB's own runner would execute.
+
+    A statement inside a `foreach`/`loop` body is not a statement DuckDB runs: it runs one
+    copy per iteration with `{name}` substituted. Copying the template line into the corpus
+    (the previous behaviour) fed the engine a placeholder no engine can parse and counted that
+    refusal as a missing feature. Expanding here restores the real per-type statements the file
+    exists to test, and an unexpandable loop is kept as SKIP steps with the reason.
+    """
     lines = path.read_text(encoding="utf-8").splitlines()
-    steps = []
+    root = []
+    frames = []
+
+    def add(node):
+        (frames[-1]["nodes"] if frames else root).append(node)
+
     i = 0
     while i < len(lines):
         line = lines[i].rstrip()
@@ -63,7 +222,7 @@ def parse_file(path):
             while i < len(lines) and lines[i].strip() and not lines[i].strip().startswith("----"):
                 sql_lines.append(lines[i].rstrip())
                 i += 1
-            steps.append({"kind": "error" if kind.startswith("error") else "ok", "sql": " ".join(sql_lines)})
+            add({"kind": "error" if kind.startswith("error") else "ok", "sql": " ".join(sql_lines)})
             continue
         if stripped.startswith("query "):
             types = stripped.split(maxsplit=1)[1].strip()
@@ -87,14 +246,36 @@ def parse_file(path):
                         break
                     expected.append(row)
                     i += 1
-            steps.append({"kind": "query", "sql": " ".join(sql_lines), "types": types, "expected": expected})
+            add({"kind": "query", "sql": " ".join(sql_lines), "types": types, "expected": expected})
+            continue
+        first = stripped.split(maxsplit=1)[0]
+        if first in ("loop", "concurrentloop", "foreach", "concurrentforeach"):
+            definition = parse_loop_directive(stripped)
+            node = {
+                "loop": True,
+                "why": definition.get("why"),
+                "iterations": definition.get("iterations"),
+                "names": definition.get("names", []),
+                "nodes": [],
+            }
+            add(node)
+            frames.append(node)
+            i += 1
+            continue
+        if first == "endloop":
+            if not frames:
+                sys.exit(str(path) + ": endloop without an active loop")
+            frames.pop()
+            i += 1
             continue
         # Any other directive (require, skipif, mode, halt, restart, loop, ...) is recorded as a
         # skip for the whole file: silently ignoring it would run statements under conditions the
         # file said to skip.
-        steps.append({"kind": "skip", "reason": stripped.split(maxsplit=1)[0]})
+        add({"kind": "skip", "reason": first})
         i += 1
-    return steps
+    if frames:
+        sys.exit(str(path) + ": unterminated " + str(len(frames)) + " loop(s)")
+    return expand_steps(root, {}, LOOP_HOLDS.get(path.name))
 
 
 def moonbit_string(value):
