@@ -109,7 +109,7 @@ everything under "planned" does not exist, or exists only in part, and says so.
 | Streaming blocking operators | ORDER BY and DISTINCT still refuse the pull-based path. GROUP BY is supported but consumes its input whole before emitting, so `LIMIT` saves output work, not input work. |
 | Optimizer with an off-switch | the physical plan exists to be rewritten; nothing rewrites it, so optimized-vs-unoptimized verification is not yet meaningful |
 | Boxing in casts and unary | `BCast` and `BUnary` still build a `Scalar` per row; predicates and aggregates do not |
-| Implicit casts at bind time | the binder decides types but still leaves coercion to evaluation |
+| Implicit casts at bind time | the binder decides result types and inserts `BCast` only for an explicit `CAST`; a mixed-type comparison such as `double_col > 1` is coerced by the evaluator per row |
 | SQLLogicTest coverage | ten files, half the steps `SKIP`; a sample, not coverage |
 
 
