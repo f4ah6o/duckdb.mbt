@@ -292,6 +292,27 @@ constructs the engine still lacks. Before starting the next function, ask which 
 | `CREATE SEQUENCE` + `nextval` | medium | 31 skips; `nextval` is per-row stateful, the registry is pure |
 | `GROUP BY <expr>` | medium | planner work, not a function |
 
+## The remaining three items are one architectural gap, not three features
+
+Attempting `arg_max` established this, and it cost a round to learn:
+
+| Item | Needs | Where it is missing |
+|---|---|---|
+| `arg_max` / `approx_top_k` | the **relation**, to evaluate the key expression | `eval_aggregate` receives only the argument column and group rows |
+| `CREATE SEQUENCE` / `nextval` | the **database**, for per-row sequence state | the scalar registry is pure and receives no handle |
+| `subquery in FROM` | a **plan node** for a derived relation | the planner has no derived-relation node |
+
+The first two are the same missing thing: an evaluation context threaded explicitly instead of each path
+receiving only the pieces it happened to need. `quantile_cont` worked because it needed only the
+argument column, which is why it landed while these did not.
+
+Also established: `AggFunc::ArgMax(Expr)` does **not** compile -- an `Expr` payload inside the `Expr`
+enum needs a trait the enum does not carry. `quantile_cont` sidestepped this by carrying a `Double`
+percentile; `arg_max` cannot, because its second argument is itself an expression.
+
+So the next structural move is to pass a context down (relation for aggregates, database for scalar
+evaluation) rather than to add another function. Two of the three items become tractable at once.
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,
