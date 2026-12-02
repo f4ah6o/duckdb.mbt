@@ -5,6 +5,14 @@ pub fn binary_result_type(
   left : LogicalType,
   right : LogicalType,
 ) -> LogicalType raise EngineError {
+  // INTERVAL is stored and rendered, but no operator over it is implemented. Returning
+  // `Binder` here would hide a missing feature behind a type error, so the refusal is explicit.
+  if left == Interval || right == Interval {
+    raise EngineError::NotSupported(
+      feature="INTERVAL arithmetic and comparison",
+      detail="intervals are parsed, stored and rendered; operators over them are not implemented",
+    )
+  }
   match op {
     And | Or =>
       if (left == Boolean || left == Null) &&

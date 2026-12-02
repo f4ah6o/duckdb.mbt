@@ -786,9 +786,59 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
     String(_) => true
     _ => false
   }
+  let follows_number = match p.peek_at(1).kind {
+    Number(_) => true
+    _ => false
+  }
   if lower == "case" {
     ignore(p.bump())
     return parse_case(p)
+  }
+  // `INTERVAL '1 day'` and DuckDB's shorthand `INTERVAL 1 DAY`. As with DATE, the lookahead
+  // keeps a column named `interval` working when no literal follows.
+  if lower == "interval" && (follows_string || follows_number) {
+    let offset = p.peek().offset
+    let text = if follows_string {
+      match p.peek_at(1).kind {
+        String(t) => t
+        _ => ""
+      }
+    } else {
+      let number = match p.peek_at(1).kind {
+        Number(t) => t
+        _ => ""
+      }
+      let unit = match p.peek_at(2).kind {
+        Ident(u) => u
+        _ => ""
+      }
+      number + " " + unit
+    }
+    ignore(p.bump())
+    ignore(p.bump())
+    if !follows_string {
+      // The shorthand is exactly one `<number> <unit>` pair; anything else becomes part of
+      // the text handed to the parser, which then refuses it explicitly.
+      let has_unit = match p.peek().kind {
+        Ident(_) => true
+        _ => false
+      }
+      if has_unit {
+        ignore(p.bump())
+      }
+    }
+    match parse_interval_literal(text) {
+      Some(value) =>
+        return Literal(
+          value=Scalar::Interval(value),
+          logical_type=LogicalType::Interval,
+        )
+      None => ()
+    }
+    p.fail(
+      EngineError::parse_at("malformed interval literal '" + text + "'", offset),
+    )
+    return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
   }
   if (lower == "date" || lower == "timestamp") && follows_string {
     let text = match p.peek_at(1).kind {

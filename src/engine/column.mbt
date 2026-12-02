@@ -23,6 +23,8 @@ pub(all) enum ColumnData {
   HugeInt(Array[@big.BigInt])
   /// DECIMAL, exact unscaled integers; the scale lives in the column's logical type.
   Decimal(Array[@big.BigInt])
+  /// INTERVAL, one three-field value per row.
+  Interval(Array[Interval])
 }
 
 ///|
@@ -75,6 +77,7 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
       ColumnData::HugeInt(Array::make(length, @big.BigInt::from_int64(0L)))
     Decimal(_, _) =>
       ColumnData::Decimal(Array::make(length, @big.BigInt::from_int64(0L)))
+    Interval => ColumnData::Interval(Array::make(length, Interval::zero()))
     Null => ColumnData::Bool(FixedArray::make(length, false))
     Unknown => ColumnData::Bool(FixedArray::make(length, false))
   }
@@ -103,6 +106,7 @@ pub fn Column::from_data(
     Blob(a) => a.length()
     HugeInt(a) => a.length()
     Decimal(a) => a.length()
+    Interval(a) => a.length()
   }
   {
     logical_type,
@@ -144,6 +148,7 @@ pub fn ColumnKind::row_count(self : ColumnKind) -> Int32 {
         Blob(a) => a.length()
         HugeInt(a) => a.length()
         Decimal(a) => a.length()
+        Interval(a) => a.length()
       }
   }
 }
@@ -182,6 +187,7 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
           }
         Varchar(a) => Scalar::String(a[self.offset + row])
         Blob(a) => Scalar::Blob(a[self.offset + row])
+        Interval(a) => Scalar::Interval(a[self.offset + row])
       }
   }
 }
@@ -262,6 +268,10 @@ pub fn Column::gather(self : Column, indices : Array[Int32]) -> Column {
               )
             Blob(a) =>
               ColumnData::Blob(
+                Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
+              )
+            Interval(a) =>
+              ColumnData::Interval(
                 Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
           },
@@ -438,6 +448,19 @@ fn append_growable(
             match values[i - old] {
               Decimal(b, _) => b
               _ => @big.BigInt::from_int64(0L)
+            }
+          }
+        }),
+      )
+    Interval(a) =>
+      ColumnData::Interval(
+        Array::makei(total, fn(i) {
+          if i < old {
+            a[self.offset + i]
+          } else {
+            match values[i - old] {
+              Interval(iv) => iv
+              _ => Interval::zero()
             }
           }
         }),

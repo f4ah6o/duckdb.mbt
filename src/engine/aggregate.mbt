@@ -212,6 +212,15 @@ fn eval_aggregate(
     }
     AggFunc::Avg => {
       let column = argument.unwrap()
+      // DuckDB averages the three fields with its own remainder rules (a month remainder is
+      // 30 days, a day remainder becomes microseconds). That rule has not been verified for
+      // the general case, so an interval average is refused instead of approximated.
+      if column.logical_type == Interval {
+        raise EngineError::NotSupported(
+          feature="AVG over INTERVAL",
+          detail="interval averages need DuckDB's fieldwise division rules, which are not implemented",
+        )
+      }
       match column.kind {
         Flat(ColumnData::Int32(values)) =>
           return avg_int32(values, column.validity, rows)

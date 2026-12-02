@@ -248,6 +248,15 @@ pub fn cast_scalar(
   from : LogicalType,
   target : LogicalType,
 ) -> Scalar raise EngineError {
+  // An INTERVAL is not a number with a hidden scale: converting it to anything but itself
+  // needs calendar rules and a field-by-field decision this engine has not implemented, so it
+  // is refused instead of being rendered into some other type by guesswork.
+  if from == Interval && target != Interval {
+    raise EngineError::NotSupported(
+      feature="CAST from INTERVAL",
+      detail="only VARCHAR to INTERVAL is implemented; other conversions need calendar rules",
+    )
+  }
   if !logical_type_is_supported(target) || !logical_type_is_supported(from) {
     reject_temporal(target)
   } else if logical_type_is_supported(target) {
@@ -259,6 +268,7 @@ pub fn cast_scalar(
       HugeInt => cast_to_hugeint(value)
       Decimal(width, scale) => cast_to_decimal(value, width, scale)
       Varchar => cast_to_varchar(value)
+      Interval => cast_to_interval(value)
       Blob =>
         match value {
           Blob(b) => Blob(b)
@@ -273,6 +283,29 @@ pub fn cast_scalar(
     }
   } else {
     reject_temporal(target)
+  }
+}
+
+///|
+/// CAST to INTERVAL: only the DuckDB text form is parsed. Anything else is refused, because an
+/// interval cannot be derived from a number without choosing units.
+fn cast_to_interval(value : Scalar) -> Scalar raise EngineError {
+  match value {
+    Null => Null
+    Interval(iv) => Interval(iv)
+    String(text) =>
+      match parse_interval_literal(text) {
+        Some(iv) => Interval(iv)
+        None =>
+          raise EngineError::Conversion(
+            message="could not cast '" + text + "' to INTERVAL",
+          )
+      }
+    _ =>
+      raise EngineError::NotSupported(
+        feature="CAST to INTERVAL from this type",
+        detail="only VARCHAR sources are parsed as an interval",
+      )
   }
 }
 

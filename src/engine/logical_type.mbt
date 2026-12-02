@@ -33,6 +33,8 @@ pub(all) enum LogicalType {
   Date
   /// SQL TIMESTAMP: microseconds since 1970-01-01 00:00:00.
   Timestamp
+  /// SQL INTERVAL: DuckDB's three independent month, day and microsecond fields.
+  Interval
   /// The type of the untyped NULL literal.
   Null
   /// A type the binder could not determine yet.
@@ -57,6 +59,7 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
     Blob => "BLOB"
     Date => "DATE"
     Timestamp => "TIMESTAMP"
+    Interval => "INTERVAL"
     Null => "NULL"
     Unknown => "UNKNOWN"
   }

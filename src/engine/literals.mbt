@@ -19,6 +19,7 @@ pub fn logical_type_from_keyword(word : String) -> LogicalType? {
     "blob" | "bytea" | "binary" | "varbinary" => Some(Blob)
     "date" => Some(Date)
     "timestamp" | "datetime" => Some(Timestamp)
+    "interval" => Some(Interval)
     _ => None
   }
 }

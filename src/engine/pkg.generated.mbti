@@ -56,6 +56,8 @@ pub fn optimize_physical(PhysicalPlan) -> PhysicalPlan
 
 pub fn parse_date_literal(String) -> Int32?
 
+pub fn parse_interval_literal(String) -> Interval?
+
 pub fn parse_numeric_literal(String) -> Result[(Scalar, LogicalType), EngineError]
 
 pub fn parse_sql(String) -> Result[Statement, EngineError]
@@ -188,6 +190,7 @@ pub(all) enum ColumnData {
   Blob(Array[Bytes])
   HugeInt(Array[@bigint.BigInt])
   Decimal(Array[@bigint.BigInt])
+  Interval(Array[Interval])
 }
 
 pub(all) enum ColumnKind {
@@ -246,6 +249,16 @@ pub(all) enum FromSource {
   ValuesRef(rows~ : Array[Array[Expr]], as_name~ : String?, column_names~ : Array[String])
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) struct Interval {
+  months : Int32
+  days : Int32
+  micros : Int64
+}
+pub fn Interval::is_zero(Self) -> Bool
+pub fn Interval::to_text(Self) -> String
+pub fn Interval::zero() -> Self
+
 pub(all) enum LogicalPlan {
   PScan(PlanSource)
   PFilter(LogicalPlan, BoundExpr)
@@ -271,6 +284,7 @@ pub(all) enum LogicalType {
   Blob
   Date
   Timestamp
+  Interval
   Null
   Unknown
 }
@@ -349,6 +363,7 @@ pub(all) enum Scalar {
   Blob(Bytes)
   Date(Int32)
   Timestamp(Int64)
+  Interval(Interval)
   HugeInt(@bigint.BigInt)
   Decimal(@bigint.BigInt, Int32)
 }
