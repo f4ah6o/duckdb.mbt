@@ -11,9 +11,21 @@ duckdb -noheader -list -nullvalue NULL < 01-intersect-except.sql
 diff <(duckdb -noheader -list -nullvalue NULL < 01-intersect-except.sql) 01-intersect-except.expected
 ```
 
-`node scripts/check_handoffs.mjs` re-runs every script through `@duckdb/node-api` (the pinned
-2.0.1 library) and fails if an `.expected` file no longer matches. That check keeps the expected
-output tied to the oracle instead of to a memory of it.
+`node scripts/check_handoffs.mjs` checks each pair twice. First it re-runs the script through
+`@duckdb/node-api` (the pinned 2.0.1 library) and fails if an `.expected` file no longer
+matches, which keeps the expected output tied to the oracle instead of to a memory of it. Then
+it runs the same SQL through this engine (`moon run --target native src/cmd/handoff`) and
+reports whether the engine returns that text.
+
+An open handoff -- one directly in `docs/handoffs/` -- may fail in the engine: that is the
+backlog, printed as `OPEN` and deliberately not fatal. When the engine starts producing the
+oracle text, move the pair into `docs/handoffs/fixed/` and add a `-- Status: fixed ...` line
+to the script. Fixed pairs are still checked against both the oracle and the engine, so a
+regression exits non-zero; they are execution evidence, not history to be deleted.
+
+Moving a pair does not ingest the upstream files it was blocking. That is the corpus stream's
+decision, and it stays separate on purpose: a handoff proves the root cause is gone, while
+ingestion also has to judge the rest of the upstream file.
 
 Some files name an upstream case that is deliberately *not* in the ingested corpus because it
 exposes a wrong answer (`mismatch`) rather than an honest refusal. Those are the highest-value

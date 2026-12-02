@@ -37,6 +37,54 @@ pub fn logical_type_is_supported(t : LogicalType) -> Bool {
 }
 
 ///|
+/// The largest magnitude a signed 128-bit integer can hold, per sign. HUGEINT is
+/// -2^127 .. 2^127-1, so the negative side has one more value than the positive side.
+let hugeint_max_magnitude : String = "170141183460469231731687303715884105727"
+
+///|
+let hugeint_min_magnitude : String = "170141183460469231731687303715884105728"
+
+///|
+/// Whether an unsigned decimal magnitude is at most `limit`, without converting it first.
+///
+/// Comparing the digit strings keeps an out-of-range literal out of the BigInt parser and
+/// makes the boundary explicit: exactly 2^127 is a valid NEGATIVE literal and not a valid
+/// positive one.
+fn decimal_magnitude_at_most(digits : String, limit : String) -> Bool {
+  let mut start = 0
+  while start < digits.length() && digits[start] == '0' {
+    start = start + 1
+  }
+  let trimmed = digits[start:].to_owned()
+  if trimmed.length() != limit.length() {
+    return trimmed.length() < limit.length()
+  }
+  trimmed <= limit
+}
+
+///|
+/// Parse an integer literal whose sign the lexer separated, when it does not fit in 64 bits.
+///
+/// Returns `None` when the value is outside HUGEINT's range. That is a refusal, not a wrap:
+/// DuckDB 2.0.1 would type a wider literal as UHUGEINT or BIGNUM, which this engine does not
+/// implement, and silently wrapping it would turn a missing feature into a wrong answer.
+pub fn parse_hugeint_literal(text : String, negative : Bool) -> Scalar? {
+  let limit = if negative {
+    hugeint_min_magnitude
+  } else {
+    hugeint_max_magnitude
+  }
+  if !decimal_magnitude_at_most(text, limit) {
+    return None
+  }
+  let signed = if negative { "-" + text } else { text }
+  match (Some(@str.parse_bigint(signed, radix=10)) catch { _ => None }) {
+    Some(value) => Some(Scalar::HugeInt(value))
+    None => None
+  }
+}
+
+///|
 /// Convert a numeric literal's text into a typed scalar.
 ///
 /// DuckDB types an integer literal that fits in 32 bits as INTEGER and wider ones as
@@ -93,18 +141,25 @@ pub fn parse_numeric_literal(
       (Scalar::decimal_of_text(signed, scale), Decimal(digits.length(), scale)),
     )
   } else {
-    let value : Int64 = @str.parse_int64(text) catch {
-      _ =>
-        return Err(
-          EngineError::Conversion(
-            message="integer literal out of range: '" + text + "'",
-          ),
-        )
-    }
-    if value >= -2147483648L && value <= 2147483647L {
-      Ok((Scalar::Int(value), Integer))
-    } else {
-      Ok((Scalar::Int(value), BigInt))
+    match (Some(@str.parse_int64(text)) catch { _ => None }) {
+      Some(value) =>
+        if value >= -2147483648L && value <= 2147483647L {
+          Ok((Scalar::Int(value), Integer))
+        } else {
+          Ok((Scalar::Int(value), BigInt))
+        }
+      None =>
+        // Out of Int64 but inside HUGEINT: DuckDB types an integer literal by the smallest
+        // type that holds it, so this one is HUGEINT rather than an error.
+        match parse_hugeint_literal(text, false) {
+          Some(value) => Ok((value, HugeInt))
+          None =>
+            return Err(
+              EngineError::Conversion(
+                message="integer literal out of range: '" + text + "'",
+              ),
+            )
+        }
     }
   }
 }

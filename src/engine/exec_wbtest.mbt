@@ -75,6 +75,44 @@ test "cast and implicit numeric widening" {
 }
 
 ///|
+test "cast: string to integer uses DuckDB's numeric grammar" {
+  let db = Database::new()
+  // Oracle-checked against DuckDB 2.0.1 (test_exponent_in_cast): the exponent form is a
+  // number, and the surrounding whitespace is ignored.
+  inspect(text_of(run(db, "select cast('1e1' as integer) as a")), content="10")
+  inspect(
+    text_of(run(db, "select cast('  1e1  ' as integer) as a")),
+    content="10",
+  )
+  inspect(
+    text_of(run(db, "select cast('1.5e1' as integer) as a")),
+    content="15",
+  )
+  inspect(text_of(run(db, "select cast('1e1' as double) as a")), content="10")
+  // Rounding is half away from zero, and it is decided on the EXACT digits: routing
+  // '9223372036854775807.4' through a Double would overflow or drop the deciding digit.
+  inspect(text_of(run(db, "select cast('1.5' as integer) as a")), content="2")
+  inspect(text_of(run(db, "select cast('-1.5' as integer) as a")), content="-2")
+  inspect(text_of(run(db, "select cast('.5' as integer) as a")), content="1")
+  inspect(
+    text_of(run(db, "select cast('9007199254740993' as bigint) as a")),
+    content="9007199254740993",
+  )
+  inspect(
+    text_of(run(db, "select cast('9223372036854775807.4' as bigint) as a")),
+    content="9223372036854775807",
+  )
+  // Malformed or out-of-range text is a conversion error, not a plausible value.
+  inspect(db.execute("select cast('e1' as integer)") is Err(_), content="true")
+  inspect(db.execute("select cast('1e' as integer)") is Err(_), content="true")
+  inspect(
+    db.execute("select cast('1e100' as bigint)") is Err(_),
+    content="true",
+  )
+  inspect(db.execute("select cast('  E1' as double)") is Err(_), content="true")
+}
+
+///|
 test "create insert and select a table" {
   let db = Database::new()
   ignore(run(db, "create table t (id integer, name varchar)"))
@@ -973,4 +1011,152 @@ test "CASE gives a NULL branch the other branches' type" {
     Ok(_) => fail("mixed CASE branch types must be refused")
     Err(error) => inspect(error.category() is NotSupported, content="true")
   }
+}
+
+///|
+test "hugeint: minimum literal, typing, and exact ordering" {
+  let db = Database::new()
+  // Oracle-checked against DuckDB 2.0.1 (hugeint_order_by_extremes): the minimum literal is
+  // HUGEINT, while the minimum BIGINT stays BIGINT because its magnitude fits in 64 bits.
+  inspect(
+    text_of(
+      run(db, "select (-170141183460469231731687303715884105728)::hugeint as h"),
+    ),
+    content="-170141183460469231731687303715884105728",
+  )
+  inspect(
+    text_of(
+      run(db, "select typeof(-170141183460469231731687303715884105728) as t"),
+    ),
+    content="HUGEINT",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select typeof(9223372036854775808) as t, typeof(-9223372036854775809) as u",
+      ),
+    ),
+    content="HUGEINT|HUGEINT",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select -9223372036854775808 as a, typeof(-9223372036854775808) as t",
+      ),
+    ),
+    content="-9223372036854775808|BIGINT",
+  )
+  // Past HUGEINT the literal is refused: DuckDB 2.0.1 would type it UHUGEINT or BIGNUM, which
+  // this engine does not implement, and wrapping it would be a wrong value.
+  inspect(
+    db.execute("select 170141183460469231731687303715884105728") is Err(_),
+    content="true",
+  )
+  inspect(
+    db.execute("select -170141183460469231731687303715884105729") is Err(_),
+    content="true",
+  )
+  // Ordering must compare the 128-bit integers exactly, in both directions.
+  ignore(run(db, "create table h (a hugeint)"))
+  ignore(
+    run(
+      db, "insert into h values ((-170141183460469231731687303715884105728)::hugeint), (-1111::hugeint), (-1::hugeint), (0::hugeint), (1::hugeint), (1111::hugeint)",
+    ),
+  )
+  inspect(
+    text_of(run(db, "select a from h order by a")),
+    content="-170141183460469231731687303715884105728 ; -1111 ; -1 ; 0 ; 1 ; 1111",
+  )
+  inspect(
+    text_of(run(db, "select a from h order by a desc")),
+    content="1111 ; 1 ; 0 ; -1 ; -1111 ; -170141183460469231731687303715884105728",
+  )
+}
+
+///|
+test "select list: an alias is visible to later expressions" {
+  let db = Database::new()
+  // Oracle-checked against DuckDB 2.0.1 (test_scalar_projection).
+  inspect(text_of(run(db, "select 1 as a, a * 2 as b")), content="1|2")
+  inspect(
+    text_of(run(db, "select 1 as a, a + 1 as b, b + 1 as c, c + 1")),
+    content="1|2|3|4",
+  )
+  // An alias shadows an input column of the same name in later items; the expansion is the
+  // earlier expression, not a read of the projection's own output.
+  inspect(
+    text_of(run(db, "select x as a, a + 1 from (values (5)) t(x)")),
+    content="5|6",
+  )
+  // The most recent definition wins when an alias is reused.
+  inspect(text_of(run(db, "select 1 as a, 2 as a, a + 1")), content="1|2|3")
+  // Referencing the item's OWN alias is only an error when that name was already defined;
+  // otherwise the name is the input column and the query is valid.
+  inspect(db.execute("select 1 as a, a + 1 as a") is Err(_), content="true")
+  inspect(
+    text_of(run(db, "select a + 1 as a from (values (5)) t(a)")),
+    content="6",
+  )
+}
+
+///|
+test "group by: ORDER BY resolves GROUP BY expressions, projected or not" {
+  let db = Database::new()
+  ignore(run(db, "create table g (i integer, j integer)"))
+  ignore(run(db, "insert into g values (3, 4), (3, 5), (3, 7)"))
+  // Oracle-checked: test_group_on_expression exercises all nine spellings of the same query,
+  // with and without the table qualifier on each clause. DuckDB treats them as one expression.
+  let spellings : Array[String] = [
+    "select j * 2 from g group by j * 2 order by j * 2", "select g.j * 2 from g group by j * 2 order by j * 2",
+    "select j * 2 from g group by g.j * 2 order by j * 2", "select j * 2 from g group by j * 2 order by g.j * 2",
+    "select g.j * 2 from g group by j * 2 order by g.j * 2", "select j * 2 from g group by g.j * 2 order by g.j * 2",
+    "select g.j * 2 from g group by g.j * 2 order by j * 2", "select g.j * 2 from g group by g.j * 2 order by g.j * 2",
+    "select j * 2 as i from g group by j * 2 order by i",
+  ]
+  for sql in spellings {
+    inspect(text_of(run(db, sql)), content="8 ; 10 ; 14")
+  }
+  // A GROUP BY expression that the select list does NOT project is still a legal ORDER BY key;
+  // it is computed as a hidden aggregate item and projected away after the sort.
+  inspect(
+    text_of(run(db, "select sum(j) from g group by j * 2 order by j * 2")),
+    content="4 ; 5 ; 7",
+  )
+  inspect(
+    text_of(run(db, "select j * 2 + 0 from g group by j * 2 order by j * 2")),
+    content="8 ; 10 ; 14",
+  )
+  // An aggregate key that the select list does not project is computed by the aggregate
+  // operator, never evaluated per output row by the sort.
+  inspect(
+    text_of(run(db, "select count(*) from g group by j order by sum(j)")),
+    content="1 ; 1 ; 1",
+  )
+  inspect(
+    text_of(run(db, "select j from g group by j order by count(*)")),
+    content="4 ; 5 ; 7",
+  )
+  // An input column that is not grouped is refused by name, not sorted by a guessed key.
+  inspect(
+    db.execute("select sum(j) from g group by j * 2 order by j") is Err(_),
+    content="true",
+  )
+  inspect(
+    db.execute("select sum(j) from g group by j * 2 order by 2") is Err(_),
+    content="true",
+  )
+}
+
+///|
+test "order by: an expression is matched structurally, not by a placeholder name" {
+  let db = Database::new()
+  ignore(run(db, "create table s (a integer)"))
+  ignore(run(db, "insert into s values (3), (1), (2)"))
+  // The old resolver compared default output NAMES. Both unnamed expressions default to
+  // "column1", so `order by -a` matched the aliased item `a * 0 as f` and sorted by the
+  // constant. The rows must come out ordered by -a (3, 2, 1), not in insertion order.
+  inspect(
+    text_of(run(db, "select a, a * 0 as f from s order by -a")),
+    content="3|0 ; 2|0 ; 1|0",
+  )
 }

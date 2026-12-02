@@ -1,0 +1,12 @@
+// Run one handoff script through the pure engine and print DuckDB `-list` text.
+//
+// Why a package instead of a test: `scripts/check_handoffs.mjs` needs to run the same SQL
+// through both the pinned oracle and this engine, so a failing handoff is evidence about the
+// engine rather than a stale paragraph in docs. It imports only the engine, so it cannot pull
+// DuckDB into the build.
+import {
+  "f4ah6o/duckdb/engine",
+  "moonbitlang/core/env",
+}
+
+pkgtype(kind: "executable")

@@ -209,6 +209,107 @@ fn items_have_unnest(items : Array[SelectItem]) -> Bool {
 }
 
 ///|
+/// A hidden output name for a GROUP BY key that only ORDER BY needs.
+fn hidden_group_order_name(names : Array[String], index : Int32) -> String {
+  let mut name = "__order_key_" + index.to_string()
+  while names.iter().any(fn(existing) { existing == name }) {
+    name = name + "_"
+  }
+  name
+}
+
+///|
+/// Sort a grouped query by an expression that is not in its select list.
+///
+/// DuckDB resolves ORDER BY against the GROUP BY expressions as well as the output, so
+/// "SELECT sum(j) FROM t GROUP BY j * 2 ORDER BY j * 2" is valid although the key is not
+/// projected. The key is appended to the aggregate as a HIDDEN item: the aggregate path
+/// already evaluates any expression that is constant within a group and refuses one that is
+/// not, so this needs no second evaluation rule. The hidden columns are projected away above
+/// the sort, so the query's own schema is unchanged.
+fn sort_grouped_output(
+  input : LogicalPlan,
+  items : Array[SelectItem],
+  groups : Array[Expr],
+  order_by : Array[OrderKey],
+) -> LogicalPlan raise EngineError {
+  let base = PAggregate(input, items, groups)
+  let visible_names = plan_output_names(base)
+  let visible_types = plan_output_types(base)
+  let names = visible_names.copy()
+  let types = visible_types.copy()
+  let extended_items = items.copy()
+  let input_schema : Schema = {
+    names: plan_output_names(input),
+    types: plan_output_types(input),
+  }
+  let keys : Array[PlanSortKey] = []
+  for key in order_by {
+    // An aggregate key is always a hidden aggregate item. Binding it against the output
+    // schema would "succeed" with a BAggregate node, but the sort's evaluator cannot run an
+    // aggregate per row; it is the aggregate operator that has to compute it.
+    let bound : PlanSortKey? = if contains_aggregate(key.expr) {
+      None
+    } else {
+      let schema : Schema = { names, types, }
+      let single : Array[OrderKey] = [key]
+      match bind_sort_keys(schema, single) {
+        Some(value) => Some(value[0])
+        None => None
+      }
+    }
+    let bound = match bound {
+      Some(value) => value
+      None =>
+        match key.expr {
+          // A positional or quoted-literal key that did not bind names no output column; it
+          // must not become a hidden constant sort key.
+          Literal(value=Scalar::Int(_), ..) =>
+            raise EngineError::Binder(
+              message="ORDER BY position is out of range",
+            )
+          Literal(value=Scalar::String(_), ..) =>
+            raise EngineError::Binder(
+              message="ORDER BY string literal does not name an output column",
+            )
+          Literal(..) =>
+            raise EngineError::Binder(
+              message="ORDER BY literal does not name an output column",
+            )
+          expr => {
+            let hidden = hidden_group_order_name(names, types.length())
+            let type_ = bind_expr(input_schema, expr).bound_type()
+            extended_items.push(Item(expr~, as_name=Some(hidden)))
+            names.push(hidden)
+            types.push(type_)
+            {
+              bound: BColumn(types.length() - 1, type_),
+              descending: key.descending,
+              nulls_first: match key.nulls_first {
+                Some(value) => value
+                None => false
+              },
+            }
+          }
+        }
+    }
+    keys.push(bound)
+  }
+  // Project the visible columns back out, so the hidden sort keys never reach the caller.
+  let visible_items : Array[PlanItem] = []
+  for i = 0; i < visible_names.length(); i = i + 1 {
+    visible_items.push({
+      bound: BColumn(i, visible_types[i]),
+      name: visible_names[i],
+    })
+  }
+  PProject(
+    PSort(PAggregate(input, extended_items, groups), keys),
+    visible_items,
+  )
+}
+
+///|
 /// Bind a SELECT into a logical plan. Nothing executes here.
 pub fn plan_select(
   db : Database,
@@ -256,34 +357,58 @@ fn plan_resolved_select(
     // An ORDER BY expression that is exactly the expression behind an output alias resolves
     // to that alias, which is how DuckDB names unnamed outputs.
     let order_by = resolve_order_aliases(stmt.items, stmt.order_by)
-    match bind_sort_keys(projected_schema, order_by) {
-      Some(keys) => PSort(shaped, keys)
-      None => {
-        let input_keys = match bind_sort_keys(body.source_schema, order_by) {
-          Some(keys) => keys
-          None =>
-            raise EngineError::Binder(
-              message="ORDER BY references a column that is not in scope",
-            )
+    match shaped {
+      // A grouped query cannot sort below its aggregate: the group key it orders by is a
+      // property of the RESULT, not of the input rows. DuckDB allows any GROUP BY expression
+      // there even when the select list does not project it.
+      PAggregate(input, agg_items, groups) => {
+        // An aggregate key is always computed by the aggregate operator. Binding one against
+        // the output schema can "succeed" -- BAggregate is a bindable node -- but the sort's
+        // evaluator cannot run an aggregate per row, so it is routed to a hidden aggregate
+        // item instead of being handed to the sort.
+        let direct = if order_by
+          .iter()
+          .any(fn(key) { contains_aggregate(key.expr) }) {
+          None
+        } else {
+          bind_sort_keys(projected_schema, order_by)
         }
-        // Reuse the projection that was already bound rather than binding it twice.
-        match shaped {
-          // `sortable` is the filter, or the window node above it when the body has one: a
-          // window's frames are defined by its own ORDER BY, so sorting its input relation
-          // changes no frame and leaves the output rows in the requested order.
-          PProject(_, plan_items) =>
-            PProject(PSort(body.sortable, input_keys), plan_items)
-          // The same rule for an expanding projection: sorting the input rows before they are
-          // expanded orders the output the same way as sorting it afterwards would, and keeps
-          // the expansion one operator instead of two.
-          PUnnest(_, plan_items) =>
-            PUnnest(PSort(body.sortable, input_keys), plan_items)
-          _ =>
-            raise EngineError::Binder(
-              message="ORDER BY references a column that is not in scope",
-            )
+        match direct {
+          Some(keys) => PSort(shaped, keys)
+          None => sort_grouped_output(input, agg_items, groups, order_by)
         }
       }
+      _ =>
+        match bind_sort_keys(projected_schema, order_by) {
+          Some(keys) => PSort(shaped, keys)
+          None => {
+            let input_keys = match
+              bind_sort_keys(body.source_schema, order_by) {
+              Some(keys) => keys
+              None =>
+                raise EngineError::Binder(
+                  message="ORDER BY references a column that is not in scope",
+                )
+            }
+            // Reuse the projection that was already bound rather than binding it twice.
+            match shaped {
+              // `sortable` is the filter, or the window node above it when the body has one: a
+              // window's frames are defined by its own ORDER BY, so sorting its input relation
+              // changes no frame and leaves the output rows in the requested order.
+              PProject(_, plan_items) =>
+                PProject(PSort(body.sortable, input_keys), plan_items)
+              // The same rule for an expanding projection: sorting the input rows before they
+              // are expanded orders the output the same way as sorting it afterwards would, and
+              // keeps the expansion one operator instead of two.
+              PUnnest(_, plan_items) =>
+                PUnnest(PSort(body.sortable, input_keys), plan_items)
+              _ =>
+                raise EngineError::Binder(
+                  message="ORDER BY references a column that is not in scope",
+                )
+            }
+          }
+        }
     }
   }
   let limit = match stmt.limit {
@@ -345,7 +470,10 @@ fn plan_select_body(
   // computes it. This is why the rest of this function works on `items` rather than
   // `stmt.items` -- every later step (grouping, unnest, binding) must see the rewritten list.
   let window_calls : Array[WindowCall] = []
-  let items = lift_windows(stmt.items, window_calls)
+  // Select-list aliases are expanded before anything binds the list: DuckDB makes an earlier
+  // alias visible to later expressions in the same list, and doing it on the AST keeps every
+  // consumer (projection, aggregate, ORDER BY) working with ordinary expressions.
+  let items = resolve_select_aliases(lift_windows(stmt.items, window_calls))
   let aggregated = stmt.group_by.length() > 0 || items_have_aggregate(items)
   // `unnest` changes the number of result rows, so it becomes its own node. DuckDB expands
   // AFTER the grouping step; this engine does not implement that combination, so it refuses it
@@ -924,6 +1052,323 @@ pub fn materialise_source(source : PlanSource, limit : Int32) -> Relation {
 }
 
 ///|
+/// The same expression with every table qualifier removed.
+///
+/// DuckDB resolves "j * 2" and "integer.j * 2" to the same column when the FROM source is
+/// unambiguous, so ORDER BY has to compare them as one expression. The set-operation resolver
+/// keeps qualifiers because it has a different job (choosing between branch outputs); this
+/// helper is only for the single-source SELECT path.
+fn expr_without_qualifiers(expr : Expr) -> Expr {
+  match expr {
+    Column(name~, ..) => Column(name~, qualifier=None)
+    Unary(op~, operand~) => Unary(op~, operand=expr_without_qualifiers(operand))
+    Binary(op~, left~, right~) =>
+      Binary(
+        op~,
+        left=expr_without_qualifiers(left),
+        right=expr_without_qualifiers(right),
+      )
+    Cast(expr~, target~) => Cast(expr=expr_without_qualifiers(expr), target~)
+    IsNull(expr~, negated~) =>
+      IsNull(expr=expr_without_qualifiers(expr), negated~)
+    IsDistinct(expr~, other~, negated~) =>
+      IsDistinct(
+        expr=expr_without_qualifiers(expr),
+        other=expr_without_qualifiers(other),
+        negated~,
+      )
+    Call(name~, args~) =>
+      Call(name~, args=args.map(fn(arg) { expr_without_qualifiers(arg) }))
+    Case(conditions~, results~, else_~) =>
+      Case(
+        conditions=conditions.map(fn(condition) {
+          expr_without_qualifiers(condition)
+        }),
+        results=results.map(fn(result) { expr_without_qualifiers(result) }),
+        else_=match else_ {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
+      )
+    ListLiteral(elements~) =>
+      ListLiteral(
+        elements=elements.map(fn(element) { expr_without_qualifiers(element) }),
+      )
+    Unnest(operand~) => Unnest(operand=expr_without_qualifiers(operand))
+    Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
+      Aggregate(
+        func~,
+        arg=match arg {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
+        extra=match extra {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
+        distinct~,
+        order_by=order_by.map(fn(key) {
+          {
+            expr: expr_without_qualifiers(key.expr),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+      )
+    Window(func~, arg~, filter~, partition_by~, order_by~, frame~) =>
+      Window(
+        func~,
+        arg=match arg {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
+        filter=match filter {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
+        partition_by=partition_by.map(fn(value) {
+          expr_without_qualifiers(value)
+        }),
+        order_by=order_by.map(fn(key) {
+          {
+            expr: expr_without_qualifiers(key.expr),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+        frame~,
+      )
+    Literal(..) | SequenceCall(..) => expr
+  }
+}
+
+///|
+/// Whether two expressions are the same once qualifiers are ignored.
+fn select_exprs_equivalent(left : Expr, right : Expr) -> Bool {
+  exprs_equivalent(
+    expr_without_qualifiers(left),
+    expr_without_qualifiers(right),
+  )
+}
+
+///|
+/// Whether the expression references the unqualified column `name` anywhere.
+fn expr_mentions_column(expr : Expr, name : String) -> Bool {
+  let target = name.to_lower()
+  match expr {
+    Column(name=column_name, qualifier=None) => column_name.to_lower() == target
+    Unary(operand~, ..) => expr_mentions_column(operand, name)
+    Binary(left~, right~, ..) =>
+      expr_mentions_column(left, name) || expr_mentions_column(right, name)
+    Cast(expr~, ..) => expr_mentions_column(expr, name)
+    IsNull(expr~, ..) => expr_mentions_column(expr, name)
+    IsDistinct(expr~, other~, ..) =>
+      expr_mentions_column(expr, name) || expr_mentions_column(other, name)
+    Call(args~, ..) =>
+      args.iter().any(fn(arg) { expr_mentions_column(arg, name) })
+    Case(conditions~, results~, else_~) => {
+      let in_else = match else_ {
+        Some(value) => expr_mentions_column(value, name)
+        None => false
+      }
+      conditions.iter().any(fn(value) { expr_mentions_column(value, name) }) ||
+      results.iter().any(fn(value) { expr_mentions_column(value, name) }) ||
+      in_else
+    }
+    ListLiteral(elements~) =>
+      elements.iter().any(fn(element) { expr_mentions_column(element, name) })
+    Unnest(operand~) => expr_mentions_column(operand, name)
+    Aggregate(arg~, extra~, order_by~, ..) => {
+      let in_arg = match arg {
+        Some(value) => expr_mentions_column(value, name)
+        None => false
+      }
+      let in_extra = match extra {
+        Some(value) => expr_mentions_column(value, name)
+        None => false
+      }
+      in_arg ||
+      in_extra ||
+      order_by.iter().any(fn(key) { expr_mentions_column(key.expr, name) })
+    }
+    Window(arg~, filter~, partition_by~, order_by~, ..) => {
+      let in_arg = match arg {
+        Some(value) => expr_mentions_column(value, name)
+        None => false
+      }
+      let in_filter = match filter {
+        Some(value) => expr_mentions_column(value, name)
+        None => false
+      }
+      in_arg ||
+      in_filter ||
+      partition_by.iter().any(fn(value) { expr_mentions_column(value, name) }) ||
+      order_by.iter().any(fn(key) { expr_mentions_column(key.expr, name) })
+    }
+    Literal(..) | Column(..) | SequenceCall(..) => false
+  }
+}
+
+///|
+/// Replace every unqualified reference to an earlier select-list alias with its expression.
+///
+/// DuckDB expands the alias instead of reading the projection's own output, so
+/// "SELECT 1 AS a, a * 2" evaluates the literal again. The most recent definition wins:
+/// "SELECT 1 AS a, 2 AS a, a + 1" is 3.
+fn substitute_select_aliases(
+  expr : Expr,
+  aliases : Array[(String, Expr)],
+) -> Expr {
+  match expr {
+    Column(name~, qualifier=None) => {
+      let target = name.to_lower()
+      let mut i = aliases.length() - 1
+      while i >= 0 {
+        let (alias_name, alias_expr) = aliases[i]
+        if alias_name.to_lower() == target {
+          return alias_expr
+        }
+        i = i - 1
+      }
+      expr
+    }
+    Unary(op~, operand~) =>
+      Unary(op~, operand=substitute_select_aliases(operand, aliases))
+    Binary(op~, left~, right~) =>
+      Binary(
+        op~,
+        left=substitute_select_aliases(left, aliases),
+        right=substitute_select_aliases(right, aliases),
+      )
+    Cast(expr~, target~) =>
+      Cast(expr=substitute_select_aliases(expr, aliases), target~)
+    IsNull(expr~, negated~) =>
+      IsNull(expr=substitute_select_aliases(expr, aliases), negated~)
+    IsDistinct(expr~, other~, negated~) =>
+      IsDistinct(
+        expr=substitute_select_aliases(expr, aliases),
+        other=substitute_select_aliases(other, aliases),
+        negated~,
+      )
+    Call(name~, args~) =>
+      Call(
+        name~,
+        args=args.map(fn(arg) { substitute_select_aliases(arg, aliases) }),
+      )
+    Case(conditions~, results~, else_~) =>
+      Case(
+        conditions=conditions.map(fn(condition) {
+          substitute_select_aliases(condition, aliases)
+        }),
+        results=results.map(fn(result) {
+          substitute_select_aliases(result, aliases)
+        }),
+        else_=match else_ {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
+      )
+    ListLiteral(elements~) =>
+      ListLiteral(
+        elements=elements.map(fn(element) {
+          substitute_select_aliases(element, aliases)
+        }),
+      )
+    Unnest(operand~) =>
+      Unnest(operand=substitute_select_aliases(operand, aliases))
+    Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
+      Aggregate(
+        func~,
+        arg=match arg {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
+        extra=match extra {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
+        distinct~,
+        order_by=order_by.map(fn(key) {
+          {
+            expr: substitute_select_aliases(key.expr, aliases),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+      )
+    Window(func~, arg~, filter~, partition_by~, order_by~, frame~) =>
+      Window(
+        func~,
+        arg=match arg {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
+        filter=match filter {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
+        partition_by=partition_by.map(fn(value) {
+          substitute_select_aliases(value, aliases)
+        }),
+        order_by=order_by.map(fn(key) {
+          {
+            expr: substitute_select_aliases(key.expr, aliases),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+        frame~,
+      )
+    Literal(..) | Column(..) | SequenceCall(..) => expr
+  }
+}
+
+///|
+/// Make each select-list alias visible to the expressions AFTER it, as DuckDB does.
+///
+/// The rewrite happens before binding, so the evaluator never reads a projection's own output.
+/// An item may not reference its own alias when that name is already an earlier alias --
+/// DuckDB rejects "SELECT 1 AS a, a + 1 AS a" -- but "SELECT a + 1 AS a FROM t" still reads
+/// the input column, because no earlier alias shadows it.
+fn resolve_select_aliases(
+  items : Array[SelectItem],
+) -> Array[SelectItem] raise EngineError {
+  let aliases : Array[(String, Expr)] = []
+  let resolved : Array[SelectItem] = []
+  for item in items {
+    match item {
+      Star => resolved.push(Star)
+      Item(expr~, as_name~) => {
+        match as_name {
+          Some(own_name) =>
+            if aliases
+              .iter()
+              .any(fn(entry) {
+                let (alias_name, _) = entry
+                alias_name.to_lower() == own_name.to_lower()
+              }) &&
+              expr_mentions_column(expr, own_name) {
+              raise EngineError::Binder(
+                message="column '" +
+                  own_name +
+                  "' cannot be referenced before it is defined",
+              )
+            }
+          None => ()
+        }
+        let rewritten = substitute_select_aliases(expr, aliases)
+        resolved.push(Item(expr=rewritten, as_name~))
+        match as_name {
+          Some(own_name) => aliases.push((own_name, rewritten))
+          None => ()
+        }
+      }
+    }
+  }
+  resolved
+}
+
+///|
 /// Resolve `GROUP BY` items that name a select alias to the expression they stand for.
 ///
 /// `SELECT b % 2 AS f ... GROUP BY f` is accepted by DuckDB: the group key may reference an
@@ -967,11 +1412,14 @@ fn resolve_group_aliases(
 }
 
 ///|
-/// Rewrite `ORDER BY <expr>` to the output alias that names the same expression.
+/// Rewrite an ORDER BY expression to the output column that holds the same expression.
 ///
-/// `SELECT b % 2 AS f ... ORDER BY b % 2` is accepted by DuckDB because an unnamed output column
-/// is named by its expression text, and ORDER BY resolves against output names. The comparison is
-/// textual for that reason, rather than a structural-equality trait invented for one case.
+/// DuckDB resolves an ORDER BY expression against the select list structurally, so
+/// "SELECT b % 2 AS f ... ORDER BY b % 2" and "SELECT j * 2 ... GROUP BY j * 2 ORDER BY j * 2"
+/// both sort by the projected value. Comparing expressions structurally -- ignoring the table
+/// qualifier, because "integer.j" and "j" name the same column -- is what makes the second case
+/// work and also stops the earlier name-based comparison from matching two DIFFERENT expressions
+/// that both defaulted to the placeholder name "column1".
 fn resolve_order_aliases(
   items : Array[SelectItem],
   order_by : Array[OrderKey],
@@ -981,20 +1429,23 @@ fn resolve_order_aliases(
     let expr = match key.expr {
       Column(..) => key.expr
       other => {
-        let target = default_output_name(other, 0)
         let mut found : Expr? = None
+        let mut position = 0
         for item in items {
           match item {
             Item(expr~, as_name~) =>
-              match as_name {
-                Some(output_name) =>
-                  if found is None && default_output_name(expr, 0) == target {
-                    found = Some(Column(name=output_name, qualifier=None))
-                  }
-                None => ()
+              if found is None && select_exprs_equivalent(expr, other) {
+                let output_name = match as_name {
+                  Some(value) => value
+                  // An unnamed item is named by the planner's positional placeholder, which
+                  // is exactly the column name the projection publishes.
+                  None => default_output_name(expr, position)
+                }
+                found = Some(Column(name=output_name, qualifier=None))
               }
             Star => ()
           }
+          position = position + 1
         }
         match found {
           Some(column) => column

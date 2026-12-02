@@ -56,6 +56,8 @@ pub fn optimize_physical(PhysicalPlan) -> PhysicalPlan
 
 pub fn parse_date_literal(String) -> Int32?
 
+pub fn parse_hugeint_literal(String, Bool) -> Scalar?
+
 pub fn parse_interval_literal(String) -> Interval?
 
 pub fn parse_numeric_literal(String) -> Result[(Scalar, LogicalType), EngineError]
