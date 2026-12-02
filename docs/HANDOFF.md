@@ -108,6 +108,19 @@ both operands are already columns -- the allocation has happened by then.
 Expected gain: the predicate is most of the remaining 4.1 ms, and this removes an allocation per
 literal per query.
 
+### Rejected twice: caching typed columns per table
+
+Building the typed columns at insert time and slicing them on read was tried in round 89 (1-2%,
+reverted) and again in round 96 after the literal work changed the balance: filter_gt 6% faster,
+filter_count 16% slower, scan_count 12 us versus 7. Reverted both times.
+
+The reason is measurable. `Column::slice` copies the array, so a read still walks n elements, and
+the cache adds an O(n) build on every insert. Conversion was never the cost once literals stopped
+being materialised -- reading one `Scalar` per cell is, and copying typed cells costs about the
+same as reading them.
+
+So the next step is **not** a cache. It is storage that never held rows in the first place.
+
 ## Do these next, in this order
 
 1. **Resumable scan.** The bounded filter re-reads overlapping prefixes because the scan cannot
