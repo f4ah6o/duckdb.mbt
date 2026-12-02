@@ -464,6 +464,40 @@ pub fn scalar_type(
     // lists unify their element types the same way, so `LIST_VALUE([1], [NULL])` is
     // INTEGER[][] rather than a refusal -- oracle-checked against DuckDB 2.0.1.
     "list_value" => LogicalType::List(list_value_element_type(arg_types))
+    // STRING_SPLIT / STR_SPLIT: a VARCHAR split on a literal separator, as a VARCHAR LIST.
+    // DuckDB has a two-argument VARCHAR overload; anything else is refused rather than
+    // coerced. An empty separator splits into characters; a NULL separator answers the whole
+    // string as the only element (oracle-checked, `string_split('abc', NULL)` is `[abc]`).
+    "string_split" | "str_split" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function: list functions",
+          detail=name + " takes exactly two VARCHAR arguments",
+        )
+      }
+      match arg_types[0] {
+        Varchar | Null | Unknown => ()
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail=name +
+              " takes a VARCHAR string; " +
+              other.sql_name() +
+              " is not one",
+          )
+      }
+      match arg_types[1] {
+        Varchar | Null | Unknown => List(Varchar)
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail=name +
+              " takes a VARCHAR separator; " +
+              other.sql_name() +
+              " is not one",
+          )
+      }
+    }
     // LIST_WHERE(list, mask): the mask selects positions, so the result keeps the list's own
     // element type (its length is the MASK's length, not the list's). DuckDB types either
     // untyped-NULL argument as the NULL logical type and answers NULL.
@@ -952,6 +986,7 @@ fn scalar_apply_typed(
     // there rather than being silently stored under one element type.
     "list_value" => Scalar::List(args)
     "list_where" => list_where_apply(args)
+    "string_split" | "str_split" => string_split_apply(args)
     // `list_has_any`/`list_has_all`: a NULL list answers NULL; otherwise the elements are
     // matched as values, never through `=`, so NULL elements never match.
     "list_has_any" | "array_has_any" =>
