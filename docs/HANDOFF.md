@@ -176,6 +176,16 @@ own:
 - Storing growable typed arrays and converting to `Column` on read costs an O(n) copy, and a copy
   was measured as no cheaper than reading `Scalar` cells.
 
+A safe incremental version was looked for and does not exist. Adding `offset` and `length` to
+`Column` with every offset zero changes no behaviour and proves nothing; the moment `slice`
+returns a non-zero offset, all 22 sites that index `values[i]` become wrong **silently**, because
+nothing about an offset is visible to the compiler. So it is one change or none.
+
+And the payoff may be small: full reads already avoid a copy (the cache returns the column
+itself), so views would only help **partial** reads -- and `LIMIT 10` over 100 000 rows is already
+6 us. If item 6 is worth doing, it is for memory and for future vectorised operators, not for the
+benchmark numbers in this file.
+
 So the next step is not "move the cache into the table". It is a column representation that
 supports **views** -- offset and length over a shared buffer -- so a read is neither a copy nor a
 per-cell variant match. That is the change item 6 is actually asking for, and it is larger than
