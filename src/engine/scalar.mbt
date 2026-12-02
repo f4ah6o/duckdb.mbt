@@ -55,8 +55,8 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
     Double(d) => d.to_string()
     String(s) => s
     Blob(b) => b.to_string()
-    Date(d) => d.to_string()
-    Timestamp(t) => t.to_string()
+    Date(d) => date_string(d.to_int64())
+    Timestamp(t) => timestamp_string(t)
     HugeInt(h) => h.to_string()
     Decimal(u, scale) => decimal_canonical_string(u, scale)
   }

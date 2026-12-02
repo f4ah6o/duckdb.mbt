@@ -16,11 +16,17 @@ pub fn build_plan_source(Database, FromSource?) -> PlanSource raise EngineError
 
 pub fn cast_scalar(Scalar, LogicalType, LogicalType) -> Scalar raise EngineError
 
+pub fn civil_from_days(Int64) -> (Int32, Int32, Int32)
+
 pub fn column_from_scalars(LogicalType, Array[Scalar]) -> Column
 
 pub fn compile_physical(LogicalPlan) -> PhysicalPlan raise EngineError
 
 pub fn contains_aggregate(Expr) -> Bool
+
+pub fn date_string(Int64) -> String
+
+pub fn days_from_civil(Int32, Int32, Int32) -> Int64
 
 pub let engine_default_vector_size : Int32
 
@@ -61,6 +67,8 @@ pub fn plan_select(Database, SelectStmt) -> LogicalPlan raise EngineError
 pub fn scalar_apply(String, Array[Scalar]) -> Scalar raise EngineError
 
 pub fn scalar_type(String, Array[LogicalType]) -> LogicalType raise EngineError
+
+pub fn timestamp_string(Int64) -> String
 
 pub fn tokenize(String) -> Result[Array[Token], EngineError]
 
@@ -359,6 +367,8 @@ pub(all) struct SelectStmt {
 pub(all) enum Statement {
   Select(SelectStmt)
   CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], if_not_exists~ : Bool)
+  CreateTableAs(name~ : String, query~ : SelectStmt)
+  InsertSelect(table~ : String, columns~ : Array[String], query~ : SelectStmt)
   DropTable(name~ : String, if_exists~ : Bool)
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
 }
