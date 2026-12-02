@@ -29,7 +29,7 @@ pub fn PlanSource::types(self : PlanSource) -> Array[LogicalType] {
 /// Row count of a source, without materialising it.
 pub fn PlanSource::row_count(self : PlanSource) -> Int32 {
   match self {
-    SourceTable(table) => table.rows.length()
+    SourceTable(table) => table.row_count()
     SourceRelation(relation) => relation.row_count
   }
 }
@@ -432,25 +432,13 @@ pub fn materialise_source(source : PlanSource, limit : Int32) -> Relation {
         relation
       }
     SourceTable(table) => {
-      let total = table.rows.length()
+      let total = table.row_count()
       let count = if limit < total { limit } else { total }
-      let width = table.columns.length()
       // Typed columns are filled straight from the rows. Going through an intermediate
       // `Array[Scalar]` meant every cell was written twice and then scanned again for validity;
       // a null is known at the moment the value is read, so one pass suffices.
-      if table.typed is None || table.typed_dirty {
-        table.typed = Some(
-          Array::makei(width, fn(c) {
-            column_from_table_rows(
-              table.types[c],
-              table.rows,
-              c,
-              table.rows.length(),
-            )
-          }),
-        )
-        table.typed_dirty = false
-      }
+      // The table owns its typed storage; pending rows are merged once, here.
+      table.flush()
       let built = table.typed.unwrap()
       let columns : Array[Column] = built.map(fn(column) {
         if count < column.row_count() {
@@ -505,92 +493,4 @@ fn resolve_group_aliases(
     resolved.push(replacement)
   }
   resolved
-}
-
-///|
-/// Build one column straight from the stored rows.
-///
-/// The integer, floating and boolean cases dominate real tables, and for those the value and its
-/// nullness are read together, so a single pass produces both the typed array and the validity
-/// bitmap. Anything else falls back to the general path, which keeps the type switch in one place:
-/// duplicating it here would let two encodings of `Decimal` and `HugeInt` drift apart, which is
-/// precisely what the exact-numeric work exists to prevent.
-fn column_from_table_rows(
-  ty : LogicalType,
-  rows : Array[Array[Scalar]],
-  index : Int32,
-  count : Int32,
-) -> Column {
-  let validity = ValidityBitmap::new(count, true)
-  match ty {
-    Integer | TinyInt | SmallInt | Date => {
-      let values = Array::makei(count, fn(_) { 0 })
-      for i = 0; i < count; i = i + 1 {
-        match rows[i][index] {
-          Int(v) => values[i] = v.to_int()
-          Date(d) => values[i] = d
-          Null => validity.set(i, false)
-          _ => validity.set(i, false)
-        }
-      }
-      Column::from_data_with_validity(
-        ty,
-        ColumnData::Int32(FixedArray::from_array(values)),
-        validity,
-      )
-    }
-    BigInt | Timestamp => {
-      let values = Array::makei(count, fn(_) { 0L })
-      for i = 0; i < count; i = i + 1 {
-        match rows[i][index] {
-          Int(v) => values[i] = v
-          Timestamp(v) => values[i] = v
-          Null => validity.set(i, false)
-          _ => validity.set(i, false)
-        }
-      }
-      Column::from_data_with_validity(
-        ty,
-        ColumnData::Int64(FixedArray::from_array(values)),
-        validity,
-      )
-    }
-    Double | Float => {
-      let values = Array::makei(count, fn(_) { 0.0 })
-      for i = 0; i < count; i = i + 1 {
-        match rows[i][index] {
-          Double(d) => values[i] = d
-          Float(x) => values[i] = Float::to_double(x)
-          Null => validity.set(i, false)
-          _ => validity.set(i, false)
-        }
-      }
-      Column::from_data_with_validity(
-        ty,
-        ColumnData::Double(FixedArray::from_array(values)),
-        validity,
-      )
-    }
-    Boolean => {
-      let values = Array::makei(count, fn(_) { false })
-      for i = 0; i < count; i = i + 1 {
-        match rows[i][index] {
-          Bool(b) => values[i] = b
-          _ => validity.set(i, false)
-        }
-      }
-      Column::from_data_with_validity(
-        ty,
-        ColumnData::Bool(FixedArray::from_array(values)),
-        validity,
-      )
-    }
-    _ => {
-      let collected : Array[Scalar] = []
-      for i = 0; i < count; i = i + 1 {
-        collected.push(rows[i][index])
-      }
-      column_from_scalars(ty, collected)
-    }
-  }
 }
