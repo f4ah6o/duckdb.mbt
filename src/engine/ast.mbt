@@ -73,6 +73,9 @@ pub(all) enum Expr {
   Cast(expr~ : Expr, target~ : LogicalType)
   /// `expr IS NULL` / `expr IS NOT NULL`.
   IsNull(expr~ : Expr, negated~ : Bool)
+  /// A scalar function call. Names are resolved by the binder, so an unknown one is an explicit
+  /// error rather than a column reference with a stray parenthesis.
+  Call(name~ : String, args~ : Array[Expr])
   /// An aggregate call. `arg` is `None` only for `COUNT(*)`.
   Aggregate(func~ : AggFunc, arg~ : Expr?, distinct~ : Bool)
 }
