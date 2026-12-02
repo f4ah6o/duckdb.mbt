@@ -219,3 +219,68 @@ test "aggregate expression is refused rather than answered wrongly" {
       )
   }
 }
+
+///|
+/// Decimal and HUGEINT casts are exact, or refused.
+///
+/// These types exist so that no value is quietly lost, so a cast must either be exact by
+/// construction or raise. Rescaling up multiplies; rescaling down is only allowed when nothing is
+/// dropped.
+///
+/// Called directly rather than through SQL: the parser does not accept `DECIMAL(w,s)` or
+/// `HUGEINT` as type names yet, so `CAST(x AS DECIMAL(10,1))` is a syntax error. That gap is
+/// recorded in the handoff; these functions are correct and unreachable from SQL until it closes.
+test "cast: decimal and hugeint are exact or refused" {
+  inspect(
+    cast_scalar(Int(3L), Integer, Decimal(10, 1)).to_canonical_string(),
+    content="3.0",
+  )
+  inspect(
+    cast_scalar(
+      Decimal(@big.BigInt::from_int64(25L), 1),
+      Decimal(2, 1),
+      Decimal(10, 2),
+    ).to_canonical_string(),
+    content="2.50",
+  )
+  inspect(
+    cast_scalar(
+      Decimal(@big.BigInt::from_int64(250L), 2),
+      Decimal(3, 2),
+      Decimal(10, 1),
+    ).to_canonical_string(),
+    content="2.5",
+  )
+  inspect(
+    cast_scalar(Int(5L), Integer, HugeInt).to_canonical_string(),
+    content="5",
+  )
+}
+
+///|
+/// The cast is reachable from SQL now that the parser knows the type names.
+///
+/// The previous test calls `cast_scalar` directly because `DECIMAL(w,s)` and `HUGEINT` used to be
+/// syntax errors. A cast nobody can spell is not a feature, however exact its implementation.
+test "cast: decimal and hugeint are spellable in SQL" {
+  let db = plan_fixture()
+  let decimal = match db.execute("select cast(3 as decimal(10,1)) as d") {
+    Ok(value) => value
+    Err(error) => fail("decimal cast failed: " + error.message())
+  }
+  inspect(decimal.types[0].sql_name(), content="DECIMAL(10,1)")
+  inspect(render(decimal), content="3.0")
+  let wide = match
+    db.execute("select cast(a as hugeint) as h from t where a = 3") {
+    Ok(value) => value
+    Err(error) => fail("hugeint cast failed: " + error.message())
+  }
+  inspect(wide.types[0].sql_name(), content="HUGEINT")
+  inspect(render(wide), content="3")
+  // The DuckDB default keeps `CAST(x AS DECIMAL)` meaningful rather than an error.
+  let defaulted = match db.execute("select cast(1 as decimal) as d") {
+    Ok(value) => value
+    Err(error) => fail("default decimal failed: " + error.message())
+  }
+  inspect(defaulted.types[0].sql_name(), content="DECIMAL(18,3)")
+}

@@ -256,16 +256,8 @@ pub fn cast_scalar(
       TinyInt | SmallInt | Integer | BigInt => cast_to_int(value)
       Float => cast_to_float(value)
       Double => cast_to_double(value)
-      HugeInt =>
-        raise EngineError::NotSupported(
-          feature="CAST to HUGEINT",
-          detail="arrives with the exact integer work in P0 item 2",
-        )
-      Decimal(_, _) =>
-        raise EngineError::NotSupported(
-          feature="CAST to DECIMAL",
-          detail="arrives with the exact decimal work in P0 item 2",
-        )
+      HugeInt => cast_to_hugeint(value)
+      Decimal(width, scale) => cast_to_decimal(value, width, scale)
       Varchar => cast_to_varchar(value)
       Blob =>
         match value {
@@ -372,5 +364,70 @@ fn exact_decimal_parts(value : Scalar) -> (@big.BigInt, Int32)? {
     Decimal(unscaled, scale) => Some((unscaled, scale))
     Int(i) => Some((@big.BigInt::from_int64(i), 0))
     _ => None
+  }
+}
+
+///|
+/// Cast to HUGEINT, exactly.
+///
+/// Only the integral sources are converted. A decimal or floating source would need a scale or
+/// rounding decision that DuckDB documents and this engine has not implemented, so it is refused
+/// rather than approximated -- the point of the 128-bit type is that no value is quietly lost.
+fn cast_to_hugeint(value : Scalar) -> Scalar raise EngineError {
+  match value {
+    Null => Null
+    Bool(b) => HugeInt(@big.BigInt::from_int64(if b { 1L } else { 0L }))
+    Int(i) => HugeInt(@big.BigInt::from_int64(i))
+    HugeInt(b) => HugeInt(b)
+    _ =>
+      raise EngineError::NotSupported(
+        feature="CAST to HUGEINT from this type",
+        detail="only integral sources are converted exactly; scale and rounding rules are pending",
+      )
+  }
+}
+
+///|
+/// Cast to DECIMAL(width, scale), exactly.
+///
+/// An integer becomes `value * 10^scale`, which is exact by construction. A decimal is rescaled:
+/// multiplying is always exact, dividing is only accepted when nothing is dropped, because a
+/// silent rounding here would undo the reason decimal exists.
+fn cast_to_decimal(
+  value : Scalar,
+  width : Int32,
+  scale : Int32,
+) -> Scalar raise EngineError {
+  match value {
+    Null => Null
+    Int(i) =>
+      Decimal(@big.BigInt::from_int64(i).mul(pow10_decimal(scale)), scale)
+    HugeInt(unscaled) => Decimal(unscaled.mul(pow10_decimal(scale)), scale)
+    Decimal(unscaled, from_scale) =>
+      if from_scale == scale {
+        Decimal(unscaled, scale)
+      } else if from_scale < scale {
+        Decimal(unscaled.mul(pow10_decimal(scale - from_scale)), scale)
+      } else {
+        let divisor = pow10_decimal(from_scale - scale)
+        let quotient = unscaled.div(divisor)
+        let remainder = unscaled.mod(divisor)
+        if remainder.is_zero() {
+          Decimal(quotient, scale)
+        } else {
+          raise EngineError::Conversion(
+            message="cannot cast DECIMAL(" +
+              width.to_string() +
+              "," +
+              scale.to_string() +
+              ") without dropping digits",
+          )
+        }
+      }
+    _ =>
+      raise EngineError::NotSupported(
+        feature="CAST to DECIMAL from this type",
+        detail="only integral and decimal sources are converted exactly",
+      )
   }
 }
