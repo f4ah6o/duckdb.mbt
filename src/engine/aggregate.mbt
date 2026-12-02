@@ -1073,7 +1073,7 @@ fn group_key_columns(
   group_by : Array[Expr],
 ) -> Array[Column] raise EngineError {
   let keys : Array[Column] = []
-  let schema : Schema = { names: rel.names, types: rel.types, }
+  let schema : Schema = { names: rel.names, types: rel.types, origins: None, }
   for expr in group_by {
     match expr {
       // Bound once, so an unknown grouping column is a binder error here rather than during
@@ -1147,7 +1147,10 @@ fn aggregate_values_over_groups(
       columns.push(
         eval_bound(
           rel,
-          bind_expr({ names: rel.names, types: rel.types, }, key.expr),
+          bind_expr(
+            { names: rel.names, types: rel.types, origins: None, },
+            key.expr,
+          ),
         ),
       )
       descending.push(key.descending)
@@ -1371,7 +1374,7 @@ pub fn execute_aggregate(
           }
           other => {
             let bound = bind_expr(
-              { names: rel.names, types: rel.types, },
+              { names: rel.names, types: rel.types, origins: None, },
               other,
             )
             // Binding can answer an expression without executing anything: `typeof(<aggregate>)`

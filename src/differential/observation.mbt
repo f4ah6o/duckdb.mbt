@@ -167,6 +167,17 @@ fn scalar_key(value : @engine.Scalar) -> String {
       })
       .join(";") +
       "}"
+    // A TUPLE is a value of POSITIONAL values, so its key has its own tag and no field names.
+    // The tag keeps it apart from the STRUCT of the same values, which is a different type.
+    @engine.Scalar::Tuple(values) =>
+      "P(" +
+      values
+      .map(fn(value) {
+        let key = scalar_key(value)
+        key.length().to_string() + ":" + key
+      })
+      .join(";") +
+      ")"
     // A variant is a value of one tag and one value. Its own tag keeps a variant apart from the
     // plain value it carries, because the two are different types with different typeof, and the
     // wrapped value's tagged key keeps two variants distinguishable.

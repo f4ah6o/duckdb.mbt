@@ -131,7 +131,7 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
       ColumnData::Bignum(Array::make(length, @big.BigInt::from_int64(0L)))
     Interval => ColumnData::Interval(Array::make(length, Interval::zero()))
     List(_) => ColumnData::List(Array::make(length, []))
-    Struct(_) => ColumnData::Struct(Array::make(length, []))
+    Struct(_) | Tuple(_) => ColumnData::Struct(Array::make(length, []))
     Variant => ColumnData::Variant(Array::make(length, Scalar::Null))
     Null => ColumnData::Bool(FixedArray::make(length, false))
     Unknown => ColumnData::Bool(FixedArray::make(length, false))
@@ -317,6 +317,9 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
         Struct(a) =>
           match self.logical_type {
             Struct(fields) => struct_row(fields, a[self.offset + row])
+            // A TUPLE shares the positional payload; only the type says whether the row reads
+            // back with names (STRUCT) or without them (TUPLE).
+            Tuple(_) => Scalar::Tuple(a[self.offset + row])
             _ => Scalar::Null
           }
         // The payload already holds the boxed variant; its run-time type travels with the value.

@@ -443,6 +443,10 @@ pub(all) enum StarFilter {
 ///|
 /// The modifiers written on a star expression, in one value.
 pub(all) struct StarSpec {
+  /// The qualifier written before the star (`t.*`), or None for a bare star. Expansion keeps
+  /// only the columns whose FROM item carries this name, and the expanded references keep it, so
+  /// `t.col` names one column even when another FROM item has a column with the same name.
+  qualifier : String?
   filter : StarFilter?
   exclude : Array[String]
   /// `REPLACE (expr AS name, ...)`: the expression replaces the named column's value. The name

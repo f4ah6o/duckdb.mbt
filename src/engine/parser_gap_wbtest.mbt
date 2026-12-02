@@ -389,13 +389,17 @@ test "list containment operators: @>, <@ and &&" {
     ),
     content="true|true|true",
   )
-  // A non-LIST operand is refused by name, which is also what makes the corpus's
-  // `select 'hello' && l1` a `statement error` rather than a false answer.
+  // A pair without two LISTs is a BINDER error, which is what DuckDB 2.0.1 answers for every
+  // such pair (`1 && 2` included): there is no overload, so the statement is invalid rather
+  // than unimplemented. This is also what makes the corpus's `select 'hello' && l1` a
+  // `statement error` for the same reason the oracle rejects it.
   inspect(
-    grammar_refusal(db, "SELECT 'hello' && [1]").contains(
-      "list containment over a non-LIST operand",
-    ),
-    content="true",
+    grammar_refusal(db, "SELECT 'hello' && [1]"),
+    content="No function matches the given name and argument types '&&(VARCHAR, INTEGER[])'",
+  )
+  inspect(
+    grammar_refusal(db, "SELECT 1 @> 2"),
+    content="No function matches the given name and argument types '@>(INTEGER, INTEGER)'",
   )
 }
 

@@ -69,17 +69,21 @@ test "list literals refuse mixed element types" {
 }
 
 ///|
-/// Operators and casts that are not implemented are refused rather than approximated.
-test "list operations are refused explicitly" {
+/// List comparison is exact, and the shapes it cannot decide are still refused rather than
+/// approximated. Every expected value below is the 2.0.1 oracle's answer.
+test "list comparison is exact and the undecidable shapes stay refused" {
   let db = Database::new()
-  inspect(
-    list_run(db, "select [1, 2] = [1, 2]"),
-    content="ERROR[not_supported]",
-  )
-  inspect(
-    list_run(db, "select [1, 2] < [1, 3]"),
-    content="ERROR[not_supported]",
-  )
+  // Lexicographic with NULL-elements-equal-NULL-elements, the same nested rule STRUCT uses.
+  inspect(list_run(db, "select [1, 2] = [1, 2]"), content="true")
+  inspect(list_run(db, "select [1, 2] < [1, 3]"), content="true")
+  inspect(list_run(db, "select [NULL] = [NULL]"), content="true")
+  inspect(list_run(db, "select [1] < [NULL]"), content="true")
+  // A LIST beside a non-LIST is a binder error in DuckDB (its cast to LIST is unimplemented),
+  // and two lists of different families are refused BY NAME: DuckDB compares the rendered lists
+  // for equality and rejects ordering, so one rule here would have to fake the other.
+  inspect(list_run(db, "select 1 = [1]"), content="ERROR[binder]")
+  inspect(list_run(db, "select [1] = ['a']"), content="ERROR[not_supported]")
+  // A list-to-VARCHAR display cast is not implemented; it is a display rule, not a value rule.
   inspect(
     list_run(db, "select [1, 2]::VARCHAR"),
     content="ERROR[not_supported]",
@@ -136,9 +140,11 @@ test "list columns are stored and moved like other typed columns" {
     content="1 | [1, 2, 3]\n2 | NULL\n3 | []\n4 | [NULL, 5]",
   )
   inspect(list_run(db, "select xs from lt where id = 1"), content="[1, 2, 3]")
+  // MIN/MAX over a LIST is the lexicographic order, so they answer now that list comparison is
+  // implemented: the empty list is the smallest and [NULL, 5] the largest, as in 2.0.1.
   inspect(
-    list_run(db, "select min(xs) from lt"),
-    content="ERROR[not_supported]",
+    list_run(db, "select min(xs), max(xs) from lt"),
+    content="[] | [NULL, 5]",
   )
   inspect(
     list_run(db, "select xs from lt order by id desc limit 2"),

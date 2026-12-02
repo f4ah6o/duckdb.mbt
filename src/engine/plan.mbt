@@ -285,6 +285,7 @@ fn sort_grouped_output(
   let input_schema : Schema = {
     names: plan_output_names(input),
     types: plan_output_types(input),
+    origins: None,
   }
   let keys : Array[PlanSortKey] = []
   for key in order_by {
@@ -294,7 +295,7 @@ fn sort_grouped_output(
     let bound : PlanSortKey? = if contains_aggregate(key.expr) {
       None
     } else {
-      let schema : Schema = { names, types, }
+      let schema : Schema = { names, types, origins: None, }
       let single : Array[OrderKey] = [key]
       match bind_sort_keys(schema, single) {
         Some(value) => Some(value[0])
@@ -385,6 +386,7 @@ fn plan_resolved_select(
   let projected_schema : Schema = {
     names: plan_output_names(shaped),
     types: plan_output_types(shaped),
+    origins: None,
   }
   // ORDER BY ALL is expanded here, where the output width exists: it means one key per output
   // column, in projection order, with the direction and NULL placement written after ALL.
@@ -554,8 +556,12 @@ fn plan_select_body(
   db : Database,
   stmt : SelectStmt,
 ) -> SelectBody raise EngineError {
-  let source = build_plan_source(db, stmt.from)
-  let source_schema : Schema = { names: source.names(), types: source.types(), }
+  let (source, origins) = build_plan_source(db, stmt.from)
+  let source_schema : Schema = schema_with_origins(
+    source.names(),
+    source.types(),
+    origins,
+  )
   let filtered = match stmt.where_ {
     Some(predicate) => {
       let bound = bind_expr(source_schema, predicate)
@@ -574,7 +580,11 @@ fn plan_select_body(
   // A modified star (`* LIKE ...`, `* EXCLUDE (...)`, `COLUMNS(lambda ...)`) is expanded
   // against the source schema before any other stage looks at the list, so every consumer
   // below sees ordinary expressions and only the bare `*` keeps its own rules.
-  let expanded_items = expand_star_items(source_schema.names, stmt.items)
+  let expanded_items = expand_star_items(
+    source_schema.names,
+    source_schema.origins,
+    stmt.items,
+  )
   // Select-list aliases are expanded BEFORE the windows are lifted: a later item, and a
   // window's own ORDER BY, may name an earlier alias, and that name is only meaningful while
   // the expression is still an expression rather than a placeholder column.
@@ -651,6 +661,7 @@ fn plan_select_body(
       let projected_schema : Schema = {
         names: stage.names + window_names(specs),
         types: stage.types + window_types(specs),
+        origins: None,
       }
       let plan_items : Array[PlanItem] = []
       let mut position = 0
@@ -691,6 +702,7 @@ fn plan_select_body(
       {
         names: source_schema.names + window_names(window_specs),
         types: source_schema.types + window_types(window_specs),
+        origins: None,
       }
     } else {
       source_schema
@@ -1004,6 +1016,7 @@ pub fn plan_output_types(
       let schema : Schema = {
         names: plan_output_names(input),
         types: plan_output_types(input),
+        origins: None,
       }
       let types : Array[LogicalType] = []
       for item in items {
@@ -1140,60 +1153,116 @@ fn keep_true_rows(mask : Column) -> Array[Int32] {
 pub fn build_plan_source(
   db : Database,
   from : FromSource?,
-) -> PlanSource raise EngineError {
+) -> (PlanSource, Array[String]) raise EngineError {
+  // The second value is the per-column source qualifier the star expansion needs: one entry per
+  // column of the source, holding the alias (or table name) the column came from. It is returned
+  // beside the source because only the FROM clause knows it, and the two must stay the same
+  // width: a star filter over one source cannot be answered from the names alone.
   match from {
-    None => SourceRelation(Relation::unit(1))
-    Some(TableRef(name~, ..)) =>
+    // A SELECT without FROM has no column that a qualifier could name.
+    None => (SourceRelation(Relation::unit(1)), [])
+    Some(TableRef(name~, as_name~)) =>
       match db.find_table(name) {
-        Some(table) => SourceTable(table)
+        Some(table) =>
+          (SourceTable(table), star_origins_for_table(table, as_name, name))
         None =>
           raise EngineError::Catalog(
             message="table '" + name + "' does not exist",
           )
       }
-    Some(ValuesRef(rows~, column_names~, ..)) =>
-      SourceRelation(eval_values(rows, column_names))
+    Some(ValuesRef(rows~, column_names~, as_name~)) => {
+      let relation = eval_values(rows, column_names)
+      (
+        SourceRelation(relation),
+        star_origins_for_width(relation.names.length(), as_name),
+      )
+    }
     // The range's schema is known without generating a row, which is what lets an empty range
     // bind its column and what makes a generated source cheaper than a VALUES desugaring.
     Some(RangeRef(start~, step~, count~, as_name~, column_names~)) =>
-      SourceRange({
-        start,
-        step,
-        count,
-        name: range_column_name(as_name, column_names),
-      })
+      (
+        SourceRange({
+          start,
+          step,
+          count,
+          name: range_column_name(as_name, column_names),
+        }),
+        star_origins_for_width(1, as_name),
+      )
     // A derived table is computed once, here, and the rest of the plan reads it like any other
     // materialised relation. It cannot be correlated: the inner query is planned against its own
     // FROM clause only, so an outer column is an unknown column rather than an error discovered
     // per row.
-    Some(SubqueryRef(query~, as_name~, column_names~)) =>
-      SourceRelation(
-        derived_relation(
-          execute_plan(plan_select(db, query)),
-          as_name,
-          column_names,
-        ),
+    Some(SubqueryRef(query~, as_name~, column_names~)) => {
+      let relation = derived_relation(
+        execute_plan(plan_select(db, query)),
+        as_name,
+        column_names,
       )
+      (
+        SourceRelation(relation),
+        star_origins_for_width(relation.names.length(), as_name),
+      )
+    }
     // `FROM a, b` is a CROSS JOIN. Each item is built as its own source and then materialised;
     // the product's row count is checked from the SOURCE SCHEMAS first, so a join that is too
     // large is refused before any item has been read. The cross product is not streamed even
     // when the sources are tables, because every output row depends on two input rows.
     Some(CrossRef(items~)) => {
-      let sources = items.map(fn(item) raise EngineError {
+      let built = items.map(fn(item) raise EngineError {
         build_plan_source(db, Some(item))
       })
+      let sources : Array[PlanSource] = []
+      let origins : Array[String] = []
+      for pair in built {
+        let (source, source_origins) = pair
+        sources.push(source)
+        for origin in source_origins {
+          origins.push(origin)
+        }
+      }
       ignore(
         cross_join_row_count(sources.map(fn(source) { source.row_count() })),
       )
-      SourceRelation(
-        cross_relations(
-          sources.map(fn(source) raise EngineError {
-            materialise_source(source, 2147483647)
-          }),
+      (
+        SourceRelation(
+          cross_relations(
+            sources.map(fn(source) raise EngineError {
+              materialise_source(source, 2147483647)
+            }),
+          ),
         ),
+        origins,
       )
     }
   }
+}
+
+///|
+/// The per-column qualifier list of a table source: the alias when one was written, otherwise
+/// the table name. The hidden row identity counts as a column of the scan, so it gets the same
+/// qualifier and the widths stay equal.
+fn star_origins_for_table(
+  table : Table,
+  as_name : String?,
+  name : String,
+) -> Array[String] {
+  let qualifier = match as_name {
+    Some(value) => value
+    None => name
+  }
+  star_origins_for_width(table.columns.length() + 1, Some(qualifier))
+}
+
+///|
+/// `width` copies of a source's qualifier. An unaliased source has no qualifier to report, so its
+/// columns carry the empty string and only a bare star or an unqualified name can reach them.
+fn star_origins_for_width(width : Int32, qualifier : String?) -> Array[String] {
+  let name = match qualifier {
+    Some(value) => value
+    None => ""
+  }
+  Array::makei(width, fn(_) { name })
 }
 
 ///|

@@ -146,13 +146,13 @@ test "list_sort refuses a non-list and an unordered element type" {
         content="true",
       )
   }
-  // A nested LIST has no order in this engine, so sorting one must raise rather than return the
-  // elements unchanged -- an unchanged list looks like a sorted one for some inputs.
-  match db.execute("select list_sort([[2], [1]])") {
-    Ok(_) => fail("list_sort over nested lists must not be answered")
-    Err(error) =>
-      inspect(error.message().contains("comparison over LIST"), content="true")
-  }
+  // A nested LIST orders lexicographically, so sorting one must SORT it rather than return the
+  // input order: an unchanged list looks like a sorted one for some inputs. Oracle: [[1], [2]].
+  inspect(
+    text_of(run(db, "select list_sort([[2], [1]])")),
+    content="[[1], [2]]",
+  )
+  // The remaining refusal is the argument that is not a list at all, checked above.
 }
 
 ///|

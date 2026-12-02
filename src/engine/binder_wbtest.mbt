@@ -1,7 +1,7 @@
 ///|
 /// A schema a binder can resolve against.
 fn binder_schema() -> Schema {
-  { names: ["a", "b"], types: [Integer, Varchar], }
+  { names: ["a", "b"], types: [Integer, Varchar], origins: None, }
 }
 
 ///|

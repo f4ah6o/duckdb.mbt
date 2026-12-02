@@ -494,15 +494,26 @@ fn parse_group_by(p : Parser) -> (Array[Expr], Bool) {
 fn parse_select_item(p : Parser) -> SelectItem {
   if p.at_kind(Star) {
     ignore(p.bump())
-    return parse_star_modifiers(p)
+    return parse_star_modifiers(p, None)
   }
   // `COLUMNS(lambda x: ...)` selects columns by a predicate over their names. It is a star
   // expression in DuckDB, so it expands through the same StarSpec path.
   if p.at_keyword("columns") && p.peek_at(1).kind == LParen {
     return parse_columns_star(p)
   }
-  // A qualified star (`t.*`) is accepted syntactically and expanded by the binder,
-  // which is where the qualifier can actually be checked.
+  // A qualified star (`t.*`) is the same star expression limited to one FROM item's columns.
+  // The qualifier can only be checked once the FROM clause is built, so it is carried as data and
+  // expanded by the binder like every other star. The three-token lookahead is what tells
+  // `t.*` apart from `t.col` and from `t` alone.
+  match (p.peek().kind, p.peek_at(1).kind, p.peek_at(2).kind) {
+    (Ident(qualifier), Dot, Star) => {
+      ignore(p.bump())
+      ignore(p.bump())
+      ignore(p.bump())
+      return parse_star_modifiers(p, Some(qualifier))
+    }
+    _ => ()
+  }
   let expr = parse_expr(p)
   let as_name = parse_optional_alias(p)
   Item(expr~, as_name~)
@@ -1910,13 +1921,16 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       let name = word
       // Qualified reference: `table.column`.
       if p.eat_kind(Dot) {
-        // `t.*` projects every column of `t`. Only a bare `*` is expanded by this engine, so
-        // the qualified form is refused by name rather than as a missing column name.
+        // `t.*` is only meaningful as the root of a select item, and the select-item parser
+        // takes that shape before this expression parser sees it. Reaching here means the star
+        // is nested inside an expression, which DuckDB rejects: "STAR expression is only allowed
+        // as the root element of an expression". That is a binder error in DuckDB, so it is one
+        // here too, rather than a refusal that would turn a correctly rejected statement into a
+        // pass for the wrong reason.
         if p.at_kind(Star) {
           p.fail(
-            EngineError::NotSupported(
-              feature="qualified star expression",
-              detail="t.* projects one table's columns; this engine expands only a bare * in the select list",
+            EngineError::Binder(
+              message="STAR expression is only allowed as the root element of an expression. Use COLUMNS(*) instead.",
             ),
           )
           return Column(name="", qualifier=None)

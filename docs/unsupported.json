@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 123,
-    "judged": 2611,
-    "pass": 2543,
+    "judged": 2635,
+    "pass": 2577,
     "mismatch": 0,
-    "unsupported": 68,
-    "skip": 970
+    "unsupported": 58,
+    "skip": 946
   },
   "rootCauses": [
     {
@@ -108,31 +108,6 @@
       ]
     },
     {
-      "feature": "ROW constructor",
-      "casesUnlocked": 4,
-      "files": [
-        "list_value_nested_lists.test"
-      ],
-      "cases": [
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3), NULL]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([ROW(1, 1), ROW(NULL, 2)], [NULL], [ROW(3, 3)]);"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "INSERT INTO STRUCT_TABLE VALUES ([ROW(1, 1), ROW(2, 2)], [ROW(3, 3), ROW(4, 4)], [ROW(5, 5), ROW(6, 6)]);"
-        }
-      ]
-    },
-    {
       "feature": "aggregate state functions",
       "casesUnlocked": 3,
       "files": [
@@ -154,48 +129,6 @@
       ]
     },
     {
-      "feature": "list containment over a non-LIST operand",
-      "casesUnlocked": 3,
-      "files": [
-        "list_has_any_and_has_all.test"
-      ],
-      "cases": [
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select 'hello' && l1 from tbl;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select 'hello' @> l1 from tbl;"
-        },
-        {
-          "file": "list_has_any_and_has_all.test",
-          "sql": "select 'hello' <@ l1 from tbl;"
-        }
-      ]
-    },
-    {
-      "feature": "qualified star expression",
-      "casesUnlocked": 3,
-      "files": [
-        "select_star_like.test"
-      ],
-      "cases": [
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT t1.* LIKE 'col%' FROM t1, t2"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT t2.* LIKE 'col%' FROM t1, t2"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT t1.* LIKE 'col%', t2.* LIKE 'col%' FROM t1, t2"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: hash",
       "casesUnlocked": 3,
       "files": [
@@ -213,24 +146,6 @@
         {
           "file": "hash_func.test",
           "sql": "SELECT lg, HASH(lg) FROM lists"
-        }
-      ]
-    },
-    {
-      "feature": "arithmetic and comparison over LIST",
-      "casesUnlocked": 2,
-      "files": [
-        "list_case.test",
-        "list_concat.test"
-      ],
-      "cases": [
-        {
-          "file": "list_case.test",
-          "sql": "select case when i=[1] then [3] else [4] end from a"
-        },
-        {
-          "file": "list_concat.test",
-          "sql": "SELECT [1, 2] + [3, 4]"
         }
       ]
     },
@@ -541,6 +456,32 @@
         {
           "file": "test_avg.test",
           "sql": "CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function",
+      "casesUnlocked": 1,
+      "files": [
+        "list_value_nested_lists.test"
+      ],
+      "cases": [
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT list_value([ARRAY_VALUE(1,2,3)],       [ARRAY_VALUE(4,5,6)],       [ARRAY_VALUE(7,8,9)]);"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: list functions",
+      "casesUnlocked": 1,
+      "files": [
+        "list_value_nested_lists.test"
+      ],
+      "cases": [
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 1], ['a', 'a'], [ROW(2, 2), ROW(3, 3)]);"
         }
       ]
     },
