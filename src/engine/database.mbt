@@ -291,19 +291,20 @@ pub fn Table::flush(self : Table) -> Unit {
   }
   let added = self.pending.length()
   let grown = Array::makei(width, fn(c) {
-    let values = Array::makei(added, fn(i) {
-      let row = self.pending[i]
-      if c < row.length() {
-        row[c]
-      } else {
-        Scalar::Null
-      }
-    })
-    // A bulk load merges into empty columns; building those directly avoids the per-element
-    // old/new branch that append needs for the general case.
+    // A bulk load merges into empty columns. Building those straight from the pending rows is
+    // one pass; materialising an intermediate scalar array first made the merge about twice
+    // as expensive as the query that follows it.
     if stored[c].row_count() == 0 {
       column_from_pending(self.types[c], self.pending, c, added)
     } else {
+      let values = Array::makei(added, fn(i) {
+        let row = self.pending[i]
+        if c < row.length() {
+          row[c]
+        } else {
+          Scalar::Null
+        }
+      })
       stored[c].append(values)
     }
   })

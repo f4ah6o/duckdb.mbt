@@ -75,6 +75,9 @@ fn main {
       db, "filter_count", rows, "select count(*) as n from t where a % 3 = 0",
     )
     measure(
+      db, "filter_count_warm", rows, "select count(*) as n from t where a % 3 = 0",
+    )
+    measure(
       db, "filter_gt", rows, "select count(*) as n from t where a > 50000",
     )
     measure(db, "aggregate", rows, "select b, count(*) as n from t group by b")
