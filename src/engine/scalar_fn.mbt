@@ -526,6 +526,76 @@ fn scalar_type_for_call(
           )
       }
     }
+    // `list_concat`/`array_cat`: variadic LIST concatenation. Oracle-checked against 2.0.1:
+    // a NULL argument contributes no elements (it does not make the result NULL), and every
+    // LIST argument is cast to one common element type. The common type implemented here
+    // widens FLOAT to DOUBLE and recurses into nested LISTs; any other mixture is a binder
+    // error, as it is in DuckDB.
+    "list_concat" | "array_cat" =>
+      // DuckDB's zero-argument call answers the empty VARCHAR rather than an empty LIST; the
+      // answer is kept instead of inventing a list type the value would contradict.
+      if arity == 0 {
+        Varchar
+      } else {
+        let mut inner : LogicalType = LogicalType::Null
+        let mut any_list = false
+        for ty in arg_types {
+          match ty {
+            Null | Unknown => ()
+            List(element) =>
+              if any_list {
+                inner = list_concat_element_type(inner, element)
+              } else {
+                inner = element
+                any_list = true
+              }
+            other =>
+              raise EngineError::Binder(
+                message="No function matches the given name and argument types '" +
+                  name +
+                  "': " +
+                  other.sql_name() +
+                  " is not a LIST",
+              )
+          }
+        }
+        // Every argument was NULL: DuckDB answers an untyped NULL, not an empty list.
+        if any_list {
+          List(inner)
+        } else {
+          LogicalType::Null
+        }
+      }
+    // `list_append(list, element)` and `list_prepend(element, list)` add one ELEMENT, not a
+    // list. Their NULL rules differ from list_concat's: a NULL list is the empty list to
+    // append to (`list_append(NULL, 3)` is `[3]`), and a NULL element is appended as NULL.
+    "list_append" | "array_push_back" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message=name + " takes a LIST and one element",
+        )
+      }
+      list_append_result_type(name, arg_types[0], arg_types[1])
+    }
+    "list_prepend" | "array_prepend" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message=name + " takes one element and a LIST",
+        )
+      }
+      list_append_result_type(name, arg_types[1], arg_types[0])
+    }
+    // ARRAY_PUSH_FRONT is the odd spelling: it takes the LIST first and the element second,
+    // unlike list_prepend/array_prepend. Oracle-checked against 2.0.1
+    // (array_push_front([2,3], 1) is [1, 2, 3]).
+    "array_push_front" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message=name + " takes a LIST and one element",
+        )
+      }
+      list_append_result_type(name, arg_types[0], arg_types[1])
+    }
     "equi_width_bins" => equi_width_bins_type(arg_types)
     // `list_has_any`/`list_has_all`: one template `(T[], T[]) -> BOOLEAN`, so a wrong arity or
     // a pair of lists whose element types cannot be deduced to one type is a binder error, not
@@ -1201,6 +1271,12 @@ fn scalar_apply_typed(
         }
         _ => Scalar::Null
       }
+    "list_concat" | "array_cat" => list_concat_apply(args, result_type)
+    "list_append" | "array_push_back" =>
+      list_append_apply(args, result_type, false, 1)
+    "list_prepend" | "array_prepend" =>
+      list_append_apply(args, result_type, true, 0)
+    "array_push_front" => list_append_apply(args, result_type, true, 1)
     "coalesce" => {
       let mut out = Scalar::Null
       let mut taken = false
@@ -1520,5 +1596,177 @@ fn list_where_apply(args : Array[Scalar]) -> Scalar raise EngineError {
       Scalar::List(out)
     }
     _ => Scalar::Null
+  }
+}
+
+///|
+/// The element type two `list_concat` LIST arguments share, or a binder error.
+///
+/// DuckDB coerces every numeric pair to a common type; this engine implements only the exact
+/// widening FLOAT -> DOUBLE (which changes no value) and structural equality, so another
+/// mixture is refused by name instead of being converted by a guess.
+fn list_concat_element_type(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType raise EngineError {
+  if left == LogicalType::Null {
+    return right
+  }
+  if right == LogicalType::Null {
+    return left
+  }
+  if left == right {
+    return left
+  }
+  match (left, right) {
+    (Float, Double) | (Double, Float) => Double
+    (List(a), List(b)) => List(list_concat_element_type(a, b))
+    _ =>
+      raise EngineError::Binder(
+        message="Cannot concatenate lists of types " +
+          LogicalType::List(left).sql_name() +
+          " and " +
+          LogicalType::List(right).sql_name() +
+          " - an explicit cast is required",
+      )
+  }
+}
+
+///|
+/// Result type of `list_append`/`list_prepend`, given the LIST type and the element type.
+///
+/// A NULL LIST is the empty list, so its element type comes from the element argument. A NULL
+/// ELEMENT adopts the list's element type; two NULLs make an untyped NULL list, which is what
+/// DuckDB reports for `list_append(NULL, NULL)`.
+fn list_append_result_type(
+  name : String,
+  list_type : LogicalType,
+  element_type : LogicalType,
+) -> LogicalType raise EngineError {
+  match list_type {
+    List(inner) =>
+      match element_type {
+        Null | Unknown => List(inner)
+        _ => List(list_concat_element_type(inner, element_type))
+      }
+    Null | Unknown =>
+      match element_type {
+        Null | Unknown => List(LogicalType::Null)
+        other => List(other)
+      }
+    other =>
+      raise EngineError::Binder(
+        message="No function matches the given name and argument types '" +
+          name +
+          "': " +
+          other.sql_name() +
+          " is not a LIST",
+      )
+  }
+}
+
+///|
+/// Apply `list_concat`/`array_cat`: the elements of every LIST argument in order, with NULL
+/// arguments contributing nothing.
+fn list_concat_apply(
+  args : Array[Scalar],
+  result_type : LogicalType,
+) -> Scalar raise EngineError {
+  match result_type {
+    // DuckDB's zero-argument call is the empty VARCHAR; the binder decided that type, so the
+    // value follows it rather than becoming a list.
+    Varchar => Scalar::String("")
+    // Every argument was NULL: the answer is an untyped NULL, not an empty list.
+    Null => Scalar::Null
+    List(inner) => {
+      let out : Array[Scalar] = []
+      for value in args {
+        match value {
+          Null => ()
+          List(values) =>
+            for element in values {
+              out.push(list_element_coerced(element, inner))
+            }
+          _ =>
+            raise EngineError::Internal(
+              message="list_concat reached evaluation without a LIST argument",
+            )
+        }
+      }
+      Scalar::List(out)
+    }
+    _ =>
+      raise EngineError::Internal(
+        message="list_concat reached evaluation without a LIST result type",
+      )
+  }
+}
+
+///|
+/// Apply `list_append`/`list_prepend`: one element before or after a LIST's elements. A NULL
+/// list is treated as empty, so `list_append(NULL, 3)` is `[3]`.
+///
+/// `element_index` is not always 0: `array_push_front(list, element)` puts the list first,
+/// while `list_prepend(element, list)` puts the element first, and both prepend.
+fn list_append_apply(
+  args : Array[Scalar],
+  result_type : LogicalType,
+  prepend : Bool,
+  element_index : Int32,
+) -> Scalar raise EngineError {
+  let element = args[element_index]
+  let list = args[1 - element_index]
+  let inner = match result_type {
+    List(inner) => inner
+    _ =>
+      raise EngineError::Internal(
+        message="list_append reached evaluation without a LIST result type",
+      )
+  }
+  let coerced = list_element_coerced(element, inner)
+  let out : Array[Scalar] = []
+  if prepend {
+    out.push(coerced)
+  }
+  match list {
+    Null => ()
+    List(values) =>
+      for value in values {
+        out.push(value)
+      }
+    _ =>
+      raise EngineError::Internal(
+        message="list_append reached evaluation without a LIST argument",
+      )
+  }
+  if !prepend {
+    out.push(coerced)
+  }
+  Scalar::List(out)
+}
+
+///|
+/// Convert one element to a LIST's declared element type where the conversion is exact.
+///
+/// The binder has already accepted the argument types, so the only conversion it can have left
+/// is the FLOAT -> DOUBLE widening `list_concat_element_type` performs. Anything else is an
+/// invariant violation rather than a value to guess.
+fn list_element_coerced(
+  value : Scalar,
+  target : LogicalType,
+) -> Scalar raise EngineError {
+  match value {
+    Null => Scalar::Null
+    Float(f) =>
+      match target {
+        Double => Scalar::Double(Float::to_double(f))
+        Float => value
+        _ =>
+          raise EngineError::Internal(
+            message="a FLOAT element reached a LIST whose element type is " +
+              target.sql_name(),
+          )
+      }
+    _ => value
   }
 }

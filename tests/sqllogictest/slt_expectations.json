@@ -27,7 +27,7 @@
     {"name": "hugeint_order_by_extremes.test", "pass": 4, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "limit_union.test", "pass": 2, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "list_case.test", "pass": 5, "mismatch": 0, "unsupported": 1, "skip": 0},
-    {"name": "list_concat.test", "pass": 6, "mismatch": 0, "unsupported": 43, "skip": 9},
+    {"name": "list_concat.test", "pass": 43, "mismatch": 0, "unsupported": 6, "skip": 9},
     {"name": "list_constant_reference.test", "pass": 2, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "list_has_any_and_has_all.test", "pass": 62, "mismatch": 0, "unsupported": 7, "skip": 10},
     {"name": "list_stats.test", "pass": 2, "mismatch": 0, "unsupported": 3, "skip": 22},
