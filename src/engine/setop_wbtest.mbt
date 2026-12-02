@@ -74,12 +74,32 @@ test "union unifies integer widths and names its output from the left branch" {
 }
 
 ///|
-test "union refuses a type pair it cannot unify exactly" {
+test "union refuses a type pair it cannot unify and keeps a branch's DISTINCT" {
   let db = Database::new()
   setop_expect_refused(db, "select 1 union select 1.5")
   setop_expect_refused(db, "select 1 union select 'a'")
-  // DISTINCT on a branch is a real row restriction and is refused, not ignored.
-  setop_expect_refused(db, "select distinct 1 union all select 1")
+  // DISTINCT on a branch is a row restriction that applies to that branch only: UNION ALL
+  // keeps both branches' rows, so the deduplicated branch still contributes its one row.
+  inspect(
+    setop_text(setop_run(db, "select distinct 1 union all select 1")),
+    content="1 ; 1",
+  )
+  inspect(
+    setop_text(
+      setop_run(
+        db, "select distinct a from (values (1), (1), (2)) t(a) union all select 1",
+      ),
+    ),
+    content="1 ; 2 ; 1",
+  )
+  // A nested -0.0 equals 0.0 for duplicate elimination, as it does in the oracle: UNION of
+  // [0.0] and [-0.0] answers one row, so the bucket key must agree with the exact comparison.
+  inspect(
+    setop_text(
+      setop_run(db, "select [0.0::double] union select [-0.0::double]"),
+    ),
+    content="[0.0]",
+  )
   // The AST-walking reference path does not implement set operations; it must refuse rather
   // than silently return the first branch.
   match db.execute_reference("select 1 union select 2") {

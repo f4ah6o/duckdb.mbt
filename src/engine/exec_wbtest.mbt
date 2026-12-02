@@ -187,10 +187,9 @@ test "errors are classified, not just text" {
     Err(error) => inspect(error.category() is InvalidInput, content="true")
     Ok(_) => fail("expected a modulo-by-zero error")
   }
-  match db.execute("select distinct 1 as a") {
-    Err(error) => inspect(error.category() is NotSupported, content="true")
-    Ok(_) => fail("expected an unsupported error")
-  }
+  // A DISTINCT is implemented, so the same statement is an ordinary query here; the
+  // refusal that used to guard this line is covered by the DISTINCT tests below.
+  inspect(text_of(run(db, "select distinct 1 as a")), content="1")
   // `FROM (SELECT ...)` used to be refused as "subquery in FROM"; derived tables are
   // implemented, so this is now an ordinary query over the inner result. The remaining
   // FROM-clause refusals (LATERAL, redundant parentheses) are covered by derived_wbtest.mbt.
@@ -521,27 +520,112 @@ test "create or replace keeps the old table when the new schema is refused" {
 }
 
 ///|
-/// Support is part of the witness contract: both execution routes must agree about whether a
-/// query is answered. `SELECT DISTINCT` is implemented by NEITHER route -- the plan path
-/// refuses it in `plan_select_body` and the AST-walking reference path refuses it in
-/// `execute_reference_relation` -- and both name the same feature. Returning the
-/// undeduplicated rows from one route would be a plausible wrong answer, so the refusal is
-/// the correct state of the witness until a DISTINCT operator exists in both routes.
-test "both executors agree that SELECT DISTINCT is refused" {
+/// Both execution routes implement `SELECT DISTINCT`, and they implement it the same way: a
+/// duplicate is a row whose every output column is equal, NULL equals NULL, and the first
+/// occurrence keeps its position. The rows are compared exactly, never by display text.
+test "both executors agree that SELECT DISTINCT deduplicates" {
   let db = Database::new()
-  ignore(run(db, "create table t(a integer)"))
-  ignore(run(db, "insert into t values (1), (1), (2)"))
-  let planned = match db.execute("select distinct a from t") {
-    Ok(_) => fail("the plan path must not answer SELECT DISTINCT")
-    Err(error) => error
+  ignore(run(db, "create table t(a integer, b varchar)"))
+  ignore(
+    run(
+      db, "insert into t values (1, 'x'), (null, 'y'), (1, 'x'), (2, 'z'), (null, 'y'), (null, null)",
+    ),
+  )
+  let queries : Array[String] = [
+    "select distinct a from t order by a", "select distinct a, b from t order by a, b",
+    "select distinct b from t", "select distinct a from t where a is not null order by a desc",
+    "select distinct 1 + 1",
+  ]
+  for sql in queries {
+    let planned = match db.execute(sql) {
+      Ok(value) => text_of(value)
+      Err(error) => fail(sql + " failed on the plan path: " + error.message())
+    }
+    let reference = match db.execute_reference(sql) {
+      Ok(value) => text_of(value)
+      Err(error) =>
+        fail(sql + " failed on the reference path: " + error.message())
+    }
+    inspect(planned, content=reference)
   }
-  let reference = match db.execute_reference("select distinct a from t") {
-    Ok(_) => fail("the reference path must not answer SELECT DISTINCT")
-    Err(error) => error
+  // NULL-safe duplicate elimination: three rows hold (NULL, 'y') and are one DISTINCT row
+  // here, exactly as DuckDB groups them (oracle-checked).
+  inspect(
+    text_of(run(db, "select distinct a, b from t order by a nulls first, b")),
+    // DuckDB's default NULL placement is NULLS LAST even for ASC, so (NULL, y) sorts before
+    // (NULL, NULL) on the second key.
+    content="NULL|y ; NULL|NULL ; 1|x ; 2|z",
+  )
+  // A LIMIT applies to the deduplicated rows. DuckDB answers `select distinct a ... limit 2`
+  // with the first two DISTINCT values, which is what makes deduplication an operator below
+  // the limit rather than a post-processing step.
+  inspect(
+    text_of(run(db, "select distinct a from t limit 2")),
+    content="1 ; NULL",
+  )
+  // DISTINCT over a grouped query deduplicates the group results, exactly as it does any
+  // other projection.
+  inspect(
+    text_of(
+      run(
+        db, "select distinct a from (values (1), (1), (2), (null)) v(a) group by a order by a",
+      ),
+    ),
+    content="1 ; 2 ; NULL",
+  )
+  // A nested -0.0 equals 0.0 for duplicate elimination, matching the oracle (where DISTINCT
+  // over [0.0] and [-0.0] answers one row). The bucket key normalizes zero per element so it
+  // agrees with the exact comparison instead of splitting equal rows.
+  inspect(
+    text_of(
+      run(
+        db, "select distinct x from (values ([0.0::double]), ([-0.0::double])) t(x)",
+      ),
+    ),
+    content="[0.0]",
+  )
+}
+
+///|
+/// An ORDER BY over a column DISTINCT does not project is a shape DuckDB answers -- it groups
+/// by the output and orders by the first row of each group -- but this engine keeps no
+/// per-group representative, so it refuses by name in BOTH routes instead of sorting by a value
+/// it would have to drop. A key that binds to neither scope stays a binder error, because
+/// DuckDB rejects it too.
+test "SELECT DISTINCT refuses an ORDER BY it cannot reproduce by name" {
+  let db = Database::new()
+  ignore(run(db, "create table t(a integer, b integer)"))
+  ignore(run(db, "insert into t values (1, 30), (1, 10), (2, 20), (null, 7)"))
+  let sql = "select distinct a from t order by b"
+  match db.execute(sql) {
+    Ok(_) => fail("the plan path must not sort by a dropped column")
+    Err(error) =>
+      match error {
+        NotSupported(feature~, ..) =>
+          inspect(
+            feature,
+            content="SELECT DISTINCT with ORDER BY on a column it does not project",
+          )
+        _ => fail("plan path classified it as " + error.category().name())
+      }
   }
-  inspect(planned.category() is NotSupported, content="true")
-  inspect(reference.category() is NotSupported, content="true")
-  inspect(planned.message(), content=reference.message())
+  match db.execute_reference(sql) {
+    Ok(_) => fail("the reference path must not sort by a dropped column")
+    Err(error) =>
+      match error {
+        NotSupported(feature~, ..) =>
+          inspect(
+            feature,
+            content="SELECT DISTINCT with ORDER BY on a column it does not project",
+          )
+        _ => fail("reference path classified it as " + error.category().name())
+      }
+  }
+  // An unknown name is a rejection, not a missing feature.
+  match db.execute("select distinct a from t order by nope") {
+    Ok(_) => fail("an unknown ORDER BY column was accepted")
+    Err(error) => inspect(error.category() is Binder, content="true")
+  }
 }
 
 ///|

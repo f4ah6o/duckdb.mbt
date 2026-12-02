@@ -1,0 +1,14 @@
+-- Handoff: SELECT DISTINCT
+-- Status: fixed. SELECT DISTINCT became a deduplication operator in both execution routes: the
+--         planner wraps the projection in PDistinct and the AST-walking reference path calls the
+--         same dedupe_relation the set-operation path uses. Duplicates are rows equal in every
+--         output column with NULL equal to NULL, the first occurrence keeps its position, and
+--         ORDER BY runs over the deduplicated rows. An ORDER BY over a column DISTINCT does not
+--         project is refused by name: DuckDB groups by the output and sorts by the first row of
+--         each group, and this engine keeps no per-group representative.
+-- Why it is a real gap (before the fix): SELECT DISTINCT was parsed and then refused; COUNT(DISTINCT ...) is implemented.
+-- Upstream case: test/sql/function/operator/test_arithmetic_sqllogic.test
+-- Pinned oracle: DuckDB 2.0.1 (commit 8d78114e90a53823803660bf821f6073ac87da8c).
+-- Expected output: 03-select-distinct.expected (tab-separated, one row per line).
+-- Run: duckdb -list < 03-select-distinct.sql
+SELECT DISTINCT x % 2 FROM (VALUES (1),(1),(2),(3),(3)) t(x) ORDER BY 1;

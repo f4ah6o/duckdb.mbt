@@ -825,15 +825,35 @@ fn parse_base_type(p : Parser) -> LogicalType {
       }
       match logical_type_from_keyword(word) {
         Some(t) => t
-        None => {
-          p.fail(
-            EngineError::parse_at(
-              "unknown type name '" + word + "'",
-              p.peek().offset,
-            ),
-          )
-          Unknown
-        }
+        None =>
+          match unimplemented_duckdb_type_name(word) {
+            // A type DuckDB has and this engine does not. Refused by name, not as a syntax
+            // error: the SQL is valid DuckDB, so a `statement error` step that used it must not
+            // be scored as a correct rejection. A word that is NOT a DuckDB type -- including
+            // POINTER, HASH and ANY, which the oracle rejects itself -- still fails below.
+            Some(name) => {
+              p.fail(
+                EngineError::NotSupported(
+                  feature="type: " + name,
+                  detail="'" +
+                    word +
+                    "' names DuckDB's " +
+                    name +
+                    " type, which this engine does not implement",
+                ),
+              )
+              Unknown
+            }
+            None => {
+              p.fail(
+                EngineError::parse_at(
+                  "unknown type name '" + word + "'",
+                  p.peek().offset,
+                ),
+              )
+              Unknown
+            }
+          }
       }
     }
     _ => {
@@ -2369,36 +2389,63 @@ fn parse_two_argument_aggregate(p : Parser, func : AggFunc) -> Expr {
 }
 
 ///|
-/// Parse the optional `(width, scale)` of DECIMAL, defaulting to DECIMAL(18,3).
+/// Parse the optional `(width[, scale])` of DECIMAL, defaulting to DECIMAL(18,3).
 ///
 /// The default matches DuckDB, so `CAST(1 AS DECIMAL)` and `CAST(1 AS DECIMAL(18,3))` mean the
-/// same thing rather than the first being an error.
+/// same thing rather than the first being an error. A one-argument spelling is DuckDB's
+/// `DECIMAL(n, 0)`: the oracle reports DECIMAL(18,0) for `typeof(1::DECIMAL(18))`, so reading it
+/// as a missing scale would refuse a type DuckDB has.
+///
+/// The width and scale are validated here because DuckDB rejects an impossible pair before any
+/// row is read: width must be between 1 and 38 and scale must not exceed it. Accepting the pair
+/// made `1::DECIMAL(2,5)` answer a value for a type the oracle refuses -- a plausible wrong
+/// answer. The category is Binder, which is how the oracle classifies the same mistakes.
 fn parse_decimal_type(p : Parser) -> LogicalType {
   if p.peek().kind != LParen {
     return Decimal(18, 3)
   }
   ignore(p.bump())
   let width = parse_type_modifier(p, "DECIMAL width")
-  match p.peek().kind {
-    Comma => ignore(p.bump())
-    _ =>
-      p.fail(
-        EngineError::parse_at(
-          "expected a comma after the DECIMAL width",
-          p.peek().offset,
-        ),
-      )
+  let scale = if p.eat_kind(RParen) {
+    0
+  } else {
+    match p.peek().kind {
+      Comma => ignore(p.bump())
+      _ =>
+        p.fail(
+          EngineError::parse_at(
+            "expected a comma after the DECIMAL width",
+            p.peek().offset,
+          ),
+        )
+    }
+    let value = parse_type_modifier(p, "DECIMAL scale")
+    match p.peek().kind {
+      RParen => ignore(p.bump())
+      _ =>
+        p.fail(
+          EngineError::parse_at(
+            "expected a closing paren after the DECIMAL scale",
+            p.peek().offset,
+          ),
+        )
+    }
+    value
   }
-  let scale = parse_type_modifier(p, "DECIMAL scale")
-  match p.peek().kind {
-    RParen => ignore(p.bump())
-    _ =>
+  if !p.failed() {
+    if width < 1 || width > 38 {
       p.fail(
-        EngineError::parse_at(
-          "expected a closing paren after the DECIMAL scale",
-          p.peek().offset,
+        EngineError::Binder(
+          message="DECIMAL type width must be between 1 and 38",
         ),
       )
+    } else if scale > width {
+      p.fail(
+        EngineError::Binder(
+          message="DECIMAL type scale cannot be greater than width",
+        ),
+      )
+    }
   }
   Decimal(width, scale)
 }
