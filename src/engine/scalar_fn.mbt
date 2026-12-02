@@ -5,6 +5,90 @@
 /// and an application rule, and an unknown name is an explicit refusal rather than a parse error.
 
 ///|
+/// The root-cause bucket a missing scalar function belongs to.
+///
+/// "scalar function" used to be one 526-step bucket in docs/UNSUPPORTED.md even though it held
+/// twenty-five unrelated families. The feature name *is* the engine's refusal key and the
+/// published ranking groups by it, so the split belongs here: each family is then ranked by the
+/// cases it actually blocks. A name that is not listed falls back to plain "scalar function", so
+/// a new function cannot silently join an already-measured family.
+fn missing_scalar_feature(name : String) -> String {
+  match name {
+    "levenshtein" | "damerau_levenshtein" | "editdist3" | "jaccard" =>
+      "scalar function: edit distance"
+    "concat_ws" => "scalar function: concat_ws"
+    "printf" | "format" => "scalar function: printf/format"
+    "trim" | "ltrim" | "rtrim" | "lpad" | "rpad" | "translate" =>
+      "scalar function: trim/pad/translate"
+    "parse_path"
+    | "parse_filename"
+    | "parse_dirname"
+    | "parse_dirpath"
+    | "path_join" => "scalar function: path parsing"
+    "regexp_extract"
+    | "regexp_replace"
+    | "regexp_matches"
+    | "regexp_extract_all"
+    | "string_split_regex" => "scalar function: regex"
+    "list_unique"
+    | "list_has_any"
+    | "list_has_all"
+    | "list_where"
+    | "list_value"
+    | "array_unique"
+    | "array_extract"
+    | "list_extract"
+    | "string_split" => "scalar function: list functions"
+    "decimal_division" => "scalar function: decimal division"
+    // round(x) had a type rule but no application rule, so every call was refused at
+    // evaluation with the generic key. It is its own root cause: round(x, precision) is the
+    // form the corpus asks for, and the single-argument form is not implemented either.
+    "round" => "scalar function: round/precision"
+    "bar" => "scalar function: bar"
+    "overlay" => "scalar function: overlay"
+    "xor" | "bit_count" => "scalar function: bitwise"
+    "right_grapheme" | "substring_grapheme" => "scalar function: grapheme"
+    "stats" => "scalar function: STRUCT-returning"
+    // These four are not string/number scalar functions at all: a call is the syntax they are
+    // written with, not their implementation cost, so they get their own root causes.
+    "try" => "TRY(expr) error handling"
+    "row" => "ROW constructor"
+    "current_setting" => "current_setting"
+    "to_aggregate_state" => "aggregate state functions"
+    _ => "scalar function"
+  }
+}
+
+///|
+/// Why a missing scalar function is refused, in the words that make the missing capability
+/// discoverable. The generic sentence only names the function; families whose blocker is not
+/// "write the function body" say what is actually absent.
+fn missing_scalar_detail(name : String) -> String {
+  match name {
+    "parse_path" | "parse_filename" | "parse_dirname" | "parse_dirpath" =>
+      name +
+      " returns a STRUCT, and this engine has no STRUCT type; it is not a missing string body"
+    "regexp_extract"
+    | "regexp_replace"
+    | "regexp_matches"
+    | "regexp_extract_all"
+    | "string_split_regex" =>
+      name + " needs a regular-expression engine; this engine has none"
+    "right_grapheme" | "substring_grapheme" =>
+      name +
+      " needs Unicode grapheme-cluster segmentation; this engine counts code points only"
+    "stats" => "stats returns a STRUCT, and this engine has no STRUCT type"
+    "row" =>
+      "the ROW constructor produces a STRUCT, and this engine has no STRUCT type"
+    "try" =>
+      "TRY(expr) needs error interception on a sub-expression; this engine has no such node"
+    "to_aggregate_state" =>
+      "to_aggregate_state produces an aggregate state value; this engine has no state type"
+    _ => name + " is not implemented"
+  }
+}
+
+///|
 /// Result type of a scalar call, or an explicit refusal.
 pub fn scalar_type(
   name : String,
@@ -12,7 +96,8 @@ pub fn scalar_type(
 ) -> LogicalType raise EngineError {
   let arity = arg_types.length()
   match name.to_lower() {
-    "upper" | "lower" => {
+    // UCASE/LCASE are DuckDB's SQL-standard spellings of upper/lower.
+    "upper" | "lower" | "ucase" | "lcase" => {
       if arity != 1 {
         raise EngineError::NotSupported(
           feature="scalar function",
@@ -20,7 +105,8 @@ pub fn scalar_type(
         )
       }
       match arg_types[0] {
-        Varchar => Varchar
+        // A NULL literal is a legal VARCHAR argument: DuckDB answers upper(NULL) = NULL.
+        Varchar | Null | Unknown => Varchar
         _ =>
           raise EngineError::NotSupported(
             feature="scalar function",
@@ -78,23 +164,32 @@ pub fn scalar_type(
         )
       }
     }
-    "round" => {
-      if arity != 1 {
-        raise EngineError::NotSupported(
-          feature="scalar function",
-          detail=name + " takes exactly one argument",
-        )
-      }
-      if arg_types[0].is_numeric() {
-        arg_types[0]
-      } else {
-        raise EngineError::NotSupported(
-          feature="scalar function",
-          detail="round takes a numeric argument",
-        )
-      }
-    }
     "typeof" => Varchar
+    // Fuzzy string distance. DuckDB 2.0.1 binds these only for VARCHAR arguments -- an INTEGER
+    // argument is a binder error, not an implicit cast -- and its answer is BIGINT counted in
+    // Unicode code points (oracle: levenshtein('🦆','a') = 1).
+    "levenshtein" | "damerau_levenshtein" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail=name + " takes exactly two VARCHAR arguments",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          Varchar | Null | Unknown => ()
+          _ =>
+            raise EngineError::NotSupported(
+              feature="scalar function",
+              detail=name +
+                " takes VARCHAR arguments; " +
+                ty.sql_name() +
+                " is not implicitly cast in 2.0.1",
+            )
+        }
+      }
+      BigInt
+    }
     // `list_sort(list)` sorts the elements of a LIST and keeps its type: the result is the same
     // LIST type the argument had, so `list_sort([3,1])` is still `INTEGER[]`.
     "list_sort" => {
@@ -120,6 +215,186 @@ pub fn scalar_type(
     }
     "equi_width_bins" => equi_width_bins_type(arg_types)
     "concat" => Varchar
+    // TRIM/LTRIM/RTRIM take one VARCHAR, or a VARCHAR and a VARCHAR set of characters.
+    // DuckDB 2.0.1 does not implicitly cast any of them.
+    "trim" | "ltrim" | "rtrim" => {
+      if arity != 1 && arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function: trim/pad/translate",
+          detail=name + " takes one or two VARCHAR arguments",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          Varchar | Null | Unknown => ()
+          _ =>
+            raise EngineError::NotSupported(
+              feature="scalar function: trim/pad/translate",
+              detail=name +
+                " takes VARCHAR arguments; " +
+                ty.sql_name() +
+                " is not implicitly cast in 2.0.1",
+            )
+        }
+      }
+      Varchar
+    }
+    // TRANSLATE takes exactly three VARCHAR arguments; 2.0.1 does not implicitly cast them.
+    "translate" => {
+      if arity != 3 {
+        raise EngineError::NotSupported(
+          feature="scalar function: trim/pad/translate",
+          detail="translate takes exactly three VARCHAR arguments",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          Varchar | Null | Unknown => ()
+          _ =>
+            raise EngineError::NotSupported(
+              feature="scalar function: trim/pad/translate",
+              detail="translate takes VARCHAR arguments; " +
+                ty.sql_name() +
+                " is not implicitly cast in 2.0.1",
+            )
+        }
+      }
+      Varchar
+    }
+    // JACCARD takes two VARCHAR arguments and answers DOUBLE; 2.0.1 does not implicitly cast.
+    "jaccard" => {
+      if arity != 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function: edit distance",
+          detail="jaccard takes exactly two VARCHAR arguments",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          Varchar | Null | Unknown => ()
+          _ =>
+            raise EngineError::NotSupported(
+              feature="scalar function: edit distance",
+              detail="jaccard takes VARCHAR arguments; " +
+                ty.sql_name() +
+                " is not implicitly cast in 2.0.1",
+            )
+        }
+      }
+      Double
+    }
+    // BAR takes three or four DOUBLE arguments (x, min, max[, width]) and answers VARCHAR.
+    // DuckDB implicitly casts the integer and decimal family to DOUBLE, so any numeric type is
+    // accepted; a non-numeric argument is refused rather than guessed.
+    "bar" => {
+      if arity != 3 && arity != 4 {
+        raise EngineError::NotSupported(
+          feature="scalar function: bar",
+          detail="bar takes x, min, max and an optional width",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          Null | Unknown => ()
+          other =>
+            if !other.is_numeric() {
+              raise EngineError::NotSupported(
+                feature="scalar function: bar",
+                detail="bar takes numeric arguments; " +
+                  other.sql_name() +
+                  " is not one",
+              )
+            }
+        }
+      }
+      Varchar
+    }
+    // LIST_UNIQUE (alias ARRAY_UNIQUE) takes one LIST and answers the number of distinct
+    // non-NULL elements as BIGINT. A NULL argument is the untyped NULL list, not a wrong type.
+    "list_unique" | "array_unique" => {
+      if arity != 1 {
+        raise EngineError::NotSupported(
+          feature="scalar function: list functions",
+          detail=name + " takes exactly one LIST argument",
+        )
+      }
+      match arg_types[0] {
+        List(_) | Null | Unknown => BigInt
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail=name + " takes a LIST; " + other.sql_name() + " is not one",
+          )
+      }
+    }
+    // LPAD/RPAD take exactly three arguments: VARCHAR, INTEGER, VARCHAR. 2.0.1 has no two-argument
+    // overload and casts neither the count nor the fill, so a BIGINT count or an INTEGER fill is
+    // refused rather than coerced.
+    "lpad" | "rpad" => {
+      if arity != 3 {
+        raise EngineError::NotSupported(
+          feature="scalar function: trim/pad/translate",
+          detail=name +
+            " takes exactly three arguments: VARCHAR, INTEGER, VARCHAR",
+        )
+      }
+      match arg_types[0] {
+        Varchar | Null | Unknown => ()
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: trim/pad/translate",
+            detail=name +
+              " takes a VARCHAR string; " +
+              other.sql_name() +
+              " is not implicitly cast",
+          )
+      }
+      match arg_types[1] {
+        Integer | SmallInt | TinyInt | Null | Unknown => ()
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: trim/pad/translate",
+            detail=name +
+              " takes an INTEGER count; " +
+              other.sql_name() +
+              " is not implicitly cast in 2.0.1",
+          )
+      }
+      match arg_types[2] {
+        Varchar | Null | Unknown => ()
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: trim/pad/translate",
+            detail=name +
+              " takes a VARCHAR fill; " +
+              other.sql_name() +
+              " is not implicitly cast in 2.0.1",
+          )
+      }
+      Varchar
+    }
+    // CONCAT_WS needs a VARCHAR separator plus at least one string argument. DuckDB 2.0.1 does
+    // not implicitly cast the separator (concat_ws(1, 'a') is a binder error), and it flattens a
+    // LIST argument one level.
+    "concat_ws" => {
+      if arity < 2 {
+        raise EngineError::NotSupported(
+          feature="scalar function: concat_ws",
+          detail="concat_ws takes a VARCHAR separator and at least one argument",
+        )
+      }
+      match arg_types[0] {
+        Varchar | Null => ()
+        other =>
+          raise EngineError::NotSupported(
+            feature="scalar function: concat_ws",
+            detail="concat_ws takes a VARCHAR separator; " +
+              other.sql_name() +
+              " is not implicitly cast in 2.0.1",
+          )
+      }
+      Varchar
+    }
     "replace" => Varchar
     // `nextval`/`currval` are stateful and are resolved against the sequence catalog before
     // binding. This registry is pure and has no handle, so a call that reaches it unresolved is
@@ -154,9 +429,9 @@ pub fn scalar_type(
     }
     other =>
       raise EngineError::NotSupported(
-        feature="scalar function",
-        detail=other +
-          " is not implemented; supported: upper, lower, length, abs, coalesce",
+        feature=missing_scalar_feature(other),
+        detail=missing_scalar_detail(other) +
+          "; supported: upper, lower, length, abs, coalesce",
       )
   }
 }
@@ -220,14 +495,26 @@ fn scalar_apply_typed(
             detail="equi_width_bins needs its bound LIST result type",
           )
       }
-    "upper" =>
+    "upper" | "ucase" =>
       match args[0] {
-        String(s) => Scalar::String(s.to_upper())
+        String(s) => Scalar::String(ascii_case(s, true, name))
         _ => Scalar::Null
       }
-    "lower" =>
+    "levenshtein" =>
+      match (args[0], args[1]) {
+        (String(a), String(b)) =>
+          Scalar::Int(levenshtein_distance(a, b).to_int64())
+        (_, _) => Scalar::Null
+      }
+    "damerau_levenshtein" =>
+      match (args[0], args[1]) {
+        (String(a), String(b)) =>
+          Scalar::Int(damerau_levenshtein_distance(a, b).to_int64())
+        (_, _) => Scalar::Null
+      }
+    "lower" | "lcase" =>
       match args[0] {
-        String(s) => Scalar::String(s.to_lower())
+        String(s) => Scalar::String(ascii_case(s, false, name))
         _ => Scalar::Null
       }
     "length" | "len" =>
@@ -305,6 +592,22 @@ fn scalar_apply_typed(
       }
       Scalar::String(out)
     }
+    "trim" => trim_value(args, true, true)
+    "ltrim" => trim_value(args, true, false)
+    "rtrim" => trim_value(args, false, true)
+    "translate" => translate_value(args)
+    "jaccard" => jaccard_value(args)
+    "bar" => bar_value(args)
+    "list_unique" | "array_unique" => list_unique_value(args)
+    "lpad" => pad_value(name, args, true)
+    "rpad" => pad_value(name, args, false)
+    "concat_ws" => {
+      let rest : Array[Scalar] = []
+      for i = 1; i < args.length(); i = i + 1 {
+        rest.push(args[i])
+      }
+      concat_ws_value(args[0], rest)
+    }
     "replace" =>
       match args[0] {
         String(s) =>
@@ -370,8 +673,8 @@ fn scalar_apply_typed(
       )
     other =>
       raise EngineError::NotSupported(
-        feature="scalar function",
-        detail=other + " is not implemented",
+        feature=missing_scalar_feature(other),
+        detail=missing_scalar_detail(other),
       )
   }
 }

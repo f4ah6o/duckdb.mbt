@@ -10,39 +10,53 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=1967 pass=912 mismatch=0 unsupported=1055 skip=946
+SQLLOGICTEST judged=1967 pass=1124 mismatch=0 unsupported=843 skip=936
 SLTCORPUS files=104
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `scalar function` | 526 | 32 | `SELECT decimal_division(10.00, 4.00);` |
 | `parse: unexpected trailing input` | 163 | 10 | `SELECT s.child_stats.min, s.child_stats.max FROM (SELECT STATS([3, 4]) s)` |
+| `scalar function: path parsing` | 116 | 3 | `SELECT * FROM (VALUES (parse_path('path/to/file.csv', 'system')), (parse_path('path/to/file.csv\file2.csv', 'both_slash')), (parse_path('path/to/file.csv', 'for` |
+| `scalar function: printf/format` | 58 | 3 | `SELECT format('hello'), format(NULL)` |
 | `parse: unknown type name 'UHUGEINT'` | 54 | 7 | `SELECT format('{}', 120381902481294715712::UHUGEINT)` |
 | `parse: expected )` | 49 | 10 | `SELECT TRY_CAST('- ' AS DECIMAL(10,2)), TRY_CAST('+ ' AS DECIMAL(18,3))` |
 | `CAST to DECIMAL from this type` | 45 | 3 | `SELECT '-1 '::BIGINT, '+2  '::INTEGER, '-3.50 '::DECIMAL(10,2)` |
+| `scalar function: list functions` | 38 | 5 | `select list_has_any([1,2,3], [2,3,4]);` |
 | `parse: unexpected character '{'` | 31 | 10 | `SELECT approx_top_k({'i': skewed_groups}, 5) FROM integers` |
+| `scalar function: decimal division` | 31 | 1 | `SELECT decimal_division(10.00, 4.00);` |
 | `parse: unexpected character ':'` | 29 | 4 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
+| `scalar function: regex` | 29 | 2 | `SELECT regexp_extract('foobarbaz', 'b..')` |
 | `parse: expected BETWEEN or IN after NOT` | 24 | 5 | `SELECT 'ababac' NOT ILIKE '%Abac'` |
 | `parse: expected an expression` | 21 | 2 | `SELECT i, COUNT() FROM integers GROUP BY i ORDER BY i` |
 | `parse: unexpected character '~'` | 20 | 3 | `SELECT 'abc' ~ 'b'` |
 | `parse: unknown type name 'BIGNUM'` | 19 | 1 | `select '-0'::BIGNUM` |
 | `parse: unexpected character '\|'` | 12 | 8 | `SELECT TRY_CAST('- ' AS BIGINT), TRY_CAST('+ ' AS INTEGER), TRY_CAST('-' \|\| chr(9) AS SMALLINT), TRY_CAST('-  ' AS HUGEINT)` |
+| `scalar function: round/precision` | 12 | 1 | `SELECT round(jaccard('ab', 'aabbcc'), 3)` |
+| `TRY(expr) error handling` | 8 | 2 | `SELECT TRY(10.0 % 0.0)` |
 | `arithmetic over HUGEINT or DECIMAL` | 7 | 3 | `SELECT 10 % 2.4, -10 % 2.4` |
+| `scalar function: grapheme` | 6 | 2 | `SELECT RIGHT_GRAPHEME('🦆🤦S̈', 0), RIGHT_GRAPHEME('🦆🤦S̈', 1), RIGHT_GRAPHEME('🦆🤦S̈', 2), RIGHT_GRAPHEME('🦆🤦S̈', 3)` |
 | `CAST to HUGEINT from this type` | 5 | 1 | `SELECT CAST('-170141183460469231731687303715884105728'::HUGEINT::DOUBLE AS HUGEINT) = '-170141183460469231731687303715884105728'::HUGEINT` |
 | `parse: unexpected character '&'` | 5 | 2 | `select l1 && l2 from tbl;` |
 | `parse: unexpected character '!'` | 4 | 2 | `SELECT 'abc' !~ 'b'` |
 | `parse: unexpected character '@'` | 4 | 1 | `select l1 @> l2 from tbl;` |
 | `parse: expected a column name after '.'` | 3 | 1 | `SELECT t1.* LIKE 'col%' FROM t1, t2` |
 | `parse: unknown type name 'UBIGINT'` | 3 | 2 | `select printf('%,.0f', 9007199254740993::BIGINT), printf('%,.0f', 18446744073709551615::UBIGINT)` |
+| `ROW constructor` | 3 | 1 | `SELECT LIST_VALUE([ROW(1, 1), ROW(2, 2)], [ROW(3, 3)]);` |
+| `scalar function: bitwise` | 3 | 2 | `select bit_count(t), bit_count(s), bit_count(i), bit_count(b), bit_count(h) from bits` |
 | `a window function in a grouped query` | 2 | 1 | `SELECT g, sum(sum(v)) OVER () FROM t GROUP BY ALL ORDER BY g;` |
 | `CASE with a base expression` | 2 | 2 | `SELECT MIN ( DISTINCT + CAST ( NULL AS INTEGER ) ) * COUNT ( * ) * - + 16 * CASE + + AVG ( ALL 97 ) WHEN ( + NULLIF ( SUM ( CAST ( NULL AS REAL ) ), 6 ) ) THEN ` |
+| `scalar function: edit distance` | 2 | 1 | `SELECT editdist3('hallo', 'hello')` |
+| `scalar function: overlay` | 2 | 1 | `SELECT OVERLAY('abcdef', 'XX', 3)` |
+| `scalar function: STRUCT-returning` | 2 | 1 | `SELECT s.has_null, s.has_no_null FROM (SELECT STATS(NULL::INT[]) s)` |
 | `SELECT DISTINCT` | 2 | 2 | `SELECT DISTINCT - col2 AS col2 FROM tab1 WHERE NOT 18 BETWEEN NULL AND ( + col0 * + CAST ( NULL AS INTEGER ) + - 3 / col2 ) OR NOT col0 BETWEEN col2 + + col1 AN` |
 | `SUM over non-numeric values` | 2 | 1 | `SELECT sum(d), sum(d4) FROM decimals WHERE i = 1;` |
 | `window function fill` | 2 | 1 | `SELECT i, fill(x) OVER (ORDER BY i) FROM (VALUES (1, 0::HUGEINT), (2, '-85070591730234615865843651857942052864'::HUGEINT), (3, NULL)) t(i, x) ORDER BY i` |
+| `aggregate state functions` | 1 | 1 | `SELECT finalize(to_aggregate_state(99999999999999999999999999999999999999, 'sum', ['DECIMAL(38,2)']));` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
 | `arithmetic and comparison over LIST` | 1 | 1 | `select case when i=[1] then [3] else [4] end from a` |
 | `CASE branches of different types` | 1 | 1 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
+| `current_setting` | 1 | 1 | `SELECT current_setting('regex_match_operator_semantics')` |
 | `IN (subquery)` | 1 | 1 | `SELECT s FROM t1 UNION ALL SELECT s FROM t2 ORDER BY s IN (SELECT s FROM t2 WHERE i = 2) DESC, s` |
 | `parenthesised FROM source` | 1 | 1 | `select x, count(*) as c from ((select * from (values(1),(2),(2),(3),(3),(3),(4),(4),(4),(4)) s(x) except all select * from (values(1),(3),(3)) t(x)) intersect a` |
 | `parse: expected AS` | 1 | 1 | `SELECT CAST(-9223372036854775808::DOUBLE AS BIGINT), CAST(-2147483648::DOUBLE AS INTEGER)` |
@@ -56,6 +70,8 @@ SLTCORPUS files=104
 | `parse: unknown type name 'utinyint'` | 1 | 1 | `select printf('%x', 255::utinyint);` |
 | `parse: unknown type name 'VARINT'` | 1 | 1 | `select '+0'::VARINT` |
 | `range()` | 1 | 1 | `CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)` |
+| `rowid` | 1 | 1 | `SELECT CONCAT_WS(sep, l) FROM lists ORDER BY rowid` |
+| `scalar function: non-ASCII case mapping` | 1 | 1 | `select LPAD(a, 12, b), RPAD(a, 12, b), UCASE(a), LCASE(a) FROM strings WHERE b IS NOT NULL` |
 | `SET integer_division` | 1 | 1 | `SET integer_division=true;` |
 | `set operation with different column types` | 1 | 1 | `SELECT 1 UNION ALL SELECT 'asdf'` |
 | `SET order_by_non_integer_literal` | 1 | 1 | `SET order_by_non_integer_literal=true` |
@@ -64,7 +80,7 @@ SLTCORPUS files=104
 
 ## How to read this
 
-judged=1967, of which 1055 were refused. 946 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=1967, of which 843 were refused. 936 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

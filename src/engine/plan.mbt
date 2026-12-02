@@ -406,10 +406,29 @@ fn plan_resolved_select(
             let input_keys = match
               bind_sort_keys(body.source_schema, order_by) {
               Some(keys) => keys
-              None =>
+              None => {
+                // bind_sort_keys returns None for ANY binding failure so it can try the next
+                // schema; that swallowed a named NotSupported refusal and reported
+                // "ORDER BY rowid" as a generic scope error, which the SLT harness counts as a
+                // wrong answer rather than an honest refusal. Re-bind without the net and let
+                // an unimplemented construct keep its name.
+                for key in order_by {
+                  let outcome = try {
+                    ignore(bind_expr(body.source_schema, key.expr))
+                    None
+                  } catch {
+                    error => Some(error)
+                  }
+                  match outcome {
+                    Some(EngineError::NotSupported(feature~, detail~)) =>
+                      raise EngineError::NotSupported(feature~, detail~)
+                    _ => ()
+                  }
+                }
                 raise EngineError::Binder(
                   message="ORDER BY references a column that is not in scope",
                 )
+              }
             }
             // Reuse the projection that was already bound rather than binding it twice.
             match shaped {

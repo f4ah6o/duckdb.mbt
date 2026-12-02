@@ -89,9 +89,22 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       match find_in_schema(schema, name) {
         Some(index) => BColumn(index, schema.types[index])
         None =>
-          raise EngineError::Binder(
-            message="column '" + name + "' does not exist in the current scope",
-          )
+          // DuckDB exposes a hidden per-table rowid that this engine does not track. It is a
+          // real feature DuckDB has, so it is a named refusal rather than "no such column" --
+          // and it must not be answered with the scan position, which is not the row's identity
+          // after a DELETE or UPDATE.
+          if name.to_lower() == "rowid" {
+            raise EngineError::NotSupported(
+              feature="rowid",
+              detail="implicit row identifiers are not implemented; a table's internal row id is not tracked",
+            )
+          } else {
+            raise EngineError::Binder(
+              message="column '" +
+                name +
+                "' does not exist in the current scope",
+            )
+          }
       }
     Unary(op~, operand~) => {
       let inner = bind_expr(schema, operand)

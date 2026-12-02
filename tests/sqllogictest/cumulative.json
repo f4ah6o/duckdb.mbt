@@ -193,7 +193,7 @@
     },
     {
       "name": "test_bar.test",
-      "steps": 50,
+      "steps": 40,
       "queries": 28
     },
     {

@@ -176,6 +176,87 @@ fn slt_boolean_cell_matches(actual : String, expected : String) -> Bool {
 }
 
 ///|
+/// Whether a NUMERIC cell equals the expected text by value rather than by spelling.
+///
+/// DuckDB's runner compares text first and, when that fails, casts both sides to the column's
+/// type and uses Value::ValuesAreEqual (test/sqlite/result_helper.cpp, CompareValues). Without
+/// that rule a correct DOUBLE 1.0 is a mismatch against the expected cell "1", which is how the
+/// jaccard steps write their integral and three-decimal results.
+///
+/// Only the actual value's own type decides: a VARCHAR cell is still compared as text. FLOAT is
+/// compared after rounding the parsed text to FLOAT, because DuckDB casts the expected text to
+/// the column type, not to DOUBLE.
+fn slt_numeric_cell_matches(actual : @engine.Scalar, expected : String) -> Bool {
+  if expected == "NULL" {
+    return false
+  }
+  let parsed : Double? = Some(@str.parse_double(expected)) catch { _ => None }
+  match (actual, parsed) {
+    (@engine.Scalar::Double(value), Some(number)) => value == number
+    // DuckDB casts the expected text to the column's FLOAT type, not to DOUBLE, so the parsed
+    // value is rounded to FLOAT before the comparison.
+    (@engine.Scalar::Float(value), Some(number)) =>
+      value == Float::from_double(number)
+    // DECIMAL is exact, and its canonical text is plain decimal notation (no exponent), so it
+    // is compared as a normalized decimal string rather than through Double.
+    (@engine.Scalar::Decimal(_, _), _) =>
+      slt_decimal_text_equal(actual.to_canonical_string(), expected)
+    (_, _) => false
+  }
+}
+
+///|
+/// Whether two plain decimal texts denote the same exact number.
+///
+/// Used for a DECIMAL cell, whose canonical text is plain decimal notation: "1.0" and "1" are
+/// the same value, as are "1.230" and "1.23". The comparison is textual and exact, so it stays
+/// away from Double (which is why DECIMAL exists in this project at all).
+fn slt_decimal_text_equal(left : String, right : String) -> Bool {
+  let (left_negative, left_integer, left_fraction) = split_decimal_text(left)
+  let (right_negative, right_integer, right_fraction) = split_decimal_text(
+    right,
+  )
+  let left_zero = left_integer == "0" && left_fraction == ""
+  let right_zero = right_integer == "0" && right_fraction == ""
+  if left_zero && right_zero {
+    return true
+  }
+  if left_negative != right_negative {
+    return false
+  }
+  left_integer == right_integer && left_fraction == right_fraction
+}
+
+///|
+/// Split plain decimal text into (negative, integer digits without leading zeros, fraction
+/// digits without trailing zeros). A missing integer part is "0"; a missing fraction is "".
+fn split_decimal_text(text : String) -> (Bool, String, String) {
+  let mut body = text
+  let negative = body.has_prefix("-")
+  if negative {
+    body = body[1:].to_owned()
+  } else if body.has_prefix("+") {
+    body = body[1:].to_owned()
+  }
+  let (integer_part, fraction_part) = match body.find(".") {
+    Some(index) => (body[:index].to_owned(), body[index + 1:].to_owned())
+    None => (body, "")
+  }
+  let mut integer = integer_part
+  while integer.length() > 1 && integer.has_prefix("0") {
+    integer = integer[1:].to_owned()
+  }
+  if integer == "" {
+    integer = "0"
+  }
+  let mut fraction = fraction_part
+  while fraction.length() > 0 && fraction.has_suffix("0") {
+    fraction = fraction[:fraction.length() - 1].to_owned()
+  }
+  (negative, integer, fraction)
+}
+
+///|
 /// A double to exactly three decimal places, half away from zero, matching SQLLogicTest's `R`.
 fn format_three_decimals(value : Double) -> String {
   let negative = value < 0.0
@@ -265,6 +346,9 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
               }
             Ok(output) => {
               let actual : Array[Array[String]] = []
+              // The raw scalars, kept for the numeric fallback below: DuckDB compares a
+              // numeric cell by value when its text does not match.
+              let actual_values : Array[Array[@engine.Scalar]] = []
               // One flag per actual cell: TRUE when the engine produced a BOOLEAN value. The
               // comparator needs the type because SQLLogicTest compares BOOLEAN cells
               // differently from text cells (see slt_boolean_cell_matches).
@@ -273,6 +357,7 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                 for r = 0; r < chunk.row_count; r = r + 1 {
                   let row : Array[String] = []
                   let bool_row : Array[Bool] = []
+                  let value_row : Array[@engine.Scalar] = []
                   for c = 0; c < chunk.columns.length(); c = c + 1 {
                     // One character per column in the type string.
                     let type_char = if c < types.length() {
@@ -282,6 +367,7 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                       "I"
                     }
                     let value = chunk.value_at(r, c)
+                    value_row.push(value)
                     bool_row.push(
                       match value {
                         @engine.Scalar::Bool(_) => true
@@ -303,6 +389,7 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                   }
                   actual.push(row)
                   actual_bool.push(bool_row)
+                  actual_values.push(value_row)
                 }
               }
               // SQLLogicTest's `R` means "compare as floats rounded to three decimals", applied
@@ -313,7 +400,16 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
               for i = 0; i < expected.length(); i = i + 1 {
                 let row : Array[String] = []
                 for c = 0; c < expected[i].length(); c = c + 1 {
-                  let cell = expected[i][c]
+                  // DuckDB's own SQLLogicTest runner writes an empty string as "(empty)" on
+                  // the result side (test/sqlite/result_helper.cpp). The upstream files
+                  // therefore use "(empty)" for the empty string in expected rows; comparing
+                  // it literally turned a correct '' into a mismatch once concat_ws started
+                  // returning empty strings.
+                  let cell = if expected[i][c] == "(empty)" {
+                    ""
+                  } else {
+                    expected[i][c]
+                  }
                   let is_float = c < type_chars.length() &&
                     type_chars[c].to_string() == "R"
                   if is_float && cell != "NULL" {
@@ -351,7 +447,11 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                           slt_boolean_cell_matches(
                             actual[i][c],
                             normalised[i][c],
-                          )) {
+                          )) &&
+                          !slt_numeric_cell_matches(
+                            actual_values[i][c],
+                            normalised[i][c],
+                          ) {
                           same = false
                         }
                       }

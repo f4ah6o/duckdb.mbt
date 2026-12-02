@@ -242,10 +242,87 @@ test "sqllogictest: ingested files are classified" {
   // The BOOLEAN cell rule is part of the measurement: DuckDB's runner compares a BOOLEAN result
   // by value (1/0, also accepting true/false) rather than by spelling, so a correct boolean
   // answer is no longer reported as a mismatch.
+  //
+  // THE MOVE TO 1032/1967 (pass 1032, mismatch 0, unsupported 935, skip 946) IS THE FIRST
+  // SCALAR-STRING INCREMENT: levenshtein (36 steps), damerau_levenshtein (49, unrestricted
+  // Lowrance-Wagner -- 'CA' vs 'ABC' is 2, where optimal string alignment says 3), and
+  // concat_ws (36). Two gaps those functions exposed had to be fixed in the same landing or
+  // mismatch would not have stayed 0:
+  //   - VARCHAR comparison used MoonBit's SHORTLEX order (length first), so ORDER BY over
+  //     aloha/ducks/fello/fellow/hallo/hello put 'fellow' last; compare_strings now walks code
+  //     points, which is DuckDB's order. That defect was latent behind the refusals.
+  //   - the harness compared the expected cell "(empty)" literally, but DuckDB's runner prints
+  //     an empty result as "(empty)" (test/sqlite/result_helper.cpp), so seven correct ''
+  //     answers were mismatches until slt_run normalised the expected cell.
+  // The one concat_ws case that still does not pass orders by rowid; rowid is now a NAMED
+  // refusal ("rowid", not a generic scope binder error), which is why unsupported is 935 rather
+  // than 934: 36 concat_ws steps left the bucket, 35 passed and 1 became an honest rowid
+  // refusal. No step was relabelled into the pass column. Before: pass 912, unsupported 1055.
+  // Deltas measured one function at a time: levenshtein 912 -> 948, damerau 948 -> 997,
+  // concat_ws with the two gap fixes 997 -> 1032.
+  //
+  // THE MOVE TO 1045/1967 (pass 1045, mismatch 0, unsupported 922, skip 946) IS TRIM / LTRIM /
+  // RTRIM: all 13 steps in the trim/pad/translate family are trim steps, and all pass. Landing
+  // them required fixing the corpus generator, which stripped every expected cell; spaces inside
+  // a cell are DATA. DuckDB's runner reads expected lines verbatim (ExtractExpectedResult) and
+  // compares without trimming, and test_trim.test needs LTRIM('Trailing   ') to answer
+  // 'Trailing   ' and LTRIM(' Both ') to answer 'Both '. The strip turned seven correct answers
+  // into mismatches and removed the trailing spaces from three more. Before: pass 1032,
+  // unsupported 935. After: pass 1045, unsupported 922. mismatch stayed 0, skip did not move.
+  //
+  // THE MOVE TO 1056/1967 (pass 1056, mismatch 0, unsupported 911, skip 946) IS LPAD / RPAD
+  // plus the UCASE/LCASE aliases. Eleven of the twelve pad steps pass. The last one
+  // (LPAD/RPAD/UCASE/LCASE over 'MotörHead') exposed that upper/lower were MOONBIT-ASCII-ONLY
+  // and answered 'MOTöRHEAD' where DuckDB answers 'MOTÖRHEAD'; a wrong value is not acceptable,
+  // so non-ASCII case conversion is now refused by name ("scalar function: non-ASCII case
+  // mapping") instead of guessed, and that step is the 1 unsupported. upper(NULL) also became
+  // legal (DuckDB answers NULL). Before: pass 1045, unsupported 922. After: pass 1056,
+  // unsupported 911. mismatch stayed 0, skip did not move.
+  //
+  // THE MOVE TO 1075/1967 (pass 1075, mismatch 0, unsupported 892, skip 946) IS TRANSLATE:
+  // all 19 steps pass. Positional character mapping, deletion when the target string is
+  // shorter, FIRST mapping wins for a duplicated source character (translate('abcde',
+  // 'aabcc','14235') is '123de'), Unicode code points as the unit, NULL in any position is
+  // NULL. Before: pass 1056, unsupported 911. After: pass 1075, unsupported 892. mismatch
+  // stayed 0, skip did not move.
+  //
+  // THE MOVE TO 1083/1967 (pass 1083, mismatch 0, unsupported 884, skip 946) IS JACCARD.
+  // It is the similarity of the two strings' CHARACTER SETS (not bigrams): jaccard('hello',
+  // 'hallo') = 3/5, duplicates do not matter, non-ASCII uses code points, an empty argument is
+  // an Invalid Input error, and NULL answers NULL. Eight of the twenty steps pass directly; the
+  // other twelve are round(jaccard(...), n), which needs round(x, precision) -- a separate root
+  // cause that now carries that name instead of the generic "scalar function" key.
+  // Landing jaccard also required the harness to compare a numeric cell BY VALUE, as DuckDB's
+  // runner does (result_helper.cpp CompareValues): the files write "1" where a DOUBLE renders
+  // "1.0". DECIMAL is compared as normalized exact decimal text, FLOAT after rounding the
+  // expected text to FLOAT, DOUBLE by value; a VARCHAR cell is still compared as text.
+  // Before: pass 1075, unsupported 892. After: pass 1083, unsupported 884. mismatch stayed 0,
+  // skip did not move.
+  //
+  // THE MOVE TO 1111/1967 (pass 1111, mismatch 0, unsupported 856, skip 936) IS BAR: all 28
+  // steps pass, using the algorithm from the pinned v2.0.1 bar.cpp rather than a guess --
+  // floor(width*8) eighths written as full blocks plus one partial block, spaces to
+  // trunc(width), width 0 when x <= min or any argument is NaN, max width when x >= max,
+  // width validated to [1, 1000]. Landing it exposed a second corpus-generator defect: a line
+  // of SPACES is a bar row, but parse_file() treated blank-LOOKING lines as the end of the
+  // result block, so those rows were dropped and the bar steps had 0 expected rows. DuckDB's
+  // ExtractExpectedResult ends the block only on a truly EMPTY line. Fixing that made test_bar
+  // parse as 40 steps instead of 50 (ten space-only lines had been read as skip directives),
+  // so the cumulative.json record for test_bar.test was corrected from 50 to 40 with the
+  // generator refusing a silent shrink; skip therefore moves 946 -> 936 without any judged step
+  // leaving the denominator. Before: pass 1083, unsupported 884. After: pass 1111,
+  // unsupported 856. mismatch stayed 0.
+  //
+  // THE MOVE TO 1124/1967 (pass 1124, mismatch 0, unsupported 843, skip 936) IS LIST_UNIQUE /
+  // ARRAY_UNIQUE: all 13 steps pass. It returns the number of DISTINCT non-NULL elements as
+  // BIGINT -- a NULL list answers NULL, empty and all-NULL lists answer 0, NULL elements never
+  // count, and distinctness is the engine's canonical value key, so NaN equals NaN and nested
+  // lists compare structurally. Before: pass 1111, unsupported 856. After: pass 1124,
+  // unsupported 843. mismatch stayed 0, skip did not move.
   inspect(
     report.passed,
     content=(
-      #|912
+      #|1124
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -265,13 +342,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|1055
+      #|843
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|946
+      #|936
     ),
   )
   println(
@@ -372,4 +449,45 @@ test "sqllogictest: BOOLEAN cells compare by value, not spelling" {
     report.samples[0],
     content="SELECT '1': row 1 column 1 expected true, got 1",
   )
+}
+
+///|
+/// "(empty)" in an expected row is SQLLogicTest's spelling of the empty string, because
+/// DuckDB's runner prints an empty result that way. It must compare equal to an engine ''.
+test "sqllogictest: an expected (empty) cell is the empty string" {
+  let report = SltReport::new()
+  let file : SltFile = {
+    name: "empty.test",
+    steps: [
+      Query("SELECT ''", "T", [["(empty)"]]),
+      Query("SELECT ''", "T", [[""]]),
+      Query("SELECT 'x'", "T", [["(empty)"]]),
+    ],
+  }
+  run_slt_file(file, report)
+  inspect(report.passed, content="2")
+  inspect(report.mismatched, content="1")
+}
+
+///|
+/// SQLLogicTest compares a numeric result by VALUE when its text does not match, because
+/// DuckDB's runner casts both sides to the column's type (test/sqlite/result_helper.cpp,
+/// CompareValues). The jaccard files write integral results as "1" while CAST(double AS VARCHAR)
+/// is "1.0"; without this rule every integral jaccard step would be a false mismatch.
+test "sqllogictest: numeric cells compare by value when the text differs" {
+  let report = SltReport::new()
+  let file : SltFile = {
+    name: "numeric.test",
+    steps: [
+      // 1.0 renders as "1.0" but equals the expected "1".
+      Query("SELECT 1.0", "I", [["1"]]),
+      // Not numerically equal: still a mismatch.
+      Query("SELECT 0.5", "I", [["1"]]),
+      // A VARCHAR cell is not numeric: "1" and "1.0" stay different text.
+      Query("SELECT '1'", "I", [["1.0"]]),
+    ],
+  }
+  run_slt_file(file, report)
+  inspect(report.passed, content="1")
+  inspect(report.mismatched, content="2")
 }

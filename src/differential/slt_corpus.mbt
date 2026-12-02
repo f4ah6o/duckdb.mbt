@@ -3175,28 +3175,46 @@ pub fn slt_files() -> Array[SltFile] {
     {
       name: "test_bar.test",
       steps: [
-        Query("select bar(x * x, 0, 100) from range(0, 11) t(x)", "I", []),
-        Skipped("▊"),
-        Skipped("███▏"),
-        Skipped("███████▏"),
-        Skipped("████████████▊"),
-        Skipped("████████████████████"),
-        Skipped(
-          "████████████████████████████▊",
-        ),
-        Skipped(
-          "███████████████████████████████████████▏",
-        ),
-        Skipped(
-          "███████████████████████████████████████████████████▏",
-        ),
-        Skipped(
-          "████████████████████████████████████████████████████████████████▊",
-        ),
-        Skipped(
-          "████████████████████████████████████████████████████████████████████████████████",
-        ),
-        Query("select bar(9, 10, 20)", "I", []),
+        Query("select bar(x * x, 0, 100) from range(0, 11) t(x)", "I", [
+          [
+            "                                                                                ",
+          ],
+          [
+            "▊                                                                               ",
+          ],
+          [
+            "███▏                                                                            ",
+          ],
+          [
+            "███████▏                                                                        ",
+          ],
+          [
+            "████████████▊                                                                   ",
+          ],
+          [
+            "████████████████████                                                            ",
+          ],
+          [
+            "████████████████████████████▊                                                   ",
+          ],
+          [
+            "███████████████████████████████████████▏                                        ",
+          ],
+          [
+            "███████████████████████████████████████████████████▏                            ",
+          ],
+          [
+            "████████████████████████████████████████████████████████████████▊               ",
+          ],
+          [
+            "████████████████████████████████████████████████████████████████████████████████",
+          ],
+        ]),
+        Query("select bar(9, 10, 20)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
         Query("select bar(120, -10, 100, 10)", "I", [
           ["██████████"],
         ]),
@@ -3205,28 +3223,60 @@ pub fn slt_files() -> Array[SltFile] {
             "████████████████████████████████████████████████████████████████████████████████",
           ],
         ]),
-        Query("select bar(100, 200, 0)", "I", []),
-        Query("select bar(-10, 20, 0)", "I", []),
-        Query("select bar('nan'::double, 0, 10)", "I", []),
+        Query("select bar(100, 200, 0)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
+        Query("select bar(-10, 20, 0)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
+        Query("select bar('nan'::double, 0, 10)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
         Query("select bar('infinity'::double, 0, 10)", "I", [
           [
             "████████████████████████████████████████████████████████████████████████████████",
           ],
         ]),
-        Query("select bar('-infinity'::double, 0, 10)", "I", []),
+        Query("select bar('-infinity'::double, 0, 10)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
         Query("select bar(null, 0, 10)", "I", [["NULL"]]),
-        Query("select bar(1, 'nan'::double, 10)", "I", []),
+        Query("select bar(1, 'nan'::double, 10)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
         StatementError("select bar(1, '-infinity'::double, 10)"),
         Skipped("----"),
-        Query("select bar(1, 'infinity'::double, 10)", "I", []),
+        Query("select bar(1, 'infinity'::double, 10)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
         Query("select bar(1, null, 10)", "I", [["NULL"]]),
-        Query("select bar(1, 0, 'nan'::double)", "I", []),
+        Query("select bar(1, 0, 'nan'::double)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
         Query("select bar(1, 0, '-infinity'::double)", "I", [
           [
             "████████████████████████████████████████████████████████████████████████████████",
           ],
         ]),
-        Query("select bar(1, 0, 'infinity'::double)", "I", []),
+        Query("select bar(1, 0, 'infinity'::double)", "I", [
+          [
+            "                                                                                ",
+          ],
+        ]),
         StatementError("select bar(1, 0, 10, 'nan'::double)"),
         Skipped("----"),
         StatementError("select bar(1, 0, 10, 'infinity'::double)"),
@@ -3235,13 +3285,13 @@ pub fn slt_files() -> Array[SltFile] {
         Skipped("----"),
         Query("select bar(1, 0, 10, 1000)", "I", [
           [
-            "████████████████████████████████████████████████████████████████████████████████████████████████████",
+            "████████████████████████████████████████████████████████████████████████████████████████████████████                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    ",
           ],
         ]),
         StatementError("select bar(1, 0, 10, 1001)"),
         Skipped("----"),
-        Query("select bar(1, 0, 10, 1)", "I", []),
-        Query("select bar(10, 10, 10, 10)", "I", []),
+        Query("select bar(1, 0, 10, 1)", "I", [[" "]]),
+        Query("select bar(10, 10, 10, 10)", "I", [["          "]]),
         StatementError("select bar(1, 0, 10, 0.99)"),
         Skipped("----"),
         Query("select bar(1, 0, 1, 1.125)", "I", [["█▏"]]),
@@ -3840,7 +3890,7 @@ pub fn slt_files() -> Array[SltFile] {
         Query(
           "SELECT format('{:04d}', 33), format('{} {:02d}:{:02d}:{:02d} {}', 'time', 12, 3, 16, 'AM'), format('{:10d}', 1992)",
           "TTT",
-          [["0033", "time 12:03:16 AM", "1992"]],
+          [["0033", "time 12:03:16 AM", "      1992"]],
         ),
         Query("SELECT format('{1} {1} {0} {0}', 1, 2)", "T", [["2 2 1 1"]]),
         Query("select format('{:x}', 123456789)", "I", [["75bcd15"]]),
@@ -5408,7 +5458,7 @@ pub fn slt_files() -> Array[SltFile] {
         Query(
           "SELECT printf('%04d', 33), printf('%s %02d:%02d:%02d %s', 'time', 12, 3, 16, 'AM'), printf('%10d', 1992)",
           "TTT",
-          [["0033", "time 12:03:16 AM", "1992"]],
+          [["0033", "time 12:03:16 AM", "      1992"]],
         ),
         Query(
           "SELECT printf('%hhd %hd %d %lld', 33::TINYINT, 12::SMALLINT, 40::INTEGER, 80::BIGINT)",
@@ -5486,7 +5536,7 @@ pub fn slt_files() -> Array[SltFile] {
         StatementError("SELECT printf('%c', i) FROM range(200, 300) t(i)"),
         Skipped("----"),
         Skipped("<REGEX>:Invalid"),
-        Query("SELECT printf('%*d', 5, 10)", "T", [["10"]]),
+        Query("SELECT printf('%*d', 5, 10)", "T", [["   10"]]),
         Query("SELECT printf('%.2f', 10.0::FLOAT), printf('%.4f', 0.5)", "TT", [
           ["10.00", "0.5000"],
         ]),
@@ -6454,7 +6504,7 @@ pub fn slt_files() -> Array[SltFile] {
           "TTTTTTT",
           [
             [
-              "(empty)", "Neither", "Leading", "Trailing", "Both", "NULL", "(empty)",
+              "(empty)", "Neither", "Leading", "Trailing   ", "Both ", "NULL", "(empty)",
             ],
           ],
         ),
@@ -6463,7 +6513,7 @@ pub fn slt_files() -> Array[SltFile] {
           "TTTTTTT",
           [
             [
-              "(empty)", "Neither", "Leading", "Trailing", "Both", "NULL", "(empty)",
+              "(empty)", "Neither", " Leading", "Trailing", " Both", "NULL", "(empty)",
             ],
           ],
         ),
@@ -6483,23 +6533,23 @@ pub fn slt_files() -> Array[SltFile] {
         Query("select LTRIM(a) FROM strings", "T", [
           ["(empty)"],
           ["Leading"],
-          ["Both"],
+          ["Both "],
           ["(empty)"],
         ]),
         Query("select LTRIM(b) FROM strings", "T", [
           ["Neither"],
           ["NULL"],
-          ["Trailing"],
+          ["Trailing   "],
           ["NULL"],
         ]),
         Query("select LTRIM(a) FROM strings WHERE b IS NOT NULL", "T", [
           ["(empty)"],
-          ["Both"],
+          ["Both "],
         ]),
         Query("select RTRIM(a) FROM strings", "T", [
           ["(empty)"],
-          ["Leading"],
-          ["Both"],
+          [" Leading"],
+          [" Both"],
           ["(empty)"],
         ]),
         Query("select RTRIM(b) FROM strings", "T", [
@@ -6510,7 +6560,7 @@ pub fn slt_files() -> Array[SltFile] {
         ]),
         Query("select RTRIM(a) FROM strings WHERE b IS NOT NULL", "T", [
           ["(empty)"],
-          ["Both"],
+          [" Both"],
         ]),
         Query(
           "select LTRIM('', 'ho'), LTRIM('hello', 'ho'), LTRIM('papapapa', 'pa'), LTRIM('blaHblabla', 'bla'), LTRIM('blabla', NULL), LTRIM(NULL, 'blabla'), LTRIM('blabla', '')",
