@@ -643,10 +643,31 @@ test "sqllogictest: ingested files are classified" {
   // at these numbers so that a future change which moves them has to say why. exec_wbtest.mbt
   // pins the atomicity directly (a failed INSERT leaves the table byte-identical, a failed
   // CREATE OR REPLACE leaves the old table in place), which is where the behaviour is verified.
+  //
+  // The move to pass 2030, mismatch 0, unsupported 448, skip 1103 (judged 2478, total 3581
+  // unchanged) is the PATH FAMILY: parse_path, parse_filename, parse_dirname, parse_dirpath and
+  // path_join, 94 previously-refused steps in parse_path.test and path_join.test, all passing
+  // with mismatch still 0. The rules are transcribed from the pinned oracle's own source
+  // (extension/core_functions/scalar/string/parse_path.cpp and src/common/path.cpp) and the
+  // function is pinned case by case in path_wbtest.mbt against recorded 2.0.1 output.
+  //
+  // JUDGED fell by 26 in the same change, and that is a HARNESS correction rather than a
+  // relaxed test. `require windows` in parse_path_windows.test asserts OPPOSITE answers to
+  // parse_path.test (`require notwindows`) for the same `system` separator, because `system` is
+  // the FILE SYSTEM's separator; exactly one of the two can hold on a given platform, so judging
+  // both forces at least four rows to be mismatches no implementation can avoid. DuckDB's own
+  // runner aborts the rest of a file at an unmet `require` (test/sqlite/sqllogic_test_runner.cpp),
+  // and the generator now does the same (unmet_require in scripts/generate_slt_corpus.py) while
+  // KEEPING every step as a counted SKIP, so the file's 35 steps are still all present and
+  // cumulative.json is untouched. Before/after, measured one at a time: implement the family
+  // alone = pass 1940 -> 2052, unsupported 564 -> 448, mismatch 0 -> 4 (the four `system` rows
+  // of the Windows-only file); then skip the unmet-require file = pass 2052 -> 2030, skip
+  // 1077 -> 1103, mismatch 4 -> 0. The 22 refusals that left the unsupported column with those
+  // 4 passing statement-error steps are exactly the steps the unattainable file owned.
   inspect(
     report.passed,
     content=(
-      #|1940
+      #|2030
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -666,13 +687,13 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|564
+      #|448
     ),
   )
   inspect(
     report.skipped,
     content=(
-      #|1077
+      #|1103
     ),
   )
   println(

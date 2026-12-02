@@ -20,11 +20,10 @@ fn missing_scalar_feature(name : String) -> String {
     "printf" | "format" => "scalar function: printf/format"
     "trim" | "ltrim" | "rtrim" | "lpad" | "rpad" | "translate" =>
       "scalar function: trim/pad/translate"
-    "parse_path"
-    | "parse_filename"
-    | "parse_dirname"
-    | "parse_dirpath"
-    | "path_join" => "scalar function: path parsing"
+    // The path-parsing family (parse_path, parse_filename, parse_dirname, parse_dirpath,
+    // path_join) used to be this map's biggest row, 116 cases. It has an implementation now
+    // (path_functions.mbt), so it is not a missing capability and its row is gone rather than
+    // left claiming one.
     "regexp_extract"
     | "regexp_replace"
     | "regexp_matches"
@@ -65,16 +64,9 @@ fn missing_scalar_feature(name : String) -> String {
 /// "write the function body" say what is actually absent.
 fn missing_scalar_detail(name : String) -> String {
   match name {
-    // Oracle-checked against 2.0.1, which corrects an earlier note here: parse_path returns
-    // VARCHAR[] (a LIST of path components -- `SELECT parse_path('/a/b.csv')` is `[/, a, b.csv]`),
-    // and parse_filename/parse_dirname/parse_dirpath return VARCHAR. The missing capability is
-    // therefore NOT a STRUCT type; it is the path-splitting rules themselves (the
-    // system/forward_slash/backslash/both_slash separator sets, the Windows-vs-POSIX default,
-    // and filename trimming).
-    "parse_path" | "parse_filename" | "parse_dirname" | "parse_dirpath" =>
-      name +
-      " needs the path-splitting rules (separator sets, the platform default, filename" +
-      " trimming); its result types are LIST(VARCHAR) and VARCHAR, which this engine has"
+    // The path family's note moved with its implementation: parse_path returns VARCHAR[] (a LIST
+    // of components -- SELECT parse_path('/a/b.csv') is [/, a, b.csv]) and the other four return
+    // VARCHAR, which is what path_functions.mbt now produces.
     "regexp_extract"
     | "regexp_replace"
     | "regexp_matches"
@@ -766,6 +758,63 @@ pub fn scalar_type(
       }
       arg_types[0]
     }
+    // parse_path(path[, separator]) -> VARCHAR[]. The separator option is one of system,
+    // forward_slash, backslash and both_slash; anything else (NULL, '', '@') means both_slash.
+    "parse_path" => {
+      path_require_arity(name, arity, 1, 2)
+      path_require_varchar(arg_types[0], name, 1)
+      if arity == 2 {
+        path_require_varchar(arg_types[1], name, 2)
+      }
+      List(Varchar)
+    }
+    // parse_filename has four overloads: (path), (path, separator), (path, trim_extension) and
+    // (path, trim_extension, separator). Which one a TWO-argument call means is decided by the
+    // second argument's TYPE, exactly as DuckDB's overload resolution decides it: a BOOLEAN is
+    // trim_extension, a VARCHAR is the separator.
+    "parse_filename" => {
+      path_require_arity(name, arity, 1, 3)
+      path_require_varchar(arg_types[0], name, 1)
+      if arity >= 2 {
+        match arg_types[1] {
+          Boolean | Varchar | Null | Unknown => ()
+          other =>
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "': argument 2 is " +
+                other.sql_name() +
+                ", and parse_filename takes a BOOLEAN trim_extension or a VARCHAR separator",
+            )
+        }
+      }
+      if arity == 3 {
+        path_require_varchar(arg_types[2], name, 3)
+      }
+      Varchar
+    }
+    // parse_dirname and parse_dirpath take (path) or (path, separator); a BOOLEAN second
+    // argument has no overload (oracle-checked: a binder error, not a coercion).
+    "parse_dirname" | "parse_dirpath" => {
+      path_require_arity(name, arity, 1, 2)
+      path_require_varchar(arg_types[0], name, 1)
+      if arity == 2 {
+        path_require_varchar(arg_types[1], name, 2)
+      }
+      Varchar
+    }
+    // path_join is variadic over VARCHAR and takes at least one path.
+    "path_join" => {
+      if arity < 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'path_join'",
+        )
+      }
+      for i = 0; i < arity; i = i + 1 {
+        path_require_varchar(arg_types[i], name, i + 1)
+      }
+      Varchar
+    }
     other =>
       raise EngineError::NotSupported(
         feature=missing_scalar_feature(other),
@@ -1153,6 +1202,11 @@ fn scalar_apply_typed(
         detail=name +
           " is stateful and is resolved during binding, not by this registry",
       )
+    "parse_path" => parse_path_value(args)
+    "parse_filename" => parse_filename_value(args)
+    "parse_dirname" => parse_dirname_value(args)
+    "parse_dirpath" => parse_dirpath_value(args)
+    "path_join" => path_join_value(args)
     other =>
       raise EngineError::NotSupported(
         feature=missing_scalar_feature(other),
