@@ -1,22 +1,49 @@
 ///|
-/// Numeric promotion for two types, following DuckDB's widening order for the
-/// supported subset.
+/// True for the floating types, which absorb every other numeric.
+pub fn LogicalType::is_floating(self : LogicalType) -> Bool {
+  match self {
+    Float => true
+    Double => true
+    _ => false
+  }
+}
+
+///|
+/// Numeric promotion for two types, following DuckDB's widening order.
+///
+/// The wide and scaled types are resolved first. Leaving them to `numeric_rank` was a real
+/// defect: `promote_numeric(HugeInt, Integer)` returned `Integer`, so `SUM(BIGINT) + 1` was
+/// typed 32-bit, and a decimal met an integer and lost its scale.
 fn promote_numeric(left : LogicalType, right : LogicalType) -> LogicalType {
-  let a = left.numeric_rank()
-  let b = right.numeric_rank()
-  let rank = if a > b { a } else { b }
-  if rank <= 0 {
-    TinyInt
-  } else if rank == 1 {
-    SmallInt
-  } else if rank == 2 {
-    Integer
-  } else if rank == 3 {
-    BigInt
-  } else if rank == 4 {
-    Float
-  } else {
-    Double
+  if left.is_floating() || right.is_floating() {
+    let a = left.numeric_rank()
+    let b = right.numeric_rank()
+    return if a >= b { left } else { right }
+  }
+  match (left, right) {
+    (Decimal(_, s1), Decimal(_, s2)) => if s1 >= s2 { left } else { right }
+    (Decimal(_, _), _) => left
+    (_, Decimal(_, _)) => right
+    (HugeInt, _) => HugeInt
+    (_, HugeInt) => HugeInt
+    _ => {
+      let a = left.numeric_rank()
+      let b = right.numeric_rank()
+      let rank = if a > b { a } else { b }
+      if rank <= 0 {
+        TinyInt
+      } else if rank == 1 {
+        SmallInt
+      } else if rank == 2 {
+        Integer
+      } else if rank == 3 {
+        BigInt
+      } else if rank == 4 {
+        Float
+      } else {
+        Double
+      }
+    }
   }
 }
 

@@ -166,3 +166,35 @@ test "optimizer: limit is pushed below the projection" {
     _ => fail("not a select")
   }
 }
+
+///|
+/// Numeric promotion must not narrow a wide or scaled type.
+///
+/// `numeric_rank` covers only TinyInt..Double and returns -1 for the rest, so the rank ladder
+/// resolved `promote_numeric(HugeInt, Integer)` to `Integer` and a decimal met an integer and
+/// lost its scale. Both were live defects that no test noticed, which is why these assertions
+/// exist rather than trusting the shape of the code.
+test "promotion: wide and scaled types are not narrowed" {
+  inspect(promote_numeric(HugeInt, Integer).sql_name(), content="HUGEINT")
+  inspect(promote_numeric(Integer, HugeInt).sql_name(), content="HUGEINT")
+  inspect(promote_numeric(HugeInt, BigInt).sql_name(), content="HUGEINT")
+  inspect(
+    promote_numeric(Decimal(10, 2), Integer).sql_name(),
+    content="DECIMAL(10,2)",
+  )
+  inspect(
+    promote_numeric(Integer, Decimal(10, 2)).sql_name(),
+    content="DECIMAL(10,2)",
+  )
+  // Floating point absorbs width and scale, as DuckDB does.
+  inspect(promote_numeric(HugeInt, Double).sql_name(), content="DOUBLE")
+  inspect(promote_numeric(Decimal(10, 2), Float).sql_name(), content="FLOAT")
+  // Two decimals keep the wider scale.
+  inspect(
+    promote_numeric(Decimal(10, 2), Decimal(12, 4)).sql_name(),
+    content="DECIMAL(12,4)",
+  )
+  // The ordinary ladder is unchanged.
+  inspect(promote_numeric(Integer, BigInt).sql_name(), content="BIGINT")
+  inspect(promote_numeric(SmallInt, Integer).sql_name(), content="INTEGER")
+}
