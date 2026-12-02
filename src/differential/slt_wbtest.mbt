@@ -30,12 +30,14 @@ test "sqllogictest: ingested files are classified" {
     println("SLTMISMATCH " + sample)
   }
   // Guards. These numbers are the point: the hand-written corpus says 61/61, and DuckDB's own
-  // test files say 27/53. The gap is the honest measure of what is not implemented, and any
-  // change to it has to be deliberate.
+  // test files say 65 of 161 judged. The gap is the honest measure of what is not implemented,
+  // and any change to it has to be deliberate. The move from 58/154 to 65/161 is the sequence
+  // work: `CREATE SEQUENCE` now passes and stops diverging, which makes the steps after it
+  // judgeable until the next unimplemented statement (an INTERVAL column type).
   inspect(
     report.passed,
     content=(
-      #|58
+      #|65
     ),
   )
   inspect(
@@ -53,7 +55,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.skipped,
     content=(
-      #|103
+      #|96
     ),
   )
   println(

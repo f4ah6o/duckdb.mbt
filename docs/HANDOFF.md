@@ -289,8 +289,10 @@ constructs the engine still lacks. Before starting the next function, ask which 
 | Item | Size | Note |
 |---|---|---|
 | `approx_top_k` | large | needs an `ORDER BY` inside the call; `arg_max`/`arg_min` landed on the two-argument route |
-| `CREATE SEQUENCE` + `nextval` | medium | 31 skips; `nextval` is per-row stateful, the registry is pure |
 | `GROUP BY <expr>` | medium | planner work, not a function |
+
+**Update:** `CREATE SEQUENCE` + `nextval`/`currval` landed without threading a context; see the
+note under "The context-threading change cannot land on its own".
 
 ## The remaining three items are one architectural gap, not three features
 
@@ -377,6 +379,25 @@ one and conclude the gate is in the way, when the gate is correctly insisting th
 exists only when something uses it.
 
 Same for the database handle that `nextval` needs: it lands with `nextval`, not before.
+
+**Update:** `CREATE SEQUENCE` + `nextval`/`currval` landed without a database handle reaching
+the evaluator. The catalog entry (`Sequence`, carrying `mut last_value`) lives on `Database`;
+`plan_select` and the reference path run a resolution pass that replaces `nextval('name')` with
+`Expr::SequenceCall(sequence, advance)`, so the bound node carries the object it must advance
+and `eval_bound` still takes only `(relation, expr)`. Nothing was threaded into
+`eval_aggregate` for this, and the scalar registry stays pure: it now refuses `nextval` and
+`currval` by name instead of reporting them as unknown functions.
+
+Two execution decisions changed with it. A sequence advances once per *evaluated* row, so an
+expression containing one is volatile: the optimizer no longer pushes a LIMIT below a projection
+that advances a sequence, and the bounded executor reads a filter's whole input instead of
+re-reading overlapping prefixes. Both rewrites are invisible for pure expressions and would have
+made the optimized and unoptimized plans disagree about the state they leave behind.
+
+Effect on the numbers: judged 154 -> 161, pass 58 -> 65, skip 103 -> 96. The 31 steps that were
+skipped after `CREATE SEQUENCE seq;` are now judgeable until `CREATE TABLE intervals(itvl
+INTERVAL)` diverges, which accounts for 24 of them; the other 7 pass. The refusal list lost
+`parse: expected TABLE` and gained `parse: unknown type name 'INTERVAL'`.
 
 ## Do these next, in this order
 

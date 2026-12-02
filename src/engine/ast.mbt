@@ -87,6 +87,12 @@ pub(all) enum Expr {
   /// An aggregate call. `arg` is `None` only for `COUNT(*)`; `extra` is the second
   /// argument of a two-argument aggregate (`arg_max`/`arg_min`) and is `None` otherwise.
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool)
+  /// A sequence call resolved against the catalog: `nextval('name')` when `advance` is true,
+  /// `currval('name')` when it is false.
+  ///
+  /// The catalog entry is carried, not its value: a sequence advances once per evaluated row and
+  /// the next statement must see that advance, so a copy would be a different sequence.
+  SequenceCall(sequence~ : Sequence, advance~ : Bool)
 }
 
 ///|
@@ -163,4 +169,6 @@ pub(all) enum Statement {
   DropTable(name~ : String, if_exists~ : Bool)
   /// INSERT INTO ... VALUES ....
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
+  /// CREATE SEQUENCE.
+  CreateSequence(name~ : String)
 }

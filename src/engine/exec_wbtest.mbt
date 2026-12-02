@@ -443,15 +443,117 @@ test "timestamp literal accepts date-only and one-digit hour" {
 }
 
 ///|
-/// `CREATE SEQUENCE` and `nextval` are not implemented, and that must stay an explicit refusal.
+/// `CREATE SEQUENCE` and the sequence functions are real state, not a per-call guess.
 ///
-/// Same reasoning as the `arg_max` guard: `nextval` is stateful per row and the scalar registry is
-/// pure, so a partial implementation would be tempting and wrong. When this starts failing because
-/// the feature works, replace it with a real assertion rather than relaxing it.
-test "create sequence and nextval are refused rather than answered wrongly" {
+/// This replaces the explicit-refusal test, as its comment instructed. The coverage is the state
+/// itself: the same name returns 1 then 2, `currval` reports without advancing, one evaluation per
+/// row advances once, and every form the engine does not implement -- an unknown name, a name that
+/// is a table, a non-literal name, a wrong arity, an option clause, a duplicate name -- raises
+/// instead of answering with a plausible number.
+test "create sequence and nextval advance real state" {
   let db = Database::new()
+  ignore(run(db, "create sequence s"))
+  inspect(text_of(run(db, "select nextval('s')")), content="1")
+  inspect(text_of(run(db, "select nextval('s')")), content="2")
+  // currval neither advances nor invents: it is the last value nextval produced.
+  inspect(text_of(run(db, "select currval('s')")), content="2")
+  inspect(text_of(run(db, "select currval('s')")), content="2")
+  inspect(text_of(run(db, "select nextval('s')")), content="3")
+  // One evaluation per row: a five-row projection produces five consecutive values.
+  ignore(run(db, "create table t(i integer)"))
+  ignore(run(db, "insert into t values (1), (2), (3), (4), (5)"))
+  inspect(
+    text_of(run(db, "select nextval('s') from t order by i")),
+    content="4 ; 5 ; 6 ; 7 ; 8",
+  )
+  inspect(text_of(run(db, "select currval('s')")), content="8")
+  // A sequence belongs to its database, not to the process.
+  let other = Database::new()
+  ignore(run(other, "create sequence s"))
+  inspect(text_of(run(other, "select nextval('s')")), content="1")
+  inspect(text_of(run(db, "select nextval('s')")), content="9")
+  // `nextval` inside an aggregate argument advances once per row it is evaluated over.
+  ignore(run(other, "create sequence a"))
+  inspect(text_of(run(other, "select avg(nextval('a'))")), content="1")
+  inspect(text_of(run(other, "select avg(nextval('a'))")), content="2")
+  // The reference path is the witness route for the plan, so it must read the same state rather
+  // than refusing the query or inventing a number of its own.
+  let witness = Database::new()
+  ignore(run(witness, "create sequence w"))
+  match witness.execute_reference("select nextval('w')") {
+    Ok(output) => inspect(text_of(output), content="1")
+    Err(error) => fail("the reference path refused nextval: " + error.message())
+  }
+  match witness.execute_reference("select currval('w')") {
+    Ok(output) => inspect(text_of(output), content="1")
+    Err(error) => fail("the reference path refused currval: " + error.message())
+  }
+  // The optimizer and the bounded executor must not change how many rows a volatile item sees.
+  // Both configurations are separate databases here, so their sequence state is comparable; the
+  // assertions are on the state left behind, which is where a rewrite mismatch would hide.
+  let optimized = Database::new()
+  ignore(run(optimized, "create sequence o"))
+  ignore(run(optimized, "create table n(i integer)"))
+  ignore(run(optimized, "insert into n values (1), (2), (3), (4)"))
+  let plain = Database::with_optimizer(Database::new(), false)
+  ignore(run(plain, "create sequence o"))
+  ignore(run(plain, "create table n(i integer)"))
+  ignore(run(plain, "insert into n values (1), (2), (3), (4)"))
+  let limited = "select nextval('o') from n limit 2"
+  inspect(text_of(run(optimized, limited)), content="1 ; 2")
+  inspect(text_of(run(plain, limited)), content="1 ; 2")
+  // A LIMIT over a projection evaluates only the rows it emits: the projection sits below the
+  // limit in both configurations, so both leave the sequence at 2.
+  inspect(text_of(run(optimized, "select currval('o')")), content="2")
+  inspect(text_of(run(plain, "select currval('o')")), content="2")
+  // A blocking operator below the projection makes the projection see every sorted row. The
+  // optimizer must not move the limit under the projection here: that would advance the sequence
+  // twice instead of once per row the unrewritten plan evaluates.
+  let ordered = "select nextval('o') from n order by i limit 2"
+  inspect(text_of(run(optimized, ordered)), content="3 ; 4")
+  inspect(text_of(run(plain, ordered)), content="3 ; 4")
+  inspect(text_of(run(optimized, "select currval('o')")), content="6")
+  inspect(text_of(run(plain, "select currval('o')")), content="6")
+  // A volatile WHERE predicate under a LIMIT must be evaluated once per input row, not once per
+  // prefix the bounded executor happens to read.
+  let filtered = "select i from n where nextval('o') = 7 limit 1"
+  inspect(text_of(run(optimized, filtered)), content="1")
+  inspect(text_of(run(plain, filtered)), content="1")
+  inspect(text_of(run(optimized, "select currval('o')")), content="10")
+  inspect(text_of(run(plain, "select currval('o')")), content="10")
+  // An unknown name and a name that is a table are catalog errors, never a value.
+  match db.execute("select nextval('missing')") {
+    Ok(_) => fail("nextval on an unknown name must not answer")
+    Err(error) => inspect(error.category() is Catalog, content="true")
+  }
+  match db.execute("select nextval('t')") {
+    Ok(_) => fail("nextval on a table must not answer")
+    Err(error) => inspect(error.category() is Catalog, content="true")
+  }
+  // A name computed per row cannot be resolved before execution, so it is refused explicitly.
+  match db.execute("select nextval(1)") {
+    Ok(_) => fail("nextval on a non-literal name must not answer")
+    Err(error) => inspect(error.category() is Binder, content="true")
+  }
+  match db.execute("select nextval('s', 2)") {
+    Ok(_) => fail("nextval with two arguments must not answer")
+    Err(error) => inspect(error.category() is Binder, content="true")
+  }
+  // A sequence that never produced a value has no current value; 0 would be a guess.
+  ignore(run(other, "create sequence fresh"))
+  match other.execute("select currval('fresh')") {
+    Ok(_) => fail("currval before nextval must not answer")
+    Err(error) => inspect(error.category() is Catalog, content="true")
+  }
+  // Options are refused rather than parsed and ignored: a sequence that starts at 1 when the
+  // statement asked for 10 is a plausible number with no basis.
+  match db.execute("create sequence g start with 10") {
+    Ok(_) => fail("CREATE SEQUENCE options must not be ignored")
+    Err(error) => inspect(error.category() is NotSupported, content="true")
+  }
+  // Registering the same name twice is a catalog error, not a silent reuse.
   match db.execute("create sequence s") {
-    Ok(_) => fail("create sequence must not be accepted yet")
-    Err(_) => ()
+    Ok(_) => fail("a duplicate sequence name must not be accepted")
+    Err(error) => inspect(error.category() is Catalog, content="true")
   }
 }

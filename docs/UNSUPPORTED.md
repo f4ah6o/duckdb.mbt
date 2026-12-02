@@ -8,7 +8,7 @@ by how many judged steps implementing it would unblock, which is the only rankin
 can actually justify.
 
 ```
-SQLLOGICTEST judged=154 pass=58 mismatch=4 unsupported=92 skip=103
+SQLLOGICTEST judged=161 pass=65 mismatch=4 unsupported=92 skip=96
 ```
 
 | Feature | Steps refused | Representative statement |
@@ -26,12 +26,12 @@ SQLLOGICTEST judged=154 pass=58 mismatch=4 unsupported=92 skip=103
 | `parse: malformed date or timestamp literal '2024-06-21 15:00:00.123456'` | 1 | `select equi_width_bins(timestamp '2024-06-21 15:00:00.123456', timestamp '2024-06-21 15:00:00.123458', 10, true);` |
 | `parse: malformed date or timestamp literal '2000-01-01 00:00:00.000001'` | 1 | `SELECT equi_width_bins(TIMESTAMP '2000-01-01', TIMESTAMP '2000-01-01 00:00:00.000001', 1000000, false)` |
 | `CASE branches of different types` | 1 | `CREATE TABLE count_validity AS SELECT i,        CASE            WHEN i < 64 THEN i            WHEN i < 128 THEN NULL            WHEN i % 2 = 0 THEN i           ` |
-| `parse: expected TABLE` | 1 | `CREATE SEQUENCE seq;` |
+| `parse: unknown type name 'INTERVAL'` | 1 | `CREATE TABLE intervals(itvl INTERVAL)` |
 | `range()` | 1 | `INSERT INTO integers SELECT * FROM range(0, -1000, -1);` |
 
 ## How to read this
 
-judged=154, of which 92 were refused. 103 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
+judged=161, of which 92 were refused. 96 steps were skipped because this harness does not implement the directive or the query type they need — they are not evidence in either direction and are
 excluded from the ratio, not hidden inside it.
 
 A large `parser` cluster usually means one missing construct, not ninety separate gaps: several
