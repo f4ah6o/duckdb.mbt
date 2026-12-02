@@ -190,6 +190,28 @@ pub fn scalar_type(
       }
       BigInt
     }
+    // `printf` and `format` take a format string and any number of arguments. DuckDB binds
+    // the first parameter as VARCHAR and refuses a call whose first argument is not
+    // implicitly castable to it, so the same rule is stated here rather than discovered
+    // during evaluation.
+    "printf" | "format" =>
+      if arity < 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "()'",
+        )
+      } else {
+        match arg_types[0] {
+          Varchar | Null => Varchar
+          _ =>
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(...)': the first argument must be VARCHAR",
+            )
+        }
+      }
     // `list_sort(list)` sorts the elements of a LIST and keeps its type: the result is the same
     // LIST type the argument had, so `list_sort([3,1])` is still `INTEGER[]`.
     "list_sort" => {
@@ -662,6 +684,40 @@ fn scalar_apply_typed(
         }
       }
       out
+    }
+    // `printf`/`format`: a NULL format string or NULL argument yields NULL, which is DuckDB's
+    // rule (`PrintfFunction` writes NULL when any argument slot is invalid) and the reason
+    // `format('{}', NULL)` is SQL NULL rather than the text 'NULL'.
+    "printf" | "format" => {
+      let mut any_null = false
+      for value in args {
+        if value.is_null() {
+          any_null = true
+        }
+      }
+      if any_null {
+        Scalar::Null
+      } else {
+        match args[0] {
+          String(text) => {
+            let rest : Array[Scalar] = []
+            let mut i = 1
+            while i < args.length() {
+              rest.push(args[i])
+              i = i + 1
+            }
+            if name.to_lower() == "printf" {
+              Scalar::String(printf_apply(text, rest))
+            } else {
+              Scalar::String(format_apply(text, rest))
+            }
+          }
+          _ =>
+            raise EngineError::Internal(
+              message=name + " was bound without a VARCHAR format string",
+            )
+        }
+      }
     }
     "nextval" | "currval" =>
       // Unreachable through the engine, which resolves these calls before evaluation; kept so a

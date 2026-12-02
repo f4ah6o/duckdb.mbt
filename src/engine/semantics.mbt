@@ -313,6 +313,15 @@ fn cast_to_float(value : Scalar) -> Scalar raise EngineError {
     Int(i) => Float(Float::from_double(i.to_double()))
     Float(x) => Float(x)
     Double(d) => Float(Float::from_double(d))
+    // DECIMAL to FLOAT is DECIMAL to DOUBLE followed by the narrowing, which is the same path
+    // the DOUBLE cast already takes. Without this arm `10.0::FLOAT` was an error, and a
+    // printf case that formats one could never be judged.
+    Decimal(unscaled, scale) =>
+      Float(
+        Float::from_double(
+          unscaled.to_double() / pow10_decimal(scale).to_double(),
+        ),
+      )
     String(s) =>
       match try_parse_double(s) {
         Some(v) => Float(Float::from_double(v))

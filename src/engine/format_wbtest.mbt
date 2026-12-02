@@ -1,0 +1,511 @@
+///|
+/// `printf`/`format` behaviour, pinned against the libduckdb 2.0.1 oracle.
+///
+/// Every expected string below came from the pinned library, not from reading the
+/// implementation. The cases are grouped by the rule they protect: the C-style grammar,
+/// integer conversion and grouping, float layouts and rounding, the brace grammar, and the
+/// refusals.
+
+///|
+/// Run `printf` and return the text, or `ERR` when it refuses.
+fn fmt_test_printf(format : String, args : Array[Scalar]) -> String {
+  printf_apply(format, args) catch {
+    _ => "ERR"
+  }
+}
+
+///|
+/// Run `format` and return the text, or `ERR` when it refuses.
+fn fmt_test_format(format : String, args : Array[Scalar]) -> String {
+  format_apply(format, args) catch {
+    _ => "ERR"
+  }
+}
+
+///|
+/// The text of a scalar result, or `ERR` when it is not one.
+fn fmt_scalar_text(value : Scalar) -> String {
+  match value {
+    String(text) => text
+    Null => "NULL"
+    _ => "ERR"
+  }
+}
+
+///|
+/// The C-style grammar: literals, `%%`, width, flags, precision, and argument order.
+test "format: printf grammar" {
+  inspect(fmt_test_printf("hello", []), content="hello")
+  inspect(fmt_test_printf("100%%", []), content="100%")
+  inspect(
+    fmt_test_printf("%s %02d:%02d:%02d %s", [
+      Scalar::String("time"),
+      Scalar::Int(12L),
+      Scalar::Int(3L),
+      Scalar::Int(16L),
+      Scalar::String("AM"),
+    ]),
+    content="time 12:03:16 AM",
+  )
+  inspect(fmt_test_printf("%5d|", [Scalar::Int(10L)]), content="   10|")
+  inspect(fmt_test_printf("%-5d|", [Scalar::Int(10L)]), content="10   |")
+  inspect(fmt_test_printf("%05d", [Scalar::Int(33L)]), content="00033")
+  inspect(fmt_test_printf("%+d", [Scalar::Int(33L)]), content="+33")
+  inspect(fmt_test_printf("% d", [Scalar::Int(33L)]), content=" 33")
+  inspect(fmt_test_printf("%05d", [Scalar::Int(-33L)]), content="-0033")
+  inspect(fmt_test_printf("%.5d", [Scalar::Int(-42L)]), content="-00042")
+  inspect(fmt_test_printf("%08.5d", [Scalar::Int(42L)]), content="00000042")
+  inspect(fmt_test_printf("%8.5d", [Scalar::Int(42L)]), content="   00042")
+  inspect(
+    fmt_test_printf("%*d", [Scalar::Int(5L), Scalar::Int(10L)]),
+    content="   10",
+  )
+  inspect(
+    fmt_test_printf("%*d", [Scalar::Int(-5L), Scalar::Int(10L)]),
+    content="10   ",
+  )
+  inspect(
+    fmt_test_printf("%3$s", [
+      Scalar::String("a"),
+      Scalar::String("b"),
+      Scalar::String("c"),
+    ]),
+    content="c",
+  )
+  // A trailing '%' is an error, and so is an unconsumed conversion character.
+  inspect(fmt_test_printf("%", []), content="ERR")
+  inspect(fmt_test_printf("%", [Scalar::Int(1L)]), content="ERR")
+}
+
+///|
+/// Integer conversions: signed decimal, unsigned bases, the alternate form, and grouping.
+test "format: printf integers" {
+  inspect(fmt_test_printf("%d", [Scalar::Int(33L)]), content="33")
+  inspect(fmt_test_printf("%d", [Scalar::Bool(true)]), content="1")
+  inspect(fmt_test_printf("%d", [Scalar::Bool(false)]), content="0")
+  inspect(
+    fmt_test_printf("%d %x %o %#x %#o", [
+      Scalar::Int(100L),
+      Scalar::Int(100L),
+      Scalar::Int(100L),
+      Scalar::Int(100L),
+      Scalar::Int(100L),
+    ]),
+    content="100 64 144 0x64 0144",
+  )
+  // A `%x` conversion is unsigned, so a negative argument prints its two's complement.
+  inspect(fmt_test_printf("%x", [Scalar::Int(-1L)]), content="ffffffffffffffff")
+  inspect(
+    fmt_test_printf("%u", [Scalar::Int(-1L)]),
+    content="18446744073709551615",
+  )
+  inspect(fmt_test_printf("%b", [Scalar::Int(100L)]), content="1100100")
+  inspect(fmt_test_printf("%#b", [Scalar::Int(5L)]), content="0b101")
+  inspect(fmt_test_printf("%#X", [Scalar::Int(255L)]), content="0XFF")
+  inspect(fmt_test_printf("%#o", [Scalar::Int(0L)]), content="0")
+  inspect(fmt_test_printf("%#x", [Scalar::Int(0L)]), content="0")
+  // Length modifiers truncate the argument before it is formatted.
+  inspect(fmt_test_printf("%hhd", [Scalar::Int(200L)]), content="-56")
+  inspect(fmt_test_printf("%hd", [Scalar::Int(40000L)]), content="-25536")
+  inspect(fmt_test_printf("%hhu", [Scalar::Int(200L)]), content="200")
+  inspect(
+    fmt_test_printf("%hhd %hd %d %lld", [
+      Scalar::Int(33L),
+      Scalar::Int(12L),
+      Scalar::Int(40L),
+      Scalar::Int(80L),
+    ]),
+    content="33 12 40 80",
+  )
+  inspect(fmt_test_printf("%Ld", [Scalar::Int(100L)]), content="100")
+  // Grouping, including DuckDB's `%.d` extension: an empty precision means a dot group.
+  inspect(
+    fmt_test_printf("%,d", [Scalar::Int(123456789L)]),
+    content="123,456,789",
+  )
+  inspect(
+    fmt_test_printf("%,d", [Scalar::Int(-1234567L)]),
+    content="-1,234,567",
+  )
+  inspect(
+    fmt_test_printf("%_d", [Scalar::Int(123456789L)]),
+    content="123_456_789",
+  )
+  inspect(
+    fmt_test_printf("%'d", [Scalar::Int(123456789L)]),
+    content="123'456'789",
+  )
+  inspect(
+    fmt_test_printf("%.d", [Scalar::Int(123456789L)]),
+    content="123.456.789",
+  )
+  inspect(
+    fmt_test_printf("%.0d", [Scalar::Int(123456789L)]),
+    content="123456789",
+  )
+  // A nonzero width ends the header, so a flag written after it is the conversion character.
+  inspect(fmt_test_printf("%08,d", [Scalar::Int(1234L)]), content="ERR")
+}
+
+///|
+/// HUGEINT keeps its 128 bits: decimal, hexadecimal, binary and grouping.
+test "format: printf HUGEINT" {
+  let big = @str.parse_bigint("120381902481294715712") catch {
+    _ => @big.BigInt::from_int(0)
+  }
+  inspect(
+    fmt_test_printf("%d", [Scalar::HugeInt(big)]),
+    content="120381902481294715712",
+  )
+  let negative = @str.parse_bigint("-170141183460469231731687303715884105728") catch {
+    _ => @big.BigInt::from_int(0)
+  }
+  inspect(
+    fmt_test_printf("%d", [Scalar::HugeInt(negative)]),
+    content="-170141183460469231731687303715884105728",
+  )
+  let minus_one = @big.BigInt::from_int(-1)
+  inspect(
+    fmt_test_printf("%x", [Scalar::HugeInt(minus_one)]),
+    content="ffffffffffffffffffffffffffffffff",
+  )
+  inspect(
+    fmt_test_printf("%o", [Scalar::HugeInt(minus_one)]),
+    content="3777777777777777777777777777777777777777777",
+  )
+  inspect(
+    fmt_test_printf("%b", [Scalar::HugeInt(minus_one)]),
+    content="11111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111111",
+  )
+  inspect(
+    fmt_test_printf("%,d", [Scalar::HugeInt(big)]),
+    content="120,381,902,481,294,715,712",
+  )
+  inspect(fmt_test_printf("%.d", [Scalar::HugeInt(minus_one)]), content="-1")
+}
+
+///|
+/// Float layouts: fixed, exponent, general, half-to-even rounding, and sign handling.
+test "format: printf floats" {
+  inspect(fmt_test_printf("%f", [Scalar::Double(2.0)]), content="2.000000")
+  inspect(fmt_test_printf("%e", [Scalar::Double(2.0)]), content="2.000000e+00")
+  inspect(fmt_test_printf("%g", [Scalar::Double(2.0)]), content="2")
+  inspect(fmt_test_printf("%.2f", [Scalar::Double(10.0)]), content="10.00")
+  inspect(fmt_test_printf("%.4f", [Scalar::Double(0.5)]), content="0.5000")
+  inspect(fmt_test_printf("%4.2f", [Scalar::Double(3.1416)]), content="3.14")
+  inspect(fmt_test_printf("%+.0e", [Scalar::Double(3.1416)]), content="+3e+00")
+  inspect(
+    fmt_test_printf("%E", [Scalar::Double(3.1416)]),
+    content="3.141600E+00",
+  )
+  // Round half to even on the exact binary value.
+  inspect(fmt_test_printf("%.0f", [Scalar::Double(2.5)]), content="2")
+  inspect(fmt_test_printf("%.0f", [Scalar::Double(3.5)]), content="4")
+  inspect(fmt_test_printf("%.0f", [Scalar::Double(0.5)]), content="0")
+  inspect(fmt_test_printf("%.0f", [Scalar::Double(-0.5)]), content="-0")
+  // The exact decimal expansion, not an approximation through the shortest text.
+  inspect(
+    fmt_test_printf("%.20f", [Scalar::Double(0.1)]),
+    content="0.10000000000000000555",
+  )
+  inspect(
+    fmt_test_printf("%.17g", [Scalar::Double(0.1)]),
+    content="0.10000000000000001",
+  )
+  inspect(
+    fmt_test_printf("%g", [Scalar::Double(1234567890.0)]),
+    content="1.23457e+09",
+  )
+  inspect(
+    fmt_test_printf("%.10g", [Scalar::Double(1234567890.0)]),
+    content="1234567890",
+  )
+  inspect(
+    fmt_test_printf("%08.3f", [Scalar::Double(3.14159)]),
+    content="0003.142",
+  )
+  inspect(
+    fmt_test_printf("%+08.3f", [Scalar::Double(3.14159)]),
+    content="+003.142",
+  )
+  inspect(
+    fmt_test_printf("%08.3f", [Scalar::Double(-3.14159)]),
+    content="-003.142",
+  )
+  inspect(fmt_test_printf("%#.0f", [Scalar::Double(1.0)]), content="1.")
+  inspect(fmt_test_printf("%#g", [Scalar::Double(3.0)]), content="3.00000")
+  inspect(fmt_test_printf("%f", [Scalar::Double(0.0)]), content="0.000000")
+  inspect(fmt_test_printf("%e", [Scalar::Double(0.0)]), content="0.000000e+00")
+  inspect(fmt_test_printf("%g", [Scalar::Double(0.0)]), content="0")
+  inspect(fmt_test_printf("%f", [Scalar::Double(1.0 / 0.0)]), content="inf")
+  inspect(fmt_test_printf("%F", [Scalar::Double(0.0 / 0.0)]), content="NAN")
+  // A DECIMAL is cast to DOUBLE first, exactly as the oracle resolves the argument.
+  inspect(
+    fmt_test_printf("%.3f", [Scalar::Decimal(@big.BigInt::from_int(1234), 3)]),
+    content="1.234",
+  )
+  // A grouped integer conversion ignores the conversion character.
+  inspect(fmt_test_printf("%,.3g", [Scalar::Int(-5L)]), content="-005")
+  inspect(fmt_test_printf("%,.0a", [Scalar::Int(-5L)]), content="-5")
+  // The thousand separator also switches the decimal point away from '.'.
+  inspect(
+    fmt_test_printf("%,.3f", [Scalar::Double(123456.789)]),
+    content="123,456.789",
+  )
+  inspect(fmt_test_printf("%c", [Scalar::Int(65L)]), content="A")
+  inspect(fmt_test_printf("%c", [Scalar::Int(321L)]), content="A")
+  inspect(fmt_test_printf("%5c|", [Scalar::Int(65L)]), content="    A|")
+  // A single byte above 0x7F is not valid UTF-8, so `%c` refuses it.
+  inspect(fmt_test_printf("%c", [Scalar::Int(255L)]), content="ERR")
+}
+
+///|
+/// Padding around values that are not finite, and around strings.
+test "format: non-finite and string padding" {
+  // A non-finite value is padded before fmt adjusts alignment, so a zero flag pads on the
+  // right rather than between a sign and the word.
+  inspect(
+    fmt_test_printf("%8f|", [Scalar::Double(1.0 / 0.0)]),
+    content="     inf|",
+  )
+  inspect(
+    fmt_test_printf("%-8f|", [Scalar::Double(1.0 / 0.0)]),
+    content="inf     |",
+  )
+  inspect(
+    fmt_test_printf("%08f|", [Scalar::Double(0.0 / 0.0)]),
+    content="nan00000|",
+  )
+  inspect(
+    fmt_test_printf("%+8f|", [Scalar::Double(1.0 / 0.0)]),
+    content="    +inf|",
+  )
+  inspect(
+    fmt_test_format("{:8}|", [Scalar::Double(1.0 / 0.0)]),
+    content="inf     |",
+  )
+  inspect(
+    fmt_test_format("{:>8}|", [Scalar::Double(1.0 / 0.0)]),
+    content="     inf|",
+  )
+  inspect(
+    fmt_test_format("{:08}|", [Scalar::Double(0.0 / 0.0)]),
+    content="nan00000|",
+  )
+  // Strings right-align in printf and left-align in format; precision truncates by code
+  // point.
+  inspect(fmt_test_printf("%5s", [Scalar::String("a")]), content="    a")
+  inspect(fmt_test_printf("%-5s|", [Scalar::String("a")]), content="a    |")
+  inspect(fmt_test_printf("%.0s|", [Scalar::String("abc")]), content="|")
+  inspect(fmt_test_format("{:.0s}|", [Scalar::String("abc")]), content="|")
+  inspect(
+    fmt_test_format("{:5.1s}|", [Scalar::String("abc")]),
+    content="a    |",
+  )
+  // A FLOAT argument is widened to DOUBLE before formatting, exactly as the oracle resolves
+  // it, so the digits are the double's, not the float's own shortest text.
+  inspect(
+    fmt_test_printf("%.10f", [Scalar::Float(0.1F)]),
+    content="0.1000000015",
+  )
+  inspect(
+    fmt_test_printf("%.17g", [Scalar::Double(1.0 / 3.0)]),
+    content="0.33333333333333331",
+  )
+  // The locale conversions `L`, `l` and `n` keep the general layout with a default precision
+  // of six significant digits.
+  inspect(fmt_test_format("{:L}", [Scalar::Double(1.0e20)]), content="1e+20")
+  inspect(fmt_test_format("{:.0L}", [Scalar::Double(5.0)]), content="5")
+  inspect(fmt_test_printf("%Lf", [Scalar::Double(3.5)]), content="3.500000")
+}
+
+///|
+/// The brace grammar: automatic and manual indexes, escaping, and the specifier forms.
+test "format: brace grammar" {
+  inspect(fmt_test_format("hello", []), content="hello")
+  inspect(
+    fmt_test_format("{}: {}", [Scalar::String("hello"), Scalar::String("world")]),
+    content="hello: world",
+  )
+  // DATE and TIMESTAMP become VARCHAR, so `{}` prints their display text.
+  inspect(
+    fmt_test_format("{} = {}", [
+      Scalar::Date(8035),
+      Scalar::Timestamp(694267260000000L),
+    ]),
+    content="1992-01-01 = 1992-01-01 12:01:00",
+  )
+  inspect(
+    fmt_test_format("{1} {1} {0} {0}", [Scalar::Int(1L), Scalar::Int(2L)]),
+    content="2 2 1 1",
+  )
+  inspect(fmt_test_format("{{}}", []), content="{}")
+  inspect(fmt_test_format("{:04d}", [Scalar::Int(33L)]), content="0033")
+  inspect(fmt_test_format("{:10d}", [Scalar::Int(1992L)]), content="      1992")
+  inspect(
+    fmt_test_format("{} + {} = {}", [
+      Scalar::Int(3L),
+      Scalar::Int(5L),
+      Scalar::Int(8L),
+    ]),
+    content="3 + 5 = 8",
+  )
+  inspect(
+    fmt_test_format("{} {} ", [Scalar::Bool(true), Scalar::Bool(false)]),
+    content="true false ",
+  )
+  inspect(fmt_test_format("{:x}", [Scalar::Int(123456789L)]), content="75bcd15")
+  inspect(
+    fmt_test_format("{:b}", [Scalar::Int(123456789L)]),
+    content="111010110111100110100010101",
+  )
+  inspect(
+    fmt_test_format("{:d}", [Scalar::Int(123456789L)]),
+    content="123456789",
+  )
+  inspect(
+    fmt_test_format("{:,}", [Scalar::Int(123456789L)]),
+    content="123,456,789",
+  )
+  inspect(
+    fmt_test_format("{:_}", [Scalar::Int(123456789L)]),
+    content="123_456_789",
+  )
+  inspect(
+    fmt_test_format("{:''}", [Scalar::Int(123456789L)]),
+    content="123'456'789",
+  )
+  inspect(
+    fmt_test_format("{:t }", [Scalar::Int(123456789L)]),
+    content="123 456 789",
+  )
+  inspect(
+    fmt_test_format("{:t|}", [Scalar::Int(123456789L)]),
+    content="123|456|789",
+  )
+  inspect(
+    fmt_test_format("{:tss}", [Scalar::Int(123456789L)]),
+    content="123s456s789",
+  )
+  inspect(
+    fmt_test_format("{:,}", [Scalar::Double(123456789.123)]),
+    content="123,456,789.123",
+  )
+  inspect(
+    fmt_test_format("{:10s}|", [Scalar::String("hi")]),
+    content="hi        |",
+  )
+  inspect(fmt_test_format("{:5s}|", [Scalar::String("ab")]), content="ab   |")
+  inspect(fmt_test_format("{:5}", [Scalar::Int(33L)]), content="   33")
+  inspect(fmt_test_format("{:05}", [Scalar::Int(33L)]), content="00033")
+  inspect(fmt_test_format("{:=+5d}|", [Scalar::Int(42L)]), content="+  42|")
+  // The no-type precision is a significant-digit count, and zero writes one per precision.
+  inspect(
+    fmt_test_format("{:.2}", [Scalar::Double(0.00023404094995959)]),
+    content="0.00023",
+  )
+  inspect(fmt_test_format("{:.3}", [Scalar::Double(0.0)]), content="0.00")
+  inspect(fmt_test_format("{:.2}", [Scalar::Double(0.0)]), content="0.0")
+  inspect(fmt_test_format("{:.0}", [Scalar::Double(0.0)]), content="0")
+  inspect(
+    fmt_test_format("{:.3f}", [Scalar::Decimal(@big.BigInt::from_int(1234), 3)]),
+    content="1.234",
+  )
+  inspect(fmt_test_format("{:.3}", [Scalar::Double(1.5)]), content="1.50")
+  inspect(
+    fmt_test_format("{:.2e}", [Scalar::Double(1234.5)]),
+    content="1.23e+03",
+  )
+  inspect(
+    fmt_test_format("{:.3g}", [Scalar::Double(0.00023404094995959)]),
+    content="0.000234",
+  )
+  inspect(
+    fmt_test_format("{:L}", [Scalar::Int(123456789L)]),
+    content="123456789",
+  )
+  inspect(
+    fmt_test_format("{0:d} {0:L}", [Scalar::Int(123456789L)]),
+    content="123456789 123456789",
+  )
+}
+
+///|
+/// The refusals: unknown conversions, wrong types, bad indexes, and malformed strings.
+test "format: refusals" {
+  inspect(fmt_test_format("{:q}", [Scalar::Int(1L)]), content="ERR")
+  inspect(fmt_test_format("{:s}", [Scalar::Int(42L)]), content="ERR")
+  inspect(fmt_test_format("{:d}", [Scalar::String("hello")]), content="ERR")
+  inspect(fmt_test_format("{:u}", [Scalar::Int(5L)]), content="ERR")
+  inspect(fmt_test_format("{}", []), content="ERR")
+  inspect(fmt_test_format("{1}", [Scalar::Int(7L)]), content="ERR")
+  inspect(fmt_test_format("{01}", [Scalar::Int(7L)]), content="ERR")
+  inspect(fmt_test_format("{L}", [Scalar::Int(7L)]), content="ERR")
+  inspect(fmt_test_format("{:t}", [Scalar::Int(123456789L)]), content="ERR")
+  inspect(fmt_test_format("{:.3d}", [Scalar::Int(42L)]), content="ERR")
+  inspect(fmt_test_format("{:.2}", [Scalar::Bool(true)]), content="ERR")
+  inspect(fmt_test_format("{:05s}", [Scalar::String("ab")]), content="ERR")
+  inspect(fmt_test_format("{} {0}", [Scalar::Int(1L)]), content="ERR")
+  inspect(fmt_test_format("{:+}", [Scalar::Bool(true)]), content="ERR")
+  inspect(fmt_test_printf("%s", [Scalar::Int(42L)]), content="ERR")
+  inspect(fmt_test_printf("%d", [Scalar::String("hello")]), content="ERR")
+  inspect(fmt_test_printf("%q", [Scalar::Int(1L)]), content="ERR")
+  inspect(fmt_test_printf("%s", []), content="ERR")
+  inspect(fmt_test_printf("%s %s", [Scalar::String("hello")]), content="ERR")
+  inspect(fmt_test_printf("%d", [Scalar::Double(3.5)]), content="ERR")
+  inspect(fmt_test_printf("%f", [Scalar::Int(1L)]), content="ERR")
+  // Excess arguments are ignored, exactly as DuckDB ignores them.
+  inspect(
+    fmt_test_printf("%s", [Scalar::String("hello"), Scalar::String("world")]),
+    content="hello",
+  )
+  inspect(
+    fmt_test_format("{}", [Scalar::String("hello"), Scalar::String("world")]),
+    content="hello",
+  )
+}
+
+///|
+/// The registry path: NULL propagation and the argument coercion `PrintfResolveTypes` does.
+test "format: registry coercion and NULL" {
+  // A NULL format string or a NULL argument makes the whole value NULL, which is why
+  // `format('{}', NULL)` is SQL NULL rather than the text "NULL".
+  inspect(
+    scalar_apply_typed("printf", [Scalar::String("%s"), Scalar::Null], Varchar).is_null(),
+    content="true",
+  )
+  inspect(
+    scalar_apply_typed("format", [Scalar::String("{}"), Scalar::Null], Varchar).is_null(),
+    content="true",
+  )
+  inspect(
+    scalar_apply_typed("printf", [Scalar::Null], Varchar).is_null(),
+    content="true",
+  )
+  // DATE and TIMESTAMP become VARCHAR before formatting.
+  inspect(
+    fmt_scalar_text(
+      scalar_apply_typed(
+        "printf",
+        [Scalar::String("%s"), Scalar::Date(8035)],
+        Varchar,
+      ),
+    ),
+    content="1992-01-01",
+  )
+  inspect(
+    fmt_scalar_text(
+      scalar_apply_typed(
+        "format",
+        [
+          Scalar::String("{} {} = {}"),
+          Scalar::Date(8035),
+          Scalar::Int(1L),
+          Scalar::Bool(true),
+        ],
+        Varchar,
+      ),
+    ),
+    content="1992-01-01 1 = true",
+  )
+}
