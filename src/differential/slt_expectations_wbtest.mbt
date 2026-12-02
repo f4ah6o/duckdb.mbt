@@ -19,7 +19,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("common_operator_coverage.test", 3, 0, 3, 0),
     ("count_execution_paths.test", 3, 0, 0, 0),
     ("decimal_arithmetic.test", 28, 0, 0, 4),
-    ("decimal_division.test", 3, 0, 51, 22),
+    ("decimal_division.test", 54, 0, 0, 22),
     ("decimal_exponent.test", 49, 0, 0, 34),
     ("decimal_mod.test", 7, 0, 1, 2),
     ("decimal_overflow_table.test", 9, 0, 0, 2),

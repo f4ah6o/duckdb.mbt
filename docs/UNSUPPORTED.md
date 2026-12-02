@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2478 pass=2006 mismatch=0 unsupported=472 skip=1103
+SQLLOGICTEST judged=2478 pass=2057 mismatch=0 unsupported=421 skip=1103
 SLTCORPUS files=123
 ```
 
@@ -18,7 +18,6 @@ SLTCORPUS files=123
 |---|---|---|---|
 | `scalar function` | 100 | 14 | `select min_by(arg, val, NULL) from t1;` |
 | `scalar function: regex` | 52 | 2 | `SELECT regexp_extract('foobarbaz', 'b..')` |
-| `scalar function: decimal division` | 51 | 1 | `SELECT decimal_division(10.00, 4.00);` |
 | `parse: unexpected trailing input` | 30 | 4 | `SELECT * FROM histogram_values(integers, i, bin_count := 2)` |
 | `scalar function: grapheme` | 24 | 2 | `SELECT RIGHT_GRAPHEME('abcd', 0), RIGHT_GRAPHEME('abc', 1), RIGHT_GRAPHEME('abc', 2), RIGHT_GRAPHEME('abc', 3), RIGHT_GRAPHEME('abc', 4)` |
 | `operator: regex match` | 22 | 2 | `SELECT 'abc' ~ 'b'` |
@@ -91,7 +90,7 @@ SLTCORPUS files=123
 
 ## How to read this
 
-judged=2478, of which 472 were refused. 1103 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2478, of which 421 were refused. 1103 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several
