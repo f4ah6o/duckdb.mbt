@@ -179,6 +179,12 @@ test "nullif uses three-valued equality and the first type" {
     text_of(run(db, "select typeof(nullif(1, 2.0)) as t")),
     content="INTEGER",
   )
+  // Mixed numeric operands compare exactly, and the RETURNED value keeps the first type. This
+  // is the regression that returned 0: promoting the first operand to DECIMAL and relabelling
+  // the promoted value as INTEGER read its storage default.
+  inspect(text_of(run(db, "select nullif(1, 2.0) as a")), content="1")
+  inspect(text_of(run(db, "select nullif(2, 1.0) as a")), content="2")
+  inspect(text_of(run(db, "select nullif(1.0, 2) as a")), content="1.0")
   // The first argument is evaluated once: a CASE desugaring would advance this sequence
   // twice per row. The exact next value is checked, not just the row count.
   ignore(run(db, "create sequence s1"))

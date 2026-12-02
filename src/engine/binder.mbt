@@ -185,8 +185,12 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         }
         let first = bind_expr(schema, args[0])
         let second = bind_expr(schema, args[1])
-        let (left, right) = coerce_pair(Eq, first, second)
-        return BNullIf(left, right, first.bound_type())
+        // The operands are compared AS BOUND, not through a promoted pair. Promoting `first`
+        // and returning the promoted value under the original type is how `NULLIF(1, 2.0)`
+        // once answered 0: the DECIMAL 1 was relabelled INTEGER and read as its default
+        // value. The evaluator's equality already compares integers, decimals and floating
+        // values exactly, and it refuses a pair it has no rule for rather than guessing.
+        return BNullIf(first, second, first.bound_type())
       }
       // `typeof` is a property of the argument's TYPE, not of its data, so it is answered at bind
       // time from the type the binder already decided. Folding it to a literal keeps it exact for
