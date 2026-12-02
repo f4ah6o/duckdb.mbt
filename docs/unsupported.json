@@ -7,9 +7,9 @@
   "corpus": {
     "files": 123,
     "judged": 2611,
-    "pass": 2527,
+    "pass": 2548,
     "mismatch": 0,
-    "unsupported": 84,
+    "unsupported": 63,
     "skip": 970
   },
   "rootCauses": [
@@ -72,82 +72,6 @@
         {
           "file": "variant_cast_stats.test",
           "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((o::VARIANT).b) s FROM obj LIMIT 1);"
-        }
-      ]
-    },
-    {
-      "feature": "rowid",
-      "casesUnlocked": 8,
-      "files": [
-        "coalesce_rowid.test",
-        "test_concat_ws.test",
-        "test_is_null.test",
-        "test_least_greatest.test",
-        "test_scalar_executor.test"
-      ],
-      "cases": [
-        {
-          "file": "coalesce_rowid.test",
-          "sql": "select i, coalesce(rowid+i, rowid) from tbl ORDER BY rowid;"
-        },
-        {
-          "file": "coalesce_rowid.test",
-          "sql": "select i, rowid, rowid+i, COALESCE(rowid+i, NULL) IS NULL OR rowid+3=6 from tbl ORDER BY rowid;"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "SELECT CONCAT_WS(sep, l) FROM lists ORDER BY rowid"
-        },
-        {
-          "file": "test_is_null.test",
-          "sql": "SELECT a IS NULL, a IS NOT NULL, rowid IS NULL, (a = NULL) IS NULL FROM test ORDER BY b"
-        },
-        {
-          "file": "test_is_null.test",
-          "sql": "SELECT a IS NULL, a IS NOT NULL, rowid IS NULL, (a = NULL) IS NULL FROM test WHERE b != 1 ORDER BY b"
-        },
-        {
-          "file": "test_least_greatest.test",
-          "sql": "SELECT LEAST(rowid + 10, i, j), GREATEST(i, rowid + 4, j) FROM t1 WHERE j IS NOT NULL ORDER BY i;"
-        },
-        {
-          "file": "test_scalar_executor.test",
-          "sql": "SELECT abs(i), upper(s), i + 10 FROM executor_input ORDER BY rowid;"
-        },
-        {
-          "file": "test_scalar_executor.test",
-          "sql": "SELECT replace(s, 'a', 'x') FROM executor_input ORDER BY rowid;"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function",
-      "casesUnlocked": 5,
-      "files": [
-        "regex_single_byte.test",
-        "test_printf.test",
-        "test_scalar_executor.test"
-      ],
-      "cases": [
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT strip_accents(regexp_replace(s, p, '')) FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT instr(regexp_replace(s, p, '') || 'b', 'b') FROM t"
-        },
-        {
-          "file": "test_printf.test",
-          "sql": "SELECT strip_accents(printf('%c', 255))"
-        },
-        {
-          "file": "test_scalar_executor.test",
-          "sql": "SELECT try_strptime(s, '%Y-%m-%d') FROM (VALUES ('2024-01-02'), ('invalid'), (NULL)) input(s);"
-        },
-        {
-          "file": "test_scalar_executor.test",
-          "sql": "SELECT make_timestamp(2024, 1, 2, 3, 4, 5);"
         }
       ]
     },
@@ -236,49 +160,6 @@
         {
           "file": "select_star_like.test",
           "sql": "SELECT t1.* LIKE 'col%', t2.* LIKE 'col%' FROM t1, t2"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: bitwise",
-      "casesUnlocked": 3,
-      "files": [
-        "test_bit_count.test",
-        "test_hugeint_bitwise.test"
-      ],
-      "cases": [
-        {
-          "file": "test_bit_count.test",
-          "sql": "select bit_count(t), bit_count(s), bit_count(i), bit_count(b), bit_count(h) from bits"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select xor(1::HUGEINT, 3::HUGEINT)"
-        },
-        {
-          "file": "test_hugeint_bitwise.test",
-          "sql": "select xor(51290852742897895128414::HUGEINT, 4923847238975289723895239078235::HUGEINT)"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: concat_ws",
-      "casesUnlocked": 3,
-      "files": [
-        "test_concat_ws.test"
-      ],
-      "cases": [
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS()"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',')"
-        },
-        {
-          "file": "test_concat_ws.test",
-          "sql": "select CONCAT_WS(',', [['a', 'b'], ['c']])"
         }
       ]
     },
@@ -407,23 +288,6 @@
         {
           "file": "list_where.test",
           "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: edit distance",
-      "casesUnlocked": 2,
-      "files": [
-        "test_levenshtein.test"
-      ],
-      "cases": [
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT editdist3('hallo', 'hello')"
-        },
-        {
-          "file": "test_levenshtein.test",
-          "sql": "SELECT editdist3(s, 'hello') FROM strings"
         }
       ]
     },

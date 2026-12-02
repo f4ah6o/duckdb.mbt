@@ -800,6 +800,20 @@ test "sqllogictest: ingested files are classified" {
   // to its one remaining caller in variant_stats.mbt. Neither feature's refusal was dropped and
   // no test was deleted: case-agent's previously-refused ILIKE cases now assert the folded
   // answer, and the STATS-over-a-non-ASCII-string refusal is still asserted where it was.
+  //
+  // The move to 2404/2587 (pass 2396 -> 2404, mismatch 0, unsupported 191 -> 183, skip 994
+  // unchanged) is `rowid` on a base table. The identity is assigned at INSERT from a per-table
+  // monotone counter and stored WITH the row, so it is the row's identity and not its scan
+  // position: a DELETE leaves the survivors' numbers alone, an UPDATE rewrites values and keeps
+  // them, and an INSERT never hands out a number a deleted row had. All 8 previously refused
+  // steps pass, in the 5 files the refusal named (coalesce_rowid +2, test_is_null +2,
+  // test_concat_ws +1, test_least_greatest +1, test_scalar_executor +2); no step was skipped or
+  // deleted. Judging `test_scalar_executor`'s `replace(s,'a','x') FROM ... ORDER BY rowid`
+  // exposed a real wrong answer that the refusal had been hiding: `replace` replaced only the
+  // FIRST occurrence (`'aardvark'` -> `'xardvark'`; oracle 2.0.1 answers `'xxrdvxrk'`). That
+  // is fixed in `scalar_fn.mbt` and pinned by `exec_wbtest.mbt`, whose old expectation of
+  // `bXana` was itself the bug. No file's pin loosened: every changed row moved an UNSUPPORTED
+  // step into PASS.
   // THE EXPECTATIONS BELOW ARE GENERATED, AND STILL EXACT. They live as one row per ingested
   // file in `tests/sqllogictest/slt_expectations.json`, rendered into the test-only
   // `slt_expectations_wbtest.mbt` by `node scripts/slt_expectations.mjs`. They used to be

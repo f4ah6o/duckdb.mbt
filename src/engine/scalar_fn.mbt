@@ -629,7 +629,10 @@ fn scalar_type_for_call(
     // Fuzzy string distance. DuckDB 2.0.1 binds these only for VARCHAR arguments -- an INTEGER
     // argument is a binder error, not an implicit cast -- and its answer is BIGINT counted in
     // Unicode code points (oracle: levenshtein('🦆','a') = 1).
-    "levenshtein" | "damerau_levenshtein" => {
+    // editdist3 is the third spelling of DuckDB's distance family: oracle-checked that it agrees
+    // with levenshtein on transpositions ('ab'/'ba' is 2), on code points and on NULL, and that
+    // 2.0.1 binds it for exactly two VARCHAR arguments with a BIGINT result.
+    "levenshtein" | "damerau_levenshtein" | "editdist3" => {
       if arity != 2 {
         // DuckDB has no other arity for these: a one- or three-argument call is a binder
         // error, not an unimplemented feature (oracle-checked against 2.0.1).
@@ -1145,22 +1148,248 @@ fn scalar_type_for_call(
     // LIST argument one level.
     "concat_ws" => {
       if arity < 2 {
-        raise EngineError::NotSupported(
-          feature="scalar function: concat_ws",
-          detail="concat_ws takes a VARCHAR separator and at least one argument",
+        // 2.0.1 raises a BINDER error here ("No function matches ... 'concat_ws()'"), not a
+        // missing-feature error: the call is invalid DuckDB, not a feature this engine lacks.
+        // The distinction is observable in the SQLLogicTest harness, which counts a NotSupported
+        // refusal as UNSUPPORTED and a binder rejection as a correctly refused step.
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'concat_ws(...)': concat_ws takes a VARCHAR separator and at least one argument",
         )
       }
       match arg_types[0] {
         Varchar | Null => ()
         other =>
-          raise EngineError::NotSupported(
-            feature="scalar function: concat_ws",
-            detail="concat_ws takes a VARCHAR separator; " +
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'concat_ws(" +
               other.sql_name() +
-              " is not implicitly cast in 2.0.1",
+              ", ...)': " +
+              other.sql_name() +
+              " is not implicitly cast to VARCHAR",
           )
       }
+      // A LIST-of-LIST cannot be flattened into text. 2.0.1 refuses it with "concat_ws() does
+      // not support nested lists", at bind time and as a Binder error, so the category is
+      // Binder here instead of a missing-feature refusal.
+      for i = 1; i < arity; i = i + 1 {
+        match arg_types[i] {
+          List(List(_)) =>
+            raise EngineError::Binder(
+              message="concat_ws() does not support nested lists",
+            )
+          _ => ()
+        }
+      }
       Varchar
+    }
+    // INSTR is BIGINT-valued and binds only for VARCHAR arguments, exactly like levenshtein: an
+    // INTEGER argument is a binder error in 2.0.1, not an implicit cast.
+    "instr" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'instr(...)': instr takes exactly two VARCHAR arguments",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          Varchar | Null | Unknown => ()
+          _ =>
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types 'instr(...)': " +
+                ty.sql_name() +
+                " is not implicitly cast to VARCHAR",
+            )
+        }
+      }
+      BigInt
+    }
+    // BIT_COUNT counts the one bits of the value's representation at its TYPE's width. 2.0.1's
+    // overloads are TINYINT/SMALLINT/INTEGER/BIGINT -> TINYINT and HUGEINT -> SMALLINT; the
+    // narrow unsigned types are accepted through an implicit cast and answer TINYINT as well.
+    // UHUGEINT has no overload, so it is a binder error rather than an approximated count.
+    "bit_count" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'bit_count(...)': bit_count takes exactly one argument",
+        )
+      }
+      match arg_types[0] {
+        HugeInt => SmallInt
+        TinyInt
+        | SmallInt
+        | Integer
+        | BigInt
+        | UTinyInt
+        | USmallInt
+        | UInteger
+        | UBigInt
+        | Null
+        | Unknown => TinyInt
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'bit_count(" +
+              other.sql_name() +
+              ")': " +
+              other.sql_name() +
+              " has no bit_count overload",
+          )
+      }
+    }
+    // XOR is the bitwise XOR over the INTEGER family with the arithmetic promotion rule.
+    // 2.0.1 has no UHUGEINT/signed overload (a binder error), and two untyped NULLs bind as
+    // BIGINT (oracle: typeof(xor(NULL, NULL))).
+    "xor" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'xor(...)': xor takes exactly two integer arguments",
+        )
+      }
+      let left = arg_types[0]
+      let right = arg_types[1]
+      let left_untyped = left == Null || left == Unknown
+      let right_untyped = right == Null || right == Unknown
+      if !(left.is_integer() || left_untyped) ||
+        !(right.is_integer() || right_untyped) {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'xor(" +
+            left.sql_name() +
+            ", " +
+            right.sql_name() +
+            ")': xor takes two INTEGER operands",
+        )
+      }
+      if left_untyped && right_untyped {
+        return BigInt
+      }
+      if left_untyped {
+        return right
+      }
+      if right_untyped {
+        return left
+      }
+      if left == UHugeInt || right == UHugeInt {
+        if left == UHugeInt && right == UHugeInt {
+          return UHugeInt
+        }
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'xor(" +
+            left.sql_name() +
+            ", " +
+            right.sql_name() +
+            ")': 2.0.1 has no UHUGEINT/signed XOR overload",
+        )
+      }
+      promote_numeric(left, right)
+    }
+    // MAKE_TIMESTAMP's two 2.0.1 forms: (micros BIGINT) and
+    // (year, month, day, hour, minute BIGINT, seconds DOUBLE). A HUGEINT argument has no
+    // implicit cast to BIGINT in 2.0.1 (a binder error), while the narrow integer types do.
+    "make_timestamp" =>
+      if arity == 1 {
+        match arg_types[0] {
+          TinyInt | SmallInt | Integer | BigInt | Null | Unknown => Timestamp
+          other =>
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types 'make_timestamp(" +
+                other.sql_name() +
+                ")': " +
+                other.sql_name() +
+                " is not implicitly cast to BIGINT",
+            )
+        }
+      } else if arity == 6 {
+        for i = 0; i < 5; i = i + 1 {
+          match arg_types[i] {
+            TinyInt | SmallInt | Integer | BigInt | Null | Unknown => ()
+            other =>
+              raise EngineError::Binder(
+                message="No function matches the given name and argument types 'make_timestamp(...)': " +
+                  other.sql_name() +
+                  " is not implicitly cast to BIGINT",
+              )
+          }
+        }
+        match arg_types[5] {
+          Float
+          | Double
+          | TinyInt
+          | SmallInt
+          | Integer
+          | BigInt
+          | Decimal(_, _)
+          | Null
+          | Unknown => Timestamp
+          other =>
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types 'make_timestamp(...)': " +
+                other.sql_name() +
+                " is not implicitly cast to DOUBLE",
+            )
+        }
+      } else {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'make_timestamp': 2.0.1 has a one-argument and a six-argument form",
+        )
+      }
+    // TRY_STRPTIME is TIMESTAMP-valued and needs a VARCHAR text plus a CONSTANT VARCHAR format;
+    // 2.0.1 raises a Binder error for a non-constant format and for a wrong argument type.
+    "try_strptime" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'try_strptime(...)': try_strptime takes a VARCHAR text and a VARCHAR format",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          Varchar | Null | Unknown => ()
+          _ =>
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types 'try_strptime(...)': " +
+                ty.sql_name() +
+                " is not implicitly cast to VARCHAR",
+            )
+        }
+      }
+      match args[1].literal {
+        None =>
+          raise EngineError::Binder(
+            message="The \"format\" argument in function \"try_strptime\" must be a constant expression",
+          )
+        Some(Null) => ()
+        Some(String(format)) =>
+          match strptime_unsupported_specifier(format) {
+            Some(specifier) =>
+              raise EngineError::NotSupported(
+                feature="strptime format specifier " + specifier,
+                detail="2.0.1 supports this specifier but this engine implements only %Y %y %m %d %H %M %S %f and %%",
+              )
+            None => ()
+          }
+        Some(_) =>
+          raise EngineError::Internal(
+            message="a constant try_strptime format was bound as a non-VARCHAR value",
+          )
+      }
+      Timestamp
+    }
+    // STRIP_ACCENTS is VARCHAR -> VARCHAR and binds only for a VARCHAR argument (2.0.1 raises a
+    // binder error for an INTEGER, not an implicit cast).
+    "strip_accents" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'strip_accents(...)': strip_accents takes exactly one VARCHAR argument",
+        )
+      }
+      match arg_types[0] {
+        Varchar | Null | Unknown => Varchar
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'strip_accents(" +
+              other.sql_name() +
+              ")': " +
+              other.sql_name() +
+              " is not implicitly cast to VARCHAR",
+          )
+      }
     }
     "replace" => Varchar
     // `nextval`/`currval` are stateful and are resolved against the sequence catalog before
@@ -1319,10 +1548,17 @@ fn numeric_to_double(value : Scalar) -> Double? {
 ///
 /// Most functions do not need it, but `equi_width_bins` produces a LIST whose element type is
 /// part of the value contract, so the evaluator passes the bound type through.
+///
+/// `arg_types` carries each argument's BOUND type, because a few functions need more than the
+/// result type: `bit_count` counts the ones of the value at its SOURCE width, and that width is
+/// not recoverable from a boxed Int64 (-59 is the same payload for TINYINT and BIGINT). The
+/// evaluator passes the bound types; a direct caller of `scalar_apply` leaves it empty, and a
+/// function that needs them raises rather than guessing a width.
 fn scalar_apply_typed(
   name : String,
   args : Array[Scalar],
   result_type : LogicalType,
+  arg_types~ : Array[LogicalType] = [],
 ) -> Scalar raise EngineError {
   match name.to_lower() {
     // The regular-expression family: one implementation for every spelling, with the
@@ -1350,7 +1586,7 @@ fn scalar_apply_typed(
         String(s) => Scalar::String(case_map_string(s, true))
         _ => Scalar::Null
       }
-    "levenshtein" =>
+    "levenshtein" | "editdist3" =>
       match (args[0], args[1]) {
         (String(a), String(b)) =>
           Scalar::Int(levenshtein_distance(a, b).to_int64())
@@ -1573,7 +1809,20 @@ fn scalar_apply_typed(
           match args[1] {
             String(from) =>
               match args[2] {
-                String(to) => Scalar::String(s.replace(old=from, new=to))
+                // DuckDB replaces EVERY non-overlapping occurrence, left to right;
+                // `String::replace` replaces only the first one, which answered
+                // `replace('aardvark','a','x')` as 'xardvark'. An empty source matches
+                // nothing in DuckDB (it returns the input unchanged), while `replace_all` with
+                // an empty needle inserts between every character, so that case is answered
+                // explicitly.
+                String(to) =>
+                  Scalar::String(
+                    if from.length() == 0 {
+                      s
+                    } else {
+                      s.replace_all(old=from, new=to)
+                    },
+                  )
                 _ => Scalar::Null
               }
             _ => Scalar::Null
@@ -1684,6 +1933,19 @@ fn scalar_apply_typed(
         _ => Scalar::Null
       }
     "list_intersect" | "array_intersect" => list_intersect_apply(args)
+    "instr" => instr_value(args)
+    "bit_count" => {
+      if arg_types.length() != 1 {
+        raise EngineError::Internal(
+          message="bit_count needs its bound argument type to know the source width",
+        )
+      }
+      bit_count_of(args[0], bit_count_width(arg_types[0]))
+    }
+    "xor" => xor_scalar(args[0], args[1], result_type)
+    "make_timestamp" => make_timestamp_value(args)
+    "try_strptime" => try_strptime_value(args)
+    "strip_accents" => strip_accents_value(args)
     "nextval" | "currval" =>
       // Unreachable through the engine, which resolves these calls before evaluation; kept so a
       // direct caller of this registry gets a refusal instead of a value with no state behind it.
