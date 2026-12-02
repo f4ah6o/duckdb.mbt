@@ -438,6 +438,113 @@ test "insert into select" {
 }
 
 ///|
+/// INSERT is all-or-nothing. Oracle-checked against DuckDB 2.0.1 (node-api): both
+/// `insert into t values (1), ('bad')` and an `insert into t select ...` with an uncastable
+/// value fail with a Conversion Error and leave the table unchanged, including rows
+/// committed by earlier statements. This engine used to keep the rows before the failing one,
+/// which is a wrong database state -- worse than a wrong value, because it survives the
+/// statement.
+test "a failed insert leaves the table unchanged" {
+  let db = Database::new()
+  ignore(run(db, "create table t(i integer)"))
+  match db.execute("insert into t values (1), ('bad')") {
+    Ok(_) => fail("a failing cast must fail the whole INSERT")
+    Err(error) => inspect(error.category() is Conversion, content="true")
+  }
+  inspect(text_of(run(db, "select * from t")), content="")
+  // A later failure must not discard rows an earlier statement committed either.
+  ignore(run(db, "insert into t values (7)"))
+  match db.execute("insert into t values (2), ('bad')") {
+    Ok(_) => fail("a failing cast must fail the whole INSERT")
+    Err(_) => ()
+  }
+  inspect(text_of(run(db, "select * from t")), content="7")
+  // A later row with the wrong width is the same kind of failure.
+  match db.execute("insert into t values (8), (9, 10)") {
+    Ok(_) => fail("a width mismatch must fail the whole INSERT")
+    Err(_) => ()
+  }
+  inspect(text_of(run(db, "select * from t")), content="7")
+  // INSERT ... SELECT casts every source column and is all-or-nothing the same way.
+  ignore(run(db, "create table s(v varchar)"))
+  ignore(run(db, "insert into s values ('2'), ('bad')"))
+  match db.execute("insert into t select v from s") {
+    Ok(_) => fail("a failing cast must fail the whole INSERT ... SELECT")
+    Err(error) => inspect(error.category() is Conversion, content="true")
+  }
+  inspect(text_of(run(db, "select * from t")), content="7")
+}
+
+///|
+/// `INSERT INTO t SELECT ...` casts every source column to the target column type, as DuckDB
+/// does. Oracle-checked against DuckDB 2.0.1: `insert into t select v from s`, with `v`
+/// VARCHAR and `i` INTEGER, stores 2 and 3; a width mismatch is a Binder Error that inserts
+/// nothing. Before this, the query's raw values were appended without casting, so a VARCHAR
+/// value landed in an INTEGER column and read back as 0.
+test "insert into select casts to the target type and checks the width" {
+  let db = Database::new()
+  ignore(run(db, "create table t(i integer)"))
+  ignore(run(db, "create table s(v varchar)"))
+  ignore(run(db, "insert into s values ('2'), ('3')"))
+  ignore(run(db, "insert into t select v from s"))
+  inspect(text_of(run(db, "select * from t order by i")), content="2 ; 3")
+  // A short query row must be refused, not padded with NULL: before the width check the
+  // missing columns were stored as NULLs.
+  ignore(run(db, "create table wide(a integer, b integer)"))
+  match db.execute("insert into wide select 1") {
+    Ok(_) => fail("a width mismatch must be refused")
+    Err(error) => inspect(error.category() is Binder, content="true")
+  }
+  inspect(text_of(run(db, "select * from wide")), content="")
+}
+
+///|
+/// `CREATE OR REPLACE TABLE` validates the new schema before it drops the old table.
+/// Oracle-checked against DuckDB 2.0.1: a failing `create or replace table t (...)` leaves
+/// the previous `t` and its rows in place. This engine used to forget `t` first, so a refused
+/// replacement destroyed a table that the statement never replaced.
+test "create or replace keeps the old table when the new schema is refused" {
+  let db = Database::new()
+  ignore(run(db, "create table t(i integer)"))
+  ignore(run(db, "insert into t values (7)"))
+  match db.execute("create or replace table t (a integer, b date)") {
+    Ok(_) => fail("DATE columns are refused")
+    Err(error) => inspect(error.category() is NotSupported, content="true")
+  }
+  inspect(text_of(run(db, "select * from t")), content="7")
+  // A plain CREATE TABLE that is refused must not create an empty table either.
+  match db.execute("create table fresh (a date)") {
+    Ok(_) => fail("DATE columns are refused")
+    Err(_) => ()
+  }
+  inspect(db.execute("select * from fresh") is Err(_), content="true")
+}
+
+///|
+/// Support is part of the witness contract: both execution routes must agree about whether a
+/// query is answered. `SELECT DISTINCT` is implemented by NEITHER route -- the plan path
+/// refuses it in `plan_select_body` and the AST-walking reference path refuses it in
+/// `execute_reference_relation` -- and both name the same feature. Returning the
+/// undeduplicated rows from one route would be a plausible wrong answer, so the refusal is
+/// the correct state of the witness until a DISTINCT operator exists in both routes.
+test "both executors agree that SELECT DISTINCT is refused" {
+  let db = Database::new()
+  ignore(run(db, "create table t(a integer)"))
+  ignore(run(db, "insert into t values (1), (1), (2)"))
+  let planned = match db.execute("select distinct a from t") {
+    Ok(_) => fail("the plan path must not answer SELECT DISTINCT")
+    Err(error) => error
+  }
+  let reference = match db.execute_reference("select distinct a from t") {
+    Ok(_) => fail("the reference path must not answer SELECT DISTINCT")
+    Err(error) => error
+  }
+  inspect(planned.category() is NotSupported, content="true")
+  inspect(reference.category() is NotSupported, content="true")
+  inspect(planned.message(), content=reference.message())
+}
+
+///|
 /// Dates and timestamps render as ISO text, not as their internal counts.
 ///
 /// They used to print the raw day and microsecond counts, which is a plausible-looking wrong answer

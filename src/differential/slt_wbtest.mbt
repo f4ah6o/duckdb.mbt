@@ -633,6 +633,16 @@ test "sqllogictest: ingested files are classified" {
   // correctly ([[a, '']] and {'a': ''}). struct-type's renderer is kept -- it is the
   // oracle-measured one and it also covers STRUCT -- and the single stale snapshot was
   // corrected to the oracle's text, not relaxed: it is still an exact-text assertion.
+  //
+  // MERGE 5 OF THE TRAIN, fix/insert-atomicity (PR #251), moves NO counter: measured pass 1940,
+  // mismatch 0, unsupported 564, skip 1077 (judged 2504), identical to merge 4. That is the
+  // honest measurement, not a missing measurement: the branch fixes a STATE defect, not a
+  // coverage gap -- a failing INSERT used to append the rows that preceded the failure, and
+  // CREATE OR REPLACE dropped the old table before validating the replacement's schema -- so
+  // every corpus step it touches already had its answer classified. The guard is still asserted
+  // at these numbers so that a future change which moves them has to say why. exec_wbtest.mbt
+  // pins the atomicity directly (a failed INSERT leaves the table byte-identical, a failed
+  // CREATE OR REPLACE leaves the old table in place), which is where the behaviour is verified.
   inspect(
     report.passed,
     content=(
