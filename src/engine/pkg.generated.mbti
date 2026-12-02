@@ -360,6 +360,7 @@ pub(all) struct Table {
   types : Array[LogicalType]
   rows : Array[Array[Scalar]]
   mut typed : Array[Column]?
+  mut typed_dirty : Bool
 }
 
 pub(all) struct Token {

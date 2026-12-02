@@ -7,6 +7,8 @@ pub(all) struct Table {
   rows : Array[Array[Scalar]]
   /// Typed columns built when rows are inserted.
   mut typed : Array[Column]?
+  /// Set when rows changed since `typed` was built.
+  mut typed_dirty : Bool
 }
 
 ///|
@@ -150,7 +152,14 @@ fn execute_statement(
             names.push(column_name)
             types.push(column_type)
           }
-          db.tables.push({ name, columns: names, types, rows: [], typed: None, })
+          db.tables.push({
+            name,
+            columns: names,
+            types,
+            rows: [],
+            typed: None,
+            typed_dirty: false,
+          })
         }
       }
       QueryOutput::empty()
@@ -232,16 +241,9 @@ fn execute_statement(
         }
         target.rows.push(stored)
       }
-      target.typed = Some(
-        Array::makei(target.types.length(), fn(c) {
-          column_from_table_rows(
-            target.types[c],
-            target.rows,
-            c,
-            target.rows.length(),
-          )
-        }),
-      )
+      // Rebuilding here made every INSERT statement O(table), so a batched load was
+      // quadratic. Mark it dirty instead and rebuild once, on the first read.
+      target.typed_dirty = true
       QueryOutput::empty()
     }
   }

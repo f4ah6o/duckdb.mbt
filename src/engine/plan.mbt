@@ -438,20 +438,27 @@ pub fn materialise_source(source : PlanSource, limit : Int32) -> Relation {
       // Typed columns are filled straight from the rows. Going through an intermediate
       // `Array[Scalar]` meant every cell was written twice and then scanned again for validity;
       // a null is known at the moment the value is read, so one pass suffices.
-      let columns : Array[Column] = match table.typed {
-        Some(built) =>
-          built.map(fn(column) {
-            if count < column.row_count() {
-              column.slice(0, count)
-            } else {
-              column
-            }
-          })
-        None =>
+      if table.typed is None || table.typed_dirty {
+        table.typed = Some(
           Array::makei(width, fn(c) {
-            column_from_table_rows(table.types[c], table.rows, c, count)
-          })
+            column_from_table_rows(
+              table.types[c],
+              table.rows,
+              c,
+              table.rows.length(),
+            )
+          }),
+        )
+        table.typed_dirty = false
       }
+      let built = table.typed.unwrap()
+      let columns : Array[Column] = built.map(fn(column) {
+        if count < column.row_count() {
+          column.slice(0, count)
+        } else {
+          column
+        }
+      })
       { names: table.columns, types: table.types, columns, row_count: count, }
     }
   }
