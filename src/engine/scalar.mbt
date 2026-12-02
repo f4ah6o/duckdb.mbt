@@ -104,6 +104,22 @@ fn list_element_string(value : Scalar) -> String {
 }
 
 ///|
+/// DuckDB's display text for one scalar: the string `CAST(value AS VARCHAR)` produces.
+///
+/// This is a RENDERING contract, separate from `to_canonical_string`, which stays the stable
+/// encoding used for grouping keys and set-operation deduplication. Keeping them apart is not
+/// cosmetic: a canonical form must not change when DuckDB's display conventions change, and a
+/// display form must not be used as an equality key (`-0.0` and `0.0` are the same SQL value but
+/// different display texts). Only DOUBLE differs from the canonical form today; every other
+/// variant is identical, and the list form already renders elements with the rules below.
+pub fn Scalar::to_duckdb_string(self : Scalar) -> String {
+  match self {
+    Double(d) => duckdb_double_string(d)
+    other => other.to_canonical_string()
+  }
+}
+
+///|
 /// Render a DOUBLE exactly as DuckDB does, including inside a list.
 ///
 /// `Double::to_string` is shortest-round-trip but uses different notation thresholds and never
