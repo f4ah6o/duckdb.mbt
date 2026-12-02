@@ -548,6 +548,23 @@ fn expr_scalar_arg(
         Some(Int(-value))
       }
     Unary(op=Plus, operand~) => expr_scalar_arg(rel, operand).literal
+    // A LIST literal of constants is a constant, for the same reason as in the binder: the
+    // regexp group-name variant reads the names from it at bind time.
+    ListLiteral(elements~) => {
+      let values : Array[Scalar] = []
+      let mut constant = true
+      for element in elements {
+        match expr_scalar_arg(rel, element).literal {
+          Some(value) => values.push(value)
+          None => constant = false
+        }
+      }
+      if constant {
+        Some(Scalar::List(values))
+      } else {
+        None
+      }
+    }
     _ => None
   }
   { type_: infer_expr_type(rel, expr), literal, }

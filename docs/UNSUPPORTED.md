@@ -10,22 +10,19 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=2567 pass=2280 mismatch=0 unsupported=287 skip=1014
+SQLLOGICTEST judged=2587 pass=2396 mismatch=0 unsupported=191 skip=994
 SLTCORPUS files=123
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `scalar function: regex` | 52 | 2 | `SELECT regexp_extract('foobarbaz', 'b..')` |
 | `scalar function: grapheme` | 25 | 2 | `SELECT RIGHT_GRAPHEME('abcd', 0), RIGHT_GRAPHEME('abc', 1), RIGHT_GRAPHEME('abc', 2), RIGHT_GRAPHEME('abc', 3), RIGHT_GRAPHEME('abc', 4)` |
-| `operator: regex match` | 22 | 2 | `SELECT 'abc' ~ 'b'` |
-| `operator: SIMILAR TO` | 19 | 1 | `SELECT 'aaa' SIMILAR TO 'bbb'` |
 | `type: VARIANT` | 13 | 1 | `SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT sta` |
 | `type: UUID` | 12 | 1 | `SELECT '00000000-0000-0000-0000-000000000000'::UUID::UHUGEINT;` |
 | `scalar function: non-ASCII case mapping` | 11 | 2 | `select UPPER('áaaá'), UPPER('ö'), LOWER('S̈'), UPPER('ω')` |
 | `rowid` | 8 | 5 | `select i, coalesce(rowid+i, rowid) from tbl ORDER BY rowid;` |
 | `temporal cast` | 8 | 2 | `SELECT list_unique(['2021-08-20'::DATE])` |
-| `scalar function` | 5 | 4 | `SELECT regexp_split_to_array('aäb', 'a\C')` |
+| `scalar function` | 6 | 4 | `SELECT strip_accents(regexp_replace(s, p, '')) FROM t` |
 | `type: TIMESTAMP_S` | 5 | 3 | `SELECT  TRY_CAST(value AS TIMESTAMP_S) IS NULL,  TRY_CAST(value AS TIMESTAMP_MS) IS NULL,  TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WH` |
 | `operator: ILIKE` | 4 | 2 | `SELECT 'MÜHLEISEN' ILIKE 'mühleisen'` |
 | `parse: malformed date or timestamp literal 'infinity'` | 4 | 1 | `SELECT LEAST(DATE '1992-01-01', DATE '1994-02-02', DATE '1991-01-01', DATE 'infinity', DATE '-infinity')` |
@@ -52,7 +49,6 @@ SLTCORPUS files=123
 | `parse: expected TABLE` | 2 | 2 | `CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')` |
 | `scalar function: edit distance` | 2 | 1 | `SELECT editdist3('hallo', 'hello')` |
 | `SELECT * with GROUP BY` | 2 | 1 | `SELECT * FROM tbl GROUP BY DEFAULT` |
-| `star expression modifiers: SIMILAR TO` | 2 | 1 | `SELECT * SIMILAR TO '.*col.*' FROM integers` |
 | `TIME literal` | 2 | 2 | `SELECT format('{} {} = {}', DATE '1992-01-01', TIME '12:01:00', TIMESTAMP '1992-01-01 12:01:00')` |
 | `window function rank` | 2 | 1 | `SELECT g, sum(v), rank() OVER (ORDER BY sum(v)) FROM t GROUP BY ALL ORDER BY g;` |
 | `a two-argument aggregate as a window function` | 1 | 1 | `SELECT id,        approx_top_k(x, k) OVER (          ORDER BY id          ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING          EXCLUDE CURRENT ROW ` |
@@ -60,7 +56,6 @@ SLTCORPUS files=123
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
 | `CASE branches of different types` | 1 | 1 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `CAST to BLOB` | 1 | 1 | `SELECT list_where(['{a: 1}'::BLOB, '{a: 3}'::BLOB], [true, false])` |
-| `current_setting` | 1 | 1 | `SELECT current_setting('regex_match_operator_semantics')` |
 | `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
 | `equi_width_bins over VARCHAR and VARCHAR` | 1 | 1 | `SELECT equi_width_bins('a'::VARCHAR, 'z'::VARCHAR, 2, true)` |
 | `IN (subquery)` | 1 | 1 | `SELECT s FROM t1 UNION ALL SELECT s FROM t2 ORDER BY s IN (SELECT s FROM t2 WHERE i = 2) DESC, s` |
@@ -77,14 +72,13 @@ SLTCORPUS files=123
 | `SET integer_division` | 1 | 1 | `SET integer_division=true;` |
 | `set operation with different column types` | 1 | 1 | `SELECT 1 UNION ALL SELECT 'asdf'` |
 | `SET order_by_non_integer_literal` | 1 | 1 | `SET order_by_non_integer_literal=true` |
-| `SET regex_match_operator_semantics` | 1 | 1 | `SET regex_match_operator_semantics = 'full'` |
 | `type: TIME_NS` | 1 | 1 | `SELECT id, TRY_CAST(value AS TIME_NS) IS NULL FROM temporal_cast_input WHERE id IN (1, 3) ORDER BY id` |
 | `type: TIMESTAMPTZ_NS` | 1 | 1 | `SELECT TRY_CAST(value AS TIMESTAMPTZ_NS) IS NULL FROM temporal_cast_input WHERE id = 2` |
 | `window function lag` | 1 | 1 | `SELECT g, sum(v) AS s, lag(sum(v)) OVER (ORDER BY g) FROM t GROUP BY ALL;` |
 
 ## How to read this
 
-judged=2567, of which 287 were refused. 1014 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=2587, of which 191 were refused. 994 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

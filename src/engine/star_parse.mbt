@@ -203,20 +203,24 @@ fn parse_star_modifiers(p : Parser) -> SelectItem {
   } else {
     []
   }
-  let filter = parse_star_filter(p)
-  // `* ~ 'regex'` selects columns by regular expression. This engine has no regular-expression
-  // engine, so the operator is refused by name instead of being left as trailing input.
-  if p.at_kind(Tilde) ||
-    p.at_kind(TildeStar) ||
-    p.at_kind(NotTilde) ||
-    p.at_kind(NotTildeStar) {
-    p.fail(
-      EngineError::NotSupported(
-        feature="operator: regex match",
-        detail="DuckDB's ~, ~*, !~ and !~* select columns by regular expression; this engine has no regular-expression engine",
-      ),
+  let mut filter = parse_star_filter(p)
+  // `* ~ 'regex'`, `* ~*`, `* !~` and `* !~*` select columns by regular expression. The
+  // partial-vs-full choice is the session setting, read here because the filter is data that
+  // expansion later evaluates.
+  if filter is None &&
+    (
+      p.at_kind(Tilde) ||
+      p.at_kind(TildeStar) ||
+      p.at_kind(NotTilde) ||
+      p.at_kind(NotTildeStar)
+    ) {
+    let negated = p.at_kind(NotTilde) || p.at_kind(NotTildeStar)
+    let case_insensitive = p.at_kind(TildeStar) || p.at_kind(NotTildeStar)
+    ignore(p.bump())
+    let pattern = parse_star_constant_string(p, "regex")
+    filter = Some(
+      StarRegex(pattern~, case_insensitive~, negated~, full=p.regex_full),
     )
-    return Star
   }
   if filter is Some(_) && replace.length() > 0 {
     p.fail(

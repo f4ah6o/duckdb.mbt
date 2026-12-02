@@ -6,231 +6,13 @@
   },
   "corpus": {
     "files": 123,
-    "judged": 2567,
-    "pass": 2280,
+    "judged": 2587,
+    "pass": 2396,
     "mismatch": 0,
-    "unsupported": 287,
-    "skip": 1014
+    "unsupported": 191,
+    "skip": 994
   },
   "rootCauses": [
-    {
-      "feature": "scalar function: regex",
-      "casesUnlocked": 52,
-      "files": [
-        "regex_extract.test",
-        "regex_single_byte.test"
-      ],
-      "cases": [
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'b..')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'B..')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'B..', 0, 'i')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'b..', 1)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)', 1)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)', 2)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)', -1)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)(b..)', 42)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, p, i) FROM test"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, p, 0) FROM test"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, 'b..', 0) FROM test"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, '(b..)(b..)', i) FROM test"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', NULL, 0)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'b..', NULL)"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(NULL, 'b..')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'b..', '1')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('I am the DUCKIEST duck to ever duck', 'D..k', 'c')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('I am the DUCKIEST duck to ever duck', 'duck', 'il')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('bibitybobbitybarbazity', '(b..)(b..)', 'i')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('to quack or not to quack', 'lalalala', 'g')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, p, o) FROM test_opts"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('all hail Anas platyrhynchos', 'zzzz', 'k')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('glory to Anas platyrhynchos', 'p....', 'k')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('how much good would a good duck duck if a good duck could duck good????', 'g..', '')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', 'B..', CAST(NULL as CHAR))"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('abcdefg', 'A..', 'i', 'c');"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(zzz)', 1, 'k')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('foobarbaz', '(b..)', 1, 'k')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('FOOBARBAZ', '(zzz)', 1, 'ik')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract('FOOBARBAZ', '(b..)', 1, 'ik')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_replace('foobarbaz', 'b..', 'X', 'k')"
-        },
-        {
-          "file": "regex_extract.test",
-          "sql": "SELECT regexp_extract(s, pattern, 1) FROM (VALUES ('abc', '(b)'), ('def', '(x)')) t(s, pattern);"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace('ä', '\\C', 'x')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract('ä', '\\C')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract('ä', '(\\C)', ['g'])"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract_all('ä', '\\C')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract_all('ä', '(\\C)', ['g'])"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT string_split_regex('aäb', 'a\\C')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace(s, p, 'x') FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace(s2, p2, '', 'g') FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract(s, p) FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract_all(s, p) FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT string_split_regex(s2, p2) FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT strip_accents(regexp_replace(s, p, '')) FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT instr(regexp_replace(s, p, '') || 'b', 'b') FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace('abc', '\\C', 'x')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace('äb', '\\C\\C', 'x')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_replace(s, p, '', 'g') FROM t"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT string_split_regex('ä', '\\C')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_matches('ä', '\\C')"
-        },
-        {
-          "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_extract_all(s2, '([a])\\C|', 1) FROM t"
-        }
-      ]
-    },
     {
       "feature": "scalar function: grapheme",
       "casesUnlocked": 25,
@@ -338,189 +120,6 @@
         {
           "file": "test_substring_utf8.test",
           "sql": "SELECT substring_grapheme(s, -3), substring_grapheme(s, -4, 1), substring_grapheme(s, -5, 1),        substring_grapheme(s, -5, 2) FROM (SELECT 'x' || repeat('🇳', 7) || 'abc' AS s);"
-        }
-      ]
-    },
-    {
-      "feature": "operator: regex match",
-      "casesUnlocked": 22,
-      "files": [
-        "regex_operators.test",
-        "test_similar_to.test"
-      ],
-      "cases": [
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ 'b'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' !~ 'b'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ '^a'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ '^b'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'ABC' ~ 'a'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'ABC' ~* 'a'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'ABC' !~* 'a'"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT * ~ 'b' FROM regex_columns_partial"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT * ~* 'B' FROM regex_columns_partial"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ ANY(['b', 'z'])"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~* ANY(['Z', 'B'])"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' !~* ALL(['z', 'y'])"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ ANY(['z', NULL]) IS NULL"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ ALL(['abc', NULL]) IS NULL"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ ANY([]::VARCHAR[])"
-        },
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT 'abc' ~ ALL([]::VARCHAR[])"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' ~ 'aaa'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' !~ 'bbb'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' ~ '^a'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' ~ '^a+'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' ~ '(a|b)*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'abc' ~ '^(b|c)'"
-        }
-      ]
-    },
-    {
-      "feature": "operator: SIMILAR TO",
-      "casesUnlocked": 19,
-      "files": [
-        "test_similar_to.test"
-      ],
-      "cases": [
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'bbb'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'aaa'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '.*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'a.*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '.*a'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '.*b'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'b.*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'a[a-z]a'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'a[a-z]{2}'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO 'a[a-z].*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '[a-z][a-z].*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '[a-z]{3}'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' NOT SIMILAR TO '[b-z]{3}'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT 'aaa' SIMILAR TO '^a'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT s FROM strings WHERE s SIMILAR TO 'ab.*'"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT s FROM strings WHERE 'aba' SIMILAR TO p"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT s FROM strings WHERE s SIMILAR TO p"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT s FROM strings WHERE s NOT SIMILAR TO p"
-        },
-        {
-          "file": "test_similar_to.test",
-          "sql": "SELECT s FROM strings WHERE s SIMILAR TO 'ab.*%' {escape ''}"
         }
       ]
     },
@@ -785,7 +384,7 @@
     },
     {
       "feature": "scalar function",
-      "casesUnlocked": 5,
+      "casesUnlocked": 6,
       "files": [
         "regex_single_byte.test",
         "test_printf.test",
@@ -795,7 +394,11 @@
       "cases": [
         {
           "file": "regex_single_byte.test",
-          "sql": "SELECT regexp_split_to_array('aäb', 'a\\C')"
+          "sql": "SELECT strip_accents(regexp_replace(s, p, '')) FROM t"
+        },
+        {
+          "file": "regex_single_byte.test",
+          "sql": "SELECT instr(regexp_replace(s, p, '') || 'b', 'b') FROM t"
         },
         {
           "file": "test_printf.test",
@@ -1384,23 +987,6 @@
       ]
     },
     {
-      "feature": "star expression modifiers: SIMILAR TO",
-      "casesUnlocked": 2,
-      "files": [
-        "select_star_like.test"
-      ],
-      "cases": [
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * SIMILAR TO '.*col.*' FROM integers"
-        },
-        {
-          "file": "select_star_like.test",
-          "sql": "SELECT * EXCLUDE (col1) SIMILAR TO '.*col.*' FROM integers"
-        }
-      ]
-    },
-    {
       "feature": "TIME literal",
       "casesUnlocked": 2,
       "files": [
@@ -1497,19 +1083,6 @@
         {
           "file": "list_where.test",
           "sql": "SELECT list_where(['{a: 1}'::BLOB, '{a: 3}'::BLOB], [true, false])"
-        }
-      ]
-    },
-    {
-      "feature": "current_setting",
-      "casesUnlocked": 1,
-      "files": [
-        "regex_operators.test"
-      ],
-      "cases": [
-        {
-          "file": "regex_operators.test",
-          "sql": "SELECT current_setting('regex_match_operator_semantics')"
         }
       ]
     },
@@ -1718,19 +1291,6 @@
         {
           "file": "test_order_by.test",
           "sql": "SET order_by_non_integer_literal=true"
-        }
-      ]
-    },
-    {
-      "feature": "SET regex_match_operator_semantics",
-      "casesUnlocked": 1,
-      "files": [
-        "regex_operators.test"
-      ],
-      "cases": [
-        {
-          "file": "regex_operators.test",
-          "sql": "SET regex_match_operator_semantics = 'full'"
         }
       ]
     },

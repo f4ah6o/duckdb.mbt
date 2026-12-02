@@ -11,11 +11,15 @@ pub(all) struct Parser {
   tokens : Array[Token]
   pos : Ref[Int32]
   err : Ref[EngineError?]
+  /// The session's `regex_match_operator_semantics = 'full'` setting. It is read while parsing
+  /// because `~` and `* ~` desugar to a regexp_matches / regexp_full_match call at that point;
+  /// a statement is parsed at execution, so the value is never stale.
+  regex_full : Bool
 }
 
 ///|
-fn Parser::new(tokens : Array[Token]) -> Parser {
-  { tokens, pos: Ref(0), err: Ref(None), }
+fn Parser::new(tokens : Array[Token], regex_full~ : Bool = false) -> Parser {
+  { tokens, pos: Ref(0), err: Ref(None), regex_full, }
 }
 
 ///|
@@ -170,11 +174,22 @@ fn is_reserved_word(word : String) -> Bool {
 ///|
 /// Parse one statement and require the input to be exhausted.
 pub fn parse_sql(sql : String) -> Result[Statement, EngineError] {
+  parse_sql_with(sql, false)
+}
+
+///|
+/// Parse one statement with the session's `regex_match_operator_semantics` setting, which
+/// decides whether `~` means a partial or a full match. The default entry point above parses
+/// with the setting's default (`partial`).
+pub fn parse_sql_with(
+  sql : String,
+  regex_full : Bool,
+) -> Result[Statement, EngineError] {
   let tokens = match tokenize(sql) {
     Ok(t) => t
     Err(e) => return Err(e)
   }
-  let parser = Parser::new(tokens)
+  let parser = Parser::new(tokens, regex_full~)
   let statement = parse_statement(parser)
   // Tolerate one trailing semicolon, then demand end of input.
   ignore(parser.eat_kind(Semicolon))
@@ -230,6 +245,29 @@ fn parse_set(p : Parser) -> Statement {
 }
 
 ///|
+/// `RESET <name>`: restore one session setting's default. The name is kept so an unknown
+/// setting can be refused BY NAME instead of silently ignored.
+fn parse_reset(p : Parser) -> Statement {
+  ignore(p.bump())
+  let name = match p.peek().kind {
+    Ident(word) => {
+      ignore(p.bump())
+      word
+    }
+    _ => {
+      p.fail(
+        EngineError::parse_at(
+          "expected a setting name after RESET",
+          p.peek().offset,
+        ),
+      )
+      ""
+    }
+  }
+  Reset(name~)
+}
+
+///|
 fn parse_statement(p : Parser) -> Statement {
   if p.at_keyword("select") {
     Select(parse_select(p))
@@ -266,6 +304,8 @@ fn parse_statement(p : Parser) -> Statement {
     parse_insert(p)
   } else if p.at_keyword("set") {
     parse_set(p)
+  } else if p.at_keyword("reset") {
+    parse_reset(p)
   } else {
     p.fail(
       EngineError::parse_at(
@@ -916,14 +956,10 @@ fn parse_comparison(p : Parser) -> Expr {
         p.at_kind(TildeStar) ||
         p.at_kind(NotTilde) ||
         p.at_kind(NotTildeStar) {
-        // DuckDB's `~`, `~*`, `!~` and `!~*` are regular-expression matches.
-        p.fail(
-          EngineError::NotSupported(
-            feature="operator: regex match",
-            detail="DuckDB's ~, ~*, !~ and !~* operators need a regular-expression engine; this engine has none",
-          ),
-        )
-        left
+        // DuckDB's `~`, `~*`, `!~` and `!~*` are regular-expression matches. They desugar to
+        // the regexp scalar functions, which own every semantic decision; the parser only
+        // decides partial vs full (the session setting) and case sensitivity.
+        parse_regex_match(p, left)
       } else if p.at_kind(Arrow) || p.at_kind(ArrowText) {
         // `->` and `->>` extract from a JSON value. The engine has no JSON type, so the
         // operator is refused by name rather than as an unexpected character.
@@ -939,7 +975,7 @@ fn parse_comparison(p : Parser) -> Expr {
         p.at_keyword("glob") {
         parse_like_tail(p, left, false)
       } else if p.at_keyword("similar") {
-        parse_similar_to_refusal(p)
+        parse_similar_to(p, left, false)
       } else if p.eat_keyword("is") {
         let negated = p.eat_keyword("not")
         // IS [NOT] DISTINCT FROM binds like a comparison and is a total predicate: it is
@@ -970,7 +1006,7 @@ fn parse_comparison(p : Parser) -> Expr {
           p.at_keyword("glob") {
           parse_like_tail(p, left, true)
         } else if p.at_keyword("similar") {
-          parse_similar_to_refusal(p)
+          parse_similar_to(p, left, true)
         } else if p.eat_keyword("in") {
           desugar_in(p, left, true)
         } else {
@@ -1025,18 +1061,108 @@ fn parse_like_tail(p : Parser, left : Expr, negated : Bool) -> Expr {
 }
 
 ///|
-/// `SIMILAR TO` is a regular-expression match. There is no regular-expression engine here, so
-/// it is refused by name rather than left as the generic `expected BETWEEN or IN after NOT`.
-fn parse_similar_to_refusal(p : Parser) -> Expr {
+/// `left [NOT] SIMILAR TO pattern`.
+///
+/// DuckDB 2.0.1 desugars SIMILAR TO to `regexp_full_match(left, pattern)` — measured on the
+/// oracle: `'aaa' SIMILAR TO '.*'` is true and `'aaa' SIMILAR TO 'a%'` is false, so `%` and `_`
+/// are NOT wildcards here and `^` is a regex anchor rather than a literal.
+fn parse_similar_to(p : Parser, left : Expr, negated : Bool) -> Expr {
   ignore(p.bump())
   p.expect_keyword("to")
-  p.fail(
-    EngineError::NotSupported(
-      feature="operator: SIMILAR TO",
-      detail="SIMILAR TO is a regular-expression match; this engine has no regular-expression engine",
-    ),
-  )
-  Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+  let pattern = parse_concat(p)
+  let call = Call(name="regexp_full_match", args=[left, pattern])
+  let expr = if negated { Unary(op=Not, operand=call) } else { call }
+  parse_is_tail(p, expr)
+}
+
+///|
+/// `left [NOT] ~|~*|!~|!~* (pattern | ANY(list) | ALL(list))`.
+///
+/// The partial-vs-full choice is the session setting, read by the parser because the operator
+/// is desugared into a scalar call here. ANY/ALL keep their three-valued rules in the scalar
+/// implementation instead of being expanded into CASE/list combinators.
+fn parse_regex_match(p : Parser, left : Expr) -> Expr {
+  let negated = p.at_kind(NotTilde) || p.at_kind(NotTildeStar)
+  let case_insensitive = p.at_kind(TildeStar) || p.at_kind(NotTildeStar)
+  ignore(p.bump())
+  let expr = if at_quantifier(p) {
+    let quantifier = match p.peek().kind {
+      Ident(word) => word.to_lower()
+      _ => ""
+    }
+    ignore(p.bump())
+    ignore(p.bump())
+    let patterns = parse_expr(p)
+    p.expect_kind(RParen, ")")
+    Call(name="regex quantifier operator", args=[
+      left,
+      patterns,
+      Literal(
+        value=Scalar::Bool(case_insensitive),
+        logical_type=LogicalType::Boolean,
+      ),
+      Literal(
+        value=Scalar::Bool(p.regex_full),
+        logical_type=LogicalType::Boolean,
+      ),
+      Literal(
+        value=Scalar::Bool(quantifier == "all"),
+        logical_type=LogicalType::Boolean,
+      ),
+      Literal(value=Scalar::Bool(negated), logical_type=LogicalType::Boolean),
+    ])
+  } else {
+    let pattern = parse_concat(p)
+    let name = if p.regex_full { "regexp_full_match" } else { "regexp_matches" }
+    let args : Array[Expr] = [left, pattern]
+    if case_insensitive {
+      args.push(
+        Literal(value=Scalar::String("i"), logical_type=LogicalType::Varchar),
+      )
+    }
+    let call = Call(name~, args~)
+    if negated {
+      Unary(op=Not, operand=call)
+    } else {
+      call
+    }
+  }
+  parse_is_tail(p, expr)
+}
+
+///|
+/// Whether the next tokens start a quantified comparison: `ANY (`, `ALL (` or `SOME (`.
+fn at_quantifier(p : Parser) -> Bool {
+  match p.peek().kind {
+    Ident(word) =>
+      (
+        word.to_lower() == "any" ||
+        word.to_lower() == "all" ||
+        word.to_lower() == "some"
+      ) &&
+      p.peek_at(1).kind == LParen
+    _ => false
+  }
+}
+
+///|
+/// `IS [NOT] NULL` / `IS [NOT] DISTINCT FROM` after a regex comparison, which binds looser
+/// than the comparison but is handled in the same place for the operator branches that return
+/// early.
+fn parse_is_tail(p : Parser, expr : Expr) -> Expr {
+  if p.eat_keyword("is") {
+    let negated = p.eat_keyword("not")
+    if p.eat_keyword("distinct") {
+      p.expect_keyword("from")
+      let other = parse_concat(p)
+      IsDistinct(expr~, other~, negated~)
+    } else {
+      p.expect_keyword("null")
+      IsNull(expr~, negated~)
+    }
+  } else {
+    expr
+  }
 }
 
 ///|
@@ -1556,6 +1682,33 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       Literal(value=Scalar::Null, logical_type=LogicalType::Null)
     }
     _ => {
+      // `current_setting('regex_match_operator_semantics')` is a session setting that is known
+      // at parse time. Folding it into a literal here cannot go stale inside a statement and
+      // avoids threading a session handle through the evaluator. Any other setting falls
+      // through to the ordinary call path, where the scalar registry refuses it by name.
+      if lower == "current_setting" && p.peek_at(1).kind == LParen {
+        match p.peek_at(2).kind {
+          String(setting) =>
+            if p.peek_at(3).kind == RParen &&
+              setting.to_lower() == "regex_match_operator_semantics" {
+              ignore(p.bump())
+              ignore(p.bump())
+              ignore(p.bump())
+              ignore(p.bump())
+              return Literal(
+                value=Scalar::String(
+                  if p.regex_full {
+                    "full"
+                  } else {
+                    "partial"
+                  },
+                ),
+                logical_type=LogicalType::Varchar,
+              )
+            }
+          _ => ()
+        }
+      }
       // `arg_max`/`arg_min` take a second argument that is an expression, so they parse on a
       // dedicated path: the generic call path would turn the pair into a scalar call and lose
       // the key. A bare name that is not followed by `(` stays a column reference.

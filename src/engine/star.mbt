@@ -64,11 +64,23 @@ fn star_filter_indices(
         }
       }
     }
-    Some(StarSimilarTo(..)) =>
-      raise EngineError::NotSupported(
-        feature="star expression modifiers: SIMILAR TO",
-        detail="* SIMILAR TO matches column names with a regular expression; this engine has no regular-expression engine",
-      )
+    // `* SIMILAR TO` is DuckDB's full regex match over the column NAME. `* ~` is the partial
+    // match by default and the full match under `regex_match_operator_semantics = 'full'`, with
+    // the `~*` variants case-insensitive.
+    Some(StarSimilarTo(pattern~, negated~)) =>
+      for i = 0; i < names.length(); i = i + 1 {
+        let matched = re_star_match(names[i], pattern, false, true)
+        if matched != negated {
+          selected.push(i)
+        }
+      }
+    Some(StarRegex(pattern~, case_insensitive~, negated~, full~)) =>
+      for i = 0; i < names.length(); i = i + 1 {
+        let matched = re_star_match(names[i], pattern, case_insensitive, full)
+        if matched != negated {
+          selected.push(i)
+        }
+      }
     Some(StarColumns(parameter~, predicate~)) =>
       for i = 0; i < names.length(); i = i + 1 {
         // A one-row relation whose only column is the lambda parameter: the predicate is bound

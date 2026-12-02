@@ -205,13 +205,13 @@ test "derived table: the inner query may aggregate" {
 /// feature name, instead of being swallowed or reworded.
 test "derived table: inner refusals keep their feature name" {
   let db = Database::new()
-  match db.execute("select * from (select 'a' similar to 'b' as x) t") {
-    Ok(_) => fail("an inner SIMILAR TO was accepted")
+  match db.execute("select * from (select '{\"a\":1}' -> 'a' as x) t") {
+    Ok(_) => fail("an inner JSON extraction was accepted")
     Err(error) =>
       match error {
         NotSupported(feature~, ..) =>
-          inspect(feature, content="operator: SIMILAR TO")
-        _ => fail("inner SIMILAR TO failed as " + error.category().name())
+          inspect(feature, content="operator: JSON extraction")
+        _ => fail("inner JSON extraction failed as " + error.category().name())
       }
   }
 }

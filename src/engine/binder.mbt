@@ -114,6 +114,24 @@ fn bound_scalar_arg(expr : BoundExpr) -> ScalarCallArg {
         Some(Scalar::Int(-value))
       }
     BUnary(Plus, inner, _) => bound_scalar_arg(inner).literal
+    // A LIST of constants is itself a constant. The regexp group-name variant needs the list
+    // at bind time (it decides the STRUCT's field names), and without this it could only see
+    // a list literal as a non-constant call argument and refuse a legal query.
+    BList(elements, _) => {
+      let values : Array[Scalar] = []
+      let mut constant = true
+      for element in elements {
+        match bound_scalar_arg(element).literal {
+          Some(value) => values.push(value)
+          None => constant = false
+        }
+      }
+      if constant {
+        Some(Scalar::List(values))
+      } else {
+        None
+      }
+    }
     _ => None
   }
   { type_: expr.bound_type(), literal, }

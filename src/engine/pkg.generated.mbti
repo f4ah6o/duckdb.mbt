@@ -66,6 +66,8 @@ pub fn parse_numeric_literal(String) -> Result[(Scalar, LogicalType), EngineErro
 
 pub fn parse_sql(String) -> Result[Statement, EngineError]
 
+pub fn parse_sql_with(String, Bool) -> Result[Statement, EngineError]
+
 pub fn parse_timestamp_literal(String) -> Int64?
 
 pub fn plan_output_names(LogicalPlan) -> Array[String] raise EngineError
@@ -244,6 +246,7 @@ pub(all) struct Database {
   sequences : Array[Sequence]
   vector_size : Int32
   optimize : Bool
+  mut regex_match_operator_full : Bool
 }
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
@@ -382,6 +385,7 @@ pub(all) struct Parser {
   tokens : Array[Token]
   pos : @ref.Ref[Int32]
   err : @ref.Ref[EngineError?]
+  regex_full : Bool
 }
 
 pub(all) enum PhysicalPlan {
@@ -517,6 +521,7 @@ pub(all) enum SetOpKind {
 pub(all) enum StarFilter {
   StarLike(pattern~ : String, escape~ : String?, case_insensitive~ : Bool, negated~ : Bool)
   StarSimilarTo(pattern~ : String, negated~ : Bool)
+  StarRegex(pattern~ : String, case_insensitive~ : Bool, negated~ : Bool, full~ : Bool)
   StarColumns(parameter~ : String, predicate~ : Expr)
 }
 
@@ -537,6 +542,7 @@ pub(all) enum Statement {
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
   CreateSequence(name~ : String)
   Set(name~ : String, value~ : Expr)
+  Reset(name~ : String)
 }
 
 #derive(Eq, @debug.Debug)
