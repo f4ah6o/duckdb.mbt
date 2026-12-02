@@ -56,7 +56,11 @@ pub fn date_string(days : Int64) -> String {
 }
 
 ///|
-/// `YYYY-MM-DD HH:MM:SS` for a microsecond count since the epoch.
+/// `YYYY-MM-DD HH:MM:SS[.ffffff]` for a microsecond count since the epoch.
+///
+/// The fractional part is printed only when it is non-zero, with trailing zeros trimmed, which
+/// is exactly how DuckDB renders a TIMESTAMP: `...:37.999`, `...:37.3`, `...:37.000001`, and
+/// plain `...:37` when there is no fraction.
 pub fn timestamp_string(micros : Int64) -> String {
   let per_day : Int64 = 86400000000L
   let mut days = micros / per_day
@@ -67,16 +71,34 @@ pub fn timestamp_string(micros : Int64) -> String {
     days = days - 1L
   }
   let seconds = (rem / 1000000L).to_int()
+  let fraction = (rem % 1000000L).to_int()
   let hours = seconds / 3600
   let minutes = seconds % 3600 / 60
   let secs = seconds % 60
-  date_string(days) +
-  " " +
-  pad(hours, 2) +
-  ":" +
-  pad(minutes, 2) +
-  ":" +
-  pad(secs, 2)
+  let text = date_string(days) +
+    " " +
+    pad(hours, 2) +
+    ":" +
+    pad(minutes, 2) +
+    ":" +
+    pad(secs, 2)
+  if fraction == 0 {
+    text
+  } else {
+    text + "." + fraction_digits(fraction)
+  }
+}
+
+///|
+/// A microsecond fraction as up to six digits with trailing zeros removed, matching DuckDB:
+/// 100000 prints as `1`, 385750 prints as `38575`, and 1 prints as `000001`.
+fn fraction_digits(fraction : Int32) -> String {
+  let padded = pad(fraction, 6)
+  let mut stop = padded.length()
+  while stop > 1 && padded[stop - 1] == '0' {
+    stop = stop - 1
+  }
+  padded[:stop].to_owned()
 }
 
 ///|
@@ -101,45 +123,104 @@ pub fn parse_date_literal(text : String) -> Int32? {
 }
 
 ///|
-/// Parse `TIMESTAMP 'YYYY-MM-DD HH:MM:SS'` text into microseconds.
+/// Parse `TIMESTAMP 'YYYY-MM-DD HH:MM:SS[.ffffff]'` text into microseconds.
+///
+/// A date-only timestamp is midnight and the hour may be written with one digit, both of which
+/// DuckDB accepts. The fraction is optional and carries one to six digits, DuckDB's microsecond
+/// resolution. Seven or more digits is refused rather than truncated: a silently rounded value
+/// would disagree with the recorded answer for a reason the caller cannot see.
 pub fn parse_timestamp_literal(text : String) -> Int64? {
-  // Normalise the two legal forms the fixed-offset parser below cannot read directly: a date-only
-  // timestamp is midnight, and the hour may be written with one digit. Both are accepted by
-  // DuckDB, and refusing them showed up in the generated unsupported list as malformed literals.
-  let mut full = text
-  if full.length() == 10 {
-    full = full + " 00:00:00"
-  } else if full.length() == 18 && full[12] == ':' {
-    full = full[0:11].to_owned() + "0" + full[11:].to_owned()
+  let length = text.length()
+  // A date-only timestamp is midnight.
+  if length == 10 {
+    return match parse_date_literal(text) {
+      Some(days) => Some(days.to_int64() * 86400000000L)
+      None => None
+    }
   }
-  if full.length() != 19 ||
-    full[10] != ' ' ||
-    full[13] != ':' ||
-    full[16] != ':' {
+  if length < 18 || text[10] != ' ' {
     return None
   }
-  match parse_date_literal(full[0:10].to_owned()) {
+  match parse_date_literal(text[0:10].to_owned()) {
     Some(days) =>
-      match
-        (
-          literal_field(full, 11, 13),
-          literal_field(full, 14, 16),
-          literal_field(full, 17, 19),
-        ) {
-        (Some(h), Some(mi), Some(se)) =>
-          if h > 23 || mi > 59 || se > 59 {
-            None
-          } else {
-            let day_micros : Int64 = 86400000000L
-            Some(
-              days.to_int64() * day_micros +
-              (h * 3600 + mi * 60 + se).to_int64() * 1000000L,
-            )
-          }
-        _ => None
+      match parse_time_of_day(text, 11) {
+        Some(within_day) => Some(days.to_int64() * 86400000000L + within_day)
+        None => None
       }
     None => None
   }
+}
+
+///|
+/// Parse the `H[H]:MM:SS[.ffffff]` time of day at `start` into microseconds since midnight.
+///
+/// The hour may be one or two digits because DuckDB accepts `9:00:00`; the minute and second are
+/// always two. A fractional part must have one to six digits -- no empty fraction after the dot,
+/// and nothing finer than a microsecond.
+fn parse_time_of_day(text : String, start : Int32) -> Int64? {
+  let length = text.length()
+  let hour_stop = if start + 1 < length && text[start + 1] == ':' {
+    start + 1
+  } else if start + 2 < length && text[start + 2] == ':' {
+    start + 2
+  } else {
+    return None
+  }
+  let minute_start = hour_stop + 1
+  let second_start = minute_start + 3
+  if second_start + 2 > length || text[minute_start + 2] != ':' {
+    return None
+  }
+  // The fraction, when present, is the only thing allowed after the seconds.
+  let fraction_start = second_start + 2
+  let mut fraction = 0L
+  if fraction_start < length {
+    if text[fraction_start] != '.' {
+      return None
+    }
+    let digits = length - fraction_start - 1
+    if digits < 1 || digits > 6 {
+      return None
+    }
+    let mut i = fraction_start + 1
+    while i < length {
+      if !is_timestamp_digit(text[i]) {
+        return None
+      }
+      i = i + 1
+    }
+    let value = match literal_field(text, fraction_start + 1, length) {
+      Some(parsed) => parsed
+      None => return None
+    }
+    let mut scale : Int64 = 1L
+    let mut filled = digits
+    while filled < 6 {
+      scale = scale * 10L
+      filled = filled + 1
+    }
+    fraction = value.to_int64() * scale
+  }
+  match
+    (
+      literal_field(text, start, hour_stop),
+      literal_field(text, minute_start, minute_start + 2),
+      literal_field(text, second_start, second_start + 2),
+    ) {
+    (Some(h), Some(mi), Some(se)) =>
+      if h > 23 || mi > 59 || se > 59 {
+        None
+      } else {
+        Some((h * 3600 + mi * 60 + se).to_int64() * 1000000L + fraction)
+      }
+    _ => None
+  }
+}
+
+///|
+/// Whether a UTF-16 unit from the text is an ASCII decimal digit.
+fn is_timestamp_digit(c : UInt16) -> Bool {
+  c >= '0' && c <= '9'
 }
 
 ///|
