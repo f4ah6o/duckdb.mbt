@@ -121,6 +121,66 @@ pub(all) enum AggFunc {
 }
 
 ///|
+/// The function a window call computes.
+///
+/// Only two shapes are implemented, deliberately: `row_number()`, and the aggregates that can
+/// be recomputed over an arbitrary frame (`count`, `sum`, `min`, `max`, `avg`). Everything
+/// else that DuckDB accepts after `OVER` is refused by name at parse time, because a window
+/// function that silently computes over the wrong frame is worse than one that says no.
+#derive(Eq, Debug)
+pub(all) enum WindowFunc {
+  /// `row_number()`: the 1-based position of the row in the window's ordering.
+  ///
+  /// DuckDB returns BIGINT, and the frame clause is ignored by definition (it cannot change a
+  /// rank), which is why a frame may be written on it and has no effect.
+  RowNumber
+  /// An aggregate recomputed over each row's frame instead of over a whole group.
+  ///
+  /// Named `FrameAggregate` rather than `Aggregate` because an enum constructor and
+  /// `Expr::Aggregate` in one package make every bare `Aggregate(...)` ambiguous.
+  FrameAggregate(AggFunc)
+}
+
+///|
+/// One bound of a ROWS window frame.
+#derive(Eq, Debug)
+pub(all) enum FrameBound {
+  /// `UNBOUNDED PRECEDING`.
+  UnboundedPreceding
+  /// `<n> PRECEDING`.
+  Preceding(Int32)
+  /// `CURRENT ROW`.
+  CurrentRow
+  /// `<n> FOLLOWING`.
+  Following(Int32)
+  /// `UNBOUNDED FOLLOWING`.
+  UnboundedFollowing
+}
+
+///|
+/// What a frame leaves out of its bounds.
+#derive(Eq, Debug)
+pub(all) enum WindowExclusion {
+  /// No `EXCLUDE` clause (SQL's default, `EXCLUDE NO OTHERS`).
+  NoOthers
+  /// `EXCLUDE CURRENT ROW`: the frame keeps its bounds but drops the row being computed.
+  CurrentRow
+}
+
+///|
+/// A window frame.
+///
+/// The mode is fixed to ROWS. A RANGE frame is defined by PEER GROUPS -- rows equal on the
+/// window's ORDER BY -- and that is a different rule, so it is refused by name rather than
+/// approximated with ROWS arithmetic.
+#derive(Eq, Debug)
+pub(all) struct WindowFrame {
+  start : FrameBound
+  end : FrameBound
+  exclusion : WindowExclusion
+}
+
+///|
 /// A parsed expression, before types are known.
 pub(all) enum Expr {
   /// A literal. `Null` carries `LogicalType::Null`.
@@ -175,6 +235,25 @@ pub(all) enum Expr {
     extra~ : Expr?,
     distinct~ : Bool,
     order_by~ : Array[OrderKey],
+  )
+  /// A window call: `func(...) [FILTER (WHERE ...)] OVER (...)`.
+  ///
+  /// It is its own node rather than a flag on `Aggregate` because it changes what the
+  /// expression is computed over: an aggregate reduces a GROUP to one value, while a window
+  /// call reads, for every row, a FRAME of the whole relation. The planner lifts every window
+  /// call out of the select list into a window node that appends one column per call, and the
+  /// select list then refers to that column; `bind_expr` refuses the node anywhere else, so a
+  /// window in WHERE, GROUP BY or ORDER BY is a named error rather than a per-row evaluation.
+  ///
+  /// `PARTITION BY` and named windows are refused at parse time rather than carried here: this
+  /// engine computes every window over the whole input, and a field that only ever said "no
+  /// partitioning" would invite a later partial implementation.
+  Window(
+    func~ : WindowFunc,
+    arg~ : Expr?,
+    filter~ : Expr?,
+    order_by~ : Array[OrderKey],
+    frame~ : WindowFrame?,
   )
   /// A sequence call resolved against the catalog: `nextval('name')` when `advance` is true,
   /// `currval('name')` when it is false.

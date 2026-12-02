@@ -193,6 +193,15 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       let inner = bind_expr(schema, operand)
       BUnnest(inner, unnest_element_type(inner.bound_type()))
     }
+    // A window call is computed over the whole relation, not per input row, so it cannot be
+    // bound as a scalar over the row it appears in. The planner lifts every window out of a
+    // select list before binding; reaching this node means the call sits somewhere the operator
+    // cannot serve, and it is refused by name rather than evaluated once per row.
+    Window(..) =>
+      raise EngineError::NotSupported(
+        feature="a window function in this position",
+        detail="window functions are implemented only in the select list of a query that does not group, where the planner computes them over the whole input once; in WHERE, GROUP BY or a grouped select list they would need a value per row or per group that no operator here produces",
+      )
     Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
       // `list(DISTINCT x)` is refused by name. DuckDB answers it in its hash table's order --
       // `list(DISTINCT x)` over (1), (1), (2) is `[2, 1]`, not `[1, 2]`, checked against

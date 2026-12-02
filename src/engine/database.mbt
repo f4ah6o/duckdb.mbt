@@ -637,14 +637,18 @@ fn execute_reference_relation(
         "rather than returning only the first branch",
     )
   }
+  // Window calls are lifted here exactly as the planner lifts them: the projection that remains
+  // refers to a placeholder column. `lift_windows` is a pure rewrite of the select list, not an
+  // executor, so sharing it does not make this route depend on the plan.
+  let window_calls : Array[WindowCall] = []
+  let items = lift_windows(stmt.items, window_calls)
   let source = build_source(db, stmt.from)
   let filtered = match stmt.where_ {
     Some(predicate) => apply_filter(source, predicate)
     None => source
   }
-  let aggregated = stmt.group_by.length() > 0 ||
-    items_have_aggregate(stmt.items)
-  let expanding = items_have_unnest(stmt.items)
+  let aggregated = stmt.group_by.length() > 0 || items_have_aggregate(items)
+  let expanding = items_have_unnest(items)
   // The same refusal the planner makes, for the same reason: DuckDB expands after grouping and
   // this engine does not implement that combination, so the two routes must not disagree
   // about it.
@@ -654,12 +658,39 @@ fn execute_reference_relation(
       detail="unnest expands rows after the grouping step, which this engine does not implement; it is implemented only in a plain select list",
     )
   }
-  let projected = if aggregated {
-    execute_aggregate(filtered, stmt.items, stmt.group_by)
-  } else if expanding {
-    project_expanding(filtered, stmt.items)
+  // The same refusals the planner makes, for the same reasons: the two routes must not disagree
+  // about which queries they answer.
+  if aggregated && window_calls.length() > 0 {
+    raise EngineError::NotSupported(
+      feature="a window function in a grouped query",
+      detail="DuckDB evaluates window functions after grouping, over the grouped rows; this engine implements windows only over the query's input rows, so the combination is refused rather than computed over the wrong set",
+    )
+  }
+  if expanding && window_calls.length() > 0 {
+    raise EngineError::NotSupported(
+      feature="unnest with a window function",
+      detail="unnest changes the number of rows a window would be computed over; this engine implements the two operators separately",
+    )
+  }
+  // The window operator is the SAME code the plan path runs, applied to the relation THIS route
+  // built: the witness is that the rows and their order are the reference path's, not the
+  // plan's. Everything around the operator (FROM, WHERE, projection, ORDER BY) stays
+  // independent.
+  let windowed = if window_calls.length() > 0 {
+    let specs = bind_windows(
+      { names: filtered.names, types: filtered.types, },
+      window_calls,
+    )
+    with_window_columns(filtered, specs)
   } else {
-    project(filtered, stmt.items)
+    filtered
+  }
+  let projected = if aggregated {
+    execute_aggregate(filtered, items, stmt.group_by)
+  } else if expanding {
+    project_expanding(windowed, items)
+  } else {
+    project(windowed, items)
   }
   // ORDER BY resolves against the projected scope, so output aliases work. Sorting before
   // LIMIT is what makes `ORDER BY x LIMIT n` return the n smallest, not an arbitrary n.

@@ -133,6 +133,16 @@ test "sqllogictest: ingested files are classified" {
   // 12, judged 191. After: pass 181, unsupported 10, judged 191. The `AVG over INTERVAL`
   // feature bucket is gone; skip did not move.
   //
+  // THE MOVE TO 184/191 (pass 184, mismatch 0, unsupported 7, skip 66) IS `row_number() OVER
+  // (ORDER BY ...)` plus `list()`. Both steps that were refused as `parse: expected )` are the
+  // two window statements: the arg_min_max_n one (`list(rs.val)` over a numbered derived table)
+  // now passes, and the count_execution_paths one (`count(*) FILTER (...) OVER (... EXCLUDE
+  // CURRENT ROW)`) is still refused but BY NAME (`window aggregate functions`), so the parser
+  // bucket is gone and the refusal count fell by one. Nothing was relabelled into the pass
+  // column: the passing step was checked against libduckdb 2.0.1, which answers `[b, b, b]` for
+  // it, and the engine answers the same. Before: pass 183, unsupported 8. After: pass 184,
+  // unsupported 7. skip did not move.
+  //
   // THE MOVE TO 183/191 (pass 183, mismatch 0, unsupported 8, skip 66) IS `unnest`, landed on
   // top of the oracle-text recording. Before: pass 181, mismatch 0, unsupported 10, skip 66.
   // Both `unnest(equi_width_bins(...))` steps were refused in the `scalar function` bucket;
@@ -145,7 +155,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.passed,
     content=(
-      #|183
+      #|184
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -165,7 +175,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|8
+      #|7
     ),
   )
   inspect(

@@ -54,7 +54,10 @@ test "list aggregate: duckdb 2.0.1 row semantics" {
       "insert into t1 values ('a', 2), ('a', 1), ('b', 5), ('b', 4), ('a', 3), ('b', 6)",
     ),
   )
-  inspect(list_agg_run(db, "select list(val) from t1"), content="[a, a, b, b, a, b]")
+  inspect(
+    list_agg_run(db, "select list(val) from t1"),
+    content="[a, a, b, b, a, b]",
+  )
   inspect(
     list_agg_run(db, "select list(val order by val desc) from t1"),
     content="[b, b, b, a, a, a]",
@@ -82,7 +85,9 @@ test "list aggregate: duckdb 2.0.1 row semantics" {
   )
   // Grouped, and beside another aggregate.
   ignore(db.execute("create table g (k int, v int)"))
-  ignore(db.execute("insert into g values (1, 10), (2, 20), (1, 30), (2, null)"))
+  ignore(
+    db.execute("insert into g values (1, 10), (2, 20), (1, 30), (2, null)"),
+  )
   inspect(
     list_agg_run(db, "select k, list(v), count(*) from g group by k order by k"),
     content="1 | [10, 30] | 2\n2 | [20, NULL] | 2",
@@ -112,9 +117,7 @@ test "list aggregate: both execution paths agree" {
   ignore(db.execute("create table t (x int)"))
   ignore(db.execute("insert into t values (1), (null), (3), (3)"))
   let queries : Array[String] = [
-    "select list(x) from t",
-    "select list(x order by x) from t",
-    "select list(x), count(x), sum(x) from t",
+    "select list(x) from t", "select list(x order by x) from t", "select list(x), count(x), sum(x) from t",
   ]
   for sql in queries {
     let planned = match db.execute(sql) {

@@ -41,10 +41,10 @@ suite that protects it.
 
 | Target | Judged | PASS | MISMATCH | UNSUPPORTED | SKIP |
 |---|---|---|---|---|---|
-| `js` | 191 | 183 | 0 | 8 | 66 |
-| `wasm-gc` | 191 | 183 | 0 | 8 | 66 |
-| `wasm` | 191 | 183 | 0 | 8 | 66 |
-| `native` | 191 | 183 | 0 | 8 | 66 |
+| `js` | 191 | 184 | 0 | 7 | 66 |
+| `wasm-gc` | 191 | 184 | 0 | 7 | 66 |
+| `wasm` | 191 | 184 | 0 | 7 | 66 |
+| `native` | 191 | 184 | 0 | 7 | 66 |
 <!-- conformance:end -->
 
 native compares live against DuckDB 2.0.0. The other three targets compare against the

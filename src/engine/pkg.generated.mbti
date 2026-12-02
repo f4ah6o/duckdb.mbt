@@ -24,6 +24,8 @@ pub fn compile_physical(LogicalPlan) -> PhysicalPlan raise EngineError
 
 pub fn contains_aggregate(Expr) -> Bool
 
+pub fn contains_window(Expr) -> Bool
+
 pub fn date_string(Int64) -> String
 
 pub fn days_from_civil(Int32, Int32, Int32) -> Int64
@@ -45,6 +47,8 @@ pub fn execute_physical_bounded(PhysicalPlan, Int32) -> Relation raise EngineErr
 pub fn execute_plan(LogicalPlan) -> Relation raise EngineError
 
 pub fn infer_expr_type(Relation, Expr) -> LogicalType raise EngineError
+
+pub fn items_have_window(Array[SelectItem]) -> Bool
 
 pub fn logical_type_from_keyword(String) -> LogicalType?
 
@@ -257,7 +261,17 @@ pub(all) enum Expr {
   Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
   ListLiteral(elements~ : Array[Expr])
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool, order_by~ : Array[OrderKey])
+  Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, order_by~ : Array[OrderKey], frame~ : WindowFrame?)
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum FrameBound {
+  UnboundedPreceding
+  Preceding(Int32)
+  CurrentRow
+  Following(Int32)
+  UnboundedFollowing
 }
 
 pub(all) enum FromSource {
@@ -282,6 +296,7 @@ pub(all) enum LogicalPlan {
   PProject(LogicalPlan, Array[PlanItem])
   PUnnest(LogicalPlan, Array[PlanItem])
   PAggregate(LogicalPlan, Array[SelectItem], Array[Expr])
+  PWindow(LogicalPlan, Array[WindowSpec])
   PSort(LogicalPlan, Array[PlanSortKey])
   PLimit(LogicalPlan, Int32, Int32)
   PSetOp(LogicalPlan, LogicalPlan, SetOpKind)
@@ -332,6 +347,7 @@ pub(all) enum PhysicalPlan {
   PhysicalProject(PhysicalPlan, Array[PlanItem])
   PhysicalUnnest(PhysicalPlan, Array[PlanItem])
   PhysicalHashAggregate(PhysicalPlan, Array[SelectItem], Array[Expr])
+  PhysicalWindow(PhysicalPlan, Array[WindowSpec])
   PhysicalMergeSort(PhysicalPlan, Array[PlanSortKey])
   PhysicalLimit(PhysicalPlan, Int32, Int32)
   PhysicalSetOp(PhysicalPlan, PhysicalPlan, SetOpKind)
@@ -510,6 +526,42 @@ pub fn ValidityBitmap::is_valid(Self, Int32) -> Bool
 pub fn ValidityBitmap::new(Int32, Bool) -> Self
 pub fn ValidityBitmap::set(Self, Int32, Bool) -> Unit
 pub fn ValidityBitmap::set_all(Self, Bool) -> Unit
+
+pub(all) struct WindowCall {
+  func : WindowFunc
+  arg : Expr?
+  filter : Expr?
+  order_by : Array[OrderKey]
+  frame : WindowFrame?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WindowExclusion {
+  NoOthers
+  CurrentRow
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WindowFrame {
+  start : FrameBound
+  end : FrameBound
+  exclusion : WindowExclusion
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum WindowFunc {
+  RowNumber
+  FrameAggregate(AggFunc)
+}
+
+pub(all) struct WindowSpec {
+  func : WindowFunc
+  arg : BoundExpr?
+  filter : BoundExpr?
+  order_by : Array[PlanSortKey]
+  frame : WindowFrame?
+  out_type : LogicalType
+}
 
 // Type aliases
 

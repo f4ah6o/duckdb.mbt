@@ -23,6 +23,10 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
     ListLiteral(elements~) =>
       elements.iter().any(fn(e) { contains_aggregate(e) })
     Unnest(operand~) => contains_aggregate(operand)
+    // A window call is not an aggregate: it does not collapse the relation into groups, and the
+    // planner lifts it into its own operator before this question is asked. An aggregate inside
+    // a window's argument is refused at parse time, so there is nothing to find here.
+    Window(..) => false
     Literal(..) | Column(..) | SequenceCall(..) => false
   }
 }
@@ -1099,6 +1103,10 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
     ListLiteral(elements~) =>
       ListLiteral(elements=elements.map(fn(e) { lift_aggregates(e, found) }))
     Unnest(operand~) => Unnest(operand=lift_aggregates(operand, found))
+    // A window call is lifted by the planner, not here. Leaving the node in place means the
+    // grouped path binds it and `bind_expr` refuses it by name, instead of this pass silently
+    // rewriting it into a column reference the aggregate could not produce.
+    Window(..) => expr
     Literal(..) | Column(..) | SequenceCall(..) => expr
   }
 }

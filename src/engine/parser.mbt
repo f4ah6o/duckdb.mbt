@@ -1188,7 +1188,9 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
           }
           return Unnest(operand=args[0])
         }
-        Call(name~, args~)
+        // A call may be a window function: `row_number() OVER (ORDER BY ...)`. The tail is
+        // parsed here, after the argument list, because SQL places FILTER and OVER outside it.
+        parse_window_tail(p, Call(name~, args~))
       } else {
         Column(name~, qualifier=None)
       }
@@ -1353,6 +1355,273 @@ fn parse_aggregate_order_by(p : Parser) -> Array[OrderKey] {
 }
 
 ///|
+/// Parse the optional `FILTER (WHERE ...)` and `OVER (...)` after a function call.
+///
+/// Returns the call unchanged when neither is present, which is the ordinary scalar and aggregate
+/// path. A `FILTER` without `OVER` is refused by name: DuckDB also accepts it on a plain
+/// aggregate, and dropping the predicate here would answer a different question than the one
+/// written.
+fn parse_window_tail(p : Parser, base : Expr) -> Expr {
+  if p.failed() {
+    return base
+  }
+  let filter = if p.at_keyword("filter") && p.peek_at(1).kind == LParen {
+    ignore(p.bump())
+    p.expect_kind(LParen, "(")
+    p.expect_keyword("where")
+    let predicate = parse_expr(p)
+    p.expect_kind(RParen, ")")
+    Some(predicate)
+  } else {
+    None
+  }
+  let has_over = p.at_keyword("over") && p.peek_at(1).kind == LParen
+  if !has_over {
+    match filter {
+      Some(_) => {
+        p.fail(
+          EngineError::NotSupported(
+            feature="FILTER on a non-window aggregate",
+            detail="a FILTER clause is implemented only on a window aggregate, where the frame decides which rows are read and the filter then removes some of them; DuckDB also accepts it on a plain aggregate, which this engine does not implement",
+          ),
+        )
+        return base
+      }
+      None => return base
+    }
+  }
+  ignore(p.bump())
+  let (order_by, frame) = parse_over(p)
+  if p.failed() {
+    return base
+  }
+  match base {
+    Call(name~, args~) => {
+      let lower = name.to_lower()
+      if lower != "row_number" {
+        p.fail(
+          EngineError::NotSupported(
+            feature="window function " + lower,
+            detail="only row_number() and the aggregates count/sum/min/max/avg are implemented as window functions",
+          ),
+        )
+        return base
+      }
+      if args.length() != 0 {
+        p.fail(
+          EngineError::parse_at(
+            "row_number() takes no arguments",
+            p.peek().offset,
+          ),
+        )
+        return base
+      }
+      match filter {
+        Some(_) => {
+          p.fail(
+            EngineError::NotSupported(
+              feature="FILTER on row_number()",
+              detail="row_number() reads no rows, so a FILTER has nothing to exclude from it",
+            ),
+          )
+          return base
+        }
+        None => ()
+      }
+      Window(
+        func=WindowFunc::RowNumber,
+        arg=None,
+        filter=None,
+        order_by~,
+        frame~,
+      )
+    }
+    Aggregate(func~, ..) => {
+      ignore(func)
+      p.fail(
+        EngineError::NotSupported(
+          feature="window aggregate functions",
+          detail="only row_number() is implemented over a window so far",
+        ),
+      )
+      base
+    }
+    _ => {
+      p.fail(
+        EngineError::parse_at(
+          "only a function call can be followed by OVER",
+          p.peek().offset,
+        ),
+      )
+      base
+    }
+  }
+}
+
+///|
+/// Parse `OVER ( [ORDER BY ...] [frame] )`.
+///
+/// `PARTITION BY` and a named window are refused by name rather than parsed and ignored: this
+/// engine computes every window over the whole input, and a clause that could not change the
+/// answer would be a claim it cannot keep.
+fn parse_over(p : Parser) -> (Array[OrderKey], WindowFrame?) {
+  p.expect_kind(LParen, "(")
+  if p.at_keyword("partition") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="window functions with PARTITION BY",
+        detail="every window here is computed over the whole input; partitioning would need one frame per partition, which no operator implements yet",
+      ),
+    )
+    return ([], None)
+  }
+  let order_by = if p.at_keyword("order") {
+    ignore(p.bump())
+    p.expect_keyword("by")
+    parse_order_by(p)
+  } else {
+    []
+  }
+  let frame = parse_window_frame(p)
+  p.expect_kind(RParen, ")")
+  (order_by, frame)
+}
+
+///|
+/// Parse an optional window frame clause.
+///
+/// Only ROWS frames are implemented. A RANGE frame is defined by PEER GROUPS -- rows that are
+/// equal on the window's ORDER BY -- and that is a different rule, so it is refused by name
+/// rather than approximated with ROWS arithmetic.
+fn parse_window_frame(p : Parser) -> WindowFrame? {
+  if p.at_keyword("range") || p.at_keyword("groups") {
+    let name = match p.peek().kind {
+      Ident(text) => text.to_upper()
+      _ => "RANGE"
+    }
+    p.fail(
+      EngineError::NotSupported(
+        feature="window frame " + name,
+        detail="only ROWS frames are implemented: a RANGE frame selects PEER GROUPS, which is a different rule from counting rows",
+      ),
+    )
+    return None
+  }
+  if !p.at_keyword("rows") {
+    return None
+  }
+  ignore(p.bump())
+  let (start, end) = if p.eat_keyword("between") {
+    let low = parse_frame_bound(p)
+    p.expect_keyword("and")
+    let high = parse_frame_bound(p)
+    (low, high)
+  } else {
+    (parse_frame_bound(p), FrameBound::CurrentRow)
+  }
+  let exclusion = parse_frame_exclusion(p)
+  Some({ start, end, exclusion, })
+}
+
+///|
+/// Parse `EXCLUDE CURRENT ROW` / `EXCLUDE NO OTHERS`, or nothing.
+fn parse_frame_exclusion(p : Parser) -> WindowExclusion {
+  if !p.eat_keyword("exclude") {
+    return WindowExclusion::NoOthers
+  }
+  if p.eat_keyword("current") {
+    p.expect_keyword("row")
+    return WindowExclusion::CurrentRow
+  }
+  if p.eat_keyword("no") {
+    p.expect_keyword("others")
+    return WindowExclusion::NoOthers
+  }
+  p.fail(
+    EngineError::NotSupported(
+      feature="window frame EXCLUDE GROUP or TIES",
+      detail="only EXCLUDE CURRENT ROW is implemented; excluding a group or its ties needs peer groups, which is the RANGE rule this engine does not implement",
+    ),
+  )
+  WindowExclusion::NoOthers
+}
+
+///|
+/// Parse one frame bound: UNBOUNDED PRECEDING, <n> PRECEDING, CURRENT ROW, <n> FOLLOWING or
+/// UNBOUNDED FOLLOWING.
+///
+/// The two invalid combinations DuckDB rejects at parse time are rejected here with the same
+/// reading: a frame cannot start at UNBOUNDED FOLLOWING. The bound that comes back is refused
+/// later only when it truly cannot be computed, never silently replaced.
+fn parse_frame_bound(p : Parser) -> FrameBound {
+  if p.eat_keyword("unbounded") {
+    if p.eat_keyword("preceding") {
+      return FrameBound::UnboundedPreceding
+    }
+    if p.eat_keyword("following") {
+      return FrameBound::UnboundedFollowing
+    }
+    p.fail(
+      EngineError::parse_at(
+        "expected PRECEDING or FOLLOWING after UNBOUNDED",
+        p.peek().offset,
+      ),
+    )
+    return FrameBound::CurrentRow
+  }
+  if p.eat_keyword("current") {
+    p.expect_keyword("row")
+    return FrameBound::CurrentRow
+  }
+  let count = match p.peek().kind {
+    Number(text) => {
+      ignore(p.bump())
+      // DuckDB requires a constant non-negative integer here, so the text is read as one: a
+      // decimal or an out-of-range value is a parse error rather than a silently rounded bound.
+      let parsed = @str.parse_int64(text) catch { _ => -1L }
+      if parsed < 0L {
+        p.fail(
+          EngineError::parse_at(
+            "a frame offset must be a non-negative integer",
+            p.peek().offset,
+          ),
+        )
+        0
+      } else if parsed > 2147483647L {
+        p.fail(
+          EngineError::parse_at("a frame offset is too large", p.peek().offset),
+        )
+        0
+      } else {
+        parsed.to_int()
+      }
+    }
+    _ => {
+      p.fail(
+        EngineError::parse_at(
+          "expected a frame bound (UNBOUNDED, CURRENT ROW, or an integer PRECEDING/FOLLOWING)",
+          p.peek().offset,
+        ),
+      )
+      0
+    }
+  }
+  if p.eat_keyword("preceding") {
+    FrameBound::Preceding(count)
+  } else if p.eat_keyword("following") {
+    FrameBound::Following(count)
+  } else {
+    p.fail(
+      EngineError::parse_at(
+        "expected PRECEDING or FOLLOWING after a frame offset",
+        p.peek().offset,
+      ),
+    )
+    FrameBound::CurrentRow
+  }
+}
+
+///|
 /// Parse `func([DISTINCT] expr|*)`.
 fn parse_aggregate(p : Parser, func : AggFunc) -> Expr {
   p.expect_kind(LParen, "(")
@@ -1365,7 +1634,10 @@ fn parse_aggregate(p : Parser, func : AggFunc) -> Expr {
         EngineError::parse_at("'*' is only valid for COUNT", p.peek().offset),
       )
     }
-    return Aggregate(func~, arg=None, extra=None, distinct~, order_by=[])
+    return parse_window_tail(
+      p,
+      Aggregate(func~, arg=None, extra=None, distinct~, order_by=[]),
+    )
   }
   let arg = parse_expr(p)
   // `min(v, 2)` / `max(v, 2)` are DuckDB's n-argument forms: they return a LIST of the n
@@ -1391,7 +1663,10 @@ fn parse_aggregate(p : Parser, func : AggFunc) -> Expr {
   }
   let order_by = parse_aggregate_order_by(p)
   p.expect_kind(RParen, ")")
-  Aggregate(func~, arg=Some(arg), extra=None, distinct~, order_by~)
+  parse_window_tail(
+    p,
+    Aggregate(func~, arg=Some(arg), extra=None, distinct~, order_by~),
+  )
 }
 
 ///|

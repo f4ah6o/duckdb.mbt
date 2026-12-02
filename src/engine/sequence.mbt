@@ -105,6 +105,35 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
       ListLiteral(elements=resolved)
     }
     Unnest(operand~) => Unnest(operand=resolve_sequence_expr(db, operand))
+    // A window call holds expressions that are evaluated per input row (`arg`, `filter`) and a
+    // list of ordering keys, so a sequence inside any of them resolves exactly as it would in a
+    // projection. Leaving the node unresolved would turn a resolvable `nextval` into an unknown
+    // scalar function instead.
+    Window(func~, arg~, filter~, order_by~, frame~) => {
+      let resolved_arg = match arg {
+        Some(inner) => Some(resolve_sequence_expr(db, inner))
+        None => None
+      }
+      let resolved_filter = match filter {
+        Some(inner) => Some(resolve_sequence_expr(db, inner))
+        None => None
+      }
+      let resolved_order : Array[OrderKey] = []
+      for key in order_by {
+        resolved_order.push({
+          expr: resolve_sequence_expr(db, key.expr),
+          descending: key.descending,
+          nulls_first: key.nulls_first,
+        })
+      }
+      Window(
+        func~,
+        arg=resolved_arg,
+        filter=resolved_filter,
+        order_by=resolved_order,
+        frame~,
+      )
+    }
     IsNull(expr~, negated~) =>
       IsNull(expr=resolve_sequence_expr(db, expr), negated~)
     Case(conditions~, results~, else_~) => {
