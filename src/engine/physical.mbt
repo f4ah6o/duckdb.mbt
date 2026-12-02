@@ -336,7 +336,7 @@ fn counts_only_table(
   input : PhysicalPlan,
   items : Array[SelectItem],
   groups : Array[Expr],
-) -> Int32? {
+) -> Int32? raise EngineError {
   if groups.length() > 0 || items.length() == 0 {
     return None
   }
@@ -348,6 +348,21 @@ fn counts_only_table(
   }
   match input {
     PhysicalScan(SourceTable(table)) => Some(table.rows.length())
+    // `count(*) WHERE ...` needs the predicate's verdict for every row and nothing else. Counting
+    // here avoids gathering the surviving rows into new columns only to count them.
+    PhysicalFilter(scanned, predicate) =>
+      match counts_only_table(scanned, items, groups) {
+        Some(_) =>
+          match scanned {
+            PhysicalScan(SourceTable(table)) => {
+              let rel = materialise_source(SourceTable(table), 2147483647)
+              let mask = eval_bound(rel, predicate)
+              Some(rows_where_true(mask).length())
+            }
+            _ => None
+          }
+        None => None
+      }
     _ => None
   }
 }
