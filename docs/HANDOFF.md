@@ -176,10 +176,44 @@ own:
 - Storing growable typed arrays and converting to `Column` on read costs an O(n) copy, and a copy
   was measured as no cheaper than reading `Scalar` cells.
 
+A safe incremental version was looked for and does not exist. Adding `offset` and `length` to
+`Column` with every offset zero changes no behaviour and proves nothing; the moment `slice`
+returns a non-zero offset, all 22 sites that index `values[i]` become wrong **silently**, because
+nothing about an offset is visible to the compiler. So it is one change or none.
+
+And the payoff may be small: full reads already avoid a copy (the cache returns the column
+itself), so views would only help **partial** reads -- and `LIMIT 10` over 100 000 rows is already
+6 us. If item 6 is worth doing, it is for memory and for future vectorised operators, not for the
+benchmark numbers in this file.
+
 So the next step is not "move the cache into the table". It is a column representation that
 supports **views** -- offset and length over a shared buffer -- so a read is neither a copy nor a
 per-cell variant match. That is the change item 6 is actually asking for, and it is larger than
 anything merged so far.
+
+## A contradiction in the plan itself
+
+Item 11 asks for wider SQLLogicTest ingestion. Four directories were searched and yielded zero
+compatible files, because the rest of DuckDB's suite needs `range()`, `EXPLAIN`, `PRAGMA`,
+`SET`, nested types and functions this engine does not have.
+
+So item 11 can only advance by **implementing SQL features** -- but the governing policy freezes
+feature expansion *until the correction plan, item 11 included, is complete*.
+
+```
+item 11 needs features  ->  features are frozen until item 11 is done
+```
+
+That is a circular dependency in the plan, not a lack of effort. Resolving it is a decision for
+whoever owns the plan, and there are two honest options:
+
+1. **Narrow item 11** to "ingest what the engine supports, and report the denominator honestly",
+   which is what it does today, and mark it done on that definition.
+2. **Scope the freeze** to exclude the specific functions item 11 needs, treating test coverage
+   as part of the correction work rather than as expansion.
+
+Either is defensible. Continuing to hold item 11 at "partial" while forbidding the only work that
+would complete it is not, because it makes the completion condition unreachable by construction.
 
 ## Do these next, in this order
 
