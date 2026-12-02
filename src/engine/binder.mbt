@@ -25,6 +25,11 @@ pub(all) enum BoundExpr {
   BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
   /// A scalar call with resolved arguments and a decided result type.
   BCall(String, Array[BoundExpr], LogicalType)
+  /// `nextval('name')`: advance the sequence once per evaluated row. The payload is the catalog
+  /// entry, so evaluation mutates the one state the next statement reads.
+  BSequenceNext(Sequence, LogicalType)
+  /// `currval('name')`: the last value the sequence produced, without advancing.
+  BSequenceCurrent(Sequence, LogicalType)
   /// Aggregates bind for typing, but are executed by the aggregate path.
   BAggregate(AggFunc, BoundExpr?, BoundExpr?, Bool, LogicalType)
 }
@@ -42,6 +47,8 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BCall(_, _, type_) => type_
     BCase(_, _, _, type_) => type_
     BAggregate(_, _, _, _, type_) => type_
+    BSequenceNext(_, type_) => type_
+    BSequenceCurrent(_, type_) => type_
   }
 }
 
@@ -108,6 +115,13 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       let types = bound.map(b => b.bound_type())
       BCall(name, bound, scalar_type(name, types))
     }
+    // The call was already resolved against the catalog; binding only decides its type.
+    SequenceCall(sequence~, advance~) =>
+      if advance {
+        BSequenceNext(sequence, BigInt)
+      } else {
+        BSequenceCurrent(sequence, BigInt)
+      }
     Aggregate(func~, arg~, extra~, distinct~) => {
       // DuckDB rejects `COUNT(DISTINCT *)`: DISTINCT needs a value to be distinct about.
       if distinct && arg is None {
@@ -215,6 +229,22 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
         out[i] = scalar_apply(name, values)
       }
       column_from_scalars(type_, out)
+    }
+    BSequenceNext(sequence, _) => {
+      // One advance per evaluated row, which is what makes the value a sequence rather than a
+      // constant: a 5-row projection produces five consecutive values.
+      let rows = rel.row_count
+      let out : Array[Scalar] = Array::make(rows, Scalar::Null)
+      for i = 0; i < rows; i = i + 1 {
+        out[i] = Scalar::Int(sequence.next())
+      }
+      column_from_scalars(BigInt, out)
+    }
+    BSequenceCurrent(sequence, _) => {
+      // The value cannot change while the column is built, so the 'defined yet' check runs once
+      // instead of once per row.
+      let value = Scalar::Int(sequence.current())
+      column_from_scalars(BigInt, Array::make(rel.row_count, value))
     }
     BLiteral(value, type_) =>
       column_from_scalars(type_, Array::make(rel.row_count, value))
@@ -451,4 +481,45 @@ fn window_validity(column : Column, n : Int32) -> ValidityBitmap {
     }
   }
   validity
+}
+
+///|
+/// Whether evaluating this expression advances catalog state.
+///
+/// Two execution decisions depend on it, because both otherwise assume an expression can be
+/// evaluated without changing anything: the LIMIT-over-projection rewrite would evaluate fewer
+/// rows (and so advance the sequence fewer times) than the unrewritten plan, and the bounded
+/// filter re-reads overlapping prefixes (and so would advance it more times than the input has
+/// rows). Neither is wrong for a pure expression, and both are wrong for a volatile one.
+fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
+  match self {
+    BSequenceNext(_, _) | BSequenceCurrent(_, _) => true
+    BColumn(_, _) | BLiteral(_, _) => false
+    BUnary(_, inner, _) => inner.contains_sequence()
+    BBinary(_, left, right, _) =>
+      left.contains_sequence() || right.contains_sequence()
+    BCast(inner, _) => inner.contains_sequence()
+    BIsNull(inner, _) => inner.contains_sequence()
+    BCase(conditions, results, else_, _) => {
+      let in_else = match else_ {
+        Some(value) => value.contains_sequence()
+        None => false
+      }
+      conditions.iter().any(fn(c) { c.contains_sequence() }) ||
+      results.iter().any(fn(r) { r.contains_sequence() }) ||
+      in_else
+    }
+    BCall(_, args, _) => args.iter().any(fn(a) { a.contains_sequence() })
+    BAggregate(_, arg, extra, _, _) => {
+      let in_arg = match arg {
+        Some(value) => value.contains_sequence()
+        None => false
+      }
+      let in_extra = match extra {
+        Some(value) => value.contains_sequence()
+        None => false
+      }
+      in_arg || in_extra
+    }
+  }
 }

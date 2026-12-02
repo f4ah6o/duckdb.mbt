@@ -254,6 +254,8 @@ pub fn infer_expr_type(
     Literal(logical_type~, ..) => logical_type
     Call(name~, args~) =>
       scalar_type(name, args.map(a => infer_expr_type(rel, a)))
+    // A resolved sequence call is BIGINT, like DuckDB's `nextval` and `currval`.
+    SequenceCall(..) => BigInt
     Column(name~, ..) =>
       match rel.find_column(name) {
         Some(i) => rel.types[i]
@@ -295,6 +297,8 @@ pub fn infer_expr_type(
 pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
   match expr {
     Call(..) =>
+      eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
+    SequenceCall(..) =>
       eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))
     Case(..) =>
       eval_bound(rel, bind_expr({ names: rel.names, types: rel.types, }, expr))

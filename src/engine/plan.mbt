@@ -123,6 +123,17 @@ pub fn plan_select(
   db : Database,
   stmt : SelectStmt,
 ) -> LogicalPlan raise EngineError {
+  // Sequence calls are resolved before anything is bound: the evaluator has no database handle,
+  // and a sequence call must carry the state it advances.
+  plan_resolved_select(db, resolve_sequences_in_select(db, stmt))
+}
+
+///|
+/// Bind a SELECT whose sequence calls already carry their catalog entries.
+fn plan_resolved_select(
+  db : Database,
+  stmt : SelectStmt,
+) -> LogicalPlan raise EngineError {
   if stmt.distinct {
     raise EngineError::NotSupported(
       feature="SELECT DISTINCT",

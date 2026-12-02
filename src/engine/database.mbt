@@ -20,6 +20,8 @@ pub(all) struct Table {
 /// anything the engine cannot honour rather than silently ignoring it.
 pub(all) struct Database {
   tables : Array[Table]
+  /// Stored sequences. They share the name space with tables: one name means one object.
+  sequences : Array[Sequence]
   /// Rows per emitted chunk. Results must not depend on it; the chunk-size independence
   /// test holds that invariant, which is what makes it safe to retune for performance.
   vector_size : Int32
@@ -41,7 +43,12 @@ pub(all) struct QueryOutput {
 
 ///|
 pub fn Database::new() -> Database {
-  { tables: [], vector_size: engine_default_vector_size, optimize: true, }
+  {
+    tables: [],
+    sequences: [],
+    vector_size: engine_default_vector_size,
+    optimize: true,
+  }
 }
 
 ///|
@@ -55,7 +62,7 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
   } else {
     engine_default_vector_size
   }
-  { tables: [], vector_size: size, optimize: true, }
+  { tables: [], sequences: [], vector_size: size, optimize: true, }
 }
 
 ///|
@@ -64,7 +71,12 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
 /// The unoptimized path is not a debugging leftover: it is the other half of
 /// optimized-vs-unoptimized verification, and a rewrite nobody can turn off cannot be falsified.
 pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
-  { tables: self.tables, vector_size: self.vector_size, optimize: enabled, }
+  {
+    tables: self.tables,
+    sequences: self.sequences,
+    vector_size: self.vector_size,
+    optimize: enabled,
+  }
 }
 
 ///|
@@ -296,7 +308,12 @@ fn execute_statement(
           let (scalar, scalar_type) = match row[i] {
             Literal(value~, logical_type~) => (value, logical_type)
             _ => {
-              let value_column = eval_expr(unit, row[i])
+              // `nextval('s')` in a VALUES cell is resolved here for the same reason as in a
+              // SELECT: the evaluator needs the catalog entry whose state it advances.
+              let value_column = eval_expr(
+                unit,
+                resolve_sequence_expr(db, row[i]),
+              )
               (value_column.value_at(0), value_column.logical_type)
             }
           }
@@ -311,6 +328,28 @@ fn execute_statement(
       // Rebuilding here made every INSERT statement O(table), so a batched load was
       // quadratic. Mark it dirty instead and rebuild once, on the first read.
       target.typed_dirty = true
+      QueryOutput::empty()
+    }
+    CreateSequence(name~) => {
+      // A table and a sequence share one name space, as they do in DuckDB. Registering the
+      // second object under an existing name would leave `FROM name` and `nextval('name')`
+      // disagreeing about what the name means.
+      if db.find_sequence(name) is Some(_) {
+        raise EngineError::Catalog(
+          message="sequence '" + name + "' already exists",
+        )
+      }
+      if db.find_table(name) is Some(_) {
+        raise EngineError::Catalog(
+          message="a table named '" + name + "' already exists",
+        )
+      }
+      db.sequences.push({
+        name,
+        // The first `nextval` produces 1, so the state before it is 0.
+        last_value: 0L,
+        started: false,
+      })
       QueryOutput::empty()
     }
   }
@@ -516,6 +555,17 @@ fn execute_select(
 /// witness that the plan produces the same answers, and it is what `Database::execute_reference`
 /// runs.
 fn execute_select_reference(
+  db : Database,
+  stmt : SelectStmt,
+) -> QueryOutput raise EngineError {
+  // The reference path binds expressions itself, so it resolves sequence calls itself too; the
+  // two execution routes must agree on what `nextval('s')` reads.
+  execute_reference_select(db, resolve_sequences_in_select(db, stmt))
+}
+
+///|
+/// The body of the reference path, once sequence calls carry their catalog entries.
+fn execute_reference_select(
   db : Database,
   stmt : SelectStmt,
 ) -> QueryOutput raise EngineError {

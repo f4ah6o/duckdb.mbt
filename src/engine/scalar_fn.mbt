@@ -95,6 +95,15 @@ pub fn scalar_type(
     "typeof" => Varchar
     "concat" => Varchar
     "replace" => Varchar
+    // `nextval`/`currval` are stateful and are resolved against the sequence catalog before
+    // binding. This registry is pure and has no handle, so a call that reaches it unresolved is
+    // refused explicitly rather than given a guessed value.
+    "nextval" | "currval" =>
+      raise EngineError::NotSupported(
+        feature="scalar function",
+        detail=name +
+          " is stateful and needs the sequence catalog; it is resolved during binding, not here",
+      )
     "coalesce" => {
       let mut found : LogicalType = LogicalType::Null
       for ty in arg_types {
@@ -218,6 +227,14 @@ pub fn scalar_apply(
       }
       out
     }
+    "nextval" | "currval" =>
+      // Unreachable through the engine, which resolves these calls before evaluation; kept so a
+      // direct caller of this registry gets a refusal instead of a value with no state behind it.
+      raise EngineError::NotSupported(
+        feature="scalar function",
+        detail=name +
+          " is stateful and is resolved during binding, not by this registry",
+      )
     other =>
       raise EngineError::NotSupported(
         feature="scalar function",

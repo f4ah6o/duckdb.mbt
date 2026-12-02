@@ -200,6 +200,12 @@ pub fn execute_physical_bounded(
       { names, types, columns, row_count: rel.row_count, }
     }
     PhysicalFilter(input, predicate) => {
+      if predicate.contains_sequence() {
+        // The loop below re-reads overlapping prefixes as it grows the row budget. That is free
+        // for a pure predicate and wrong for a volatile one: `nextval` would advance more than
+        // once per input row. Read the whole input instead.
+        return execute_physical_full(plan)
+      }
       // A filter cannot honour a row budget directly: it must read until it has found enough
       // matching rows, which is not known in advance. Read in batches and double until either
       // enough rows match or the input runs out. Re-reading overlaps on purpose -- the
@@ -283,6 +289,17 @@ fn rows_where_true(mask : Column) -> Array[Int32] {
 }
 
 ///|
+/// Whether any projection item advances a sequence.
+fn items_contain_sequence(items : Array[PlanItem]) -> Bool {
+  for item in items {
+    if item.bound.contains_sequence() {
+      return true
+    }
+  }
+  false
+}
+
+///|
 /// Rewrite a physical plan into a cheaper equivalent one.
 ///
 /// Why this exists separately from `compile_physical`: lowering decides *how* each node runs and
@@ -297,7 +314,14 @@ pub fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
     // LIMIT above a projection: project only the rows that will be returned. Safe because
     // projection is row-wise and order-preserving -- no ORDER BY or aggregate sits between them.
     PhysicalLimit(PhysicalProject(input, items), limit, offset) =>
-      PhysicalProject(PhysicalLimit(input, limit, offset), items)
+      // ...except when an item advances a sequence: evaluating fewer rows would advance it
+      // fewer times, and the unrewritten plan must produce the same sequence state because the
+      // optimizer off-switch is a verification tool, not a second semantics.
+      if items_contain_sequence(items) {
+        PhysicalLimit(PhysicalProject(input, items), limit, offset)
+      } else {
+        PhysicalProject(PhysicalLimit(input, limit, offset), items)
+      }
     PhysicalFilter(input, predicate) =>
       PhysicalFilter(optimize_physical(input), predicate)
     PhysicalProject(input, items) =>

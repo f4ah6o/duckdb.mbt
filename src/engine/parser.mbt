@@ -212,7 +212,17 @@ fn parse_statement(p : Parser) -> Statement {
       offset: None,
     })
   } else if p.at_keyword("create") {
-    parse_create_table(p)
+    // `CREATE TABLE` and `CREATE SEQUENCE` share a prefix; the next token decides which
+    // grammar applies.
+    let is_sequence = match p.peek_at(1).kind {
+      Ident(word) => word.to_lower() == "sequence"
+      _ => false
+    }
+    if is_sequence {
+      parse_create_sequence(p)
+    } else {
+      parse_create_table(p)
+    }
   } else if p.at_keyword("drop") {
     parse_drop_table(p)
   } else if p.at_keyword("insert") {
@@ -469,6 +479,36 @@ fn parse_create_table(p : Parser) -> Statement {
   }
   p.expect_kind(RParen, ")")
   CreateTable(name~, columns~, if_not_exists~)
+}
+
+///|
+/// Parse `CREATE SEQUENCE name`.
+///
+/// Options are refused explicitly rather than parsed and dropped: a sequence that silently
+/// starts at 1 when the statement asked for 10 would be a plausible number with no basis.
+fn parse_create_sequence(p : Parser) -> Statement {
+  p.expect_keyword("create")
+  p.expect_keyword("sequence")
+  let name = match p.peek().kind {
+    Ident(n) => {
+      ignore(p.bump())
+      n
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected a sequence name", p.peek().offset))
+      ""
+    }
+  }
+  if !p.at_eof() && !p.at_kind(Semicolon) {
+    p.fail(
+      EngineError::NotSupported(
+        feature="CREATE SEQUENCE options",
+        detail="only `CREATE SEQUENCE <name>` is implemented; START WITH, INCREMENT BY, " +
+          "MINVALUE, MAXVALUE, CYCLE and CACHE are refused rather than ignored",
+      ),
+    )
+  }
+  CreateSequence(name~)
 }
 
 ///|

@@ -129,6 +129,8 @@ pub(all) enum BoundExpr {
   BIsNull(BoundExpr, Bool)
   BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
   BCall(String, Array[BoundExpr], LogicalType)
+  BSequenceNext(Sequence, LogicalType)
+  BSequenceCurrent(Sequence, LogicalType)
   BAggregate(AggFunc, BoundExpr?, BoundExpr?, Bool, LogicalType)
 }
 pub fn BoundExpr::bound_type(Self) -> LogicalType
@@ -195,11 +197,13 @@ pub fn ColumnKind::row_count(Self) -> Int32
 
 pub(all) struct Database {
   tables : Array[Table]
+  sequences : Array[Sequence]
   vector_size : Int32
   optimize : Bool
 }
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
+pub fn Database::find_sequence(Self, String) -> Sequence?
 pub fn Database::find_table(Self, String) -> Table?
 pub fn Database::new() -> Self
 pub fn Database::stream(Self, String) -> Result[ChunkStream, EngineError]
@@ -234,6 +238,7 @@ pub(all) enum Expr {
   Call(name~ : String, args~ : Array[Expr])
   Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool)
+  SequenceCall(sequence~ : Sequence, advance~ : Bool)
 }
 
 pub(all) enum FromSource {
@@ -373,6 +378,14 @@ pub(all) struct SelectStmt {
   offset : Expr?
 }
 
+pub(all) struct Sequence {
+  name : String
+  mut last_value : Int64
+  mut started : Bool
+}
+pub fn Sequence::current(Self) -> Int64 raise EngineError
+pub fn Sequence::next(Self) -> Int64 raise EngineError
+
 pub(all) enum Statement {
   Select(SelectStmt)
   CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], if_not_exists~ : Bool)
@@ -380,6 +393,7 @@ pub(all) enum Statement {
   InsertSelect(table~ : String, columns~ : Array[String], query~ : SelectStmt)
   DropTable(name~ : String, if_exists~ : Bool)
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
+  CreateSequence(name~ : String)
 }
 
 pub(all) struct Table {
