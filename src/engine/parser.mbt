@@ -329,8 +329,15 @@ fn parse_from(p : Parser) -> FromSource {
     match p.peek().kind {
       Ident(name) => {
         ignore(p.bump())
-        let as_name = parse_optional_alias(p)
-        TableRef(name~, as_name~)
+        // `range(n)` / `range(start, stop[, step])` is desugared into a VALUES source with one
+        // column. Upstream's files use it inside CREATE TABLE AS SELECT and INSERT ... SELECT,
+        // where a setup step failing makes the harness skip every remaining step in the file.
+        if name.to_lower() == "range" && p.at_kind(LParen) {
+          parse_range_ref(p)
+        } else {
+          let as_name = parse_optional_alias(p)
+          TableRef(name~, as_name~)
+        }
       }
       _ => {
         p.fail(
@@ -1006,4 +1013,82 @@ fn parse_type_modifier(p : Parser, what : String) -> Int32 {
       0
     }
   }
+}
+
+///|
+/// Parse `range(...)` into a VALUES source.
+///
+/// Desugaring keeps the planner unchanged, but it materialises every row at parse time, so a
+/// range large enough to explode is refused explicitly instead of exhausting memory.
+fn parse_range_ref(p : Parser) -> FromSource {
+  ignore(p.bump())
+  let args : Array[Expr] = []
+  while !p.failed() && !p.at_kind(RParen) {
+    args.push(parse_expr(p))
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  let as_name = parse_optional_alias(p)
+  let mut column_names : Array[String] = []
+  if p.at_kind(LParen) {
+    column_names = parse_optional_column_list(p)
+  }
+  let ints : Array[Int64] = []
+  for arg in args {
+    match arg {
+      Literal(value=Int(v), ..) => ints.push(v)
+      _ =>
+        p.fail(
+          EngineError::NotSupported(
+            feature="range()",
+            detail="range arguments must be integer literals",
+          ),
+        )
+    }
+  }
+  let start = if ints.length() >= 2 { ints[0] } else { 0L }
+  let stop = match ints.length() {
+    0 => 0L
+    1 => ints[0]
+    _ => ints[1]
+  }
+  let step = if ints.length() >= 3 { ints[2] } else { 1L }
+  if step == 0L {
+    p.fail(
+      EngineError::NotSupported(
+        feature="range()",
+        detail="range step must not be zero",
+      ),
+    )
+  }
+  let mut count = 0L
+  let mut cursor = start
+  if step > 0L {
+    while cursor < stop {
+      count = count + 1L
+      cursor = cursor + step
+    }
+  } else {
+    while cursor > stop {
+      count = count + 1L
+      cursor = cursor + step
+    }
+  }
+  if count > 100000L {
+    p.fail(
+      EngineError::NotSupported(
+        feature="range()",
+        detail="range of more than 100000 rows is not supported yet",
+      ),
+    )
+  }
+  let rows : Array[Array[Expr]] = []
+  let mut value = start
+  while (if step > 0L { value < stop } else { value > stop }) {
+    rows.push([Literal(value=Scalar::Int(value), logical_type=BigInt)])
+    value = value + step
+  }
+  ValuesRef(rows~, as_name~, column_names~)
 }
