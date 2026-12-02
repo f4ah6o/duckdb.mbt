@@ -232,6 +232,22 @@ in `BENCHMARKS.md`, and it costs a 22-site change that cannot be verified increm
 that trade is worth a day is a plan-level decision, and it should be made before the work starts
 rather than discovered halfway through.
 
+## Item 6: the 22 sites concentrate into about eight helpers
+
+The surface was counted as 22 direct-indexing sites, which reads as a scattered refactor. Reading
+them shows the dispatch pattern instead:
+
+```moonbit
+(Flat(ColumnData::Int32(a)), Flat(ColumnData::Int32(b))) => int32_binary(op, left, right, a, b)
+```
+
+The helper already receives **both `Column`s**, so the offset and length are in scope where the
+loops live. The change lands in `int32_binary`, `int64_binary`, `double_binary`, the comparison
+helpers, and the aggregate/filter loops -- roughly eight functions -- plus the `Column` struct, its
+five constructors and four accessors.
+
+Still one atomic change, but reviewable rather than sprawling.
+
 ## Do these next, in this order
 
 1. **A view-based column representation.** `Column` gains offset and length over a shared buffer,
