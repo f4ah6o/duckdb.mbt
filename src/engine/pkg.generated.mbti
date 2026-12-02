@@ -104,6 +104,7 @@ pub(all) enum AggFunc {
   Avg
   QuantileCont(Double)
   ApproxQuantile(Double)
+  ApproxQuantileList(Array[Double])
   ArgMax
   ArgMin
   ArgMaxN(Int32)
@@ -117,6 +118,7 @@ pub(all) enum BinaryOp {
   Subtract
   Multiply
   Divide
+  IntDivide
   Modulo
   Eq
   NotEq
@@ -470,6 +472,7 @@ pub(all) enum TokenKind {
   Star
   Plus
   Minus
+  DoubleSlash
   Slash
   Percent
   Eq

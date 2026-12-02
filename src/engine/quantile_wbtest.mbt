@@ -83,11 +83,81 @@ test "approx_quantile refuses an unrepresentable interpolation" {
     message.contains("approx_quantile between two distinct"),
     content="true",
   )
-  // The list form needs a LIST type, which the engine does not have: say so by name.
+  // The list form no longer needs to be refused: the LIST type exists and the list form is
+  // implemented, exactly like the scalar form. `quantile_cont`'s list form still is refused by
+  // name because its element type would be the scalar form's DOUBLE, which this engine types
+  // differently from DuckDB for DECIMAL arguments.
   let list_message = refusal_of(
-    db, "SELECT approx_quantile(x, [0.5]) FROM (VALUES (1.0)) v(x)",
+    db, "SELECT quantile_cont(x, [0.5]) FROM (VALUES (1.0)) v(x)",
   )
   inspect(list_message.contains("list of percentiles"), content="true")
+}
+
+///|
+/// `approx_quantile(x, [p1, p2, ...])` is DuckDB's LIST form. Like the scalar form it returns the
+/// EXACT quantile -- not DuckDB's t-digest sketch -- and the element type is the argument's.
+test "approx_quantile list form is exact and keeps the argument type" {
+  let db = Database::new()
+  // The statement DuckDB's approx_quantile_decimal_scalar.test makes: a single percentile in a
+  // list returns a one-element LIST of the argument's DECIMAL type.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT approx_quantile(x, [0.5]), typeof(approx_quantile(x, [0.5])) FROM (VALUES (1.5::DECIMAL(4,1)), (2.5), (3.5)) v(x)",
+      ),
+    ),
+    content="[2.5]|DECIMAL(4,1)[]",
+  )
+  // One element per percentile, in the order written; DECIMAL neighbours that interpolate exactly
+  // are returned, and a percentile between two DISTINCT integers is refused (the scalar rule).
+  inspect(
+    text_of(
+      run(
+        db, "SELECT approx_quantile(x, [0.0, 0.5, 1.0]) FROM (VALUES (1.5::DECIMAL(4,1)), (2.5), (3.5)) v(x)",
+      ),
+    ),
+    content="[1.5, 2.5, 3.5]",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT approx_quantile(x, [0.0, 0.5, 1.0]) FROM (VALUES (3), (1), (2)) v(x)",
+      ),
+    ),
+    content="[1, 2, 3]",
+  )
+  // A percentile between two DISTINCT integers is refused, not truncated: DuckDB returns the
+  // truncated value from quantile_cont, but rounding is a wrong value under this engine's rule,
+  // which the scalar form already documents and this list form inherits per element.
+  let interpolated = refusal_of(
+    db, "SELECT approx_quantile(x, [0.5]) FROM (VALUES (1), (2)) v(x)",
+  )
+  inspect(interpolated.contains("between two distinct INTEGER"), content="true")
+  // An empty percentile list is an empty LIST for a non-empty group, but a group with no
+  // non-NULL value is NULL, exactly as DuckDB reports it.
+  inspect(
+    text_of(
+      run(db, "SELECT approx_quantile(x, []) FROM (VALUES (1), (2)) v(x)"),
+    ),
+    content="[]",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT approx_quantile(x, []) FROM (VALUES (NULL::DECIMAL(9,2))) v(x)",
+      ),
+    ),
+    content="NULL",
+  )
+  // Percentiles are validated where DuckDB validates them: literals only, in [0, 1].
+  let out_of_range = refusal_of(
+    db, "SELECT approx_quantile(x, [1.5]) FROM (VALUES (1), (2)) v(x)",
+  )
+  inspect(out_of_range.contains("between 0 and 1"), content="true")
+  let not_literal = refusal_of(
+    db, "SELECT approx_quantile(x, [0.5 + 0.0]) FROM (VALUES (1), (2)) v(x)",
+  )
+  inspect(not_literal.contains("literal percentiles"), content="true")
 }
 
 ///|
@@ -106,15 +176,29 @@ test "typeof reports the bound type" {
 }
 
 ///|
-/// `quantile_cont` returns DOUBLE, so an argument it cannot convert exactly is refused instead of
-/// becoming NULL. This was a silent wrong answer: `quantile_cont(decimal_col, 0.5)` returned NULL
-/// for a non-empty group.
-test "quantile_cont refuses a type it cannot convert" {
+/// `quantile_cont` over a DECIMAL keeps the argument's exact type, as DuckDB does; every other
+/// numeric argument is still averaged in DOUBLE, and a type it cannot convert is still refused
+/// instead of becoming NULL. This was a silent wrong answer once:
+/// `quantile_cont(decimal_col, 0.5)` returned NULL for a non-empty group.
+test "quantile_cont keeps DECIMAL exact and converts the rest to DOUBLE" {
   let db = Database::new()
-  let message = refusal_of(
-    db, "SELECT quantile_cont(x, 0.5) FROM (VALUES (0.25::DECIMAL(18,2)), (0.25)) v(x)",
+  inspect(
+    text_of(
+      run(
+        db, "SELECT quantile_cont(x, 0.5), typeof(quantile_cont(x, 0.5)) FROM (VALUES (0.25::DECIMAL(18,2)), (0.25)) v(x)",
+      ),
+    ),
+    content="0.25|DECIMAL(18,2)",
   )
-  inspect(message.contains("quantile_cont over DECIMAL(18,2)"), content="true")
+  // The DECIMAL interpolation refuses a value the type cannot hold, exactly like approx_quantile;
+  // DuckDB truncates here, and rounding is the wrong value this engine will not return.
+  let message = refusal_of(
+    db, "SELECT quantile_cont(x, 0.5) FROM (VALUES (1::DECIMAL(1,0)), (2::DECIMAL(1,0))) v(x)",
+  )
+  inspect(
+    message.contains("quantile_cont between two distinct DECIMAL(1,0)"),
+    content="true",
+  )
   // And the reference path's result type now agrees with the binder's, so a non-DOUBLE numeric
   // argument no longer loses the interpolated value (it used to come back as 0).
   inspect(

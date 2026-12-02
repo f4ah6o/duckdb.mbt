@@ -123,9 +123,17 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.passed,
     content=(
-      #|178
+      #|179
     ),
   )
+  // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
+  // pass 178, mismatch 0, unsupported 13, skip 66 (judged 191). The merged tree measures pass
+  // 179, mismatch 0, unsupported 12, skip 66 (judged 191). The one judgeable step the branch
+  // adds is `approx_quantile(x, [p1, p2, ...])` with the exact `quantile_cont` over DECIMAL it
+  // needs (+1); `//` alone still closes no step, because the statement that uses it also needs
+  // a 1.6M-row `range()` and a LIST comparison. The branch's CASE NULL-arm widening and ordered
+  // floating `SUM` were independently implemented on main too, so main's implementation of each
+  // was kept rather than landing two.
   inspect(
     report.mismatched,
     content=(
@@ -135,7 +143,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|13
+      #|12
     ),
   )
   inspect(

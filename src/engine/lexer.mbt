@@ -31,6 +31,8 @@ pub(all) enum TokenKind {
   Plus
   /// `-`
   Minus
+  /// `//`, DuckDB's integer division.
+  DoubleSlash
   /// `/`
   Slash
   /// `%`
@@ -199,10 +201,16 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
           i = i + 1
           Minus
         }
-        '/' => {
-          i = i + 1
-          Slash
-        }
+        '/' =>
+          if i + 1 < n && chars[i + 1] == '/' {
+            // `//` is integer division, not a comment: DuckDB's line comment is `--`, and its
+            // block comment is handled above. Two slashes are one operator here.
+            i = i + 2
+            DoubleSlash
+          } else {
+            i = i + 1
+            Slash
+          }
         '%' => {
           i = i + 1
           Percent

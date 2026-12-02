@@ -857,9 +857,16 @@ fn parse_additive(p : Parser) -> Expr {
 fn parse_multiplicative(p : Parser) -> Expr {
   let mut left = parse_unary(p)
   while !p.failed() &&
-        (p.at_kind(Star) || p.at_kind(Slash) || p.at_kind(Percent)) {
+        (
+          p.at_kind(Star) ||
+          p.at_kind(DoubleSlash) ||
+          p.at_kind(Slash) ||
+          p.at_kind(Percent)
+        ) {
     let op = if p.eat_kind(Star) {
       Multiply
+    } else if p.eat_kind(DoubleSlash) {
+      IntDivide
     } else if p.eat_kind(Slash) {
       Divide
     } else {
@@ -1651,25 +1658,86 @@ fn parse_range_ref(p : Parser) -> FromSource {
 /// argument slot the aggregate AST does not have, so it is refused explicitly instead of being
 /// silently treated as a different query.
 ///
-/// `approx_quantile(x, [p1, p2])` is DuckDB's list form and returns a LIST. The engine has no
-/// LIST type, so the call is refused here by name -- the user's question ("several percentiles")
-/// should be answered with the construct that is missing, not with "unexpected character '['".
+/// `approx_quantile(x, [p1, p2])` is DuckDB's list form and returns a LIST with one element per
+/// percentile. Every percentile must be a numeric literal in [0, 1], for the same reason the
+/// scalar form's must: a computed percentile would need a second argument slot the aggregate AST
+/// does not have.
+///
+/// The list form is implemented for `approx_quantile` only. `quantile_cont` list form is still
+/// refused by name: its element type is the scalar form's result type, which this engine types
+/// differently from DuckDB for DECIMAL arguments, so the list would advertise a type it does not
+/// produce.
 fn parse_quantile_fn(p : Parser, name : String) -> Expr {
   p.expect_kind(LParen, "(")
   let arg = parse_expr(p)
   p.expect_kind(Comma, ",")
   if p.at_kind(LBracket) {
-    p.fail(
-      EngineError::NotSupported(
-        feature=name + " with a list of percentiles",
-        detail="the list form returns a LIST value and the engine has no LIST type yet; call " +
-          name +
-          " once per percentile",
-      ),
+    let list_expr = parse_expr(p)
+    let percentiles : Array[Double] = []
+    match list_expr {
+      ListLiteral(elements~) =>
+        for element in elements {
+          let value = match element {
+            Literal(value~, ..) =>
+              match literal_as_double(value) {
+                Some(v) => v
+                None => {
+                  p.fail(
+                    EngineError::parse_at(
+                      name + " requires numeric literal percentiles",
+                      p.peek().offset,
+                    ),
+                  )
+                  0.0
+                }
+              }
+            _ => {
+              p.fail(
+                EngineError::parse_at(
+                  name + " requires literal percentiles, not expressions",
+                  p.peek().offset,
+                ),
+              )
+              0.0
+            }
+          }
+          if value < 0.0 || value > 1.0 {
+            p.fail(
+              EngineError::parse_at(
+                name + " percentile must be between 0 and 1",
+                p.peek().offset,
+              ),
+            )
+          }
+          percentiles.push(value)
+        }
+      _ =>
+        p.fail(
+          EngineError::parse_at(
+            name + " requires a list of literal percentiles",
+            p.peek().offset,
+          ),
+        )
+    }
+    let order_by = parse_aggregate_order_by(p)
+    p.expect_kind(RParen, ")")
+    if name != "approx_quantile" {
+      p.fail(
+        EngineError::NotSupported(
+          feature=name + " with a list of percentiles",
+          detail="only approx_quantile's list form is implemented; call " +
+            name +
+            " once per percentile",
+        ),
+      )
+    }
+    return Aggregate(
+      func=AggFunc::ApproxQuantileList(percentiles),
+      arg=Some(arg),
+      extra=None,
+      distinct=false,
+      order_by~,
     )
-    // Consume the bracket so the caller's loops see progress rather than the same token forever.
-    ignore(p.bump())
-    return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
   }
   let percentile_expr = parse_expr(p)
   let order_by = parse_aggregate_order_by(p)

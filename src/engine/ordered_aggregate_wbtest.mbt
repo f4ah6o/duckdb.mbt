@@ -188,6 +188,25 @@ test "order by inside an aggregate it would change is refused" {
   let db = Database::new()
   ignore(run(db, "create table refused(v double, k integer)"))
   ignore(run(db, "insert into refused values (1.5, 1), (2.5, 2)"))
+  // Floating-point addition is not associative, so the aggregate's ORDER BY is honoured rather
+  // than ignored: the group is folded in that order, as DuckDB's ordered aggregate does. This is
+  // test_sum.test's own case, where the order is the whole answer.
+  ignore(run(db, "create table dbl(n double)"))
+  ignore(
+    run(
+      db, "insert into dbl values ('9007199254740992'::double), (1::double), (1::double), (0::double)",
+    ),
+  )
+  // Unordered: 2^53 + 1 rounds back to 2^53, so the ones are lost.
+  inspect(
+    text_of(run(db, "select sum(n)::bigint from dbl")),
+    content="9007199254740992",
+  )
+  // Ordered by size: 0 + 1 + 1 + 2^53, and 2^53 + 2 is representable.
+  inspect(
+    text_of(run(db, "select sum(n order by abs(n))::bigint from dbl")),
+    content="9007199254740994",
+  )
   // ARG_MAX breaks ties by keeping the first row, so an input ORDER BY would change the answer.
   match db.execute("select arg_max(v, k order by v) from refused") {
     Ok(_) => fail("arg_max with an ORDER BY must not be answered")
