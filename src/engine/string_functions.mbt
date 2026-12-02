@@ -191,3 +191,41 @@ fn ascii_case(text : String, upper : Bool, name : String) -> String raise Engine
     text.to_lower()
   }
 }
+///|
+/// TRANSLATE(string, from, to): map each character of `from` to the same position in `to`.
+///
+/// DuckDB 2.0.1 semantics, oracle-checked:
+/// - a character with no counterpart in `to` (because `to` is shorter) is DELETED;
+/// - characters in `from` beyond the end of `to` are deleted, and characters in `to` beyond
+///   the end of `from` are ignored;
+/// - a duplicated `from` character uses its FIRST mapping (translate('abcde','aabcc','14235')
+///   is '123de', so a->1 and c->3, not a->4 and c->5);
+/// - everything is counted in Unicode code points;
+/// - NULL in any position answers NULL.
+fn translate_value(args : Array[Scalar]) -> Scalar {
+  match (args[0], args[1], args[2]) {
+    (String(text), String(from), String(to)) => {
+      let from_chars = from.to_array()
+      let to_chars = to.to_array()
+      let mapping : Map[Char, Int] = Map([])
+      for i = 0; i < from_chars.length(); i = i + 1 {
+        // First mapping wins; a later duplicate must not overwrite it.
+        if !mapping.contains(from_chars[i]) {
+          mapping.set(from_chars[i], i)
+        }
+      }
+      let sb = StringBuilder()
+      for c in text.to_array() {
+        match mapping.get(c) {
+          None => sb.write_char(c)
+          Some(index) =>
+            if index < to_chars.length() {
+              sb.write_char(to_chars[index])
+            }
+        }
+      }
+      Scalar::String(sb.to_string())
+    }
+    (_, _, _) => Scalar::Null
+  }
+}

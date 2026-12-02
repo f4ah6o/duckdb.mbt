@@ -251,6 +251,28 @@ pub fn scalar_type(
       }
       Varchar
     }
+    // TRANSLATE takes exactly three VARCHAR arguments; 2.0.1 does not implicitly cast them.
+    "translate" => {
+      if arity != 3 {
+        raise EngineError::NotSupported(
+          feature="scalar function: trim/pad/translate",
+          detail="translate takes exactly three VARCHAR arguments",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          Varchar | Null | Unknown => ()
+          _ =>
+            raise EngineError::NotSupported(
+              feature="scalar function: trim/pad/translate",
+              detail="translate takes VARCHAR arguments; " +
+                ty.sql_name() +
+                " is not implicitly cast in 2.0.1",
+            )
+        }
+      }
+      Varchar
+    }
     // LPAD/RPAD take exactly three arguments: VARCHAR, INTEGER, VARCHAR. 2.0.1 has no two-argument
     // overload and casts neither the count nor the fill, so a BIGINT count or an INTEGER fill is
     // refused rather than coerced.
@@ -515,6 +537,7 @@ fn scalar_apply_typed(
     "trim" => trim_value(args, true, true)
     "ltrim" => trim_value(args, true, false)
     "rtrim" => trim_value(args, false, true)
+    "translate" => translate_value(args)
     "lpad" => pad_value(name, args, true)
     "rpad" => pad_value(name, args, false)
     "concat_ws" => {

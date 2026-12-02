@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=1967 pass=1056 mismatch=0 unsupported=911 skip=946
+SQLLOGICTEST judged=1967 pass=1075 mismatch=0 unsupported=892 skip=946
 SLTCORPUS files=104
 ```
 
@@ -33,7 +33,6 @@ SLTCORPUS files=104
 | `parse: expected an expression` | 21 | 2 | `SELECT i, COUNT() FROM integers GROUP BY i ORDER BY i` |
 | `parse: unexpected character '~'` | 20 | 3 | `SELECT 'abc' ~ 'b'` |
 | `parse: unknown type name 'BIGNUM'` | 19 | 1 | `select '-0'::BIGNUM` |
-| `scalar function: trim/pad/translate` | 19 | 1 | `select TRANSLATE('This is the main test string', NULL, 'ALT')` |
 | `parse: unexpected character '\|'` | 12 | 8 | `SELECT TRY_CAST('- ' AS BIGINT), TRY_CAST('+ ' AS INTEGER), TRY_CAST('-' \|\| chr(9) AS SMALLINT), TRY_CAST('-  ' AS HUGEINT)` |
 | `TRY(expr) error handling` | 8 | 2 | `SELECT TRY(10.0 % 0.0)` |
 | `arithmetic over HUGEINT or DECIMAL` | 7 | 3 | `SELECT 10 % 2.4, -10 % 2.4` |
@@ -81,7 +80,7 @@ SLTCORPUS files=104
 
 ## How to read this
 
-judged=1967, of which 911 were refused. 946 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=1967, of which 892 were refused. 946 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

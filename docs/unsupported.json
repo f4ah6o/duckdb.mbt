@@ -7,9 +7,9 @@
   "corpus": {
     "files": 104,
     "judged": 1967,
-    "pass": 1056,
+    "pass": 1075,
     "mismatch": 0,
-    "unsupported": 911,
+    "unsupported": 892,
     "skip": 946
   },
   "rootCauses": [
@@ -3379,91 +3379,6 @@
         {
           "file": "test_varchar_bignum_unhappy.test",
           "sql": "select (-0)::BIGNUM"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: trim/pad/translate",
-      "casesUnlocked": 19,
-      "files": [
-        "test_translate.test"
-      ],
-      "cases": [
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('This is the main test string', NULL, 'ALT')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(NULL, 'main', 'ALT')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('This is the main test string', 'main', NULL)"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('12', '2', 'a')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('abcde', 'abcde', 'fghij')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('abcde', 'aabcc', '14235')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('https://dxyzdb.org', 'zyx.orghttps:/', 'kcu')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('12345', '14367', 'ax')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('hacco worcdxxx', 'acx2', 'el')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('hacCo worcd', 'acC', 'ellaabb')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('RÄcks', 'Ä', 'A')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('🦆', '🦆', 'D')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('MotörHeadΩ', 'aeΩ', 'eÄ')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('This is 🐱.', '🐱', '🦆')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE('Äañt₡Xá你好世界我', 'ñá世界我xyz', 'naDBá')"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(a, 'öHl', 'oA-') FROM strings"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(a, 'loD', '🦆') FROM strings"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(b, 'ÄW🦆l', 'ow🐱') FROM strings"
-        },
-        {
-          "file": "test_translate.test",
-          "sql": "select TRANSLATE(a, 'oel', 'OEL') FROM strings WHERE b IS NOT NULL"
         }
       ]
     },

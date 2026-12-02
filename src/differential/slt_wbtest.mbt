@@ -278,10 +278,17 @@ test "sqllogictest: ingested files are classified" {
   // mapping") instead of guessed, and that step is the 1 unsupported. upper(NULL) also became
   // legal (DuckDB answers NULL). Before: pass 1045, unsupported 922. After: pass 1056,
   // unsupported 911. mismatch stayed 0, skip did not move.
+  //
+  // THE MOVE TO 1075/1967 (pass 1075, mismatch 0, unsupported 892, skip 946) IS TRANSLATE:
+  // all 19 steps pass. Positional character mapping, deletion when the target string is
+  // shorter, FIRST mapping wins for a duplicated source character (translate('abcde',
+  // 'aabcc','14235') is '123de'), Unicode code points as the unit, NULL in any position is
+  // NULL. Before: pass 1056, unsupported 911. After: pass 1075, unsupported 892. mismatch
+  // stayed 0, skip did not move.
   inspect(
     report.passed,
     content=(
-      #|1056
+      #|1075
     ),
   )
   // POST-MERGE measurement. This branch was rebased onto main 35bdcfd, whose guard measured
@@ -301,7 +308,7 @@ test "sqllogictest: ingested files are classified" {
   inspect(
     report.unsupported,
     content=(
-      #|911
+      #|892
     ),
   )
   inspect(
