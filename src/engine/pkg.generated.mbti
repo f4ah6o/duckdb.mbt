@@ -241,6 +241,7 @@ pub(all) enum LogicalType {
   Null
   Unknown
 }
+pub fn LogicalType::is_floating(Self) -> Bool
 pub fn LogicalType::is_integer(Self) -> Bool
 pub fn LogicalType::is_numeric(Self) -> Bool
 pub fn LogicalType::numeric_rank(Self) -> Int32
