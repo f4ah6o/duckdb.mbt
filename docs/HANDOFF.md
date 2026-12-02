@@ -83,3 +83,37 @@ node scripts/unsupported_report.mjs # regenerates docs/UNSUPPORTED.md
 scripts/test_native_matched.sh      # native suite against matching libduckdb headers
 ```
 
+## Trap: do not reuse `promote_numeric` for binder-side coercion
+
+Item 7 needs the binder to insert implicit casts between mixed-type operands. The obvious
+implementation reuses `promote_numeric`, which already exists and is used by
+`binary_result_type`. **Do not do that yet.**
+
+`LogicalType::numeric_rank` covers only TinyInt through Double:
+
+```
+TinyInt 0, SmallInt 1, Integer 2, BigInt 3, Float 4, Double 5, _ => -1
+```
+
+`HugeInt` and `Decimal` fall into the `_ => -1` branch, so:
+
+| Call | Result | Consequence |
+|---|---|---|
+| `promote_numeric(HugeInt, Integer)` | `Integer` | a HUGEINT operand would be **narrowed** to 32 bits |
+| `promote_numeric(Decimal, Double)` | `Double` | an exact decimal would become a float |
+
+Inserting casts from that result would undo item 2 -- exact HUGEINT and DECIMAL -- silently,
+per operator, with the corpus failing only where a value happens to overflow or lose scale.
+
+### What to do instead
+
+1. Extend `numeric_rank` so `HugeInt` ranks above `BigInt` and `Decimal` ranks as itself, and
+   make `promote_numeric` return a decimal type (not a float) when either side is decimal,
+   combining width and scale rather than picking a rank.
+2. Only then add `coerce_pair` in the binder's `Binary` arm.
+3. Add corpus cases that would catch the narrowing: a HUGEINT comparison against an INT, and a
+   DECIMAL comparison against a DOUBLE, each with a value that changes answer if coerced wrongly.
+
+The order matters: ranks first, coercion second. Doing it the other way round produces a binder
+that is faster and quietly wrong about the two things items 2 and 3 exist to protect.
+
