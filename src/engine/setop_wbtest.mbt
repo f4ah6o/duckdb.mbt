@@ -694,13 +694,29 @@ test "is distinct from is a total comparison" {
     Ok(_) => fail("a list beside an integer has no equality")
     Err(error) => inspect(error.category() is Binder, content="true")
   }
-  // Outside that family a cross-type pair stays a NAMED refusal: DuckDB coerces it and this
-  // engine has no such rule, so answering with a rejection would be a hidden pass.
-  setop_expect_refused(db, "select 1 is distinct from 'a'")
-  setop_expect_refused(db, "select [1] is distinct from ['1']")
-  setop_expect_refused(
-    db, "select date '2000-01-01' is distinct from timestamp '2000-01-01'",
+  // A pair with a common comparison type is coerced first, exactly as `=`/`!=` coerce it
+  // (measured on 2.0.1: [1] IS DISTINCT FROM ['1'] is false -- the lists compare as text -- and
+  // DATE beside TIMESTAMP casts to the timestamp).
+  inspect(
+    setop_text(
+      setop_run(
+        db, "select [1] is distinct from ['1'], [1] is distinct from ['2']",
+      ),
+    ),
+    content="false|true",
   )
+  inspect(
+    setop_text(
+      setop_run(
+        db, "select date '2000-01-01' is distinct from timestamp '2000-01-01 00:00:00'",
+      ),
+    ),
+    content="false",
+  )
+  // A pair with NO common comparison type stays a NAMED refusal: DuckDB coerces it (and a
+  // non-numeric text is a Conversion error there) and this engine has no such rule, so
+  // answering with a rejection would be a hidden pass.
+  setop_expect_refused(db, "select 1 is distinct from 'a'")
 }
 
 ///|

@@ -147,6 +147,7 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
       frame~,
       offset~,
       default_value~,
+      window_ref~,
     ) => {
       let resolved_arg = match arg {
         Some(inner) => Some(resolve_sequence_expr(db, inner))
@@ -185,6 +186,7 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
         frame~,
         offset=resolved_offset,
         default_value=resolved_default,
+        window_ref~,
       )
     }
     IsNull(expr~, negated~) =>

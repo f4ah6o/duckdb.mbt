@@ -109,11 +109,13 @@ test "list comparison is exact and the undecidable shapes stay refused" {
   inspect(list_run(db, "select [1, 2] < [1, 3]"), content="true")
   inspect(list_run(db, "select [NULL] = [NULL]"), content="true")
   inspect(list_run(db, "select [1] < [NULL]"), content="true")
-  // A LIST beside a non-LIST is a binder error in DuckDB (its cast to LIST is unimplemented),
-  // and two lists of different families are refused BY NAME: DuckDB compares the rendered lists
-  // for equality and rejects ordering, so one rule here would have to fake the other.
+  // A LIST beside a non-LIST is a binder error in DuckDB (its cast to LIST is unimplemented).
   inspect(list_run(db, "select 1 = [1]"), content="ERROR[binder]")
-  inspect(list_run(db, "select [1] = ['a']"), content="ERROR[not_supported]")
+  // Two lists whose ELEMENT types differ compare as TEXT for equality (DuckDB: [1] = ['a'] is
+  // false and [1] = ['01'] is false, so neither side is converted to a number) and are DuckDB's
+  // own Binder rejection for ordering.
+  inspect(list_run(db, "select [1] = ['a']"), content="false")
+  inspect(list_run(db, "select [1] < ['a']"), content="ERROR[binder]")
   // A list-to-VARCHAR cast is the renderer's text (the oracle's answer). A cast that would
   // need a real field rule -- LIST to STRUCT -- is still refused by name.
   inspect(list_run(db, "select [1, 2]::VARCHAR"), content="[1, 2]")

@@ -422,7 +422,7 @@ pub(all) enum Expr {
   FieldAccess(expr~ : Expr, field~ : String)
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool, order_by~ : Array[OrderKey], filter~ : Expr?)
   ExportState(expr~ : Expr)
-  Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?, offset~ : Expr?, default_value~ : Expr?)
+  Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?, offset~ : Expr?, default_value~ : Expr?, window_ref~ : WindowRef?)
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
   Lambda(params~ : Array[String], body~ : Expr)
   UnpackStar(spec~ : StarSpec)
@@ -591,6 +591,7 @@ pub(all) struct Parser {
   expr_nesting : @ref.Ref[Int32]
   recursive_scope : Array[String]
   mut recursive_refs : Int32
+  mut window_refs : Int32
   enum_types : Array[EnumType]
 }
 
@@ -949,6 +950,13 @@ pub(all) enum WindowFunc {
   Lead
   Fill
   FrameAggregate(AggFunc)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct WindowRef {
+  name : String
+  offset : Int32
+  copy : Bool
 }
 
 pub(all) struct WindowSpec {

@@ -399,6 +399,33 @@ pub(all) struct WindowFrame {
 }
 
 ///|
+/// A written reference to a `WINDOW` clause entry: `OVER <name>`.
+///
+/// The reference is a NAMING device, so it never survives parsing: `parse_select_core` substitutes
+/// the named definition's PARTITION BY, ORDER BY and frame into the call once the whole body --
+/// including its trailing `WINDOW` clause -- has been read. Keeping the reference as data until
+/// then is what lets one pass over the select list fill every call in, and the name is kept
+/// verbatim (with the offset it was written at) so an unknown name is the parser error DuckDB
+/// reports at the place the writer wrote it.
+#derive(Eq, Debug)
+pub(all) struct WindowRef {
+  /// The name as written. Lookup folds case: `OVER W` may name `w`, as in DuckDB.
+  name : String
+  /// Byte offset of the name's token in the submitted SQL, for the error position.
+  offset : Int32
+  /// Whether the reference was written in the COPYING spelling `OVER (<name> ...)` rather than
+  /// the bare one `OVER <name>`.
+  ///
+  /// The two spellings obey different rules in DuckDB (measured on 2.0.1): `OVER w` uses the
+  /// definition as written, while `OVER (w ...)` COPIES it and may only add what it does not
+  /// already have -- a copied definition that carries a frame clause is
+  /// `cannot copy window "w" because it has a frame clause`, and an existing ORDER BY or
+  /// PARTITION BY may not be overridden. `OVER w` on a framed definition is legal, which is why
+  /// the distinction has to travel with the reference.
+  copy : Bool
+}
+
+///|
 /// A parsed expression, before types are known.
 pub(all) enum Expr {
   /// A literal. `Null` carries `LogicalType::Null`.
@@ -529,6 +556,16 @@ pub(all) enum Expr {
     /// cast to the argument's type per row, as DuckDB does (`lag(x, 1, 0.5)` over an INTEGER x
     /// answers 1 for 0.5).
     default_value~ : Expr?,
+    /// The `WINDOW` clause entry this call names, when it was written as `OVER <name>` or
+    /// `OVER (<name> ...)`.
+    ///
+    /// `None` in every PARSED statement: the parser resolves the reference into this call's
+    /// own `partition_by` / `order_by` / `frame` once it has read the body's `WINDOW` clause
+    /// (see `resolve_named_windows_in_select`). It is data until then because the clause comes
+    /// AFTER the select list, and it is kept on the node -- rather than left to a side table --
+    /// so the binder can refuse an unresolved reference by name instead of treating it as an
+    /// empty window, which would compute over every row of the relation.
+    window_ref~ : WindowRef?,
   )
   /// A sequence call resolved against the catalog: `nextval('name')` when `advance` is true,
   /// `currval('name')` when it is false.

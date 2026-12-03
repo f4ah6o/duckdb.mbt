@@ -272,7 +272,9 @@ test "struct: equality and ordering" {
     struct_run(db, "select {'a': 1} = {'a': 1.0}"),
     content="ERROR[binder]",
   )
-  inspect(struct_run(db, "select {'a': 1} = {'b': 1}"), content="ERROR[binder]")
+  // Two structs with DIFFERENT field names are compared after a cast to the union of their
+  // fields, where a missing field is NULL (measured on 2.0.1: {'a': 1} = {'b': 1} is false).
+  inspect(struct_run(db, "select {'a': 1} = {'b': 1}"), content="false")
 }
 
 ///|

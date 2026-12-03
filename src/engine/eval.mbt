@@ -155,14 +155,34 @@ pub fn binary_result_type(
             if list_elements_comparable(left_inner, right_inner) {
               Boolean
             } else {
-              raise EngineError::NotSupported(
-                feature="comparison over LISTs of different element types",
-                detail="elements are " +
-                  left_inner.sql_name() +
-                  " and " +
-                  right_inner.sql_name() +
-                  "; DuckDB orders same-family elements and, for equality only, compares the rendered lists, which is not implemented",
-              )
+              // A VARCHAR element absorbs the other side for EQUALITY only: DuckDB compares
+              // the two lists as TEXT (`"="(['a'], [1])` is false, `"="([1], ['1'])` is true,
+              // `"="([1], ['01'])` is false), while ORDERING such a pair is its Binder rejection
+              // ("Cannot compare values of type INTEGER[] and type VARCHAR[] - an explicit
+              // cast is required", measured on 2.0.1). `coerce_pair` performs the cast.
+              match list_text_comparison_element(left_inner, right_inner) {
+                Some(_) =>
+                  match op {
+                    Eq | NotEq => Boolean
+                    _ =>
+                      raise EngineError::Binder(
+                        message="Cannot compare values of type " +
+                          left.sql_name() +
+                          " and type " +
+                          right.sql_name() +
+                          " - an explicit cast is required",
+                      )
+                  }
+                None =>
+                  raise EngineError::NotSupported(
+                    feature="comparison over LISTs of different element types",
+                    detail="elements are " +
+                      left_inner.sql_name() +
+                      " and " +
+                      right_inner.sql_name() +
+                      "; DuckDB orders same-family elements and, for equality only, compares the rendered lists, which is not implemented",
+                  )
+              }
             }
           (List(_), Null) | (Null, List(_)) =>
             // An untyped NULL beside a LIST is SQL's ordinary NULL comparison: DuckDB answers
@@ -613,6 +633,172 @@ fn integer_literal_is_integer(expr : Expr) -> Bool {
 }
 
 ///|
+/// The STRUCT type two structs of DIFFERENT shape are compared AS: the union of their fields, by
+/// NAME, with the left operand's fields first.
+///
+/// DuckDB compares two structs by casting both to a common struct type (measured on 2.0.1): a
+/// field only one side has becomes NULL on the other, a field pair keeps its type when the two
+/// agree, and the compared order is the LEFT operand's field order followed by the names only the
+/// right operand has. That order is observable -- `{a:0,b:9} < {b:5,a:1}` is true because `a` is
+/// the first compared field, and it would be false under the right operand's order.
+///
+/// `None` means the pair has no common type this engine can name. A field pair with DIFFERENT
+/// types is such a pair: DuckDB widens those (numeric promotion, VARCHAR absorption), and each of
+/// those widening rules would need its own measurement before it could be asserted, so the pair
+/// keeps its named refusal instead.
+fn struct_comparison_union(
+  left : Array[StructField],
+  right : Array[StructField],
+) -> LogicalType? {
+  let fields : Array[StructField] = []
+  for field in left {
+    let partner = find_struct_field(right, field.name)
+    let type_ = match partner {
+      // A name-matched pair of the SAME type needs no cast, so the field keeps its type. (The
+      // common-type rule below answers `None` for an equal pair: no cast means no new type.)
+      Some(other) =>
+        if field.type_ == other.type_ {
+          field.type_
+        } else {
+          match comparison_common_type(field.type_, other.type_) {
+            Some(common) => common
+            None => return None
+          }
+        }
+      None => field.type_
+    }
+    fields.push({ name: field.name, type_, })
+  }
+  for field in right {
+    match find_struct_field(left, field.name) {
+      Some(_) => ()
+      None => fields.push(field)
+    }
+  }
+  Some(LogicalType::Struct(fields))
+}
+
+///|
+/// One struct field by name, matched case-insensitively like DuckDB's by-name field pairing.
+fn find_struct_field(
+  fields : Array[StructField],
+  name : String,
+) -> StructField? {
+  let lower = name.to_lower()
+  for field in fields {
+    if field.name.to_lower() == lower {
+      return Some(field)
+    }
+  }
+  None
+}
+
+///|
+/// Whether a type has a defined rendering as VARCHAR, and therefore participates in DuckDB's
+/// VARCHAR-absorbs-the-other-side rule for LISTs of different element types.
+///
+/// The nested types are excluded on purpose: DuckDB renders a struct or a list to text as well,
+/// but neither rule has been measured here, so a nested element beside a VARCHAR keeps the named
+/// refusal instead of a guessed text comparison.
+fn text_renders(value_type : LogicalType) -> Bool {
+  match value_type {
+    Varchar
+    | Boolean
+    | TinyInt
+    | SmallInt
+    | Integer
+    | BigInt
+    | UTinyInt
+    | USmallInt
+    | UInteger
+    | UBigInt
+    | HugeInt
+    | UHugeInt
+    | Bignum
+    | Float
+    | Double
+    | Decimal(_, _)
+    | Date
+    | Timestamp
+    | TimestampS
+    | TimestampMs
+    | TimestampNs
+    | TimestampTz
+    | TimestampTzNs
+    | Time
+    | TimeNs
+    | TimeTz
+    | Interval
+    | Uuid
+    | Blob
+    | Bit
+    | Enum(_)
+    | Null => true
+    _ => false
+  }
+}
+
+///|
+/// The type two LISTs with DIFFERENT element types are compared AS under EQUALITY, following
+/// DuckDB's rule that a VARCHAR element absorbs the other side.
+///
+/// Measured on 2.0.1: `"="(['a'], [1])` is false (the lists compare as TEXT, so 'a' is not '1'),
+/// `"="([1], ['1'])` is true, and `"="([1], ['01'])` is false -- a numeric comparison would have
+/// answered that last one true. ORDERING such a pair is a Binder error in DuckDB ("Cannot compare
+/// values of type INTEGER[] and type VARCHAR[] - an explicit cast is required"), which is why this
+/// rule is consulted for equality only.
+fn list_text_comparison_element(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType? {
+  if left == Varchar && text_renders(right) {
+    Some(Varchar)
+  } else if right == Varchar && text_renders(left) {
+    Some(Varchar)
+  } else {
+    None
+  }
+}
+
+///|
+/// The type two operands of a comparison are coerced to when their written types differ, or
+/// `None` when this engine has no rule for the pair.
+///
+/// This is the one place the comparison's coercion is decided, so the infix operator
+/// (`coerce_pair`), the quoted-function spelling (`"="(a, b)`, which evaluates VALUES and has no
+/// bound expressions to cast) and a LIST's element rule cannot disagree about what a pair means.
+///
+/// The rules, each measured on 2.0.1:
+/// - two STRUCTs of different shape cast to the union of their fields (see
+///   `struct_comparison_union`);
+/// - two temporal types cast to the FINER resolution (see `temporal_comparison_type`);
+/// - two LISTs whose element types differ cast to the list of their elements' common type, which
+///   is the VARCHAR rule above for a text pair;
+/// - anything else has no common type here.
+fn comparison_common_type(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType? {
+  if left == right {
+    return None
+  }
+  match (left, right) {
+    (Struct(left_fields), Struct(right_fields)) =>
+      struct_comparison_union(left_fields, right_fields)
+    (List(left_inner), List(right_inner)) =>
+      match comparison_common_type(left_inner, right_inner) {
+        Some(common) => Some(LogicalType::List(common))
+        None =>
+          match list_text_comparison_element(left_inner, right_inner) {
+            Some(common) => Some(LogicalType::List(common))
+            None => None
+          }
+      }
+    _ => temporal_comparison_type(left, right)
+  }
+}
+
+///|
 /// Whether two types may be compared directly.
 
 ///|
@@ -747,19 +933,28 @@ fn comparable_non_list(left : LogicalType, right : LogicalType) -> Bool {
     true
   } else if left is Struct(_) && right is Struct(_) {
     // DuckDB compares structs field by field. This engine does that for two structs of the same
-    // shape, and for the exact widening VALUES unification produces (a NULL field type beside
-    // the concrete one), which changes no value. A pair whose field NAMES differ is refused by
-    // name: DuckDB breaks a tie between equal field values by comparing the field names, and
-    // that ordering has not been verified here.
-    type_cast_is_exact(left, right) || type_cast_is_exact(right, left)
+    // shape, for the exact widening VALUES unification produces (a NULL field type beside the
+    // concrete one), which changes no value, and for two structs of DIFFERENT shape after both
+    // are cast to the union of their fields (see `struct_comparison_union`, which is also what
+    // `coerce_pair` casts to). A field pair whose TYPES differ is still refused: DuckDB widens
+    // those with rules this engine has not measured.
+    match (left, right) {
+      (Struct(left_fields), Struct(right_fields)) =>
+        type_cast_is_exact(left, right) ||
+        type_cast_is_exact(right, left) ||
+        struct_comparison_union(left_fields, right_fields) is Some(_)
+      _ => false
+    }
   } else if left is Struct(_) || right is Struct(_) {
     false
-  } else if is_temporal_type(left) && left == right {
+  } else if is_temporal_type(left) && is_temporal_type(right) {
     // Two values of the SAME temporal type compare exactly: the stored unit is the order for an
-    // instant, and TIMETZ's (time, offset) order is the one DuckDB uses. Two DIFFERENT temporal
-    // types still fall through to `false`, because DuckDB would coerce them and this engine has
-    // no coercion rule for that family.
-    true
+    // instant, and TIMETZ's (time, offset) order is the one DuckDB uses. Two DIFFERENT types
+    // compare after a cast to the finer resolution, for the DATE / TIMESTAMP family this engine
+    // has measured (`temporal_comparison_type`); a pair outside that family -- TIME beside a
+    // DATE, a zone-aware type beside a local one -- falls through to `false`, because DuckDB
+    // either coerces it with a rule this engine has not measured or rejects it.
+    left == right || temporal_comparison_type(left, right) is Some(_)
   } else {
     left == Null || right == Null
   }

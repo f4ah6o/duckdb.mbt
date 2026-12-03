@@ -70,6 +70,13 @@ pub(all) struct Parser {
   /// The count is how the CTE parser decides whether the body it just parsed is recursive at
   /// all: `WITH RECURSIVE x AS (SELECT 1)` is legal and simply not recursive.
   mut recursive_refs : Int32
+  /// How many `OVER <name>` references have been written so far.
+  ///
+  /// The select body's named-window substitution is a second walk of the select list, and a body
+  /// that names no window does not need it. Keeping the count is what lets that walk be SKIPPED
+  /// instead of run over every tree, which also keeps its recursion away from a tree that is deep
+  /// but has nothing to substitute.
+  mut window_refs : Int32
   /// ENUM types visible to this parse, from the session's catalogue.
   ///
   /// A type name is resolved while the type is PARSED, before the executor runs, so the catalogue
@@ -100,6 +107,7 @@ fn Parser::new(
     chars,
     recursive_scope: [],
     recursive_refs: 0,
+    window_refs: 0,
     enum_types,
   }
 }
@@ -260,6 +268,11 @@ fn is_reserved_word(word : String) -> Bool {
     | "drop"
     | "insert"
     | "table"
+    // WINDOW is a clause keyword in DuckDB: it opens the trailing `WINDOW w AS (...)` clause
+    // (measured on 2.0.1, `SELECT 1 window` is a syntax error there, while `SELECT 1 AS window`
+    // is accepted). Without the reservation the table-alias parser would eat `WINDOW` as an
+    // alias and the clause could never be reached.
+    | "window"
     | "cast" => true
     _ => false
   }
@@ -848,6 +861,15 @@ fn parse_from_first_select(p : Parser) -> SelectStmt {
   let where_ = if p.eat_keyword("where") { Some(parse_expr(p)) } else { None }
   let (group_by, group_by_all) = parse_group_by(p)
   let having = if p.eat_keyword("having") { Some(parse_expr(p)) } else { None }
+  // `WINDOW w AS (...)` closes the body: it is read here, after every clause that can hold the
+  // `OVER w` references it defines, and its definitions are substituted into the select list
+  // before the body is returned.
+  let windows = parse_window_clause(p)
+  let items = if p.window_refs > 0 {
+    resolve_named_windows_in_select(p, items, windows)
+  } else {
+    items
+  }
   {
     distinct,
     items,
@@ -1092,6 +1114,15 @@ fn parse_select_core(p : Parser) -> SelectStmt {
   // and its scope is the grouped relation; the planner applies it above the aggregate and
   // `GROUP BY ALL` adds the columns it names to the inferred grouping set.
   let having = if p.eat_keyword("having") { Some(parse_expr(p)) } else { None }
+  // `WINDOW w AS (...)` closes the body: it is read here, after every clause that can hold the
+  // `OVER w` references it defines, and its definitions are substituted into the select list
+  // before the body is returned.
+  let windows = parse_window_clause(p)
+  let items = if p.window_refs > 0 {
+    resolve_named_windows_in_select(p, items, windows)
+  } else {
+    items
+  }
   {
     distinct,
     items,
@@ -1125,6 +1156,419 @@ fn parse_group_by(p : Parser) -> (Array[Expr], Bool) {
     return ([], true)
   }
   (parse_expr_list(p), false)
+}
+
+///|
+/// One `WINDOW <name> AS (<spec>)` definition, resolved against the definitions written before
+/// it: its clauses are the definition's own, with the copied base's filled in.
+///
+/// It is not part of the AST because it has no meaning of its own. A named window is a NAMING
+/// device -- every `OVER <name>` is exactly the clauses it abbreviates -- so the parser
+/// substitutes the clauses into each call and the statement that comes out of the parser is the
+/// one the writer would have got by writing them out. Nothing downstream can then disagree
+/// about what a name meant.
+priv struct ResolvedWindow {
+  name : String
+  partition_by : Array[Expr]
+  order_by : Array[OrderKey]
+  frame : WindowFrame?
+}
+
+///|
+/// The definition `name` refers to, matched case-insensitively as DuckDB matches window names
+/// (`OVER W` names `w`, measured on 2.0.1).
+fn find_resolved_window(
+  defs : Array[ResolvedWindow],
+  name : String,
+) -> ResolvedWindow? {
+  let lower = name.to_lower()
+  for def in defs {
+    if def.name.to_lower() == lower {
+      return Some(def)
+    }
+  }
+  None
+}
+
+///|
+/// Resolve a COPY of a named window: the written clauses on top of the base's.
+///
+/// DuckDB's copying rules, measured on 2.0.1 and enforced as Parser errors here:
+/// - a base that carries a frame clause cannot be copied at all, even by `(w)` with nothing
+///   written after the name;
+/// - a base's PARTITION BY and ORDER BY cannot be overridden;
+/// - a clause the base does not have may be added, which is why `WINDOW w AS (PARTITION BY k),
+///   w2 AS (w ORDER BY i)` works.
+fn copy_window_clauses(
+  p : Parser,
+  base : ResolvedWindow,
+  partition_by : Array[Expr],
+  order_by : Array[OrderKey],
+  frame : WindowFrame?,
+  offset : Int32,
+) -> (Array[Expr], Array[OrderKey], WindowFrame?) {
+  if p.failed() {
+    return (partition_by, order_by, frame)
+  }
+  match base.frame {
+    Some(_) => {
+      p.fail(
+        EngineError::parse_at(
+          "cannot copy window \"" +
+          base.name +
+          "\" because it has a frame clause",
+          offset,
+        ),
+      )
+      return (partition_by, order_by, frame)
+    }
+    None => ()
+  }
+  if partition_by.length() > 0 && base.partition_by.length() > 0 {
+    p.fail(
+      EngineError::parse_at(
+        "Cannot override PARTITION BY clause of window \"" + base.name + "\"",
+        offset,
+      ),
+    )
+    return (partition_by, order_by, frame)
+  }
+  if order_by.length() > 0 && base.order_by.length() > 0 {
+    p.fail(
+      EngineError::parse_at(
+        "Cannot override ORDER BY clause of window \"" + base.name + "\"",
+        offset,
+      ),
+    )
+    return (partition_by, order_by, frame)
+  }
+  (
+    if partition_by.length() > 0 {
+      partition_by
+    } else {
+      base.partition_by
+    },
+    if order_by.length() > 0 {
+      order_by
+    } else {
+      base.order_by
+    },
+    match frame {
+      Some(_) => frame
+      None => base.frame
+    },
+  )
+}
+
+///|
+/// Parse the trailing `WINDOW <name> AS (<spec>) [, <name> AS (<spec>)]...` of a select body,
+/// resolving each definition against the ones written before it.
+///
+/// The clause may appear on its own (a query may define a window it never uses: measured on
+/// 2.0.1, `SELECT 1 ... WINDOW w AS (ORDER BY v)` is accepted), and it may only name a base that
+/// is already defined -- a forward reference is `window "w" does not exist` there, and a
+/// repeated name is `window "w" is already defined`.
+fn parse_window_clause(p : Parser) -> Array[ResolvedWindow] {
+  let defs : Array[ResolvedWindow] = []
+  if p.failed() || !p.eat_keyword("window") {
+    return defs
+  }
+  while !p.failed() {
+    let token = p.peek()
+    let name = match token.kind {
+      Ident(text) => {
+        ignore(p.bump())
+        text
+      }
+      _ => {
+        p.fail(EngineError::parse_at("expected a window name", token.offset))
+        return defs
+      }
+    }
+    match find_resolved_window(defs, name) {
+      Some(_) => {
+        p.fail(
+          EngineError::parse_at(
+            "window \"" + name + "\" is already defined",
+            token.offset,
+          ),
+        )
+        return defs
+      }
+      None => ()
+    }
+    p.expect_keyword("as")
+    p.expect_kind(LParen, "(")
+    let base = parse_window_base(p)
+    let (partition_by, order_by, frame) = parse_window_spec_body(p)
+    p.expect_kind(RParen, ")")
+    if p.failed() {
+      return defs
+    }
+    let (final_partition, final_order, final_frame) = match base {
+      None => (partition_by, order_by, frame)
+      Some(base_ref) =>
+        match find_resolved_window(defs, base_ref.name) {
+          None => {
+            p.fail(
+              EngineError::parse_at(
+                "window \"" + base_ref.name + "\" does not exist",
+                base_ref.offset,
+              ),
+            )
+            return defs
+          }
+          Some(base_def) =>
+            copy_window_clauses(
+              p,
+              base_def,
+              partition_by,
+              order_by,
+              frame,
+              base_ref.offset,
+            )
+        }
+    }
+    if p.failed() {
+      return defs
+    }
+    defs.push({
+      name,
+      partition_by: final_partition,
+      order_by: final_order,
+      frame: final_frame,
+    })
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  defs
+}
+
+///|
+/// Substitute every `OVER <name>` in the select list with the clauses of the `WINDOW` clause
+/// entry it names.
+///
+/// The WINDOW clause is parsed AFTER the select list, which is why the references were carried
+/// as data; this pass is the one place that turns them into ordinary window clauses. Its scope
+/// is the select list ALONE, which is DuckDB's scope too (measured on 2.0.1: a named window
+/// written in ORDER BY is `window "w" does not exist`, and a window inside a nested SELECT
+/// cannot see the outer clause). A reference that reaches WHERE, GROUP BY, ORDER BY or a
+/// nested query therefore stays unresolved, and the binder refuses it by name rather than
+/// computing it as an empty window.
+fn resolve_named_windows_in_select(
+  p : Parser,
+  items : Array[SelectItem],
+  defs : Array[ResolvedWindow],
+) -> Array[SelectItem] {
+  if p.failed() {
+    return items
+  }
+  items.map(fn(item) {
+    match item {
+      Star | StarExpr(..) => item
+      Item(expr~, as_name~) =>
+        Item(expr=resolve_named_windows_expr(p, expr, defs), as_name~)
+    }
+  })
+}
+
+///|
+/// Substitute named windows inside one select-list expression.
+///
+/// The walk covers every expression that can HOLD a window call inside a select item, so a
+/// reference cannot survive because it was written inside a CASE, a call argument or an ORDER BY
+/// key of an aggregate. The scopes a window call cannot cross are leaves, exactly as in
+/// `lift_window_expr`: a scalar or `IN` subquery is a separate query (which resolved its own
+/// WINDOW clause when it was parsed), and a lambda body is refused wholesale elsewhere.
+fn resolve_named_windows_expr(
+  p : Parser,
+  expr : Expr,
+  defs : Array[ResolvedWindow],
+) -> Expr {
+  match expr {
+    ScalarSubquery(..) => expr
+    InSubquery(..) => expr
+    UnpackStar(..) => expr
+    Lambda(..) => expr
+    Unary(op~, operand~) =>
+      Unary(op~, operand=resolve_named_windows_expr(p, operand, defs))
+    Binary(op~, left~, right~) =>
+      Binary(
+        op~,
+        left=resolve_named_windows_expr(p, left, defs),
+        right=resolve_named_windows_expr(p, right, defs),
+      )
+    Cast(expr~, target~) =>
+      Cast(expr=resolve_named_windows_expr(p, expr, defs), target~)
+    TryCast(expr~, target~) =>
+      TryCast(expr=resolve_named_windows_expr(p, expr, defs), target~)
+    IsNull(expr~, negated~) =>
+      IsNull(expr=resolve_named_windows_expr(p, expr, defs), negated~)
+    IsDistinct(expr~, other~, negated~) =>
+      IsDistinct(
+        expr=resolve_named_windows_expr(p, expr, defs),
+        other=resolve_named_windows_expr(p, other, defs),
+        negated~,
+      )
+    Call(name~, args~, named~) =>
+      Call(
+        name~,
+        args=args.map(fn(a) { resolve_named_windows_expr(p, a, defs) }),
+        named=named.map(fn(entry) {
+          let (field_name, value) = entry
+          (field_name, resolve_named_windows_expr(p, value, defs))
+        }),
+      )
+    Case(conditions~, results~, else_~) => {
+      let resolved_else = match else_ {
+        Some(value) => Some(resolve_named_windows_expr(p, value, defs))
+        None => None
+      }
+      Case(
+        conditions=conditions.map(fn(c) {
+          resolve_named_windows_expr(p, c, defs)
+        }),
+        results=results.map(fn(r) { resolve_named_windows_expr(p, r, defs) }),
+        else_=resolved_else,
+      )
+    }
+    ListLiteral(elements~) =>
+      ListLiteral(
+        elements=elements.map(fn(e) { resolve_named_windows_expr(p, e, defs) }),
+      )
+    StructLiteral(fields~) =>
+      StructLiteral(
+        fields=fields.map(fn(field) {
+          let (name, value) = field
+          (name, resolve_named_windows_expr(p, value, defs))
+        }),
+      )
+    FieldAccess(expr~, field~) =>
+      FieldAccess(expr=resolve_named_windows_expr(p, expr, defs), field~)
+    Unnest(operand~, recursive~, max_depth~) =>
+      Unnest(
+        operand=resolve_named_windows_expr(p, operand, defs),
+        recursive~,
+        max_depth~,
+      )
+    Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) => {
+      let resolved_arg = match arg {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_extra = match extra {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_filter = match filter {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_order : Array[OrderKey] = []
+      for key in order_by {
+        resolved_order.push({
+          expr: resolve_named_windows_expr(p, key.expr, defs),
+          descending: key.descending,
+          nulls_first: key.nulls_first,
+        })
+      }
+      Aggregate(
+        func~,
+        arg=resolved_arg,
+        extra=resolved_extra,
+        distinct~,
+        filter=resolved_filter,
+        order_by=resolved_order,
+      )
+    }
+    ExportState(expr~) =>
+      ExportState(expr=resolve_named_windows_expr(p, expr, defs))
+    Window(
+      func~,
+      arg~,
+      filter~,
+      partition_by~,
+      order_by~,
+      frame~,
+      offset~,
+      default_value~,
+      window_ref~,
+    ) => {
+      let resolved_arg = match arg {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_filter = match filter {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_offset = match offset {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_default = match default_value {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_partition : Array[Expr] = []
+      for inner in partition_by {
+        resolved_partition.push(resolve_named_windows_expr(p, inner, defs))
+      }
+      let resolved_order : Array[OrderKey] = []
+      for key in order_by {
+        resolved_order.push({
+          expr: resolve_named_windows_expr(p, key.expr, defs),
+          descending: key.descending,
+          nulls_first: key.nulls_first,
+        })
+      }
+      // The reference itself, if any, becomes the clauses it names. A bare `OVER w` takes the
+      // definition as written; `OVER (w ...)` is a COPY and goes through the copying rules,
+      // which is why the same resolution answers `cannot copy window "w" because it has a
+      // frame clause` for one spelling and a value for the other.
+      let (final_partition, final_order, final_frame) = match window_ref {
+        None => (resolved_partition, resolved_order, frame)
+        Some(named) =>
+          match find_resolved_window(defs, named.name) {
+            None => {
+              p.fail(
+                EngineError::parse_at(
+                  "window \"" + named.name + "\" does not exist",
+                  named.offset,
+                ),
+              )
+              (resolved_partition, resolved_order, frame)
+            }
+            Some(def) =>
+              if named.copy {
+                copy_window_clauses(
+                  p,
+                  def,
+                  resolved_partition,
+                  resolved_order,
+                  frame,
+                  named.offset,
+                )
+              } else {
+                (def.partition_by, def.order_by, def.frame)
+              }
+          }
+      }
+      Window(
+        func~,
+        arg=resolved_arg,
+        filter=resolved_filter,
+        partition_by=final_partition,
+        order_by=final_order,
+        frame=final_frame,
+        offset=resolved_offset,
+        default_value=resolved_default,
+        window_ref=None,
+      )
+    }
+    Literal(..) | Column(..) | SequenceCall(..) => expr
+  }
 }
 
 ///|
@@ -5198,7 +5642,17 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
   // without one the aggregate node carries it. The two are different operators, so the same
   // clause lives in different slots.
   let has_over = p.at_keyword("over") && p.peek_at(1).kind == LParen
-  let base = if has_over {
+  // `OVER <name>` names a WINDOW clause entry instead of writing the clause out. It is a
+  // NAMING device exactly like the parenthesised spelling, so it counts as an OVER here: the
+  // FILTER belongs to the window node, not to the aggregate, and the call keeps its
+  // ordinary function-shape checks below. What the name MEANS is decided later, by
+  // `resolve_named_windows_in_select`, because the WINDOW clause comes after the select list.
+  let named_over = if p.at_keyword("over") && !has_over {
+    Some(p.peek_at(1))
+  } else {
+    None
+  }
+  let base = if has_over || named_over is Some(_) {
     base
   } else {
     match filter {
@@ -5264,26 +5718,70 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
     base
   }
   let base = marked
-  if !has_over && p.at_keyword("over") {
-    // `OVER w` names a WINDOW clause entry. It is a naming device, not a semantic one, and every
-    // form it can abbreviate is accepted written out; treating it as an empty window would
-    // compute over every row instead of the named partition.
-    p.fail(
-      EngineError::NotSupported(
-        feature="a named window",
-        detail="OVER <name> refers to a WINDOW clause, which this engine does not implement; write the PARTITION BY, ORDER BY and frame in the OVER clause itself",
-      ),
-    )
+  // A named reference carries its name and its own token offset through to resolution, so an
+  // unknown name is reported at the reference rather than at the clause.
+  let window_ref = match named_over {
+    Some(token) =>
+      match token.kind {
+        Ident(name) => {
+          ignore(p.bump())
+          ignore(p.bump())
+          p.window_refs = p.window_refs + 1
+          Some({ name, offset: token.offset, copy: false, })
+        }
+        _ => {
+          p.fail(
+            EngineError::parse_at("expected ( after OVER", p.peek_at(1).offset),
+          )
+          return base
+        }
+      }
+    None => None
+  }
+  if !has_over && window_ref is None {
     return base
   }
-  if !has_over {
-    return base
+  // A parenthesised OVER may carry its own clauses. `OVER (w ...)` is a COPY of the named
+  // definition and may only ADD what the definition does not already have; bare `OVER w` is a
+  // REFERENCE, so it takes the definition as written. Both rules are checked where the
+  // definition is in scope, in `resolve_named_windows_in_select`.
+  let (spec_ref, partition_by, order_by, frame) = if has_over {
+    ignore(p.bump())
+    let spec = parse_over(p)
+    if p.failed() {
+      return base
+    }
+    spec
+  } else {
+    (None, [], [], None)
   }
-  ignore(p.bump())
-  let (partition_by, order_by, frame) = parse_over(p)
-  if p.failed() {
-    return base
+  let window_ref = match spec_ref {
+    Some(written) => Some(written)
+    None => window_ref
   }
+  window_node_from_base(
+    p, base, filter, partition_by, order_by, frame, window_ref,
+  )
+}
+
+///|
+/// Build the window node for a call whose `OVER` clause has been read: the function's own shape
+/// rules, then `Expr::Window` with the clause as data.
+///
+/// Split out of `parse_window_tail` so the parenthesised and the named spelling share ONE set of
+/// shape rules. Everything that decides whether the call is a window function at all -- the
+/// argument counts of `ntile`/`lag`/`lead`/`fill`, the no-argument ranking family, which
+/// aggregates may be windowed, FILTER's legality per function -- is the same whether the window
+/// was written out or named, so the two spellings cannot drift apart.
+fn window_node_from_base(
+  p : Parser,
+  base : Expr,
+  filter : Expr?,
+  partition_by : Array[Expr],
+  order_by : Array[OrderKey],
+  frame : WindowFrame?,
+  window_ref : WindowRef?,
+) -> Expr {
   match base {
     Call(name~, args~, ..) => {
       let lower = name.to_lower()
@@ -5320,6 +5818,7 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
           frame~,
           offset=None,
           default_value=None,
+          window_ref~,
         )
       }
       // The ranking family: no arguments, and the frame clause is accepted and ignored because a
@@ -5364,6 +5863,7 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
             frame~,
             offset=None,
             default_value=None,
+            window_ref~,
           )
         }
         None => ()
@@ -5409,6 +5909,7 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
           frame~,
           offset~,
           default_value~,
+          window_ref~,
         )
       }
       if lower == "fill" {
@@ -5441,13 +5942,14 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
           frame~,
           offset=None,
           default_value=None,
+          window_ref~,
         )
       }
       if lower != "row_number" {
         p.fail(
           EngineError::NotSupported(
             feature="window function " + lower,
-            detail="the implemented window functions are row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, fill and the aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum",
+            detail="the implemented window functions are row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, fill and the aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/favg",
           ),
         )
         return base
@@ -5482,6 +5984,7 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
         frame~,
         offset=None,
         default_value=None,
+        window_ref~,
       )
     }
     Aggregate(func~, arg~, extra~, distinct~, order_by=aggregate_order, ..) => {
@@ -5543,12 +6046,13 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
         | AggFunc::AnyValue
         | AggFunc::StddevPop
         | AggFunc::Product
-        | AggFunc::Fsum => WindowFunc::FrameAggregate(func)
+        | AggFunc::Fsum
+        | AggFunc::Favg => WindowFunc::FrameAggregate(func)
         other => {
           p.fail(
             EngineError::NotSupported(
               feature="window function " + aggregate_sql_name(other),
-              detail="only row_number() and the aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum are implemented as window functions",
+              detail="only row_number() and the aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/favg are implemented as window functions",
             ),
           )
           return base
@@ -5563,6 +6067,7 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
         frame~,
         offset=None,
         default_value=None,
+        window_ref~,
       )
     }
     _ => {
@@ -5593,15 +6098,71 @@ fn approx_top_k_window_constant(k : Expr) -> Bool {
 }
 
 ///|
-/// Parse `OVER ( [PARTITION BY ...] [ORDER BY ...] [frame] )`.
+/// Parse `OVER ( [<base>] [PARTITION BY ...] [ORDER BY ...] [frame] )`.
 ///
 /// Each clause is parsed into its own field of the window node: partitioning (which rows share
 /// a window), ordering (the order frames are measured in) and the frame (mode, bounds and
-/// exclusion). A named window (a bare identifier after OVER) is refused by name: it is a naming
-/// device that can only abbreviate forms already accepted here, and silently treating it as an
-/// empty window would compute over every row instead of the named partition.
-fn parse_over(p : Parser) -> (Array[Expr], Array[OrderKey], WindowFrame?) {
+/// exclusion). A leading identifier names a `WINDOW` clause entry to COPY, and it is returned
+/// as a reference rather than resolved here: the clause comes after the select list, so the
+/// lookup happens in `resolve_named_windows_in_select`, which also enforces the copying rules.
+fn parse_over(
+  p : Parser,
+) -> (WindowRef?, Array[Expr], Array[OrderKey], WindowFrame?) {
   p.expect_kind(LParen, "(")
+  let base = parse_window_base(p)
+  let (partition_by, order_by, frame) = parse_window_spec_body(p)
+  p.expect_kind(RParen, ")")
+  (base, partition_by, order_by, frame)
+}
+
+///|
+/// Whether a word opens one of a window definition's own clauses rather than naming the
+/// definition it copies.
+fn is_window_clause_keyword(word : String) -> Bool {
+  match word {
+    "partition" | "order" | "rows" | "range" | "groups" | "exclude" => true
+    _ => false
+  }
+}
+
+///|
+/// Parse the optional leading `<base>` of a window specification: the name of a `WINDOW` clause
+/// entry whose clauses this one starts from.
+///
+/// The name is only a BASE when it is not itself a clause keyword, which is how
+/// `WINDOW w AS (PARTITION BY k), w2 AS (w ORDER BY i)` tells `w` from `ORDER`.
+fn parse_window_base(p : Parser) -> WindowRef? {
+  match p.upper_keyword() {
+    Some(word) =>
+      if is_window_clause_keyword(word) {
+        None
+      } else {
+        let token = p.peek()
+        match token.kind {
+          Ident(name) => {
+            ignore(p.bump())
+            // A base is always COPIED, never merely referenced, so the copying rules apply:
+            // DuckDB answers `cannot copy window "w" because it has a frame clause` for a
+            // framed base even when nothing is written after the name.
+            p.window_refs = p.window_refs + 1
+            Some({ name, offset: token.offset, copy: true, })
+          }
+          _ => None
+        }
+      }
+    None => None
+  }
+}
+
+///|
+/// Parse the clauses a window specification may carry, without the surrounding parentheses:
+/// `[PARTITION BY ...] [ORDER BY ...] [frame]`.
+///
+/// Shared by the `OVER (...)` clause, the `WINDOW w AS (...)` definition and the base-copying
+/// path, so the three spellings cannot accept different syntax.
+fn parse_window_spec_body(
+  p : Parser,
+) -> (Array[Expr], Array[OrderKey], WindowFrame?) {
   let partition_by = if p.at_keyword("partition") {
     ignore(p.bump())
     p.expect_keyword("by")
@@ -5617,7 +6178,6 @@ fn parse_over(p : Parser) -> (Array[Expr], Array[OrderKey], WindowFrame?) {
     []
   }
   let frame = parse_window_frame(p)
-  p.expect_kind(RParen, ")")
   (partition_by, order_by, frame)
 }
 
