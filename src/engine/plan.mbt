@@ -106,6 +106,14 @@ pub(all) enum LogicalPlan {
   PSort(LogicalPlan, Array[PlanSortKey])
   /// OFFSET then LIMIT.
   PLimit(LogicalPlan, Int32, Int32)
+  /// OFFSET then a PERCENTAGE limit: keep `min(floor(input rows * percent / 100), rows - offset)`
+  /// rows starting at `offset`.
+  ///
+  /// Its own node because the count is a function of the INPUT's row count, which no plan-time
+  /// integer can name: `LIMIT 20 %` is one row over five and two thousand over ten thousand.
+  /// The percentage itself IS fixed at plan time (it must be a constant expression, which is
+  /// what the oracle requires too), so only the multiplication waits for execution.
+  PLimitPercent(LogicalPlan, Double, Int32)
   /// `UNION` / `UNION ALL`: concatenate the two inputs, removing duplicate rows for UNION.
   ///
   /// The node is a set operation, not a join: it has no ON clause and both sides must have the
@@ -163,6 +171,14 @@ pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
     PLimit(input, limit, offset) =>
       "Limit(" +
       limit.to_string() +
+      ", " +
+      offset.to_string() +
+      ", " +
+      input.describe() +
+      ")"
+    PLimitPercent(input, percent, offset) =>
+      "LimitPercent(" +
+      percent.to_string() +
       ", " +
       offset.to_string() +
       ", " +
@@ -816,15 +832,29 @@ fn plan_resolved_select(
         }
     }
   }
+  // A percentage limit's count is decided at execution, where the input's row count exists; the
+  // percentage itself is a constant here, which is also what the oracle requires of it. A NULL
+  // percentage means "no restriction" (measured: `LIMIT NULL %` returns every row), so it takes
+  // the same path an absent LIMIT does.
+  let mut percent_limit : Double? = None
   let limit = match stmt.limit {
-    Some(expr) => const_int(expr, "LIMIT", when_null=2147483647)
+    Some(expr) =>
+      if stmt.limit_percent {
+        percent_limit = const_percent(expr)
+        2147483647
+      } else {
+        const_int(expr, "LIMIT", when_null=2147483647)
+      }
     None => 2147483647
   }
   let offset = match stmt.offset {
     Some(expr) => const_int(expr, "OFFSET", when_null=0)
     None => 0
   }
-  PLimit(sorted, limit, offset)
+  match percent_limit {
+    Some(percent) => PLimitPercent(sorted, percent, offset)
+    None => PLimit(sorted, limit, offset)
+  }
 }
 
 ///|
@@ -1582,6 +1612,7 @@ pub fn plan_output_names(plan : LogicalPlan) -> Array[String] raise EngineError 
     }
     PSort(input, _) => plan_output_names(input)
     PLimit(input, _, _) => plan_output_names(input)
+    PLimitPercent(input, _, _) => plan_output_names(input)
     // The combined output is named by the LEFT branch, as DuckDB does. The right branch's
     // names still resolve in ORDER BY; `bind_set_op_sort_keys` carries them separately.
     PSetOp(left, _, _) => plan_output_names(left)
@@ -1629,6 +1660,7 @@ pub fn plan_output_types(
     }
     PSort(input, _) => plan_output_types(input)
     PLimit(input, _, _) => plan_output_types(input)
+    PLimitPercent(input, _, _) => plan_output_types(input)
     PSetOp(left, right, _) => {
       let left_types = plan_output_types(left)
       let right_types = plan_output_types(right)
@@ -1816,6 +1848,41 @@ pub fn build_plan_source(
     Some(SubqueryRef(query~, as_name~, column_names~)) => {
       let relation = derived_relation(
         execute_plan(plan_select(db, query)),
+        as_name,
+        column_names,
+      )
+      (
+        SourceRelation(relation),
+        star_origins_for_width(relation.names.length(), as_name),
+      )
+    }
+    // `WITH RECURSIVE`: the fixpoint, materialised here, with the recursive term planned and
+    // executed once per iteration against the working table.
+    Some(
+      RecursiveCteRef(
+        name~,
+        columns~,
+        seed~,
+        step~,
+        all~,
+        as_name~,
+        column_names~,
+      ),
+    ) => {
+      let relation = run_recursive_cte(db, name, columns, seed, step, all, fn(
+        query,
+      ) raise EngineError {
+        execute_plan(plan_select(db, query))
+      })
+      let relation = derived_relation(relation, as_name, column_names)
+      (
+        SourceRelation(relation),
+        star_origins_for_width(relation.names.length(), as_name),
+      )
+    }
+    Some(RecursiveStepRef(name~, as_name~, column_names~)) => {
+      let relation = derived_relation(
+        recursive_working_relation(db, name),
         as_name,
         column_names,
       )

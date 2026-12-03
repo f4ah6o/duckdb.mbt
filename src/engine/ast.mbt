@@ -756,6 +756,38 @@ pub(all) enum FromSource {
   /// joins associate to the left and a flat chain makes that order structural rather than
   /// implied by nesting.
   JoinRef(base~ : FromSource, clauses~ : Array[JoinClause])
+  /// `WITH RECURSIVE <name>[(<columns>)] AS (<seed> UNION [ALL] <step>)`: the fixpoint.
+  ///
+  /// The two terms are kept apart because they answer different questions. `seed` runs ONCE and
+  /// fixes the column names and types; `step` runs once per iteration against the rows the
+  /// PREVIOUS iteration produced -- the working table -- and names that table through a
+  /// `RecursiveStepRef`, which an ordinary FROM reference to a table of the same name cannot
+  /// express.
+  ///
+  /// `all` is the duplicate rule, not decoration: UNION ALL keeps every produced row and stops
+  /// when an iteration produces none, while UNION keeps only rows not produced before and stops
+  /// when an iteration adds none. The corpus's own recursion is UNION ALL.
+  RecursiveCteRef(
+    name~ : String,
+    /// The declared output column names, empty when the CTE declares none. They are the names
+    /// the recursive term binds against, which is why they have to reach the execution.
+    columns~ : Array[String],
+    seed~ : SelectStmt,
+    step~ : SelectStmt,
+    all~ : Bool,
+    as_name~ : String?,
+    column_names~ : Array[String],
+  )
+  /// A reference to the working table of the recursive CTE being evaluated.
+  ///
+  /// The parser emits it exactly where a `WITH RECURSIVE` body names its own CTE. Only the
+  /// recursion driver creates a relation for it, so a reference that escapes that driver is
+  /// refused by name rather than read as a table.
+  RecursiveStepRef(
+    name~ : String,
+    as_name~ : String?,
+    column_names~ : Array[String],
+  )
 }
 
 ///|
@@ -900,6 +932,14 @@ pub(all) struct SelectStmt {
   group_by_all : Bool
   /// Optional LIMIT expression (must evaluate to a non-negative integer).
   limit : Expr?
+  /// Whether `limit` is the PERCENT form, `LIMIT <expr> %`.
+  ///
+  /// The percentage is a different clause from the row count: the oracle reads it as
+  /// `floor(input rows * percent / 100)`, refuses a percentage outside 0..100, and applies
+  /// OFFSET after the computed count rather than before it. Keeping it as a flag on the same
+  /// expression means the parser records the spelling and the planner evaluates it with the
+  /// rule the clause actually has, instead of a row count the writer never asked for.
+  limit_percent : Bool
   /// Optional OFFSET expression.
   offset : Expr?
   /// Set-operation terms applied, left to right, after this SELECT body. Empty for an
@@ -950,4 +990,20 @@ pub(all) enum Statement {
   Pragma(name~ : String, value~ : Expr?)
   /// `RESET <name>`: restore a session setting's default.
   Reset(name~ : String)
+  /// `CREATE [OR REPLACE] [TEMP] MACRO <name>(<params>) AS [TABLE] <body>`.
+  ///
+  /// The body is the source TEXT written after `AS`, not a parsed expression. A macro is
+  /// expanded by substituting the argument expressions into the parameter positions and
+  /// re-reading the result -- the same text-splice model `PREPARE` uses -- and keeping the body
+  /// as text is what makes that substitution exact for every body, including one that hides its
+  /// parameters inside a subquery.
+  CreateMacro(
+    name~ : String,
+    params~ : Array[String],
+    body~ : String,
+    /// `AS TABLE <query>`: the body is a whole query and the macro stands in FROM position.
+    is_table~ : Bool,
+    /// `OR REPLACE`: replace a macro of the same name instead of raising.
+    or_replace~ : Bool,
+  )
 }

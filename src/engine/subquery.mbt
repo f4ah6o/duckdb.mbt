@@ -96,6 +96,7 @@ fn resolve_subqueries_in_select(
     group_by,
     group_by_all: stmt.group_by_all,
     limit,
+    limit_percent: stmt.limit_percent,
     offset,
     set_ops: stmt.set_ops,
   }
@@ -154,6 +155,11 @@ fn resolve_subqueries_in_source(
       )
     }
     SubqueryRef(..) => source
+    // The two recursive terms are separate SELECT bodies, and whoever executes them re-enters
+    // that route's SELECT entry point -- which is where their own subqueries are resolved.
+    RecursiveCteRef(..) => source
+    // A working-table reference carries no expressions.
+    RecursiveStepRef(..) => source
     CrossRef(items~) => {
       let resolved_items : Array[FromSource] = []
       for item in items {

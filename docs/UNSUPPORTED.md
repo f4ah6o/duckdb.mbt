@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=8211 pass=7736 mismatch=0 unsupported=475 skip=2651
+SQLLOGICTEST judged=8221 pass=7752 mismatch=0 unsupported=469 skip=2641
 SLTCORPUS files=366
 ```
 
@@ -33,7 +33,6 @@ SLTCORPUS files=366
 | `statement: UPDATE` | 7 | 6 | `UPDATE idx_t SET x = abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs` |
 | `CREATE TYPE (ENUM and other user-defined types)` | 6 | 6 | `CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy');` |
 | `operator: list distance (<-> and <=>)` | 6 | 1 | `SELECT [1.0, 2.0] <-> [2.0, 4.0];` |
-| `parse: expected TABLE` | 6 | 6 | `CREATE MACRO m(x) AS (SELECT decimal_average(x));` |
 | `aggregate statistics: sem` | 5 | 1 | `select sem()` |
 | `mode with tied counts` | 5 | 1 | `SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;` |
 | `parse: expected )` | 5 | 4 | `SELECT mode(i ORDER BY i DESC) = 999999, entropy(i ORDER BY i DESC) > 19 FROM range(1000000) t(i);` |
@@ -42,6 +41,7 @@ SLTCORPUS files=366
 | `statement: DELETE` | 5 | 5 | `DELETE FROM idx_t WHERE abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(` |
 | `CAST to TIMESTAMP WITH TIME ZONE from this value` | 4 | 1 | `SELECT ANY_VALUE(dt::TIMESTAMPTZ), ANY_VALUE(t::TIMETZ) FROM five_dates` |
 | `INTERVAL arithmetic and comparison` | 4 | 1 | `SELECT INTERVAL '1 day' / 0` |
+| `parse: expected TABLE` | 4 | 4 | `CREATE VIEW test_view AS SELECT a FROM test LIMIT 20 %` |
 | `parse: expected VALUES` | 4 | 4 | `INSERT INTO integers FROM range(127)` |
 | `regex POSIX character class` | 4 | 2 | `select regexp_extract_all('AbCdE', '([[:lower:]]+)C([[:lower:]]+)', 1);` |
 | `set operation with different column types` | 4 | 4 | `CREATE TABLE five_complex AS  SELECT   1 AS i,   NULL::VARCHAR AS s,   NULL::BIGINT[] AS l,   NULL AS r         UNION ALL  SELECT   i::integer AS i,   i::VARCHA` |
@@ -52,7 +52,6 @@ SLTCORPUS files=366
 | `date and timestamp literals` | 3 | 2 | `select date::bignum FROM test_all_types() limit 1;` |
 | `range() materialisation` | 3 | 3 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `scalar function: divide/mod over a non-integer` | 3 | 1 | `select mod(a, 40) from modme` |
-| `statement: LIMIT <expr> %` | 3 | 3 | `SELECT * FROM range(5) LIMIT 50% OFFSET (SELECT 18446744073709551615);` |
 | `unnest over STRUCT(b STRUCT(c INTEGER, d INTEGER), c STRUCT(e INTEGER, f INTEGER))` | 3 | 1 | `select unnest(a, recursive:=true) from nested_struct limit 1` |
 | `window function mode` | 3 | 1 | `WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v) OVER ()::VARCHAR, round(entropy(v) OVER (), 6)::VARCHAR ` |
 | `array_length of a list dimension other than 1` | 2 | 1 | `SELECT array_length(ARRAY[1, 2, 3], 2)` |
@@ -123,11 +122,10 @@ SLTCORPUS files=366
 | `window function sem` | 1 | 1 | `select k, sem(v) over (partition by k) from aggr order by all` |
 | `window function skewness` | 1 | 1 | `select skewness(v2) over (partition by v)     from aggr order by v;` |
 | `window function stddev_pop` | 1 | 1 | `select stddev_pop(42) over () from range(3)` |
-| `WITH RECURSIVE` | 1 | 1 | `WITH RECURSIVE r(i, s) AS (     SELECT 0, 'long value carried through a recursive projection'     UNION ALL SELECT i + 1, s FROM r WHERE i < 20 ) SELECT count(*` |
 
 ## How to read this
 
-judged=8211, of which 475 were refused. 2651 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=8221, of which 469 were refused. 2641 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

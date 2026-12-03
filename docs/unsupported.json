@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8211,
-    "pass": 7736,
+    "judged": 8221,
+    "pass": 7752,
     "mismatch": 0,
-    "unsupported": 475,
-    "skip": 2651
+    "unsupported": 469,
+    "skip": 2641
   },
   "rootCauses": [
     {
@@ -1418,44 +1418,6 @@
       ]
     },
     {
-      "feature": "parse: expected TABLE",
-      "casesUnlocked": 6,
-      "files": [
-        "decimal_average.test",
-        "limit_percent_view.test",
-        "list_distinct.test",
-        "null_constant_return_type.test",
-        "order_by_negative_zero.test",
-        "test_conjunction_nulls.test"
-      ],
-      "cases": [
-        {
-          "file": "decimal_average.test",
-          "sql": "CREATE MACRO m(x) AS (SELECT decimal_average(x));"
-        },
-        {
-          "file": "limit_percent_view.test",
-          "sql": "CREATE VIEW test_view AS SELECT a FROM test LIMIT 20 %"
-        },
-        {
-          "file": "list_distinct.test",
-          "sql": "CREATE VIEW list_int1 AS SELECT * FROM (VALUES  ([1], [1]),  ([1], [2]),  ([2], [1]),  (NULL, [1]),  ([2], NULL),  (NULL, NULL)  ) tbl(l, r);"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "CREATE VIEW v AS SELECT repeat(NULL::VARCHAR || 'z', 2) AS s"
-        },
-        {
-          "file": "order_by_negative_zero.test",
-          "sql": "CREATE TEMP TABLE srs_zero_probe(id INTEGER, v DOUBLE);"
-        },
-        {
-          "file": "test_conjunction_nulls.test",
-          "sql": "CREATE MACRO ref_and(x, y) AS CASE WHEN x IS FALSE OR y IS FALSE THEN false WHEN x IS NULL OR y IS NULL THEN NULL ELSE true END;"
-        }
-      ]
-    },
-    {
       "feature": "aggregate statistics: sem",
       "casesUnlocked": 5,
       "files": [
@@ -1684,6 +1646,34 @@
         {
           "file": "test_division_by_zero.test",
           "sql": "SELECT INTERVAL '1 day' / 0"
+        }
+      ]
+    },
+    {
+      "feature": "parse: expected TABLE",
+      "casesUnlocked": 4,
+      "files": [
+        "limit_percent_view.test",
+        "list_distinct.test",
+        "null_constant_return_type.test",
+        "order_by_negative_zero.test"
+      ],
+      "cases": [
+        {
+          "file": "limit_percent_view.test",
+          "sql": "CREATE VIEW test_view AS SELECT a FROM test LIMIT 20 %"
+        },
+        {
+          "file": "list_distinct.test",
+          "sql": "CREATE VIEW list_int1 AS SELECT * FROM (VALUES  ([1], [1]),  ([1], [2]),  ([2], [1]),  (NULL, [1]),  ([2], NULL),  (NULL, NULL)  ) tbl(l, r);"
+        },
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "CREATE VIEW v AS SELECT repeat(NULL::VARCHAR || 'z', 2) AS s"
+        },
+        {
+          "file": "order_by_negative_zero.test",
+          "sql": "CREATE TEMP TABLE srs_zero_probe(id INTEGER, v DOUBLE);"
         }
       ]
     },
@@ -1931,29 +1921,6 @@
         {
           "file": "test_mod.test",
           "sql": "select mod(b, 2.1) from modme"
-        }
-      ]
-    },
-    {
-      "feature": "statement: LIMIT <expr> %",
-      "casesUnlocked": 3,
-      "files": [
-        "limit_invalid_index_value.test",
-        "limit_parameter.test",
-        "negative_offset.test"
-      ],
-      "cases": [
-        {
-          "file": "limit_invalid_index_value.test",
-          "sql": "SELECT * FROM range(5) LIMIT 50% OFFSET (SELECT 18446744073709551615);"
-        },
-        {
-          "file": "limit_parameter.test",
-          "sql": "PREPARE v1 AS SELECT * FROM generate_series(0, 10000, 1) tbl(i) ORDER BY i DESC LIMIT ?::VARCHAR %"
-        },
-        {
-          "file": "negative_offset.test",
-          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT -1%"
         }
       ]
     },
@@ -2945,19 +2912,6 @@
         {
           "file": "test_stddev.test",
           "sql": "select stddev_pop(42) over () from range(3)"
-        }
-      ]
-    },
-    {
-      "feature": "WITH RECURSIVE",
-      "casesUnlocked": 1,
-      "files": [
-        "reference_only_output.test"
-      ],
-      "cases": [
-        {
-          "file": "reference_only_output.test",
-          "sql": "WITH RECURSIVE r(i, s) AS (     SELECT 0, 'long value carried through a recursive projection'     UNION ALL SELECT i + 1, s FROM r WHERE i < 20 ) SELECT count(*), sum(i), count(DISTINCT s) FROM r"
         }
       ]
     }

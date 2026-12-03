@@ -236,13 +236,16 @@ test "prepared statement: what is refused, by name" {
     prep_run(db, "PREPARE ins AS INSERT INTO target VALUES (1)"),
     content="REFUSED[prepared statement over a non-SELECT statement]",
   )
-  // A percentage LIMIT is a DuckDB feature this engine does not implement.
+  // A percentage LIMIT is implemented now, including through a prepared body: the percentage is
+  // read at EXECUTE and applies to the row count the body produces. The refusals this test
+  // protects (a named refusal, never a value) stay covered by the other cases around it.
   inspect(
     prep_run(
       db, "PREPARE pct AS SELECT * FROM range(10) t(i) LIMIT ?::VARCHAR %",
     ),
-    content="REFUSED[statement: LIMIT <expr> %]",
+    content="(ok)",
   )
+  inspect(prep_run(db, "EXECUTE pct('50')"), content="0 ; 1 ; 2 ; 3 ; 4")
   // DuckDB evaluates an arbitrary constant argument once; splicing one that is not a foldable
   // literal would evaluate it once per row.
   inspect(prep_run(db, "PREPARE arg AS SELECT ?"), content="(ok)")
@@ -286,12 +289,16 @@ test "prepared statement: what is refused, by name" {
   )
   inspect(prep_run(db, "EXECUTE pct"), content="0 ; 1 ; 2")
   inspect(
-    prep_run(db, "PREPARE pct AS SELECT * FROM range(10) t(i) LIMIT 20 %"),
-    content="REFUSED[statement: LIMIT <expr> %]",
+    // The refused re-PREPARE is a body this layer still does not store. A percentage LIMIT used to
+    // play this part and is implemented now, so the property this test pins -- the refusal sticks
+    // to the NAME, and the earlier definition must not keep running under it -- moves to a
+    // construct that is still refused.
+    prep_run(db, "PREPARE pct AS INSERT INTO target VALUES (1)"),
+    content="REFUSED[prepared statement over a non-SELECT statement]",
   )
   inspect(
     prep_run(db, "EXECUTE pct"),
-    content="REFUSED[statement: LIMIT <expr> %]",
+    content="REFUSED[prepared statement over a non-SELECT statement]",
   )
 }
 

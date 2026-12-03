@@ -202,15 +202,19 @@ test "WITH: the CTE shadows a table of the same name, and a reference can rename
 }
 
 ///|
-/// A recursion is a fixpoint, not a query, so it is refused by name instead of expanded once and
-/// answered with the first iteration's rows.
-test "WITH RECURSIVE and a data-modifying WITH are refused by name" {
+/// A WITH clause introduces SELECT or VALUES only, and a recursive body this executor has no
+/// fixpoint rule for is refused by name instead of expanded once and answered with the first
+/// iteration's rows.
+test "a data-modifying WITH and a non-fixpoint recursion are refused by name" {
   let db = Database::new()
   inspect(
     statement_refusal_feature(
-      db, "WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM t WHERE n < 3) SELECT n FROM t",
+      // The fixpoint itself is implemented (see recursive_cte_wbtest.mbt); what stays refused is
+      // a recursive body whose shape is not `<seed> UNION [ALL] <step>`, so the refusal this test
+      // protects is still covered by a construct the engine does not answer.
+      db, "WITH RECURSIVE r(i) AS (SELECT i FROM r) SELECT * FROM r",
     ),
-    content="WITH RECURSIVE",
+    content="WITH RECURSIVE body that is not <seed> UNION [ALL] <step>",
   )
   ignore(run(db, "CREATE TABLE into_cte AS SELECT 1 AS a"))
   inspect(
@@ -356,9 +360,12 @@ test "every new refusal is NotSupported rather than a parse error" {
   for
     sql in [
       "PRAGMA default_collation='nocase'", "UPDATE t SET a = 1", "DELETE FROM t",
-      "BEGIN", "SELECT 1; SELECT 2", "WITH RECURSIVE t AS (SELECT 1) SELECT * FROM t",
-      "CREATE TABLE c2 (s VARCHAR COLLATE NOCASE)", "SELECT unnest([1, 2]) AS u GROUP BY u HAVING true",
-      "SELECT * FROM test_all_types()",
+      "BEGIN", "SELECT 1; SELECT 2",
+      // The recursion itself is implemented now; a recursive body with no UNION shape is the
+      // same position with a fixpoint rule this executor still does not have, so the property
+      // this test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
+       "WITH RECURSIVE t(i) AS (SELECT i FROM t) SELECT * FROM t", "CREATE TABLE c2 (s VARCHAR COLLATE NOCASE)",
+      "SELECT unnest([1, 2]) AS u GROUP BY u HAVING true", "SELECT * FROM test_all_types()",
       // The JOIN refusal this used to pin is retired: INNER joins are implemented. SEMI is the
       // same position with a row rule this engine still does not produce, so the property this
       // test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
