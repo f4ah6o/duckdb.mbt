@@ -56,6 +56,12 @@ pub(all) struct Database {
   /// differs between the two states -- one rejects the statement, the other sorts by the
   /// remaining keys -- so ignoring it would answer a question the user did not ask.
   mut order_by_non_integer_literal : Bool
+  /// `scalar_subquery_error_on_multiple_rows`: TRUE (DuckDB's default) makes a scalar subquery
+  /// that returns more than one row an error. With the setting off DuckDB returns one of the
+  /// rows and does not define which; this engine returns the first, so the value is never a
+  /// guess that a later scan could silently change. The setting exists because the two states
+  /// answer differently, so ignoring it would answer a question the user did not ask.
+  mut scalar_subquery_error_on_multiple_rows : Bool
 }
 
 ///|
@@ -75,6 +81,7 @@ pub fn Database::new() -> Database {
     optimize: true,
     regex_match_operator_full: false,
     order_by_non_integer_literal: false,
+    scalar_subquery_error_on_multiple_rows: true,
   }
 }
 
@@ -96,6 +103,7 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
     optimize: true,
     regex_match_operator_full: false,
     order_by_non_integer_literal: false,
+    scalar_subquery_error_on_multiple_rows: true,
   }
 }
 
@@ -112,6 +120,7 @@ pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
     optimize: enabled,
     regex_match_operator_full: self.regex_match_operator_full,
     order_by_non_integer_literal: self.order_by_non_integer_literal,
+    scalar_subquery_error_on_multiple_rows: self.scalar_subquery_error_on_multiple_rows,
   }
 }
 
@@ -513,6 +522,39 @@ fn execute_statement(
         }
         return QueryOutput::empty()
       }
+      // `scalar_subquery_error_on_multiple_rows` is a real boolean session setting: TRUE (the
+      // default) makes a scalar subquery that returns more than one row an error, and FALSE
+      // makes it return one of the rows instead. Both states are implemented, so accepting
+      // the setting cannot be a lie. Value forms are the same ones the other boolean settings
+      // accept, measured on 2.0.1: the boolean literal, 1/0, and the strings 'true'/'false'.
+      if name.to_lower() == "scalar_subquery_error_on_multiple_rows" {
+        let enabled = match value {
+          Literal(value=Bool(flag), ..) => Some(flag)
+          Literal(value=Int(number), ..) =>
+            if number == 1L {
+              Some(true)
+            } else if number == 0L {
+              Some(false)
+            } else {
+              None
+            }
+          Literal(value=String(text), ..) =>
+            match text.to_lower() {
+              "true" => Some(true)
+              "false" => Some(false)
+              _ => None
+            }
+          _ => None
+        }
+        match enabled {
+          Some(flag) => db.scalar_subquery_error_on_multiple_rows = flag
+          None =>
+            raise EngineError::InvalidInput(
+              message="SET scalar_subquery_error_on_multiple_rows requires a boolean value",
+            )
+        }
+        return QueryOutput::empty()
+      }
       // `SET threads = n` is accepted as an explicit, documented no-op. This engine plans and
       // executes every query on one thread -- there is no parallel operator to configure --
       // so the setting cannot change a single value it computes, which is the only kind of
@@ -531,7 +573,7 @@ fn execute_statement(
       if name.to_lower() != "threads" {
         raise EngineError::NotSupported(
           feature="SET " + name,
-          detail="only `SET threads` is accepted as a documented no-op, plus SET regex_match_operator_semantics to 'partial' or 'full': this engine executes every plan on one thread, and every other setting could change semantics and would be a lie if ignored",
+          detail="only `SET threads` is accepted as a documented no-op, plus SET regex_match_operator_semantics to 'partial' or 'full', SET order_by_non_integer_literal and SET scalar_subquery_error_on_multiple_rows: this engine executes every plan on one thread, and every other setting could change semantics and would be a lie if ignored",
         )
       }
       QueryOutput::empty()
@@ -541,10 +583,12 @@ fn execute_statement(
         db.regex_match_operator_full = false
       } else if name.to_lower() == "order_by_non_integer_literal" {
         db.order_by_non_integer_literal = false
+      } else if name.to_lower() == "scalar_subquery_error_on_multiple_rows" {
+        db.scalar_subquery_error_on_multiple_rows = true
       } else {
         raise EngineError::NotSupported(
           feature="RESET " + name,
-          detail="only RESET regex_match_operator_semantics and RESET order_by_non_integer_literal are implemented; resetting a setting this engine does not carry would be a no-op whose value nobody checked",
+          detail="only RESET regex_match_operator_semantics, RESET order_by_non_integer_literal and RESET scalar_subquery_error_on_multiple_rows are implemented; resetting a setting this engine does not carry would be a no-op whose value nobody checked",
         )
       }
       QueryOutput::empty()
@@ -853,6 +897,14 @@ fn execute_reference_relation(
   db : Database,
   stmt : SelectStmt,
 ) -> Relation raise EngineError {
+  // Scalar subqueries are resolved against THIS route's own execution, exactly as the plan
+  // route resolves them against the plan: the inner query is run by the AST walker below, so
+  // the two routes remain independent witnesses for the subquery's value as well.
+  let stmt = resolve_subqueries_in_select(db, stmt, fn(
+    query,
+  ) raise EngineError {
+    execute_reference_relation(db, resolve_sequences_in_select(db, query))
+  })
   // This route walks the AST and is the independent witness for the plan. It does not implement
   // set operations, and silently returning the first branch would be a plausible wrong answer,
   // so it refuses them by name instead. The plan path is the implemented route for UNION.

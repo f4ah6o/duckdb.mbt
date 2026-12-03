@@ -513,6 +513,29 @@ pub(all) enum Expr {
   /// item; a marker written outside a select item's expression cannot be expanded and is refused
   /// by name rather than approximated.
   UnpackStar(spec~ : StarSpec)
+  /// `(SELECT ...)` used where a single VALUE is expected.
+  ///
+  /// Kept as an expression node, not desugared in the parser, because what it means needs the
+  /// catalog: the inner query has to be executed before its value exists. It is therefore
+  /// resolved by `resolve_subqueries_in_select` on both execution routes, before binding, and
+  /// this node never reaches the binder or the evaluator -- they refuse it by name if it ever
+  /// does, rather than treating it as a constant.
+  ///
+  /// The body is the subquery's own SOURCE TEXT, and the resolver parses it again. The reason is
+  /// a type-level one: `Expr` derives `Eq` and `Debug` for the whole AST, while `SelectStmt`
+  /// holds `Expr` values, so a `SelectStmt` here would ask the compiler for two mutually recursive
+  /// derives -- and hand-writing either side does not help, because the obligation is mutual.
+  /// Text breaks the recursion where a wrapper with a hand-written `Eq` would have to lie about
+  /// equality. Parsing is pure and total over a text the parser has already accepted once, so the
+  /// second parse is exact; it costs one pass over the subquery, once per statement.
+  ///
+  /// The rules DuckDB states for it, measured on 2.0.1 and implemented by that resolver: zero
+  /// rows answer NULL at the inner query's column type (`typeof((SELECT 1 WHERE false))` is
+  /// INTEGER, not NULL); one row answers that row's value; more than one row is an error
+  /// ("Invalid Input Error: More than one row returned by a subquery used as an expression")
+  /// unless `scalar_subquery_error_on_multiple_rows` is off; and more than one COLUMN is a
+  /// binder error ("Subquery returns 2 columns - expected 1").
+  ScalarSubquery(text~ : String)
 }
 
 ///|

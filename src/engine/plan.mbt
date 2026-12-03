@@ -192,6 +192,10 @@ pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
 /// items are already built.
 fn contains_unnest(expr : Expr) -> Bool {
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => false
     UnpackStar(..) => false
     Lambda(body~, ..) => contains_unnest(body)
     Unnest(_) => true
@@ -269,6 +273,10 @@ fn items_have_unnest(items : Array[SelectItem]) -> Bool {
 /// different (and wrong) row count.
 fn collect_unnest_exprs(expr : Expr, found : Array[Expr]) -> Unit {
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => ()
     UnpackStar(..) => ()
     // An unnest inside a lambda body belongs to that lambda's own higher-order call, never to
     // the enclosing query's expansion.
@@ -356,6 +364,10 @@ fn substitute_unnest_columns(
     }
   }
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => expr
     UnpackStar(..) => expr
     Lambda(params~, body~) =>
       Lambda(params~, body=substitute_unnest_columns(body, bindings))
@@ -612,6 +624,16 @@ fn plan_resolved_select(
   db : Database,
   stmt : SelectStmt,
 ) -> LogicalPlan raise EngineError {
+  // Scalar subqueries are executed and folded to literals before anything else is bound. The
+  // evaluator has no database handle by design, and a scalar subquery's value is ONE inner
+  // query, not a per-row computation, so resolving it here makes the rest of the pipeline see
+  // an ordinary literal. The inner query runs through this same entry point, so a subquery
+  // nested inside a subquery resolves the same way.
+  let stmt = resolve_subqueries_in_select(db, stmt, fn(
+    query,
+  ) raise EngineError {
+    execute_plan(plan_select(db, query))
+  })
   let body = plan_select_body(db, stmt)
   // A set operation wraps the first body; the outer ORDER BY and LIMIT still belong to the
   // combined result, which is why they are handled below rather than inside the branch body.
@@ -1844,6 +1866,10 @@ pub fn materialise_source(
 /// helper is only for the single-source SELECT path.
 fn expr_without_qualifiers(expr : Expr) -> Expr {
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => expr
     UnpackStar(..) => expr
     Lambda(params~, body~) =>
       Lambda(params~, body=expr_without_qualifiers(body))
@@ -1979,6 +2005,10 @@ fn select_exprs_equivalent(left : Expr, right : Expr) -> Bool {
 fn expr_mentions_column(expr : Expr, name : String) -> Bool {
   let target = name.to_lower()
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => false
     UnpackStar(..) => false
     // A lambda body can capture an outer column, so a mention there is a mention here.
     Lambda(body~, ..) => expr_mentions_column(body, name)
@@ -2060,6 +2090,10 @@ fn substitute_select_aliases(
   aliases : Array[(String, Expr)],
 ) -> Expr {
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => expr
     UnpackStar(..) => expr
     Lambda(params~, body~) =>
       Lambda(params~, body=substitute_select_aliases(body, aliases))

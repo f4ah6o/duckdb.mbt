@@ -102,6 +102,10 @@ fn aggregate_sql_name(func : AggFunc) -> String {
 /// Whether an expression contains a window call.
 fn contains_window(expr : Expr) -> Bool {
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => false
     UnpackStar(..) => false
     Lambda(body~, ..) => contains_window(body)
     Window(..) => true
@@ -191,6 +195,10 @@ fn lift_windows(
 /// Rewrite one expression: every window call in it becomes a placeholder column.
 fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => expr
     UnpackStar(..) => expr
     // A lambda body is left untouched so a window inside it keeps its named refusal.
     Lambda(..) => expr
@@ -1739,6 +1747,10 @@ fn with_window_columns(
 /// DuckDB answers it over the implicit single group, and this engine must too.
 fn expr_contains_aggregate_everywhere(expr : Expr) -> Bool {
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => false
     UnpackStar(..) => false
     // A lambda body is not the enclosing query's aggregate; an aggregate inside one is
     // refused by name in the binder.
@@ -1814,6 +1826,10 @@ fn option_has_aggregate(value : Expr?) -> Bool {
 /// own clauses (or its argument, when that is not an aggregate) does.
 fn expr_has_column_outside_aggregate(expr : Expr) -> Bool {
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => false
     UnpackStar(..) => false
     // A lambda body's captures are columns of the enclosing scope, so a mention there counts.
     Lambda(body~, ..) => expr_has_column_outside_aggregate(body)
@@ -2002,6 +2018,10 @@ fn grouped_internal_name(kind : String, index : Int32) -> String {
 /// still collected (and then refused by the aggregate executor) rather than silently dropped.
 fn collect_grouped_aggregates(expr : Expr, found : Array[Expr]) -> Unit {
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => ()
     UnpackStar(..) => ()
     // A lambda is not part of the grouping: an aggregate inside one is refused by name.
     Lambda(..) => ()
@@ -2156,6 +2176,10 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
     }
   }
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => expr
     UnpackStar(..) => expr
     // A lambda body is rebuilt by the binder, not by the grouped rewrite.
     Lambda(..) => expr
