@@ -1243,6 +1243,14 @@ fn bind_expr_rewritable(
         }
         None => ()
       }
+      // DuckDB casts an argument to the type the function DECLARES for that parameter before it
+      // matches an overload. That declaration is also the type an EXECUTE argument is cast to in
+      // a function-argument position (measured on 2.0.1: `PREPARE q AS SELECT list_resize(?, ?)`
+      // then `EXECUTE q([1, 2, 3], 1.4)` passes UINT64 1, so the answer is `[1]`, not a binder
+      // error). The declarations modelled here are in `function_parameters.mbt`; everything else
+      // keeps the ordinary type rule, and the prepared layer keeps refusing an inferred
+      // parameter type it does not have by name rather than guessing one.
+      let bound = coerce_declared_arguments(name, bound)
       let call_args = bound.map(bound_scalar_arg)
       BCall(name, bound, scalar_type_for_call(name, call_args))
     }

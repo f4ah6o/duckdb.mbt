@@ -217,3 +217,143 @@ test "list literals are accepted and rendered" {
   let db = Database::new()
   inspect(text_of(run(db, "SELECT [1, 2]")), content="[1, 2]")
 }
+
+///|
+/// `percentile_cont(fraction) WITHIN GROUP (ORDER BY x)` is DuckDB's ordered-set spelling of the
+/// exact quantile. This pins the interpolation rule, the direction of the clause, the result type
+/// and the empty/all-NULL group.
+test "percentile_cont ordered-set aggregate" {
+  let db = Database::new()
+  // 0..100: the clause's direction is the direction the percentile is measured in, so the same
+  // fraction answers a different value for ASC and DESC (the corpus's own ORDER BY DESC case).
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.25) WITHIN GROUP (ORDER BY i) FROM range(0, 101) t(i)",
+      ),
+    ),
+    content="25",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.25) WITHIN GROUP (ORDER BY i DESC) FROM range(0, 101) t(i)",
+      ),
+    ),
+    content="75",
+  )
+  // Linear interpolation between neighbours: four values at 0.5 are 1.5.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY i) FROM range(4) t(i)",
+      ),
+    ),
+    content="1.5",
+  )
+  // 0 and 1 are the bounds; an empty or all-NULL group is NULL.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.0) WITHIN GROUP (ORDER BY i), percentile_cont(1.0) WITHIN GROUP (ORDER BY i) FROM range(5) t(i)",
+      ),
+    ),
+    content="0|4",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY i) FROM range(0) t(i)",
+      ),
+    ),
+    content="NULL",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY x) FROM (VALUES (NULL::INT), (NULL)) v(x)",
+      ),
+    ),
+    content="NULL",
+  )
+  // NULLs are not part of the quantile: (1, NULL, 3) at 0.5 is 2.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY x) FROM (VALUES (1), (NULL), (3)) v(x)",
+      ),
+    ),
+    content="2",
+  )
+  // The declared result type is the oracle's: DOUBLE for an integer argument, and the argument's
+  // own type for DECIMAL (measured on 2.0.1: typeof is DECIMAL(3,1), not DOUBLE).
+  inspect(
+    text_of(
+      run(
+        db, "SELECT typeof(percentile_cont(0.5) WITHIN GROUP (ORDER BY i)) FROM range(3) t(i)",
+      ),
+    ),
+    content="DOUBLE",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY x), typeof(percentile_cont(0.5) WITHIN GROUP (ORDER BY x)) FROM (VALUES (1.5::DECIMAL(3,1)), (2.5), (3.5)) v(x)",
+      ),
+    ),
+    content="2.5|DECIMAL(3,1)",
+  )
+  // FILTER belongs to the aggregate, as for every other aggregate.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY i) FILTER (WHERE i > 0) FROM range(3) t(i)",
+      ),
+    ),
+    content="1.5",
+  )
+  // DuckDB's parameter name is `quantile`, so the named spelling is the same call.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(quantile := 0.5) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      ),
+    ),
+    content="1",
+  )
+}
+
+///|
+/// The `percentile_cont` shapes this engine does not implement are refused BY NAME: the fraction
+/// LIST form (DuckDB answers a LIST with one percentile per fraction) and a non-literal fraction
+/// (DuckDB folds a constant expression). A wrong arity, a NULL fraction and an out-of-range one
+/// are the oracle's own rejections, kept with its wording.
+test "percentile_cont: shapes refused by name and invalid fractions" {
+  let db = Database::new()
+  let list_message = refusal_of(
+    db, "SELECT percentile_cont([0.25, 0.5]) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+  )
+  inspect(list_message.contains("list of fractions"), content="true")
+  let computed = refusal_of(
+    db, "SELECT percentile_cont(0.25 + 0.25) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+  )
+  inspect(computed.contains("non-literal fraction"), content="true")
+  inspect(
+    refusal_of(
+      db, "SELECT percentile_cont() WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ).contains("Wrong number of arguments for PERCENTILE_CONT"),
+    content="true",
+  )
+  inspect(
+    refusal_of(
+      db, "SELECT percentile_cont(NULL) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="The \"quantile\" argument in function '\"quantile_cont\"' must not be NULL",
+  )
+  inspect(
+    refusal_of(
+      db, "SELECT percentile_cont(-0.5) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="PERCENTILEs can only take parameters in the range [0, 1]",
+  )
+}

@@ -45,8 +45,10 @@
 ///     evaluated once per row),
 ///   * an EXECUTE argument whose own type the statement does not accept where the parameter
 ///     sits (DuckDB casts it to the parameter type inferred at PREPARE; for a function argument
-///     that is the function's declared parameter type, e.g. `list_resize`'s size is UINT64, and
-///     there is no per-parameter type here to cast to).
+///     that is the function's DECLARED parameter type, e.g. `list_resize`'s size is UINT64).
+///     The declarations this engine models are applied by the binder and listed in
+///     `function_parameters.mbt`; a function whose declaration is not modelled is still refused
+///     by name rather than cast to a guessed type.
 ///
 /// A refused PREPARE also records the NAME as refused, so a later EXECUTE answers the same
 /// refusal instead of running an earlier definition of that name (which DuckDB would have
@@ -808,17 +810,18 @@ fn execute_stored(
 }
 
 ///|
-/// Explain an EXECUTE failure, refusing BY NAME the one case whose answer comes from a type this
-/// engine does not have.
+/// Explain an EXECUTE failure, refusing BY NAME the case whose answer comes from a parameter type
+/// this engine does not model.
 ///
 /// DuckDB casts every EXECUTE argument to the type it inferred for the parameter at PREPARE time.
 /// In a function-argument position that type is the function's DECLARED parameter type (measured:
 /// `list_resize`'s size is UINT64, so `EXECUTE q([1,2,3], 1.4)` casts the DECIMAL 1.4 to 1 and
-/// pads to one element), and this engine's function registry has no per-parameter type to cast
-/// to. What separates this case from a body that is genuinely invalid is the body's own
-/// bindability: if the body binds with its parameters as NULLs then the statement is fine and the
-/// ARGUMENT's type is what failed, so the cast is refused rather than guessed; if the NULL form
-/// does not bind either, the body is the problem and its own error is returned.
+/// pads to one element). The declarations this engine models are in `function_parameters.mbt` and
+/// are applied by the binder, so those bodies run; a function whose declaration is not modelled
+/// still reaches this refusal. What separates it from a body that is genuinely invalid is the
+/// body's own bindability: if the body binds with its parameters as NULLs then the statement is
+/// fine and the ARGUMENT's type is what failed, so the cast is refused rather than guessed; if the
+/// NULL form does not bind either, the body is the problem and its own error is returned.
 fn explain_execute_failure(
   db : Database,
   chars : Array[Char],
@@ -830,7 +833,7 @@ fn explain_execute_failure(
       if body_binds_with_null_parameters(db, chars, 0, chars.length(), params) {
         EngineError::NotSupported(
           feature="prepared statement parameter type inference for a function argument",
-          detail="DuckDB casts an EXECUTE argument to the parameter type inferred at PREPARE; in a function-argument position that is the function's declared parameter type (list_resize's size is UINT64, so EXECUTE q([1,2,3], 1.4) passes 1), and this engine has no per-parameter type to cast to, so it refuses instead of guessing one",
+          detail="DuckDB casts an EXECUTE argument to the parameter type inferred at PREPARE; in a function-argument position that is the function's declared parameter type. This engine models only the declarations listed in function_parameters.mbt (list_resize/array_resize's UINT64 size), so for any other function it refuses instead of guessing one",
         )
       } else {
         error

@@ -3536,35 +3536,35 @@ fn parse_unqualified_base_type(p : Parser, word : String) -> LogicalType {
             }
             None =>
               match unimplemented_duckdb_type_name(word) {
-            // A type DuckDB has and this engine does not. Refused by name, not as a syntax
-            // error: the SQL is valid DuckDB, so a `statement error` step that used it must not
-            // be scored as a correct rejection. A word that is NOT a DuckDB type -- including
-            // POINTER, HASH and ANY, which the oracle rejects itself -- still fails below.
-            Some(name) => {
-              p.fail(
-                EngineError::NotSupported(
-                  feature="type: " + name,
-                  detail="'" +
-                    word +
-                    "' names DuckDB's " +
-                    name +
-                    " type, which this engine does not implement",
-                ),
-              )
-              Unknown
-            }
-            None => {
-              p.fail(
-                EngineError::parse_at(
-                  "unknown type name '" + word + "'",
-                  p.peek().offset,
-                ),
-              )
-              Unknown
-            }
+                // A type DuckDB has and this engine does not. Refused by name, not as a syntax
+                // error: the SQL is valid DuckDB, so a `statement error` step that used it must not
+                // be scored as a correct rejection. A word that is NOT a DuckDB type -- including
+                // POINTER, HASH and ANY, which the oracle rejects itself -- still fails below.
+                Some(name) => {
+                  p.fail(
+                    EngineError::NotSupported(
+                      feature="type: " + name,
+                      detail="'" +
+                        word +
+                        "' names DuckDB's " +
+                        name +
+                        " type, which this engine does not implement",
+                    ),
+                  )
+                  Unknown
+                }
+                None => {
+                  p.fail(
+                    EngineError::parse_at(
+                      "unknown type name '" + word + "'",
+                      p.peek().offset,
+                    ),
+                  )
+                  Unknown
+                }
+              }
           }
       }
-    }
   }
 }
 
@@ -5736,15 +5736,48 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
         // parsed here, after the argument list, because SQL places FILTER and OVER outside it.
         // `percentile_cont(0.5) WITHIN GROUP (...)` is an ordered-set aggregate, not a scalar
         // call: DuckDB accepts the spelling, so a parse error would turn a `statement error`
-        // step into a phantom pass and hide the real gap. The unimplemented ordered-set
-        // aggregates are refused BY NAME; a name DuckDB does not have as an ordered-set
-        // aggregate keeps its own rejection ("Unknown ordered aggregate").
+        // step into a phantom pass and hide the real gap.
         if p.at_keyword("within") {
-          if is_unimplemented_ordered_set_aggregate(name.to_lower()) {
+          let ordered_set_name = name.to_lower()
+          // `percentile_cont(p) WITHIN GROUP (ORDER BY x)` is DuckDB's ordered-set spelling of
+          // the exact quantile, and it is IMPLEMENTED: the ORDER BY expression is the aggregated
+          // VALUE, and the clause's direction is the direction the percentile is measured in
+          // (measured on 2.0.1: `percentile_cont(0.25) WITHIN GROUP (ORDER BY i DESC)` over
+          // 0..100 is 75.0, while the ASC spelling is 25.0). The fraction is read here, the
+          // value is aggregated by the ordinary QuantileCont arm, which already declares the
+          // oracle's result type: DOUBLE for the integer and DOUBLE arguments, the argument's
+          // own DECIMAL/FLOAT type for those, and NULL for an empty or all-NULL group.
+          //
+          // The LIST form (a fraction list such as `percentile_cont([0.25, 0.5])`) and a
+          // non-literal fraction are DuckDB features this engine does not implement yet; they
+          // are refused BY NAME. The remaining ordered-set aggregates are refused by name too;
+          // a name DuckDB does not have as an ordered-set aggregate keeps its own rejection
+          // ("Unknown ordered aggregate").
+          if ordered_set_name == "percentile_cont" {
+            let percentile = parse_ordered_set_percentile(p, name, args, named)
+            let order_by = parse_within_group_order_by(p)
+            let value = if order_by.length() > 0 {
+              order_by[0].expr
+            } else {
+              Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+            }
+            return parse_window_tail(
+              p,
+              Aggregate(
+                func=AggFunc::QuantileCont(percentile),
+                arg=Some(value),
+                extra=None,
+                distinct=false,
+                order_by~,
+                filter=None,
+              ),
+            )
+          }
+          if is_unimplemented_ordered_set_aggregate(ordered_set_name) {
             p.fail(
               EngineError::NotSupported(
-                feature="ordered-set aggregate: " + name.to_lower(),
-                detail="this function reads its input through the WITHIN GROUP (ORDER BY ...) clause; only mode() is an ordered-set aggregate in this engine",
+                feature="ordered-set aggregate: " + ordered_set_name,
+                detail="this function reads its input through the WITHIN GROUP (ORDER BY ...) clause; only mode() and percentile_cont(fraction) are ordered-set aggregates in this engine",
               ),
             )
           } else {
@@ -6099,6 +6132,43 @@ fn parse_aggregate_order_by(p : Parser) -> Array[OrderKey] {
   ignore(p.bump())
   p.expect_keyword("by")
   parse_order_by(p)
+}
+
+///|
+/// Parse the `WITHIN GROUP (ORDER BY ...)` clause of an ordered-set aggregate, from the
+/// `WITHIN` keyword through the clause's closing `)`.
+///
+/// Both spellings this engine implements -- `mode()` and `percentile_cont(fraction)` -- share the
+/// clause, so it is parsed once here. The two rejections are DuckDB's own Parser errors, measured
+/// on 2.0.1: a missing ORDER BY is "WITHIN GROUP requires an ORDER BY clause", and two sort keys
+/// are "Cannot use multiple ORDER BY clauses with WITHIN GROUP". Only the first key would be
+/// usable as the aggregated value, so a second one is rejected rather than silently dropped.
+fn parse_within_group_order_by(p : Parser) -> Array[OrderKey] {
+  if p.failed() {
+    return []
+  }
+  p.expect_keyword("within")
+  p.expect_keyword("group")
+  p.expect_kind(LParen, "(")
+  let order_by = parse_aggregate_order_by(p)
+  if !p.failed() && order_by.length() == 0 {
+    p.fail(
+      EngineError::parse_at(
+        "WITHIN GROUP requires an ORDER BY clause",
+        p.peek().offset,
+      ),
+    )
+  }
+  if !p.failed() && order_by.length() > 1 {
+    p.fail(
+      EngineError::parse_at(
+        "Cannot use multiple ORDER BY clauses with WITHIN GROUP",
+        p.peek().offset,
+      ),
+    )
+  }
+  p.expect_kind(RParen, ")")
+  order_by
 }
 
 ///|
@@ -6984,10 +7054,12 @@ fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
   let distinct = p.eat_keyword("distinct")
   // `mode() WITHIN GROUP (ORDER BY x)` is the ordered-set spelling of MODE. The ORDER BY
   // expression is the aggregated VALUE -- measured on 2.0.1, `mode() WITHIN GROUP (ORDER BY x)`
-  // answers `mode(x)` -- so it becomes the argument and keeps the sort key. MODE is the only
-  // ordered-set aggregate this engine implements; for any other aggregate name DuckDB itself
-  // rejects the spelling ("Unknown ordered aggregate"), and that rejection is kept here rather
-  // than turned into a named refusal, which would score a `statement error` step as a pass.
+  // answers `mode(x)` -- so it becomes the argument and keeps the sort key. MODE and
+  // `percentile_cont(fraction)` are the ordered-set aggregates this engine implements
+  // (`percentile_cont` writes its fraction inside the argument list, so it parses on the call
+  // path); for any other aggregate name DuckDB itself rejects the spelling ("Unknown ordered
+  // aggregate"), and that rejection is kept here rather than turned into a named refusal, which
+  // would score a `statement error` step as a pass.
   if p.at_kind(RParen) && p.at_keyword_at(1, "within") {
     if distinct {
       p.fail(
@@ -7022,34 +7094,12 @@ fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
       )
     }
     ignore(p.bump())
-    ignore(p.bump())
-    p.expect_keyword("group")
-    p.expect_kind(LParen, "(")
-    let order_by = parse_aggregate_order_by(p)
-    if !p.failed() && order_by.length() == 0 {
-      p.fail(
-        EngineError::parse_at(
-          "WITHIN GROUP requires an ORDER BY clause",
-          p.peek().offset,
-        ),
-      )
-    }
-    // DuckDB's own rule for the spelling: measured on 2.0.1, two sort keys are the Parser
-    // error "Cannot use multiple ORDER BY clauses with WITHIN GROUP".
-    if !p.failed() && order_by.length() > 1 {
-      p.fail(
-        EngineError::parse_at(
-          "Cannot use multiple ORDER BY clauses with WITHIN GROUP",
-          p.peek().offset,
-        ),
-      )
-    }
+    let order_by = parse_within_group_order_by(p)
     let value = if order_by.length() > 0 {
       order_by[0].expr
     } else {
       Literal(value=Scalar::Null, logical_type=LogicalType::Null)
     }
-    p.expect_kind(RParen, ")")
     return parse_window_tail(
       p,
       Aggregate(
@@ -8227,6 +8277,167 @@ fn literal_as_double(value : Scalar) -> Double? {
       }
       Some(unscaled.to_double() / divisor)
     }
+    _ => None
+  }
+}
+
+///|
+/// The fraction of `percentile_cont(fraction) WITHIN GROUP (ORDER BY ...)`.
+///
+/// DuckDB's shape, measured on 2.0.1: exactly one argument, either positional or the named
+/// `quantile :=` parameter; a wrong count is the Parser error "Wrong number of arguments for
+/// PERCENTILE_CONT", any other parameter name is the Binder error "No function matches ...",
+/// a NULL fraction is the Binder error "The \"quantile\" argument ... must not be NULL", a
+/// non-numeric literal is that same no-function error except a VARCHAR, which is the Invalid
+/// Input error "Could not convert string '<text>' to DOUBLE", and a value outside [0, 1] is the
+/// Binder error "PERCENTILEs can only take parameters in the range [0, 1]".
+///
+/// The fraction LIST form and a fraction that is not a literal are DuckDB features this engine
+/// does not implement: DuckDB folds a constant expression (`percentile_cont(0.25 + 0.25)` is
+/// accepted) and takes a list of fractions, so neither is reported as a parser rejection. They
+/// are refused by NAME, which keeps a `statement error` step from becoming a phantom pass.
+fn parse_ordered_set_percentile(
+  p : Parser,
+  name : String,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+) -> Double {
+  let mut fraction_expr : Expr? = None
+  if args.length() == 1 && named.length() == 0 {
+    fraction_expr = Some(args[0])
+  } else if args.length() == 0 && named.length() == 1 {
+    let (parameter, value) = named[0]
+    if parameter.to_lower() == "quantile" {
+      fraction_expr = Some(value)
+    } else {
+      // DuckDB binds the fraction as the named parameter "quantile"; any other name has no
+      // matching overload, and guessing a position would answer a different question.
+      p.fail(
+        EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)'.",
+        ),
+      )
+    }
+  } else {
+    p.fail(
+      EngineError::parse_at(
+        "Wrong number of arguments for " + name.to_upper(),
+        p.peek().offset,
+      ),
+    )
+  }
+  match fraction_expr {
+    None => 0.0
+    Some(ListLiteral(..)) => {
+      p.fail(
+        EngineError::NotSupported(
+          feature="ordered-set aggregate: " +
+            name.to_lower() +
+            " with a list of fractions",
+          detail="DuckDB takes a list of fractions and returns a LIST with one percentile per fraction; only the single-fraction scalar form is implemented",
+        ),
+      )
+      0.0
+    }
+    Some(expr) =>
+      match signed_literal_scalar(expr) {
+        // A numeric literal is the fraction. `-0.5` is a Negate over the literal, and DuckDB
+        // folds the sign before it validates the range, so the sign is folded here too.
+        Some(value) =>
+          match value {
+            Scalar::Null => {
+              p.fail(
+                EngineError::Binder(
+                  message="The \"quantile\" argument in function '\"quantile_cont\"' must not be NULL",
+                ),
+              )
+              0.0
+            }
+            Scalar::String(text) => {
+              p.fail(
+                EngineError::InvalidInput(
+                  message="Could not convert string '" + text + "' to DOUBLE",
+                ),
+              )
+              0.0
+            }
+            _ =>
+              match literal_as_double(value) {
+                Some(percentile) =>
+                  if percentile < 0.0 || percentile > 1.0 {
+                    p.fail(
+                      EngineError::Binder(
+                        message="PERCENTILEs can only take parameters in the range [0, 1]",
+                      ),
+                    )
+                    0.0
+                  } else {
+                    percentile
+                  }
+                // A literal with no numeric value (BOOLEAN, for instance): DuckDB has no
+                // overload that takes it, so this is its Binder rejection rather than a missing
+                // feature.
+                None => {
+                  p.fail(
+                    EngineError::Binder(
+                      message="No function matches the given name and argument types '" +
+                        name +
+                        "(...)'.",
+                    ),
+                  )
+                  0.0
+                }
+              }
+          }
+        // Anything that is not a (signed) literal: DuckDB folds a constant expression such as
+        // `0.25 + 0.25`, which this engine does not do at parse time, so the shape is refused by
+        // name rather than reported as a parser rejection.
+        None => {
+          p.fail(
+            EngineError::NotSupported(
+              feature="ordered-set aggregate: " +
+                name.to_lower() +
+                " with a non-literal fraction",
+              detail="DuckDB folds a constant fraction expression; this engine reads only a numeric literal, so a computed fraction is refused rather than evaluated",
+            ),
+          )
+          0.0
+        }
+      }
+  }
+}
+
+///|
+/// The value of a numeric literal, folding a unary sign the way the lexer leaves it separate from
+/// the number (`-0.5` parses as `Negate(Literal(0.5))`).
+///
+/// Returns `None` for anything that is not a literal with an optional `+`/`-` in front, which is
+/// what lets the fraction reader tell `0.25 + 0.25` (a constant EXPRESSION, refused by name) from
+/// `-0.25` (a signed literal, which DuckDB validates and rejects as out of range).
+fn signed_literal_scalar(expr : Expr) -> Scalar? {
+  match expr {
+    Literal(value~, ..) => Some(value)
+    Unary(op=Negate, operand~) =>
+      match signed_literal_scalar(operand) {
+        Some(Int(value)) =>
+          // Negating BIGINT's minimum would overflow; there is no literal whose negation is a
+          // value this engine can represent, so it is left unfolded rather than wrapped.
+          if value == -9223372036854775808L {
+            None
+          } else {
+            Some(Int(-value))
+          }
+        Some(Float(value)) => Some(Float(-value))
+        Some(Double(value)) => Some(Double(-value))
+        Some(Decimal(unscaled, scale)) => Some(Decimal(unscaled.neg(), scale))
+        // `-NULL` is NULL (its negation is unspecified but never a fraction), and the NULL rule
+        // above reports it.
+        Some(Null) => Some(Null)
+        _ => None
+      }
+    Unary(op=Plus, operand~) => signed_literal_scalar(operand)
     _ => None
   }
 }

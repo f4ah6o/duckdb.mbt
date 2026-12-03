@@ -328,6 +328,16 @@ fn eval_aggregate(
       match argument {
         None => Scalar::Null
         Some(column) => {
+          // The aggregate's own ORDER BY gives the order the percentile is measured in, which
+          // DuckDB honours for BOTH spellings: `quantile_cont(i, 0.25 ORDER BY i DESC)` and
+          // `percentile_cont(0.25) WITHIN GROUP (ORDER BY i DESC)` over 0..100 are 75.0, while
+          // the ascending spelling is 25.0 (measured on 2.0.1). A two-argument call without the
+          // clause has no order and is measured in ascending order. NULLS FIRST/LAST cannot
+          // change the answer: NULL values are not part of the quantile at all.
+          let descending = match order {
+            Some(spec) => spec.descending.length() > 0 && spec.descending[0]
+            None => false
+          }
           // A DECIMAL argument keeps its own exact type, which is what DuckDB returns, so it is
           // answered by the exact-quantile path rather than by the DOUBLE one below. The
           // interpolation rule is the same one `approx_quantile` uses: an interpolated percentile
@@ -350,6 +360,7 @@ fn eval_aggregate(
                 percentile,
                 column.logical_type,
                 call="quantile_cont",
+                descending~,
               )
             }
           }
@@ -394,14 +405,25 @@ fn eval_aggregate(
             // Exact: sort the group, then interpolate between the two neighbouring values.
             let sorted = collected.copy()
             quick_sort(sorted, 0, n - 1)
+            let ordered = if descending {
+              // Descending order is the ascending order reversed; the interpolation rule is the
+              // same, applied to the order the clause names.
+              let reversed : Array[Double] = []
+              for i = n - 1; i >= 0; i = i - 1 {
+                reversed.push(sorted[i])
+              }
+              reversed
+            } else {
+              sorted
+            }
             let position = percentile * (n - 1).to_double()
             let low = position.to_int()
             if low >= n - 1 {
-              Scalar::Double(sorted[n - 1])
+              Scalar::Double(ordered[n - 1])
             } else {
               let fraction = position - low.to_double()
               Scalar::Double(
-                sorted[low] + fraction * (sorted[low + 1] - sorted[low]),
+                ordered[low] + fraction * (ordered[low + 1] - ordered[low]),
               )
             }
           }
@@ -3514,10 +3536,23 @@ fn exact_quantile_scalar(
   percentile : Double,
   logical_type : LogicalType,
   call~ : String,
+  /// Whether the aggregate's own ORDER BY names a DESCENDING order, which reverses the
+  /// neighbours the interpolation runs between. `approx_quantile` never carries an order, so its
+  /// calls take the default.
+  descending~ : Bool = false,
 ) -> Scalar raise EngineError {
   let sorted = values.copy()
   scalar_sort(sorted)
-  exact_quantile_sorted(sorted, percentile, logical_type, call~)
+  let ordered = if descending {
+    let reversed : Array[Scalar] = []
+    for i = sorted.length() - 1; i >= 0; i = i - 1 {
+      reversed.push(sorted[i])
+    }
+    reversed
+  } else {
+    sorted
+  }
+  exact_quantile_sorted(ordered, percentile, logical_type, call~)
 }
 
 ///|

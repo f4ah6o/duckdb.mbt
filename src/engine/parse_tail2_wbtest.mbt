@@ -155,11 +155,27 @@ test "parse tail2: WITHIN GROUP ordered-set aggregates" {
     ),
     content="ERROR[parser]",
   )
-  // The percentile/quantile family is an ordered-set aggregate in DuckDB and unimplemented
-  // here: a named refusal, never a parser rejection.
+  // `percentile_cont(fraction)` is the one other ordered-set aggregate this engine implements:
+  // the ORDER BY expression is the aggregated value, so (1), (2) at 0.5 interpolates to 1.5.
+  // Its fraction-list form is still a named refusal (pinned in quantile_wbtest.mbt), never a
+  // parser rejection.
   inspect(
     list_run(
       db, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY x) FROM (VALUES (1), (2)) t(x)",
+    ),
+    content="1.5",
+  )
+  // The ordered-set spelling keeps the clause's direction: 0.5 over (1), (2) is 1.5 either
+  // way, but 0.0 DESC picks the greatest value, which a sort-blind implementation would miss.
+  inspect(
+    list_run(
+      db, "SELECT percentile_cont(0.0) WITHIN GROUP (ORDER BY x DESC) FROM (VALUES (1), (2)) t(x)",
+    ),
+    content="2",
+  )
+  inspect(
+    list_run(
+      db, "SELECT percentile_cont([0.5]) WITHIN GROUP (ORDER BY x) FROM (VALUES (1), (2)) t(x)",
     ),
     content="ERROR[not_supported]",
   )
