@@ -117,3 +117,37 @@ fn[T] append_fixed(
     }
   })
 }
+
+///|
+/// Discard the first `count` stored rows in insertion order. The surviving rows
+/// keep their row IDs, and a subsequent append keeps allocating new identities.
+pub fn Database::discard_table_prefix(
+  self : Database,
+  table_name : String,
+  count : Int32,
+) -> Result[Unit, String] {
+  guard self.find_table(table_name) is Some(table) else {
+    return Err("table does not exist: " + table_name)
+  }
+  let rows = table.row_count()
+  if count < 0 || count > rows {
+    return Err("invalid prefix count for " + table_name)
+  }
+  if count == 0 {
+    return Ok(())
+  }
+  table.flush()
+  if table.typed is Some(columns) {
+    table.typed = Some(
+      columns.map(column => {
+        if count == rows {
+          Column::nulls(column.logical_type, 0)
+        } else {
+          column.slice(count, rows - count)
+        }
+      }),
+    )
+  }
+  table.rowids = table.rowids[count:].to_owned()
+  Ok(())
+}

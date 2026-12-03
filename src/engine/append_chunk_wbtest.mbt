@@ -31,3 +31,22 @@ test "append_chunk validates before mutation and copies sliced storage" {
   assert_true(result.value_at(2, 0) is Int(2L))
   assert_true(result.value_at(2, 1) is Null)
 }
+
+///|
+test "discard_table_prefix releases rows without reusing IDs" {
+  let db = Database::new()
+  ignore(db.execute("CREATE TABLE capture (v BIGINT)"))
+  ignore(db.execute("INSERT INTO capture VALUES (1), (2), (3)"))
+  assert_true(db.discard_table_prefix("capture", 4) is Err(_))
+  assert_eq(db.discard_table_prefix("capture", 2), Ok(()))
+  ignore(db.execute("INSERT INTO capture VALUES (4)"))
+  guard db.execute("SELECT rowid, v FROM capture ORDER BY rowid") is Ok(output) else {
+    fail("could not query retained rows")
+  }
+  let result = output.chunks[0]
+  assert_eq(result.row_count, 2)
+  assert_true(result.value_at(0, 0) is Int(2L))
+  assert_true(result.value_at(0, 1) is Int(3L))
+  assert_true(result.value_at(1, 0) is Int(3L))
+  assert_true(result.value_at(1, 1) is Int(4L))
+}
