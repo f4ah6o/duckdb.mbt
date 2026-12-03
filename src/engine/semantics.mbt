@@ -649,6 +649,43 @@ pub fn cast_scalar(
       }
     _ => ()
   }
+  // Casting TO BIGNUM. DuckDB 2.0.1's NumericToBignumCastSwitch
+  // (src/function/cast/bignum_casts.cpp) implements exactly the integer widths, FLOAT, DOUBLE
+  // and VARCHAR, and routes everything else -- BOOLEAN, DECIMAL, every temporal type, INTERVAL,
+  // BLOB, BIT, UUID, LIST, ARRAY, STRUCT, MAP -- to its default `TryVectorNullCast`, which for a
+  // non-NULL value is the CONVERSION error `Unimplemented type for cast (<src> -> BIGNUM)`.
+  // That is the oracle's own rejection, not a missing feature here, so it is raised as
+  // Conversion (a `statement error` step asking for it is then a pass for the right reason).
+  // VARIANT is implemented by the variant rule below: a variant carries a concrete value and
+  // `(1.5::DOUBLE::VARIANT)::BIGNUM` is a real 2.0.1 conversion.
+  if target == Bignum && from != Bignum {
+    if value is Scalar::Null {
+      return value
+    }
+    match from {
+      TinyInt
+      | SmallInt
+      | Integer
+      | BigInt
+      | UTinyInt
+      | USmallInt
+      | UInteger
+      | UBigInt
+      | HugeInt
+      | UHugeInt
+      | Float
+      | Double
+      | Varchar
+      | Variant => ()
+      _ =>
+        raise EngineError::Conversion(
+          message="Unimplemented type for cast (" +
+            from.sql_name() +
+            " -> BIGNUM)",
+        )
+    }
+  }
+
   // BIT conversions. The payload is bit TEXT, so every direction here PARSES or PRINTS the bits
   // rather than treating the value as VARCHAR; an unimplemented target is refused by name.
   if from == Bit || target == Bit {
@@ -1143,19 +1180,36 @@ pub fn cast_scalar(
       detail="VARCHAR to INTERVAL and INTERVAL to VARCHAR are implemented; other conversions need calendar rules",
     )
   }
-  // BIGNUM is exact and unbounded. Casting TO it, and from it to VARCHAR or DOUBLE, is
-  // implemented; every other direction is refused by name, because a narrowing integer cast
-  // would need its own range rule and a DECIMAL target would need a scale decision that has not
-  // been verified here. Refusing beats guessing.
+  // FROM BIGNUM. DuckDB 2.0.1's BignumCastSwitch implements the integer widths (exact, range
+  // checked), VARCHAR and DOUBLE; every other target is its default `TryVectorNullCast`, i.e.
+  // the conversion error `Unimplemented type for cast (BIGNUM -> <target>)`. The integer path is
+  // `cast_bignum_to_integer`; VARCHAR and DOUBLE fall through to the target dispatch below,
+  // which already implements both exactly.
   if from == Bignum {
     if target == Bignum {
       return value
     }
-    if target != Varchar && target != Double {
-      raise EngineError::NotSupported(
-        feature="CAST from BIGNUM to " + target.sql_name(),
-        detail="BIGNUM converts exactly to VARCHAR and to DOUBLE; other targets are not implemented",
-      )
+    if value is Scalar::Null {
+      return value
+    }
+    match target {
+      TinyInt
+      | SmallInt
+      | Integer
+      | BigInt
+      | UTinyInt
+      | USmallInt
+      | UInteger
+      | UBigInt
+      | HugeInt
+      | UHugeInt => return cast_bignum_to_integer(value, target)
+      Varchar | Double => ()
+      _ =>
+        raise EngineError::Conversion(
+          message="Unimplemented type for cast (BIGNUM -> " +
+            target.sql_name() +
+            ")",
+        )
     }
   }
   // UUID is a 128-bit identifier, not a number. Exactly two conversions exist, both measured
@@ -2511,35 +2565,12 @@ fn bignum_unscaled_from_text(text : String) -> @big.BigInt? {
 }
 
 ///|
-/// Round an unscaled DECIMAL to an exact integer, half away from zero.
-fn bignum_of_decimal_rounded(
-  unscaled : @big.BigInt,
-  scale : Int32,
-) -> @big.BigInt {
-  if scale <= 0 {
-    return unscaled
-  }
-  let divisor = pow10_decimal(scale)
-  let quotient = unscaled.div(divisor)
-  let remainder = unscaled.mod(divisor)
-  let twice = remainder.abs().mul(@big.BigInt::from_int64(2L))
-  if twice.compare(divisor) >= 0 {
-    if unscaled.compare_int(0) < 0 {
-      quotient.sub(@big.BigInt::from_int64(1L))
-    } else {
-      quotient.add(@big.BigInt::from_int64(1L))
-    }
-  } else {
-    quotient
-  }
-}
-
-///|
 /// CAST to BIGNUM, exact.
 ///
 /// Oracle-checked against 2.0.1:
 /// - a string is parsed by bignum_unscaled_from_text, which rounds half away from zero;
-/// - an integer or DECIMAL source is exact (the DECIMAL rounds half away from zero at scale 0);
+/// - an integer source is exact; DECIMAL is NOT a source (DuckDB 2.0.1 answers
+///   `Unimplemented type for cast (DECIMAL(p,s) -> BIGNUM)`), and that gate is in cast_scalar;
 /// - a FLOAT or DOUBLE source is the exact binary value of the floating number, rounded half to
 ///   EVEN at the integer, exactly as the BIGINT and HUGEINT casts round (1.5 is 2, 2.5 is 2,
 ///   -2.5 is -2). Every digit of a magnitude beyond 128 bits is kept -- 1e300 becomes the
@@ -2554,8 +2585,10 @@ fn cast_to_bignum(value : Scalar) -> Scalar raise EngineError {
     Int(i) => Bignum(@big.BigInt::from_int64(i))
     HugeInt(v) => Bignum(v)
     UHugeInt(v) => Bignum(v)
-    Decimal(unscaled, scale) =>
-      Bignum(bignum_of_decimal_rounded(unscaled, scale))
+    // DECIMAL is NOT a source: DuckDB 2.0.1's NumericToBignumCastSwitch leaves the DECIMAL
+    // case to its default and answers `Unimplemented type for cast (DECIMAL(p,s) -> BIGNUM)`.
+    // Accepting it here would turn the corpus's `statement error` steps into passes for a
+    // conversion the oracle rejects.
     String(text) =>
       match bignum_unscaled_from_text(text) {
         Some(v) => Bignum(v)
@@ -2905,6 +2938,68 @@ fn unsigned_type_max(target : LogicalType) -> @big.BigInt {
     UInteger => @big.BigInt::from_int64(4294967295L)
     // 2^64-1, the largest UBIGINT.
     _ => ubigint_max_value()
+  }
+}
+
+///|
+/// CAST from BIGNUM to one of the integer widths, exactly and range checked.
+///
+/// DuckDB 2.0.1 (src/function/cast/bignum_casts.cpp, BignumToIntErrorCast) converts with
+/// `Bignum::BignumToInt` and, when the value does not fit, answers
+/// `BIGNUM value %s is out of range for type %s`. Nothing wraps: a value one above the
+/// destination maximum is a conversion error, and a negative value never becomes unsigned.
+fn cast_bignum_to_integer(
+  value : Scalar,
+  target : LogicalType,
+) -> Scalar raise EngineError {
+  let exact = match value {
+    Null => return Null
+    Bignum(v) => v
+    _ =>
+      raise EngineError::Internal(
+        message="a BIGNUM-to-integer cast received a non-BIGNUM value",
+      )
+  }
+  let zero = @big.BigInt::from_int64(0L)
+  let (low, high) = match target {
+    TinyInt => (@big.BigInt::from_int64(-128L), @big.BigInt::from_int64(127L))
+    SmallInt =>
+      (@big.BigInt::from_int64(-32768L), @big.BigInt::from_int64(32767L))
+    Integer =>
+      (
+        @big.BigInt::from_int64(-2147483648L),
+        @big.BigInt::from_int64(2147483647L),
+      )
+    BigInt =>
+      (
+        @big.BigInt::from_int64(-9223372036854775807L - 1L),
+        @big.BigInt::from_int64(9223372036854775807L),
+      )
+    // HUGEINT is [-2^127, 2^127-1]; the minimum is `-(2^127)`, written through `neg` because
+    // that magnitude has no positive Int64 literal.
+    HugeInt => (@big.BigInt::from_int64(1L).shl(127).neg(), hugeint_max_value())
+    UTinyInt => (zero, @big.BigInt::from_int64(255L))
+    USmallInt => (zero, @big.BigInt::from_int64(65535L))
+    UInteger => (zero, @big.BigInt::from_int64(4294967295L))
+    UBigInt => (zero, ubigint_max_value())
+    UHugeInt => (zero, uhugeint_max_value())
+    _ =>
+      raise EngineError::Internal(
+        message="a BIGNUM-to-integer cast reached a non-integer target",
+      )
+  }
+  if exact.compare(low) < 0 || exact.compare(high) > 0 {
+    raise EngineError::Conversion(
+      message="BIGNUM value " +
+        exact.to_string() +
+        " is out of range for type " +
+        target.sql_name(),
+    )
+  }
+  match target {
+    HugeInt => HugeInt(exact)
+    UHugeInt | UBigInt => UHugeInt(exact)
+    _ => Int(exact.to_int64())
   }
 }
 

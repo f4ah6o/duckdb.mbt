@@ -85,10 +85,19 @@ fn concat_result_type(
         feature="`||` between a LIST and a non-LIST",
         detail="DuckDB requires an explicit cast for this concatenation, and this engine does not add one",
       )
+    // BLOB concatenation. Two BLOBs concatenate BYTES and answer a BLOB; a BLOB against a
+    // VARCHAR answers a VARCHAR, because DuckDB's implicit BLOB-to-VARCHAR cast wins over
+    // concatenating bytes. Both are measured on the pinned lane: `typeof('z'::BLOB || 'z'::BLOB)`
+    // is BLOB while `typeof('z'::BLOB || 'z')` is VARCHAR, and an untyped NULL beside a BLOB
+    // keeps BLOB (`typeof(NULL::BLOB || NULL::BLOB)` is BLOB). Anything else has no implicit
+    // cast to make the pair one type, so it stays refused by name rather than rendered as text.
+    (Blob, Blob) => Blob
+    (Blob, Varchar) | (Varchar, Blob) => Varchar
+    (Blob, Null) | (Null, Blob) => Blob
     (Blob, _) | (_, Blob) =>
       raise EngineError::NotSupported(
-        feature="`||` over BLOB",
-        detail="BLOB concatenation is not implemented; DuckDB answers a BLOB here, so rendering text would be a wrong value",
+        feature="`||` between BLOB and this type",
+        detail="DuckDB concatenates two BLOBs as bytes and widens a BLOB beside VARCHAR to VARCHAR; other pairs have no implicit cast to a common type here",
       )
     _ => Varchar
   }
@@ -391,8 +400,8 @@ fn eval_list_operator_scalar(
 }
 
 ///|
-/// Apply `||`. Two LISTs concatenate; every other pair renders both sides with DuckDB's
-/// VARCHAR cast and joins the text.
+/// Apply `||`. Two LISTs concatenate, two BLOBs concatenate their BYTES, and every other pair
+/// renders both sides with DuckDB's VARCHAR cast and joins the text.
 fn eval_concat_scalar(left : Scalar, right : Scalar) -> Scalar {
   match (left, right) {
     (List(a), List(b)) => {
@@ -404,6 +413,19 @@ fn eval_concat_scalar(left : Scalar, right : Scalar) -> Scalar {
         out.push(value)
       }
       List(out)
+    }
+    // `BLOB || BLOB` is byte concatenation and the result keeps the BLOB type, so it must not
+    // go through the text join: that would answer a VARCHAR (or a hex rendering) instead of
+    // the bytes DuckDB keeps.
+    (Blob(a), Blob(b)) => {
+      let out : Array[Byte] = []
+      for i = 0; i < a.length(); i = i + 1 {
+        out.push(a[i])
+      }
+      for i = 0; i < b.length(); i = i + 1 {
+        out.push(b[i])
+      }
+      Blob(Bytes::from_array(out))
     }
     _ => String(left.to_duckdb_string() + right.to_duckdb_string())
   }

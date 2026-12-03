@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 7850,
-    "pass": 7355,
+    "judged": 8057,
+    "pass": 7565,
     "mismatch": 0,
-    "unsupported": 495,
-    "skip": 3007
+    "unsupported": 492,
+    "skip": 2800
   },
   "rootCauses": [
     {
@@ -670,6 +670,105 @@
       ]
     },
     {
+      "feature": "scalar function: STATS over a non-constant expression",
+      "casesUnlocked": 22,
+      "files": [
+        "list_stats.test",
+        "test_stats.test",
+        "variant_cast_stats.test"
+      ],
+      "cases": [
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        },
+        {
+          "file": "list_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+        },
+        {
+          "file": "test_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null, s.has_no_null FROM (SELECT STATS(5 + 2) s);"
+        },
+        {
+          "file": "test_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null, s.has_no_null FROM (SELECT STATS(i) s FROM integers LIMIT 1);"
+        },
+        {
+          "file": "test_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null, s.has_no_null FROM (SELECT STATS(i + 2) s FROM integers LIMIT 1);"
+        },
+        {
+          "file": "test_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null, s.has_no_null FROM (SELECT STATS(i - 5) s FROM integers LIMIT 1);"
+        },
+        {
+          "file": "test_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null, s.has_no_null FROM (SELECT STATS(i * 2) s FROM integers LIMIT 1);"
+        },
+        {
+          "file": "test_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null, s.has_no_null FROM (SELECT STATS(i * -1) s FROM integers LIMIT 1);"
+        },
+        {
+          "file": "test_stats.test",
+          "sql": "SELECT STATS(i+1) FROM integers LIMIT 1;"
+        },
+        {
+          "file": "test_stats.test",
+          "sql": "SELECT s.min, s.max, s.has_null, s.has_no_null FROM (SELECT STATS(i * -1) s FROM integers LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT stats(n::VARIANT) s FROM t LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT stats(v::VARIANT) s FROM s LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.has_null, s.fully_shredded.stats.has_null FROM (SELECT stats(c::VARIANT) s FROM nn LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.has_null, s.fully_shredded.stats.has_null FROM (SELECT stats(TRY_CAST(n AS VARIANT)) s FROM t LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state, s.fully_shredded.a.type, s.fully_shredded.b.type FROM (SELECT stats(o::VARIANT) s FROM obj LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((o::VARIANT).a) s FROM obj LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((o::VARIANT).b) s FROM obj LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.shredding_state FROM (SELECT stats(MAP {'k': n}::VARIANT) s FROM t LIMIT 1);"
+        }
+      ]
+    },
+    {
       "feature": "aggregate statistics: kurtosis/skewness",
       "casesUnlocked": 21,
       "files": [
@@ -764,93 +863,89 @@
       ]
     },
     {
-      "feature": "scalar function: STATS over a non-constant expression",
-      "casesUnlocked": 20,
+      "feature": "scalar function",
+      "casesUnlocked": 18,
       "files": [
-        "list_stats.test",
-        "test_stats.test",
-        "variant_cast_stats.test"
+        "dot_function_missing_error.test",
+        "lambda_constant_null.test",
+        "list_contains.test",
+        "list_functions_constant_child.test",
+        "mode_rewrite.test",
+        "setseed_pinned_values.test",
+        "test_stddev.test"
       ],
       "cases": [
         {
-          "file": "list_stats.test",
-          "sql": "SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)"
+          "file": "dot_function_missing_error.test",
+          "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
         },
         {
-          "file": "list_stats.test",
-          "sql": "SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)"
+          "file": "lambda_constant_null.test",
+          "sql": "SELECT quantile(NULL, filter(NULL, (lambda c103: 'babea54a-2261-4b0c-b14b-1d0e9b794e1a')));"
         },
         {
-          "file": "list_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+          "file": "list_contains.test",
+          "sql": "SELECT map_contains(map([]::INT[], []::INT[]), NULL::INT);"
         },
         {
-          "file": "list_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+          "file": "list_contains.test",
+          "sql": "SELECT map_contains(empty_map, needle) FROM (VALUES (map([]::INT[], []::INT[]), NULL::INT)) inputs(empty_map, needle);"
         },
         {
-          "file": "list_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+          "file": "list_contains.test",
+          "sql": "SELECT map_contains(m, NULL::INT) FROM (VALUES (map([1], [1]))) t(m);"
         },
         {
-          "file": "list_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null FROM (SELECT STATS(l[1]) s FROM lists LIMIT 1)"
+          "file": "list_contains.test",
+          "sql": "SELECT map_contains(empty_map, needle) FROM (VALUES (map([]::INT[], []::INT[]), NULL::INT)) inputs(empty_map, needle);"
         },
         {
-          "file": "test_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null, s.has_no_null FROM (SELECT STATS(5 + 2) s);"
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
         },
         {
-          "file": "test_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null, s.has_no_null FROM (SELECT STATS(i) s FROM integers LIMIT 1);"
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
         },
         {
-          "file": "test_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null, s.has_no_null FROM (SELECT STATS(i + 2) s FROM integers LIMIT 1);"
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cosine_similarity(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
         },
         {
-          "file": "test_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null, s.has_no_null FROM (SELECT STATS(i - 5) s FROM integers LIMIT 1);"
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cross_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
         },
         {
-          "file": "test_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null, s.has_no_null FROM (SELECT STATS(i * 2) s FROM integers LIMIT 1);"
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_negative_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
         },
         {
-          "file": "test_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null, s.has_no_null FROM (SELECT STATS(i * -1) s FROM integers LIMIT 1);"
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cosine_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
         },
         {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT stats(n::VARIANT) s FROM t LIMIT 1);"
+          "file": "mode_rewrite.test",
+          "sql": "WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v)::VARCHAR, round(entropy(v), 6)::VARCHAR FROM d;"
         },
         {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max,        s.fully_shredded.stats.has_null FROM (SELECT stats(v::VARIANT) s FROM s LIMIT 1);"
+          "file": "mode_rewrite.test",
+          "sql": "WITH d(v) AS (  VALUES ('nan'::FLOAT), ('nan'::FLOAT), ('nan'::FLOAT), (1.0), (1.0) ) SELECT mode(v)::VARCHAR, round(entropy(v), 6)::VARCHAR FROM d;"
         },
         {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.has_null, s.fully_shredded.stats.has_null FROM (SELECT stats(c::VARIANT) s FROM nn LIMIT 1);"
+          "file": "mode_rewrite.test",
+          "sql": "SELECT g, mode(v), GROUPING(g) FROM mode_rewrite WHERE g IN (1, 3) GROUP BY CUBE(g) ORDER BY GROUPING(g), g;"
         },
         {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.shredding_state, s.fully_shredded.type, s.has_null, s.fully_shredded.stats.has_null FROM (SELECT stats(TRY_CAST(n AS VARIANT)) s FROM t LIMIT 1);"
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT random()"
         },
         {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.shredding_state, s.fully_shredded.a.type, s.fully_shredded.b.type FROM (SELECT stats(o::VARIANT) s FROM obj LIMIT 1);"
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT uuid()"
         },
         {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((o::VARIANT).a) s FROM obj LIMIT 1);"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((o::VARIANT).b) s FROM obj LIMIT 1);"
-        },
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.shredding_state FROM (SELECT stats(MAP {'k': n}::VARIANT) s FROM t LIMIT 1);"
+          "file": "test_stddev.test",
+          "sql": "select round(variance(val), 1) from stddev_test"
         }
       ]
     },
@@ -1155,67 +1250,11 @@
       ]
     },
     {
-      "feature": "scalar function",
-      "casesUnlocked": 11,
-      "files": [
-        "dot_function_missing_error.test",
-        "lambda_constant_null.test",
-        "list_functions_constant_child.test",
-        "setseed_pinned_values.test",
-        "test_stddev.test"
-      ],
-      "cases": [
-        {
-          "file": "dot_function_missing_error.test",
-          "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
-        },
-        {
-          "file": "lambda_constant_null.test",
-          "sql": "SELECT quantile(NULL, filter(NULL, (lambda c103: 'babea54a-2261-4b0c-b14b-1d0e9b794e1a')));"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cosine_similarity(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cross_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_negative_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cosine_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT random()"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT uuid()"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select round(variance(val), 1) from stddev_test"
-        }
-      ]
-    },
-    {
       "feature": "COLLATE",
-      "casesUnlocked": 9,
+      "casesUnlocked": 10,
       "files": [
         "group_by_all_collation.test",
+        "list_contains.test",
         "nfc_normalize.test",
         "test_comparison_function_call_types.test",
         "test_like.test"
@@ -1232,6 +1271,10 @@
         {
           "file": "group_by_all_collation.test",
           "sql": "SELECT s COLLATE NOCASE AS s, upper(s) COLLATE NOCASE AS u, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1"
+        },
+        {
+          "file": "list_contains.test",
+          "sql": "SELECT map_contains(empty_map, needle) FROM (VALUES (map([]::VARCHAR[], []::INT[]), NULL::VARCHAR COLLATE NOCASE)) inputs(empty_map, needle);"
         },
         {
           "file": "nfc_normalize.test",
@@ -1260,55 +1303,48 @@
       ]
     },
     {
-      "feature": "statement: PRAGMA",
-      "casesUnlocked": 9,
+      "feature": "HAVING",
+      "casesUnlocked": 8,
       "files": [
-        "generate_series_timestamp.test",
-        "list_contains.test",
-        "list_position.test",
-        "parse_path_separator.test",
-        "test_hugeint_aggregates.test",
-        "test_order_pragma.test",
-        "test_sleep.test",
-        "test_stats.test",
-        "test_uhugeint_aggregates.test"
+        "group_by_all_having.test",
+        "mode_rewrite.test",
+        "test_group_by_error.test",
+        "test_lambda_with_struct_aliases.test",
+        "test_skewness.test",
+        "unnest_having_qualify.test"
       ],
       "cases": [
         {
-          "file": "generate_series_timestamp.test",
-          "sql": "PRAGMA disable_verification"
+          "file": "group_by_all_having.test",
+          "sql": "SELECT * FROM (SELECT 1) t0(c0) GROUP BY c0 HAVING c0>0"
         },
         {
-          "file": "list_contains.test",
-          "sql": "PRAGMA debug_force_external=true"
+          "file": "group_by_all_having.test",
+          "sql": "SELECT c0 FROM (SELECT 1) t0(c0) GROUP BY ALL HAVING c0>0"
         },
         {
-          "file": "list_position.test",
-          "sql": "PRAGMA debug_force_external=true"
+          "file": "group_by_all_having.test",
+          "sql": "SELECT c0 FROM (SELECT 1, 1 UNION ALL SELECT 1, 2) t0(c0, c1) GROUP BY ALL HAVING c1>0 ORDER BY c0"
         },
         {
-          "file": "parse_path_separator.test",
-          "sql": "PRAGMA disable_optimizer;"
+          "file": "mode_rewrite.test",
+          "sql": "SELECT g, mode(v) AS m FROM mode_rewrite GROUP BY g HAVING mode(v) = 'a' ORDER BY mode(v);"
         },
         {
-          "file": "test_hugeint_aggregates.test",
-          "sql": "PRAGMA threads=1"
+          "file": "test_group_by_error.test",
+          "sql": "SELECT     v4,     TRY(v5 / v5) AS result FROM v3 GROUP BY v4 HAVING (     SELECT SUM(v5)     FROM v3     WHERE v5 IS NOT NULL )"
         },
         {
-          "file": "test_order_pragma.test",
-          "sql": "PRAGMA default_order='DESCENDING'"
+          "file": "test_lambda_with_struct_aliases.test",
+          "sql": "SELECT i, sum(b) FROM addresses GROUP BY i HAVING sum(b) >= list_sum(list_transform([20], lambda x: {'title': x}.title + 30))"
         },
         {
-          "file": "test_sleep.test",
-          "sql": "PRAGMA enable_profiling = 'json'"
+          "file": "test_skewness.test",
+          "sql": "SELECT n, skewness(x) FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n) GROUP BY n HAVING n IN (3, 18, 19, 20, 100, 1000) ORDER BY n"
         },
         {
-          "file": "test_stats.test",
-          "sql": "PRAGMA disable_optimizer"
-        },
-        {
-          "file": "test_uhugeint_aggregates.test",
-          "sql": "PRAGMA threads=1"
+          "file": "unnest_having_qualify.test",
+          "sql": "select 42 having unnest([1,2,3]);"
         }
       ]
     },
@@ -1355,43 +1391,6 @@
       ]
     },
     {
-      "feature": "`||` over BLOB",
-      "casesUnlocked": 7,
-      "files": [
-        "null_constant_return_type.test"
-      ],
-      "cases": [
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(NULL::BLOB || 'z'::BLOB), typeof('z'::BLOB || NULL::BLOB), typeof(NULL::BLOB || NULL::BLOB)"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(NULL::BLOB || 'z'), typeof('z'::BLOB || 'z')"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT NULL::VARCHAR || 'z', [1] || NULL::INT[], NULL::BLOB || 'z'::BLOB, list_extract(NULL::INT[], 1)"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(struct_pack(a := NULL::VARCHAR || 'z')), typeof([NULL::VARCHAR || 'z']), typeof(coalesce(NULL::BLOB || 'z'::BLOB, 'q'::BLOB))"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(repeat(NULL::BLOB || 'z'::BLOB, 2)), typeof(length(NULL::VARCHAR || 'z')), typeof(list_extract([NULL::INT[] || [1]], 1))"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(repeat('z', 2)), typeof(repeat(NULL::VARCHAR || 'z', 2)), typeof(repeat('z'::BLOB, 2)), typeof(repeat(NULL::BLOB || 'z'::BLOB, 2))"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "CREATE TABLE tbl AS SELECT NULL::VARCHAR || 'z' AS s, NULL::INT[] || [1] AS l, NULL::BLOB || 'z'::BLOB AS b"
-        }
-      ]
-    },
-    {
       "feature": "aggregate statistics: corr",
       "casesUnlocked": 7,
       "files": [
@@ -1425,84 +1424,6 @@
         {
           "file": "test_corr.test",
           "sql": "SELECT corr(b,a) FROM (values (1e301, 0), (-1e301, 0)) tbl(a,b);"
-        }
-      ]
-    },
-    {
-      "feature": "AVG over TIMESTAMP",
-      "casesUnlocked": 7,
-      "files": [
-        "test_avg_timestamp_infinity.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(ts) FROM (VALUES ('-infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01')) t(ts);"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(ts) FROM (VALUES ('infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01')) t(ts);"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(ts) FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01')) t(ts);"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(ts) FROM (VALUES (TIMESTAMP '2000-01-01'), (TIMESTAMP '2000-01-03'), (NULL)) t(ts);"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(ts) FROM (VALUES (NULL::TIMESTAMP)) t(ts);"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg('infinity'::TIMESTAMP), avg(TIMESTAMP '2000-01-01') FROM range(3000);"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(DISTINCT ts), avg(ts ORDER BY ts DESC), avg(DISTINCT ts) FILTER (ts < TIMESTAMP '2001-01-01') FROM (VALUES ('infinity'::TIMESTAMP), ('infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01'), ('-infinity'::TIMESTAMP)) t(ts);"
-        }
-      ]
-    },
-    {
-      "feature": "HAVING",
-      "casesUnlocked": 7,
-      "files": [
-        "group_by_all_having.test",
-        "test_group_by_error.test",
-        "test_lambda_with_struct_aliases.test",
-        "test_skewness.test",
-        "unnest_having_qualify.test"
-      ],
-      "cases": [
-        {
-          "file": "group_by_all_having.test",
-          "sql": "SELECT * FROM (SELECT 1) t0(c0) GROUP BY c0 HAVING c0>0"
-        },
-        {
-          "file": "group_by_all_having.test",
-          "sql": "SELECT c0 FROM (SELECT 1) t0(c0) GROUP BY ALL HAVING c0>0"
-        },
-        {
-          "file": "group_by_all_having.test",
-          "sql": "SELECT c0 FROM (SELECT 1, 1 UNION ALL SELECT 1, 2) t0(c0, c1) GROUP BY ALL HAVING c1>0 ORDER BY c0"
-        },
-        {
-          "file": "test_group_by_error.test",
-          "sql": "SELECT     v4,     TRY(v5 / v5) AS result FROM v3 GROUP BY v4 HAVING (     SELECT SUM(v5)     FROM v3     WHERE v5 IS NOT NULL )"
-        },
-        {
-          "file": "test_lambda_with_struct_aliases.test",
-          "sql": "SELECT i, sum(b) FROM addresses GROUP BY i HAVING sum(b) >= list_sum(list_transform([20], lambda x: {'title': x}.title + 30))"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "SELECT n, skewness(x) FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n) GROUP BY n HAVING n IN (3, 18, 19, 20, 100, 1000) ORDER BY n"
-        },
-        {
-          "file": "unnest_having_qualify.test",
-          "sql": "select 42 having unnest([1,2,3]);"
         }
       ]
     },
@@ -1542,6 +1463,43 @@
         {
           "file": "test_setops.test",
           "sql": "select x, count(*) as c from ((select * from (values(1),(2),(2),(3),(3),(3),(4),(4),(4),(4)) s(x) except all select * from (values(1),(3),(3)) t(x)) intersect all select * from (values(2),(2),(2),(4),(3),(3)) u(x)) s group by x order by x"
+        }
+      ]
+    },
+    {
+      "feature": "statement: EXPLAIN",
+      "casesUnlocked": 6,
+      "files": [
+        "regex_replace.test",
+        "test_conjunction.test",
+        "test_table_param.test",
+        "test_top_n.test",
+        "transitive_filter_bounds.test"
+      ],
+      "cases": [
+        {
+          "file": "regex_replace.test",
+          "sql": "EXPLAIN SELECT regexp_replace(s, '^(foo)-(.*)$', '\\2', 'i') FROM (VALUES ('FOO-bar')) t(s);"
+        },
+        {
+          "file": "test_conjunction.test",
+          "sql": "explain SELECT * FROM a WHERE (i > 3 AND j < 5) OR (i > 3 AND j > 5);"
+        },
+        {
+          "file": "test_table_param.test",
+          "sql": "EXPLAIN SELECT * FROM summary((SELECT * FROM a))"
+        },
+        {
+          "file": "test_top_n.test",
+          "sql": "EXPLAIN SELECT b FROM test ORDER BY b LIMIT 6000;"
+        },
+        {
+          "file": "transitive_filter_bounds.test",
+          "sql": "EXPLAIN SELECT * FROM single_scan WHERE i0 >= 5 AND i1 >= i0 AND i2 >= i1 AND i3 >= i2 AND i4 >= i3  AND i5 >= i4 AND i6 >= i5 AND i7 >= i6;"
+        },
+        {
+          "file": "transitive_filter_bounds.test",
+          "sql": "EXPLAIN SELECT * FROM single_scan, range(1) u(j) WHERE i0 >= 5 AND i1 >= i0 AND i2 >= i1 AND i3 >= i2 AND i4 >= i3  AND i5 >= i4 AND i6 >= i5 AND i7 >= i6 AND i0 >= j;"
         }
       ]
     },
@@ -1674,6 +1632,71 @@
       ]
     },
     {
+      "feature": "parse: expected )",
+      "casesUnlocked": 5,
+      "files": [
+        "mode_rewrite_memory.test",
+        "setseed_pinned_values.test",
+        "string_to_struct_cast.test",
+        "top_n_issue_21623.test"
+      ],
+      "cases": [
+        {
+          "file": "mode_rewrite_memory.test",
+          "sql": "SELECT mode(i ORDER BY i DESC) = 999999, entropy(i ORDER BY i DESC) > 19 FROM range(1000000) t(i);"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
+        },
+        {
+          "file": "string_to_struct_cast.test",
+          "sql": "INSERT INTO tbl1 (VALUES ('{a:1, b:3}'));"
+        },
+        {
+          "file": "top_n_issue_21623.test",
+          "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
+        }
+      ]
+    },
+    {
+      "feature": "parse: expected TABLE",
+      "casesUnlocked": 5,
+      "files": [
+        "limit_percent_view.test",
+        "list_distinct.test",
+        "null_constant_return_type.test",
+        "order_by_negative_zero.test",
+        "test_conjunction_nulls.test"
+      ],
+      "cases": [
+        {
+          "file": "limit_percent_view.test",
+          "sql": "CREATE VIEW test_view AS SELECT a FROM test LIMIT 20 %"
+        },
+        {
+          "file": "list_distinct.test",
+          "sql": "CREATE VIEW list_int1 AS SELECT * FROM (VALUES  ([1], [1]),  ([1], [2]),  ([2], [1]),  (NULL, [1]),  ([2], NULL),  (NULL, NULL)  ) tbl(l, r);"
+        },
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "CREATE VIEW v AS SELECT repeat(NULL::VARCHAR || 'z', 2) AS s"
+        },
+        {
+          "file": "order_by_negative_zero.test",
+          "sql": "CREATE TEMP TABLE srs_zero_probe(id INTEGER, v DOUBLE);"
+        },
+        {
+          "file": "test_conjunction_nulls.test",
+          "sql": "CREATE MACRO ref_and(x, y) AS CASE WHEN x IS FALSE OR y IS FALSE THEN false WHEN x IS NULL OR y IS NULL THEN NULL ELSE true END;"
+        }
+      ]
+    },
+    {
       "feature": "parse: unknown type name 'UNION'",
       "casesUnlocked": 5,
       "files": [
@@ -1758,57 +1781,27 @@
       ]
     },
     {
-      "feature": "parse: expected )",
+      "feature": "mode with tied counts",
       "casesUnlocked": 4,
       "files": [
-        "setseed_pinned_values.test",
-        "string_to_struct_cast.test",
-        "top_n_issue_21623.test"
+        "mode_rewrite.test"
       ],
       "cases": [
         {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
+          "file": "mode_rewrite.test",
+          "sql": "SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;"
         },
         {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
+          "file": "mode_rewrite.test",
+          "sql": "SELECT mode(v) IN ('y', 'z'), count(*) FROM mode_rewrite WHERE g = 2;"
         },
         {
-          "file": "string_to_struct_cast.test",
-          "sql": "INSERT INTO tbl1 (VALUES ('{a:1, b:3}'));"
+          "file": "mode_rewrite.test",
+          "sql": "WITH d(v, ord) AS (  VALUES ('a', NULL), ('a', 4), ('b', 3), ('b', 5) ) SELECT mode(v ORDER BY ord ASC NULLS LAST),  mode(v ORDER BY ord DESC NULLS FIRST),  mode(v ORDER BY ord DESC NULLS LAST) FROM d;"
         },
         {
-          "file": "top_n_issue_21623.test",
-          "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected TABLE",
-      "casesUnlocked": 4,
-      "files": [
-        "limit_percent_view.test",
-        "list_distinct.test",
-        "order_by_negative_zero.test",
-        "test_conjunction_nulls.test"
-      ],
-      "cases": [
-        {
-          "file": "limit_percent_view.test",
-          "sql": "CREATE VIEW test_view AS SELECT a FROM test LIMIT 20 %"
-        },
-        {
-          "file": "list_distinct.test",
-          "sql": "CREATE VIEW list_int1 AS SELECT * FROM (VALUES  ([1], [1]),  ([1], [2]),  ([2], [1]),  (NULL, [1]),  ([2], NULL),  (NULL, NULL)  ) tbl(l, r);"
-        },
-        {
-          "file": "order_by_negative_zero.test",
-          "sql": "CREATE TEMP TABLE srs_zero_probe(id INTEGER, v DOUBLE);"
-        },
-        {
-          "file": "test_conjunction_nulls.test",
-          "sql": "CREATE MACRO ref_and(x, y) AS CASE WHEN x IS FALSE OR y IS FALSE THEN false WHEN x IS NULL OR y IS NULL THEN NULL ELSE true END;"
+          "file": "mode_rewrite.test",
+          "sql": "SELECT g,  mode(v ORDER BY ord) FILTER (WHERE keep),  mode(ord) FILTER (WHERE false) FROM mode_rewrite GROUP BY g ORDER BY g;"
         }
       ]
     },
@@ -1891,6 +1884,34 @@
         {
           "file": "unnest_table_function.test",
           "sql": "CREATE TABLE lists AS SELECT [1,2,3] l UNION ALL SELECT [4,5] UNION ALL SELECT [] UNION ALL SELECT [NULL] UNION ALL SELECT [7, 8];"
+        }
+      ]
+    },
+    {
+      "feature": "statement: DELETE",
+      "casesUnlocked": 4,
+      "files": [
+        "list_test_many_deletes.test",
+        "lttb.test",
+        "regex_replace.test",
+        "test_decimal_ops.test"
+      ],
+      "cases": [
+        {
+          "file": "list_test_many_deletes.test",
+          "sql": "DELETE FROM lists WHERE i[1] <= 9995"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "DELETE FROM lttb_states;"
+        },
+        {
+          "file": "regex_replace.test",
+          "sql": "DELETE FROM t_repl_invalid;"
+        },
+        {
+          "file": "test_decimal_ops.test",
+          "sql": "DELETE FROM decimals WHERE d <> d::DECIMAL(9,1)"
         }
       ]
     },
@@ -2032,6 +2053,27 @@
       ]
     },
     {
+      "feature": "window function mode",
+      "casesUnlocked": 3,
+      "files": [
+        "mode_rewrite.test"
+      ],
+      "cases": [
+        {
+          "file": "mode_rewrite.test",
+          "sql": "WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v) OVER ()::VARCHAR, round(entropy(v) OVER (), 6)::VARCHAR FROM d LIMIT 1;"
+        },
+        {
+          "file": "mode_rewrite.test",
+          "sql": "WITH d(i, v) AS (  VALUES (1, 'nan'::DOUBLE), (2, 'nan'::DOUBLE), (3, 1.0), (4, 1.0), (5, 'nan'::DOUBLE) ) SELECT i, mode(v) OVER (ORDER BY i ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)::VARCHAR FROM d ORDER BY i;"
+        },
+        {
+          "file": "mode_rewrite.test",
+          "sql": "SELECT mode(v) OVER (), list_mode(list(v ORDER BY ord) OVER ()) FROM mode_rewrite WHERE g = 1 ORDER BY ord LIMIT 1;"
+        }
+      ]
+    },
+    {
       "feature": "array_length of a list dimension other than 1",
       "casesUnlocked": 2,
       "files": [
@@ -2063,23 +2105,6 @@
         {
           "file": "test_order_unnest.test",
           "sql": "INSERT INTO tbl_structs VALUES (  {'a': 1.0, 'b': 'yay', 'c': [10, 20]},  42,  {'k': 2, 'j': 1});"
-        }
-      ]
-    },
-    {
-      "feature": "CAST from BIGNUM to HUGEINT",
-      "casesUnlocked": 2,
-      "files": [
-        "hex_bignum.test"
-      ],
-      "cases": [
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT count(*), count(*) FILTER (to_hex(v) = to_hex(v::HUGEINT) AND to_binary(v) = to_binary(v::HUGEINT)) FROM numbers WHERE v >= 0 AND v < '170141183460469231731687303715884105728'::BIGNUM"
-        },
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT count(*), count(*) FILTER (to_hex(v) = '-' || to_hex((-v)::HUGEINT) AND to_binary(v) = '-' || to_binary((-v)::HUGEINT)) FROM numbers WHERE v < 0 AND v > -('170141183460469231731687303715884105728'::BIGNUM)"
         }
       ]
     },
@@ -2172,24 +2197,6 @@
       ]
     },
     {
-      "feature": "SET debug_force_external",
-      "casesUnlocked": 2,
-      "files": [
-        "mode_rewrite.test",
-        "mode_rewrite_memory.test"
-      ],
-      "cases": [
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SET debug_force_external=true;"
-        },
-        {
-          "file": "mode_rewrite_memory.test",
-          "sql": "SET debug_force_external=true;"
-        }
-      ]
-    },
-    {
       "feature": "SET default_collation",
       "casesUnlocked": 2,
       "files": [
@@ -2222,24 +2229,6 @@
         {
           "file": "test_pow.test",
           "sql": "SET ieee_floating_point_ops = false;"
-        }
-      ]
-    },
-    {
-      "feature": "SET profiling_renderer_settings",
-      "casesUnlocked": 2,
-      "files": [
-        "regex_replace.test",
-        "test_top_n.test"
-      ],
-      "cases": [
-        {
-          "file": "regex_replace.test",
-          "sql": "SET profiling_renderer_settings = MAP {'operator_casing': 'upper'};"
-        },
-        {
-          "file": "test_top_n.test",
-          "sql": "SET profiling_renderer_settings = MAP {'operator_casing': 'upper'};"
         }
       ]
     },
@@ -2294,42 +2283,6 @@
         {
           "file": "test_url_encode.test",
           "sql": "CHECKPOINT;"
-        }
-      ]
-    },
-    {
-      "feature": "statement: DELETE",
-      "casesUnlocked": 2,
-      "files": [
-        "list_test_many_deletes.test",
-        "test_decimal_ops.test"
-      ],
-      "cases": [
-        {
-          "file": "list_test_many_deletes.test",
-          "sql": "DELETE FROM lists WHERE i[1] <= 9995"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "DELETE FROM decimals WHERE d <> d::DECIMAL(9,1)"
-        }
-      ]
-    },
-    {
-      "feature": "statement: EXPLAIN",
-      "casesUnlocked": 2,
-      "files": [
-        "test_conjunction.test",
-        "test_table_param.test"
-      ],
-      "cases": [
-        {
-          "file": "test_conjunction.test",
-          "sql": "explain SELECT * FROM a WHERE (i > 3 AND j < 5) OR (i > 3 AND j > 5);"
-        },
-        {
-          "file": "test_table_param.test",
-          "sql": "EXPLAIN SELECT * FROM summary((SELECT * FROM a))"
         }
       ]
     },
@@ -2452,45 +2405,6 @@
       ]
     },
     {
-      "feature": "AVG over DATE",
-      "casesUnlocked": 1,
-      "files": [
-        "test_avg_timestamp_infinity.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(d) FROM (VALUES ('-infinity'::DATE), (DATE '2000-01-01')) t(d);"
-        }
-      ]
-    },
-    {
-      "feature": "AVG over TIMESTAMP WITH TIME ZONE",
-      "casesUnlocked": 1,
-      "files": [
-        "test_avg_timestamp_infinity.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(ts)::VARCHAR FROM (VALUES ('infinity'::TIMESTAMPTZ), (TIMESTAMPTZ '2000-01-01 00:00:00+00')) t(ts);"
-        }
-      ]
-    },
-    {
-      "feature": "CAST from BIGNUM to UHUGEINT",
-      "casesUnlocked": 1,
-      "files": [
-        "hex_bignum.test"
-      ],
-      "cases": [
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT count(*), count(*) FILTER (to_hex(v) = to_hex(v::UHUGEINT) AND to_binary(v) = to_binary(v::UHUGEINT)) FROM numbers WHERE v >= 0 AND v < '340282366920938463463374607431768211456'::BIGNUM"
-        }
-      ]
-    },
-    {
       "feature": "CAST to or from TUPLE",
       "casesUnlocked": 1,
       "files": [
@@ -2556,6 +2470,19 @@
       ]
     },
     {
+      "feature": "CREATE SEQUENCE options",
+      "casesUnlocked": 1,
+      "files": [
+        "mode_rewrite.test"
+      ],
+      "cases": [
+        {
+          "file": "mode_rewrite.test",
+          "sql": "CREATE SEQUENCE mode_rewrite_seq START 1;"
+        }
+      ]
+    },
+    {
       "feature": "DECIMAL modulo whose exact result needs more than 38 digits",
       "casesUnlocked": 1,
       "files": [
@@ -2569,6 +2496,19 @@
       ]
     },
     {
+      "feature": "DISTINCT with an aggregate ORDER BY",
+      "casesUnlocked": 1,
+      "files": [
+        "mode_rewrite.test"
+      ],
+      "cases": [
+        {
+          "file": "mode_rewrite.test",
+          "sql": "SELECT mode(DISTINCT v ORDER BY v), mode(DISTINCT v ORDER BY v DESC) FROM mode_rewrite WHERE g = 1;"
+        }
+      ]
+    },
+    {
       "feature": "IS DISTINCT FROM between different types",
       "casesUnlocked": 1,
       "files": [
@@ -2578,19 +2518,6 @@
         {
           "file": "test_comparison_function_call_types.test",
           "sql": "SELECT \"IS DISTINCT FROM\"([1], 1)"
-        }
-      ]
-    },
-    {
-      "feature": "list(DISTINCT x)",
-      "casesUnlocked": 1,
-      "files": [
-        "test_order_by_aggregate.test"
-      ],
-      "cases": [
-        {
-          "file": "test_order_by_aggregate.test",
-          "sql": "SELECT     user_id,     list(DISTINCT cause ORDER BY cause DESC) FILTER(cause IS NOT NULL) AS causes FROM user_causes GROUP BY user_id;"
         }
       ]
     },
@@ -2660,6 +2587,32 @@
       ]
     },
     {
+      "feature": "parse: unexpected keyword 'DISTINCT' where an expression was expected",
+      "casesUnlocked": 1,
+      "files": [
+        "mode_rewrite.test"
+      ],
+      "cases": [
+        {
+          "file": "mode_rewrite.test",
+          "sql": "SELECT mode(v), round(entropy(v), 6), round(entropy(DISTINCT v), 6) FROM mode_rewrite WHERE g = 1;"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unexpected keyword 'values' where an expression was expected",
+      "casesUnlocked": 1,
+      "files": [
+        "mode_rewrite.test"
+      ],
+      "cases": [
+        {
+          "file": "mode_rewrite.test",
+          "sql": "SELECT list_mode(values)::VARCHAR, round(list_entropy(values), 6)::VARCHAR FROM (VALUES (['nan'::DOUBLE, 'nan'::DOUBLE, 'nan'::DOUBLE, 1.0, 1.0])) t(values);"
+        }
+      ]
+    },
+    {
       "feature": "parse: unknown type name 'main'",
       "casesUnlocked": 1,
       "files": [
@@ -2673,6 +2626,19 @@
       ]
     },
     {
+      "feature": "PRAGMA default_order",
+      "casesUnlocked": 1,
+      "files": [
+        "test_order_pragma.test"
+      ],
+      "cases": [
+        {
+          "file": "test_order_pragma.test",
+          "sql": "PRAGMA default_order='DESCENDING'"
+        }
+      ]
+    },
+    {
       "feature": "range()",
       "casesUnlocked": 1,
       "files": [
@@ -2682,6 +2648,19 @@
         {
           "file": "test_avg.test",
           "sql": "CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)"
+        }
+      ]
+    },
+    {
+      "feature": "regex inline flags or group syntax",
+      "casesUnlocked": 1,
+      "files": [
+        "regex_replace.test"
+      ],
+      "cases": [
+        {
+          "file": "regex_replace.test",
+          "sql": "SELECT COUNT(*) FROM (SELECT E'a\\nb') t1(a)   JOIN (SELECT regexp_replace(s, '^(?m)(a).*$', '\\1') FROM (VALUES (E'a\\nb')) v(s)) t2(a) USING (a);"
         }
       ]
     },
@@ -2738,32 +2717,6 @@
       ]
     },
     {
-      "feature": "SET debug_disable_optimizer",
-      "casesUnlocked": 1,
-      "files": [
-        "nested_comparison_validity.test"
-      ],
-      "cases": [
-        {
-          "file": "nested_comparison_validity.test",
-          "sql": "SET debug_disable_optimizer=true;"
-        }
-      ]
-    },
-    {
-      "feature": "SET disabled_optimizers",
-      "casesUnlocked": 1,
-      "files": [
-        "transitive_filter_bounds.test"
-      ],
-      "cases": [
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SET disabled_optimizers='statistics_propagation';"
-        }
-      ]
-    },
-    {
       "feature": "SET error_on_division_by_zero",
       "casesUnlocked": 1,
       "files": [
@@ -2803,19 +2756,6 @@
       ]
     },
     {
-      "feature": "SET memory_limit",
-      "casesUnlocked": 1,
-      "files": [
-        "lttb.test"
-      ],
-      "cases": [
-        {
-          "file": "lttb.test",
-          "sql": "SET memory_limit = '500MB'"
-        }
-      ]
-    },
-    {
       "feature": "statement: ALTER TABLE",
       "casesUnlocked": 1,
       "files": [
@@ -2825,6 +2765,19 @@
         {
           "file": "test_lambda_with_struct_aliases.test",
           "sql": "ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));"
+        }
+      ]
+    },
+    {
+      "feature": "table function in FROM: read_json()",
+      "casesUnlocked": 1,
+      "files": [
+        "test_sleep.test"
+      ],
+      "cases": [
+        {
+          "file": "test_sleep.test",
+          "sql": "CREATE OR REPLACE TABLE sleep_nested_profiling AS SELECT * FROM read_json('{TEST_DIR}/sleep_nested_profiling.json')"
         }
       ]
     },

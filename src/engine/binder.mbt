@@ -1024,15 +1024,32 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         detail="window functions are implemented only in the select list of a query that does not group, where the planner computes them over the whole input once; in WHERE, GROUP BY or a grouped select list they would need a value per row or per group that no operator here produces",
       )
     Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) => {
-      // `list(DISTINCT x)` is refused by name. DuckDB answers it in its hash table's order --
-      // `list(DISTINCT x)` over (1), (1), (2) is `[2, 1]`, not `[1, 2]`, checked against
-      // 2.0.1 -- and that order is an artifact of the table, not a defined ordering. Answering
-      // `[1, 2]` would be a plausible wrong value that no rule produces.
+      // `list(DISTINCT x)` WITHOUT an aggregate ORDER BY is refused by name. DuckDB answers it
+      // in its hash table's order -- `list(DISTINCT x)` over (1), (1), (2) is `[2, 1]`, not
+      // `[1, 2]`, checked against 2.0.1 -- and that order is an artifact of the table, not a
+      // defined ordering. Answering `[1, 2]` would be a plausible wrong value that no rule
+      // produces.
+      //
+      // WITH an ORDER BY the order IS defined, and DuckDB states the rule for it: in a DISTINCT
+      // aggregate the ORDER BY expressions must appear in the argument list
+      // ("Binder Error: In a DISTINCT aggregate, ORDER BY expressions must appear in the
+      // argument list", measured on the pinned lane). `list(DISTINCT cause ORDER BY cause
+      // DESC)` over ('Health','Environmental','Environmental','Social') is
+      // `[Social, Health, Environmental]`, so the distinct values are kept and then sorted by
+      // the very expression they are values of. That case is implemented; an ORDER BY over
+      // anything else keeps DuckDB's binder error rather than a guessed order.
       if distinct && func == AggFunc::List {
-        raise EngineError::NotSupported(
-          feature="list(DISTINCT x)",
-          detail="DuckDB returns the distinct values in its hash table's order, which is an artifact of that table rather than a defined ordering; this engine will not guess it",
-        )
+        if order_by.length() == 0 {
+          raise EngineError::NotSupported(
+            feature="list(DISTINCT x)",
+            detail="DuckDB returns the distinct values in its hash table's order, which is an artifact of that table rather than a defined ordering; with an aggregate ORDER BY the order is defined and that form is implemented",
+          )
+        }
+        if !aggregate_order_by_is_argument(arg, order_by) {
+          raise EngineError::Binder(
+            message="In a DISTINCT aggregate, ORDER BY expressions must appear in the argument list",
+          )
+        }
       }
       // DuckDB rejects `COUNT(DISTINCT *)`: DISTINCT needs a value to be distinct about.
       if distinct && arg is None {
@@ -1045,10 +1062,13 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       // same, so the combination is refused rather than silently ignoring one of them.
       // FIRST/LAST are the exception: DISTINCT provably does not move their boundary (see
       // `aggregate_values_over_groups`), so the two orders cannot disagree and both are kept.
+      // LIST joins FIRST/LAST here because its ORDER BY was just checked to be the argument
+      // itself: deduplicating by value and then sorting by that same value is well defined.
       if distinct &&
         order_by.length() > 0 &&
         func != AggFunc::First &&
-        func != AggFunc::Last {
+        func != AggFunc::Last &&
+        func != AggFunc::List {
         raise EngineError::NotSupported(
           feature="DISTINCT with an aggregate ORDER BY",
           detail="DISTINCT keeps rows by value in scan order; an aggregate ORDER BY would need a second order, and this engine will not silently drop one",
@@ -1599,6 +1619,30 @@ fn aggregate_result_type(
 }
 
 ///|
+/// Whether every aggregate ORDER BY key is the aggregate's own argument.
+///
+/// DuckDB requires this for a DISTINCT aggregate -- an order key that is not a value of the
+/// distinct set would not say which of several equal values was kept -- and states it as
+/// `Binder Error: In a DISTINCT aggregate, ORDER BY expressions must appear in the argument
+/// list`. The comparison is on the parsed expressions (`exprs_equivalent`), so whitespace and
+/// identifier case do not matter.
+fn aggregate_order_by_is_argument(
+  arg : Expr?,
+  order_by : Array[OrderKey],
+) -> Bool {
+  let argument = match arg {
+    Some(expr) => expr
+    None => return false
+  }
+  for key in order_by {
+    if !exprs_equivalent(argument, key.expr) {
+      return false
+    }
+  }
+  true
+}
+
+///|
 /// The one rule for an aggregate's result type, shared by the binder and by the reference
 /// aggregate path.
 ///
@@ -1623,6 +1667,12 @@ fn aggregate_result_type_from(
     AggFunc::Avg =>
       match arg_type {
         Some(Interval) => Interval
+        // Oracle-checked on 2.0.1: AVG over DATE or TIMESTAMP answers TIMESTAMP, and AVG over
+        // TIMESTAMPTZ answers TIMESTAMPTZ. DuckDB's AVG function set has no DATE overload, so
+        // a DATE argument is implicitly cast to TIMESTAMP before the aggregate runs; the
+        // declared type has to say TIMESTAMP for that reason, not DATE.
+        Some(Date) | Some(Timestamp) => Timestamp
+        Some(TimestampTz) => TimestampTz
         _ => Double
       }
     // DuckDB's `quantile_cont` over a DECIMAL keeps that DECIMAL type (verified: DECIMAL(4,1) in,

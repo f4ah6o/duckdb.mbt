@@ -29,6 +29,60 @@ fn list_search_null_like(value : Scalar) -> Bool {
 }
 
 ///|
+/// Whether a needle type can be the template's element type `T` for the LIST argument's element
+/// type. Two container types bind when they unify recursively, which is what lets an untyped
+/// `[NULL]` needle (LIST(NULL)) match a LIST(INTEGER) element type: measured on 2.0.1,
+/// `list_contains([[NULL],[1],[1,2,3]], [NULL])` is 1 and `list_position([NULL, [1]], [NULL])`
+/// is NULL. Scalar pairs keep the exact/promoted rule the caller already applies.
+fn list_search_nested_type_ok(
+  element : LogicalType,
+  needle : LogicalType,
+) -> Bool {
+  if element == needle {
+    return true
+  }
+  if element == LogicalType::Null || needle == LogicalType::Null {
+    return true
+  }
+  if element.is_numeric() && needle.is_numeric() {
+    return true
+  }
+  match (element, needle) {
+    (List(left), List(right)) => list_search_nested_type_ok(left, right)
+    (Array(left, left_size), Array(right, right_size)) =>
+      left_size == right_size && list_search_nested_type_ok(left, right)
+    (Tuple(left), Tuple(right)) =>
+      if left.length() == right.length() {
+        let mut ok = true
+        for i = 0; i < left.length(); i = i + 1 {
+          if !list_search_nested_type_ok(left[i], right[i]) {
+            ok = false
+            break
+          }
+        }
+        ok
+      } else {
+        false
+      }
+    (Struct(left), Struct(right)) =>
+      if left.length() == right.length() {
+        let mut ok = true
+        for i = 0; i < left.length(); i = i + 1 {
+          if left[i].name != right[i].name ||
+            !list_search_nested_type_ok(left[i].type_, right[i].type_) {
+            ok = false
+            break
+          }
+        }
+        ok
+      } else {
+        false
+      }
+    _ => false
+  }
+}
+
+///|
 /// The result type of `list_contains`/`array_contains`/`list_has`/`contains(LIST, x)`
 /// (BOOLEAN, `contains = true`) or `list_position`/`array_position` (INTEGER).
 ///
@@ -73,9 +127,7 @@ fn list_search_result_type(
             (Null, _) => result
             (Variant, _) => result
             _ =>
-              if element.is_numeric() && needle.is_numeric() {
-                result
-              } else if element == needle {
+              if list_search_nested_type_ok(element, needle) {
                 result
               } else {
                 raise EngineError::Binder(

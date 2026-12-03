@@ -24,9 +24,6 @@ test "statement forms this engine does not implement are refused by name" {
   let db = Database::new()
   for
     pair in [
-      ("PRAGMA disable_verification", "statement: PRAGMA"),
-      ("PRAGMA threads=1", "statement: PRAGMA"),
-      ("PRAGMA default_order='DESCENDING'", "statement: PRAGMA"),
       ("BEGIN TRANSACTION", "statement: BEGIN/COMMIT/ROLLBACK"),
       ("COMMIT", "statement: BEGIN/COMMIT/ROLLBACK"),
       ("ROLLBACK", "statement: BEGIN/COMMIT/ROLLBACK"),
@@ -42,6 +39,36 @@ test "statement forms this engine does not implement are refused by name" {
     ] {
     let (sql, feature) = pair
     inspect(statement_refusal_feature(db, sql), content=feature)
+  }
+}
+
+///|
+/// PRAGMA is a statement form this engine now implements, so its row left the list above. The
+/// refusal moved from the FORM to the NAME, which is what still has to be refused by name: a
+/// pragma that changes what a query means (`default_order`) must not be accepted as a no-op.
+test "a semantics-changing PRAGMA is refused by name, not by form" {
+  let db = Database::new()
+  inspect(
+    statement_refusal_feature(db, "PRAGMA default_order='DESCENDING'"),
+    content="PRAGMA default_order",
+  )
+  inspect(
+    statement_refusal_feature(db, "pragma default_order='ASC'"),
+    content="PRAGMA default_order",
+  )
+  // The accepted pragmas are the inert execution/verification/profiling toggles.
+  for
+    sql in [
+      "PRAGMA disable_verification", "PRAGMA threads=1", "PRAGMA debug_force_external=true",
+      "PRAGMA disable_optimizer", "PRAGMA enable_optimizer", "PRAGMA enable_profiling = 'json'",
+      "PRAGMA disable_profiling",
+    ] {
+    inspect(text_of(run(db, sql)), content="")
+  }
+  // A malformed pragma value stays a parse error, as it is in DuckDB.
+  match db.execute("PRAGMA default_order())") {
+    Ok(_) => fail("a malformed pragma must not be accepted")
+    Err(error) => inspect(error.category().name(), content="parser")
   }
 }
 
@@ -301,9 +328,9 @@ test "every new refusal is NotSupported rather than a parse error" {
   let db = Database::new()
   for
     sql in [
-      "PRAGMA threads=1", "UPDATE t SET a = 1", "DELETE FROM t", "BEGIN", "SELECT 1; SELECT 2",
-      "WITH RECURSIVE t AS (SELECT 1) SELECT * FROM t", "SELECT 'a' COLLATE NOCASE",
-      "SELECT 1 GROUP BY ALL HAVING 1 > 0", "SELECT * FROM test_all_types()",
+      "PRAGMA default_order='DESCENDING'", "UPDATE t SET a = 1", "DELETE FROM t",
+      "BEGIN", "SELECT 1; SELECT 2", "WITH RECURSIVE t AS (SELECT 1) SELECT * FROM t",
+      "SELECT 'a' COLLATE NOCASE", "SELECT 1 GROUP BY ALL HAVING 1 > 0", "SELECT * FROM test_all_types()",
       // The JOIN refusal this used to pin is retired: INNER joins are implemented. SEMI is the
       // same position with a row rule this engine still does not produce, so the property this
       // test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.

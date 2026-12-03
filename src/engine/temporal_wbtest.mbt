@@ -274,8 +274,11 @@ test "temporal: list elements are quoted like TIMESTAMP, and only DATE is bare" 
 /// Temporal values are not numbers: the aggregate paths must not add day or microsecond counts.
 ///
 /// MIN/MAX ARE defined for the family (they are the type's order), so they must return the typed
-/// value -- a DATE, not a day number -- while SUM/AVG are refused by name. SUM over DATE is the
-/// case a payload-only fast path would have answered as a bare integer.
+/// value -- a DATE, not a day number -- while SUM is refused by name. SUM over DATE is the case
+/// a payload-only fast path would have answered as a bare integer. AVG is implemented for the
+/// units it can compute exactly (DATE, TIMESTAMP, TIMESTAMPTZ; see avg_temporal), so it answers
+/// the typed value -- including avg(DATE), whose type is TIMESTAMP because DuckDB has no DATE
+/// AVG overload -- and the units it cannot compute exactly are still refused BY NAME.
 test "temporal: aggregates either return the typed value or refuse by name" {
   let db = Database::new()
   inspect(
@@ -294,8 +297,33 @@ test "temporal: aggregates either return the typed value or refuse by name" {
     list_run(db, "select sum(d) from (values (date '2021-01-01')) t(d)"),
     content="ERROR[not_supported]",
   )
+  // AVG over the implemented units answers the typed value, not a day/microsecond count.
   inspect(
     list_run(db, "select avg(t) from (values (timestamp '2021-01-01')) t(t)"),
+    content="2021-01-01 00:00:00",
+  )
+  inspect(
+    list_run(
+      db, "select avg(d) from (values (date '2021-01-01'), (date '2021-01-03')) t(d)",
+    ),
+    content="2021-01-02 00:00:00",
+  )
+  // The infinities follow DOUBLE's rule: one infinity is that infinity, both are NULL.
+  inspect(
+    list_run(
+      db, "select avg(t) from (values ('-infinity'::timestamp), (timestamp '2021-01-01')) t(t)",
+    ),
+    content="-infinity",
+  )
+  inspect(
+    list_run(
+      db, "select avg(t) from (values ('infinity'::timestamp), ('-infinity'::timestamp)) t(t)",
+    ),
+    content="NULL",
+  )
+  // A unit whose AVG is not implemented still says so instead of guessing a unit.
+  inspect(
+    list_run(db, "select avg(t) from (values (timestamp_s '2021-01-01')) t(t)"),
     content="ERROR[not_supported]",
   )
 }

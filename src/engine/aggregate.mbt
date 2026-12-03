@@ -1502,10 +1502,20 @@ fn eval_aggregate(
     }
     AggFunc::Avg => {
       let column = argument.unwrap()
+      // AVG over DATE / TIMESTAMP / TIMESTAMPTZ is DuckDB's integer-exact rule, not a DOUBLE
+      // average: the state is an INT128 sum of microseconds and the finalize rounds by the
+      // remainder (see `avg_temporal`). DATE is included because DuckDB's AVG has no DATE
+      // overload -- the argument is implicitly cast to TIMESTAMP -- so `avg(DATE)` returns
+      // TIMESTAMP, which the binder declares too.
+      if column.logical_type == Date ||
+        column.logical_type == Timestamp ||
+        column.logical_type == TimestampTz {
+        return avg_temporal(column, rows)
+      }
       if is_temporal_type(column.logical_type) {
         raise EngineError::NotSupported(
           feature="AVG over " + column.logical_type.sql_name(),
-          detail="DuckDB has calendar rules for AVG over DATE/TIMESTAMP and the fieldwise rule for INTERVAL; neither is implemented for this type here",
+          detail="AVG over DATE, TIMESTAMP, TIMESTAMPTZ and INTERVAL is implemented; the other temporal units need their own conversion rule and are refused rather than computed in the wrong unit",
         )
       }
       // Same rule as SUM: an ordered AVG accumulates in the requested order. DuckDB does too
@@ -2393,6 +2403,10 @@ fn aggregate_values_over_groups(
           }
         None => ()
       }
+      // The ORDER BY is passed through: the binder refuses DISTINCT with an ORDER BY for every
+      // aggregate whose answer deduplication could change EXCEPT FIRST/LAST and LIST, and for
+      // LIST it has already checked that the ORDER BY key IS the argument. Sorting the kept
+      // rows by that key is therefore the defined order of the distinct values.
       values.push(
         group_aggregate_value(
           argument_column,
@@ -2400,10 +2414,7 @@ fn aggregate_values_over_groups(
           func,
           kept,
           kept.length(),
-          // The binder refuses DISTINCT with an aggregate ORDER BY for every aggregate whose
-          // answer deduplication could change, so this is always None here; passing it anyway
-          // would mean two rules to keep in step.
-          None,
+          order,
           exported~,
         ),
       )
@@ -3109,6 +3120,133 @@ fn min_max_double(
     Some(Scalar::Double(best))
   } else {
     None
+  }
+}
+
+///|
+/// AVG over a DATE, TIMESTAMP or TIMESTAMPTZ column.
+///
+/// DuckDB 2.0.1 has ONE implementation for these (extension/core_functions/aggregate/algebraic/
+/// avg.cpp, TimestampAverageOperation over DiscreteAverageOperation), and it is reproduced here
+/// step by step rather than approximated:
+///
+/// * the state is an exact INT128 sum of the values in MICROSECONDS (a DATE is
+///   86 400 000 000 micros per day) and a count, so 400 000 timestamps around the year 2000
+///   cannot overflow the way an Int64 accumulator would;
+/// * a non-finite value (the unit's INT64/INT32 infinity sentinel) is not summed: the state
+///   remembers which infinity it saw. A run that saw both answers NULL (DuckDB's NaN analogue);
+///   one infinity alone answers that infinity;
+/// * finalize is `q = trunc(sum / count)`, `r = sum % count` and
+///   `result = q + (r > count / 2)`. The remainder carries the dividend's sign, so a negative
+///   remainder never adds: measured on the 2.0.0 lane, whose finite arithmetic is the same code,
+///   avg of (3us,0) is 1us, of (-8us,0,0) is -2us and of (2us,0,0) is 1us. That asymmetry is
+///   DuckDB's own rule, not a rounding choice made here.
+///
+/// The result type follows the argument: DATE and TIMESTAMP answer TIMESTAMP, TIMESTAMPTZ
+/// answers TIMESTAMPTZ. `avg(DATE)` is a TIMESTAMP because DuckDB's AVG function set has no DATE
+/// overload, so the DATE is implicitly cast to TIMESTAMP before the aggregate runs.
+fn avg_temporal(
+  column : Column,
+  rows : Array[Int32],
+) -> Scalar raise EngineError {
+  let out_type = column.logical_type
+  let micros_per_day = 86400000000L
+  let mut total = @big.BigInt::from_int64(0L)
+  let mut count = 0L
+  let mut saw_positive_infinity = false
+  let mut saw_negative_infinity = false
+  for row in rows {
+    let value = column.value_at(row)
+    let micros = match value {
+      Null => continue
+      Date(days) => {
+        if days == date_infinity_days {
+          saw_positive_infinity = true
+          continue
+        }
+        if days == date_neg_infinity_days {
+          saw_negative_infinity = true
+          continue
+        }
+        @big.BigInt::from_int64(days.to_int64()).mul(
+          @big.BigInt::from_int64(micros_per_day),
+        )
+      }
+      Timestamp(units) =>
+        if units == temporal_infinity {
+          saw_positive_infinity = true
+          continue
+        } else if units == temporal_neg_infinity {
+          saw_negative_infinity = true
+          continue
+        } else {
+          @big.BigInt::from_int64(units)
+        }
+      Temporal(kind=TimestampTzMicros, value=units, ..) =>
+        if units == temporal_infinity {
+          saw_positive_infinity = true
+          continue
+        } else if units == temporal_neg_infinity {
+          saw_negative_infinity = true
+          continue
+        } else {
+          @big.BigInt::from_int64(units)
+        }
+      _ =>
+        raise EngineError::Internal(
+          message="AVG over a temporal column received a value that is not temporal",
+        )
+    }
+    total = total.add(micros)
+    count = count + 1L
+  }
+  // The two sentinels are NOT symmetric: +infinity is Int64's maximum and -infinity is its
+  // minimum, so `-temporal_infinity` would be one microsecond short of -infinity and render as
+  // a finite BC timestamp. Measured: that wrong value is exactly what a naive negation produced.
+  let infinity_scalar = fn(positive : Bool) {
+    let sentinel = if positive {
+      temporal_infinity
+    } else {
+      temporal_neg_infinity
+    }
+    if out_type == TimestampTz {
+      Scalar::Temporal(kind=TimestampTzMicros, value=sentinel, offset=0)
+    } else {
+      Scalar::Timestamp(sentinel)
+    }
+  }
+  // Both infinities have no average, exactly as +inf and -inf average to NaN for DOUBLE.
+  if saw_positive_infinity && saw_negative_infinity {
+    return Scalar::Null
+  }
+  if saw_positive_infinity {
+    return infinity_scalar(true)
+  }
+  if saw_negative_infinity {
+    return infinity_scalar(false)
+  }
+  if count == 0L {
+    return Scalar::Null
+  }
+  // DuckDB divides the INT128 sum by the count with C++'s truncating DivMod and then adds one
+  // when the (dividend-signed) remainder exceeds count/2. Taking the absolute value here makes
+  // the quotient and remainder independent of the BigInt library's negative-division convention.
+  let zero = @big.BigInt::from_int64(0L)
+  let negative_total = total.compare(zero) < 0
+  let magnitude = if negative_total { total.neg() } else { total }
+  let divisor = @big.BigInt::from_int64(count)
+  let quotient = magnitude.div(divisor)
+  let remainder = magnitude.mod(divisor)
+  let mut result = if negative_total { quotient.neg() } else { quotient }
+  if !negative_total &&
+    remainder.compare(@big.BigInt::from_int64(count / 2L)) > 0 {
+    result = result.add(@big.BigInt::from_int64(1L))
+  }
+  let micros = result.to_int64()
+  if out_type == TimestampTz {
+    Scalar::Temporal(kind=TimestampTzMicros, value=micros, offset=0)
+  } else {
+    Scalar::Timestamp(micros)
   }
 }
 

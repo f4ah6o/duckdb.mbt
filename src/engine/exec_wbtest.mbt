@@ -1358,14 +1358,17 @@ test "create or replace table replaces, and its CTAS reads the old table" {
 }
 
 ///|
-/// `SET` accepts exactly one setting: `threads`, as a documented no-op.
+/// `SET` accepts the inert settings as documented no-ops and refuses every setting that could
+/// change a value or an error by name.
 ///
 /// This engine executes every plan on one thread, so `threads` cannot change a value it
-/// computes. Every other setting is refused BY NAME rather than silently ignored, because a
-/// setting such as `enable_optimizer` changes what a query means: accepting and dropping it
-/// would report success for a different question. `order_by_non_integer_literal` is implemented
-/// in both states instead (see the test below), so it is not in this list.
-test "SET accepts threads as a no-op and refuses every other setting by name" {
+/// computes; the same argument covers the execution-strategy, verification, resource-limit and
+/// profiling-output settings (see `session_noop_setting`). A setting such as
+/// `ieee_floating_point_ops` changes what a query computes, so accepting and dropping it would
+/// report success for a different answer; those stay refused BY NAME.
+/// `order_by_non_integer_literal` is implemented in both states instead (see the test below),
+/// so it is not in this list.
+test "SET accepts the inert settings as a no-op and refuses the rest by name" {
   let db = Database::new()
   // Both spellings DuckDB accepts, and the name is case-insensitive.
   inspect(rows_of(run(db, "SET threads = 4")).length(), content="0")
@@ -1377,10 +1380,23 @@ test "SET accepts threads as a no-op and refuses every other setting by name" {
   // 2.0.1), and refusing the reset of a setting this engine already accepted would leave the
   // pair inconsistent.
   inspect(rows_of(run(db, "RESET threads")).length(), content="0")
+  // The other inert settings are accepted too, and each really leaves the answer alone. A value
+  // is not evaluated: the setting is a no-op either way, so no oracle rule is invented for it.
+  for
+    sql in [
+      "SET debug_force_external = true", "SET debug_disable_optimizer = true", "SET disabled_optimizers = 'statistics_propagation'",
+      "SET memory_limit = '500MB'", "SET profiling_renderer_settings = MAP {'operator_casing': 'upper'}",
+      "RESET memory_limit",
+    ] {
+    inspect(rows_of(run(db, sql)).length(), content="0")
+    inspect(text_of(run(db, "select 1 + 1 as a")), content="2")
+  }
   // A setting that could change the answer is refused by name, not ignored.
   for
     (sql, name_) in [
-      ("SET enable_optimizer = false", "SET enable_optimizer"),
+      ("SET ieee_floating_point_ops = false", "SET ieee_floating_point_ops"),
+      ("SET default_collation = 'nocase'", "SET default_collation"),
+      ("SET max_expression_depth = 250", "SET max_expression_depth"),
       ("SET threads_really = 4", "SET threads_really"),
       ("RESET not_a_setting", "RESET not_a_setting"),
     ] {
@@ -1923,4 +1939,51 @@ test "rounded-expectation aggregates are refused by name" {
         )
     }
   }
+}
+
+///|
+/// `list(DISTINCT x)` is refused without an order, because DuckDB returns the hash table's
+/// order. With an aggregate ORDER BY over the argument itself the order IS defined, which is
+/// the one form implemented (measured on the pinned lane: `[Social, Health, Environmental]`).
+test "list(DISTINCT x) needs its ORDER BY to be the argument" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select list(distinct x order by x desc) from (values (1), (2), (1)) t(x)",
+      ),
+    ),
+    content="[2, 1]",
+  )
+  match db.execute("select list(distinct x) from (values (1), (2), (1)) t(x)") {
+    Ok(_) => fail("list(DISTINCT x) without an ORDER BY must stay refused")
+    Err(error) => inspect(error.category().name(), content="not_supported")
+  }
+  // An ORDER BY outside the argument is DuckDB's binder error, not a guessed order.
+  match
+    db.execute(
+      "select list(distinct x order by y) from (values (1, 2), (2, 1)) t(x, y)",
+    ) {
+    Ok(_) =>
+      fail(
+        "a DISTINCT aggregate ORDER BY outside the argument must be rejected",
+      )
+    Err(error) => inspect(error.category().name(), content="binder")
+  }
+}
+
+///|
+/// `BLOB || BLOB` concatenates BYTES and keeps the BLOB type; a BLOB beside a VARCHAR widens
+/// to VARCHAR (DuckDB's implicit cast), which is why the two spellings disagree on `typeof`.
+test "BLOB concatenation keeps bytes and the BLOB type" {
+  let db = Database::new()
+  inspect(
+    text_of(run(db, "select typeof('a'::blob || 'b'::blob)")),
+    content="BLOB",
+  )
+  inspect(
+    text_of(run(db, "select typeof('a'::blob || 'b')")),
+    content="VARCHAR",
+  )
+  inspect(text_of(run(db, "select 'ab'::blob || 'cd'::blob")), content="abcd")
 }

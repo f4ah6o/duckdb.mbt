@@ -555,25 +555,43 @@ fn execute_statement(
         }
         return QueryOutput::empty()
       }
-      // `SET threads = n` is accepted as an explicit, documented no-op. This engine plans and
-      // executes every query on one thread -- there is no parallel operator to configure --
-      // so the setting cannot change a single value it computes, which is the only kind of
-      // setting that may be accepted here.
-      //
-      // Every other setting is REFUSED BY NAME. `enable_optimizer`, `timezone` and
-      // `default_null_order` all change what a query means,
-      // and silently ignoring one would answer a question the user did not ask while
-      // reporting success. Naming the setting is what makes the refusal actionable.
+      // Every setting left is judged by ONE criterion: can it change a single value this engine
+      // computes? A setting that only selects an execution strategy, a verification pass, a
+      // resource limit or a diagnostic output channel cannot, and is accepted as an explicit,
+      // documented no-op (see `session_noop_setting`). Anything else is REFUSED BY NAME:
+      // `default_order`, `default_collation`, `ieee_floating_point_ops`, `integer_division`,
+      // `error_on_division_by_zero`, `max_expression_depth` and `timezone` all change what a
+      // query means or returns, and silently ignoring one would answer a question the user did
+      // not ask while reporting success. Naming the setting is what makes the refusal
+      // actionable.
       if name.to_lower() == "timezone" || name.to_lower() == "time_zone" {
         raise EngineError::NotSupported(
           feature="SET " + name,
           detail="this engine's session time zone is FIXED to UTC (see temporal.mbt): the posix subset has no time zone database, and the pinned corpus records its zone-aware answers with +00; accepting another zone and ignoring it would change no value while claiming it did",
         )
       }
-      if name.to_lower() != "threads" {
+      if !session_noop_setting(name) {
         raise EngineError::NotSupported(
           feature="SET " + name,
-          detail="only `SET threads` is accepted as a documented no-op, plus SET regex_match_operator_semantics to 'partial' or 'full', SET order_by_non_integer_literal and SET scalar_subquery_error_on_multiple_rows: this engine executes every plan on one thread, and every other setting could change semantics and would be a lie if ignored",
+          detail="this setting could change a value or an error this engine returns, so it is refused rather than ignored; the accepted no-ops are the execution-strategy, resource-limit, verification and profiling-output settings (see session_noop_setting), plus regex_match_operator_semantics, order_by_non_integer_literal and scalar_subquery_error_on_multiple_rows",
+        )
+      }
+      QueryOutput::empty()
+    }
+    Pragma(name~, ..) => {
+      // A PRAGMA is DuckDB's older spelling of the same toggle. It is judged by the same
+      // criterion as SET: a PRAGMA that selects an execution strategy, a verification pass, a
+      // resource limit or a diagnostic output channel cannot change a value this engine
+      // computes, so it is accepted as a documented no-op. `default_order`, `default_collation`
+      // and the rest change what a query means and stay refused by name.
+      //
+      // A bare PRAGMA means TRUE in DuckDB, so no value is required. The value is not evaluated:
+      // it is a no-op either way, and evaluating an expression for a setting this engine does
+      // not carry would invent a rule the oracle has not been checked against here.
+      if !session_noop_setting(name) {
+        raise EngineError::NotSupported(
+          feature="PRAGMA " + name,
+          detail="this pragma could change a value or an error this engine returns, so it is refused rather than ignored; only the execution-strategy, resource-limit, verification and profiling-output pragmas are accepted as documented no-ops (see session_noop_setting)",
         )
       }
       QueryOutput::empty()
@@ -585,19 +603,67 @@ fn execute_statement(
         db.order_by_non_integer_literal = false
       } else if name.to_lower() == "scalar_subquery_error_on_multiple_rows" {
         db.scalar_subquery_error_on_multiple_rows = true
-      } else if name.to_lower() == "threads" {
-        // SET threads is accepted as a documented no-op, so resetting it is the same no-op.
-        // DuckDB accepts RESET threads (measured on 2.0.1); refusing the reset of a setting
-        // this engine already accepted would make the pair inconsistent.
+      } else if session_noop_setting(name) {
+        // A setting accepted as a documented no-op is reset to the same nothing. DuckDB accepts
+        // RESET threads (measured on 2.0.1); refusing the reset of a setting this engine already
+        // accepted would make the pair inconsistent.
         ()
       } else {
         raise EngineError::NotSupported(
           feature="RESET " + name,
-          detail="only RESET regex_match_operator_semantics, RESET order_by_non_integer_literal, RESET scalar_subquery_error_on_multiple_rows and RESET threads are implemented; resetting a setting this engine does not carry would be a no-op whose value nobody checked",
+          detail="only RESET of a setting this engine carries or accepts as a documented no-op is implemented; resetting a setting it refuses would be a no-op whose value nobody checked",
         )
       }
       QueryOutput::empty()
     }
+  }
+}
+
+///|
+/// Whether a session setting may be accepted as a DOCUMENTED NO-OP.
+///
+/// The test is not "is it convenient" but "could accepting it change a single value or a single
+/// error this engine returns". A setting that only chooses HOW a query is executed, whether an
+/// internal self-check runs, how much memory it may use, or where a diagnostic is written cannot
+/// change a value, so it is accepted; a setting that changes what a query MEANS (`default_order`,
+/// `default_collation`, `ieee_floating_point_ops`, `integer_division`,
+/// `error_on_division_by_zero`, `max_expression_depth`) does not, and stays refused by name.
+///
+/// Each accepted family and why it is inert here:
+/// * `threads` -- every plan runs on one thread; there is no parallel operator to configure.
+/// * `debug_force_external` -- selects a spilling execution strategy; the rows are identical by
+///   definition, and this engine has no spilling operator to switch.
+/// * `enable_optimizer` / `disable_optimizer` / `debug_disable_optimizer` /
+///   `disabled_optimizers` -- select which semantics-preserving rewrites run. This engine's
+///   rewrites are verified to give the same rows with and without them (the optimized-vs-
+///   unoptimized path exists for exactly that check), so the selection cannot change a value.
+/// * `enable_profiling` / `disable_profiling` / `profiling_output` /
+///   `profiling_renderer_settings` / `explain_output` -- write diagnostic output that no query
+///   result depends on; this engine implements no profiler and no EXPLAIN, so the channel is
+///   empty either way.
+/// * `disable_verification` / `verify_parallelism` / `disable_verify_parallelism` /
+///   `debug_verification_mode` -- switch DuckDB's internal self-checks, which never alter a row.
+/// * `memory_limit` -- a resource limit; it can only make a query fail earlier, and this engine
+///   does no memory accounting, so no value depends on it.
+fn session_noop_setting(name : String) -> Bool {
+  match name.to_lower() {
+    "threads"
+    | "debug_force_external"
+    | "enable_optimizer"
+    | "disable_optimizer"
+    | "debug_disable_optimizer"
+    | "disabled_optimizers"
+    | "enable_profiling"
+    | "disable_profiling"
+    | "profiling_output"
+    | "profiling_renderer_settings"
+    | "explain_output"
+    | "disable_verification"
+    | "verify_parallelism"
+    | "disable_verify_parallelism"
+    | "debug_verification_mode"
+    | "memory_limit" => true
+    _ => false
   }
 }
 
