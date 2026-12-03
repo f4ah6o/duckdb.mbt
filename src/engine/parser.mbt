@@ -949,8 +949,58 @@ fn parse_type(p : Parser) -> LogicalType {
   // corpus uses, and guessing it would add a second grammar for one type.
   while !p.failed() && p.at_kind(LBracket) {
     ignore(p.bump())
+    // "[]" is a LIST and "[n]" a FIXED-SIZE ARRAY. The size is a positive integer literal: the
+    // oracle rejects 0 with a Binder error ("ARRAY type size must be at least 1") and a negative
+    // size with a parse error, so 0 keeps the Binder category here and a non-literal stays a
+    // parse error.
+    let size = match p.peek().kind {
+      Number(text) => {
+        ignore(p.bump())
+        let parsed : Int64? = Some(@str.parse_int64(text)) catch { _ => None }
+        match parsed {
+          Some(value) =>
+            if value < 1L {
+              p.fail(
+                EngineError::Binder(
+                  message="ARRAY type size must be at least 1",
+                ),
+              )
+              None
+            } else if value > 2147483647L {
+              p.fail(
+                EngineError::parse_at(
+                  "Array size is too large",
+                  p.peek().offset,
+                ),
+              )
+              None
+            } else {
+              Some(value.to_int())
+            }
+          None => {
+            p.fail(
+              EngineError::parse_at(
+                "expected a numeric array size",
+                p.peek().offset,
+              ),
+            )
+            None
+          }
+        }
+      }
+      RBracket => None
+      _ => {
+        p.fail(
+          EngineError::parse_at("expected an array size or ]", p.peek().offset),
+        )
+        None
+      }
+    }
     p.expect_kind(RBracket, "]")
-    logical_type = LogicalType::List(logical_type)
+    logical_type = match size {
+      Some(count) => LogicalType::Array(logical_type, count)
+      None => LogicalType::List(logical_type)
+    }
   }
   logical_type
 }

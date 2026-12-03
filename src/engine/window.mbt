@@ -643,6 +643,7 @@ fn check_fill_type(ty : LogicalType, what : String) -> Unit raise EngineError {
     | Uuid
     | Variant
     | List(_)
+    | Array(_, _)
     | Struct(_)
     | Tuple(_)
     | Map(_, _)

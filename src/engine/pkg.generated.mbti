@@ -385,6 +385,7 @@ pub(all) enum LogicalType {
   TimeTz
   Interval
   List(LogicalType)
+  Array(LogicalType, Int32)
   Struct(Array[StructField])
   Map(LogicalType, LogicalType)
   Tuple(Array[LogicalType])

@@ -91,6 +91,20 @@ pub fn binary_result_type(
             // NULL for both `NULL < [1]` and `[1] = NULL`, and the operand is never cast. The
             // refusal below is about a CONCRETE non-list operand, which DuckDB rejects.
             Boolean
+          // An ARRAY beside a LIST compares after coerce_pair casts the ARRAY to the LIST type;
+          // the only question left is whether the ELEMENT types compare exactly.
+          (Array(left_inner, _), List(right_inner))
+          | (List(left_inner), Array(right_inner, _)) =>
+            if comparable(left_inner, right_inner) {
+              Boolean
+            } else {
+              raise EngineError::Binder(
+                message="cannot compare " +
+                  left.sql_name() +
+                  " with " +
+                  right.sql_name(),
+              )
+            }
           (List(_), _) | (_, List(_)) =>
             // DuckDB tries to cast the other operand to a LIST and fails ("Unimplemented type
             // for cast (INTEGER -> INTEGER[])"), so the statement is invalid rather than
@@ -366,6 +380,16 @@ fn comparable(left : LogicalType, right : LogicalType) -> Bool {
       // types are: a map beside a non-map stays a binder error, as it does in DuckDB.
       (Map(left_key, left_value), Map(right_key, right_value)) =>
         comparable(left_key, right_key) && comparable(left_value, right_value)
+      // Two ARRAYs compare exactly when their SIZES are equal and their element types are
+      // comparable: an ARRAY beside a LIST is a different type in DuckDB and stays a binder error
+      // here, exactly as a LIST beside a non-list does.
+      (Array(left_inner, left_size), Array(right_inner, right_size)) =>
+        left_size == right_size && comparable(left_inner, right_inner)
+      // An ARRAY beside a LIST compares after the ARRAY is cast to the LIST type (coerce_pair
+      // inserts that cast), so the pair is comparable exactly when the element types are.
+      (Array(left_inner, _), List(right_inner))
+      | (List(left_inner), Array(right_inner, _)) =>
+        comparable(left_inner, right_inner)
       // A TUPLE compares positionally, so the pair is comparable when every position is. The
       // same rule lets a STRUCT compare with a TUPLE (DuckDB: {'a': 1} = ROW(1) is true),
       // which is the pairwise test with the struct's field types in declaration order.

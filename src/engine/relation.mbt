@@ -366,6 +366,17 @@ pub fn column_from_scalars(
           }
         }),
       )
+    // An ARRAY shares the LIST payload: the declared type carries the fixed size, and the value
+    // is the same ordered sequence.
+    Array(_, _) =>
+      ColumnData::List(
+        Array::makei(n, fn(i) {
+          match values[i] {
+            List(elements) => elements
+            _ => []
+          }
+        }),
+      )
     // A struct row is stored positional; the field names already live in the column's type, so
     // repeating them per row would be a second copy of the schema that could drift.
     // A TUPLE row is positional too, so it shares the STRUCT payload and stores the same

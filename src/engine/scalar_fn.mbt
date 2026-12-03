@@ -234,7 +234,7 @@ fn scalar_type_for_call(
         )
       }
       match arg_types[0] {
-        Varchar | Blob | List(_) => BigInt
+        Varchar | Blob | List(_) | Array(_, _) => BigInt
         _ =>
           raise EngineError::NotSupported(
             feature="scalar function",
@@ -257,7 +257,7 @@ fn scalar_type_for_call(
         )
       }
       match arg_types[0] {
-        List(_) | Map(_, _) => BigInt
+        List(_) | Array(_, _) | Map(_, _) => BigInt
         _ =>
           raise EngineError::Binder(
             message="Cardinality can only operate on MAPs, LISTs and ARRAYs",
@@ -276,6 +276,9 @@ fn scalar_type_for_call(
       // MAP {'a': 1}['a'] is 1 and MAP {'a': 1}['b'] is NULL.
       match arg_types[0] {
         Map(_, value) => return value
+        // An ARRAY index is a 1-based element position like a LIST's: it keeps the same
+        // integer-index rule below and answers the element type.
+        Array(inner, _) => return inner
         _ => ()
       }
       let index_is_integer = match arg_types[1] {
@@ -2120,7 +2123,29 @@ fn scalar_apply_typed(
     // LIST_VALUE collects its already-evaluated arguments as one LIST. The binder has already
     // decided the element type, so no coercion happens here; a mixed-type call was refused
     // there rather than being silently stored under one element type.
-    "list_value" => Scalar::List(args)
+    // LIST_VALUE casts each argument to the deduced ELEMENT type. Without that, a list of
+    // arrays keeps each argument's own element type and an INTEGER array inside a DOUBLE element
+    // type would display 1 instead of 1.0 -- a wrong value, not a formatting difference. A NULL
+    // argument stays NULL, and a direct caller with no argument types keeps the raw values.
+    "list_value" => {
+      let inner = match result_type {
+        List(element) => element
+        _ => LogicalType::Unknown
+      }
+      if inner == LogicalType::Unknown || arg_types.length() != args.length() {
+        Scalar::List(args)
+      } else {
+        let out : Array[Scalar] = []
+        for i = 0; i < args.length(); i = i + 1 {
+          if args[i] is Null {
+            out.push(Scalar::Null)
+          } else {
+            out.push(cast_scalar(args[i], arg_types[i], inner))
+          }
+        }
+        Scalar::List(out)
+      }
+    }
     "list_where" => list_where_apply(args)
     "string_split" | "str_split" => string_split_apply(args)
     // `list_has_any`/`list_has_all`: a NULL list answers NULL; otherwise the elements are
@@ -2369,6 +2394,28 @@ fn unify_list_value_element(
   match (left, right) {
     (List(left_inner), List(right_inner)) =>
       LogicalType::List(unify_list_value_element(left_inner, right_inner))
+    // Two ARRAYs need the same SIZE and a common element type; the size mismatch is the oracle's
+    // Conversion error, and a non-numeric element mismatch is its Binder error "Cannot deduce
+    // template type" (measured: list_value over INTEGER[2], VARCHAR[2], DOUBLE[2]).
+    (Array(left_inner, left_size), Array(right_inner, right_size)) =>
+      if left_size != right_size {
+        raise EngineError::Conversion(
+          message="Cannot cast array of size " +
+            left_size.to_string() +
+            " to array of size " +
+            right_size.to_string(),
+        )
+      } else if left_inner == right_inner {
+        LogicalType::Array(left_inner, left_size)
+      } else if left_inner == LogicalType::Null {
+        LogicalType::Array(right_inner, left_size)
+      } else if right_inner == LogicalType::Null {
+        LogicalType::Array(left_inner, left_size)
+      } else if left_inner.is_numeric() && right_inner.is_numeric() {
+        LogicalType::Array(promote_numeric(left_inner, right_inner), left_size)
+      } else {
+        raise EngineError::Binder(message="Cannot deduce template type")
+      }
     _ =>
       raise EngineError::NotSupported(
         feature="scalar function: list functions",

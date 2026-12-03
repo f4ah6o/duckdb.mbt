@@ -1189,6 +1189,22 @@ fn unify_types(types : Array[LogicalType]) -> LogicalType raise EngineError {
         // spelling of the same idea.
         (List(left), List(right)) =>
           unified = LogicalType::List(unify_field_types(left, right))
+        // An ARRAY unifies only with the SAME SIZE: the size is part of the type, so a column of
+        // two array lengths is not one column.
+        (Array(left_inner, left_size), Array(right_inner, right_size)) =>
+          if left_size == right_size {
+            unified = LogicalType::Array(
+              unify_field_types(left_inner, right_inner),
+              left_size,
+            )
+          } else {
+            raise EngineError::Binder(
+              message="VALUES column mixes " +
+                unified.sql_name() +
+                " with " +
+                t.sql_name(),
+            )
+          }
         // A MAP unifies side by side the same way. A VALUES column of maps is how the corpus
         // builds a map table (hash_func.test), and the empty map's MAP("NULL", "NULL") type
         // adopts the concrete entry types without converting a value.
@@ -1301,6 +1317,20 @@ fn unify_field_types(
     match (left, right) {
       (Struct(a), Struct(b)) => unify_struct_types(a, b)
       (List(a), List(b)) => LogicalType::List(unify_field_types(a, b))
+      (Array(left_inner, left_size), Array(right_inner, right_size)) =>
+        if left_size == right_size {
+          LogicalType::Array(
+            unify_field_types(left_inner, right_inner),
+            left_size,
+          )
+        } else {
+          raise EngineError::Binder(
+            message="VALUES column mixes array sizes " +
+              left_size.to_string() +
+              " and " +
+              right_size.to_string(),
+          )
+        }
       (Map(left_key, left_value), Map(right_key, right_value)) =>
         LogicalType::Map(
           unify_field_types(left_key, right_key),

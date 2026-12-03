@@ -135,6 +135,8 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
       ColumnData::Bignum(Array::make(length, @big.BigInt::from_int64(0L)))
     Interval => ColumnData::Interval(Array::make(length, Interval::zero()))
     List(_) => ColumnData::List(Array::make(length, []))
+    // An ARRAY's values are stored exactly like a LIST's; the SIZE lives in the logical type.
+    Array(_, _) => ColumnData::List(Array::make(length, []))
     Map(_, _) => ColumnData::Map(Array::make(length, []))
     Struct(_) | Tuple(_) => ColumnData::Struct(Array::make(length, []))
     Variant => ColumnData::Variant(Array::make(length, Scalar::Null))

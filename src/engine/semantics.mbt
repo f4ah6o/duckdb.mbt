@@ -613,7 +613,7 @@ pub fn cast_scalar(
   // An untyped NULL into a MAP column stores SQL NULL, exactly as it does for a LIST. The rule is
   // stated separately because `target is Map(_, _)` is not a one-payload `is` test.
   match target {
-    Map(_, _) => if from == Null { return value }
+    Map(_, _) | Array(_, _) => if from == Null { return value }
     _ => ()
   }
   // An untyped NULL into a STRUCT column stores SQL NULL. The temporal refusal below stays for
@@ -674,6 +674,81 @@ pub fn cast_scalar(
             )
         }
       }
+    // A LIST to an ARRAY of size n is the same elementwise conversion plus the SIZE CHECK that
+    // makes the ARRAY type meaningful. Measured on 2.0.1, the mismatch is a Conversion error
+    // ("Cannot cast list with length 2 to array with length 3"), never a padded or truncated
+    // value.
+    (List(from_inner), Array(to_inner, size)) =>
+      match value {
+        List(values) => {
+          if values.length() != size.to_int() {
+            raise EngineError::Conversion(
+              message="Cannot cast list with length " +
+                values.length().to_string() +
+                " to array with length " +
+                size.to_string(),
+            )
+          }
+          let out : Array[Scalar] = []
+          for element in values {
+            out.push(cast_scalar(element, from_inner, to_inner))
+          }
+          return Scalar::List(out)
+        }
+        Null => return value
+        _ =>
+          raise EngineError::Internal(
+            message="a LIST to ARRAY cast received a non-LIST value",
+          )
+      }
+    // An ARRAY to an ARRAY keeps its size: the sizes are part of both types, and a mismatch is a
+    // Conversion error ("Cannot cast array of size 2 to array of size 3"). Only the elements are
+    // converted, position by position.
+    (Array(from_inner, from_size), Array(to_inner, to_size)) =>
+      if from == target {
+        return value
+      } else {
+        match value {
+          List(values) => {
+            if from_size != to_size {
+              raise EngineError::Conversion(
+                message="Cannot cast array of size " +
+                  from_size.to_string() +
+                  " to array of size " +
+                  to_size.to_string(),
+              )
+            }
+            let out : Array[Scalar] = []
+            for element in values {
+              out.push(cast_scalar(element, from_inner, to_inner))
+            }
+            return Scalar::List(out)
+          }
+          Null => return value
+          _ =>
+            raise EngineError::Internal(
+              message="an ARRAY cast received a non-list value",
+            )
+        }
+      }
+    // An ARRAY becomes a LIST of its element type; the size is dropped, no value changes.
+    (Array(from_inner, _), List(to_inner)) =>
+      match value {
+        List(values) => {
+          let out : Array[Scalar] = []
+          for element in values {
+            out.push(cast_scalar(element, from_inner, to_inner))
+          }
+          return Scalar::List(out)
+        }
+        Null => return value
+        _ =>
+          raise EngineError::Internal(
+            message="an ARRAY to LIST cast received a non-list value",
+          )
+      }
+    // An ARRAY to VARCHAR is the display conversion, the same text a list produces.
+    (Array(_, _), Varchar) => ()
     // A VARCHAR holds DuckDB's list TEXT: '[12, 13, 14]', nested, with quotes and backslash
     // escapes. The split rules are DuckDB's own (string_to_list.mbt); each element then goes
     // through the SAME scalar cast, so an element conversion this engine refuses -- VARCHAR to
@@ -703,6 +778,44 @@ pub fn cast_scalar(
         _ =>
           raise EngineError::Internal(
             message="a VARCHAR to LIST cast received a non-VARCHAR value",
+          )
+      }
+    // A VARCHAR to an ARRAY is the list-text split plus the size check: the text must name
+    // exactly n elements, and each element goes through the same scalar cast. Measured on 2.0.1:
+    // the mismatch is a Conversion error whose message ends "the size of the array must match the
+    // destination type".
+    (Varchar, Array(to_inner, size)) =>
+      match value {
+        String(text) =>
+          match split_list_text(text) {
+            None => raise string_to_array_conversion_error(text, target)
+            Some(parts) => {
+              if parts.length() != size.to_int() {
+                raise EngineError::Conversion(
+                  message="Type VARCHAR with value '" +
+                    text +
+                    "' can't be cast to the destination type " +
+                    target.sql_name() +
+                    ", the size of the array must match the destination type",
+                )
+              }
+              let out : Array[Scalar] = []
+              for part in parts {
+                match part {
+                  ListTextNull => out.push(Scalar::Null)
+                  ListTextText(element) =>
+                    out.push(
+                      cast_scalar(Scalar::String(element), Varchar, to_inner),
+                    )
+                }
+              }
+              return Scalar::List(out)
+            }
+          }
+        Null => return value
+        _ =>
+          raise EngineError::Internal(
+            message="a VARCHAR to ARRAY cast received a non-VARCHAR value",
           )
       }
     // A VARCHAR holds DuckDB's struct TEXT: {name: value, ...}, with quoted and escaped
@@ -845,6 +958,11 @@ pub fn cast_scalar(
       raise EngineError::NotSupported(
         feature="CAST to or from MAP",
         detail="only the identity cast, MAP to MAP, VARCHAR to MAP and MAP to VARCHAR are implemented",
+      )
+    (Array(_, _), _) | (_, Array(_, _)) =>
+      raise EngineError::NotSupported(
+        feature="CAST to or from ARRAY",
+        detail="only LIST to ARRAY, ARRAY to ARRAY, ARRAY to LIST, VARCHAR to ARRAY and ARRAY to VARCHAR are implemented",
       )
     // A STRUCT keeps its own field values; the identity cast is exact, and anything else would
     // have to align fields by name or convert every field, which this engine does not implement.
@@ -1079,6 +1197,13 @@ pub fn cast_scalar(
         raise EngineError::NotSupported(
           feature="CAST to LIST",
           detail="only the identity cast is implemented",
+        )
+      // Unreachable through the ARRAY rules above; kept explicit so an ARRAY target reports the
+      // array cast family rather than the temporal refusal.
+      Array(_, _) =>
+        raise EngineError::NotSupported(
+          feature="CAST to ARRAY",
+          detail="only LIST to ARRAY, ARRAY to ARRAY, VARCHAR to ARRAY and ARRAY to LIST are implemented",
         )
       // Unreachable through the MAP rules above; kept explicit so a MAP target can never fall
       // into the temporal refusal and report the wrong missing feature.
@@ -1343,6 +1468,92 @@ fn try_cast_scalar(
             message="a STRUCT to MAP try-cast received a non-STRUCT value",
           )
       }
+    // An ARRAY try-cast confines a conversion failure to the ELEMENT it came from (measured on
+    // 2.0.1: TRY_CAST('[1,X,3]' AS INT[3]) is [1, NULL, 3]) and only a SIZE mismatch nulls the
+    // whole value. The same applies from a LIST and from a VARCHAR text.
+    (Varchar, Array(to_inner, size)) =>
+      match value {
+        String(text) =>
+          match split_list_text(text) {
+            None => Scalar::Null
+            Some(parts) =>
+              if parts.length() != size.to_int() {
+                Scalar::Null
+              } else {
+                let out : Array[Scalar] = []
+                for part in parts {
+                  match part {
+                    ListTextNull => out.push(Scalar::Null)
+                    ListTextText(element) =>
+                      out.push(
+                        try_cast_scalar(
+                          Scalar::String(element),
+                          Varchar,
+                          to_inner,
+                        ),
+                      )
+                  }
+                }
+                Scalar::List(out)
+              }
+          }
+        Null => Scalar::Null
+        _ =>
+          raise EngineError::Internal(
+            message="a VARCHAR to ARRAY try-cast received a non-VARCHAR value",
+          )
+      }
+    (List(from_inner), Array(to_inner, size)) =>
+      match value {
+        List(values) =>
+          if values.length() != size.to_int() {
+            Scalar::Null
+          } else {
+            let out : Array[Scalar] = []
+            for element in values {
+              out.push(try_cast_scalar(element, from_inner, to_inner))
+            }
+            Scalar::List(out)
+          }
+        Null => Scalar::Null
+        _ =>
+          raise EngineError::Internal(
+            message="a LIST to ARRAY try-cast received a non-LIST value",
+          )
+      }
+    (Array(from_inner, from_size), Array(to_inner, to_size)) =>
+      match value {
+        List(values) =>
+          if from_size != to_size {
+            Scalar::Null
+          } else {
+            let out : Array[Scalar] = []
+            for element in values {
+              out.push(try_cast_scalar(element, from_inner, to_inner))
+            }
+            Scalar::List(out)
+          }
+        Null => Scalar::Null
+        _ =>
+          raise EngineError::Internal(
+            message="an ARRAY try-cast received a non-list value",
+          )
+      }
+    (Array(from_inner, _), List(to_inner)) =>
+      match value {
+        List(values) => {
+          let out : Array[Scalar] = []
+          for element in values {
+            out.push(try_cast_scalar(element, from_inner, to_inner))
+          }
+          Scalar::List(out)
+        }
+        Null => Scalar::Null
+        _ =>
+          raise EngineError::Internal(
+            message="an ARRAY to LIST try-cast received a non-list value",
+          )
+      }
     _ =>
       cast_scalar(value, from, target) catch {
         EngineError::Conversion(_) => Scalar::Null
@@ -1430,6 +1641,21 @@ fn string_to_list_conversion_error(
       text +
       "' can't be cast to the destination type " +
       target.sql_name(),
+  )
+}
+
+///|
+/// The Conversion error DuckDB raises when a VARCHAR is not a well-formed array of the target.
+fn string_to_array_conversion_error(
+  text : String,
+  target : LogicalType,
+) -> EngineError {
+  EngineError::Conversion(
+    message="Type VARCHAR with value '" +
+      text +
+      "' can't be cast to the destination type " +
+      target.sql_name() +
+      ", the size of the array must match the destination type",
   )
 }
 
@@ -2595,6 +2821,11 @@ fn cast_from_unsigned(
       raise EngineError::NotSupported(
         feature="CAST to LIST",
         detail="only the identity cast is implemented",
+      )
+    Array(_, _) =>
+      raise EngineError::NotSupported(
+        feature="CAST to ARRAY",
+        detail="only LIST to ARRAY, ARRAY to ARRAY, VARCHAR to ARRAY and ARRAY to LIST are implemented",
       )
     // Added by the feat/struct-type merge: this match lives in the unsigned cast path, which
     // runs before the main target dispatch, so it needs the STRUCT arm that dispatch has.
