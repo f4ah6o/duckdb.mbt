@@ -1295,3 +1295,139 @@ pub fn interval_multiply(
   }
   { months: months.to_int(), days: days.to_int(), micros, }
 }
+
+///|
+/// One TSROUND step: round `value` to a whole microsecond, an exact half going to the even
+/// neighbour.
+///
+/// PostgreSQL's `interval_mul` (which DuckDB copies) rounds the carried seconds to the
+/// microsecond before adding them to the microsecond field, and that rounding is observable:
+/// `INTERVAL '1 month' / 7` is 4 days 06:51:25.6896, not the mathematically exact
+/// 06:51:25.714285.
+fn interval_timestamp_round(value : Double) -> Double {
+  interval_round_half_even(value * 1000000.0) / 1000000.0
+}
+
+///|
+/// The whole-number part of a fractional interval field, truncated toward zero (C++'s
+/// `static_cast<int32_t>`), refusing a value that does not fit the field.
+///
+/// DuckDB raises "Overflow in INTERVAL division" for the `/` call site instead of wrapping the
+/// field, which is why a value outside INT32 is an error here.
+fn interval_fractional_field(value : Double) -> Int64 raise EngineError {
+  if !(value >= -2147483648.0 && value <= 2147483647.0) {
+    raise EngineError::InvalidInput(message="Overflow in INTERVAL division")
+  }
+  if value >= 0.0 {
+    value.floor().to_int64()
+  } else {
+    value.ceil().to_int64()
+  }
+}
+
+///|
+/// The PostgreSQL `interval_mul` cascade DuckDB runs for `INTERVAL / DOUBLE`, given the
+/// reciprocal factor.
+///
+/// A fractional month cascades into days at DuckDB's 30-day month, a fractional day cascades
+/// into microseconds at 86400 seconds, and each cascade is TSROUNDed to the microsecond. The
+/// resulting fields do NOT carry back up: `INTERVAL '1 month' / 2` is 15 days only because the
+/// fraction of a month was carried DOWN, and the month field is exact. This is a different
+/// computation from `AVG` over intervals, which divides each field as an integer.
+fn interval_fractional_multiply(
+  left : Interval,
+  right : Double,
+) -> Interval raise EngineError {
+  let months_product = left.months.to_double() * right
+  let months = interval_fractional_field(months_product)
+  let days_product = left.days.to_double() * right
+  let days = interval_fractional_field(days_product)
+  // Fractional months become days, rounded to the microsecond first so the leftover seconds are
+  // the value PostgreSQL would carry (`month_remainder - day_remainder` is exact there).
+  let month_remainder = interval_timestamp_round(
+    (months_product - months.to_double()) * 30.0,
+  )
+  let day_remainder = if month_remainder >= 0.0 {
+    month_remainder.floor().to_int64()
+  } else {
+    month_remainder.ceil().to_int64()
+  }
+  let mut seconds_remainder = interval_timestamp_round(
+    (
+      days_product -
+      days.to_double() +
+      month_remainder -
+      day_remainder.to_double()
+    ) *
+    86400.0,
+  )
+  let mut days_total = days
+  // A cascade can produce a whole extra day (or more); PostgreSQL folds it into the day field
+  // before the microsecond field is computed.
+  if seconds_remainder.abs() >= 86400.0 {
+    let whole_days = if seconds_remainder >= 0.0 {
+      (seconds_remainder / 86400.0).floor()
+    } else {
+      (seconds_remainder / 86400.0).ceil()
+    }
+    seconds_remainder = seconds_remainder - whole_days * 86400.0
+    days_total = days_total + whole_days.to_int64()
+  }
+  days_total = days_total + day_remainder
+  if days_total < -2147483648L || days_total > 2147483647L {
+    raise EngineError::InvalidInput(message="Overflow in INTERVAL division")
+  }
+  let micros = interval_timestamp_round(
+    left.micros.to_double() * right + seconds_remainder * 1000000.0,
+  )
+  // DuckDB's `TryCast<double, int64_t>` rejects a non-finite value and anything outside
+  // [-2^63, 2^63); the field is INT64, so a value that does not fit is an overflow instead of a
+  // wrap.
+  if !(micros >= -9223372036854775808.0 && micros < 9223372036854775808.0) {
+    raise EngineError::InvalidInput(message="Overflow in INTERVAL division")
+  }
+  {
+    months: months.to_int(),
+    days: days_total.to_int(),
+    micros: micros.to_int64(),
+  }
+}
+
+///|
+/// INTERVAL / DOUBLE, measured on 2.0.1.
+///
+/// DuckDB implements the division as `interval * (1 / divisor)` through the PostgreSQL
+/// `interval_mul` cascade, so the reciprocal is what is observable: `INTERVAL '1 day' / 2` is
+/// 12:00:00, `INTERVAL '1 month' / 2` is 15 days and `INTERVAL '1 month' / 7` is
+/// 4 days 06:51:25.6896. A zero divisor never reaches this function: the evaluator answers
+/// DuckDB's division-by-zero rule first (an error, or NULL under
+/// `error_on_division_by_zero=false`).
+fn interval_divide(
+  value : Interval,
+  divisor : Double,
+) -> Interval raise EngineError {
+  interval_fractional_multiply(value, 1.0 / divisor)
+}
+
+///|
+/// The DOUBLE divisor of `INTERVAL / <numeric>`, i.e. DuckDB's implicit cast of the right operand
+/// to DOUBLE.
+///
+/// The result-type rule admits only numeric types (plus the untyped NULL, which never reaches
+/// here), so a non-numeric value is a binder/evaluator disagreement and an internal bug.
+fn interval_division_divisor_value(value : Scalar) -> Double raise EngineError {
+  match value {
+    Int(v) => v.to_double()
+    HugeInt(v) => v.to_double()
+    UHugeInt(v) => v.to_double()
+    Bignum(v) => v.to_double()
+    Float(v) => Float::to_double(v)
+    Double(v) => v
+    Decimal(unscaled, scale) =>
+      unscaled.to_double() / pow10_decimal(scale).to_double()
+    _ =>
+      raise EngineError::Internal(
+        message="interval division received a non-numeric divisor",
+      )
+  }
+}

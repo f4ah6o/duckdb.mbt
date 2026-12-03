@@ -27,11 +27,11 @@ pub fn binary_result_type(
         _ => ()
       }
   }
-  // INTERVAL has ADD, SUBTRACT and the six comparisons. Its arithmetic is FIELDWISE (months,
-  // days and microseconds never renormalise into each other), and it combines with DATE,
-  // TIMESTAMP, TIME and TIMETZ, each measured on 2.0.1. Every other operator over an interval has
-  // no overload here; multiplication and division are real DuckDB features, so they are refused
-  // by name rather than reported as a type error.
+  // INTERVAL has ADD, SUBTRACT, MULTIPLY by an integer, DIVIDE by a number and the six
+  // comparisons. Its addition and subtraction are FIELDWISE (months, days and microseconds never
+  // renormalise into each other), and it combines with DATE, TIMESTAMP, TIME and TIMETZ, each
+  // measured on 2.0.1. Every other operator over an interval has no overload here; the ones that
+  // are real DuckDB features are refused by name rather than reported as a type error.
   if left == Interval || right == Interval {
     match op {
       Eq | NotEq | Lt | LtEq | Gt | GtEq =>
@@ -63,10 +63,35 @@ pub fn binary_result_type(
               detail="interval * integer multiplies each field independently; DuckDB's interval * DOUBLE carries a field's fraction into the next field, which this engine does not implement",
             )
         }
+      Divide =>
+        // DuckDB's ONLY division overload over an interval is INTERVAL / DOUBLE: every numeric
+        // right operand is cast to DOUBLE and an untyped NULL is that cast's NULL (measured on
+        // 2.0.1: INTEGER, BIGINT, HUGEINT, DECIMAL, FLOAT and DOUBLE divisors all answer
+        // INTERVAL). INTERVAL / INTERVAL, INTEGER / INTERVAL and INTERVAL / BOOLEAN have no
+        // overload and are DuckDB binder errors.
+        return match (left, right) {
+          (Interval, Null) => LogicalType::Interval
+          (Interval, other) if interval_division_divisor(other) =>
+            LogicalType::Interval
+          (Interval, Varchar) =>
+            // DuckDB casts a VARCHAR divisor to DOUBLE, which is why the string literal
+            // INTERVAL '1 day' / '2' works there. This engine has no implicit VARCHAR-to-number
+            // cast in arithmetic (`7 / '2'` is refused too), so the real feature is refused by
+            // name instead of being reported as a DuckDB binder error.
+            raise EngineError::NotSupported(
+              feature="INTERVAL division by VARCHAR",
+              detail="DuckDB casts the VARCHAR divisor to DOUBLE, and this engine does not implicitly cast VARCHAR to a number in arithmetic",
+            )
+          (_, _) => interval_arithmetic_refusal(left, right)
+        }
+      IntDivide | Modulo =>
+        // Measured on 2.0.1: DuckDB has no INTERVAL overload for these operators, so the pair is
+        // a binder error rather than a missing feature.
+        return interval_arithmetic_refusal(left, right)
       _ =>
         raise EngineError::NotSupported(
           feature="INTERVAL arithmetic and comparison",
-          detail="addition, subtraction and comparison over intervals are implemented; multiplication, division and the remaining operators are not",
+          detail="addition, subtraction, comparison, multiplication and division over intervals are implemented; the remaining operators are not",
         )
     }
   }
@@ -394,6 +419,19 @@ fn interval_comparison_operand(type_ : LogicalType) -> Bool {
   match type_ {
     Interval | Varchar | Null | Unknown => true
     _ => false
+  }
+}
+
+///|
+/// Whether a type can be the divisor of `INTERVAL / x`.
+///
+/// DuckDB's only overload is `INTERVAL / DOUBLE`, and its binder casts every numeric operand to
+/// DOUBLE (measured on 2.0.1). BOOLEAN and INTERVAL are not numeric and have no overload;
+/// VARCHAR is handled separately because a string LITERAL is castable there.
+fn interval_division_divisor(type_ : LogicalType) -> Bool {
+  match type_ {
+    Bignum => true
+    _ => type_.is_numeric()
   }
 }
 
@@ -983,6 +1021,15 @@ fn eval_arith_scalar(
         return Scalar::Interval(
           interval_multiply(value, interval_multiplier(other)),
         )
+      } else if op == Divide {
+        // interval / <numeric> is DuckDB's `interval * (1 / divisor)` cascade (measured on
+        // 2.0.1). A zero divisor is the session's decision, taken before any value is computed:
+        // an error by default and NULL under `error_on_division_by_zero=false`.
+        let divisor = interval_division_divisor_value(other)
+        if divisor == 0.0 {
+          return zero_divisor_scalar()
+        }
+        return Scalar::Interval(interval_divide(value, divisor))
       }
     (other, Interval(value)) =>
       if op == Multiply {
