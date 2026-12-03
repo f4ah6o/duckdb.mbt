@@ -79,6 +79,16 @@ pub(all) enum LogicalType {
   Varchar
   /// SQL BLOB.
   Blob
+  /// SQL BIT: a bitstring.
+  ///
+  /// The PAYLOAD is the bit text (`Varchar` storage), because every operation this engine
+  /// implements over BIT is defined on the bit sequence itself: equality is length plus bits,
+  /// order is the lexicographic 0<1 order (oracle-checked), and rendering is the same text. The
+  /// logical type -- not the storage class -- is what keeps `BIT` from being treated as VARCHAR:
+  /// every function and cast is dispatched on the type, and the casts to BLOB/integers parse the
+  /// bits instead of reading text. This is stated as a limit: the representation is not a packed
+  /// bitmap, so a BIT column costs one string per row.
+  Bit
   /// SQL DATE: days since 1970-01-01.
   Date
   /// SQL TIMESTAMP: microseconds since 1970-01-01 00:00:00.
@@ -202,6 +212,7 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
     TimeNs => "TIME_NS"
     TimeTz => "TIME WITH TIME ZONE"
     Interval => "INTERVAL"
+    Bit => "BIT"
     // DuckDB names a list by suffixing its element type: `INTEGER[]`, `DECIMAL(2,1)[]`, and
     // `INTEGER[][]` for a nested list. `typeof` compares against that spelling.
     List(inner) =>

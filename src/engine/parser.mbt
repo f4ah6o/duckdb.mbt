@@ -2975,6 +2975,8 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "bit_and" => Some(AggFunc::BitwiseAnd)
     "bit_or" => Some(AggFunc::BitwiseOr)
     "bit_xor" => Some(AggFunc::BitwiseXor)
+    // `bitstring_agg(arg [, min, max])`: a BIT built from a group of integers.
+    "bitstring_agg" => Some(AggFunc::BitstringAgg)
     "stddev_pop" => Some(AggFunc::StddevPop)
     "decimal_average" => Some(AggFunc::DecimalAverage)
     "any_value" => Some(AggFunc::AnyValue)
@@ -3787,6 +3789,27 @@ fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
   let arg = parse_expr(p)
   if p.failed() {
     return Aggregate(func~, arg=None, extra=None, distinct~, order_by=[])
+  }
+  // `bitstring_agg(arg, min, max)` carries a RANGE, which is not the min/max-n count. Both
+  // bounds stay expressions (the corpus writes them as casts), so they are bundled into one
+  // two-element LIST in the aggregate's `extra` slot and evaluated once at bind time.
+  if func == AggFunc::BitstringAgg && p.at_kind(Comma) {
+    ignore(p.bump())
+    let low = parse_expr(p)
+    p.expect_kind(Comma, ",")
+    let high = parse_expr(p)
+    let order_by = parse_aggregate_order_by(p)
+    p.expect_kind(RParen, ")")
+    return parse_window_tail(
+      p,
+      Aggregate(
+        func~,
+        arg=Some(arg),
+        extra=Some(ListLiteral(elements=[low, high])),
+        distinct~,
+        order_by~,
+      ),
+    )
   }
   // `min(v, 2)` / `max(v, 2)` are DuckDB's n-argument forms: they return a LIST of the n
   // smallest (or largest) values. The count is parsed into the function itself, like

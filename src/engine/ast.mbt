@@ -152,6 +152,10 @@ pub(all) enum AggFunc {
   /// hash table's order (`list(DISTINCT x)` over (1),(1),(2) is `[2, 1]`, not `[1, 2]`), and
   /// that is an artifact of its internal table, not a defined ordering to reproduce.
   List
+  /// `bitstring_agg(arg [, min, max])`: a BIT whose left-most bit is `min` and right-most bit is
+  /// `max`, with a set bit for every argument value. The default range is the observed min/max
+  /// of the group (DuckDB reads it from scan statistics).
+  BitstringAgg
   /// `stddev_samp(expr)`: the sample standard deviation, computed with Welford's online
   /// algorithm exactly as DuckDB 2.0.1 computes it.
   ///

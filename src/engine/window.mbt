@@ -74,6 +74,7 @@ fn aggregate_sql_name(func : AggFunc) -> String {
     AggFunc::ArgMinNullsLastN(_) => "arg_min_nulls_last(v, k, n)"
     AggFunc::ApproxTopK => "approx_top_k"
     AggFunc::List => "list"
+    AggFunc::BitstringAgg => "bitstring_agg"
     AggFunc::StddevSamp => "stddev_samp"
     AggFunc::BitwiseAnd => "bit_and"
     AggFunc::BitwiseOr => "bit_or"
@@ -669,6 +670,7 @@ fn check_fill_type(ty : LogicalType, what : String) -> Unit raise EngineError {
     | Varchar
     | Blob
     | Interval
+    | Bit
     | Bignum
     | Uuid
     | Variant

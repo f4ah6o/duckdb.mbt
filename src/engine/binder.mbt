@@ -1202,6 +1202,8 @@ fn aggregate_result_type_from(
 ) -> LogicalType {
   match func {
     AggFunc::Count => BigInt
+    // bitstring_agg answers a BIT whose length is the range it was given (or observed).
+    AggFunc::BitstringAgg => Bit
     // DuckDB's `AVG` over an INTERVAL keeps the INTERVAL type, and so must this: the average
     // is DuckDB's fieldwise division (see `avg_interval`), not a DOUBLE the caller would then
     // have to reinterpret as months, days and microseconds.
@@ -1296,6 +1298,13 @@ fn aggregate_argument_type_valid(
   arg_type : LogicalType,
 ) -> Bool {
   match func {
+    // bitstring_agg aggregates a group of INTEGERS into a bitstring; the argument is the value
+    // whose position is set, so a non-integer is DuckDB's binder error.
+    AggFunc::BitstringAgg =>
+      match arg_type {
+        Null | Unknown => true
+        _ => arg_type.is_integer() || arg_type == HugeInt || arg_type == UHugeInt
+      }
     AggFunc::Avg =>
       match arg_type {
         Null | Unknown => true
@@ -1309,6 +1318,8 @@ fn aggregate_argument_type_valid(
     // 128-bit widths bind and are refused at execution, where the value's width is visible.
     AggFunc::BitwiseAnd | AggFunc::BitwiseOr | AggFunc::BitwiseXor =>
       match arg_type {
+        // Over BIT the aggregate folds bitstrings instead of integers.
+        Bit => true
         Null
         | Unknown
         | TinyInt
@@ -1468,6 +1479,7 @@ fn bind_aggregate_order_by(
   }
   match func {
     AggFunc::ApproxTopK => ()
+    AggFunc::BitstringAgg => ()
     AggFunc::Count
     | AggFunc::Min
     | AggFunc::Max
@@ -1946,6 +1958,9 @@ fn coerce_pair(
       // parse, so an unparseable text is the same conversion error it would be in a CAST.
       (Interval, Varchar) => return (l, BCast(r, Interval))
       (Varchar, Interval) => return (BCast(l, Interval), r)
+      // The same rule for BIT: DuckDB casts the VARCHAR side (validating its digits).
+      (Bit, Varchar) => return (l, BCast(r, Bit))
+      (Varchar, Bit) => return (BCast(l, Bit), r)
       _ => ()
     }
   }

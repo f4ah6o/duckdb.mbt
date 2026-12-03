@@ -602,6 +602,15 @@ fn positioned_types_comparable(
 fn comparable_non_list(left : LogicalType, right : LogicalType) -> Bool {
   if left.is_numeric() && right.is_numeric() {
     true
+  } else if left == Bit && right == Bit {
+    // Two BITs compare by their bit text: equality is length plus bits, and order is the
+    // lexicographic 0 < 1 order with a shorter prefix first (both oracle-checked).
+    true
+  } else if (left == Bit && right == Varchar) ||
+    (right == Bit && left == Varchar) {
+    // DuckDB casts the VARCHAR side to BIT (validating its digits); coerce_pair inserts that
+    // cast, so the comparison itself is BIT against BIT.
+    true
   } else if left == Bignum || right == Bignum {
     // BIGNUM compares exactly with another BIGNUM or with any integer type: both sides are exact
     // integers, so the comparison is a BigInt comparison with no floating point in the path. A

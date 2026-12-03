@@ -621,6 +621,44 @@ pub fn cast_scalar(
   if from == Null && target is Struct(_) {
     return value
   }
+  // BIT conversions. The payload is bit TEXT, so every direction here PARSES or PRINTS the bits
+  // rather than treating the value as VARCHAR; an unimplemented target is refused by name.
+  if from == Bit || target == Bit {
+    if value is Scalar::Null {
+      return value
+    }
+    if from == Bit {
+      if target == Bit {
+        return value
+      }
+      if target == Varchar {
+        return value
+      }
+      if target == Blob {
+        return bit_to_blob(value)
+      }
+      if bit_integer_width(target) > 0 {
+        return bit_to_integer(value, target)
+      }
+      raise EngineError::NotSupported(
+        feature="CAST from BIT to " + target.sql_name(),
+        detail="BIT converts exactly to VARCHAR, BLOB and the 64-bit-and-narrower integer types; other targets are not implemented",
+      )
+    }
+    if from == Varchar {
+      return cast_varchar_to_bit(value)
+    }
+    if from == Blob {
+      return cast_blob_to_bit(value)
+    }
+    if bit_integer_width(from) > 0 {
+      return integer_to_bit(value, from)
+    }
+    raise EngineError::NotSupported(
+      feature="CAST to BIT from " + from.sql_name(),
+      detail="only VARCHAR, BLOB and the 64-bit-and-narrower integer types are converted to BIT",
+    )
+  }
   // VARIANT: both directions are implemented, and both are pinned against 2.0.1. Into a variant
   // every representable value wraps itself; out of one, a concrete target converts the CARRIED
   // value (measured: ('1'::VARIANT)::BIGINT is 1) while VARCHAR takes the variant's display text
@@ -1210,6 +1248,12 @@ pub fn cast_scalar(
       Decimal(width, scale) => cast_to_decimal(value, width, scale)
       Varchar => cast_to_varchar(value)
       Interval => cast_to_interval(value)
+      // Unreachable: every BIT target is decided by the BIT cast rule before this dispatch. The
+      // arm keeps the dispatch total and fails loudly if that invariant breaks.
+      Bit =>
+        raise EngineError::Internal(
+          message="a CAST to BIT bypassed the BIT cast rule",
+        )
       // Unreachable through the list check above; kept explicit so adding a LIST target can never
       // fall into the temporal refusal and report the wrong missing feature.
       List(_) =>
@@ -2808,6 +2852,12 @@ fn cast_from_unsigned(
     Float => Float(Float::from_double(exact.to_double()))
     Double => Double(exact.to_double())
     Varchar => String(exact.to_string())
+    // Unreachable: a BIT target is decided by the BIT cast rule before this range-checked path.
+    Bit =>
+      raise EngineError::NotSupported(
+        feature="CAST from an unsigned integer to BIT",
+        detail="an unsigned value converts to BIT through the BIT cast rule, not here",
+      )
     // Unreachable: the unsigned-source check runs after the MAP cast rules in cast_scalar, so a
     // MAP target never reaches this range-checked path. Kept explicit rather than falling into
     // the temporal refusal.
