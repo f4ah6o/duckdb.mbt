@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 8349,
-    "pass": 7887,
+    "pass": 7898,
     "mismatch": 0,
-    "unsupported": 462,
+    "unsupported": 451,
     "skip": 2513
   },
   "rootCauses": [
@@ -974,92 +974,6 @@
       ]
     },
     {
-      "feature": "scalar function: hash",
-      "casesUnlocked": 19,
-      "files": [
-        "hash_comparison_keys.test",
-        "hash_func.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON hash(a.v) = hash(b.v) WHERE a.v <> b.v"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(DISTINCT v), count(DISTINCT hash(v)), count(DISTINCT hash(v, label = 'two')) FROM vals"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT list(label ORDER BY label), count(*) FROM vals GROUP BY hash(v) ORDER BY ALL"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash({'a': 1::TINYINT::VARIANT, 'b': 'x'}) = hash({'a': 1::BIGINT::VARIANT, 'b': 'x'}),        hash([1::TINYINT::VARIANT, NULL]) = hash([1.00::DECIMAL(5,2)::VARIANT, NULL]),        hash([1::UINTEGER::VARIANT, 2::INTEGER::VARIANT]::VARIANT[2]) = hash([1::BIGNUM::VARIANT, 2.0::DECIMAL(3,1)::VARIANT]::VARIANT[2])"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash({'a': 1::TINYINT, 'b': [2::SMALLINT]}::VARIANT) = hash({'b': [2::BIGINT], 'a': 1::INTEGER}::VARIANT),        hash({'a': 1}::VARIANT) = hash({'a': 2}::VARIANT)"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash(1::TINYINT::VARIANT, 'x') = hash(1::BIGINT::VARIANT, 'x'), hash(0, 'x', 1::TINYINT::VARIANT) = hash(0, 'x', 1::BIGINT::VARIANT)"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash(NULL::VARIANT) = hash(NULL), hash({'a': NULL::VARIANT}) = hash({'a': NULL::INTEGER})"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT s, HASH(s) FROM structs"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT li, HASH(li) FROM lists"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT lg, HASH(lg) FROM lists"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT m, HASH(m) FROM maps"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT r, HASH(r) FROM enums;"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT HASH();"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT r, HASH() FROM enums;"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT r, HASH(r, 'capacitor') FROM enums;"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT r, HASH('2022-02-12'::DATE, r) FROM enums;"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT r, HASH(r, r) FROM enums;"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT k, HASH(k) FROM issue2498"
-        }
-      ]
-    },
-    {
       "feature": "aggregate statistics: var_pop/var_samp",
       "casesUnlocked": 13,
       "files": [
@@ -1179,6 +1093,47 @@
         {
           "file": "test_count_all_types.test",
           "sql": "SELECT n, COUNT(n) FROM test_vector_types(NULL::INT, all_flat=true) t(n) GROUP BY n ORDER BY ALL;"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: hash over VARIANT",
+      "casesUnlocked": 8,
+      "files": [
+        "hash_comparison_keys.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON hash(a.v) = hash(b.v) WHERE a.v <> b.v"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(DISTINCT v), count(DISTINCT hash(v)), count(DISTINCT hash(v, label = 'two')) FROM vals"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT list(label ORDER BY label), count(*) FROM vals GROUP BY hash(v) ORDER BY ALL"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT hash({'a': 1::TINYINT::VARIANT, 'b': 'x'}) = hash({'a': 1::BIGINT::VARIANT, 'b': 'x'}),        hash([1::TINYINT::VARIANT, NULL]) = hash([1.00::DECIMAL(5,2)::VARIANT, NULL]),        hash([1::UINTEGER::VARIANT, 2::INTEGER::VARIANT]::VARIANT[2]) = hash([1::BIGNUM::VARIANT, 2.0::DECIMAL(3,1)::VARIANT]::VARIANT[2])"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT hash({'a': 1::TINYINT, 'b': [2::SMALLINT]}::VARIANT) = hash({'b': [2::BIGINT], 'a': 1::INTEGER}::VARIANT),        hash({'a': 1}::VARIANT) = hash({'a': 2}::VARIANT)"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT hash(1::TINYINT::VARIANT, 'x') = hash(1::BIGINT::VARIANT, 'x'), hash(0, 'x', 1::TINYINT::VARIANT) = hash(0, 'x', 1::BIGINT::VARIANT)"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT hash(NULL::VARIANT) = hash(NULL), hash({'a': NULL::VARIANT}) = hash({'a': NULL::INTEGER})"
         }
       ]
     },

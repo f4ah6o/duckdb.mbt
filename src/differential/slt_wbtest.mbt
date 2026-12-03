@@ -1039,6 +1039,19 @@ test "sqllogictest: ingested files are classified" {
   //    have been a mismatch without the rule.
   // NO PASS BECAME UNSUPPORTED OR SKIP: every per-file PASS count rose or held, the recorder
   // accepted the pin with no --allow-pass-drop, and mismatch is 0 on all four targets.
+  // HASH IS REPRODUCED FROM THE 2.0.1 SOURCE, MOVING 11 JUDGED STEPS FROM UNSUPPORTED TO PASS.
+  // The algorithm is not inferred: HashBytes, the per-type Hash<> specializations, NULL_HASH,
+  // CombineHashScalar and the LIST/STRUCT folds are copied from duckdb/duckdb v2.0.1
+  // (src/common/types/hash.cpp and src/common/vector_operations/vector_hash.cpp) into engine
+  // hash_value.mbt, and every corpus value is reproduced exactly. hash_func.test was
+  // 11/0/12/10; it is 22/0/1/10. Its one remaining unsupported step is
+  // approx_count_distinct((range, range)), a parser refusal, not HASH. hash_comparison_keys
+  // keeps 2/0/9/29: its eight HASH refusals are all over VARIANT and the ninth is the nested
+  // CTAS whose TUPLE cast is the blocker. VARIANT is refused BY NAME because 2.0.1 pushes
+  // variant_comparator into HASH, and this engine's variant representation cannot tell a BIT
+  // payload from a VARCHAR one (their comparator ranks are 13 and 4), so an exact value cannot
+  // be produced for every variant. BIGNUM and a COLLATE argument are likewise refused by name.
+  // pass 7887 -> 7898, unsupported 462 -> 451, judged 8349 and skip 2513 unchanged, mismatch 0.
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

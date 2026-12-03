@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=8349 pass=7887 mismatch=0 unsupported=462 skip=2513
+SQLLOGICTEST judged=8349 pass=7898 mismatch=0 unsupported=451 skip=2513
 SLTCORPUS files=366
 ```
 
@@ -23,9 +23,9 @@ SLTCORPUS files=366
 | `scalar function` | 22 | 10 | `select replacezxcv('a', 'b') from (values ('xxxx')) t("filename");` |
 | `scalar function: STATS over a non-constant expression` | 22 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
 | `aggregate statistics: kurtosis/skewness` | 21 | 2 | `select kurtosis()` |
-| `scalar function: hash` | 19 | 2 | `SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)` |
 | `aggregate statistics: var_pop/var_samp` | 13 | 1 | `SELECT var_samp(1)` |
 | `table function in FROM: test_vector_types()` | 13 | 2 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
+| `scalar function: hash over VARIANT` | 8 | 1 | `SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)` |
 | `scalar function: trunc over a floating value` | 8 | 2 | `select trunc('NAN'::DOUBLE), trunc('infinity'::DOUBLE), trunc('-infinity'::DOUBLE);` |
 | `aggregate statistics: corr` | 7 | 1 | `select corr()` |
 | `parenthesised FROM source` | 7 | 3 | `SELECT column_name FROM (DESCRIBE SELECT * SIMILAR TO 'b' FROM t)` |
@@ -122,7 +122,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=8349, of which 462 were refused. 2513 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=8349, of which 451 were refused. 2513 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several
