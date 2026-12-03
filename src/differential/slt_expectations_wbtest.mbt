@@ -281,7 +281,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("test_order_range_mapping.test", 76, 0, 0, 6),
     ("test_order_unnest.test", 8, 0, 0, 0),
     ("test_ordered_aggregate_inner_error.test", 3, 0, 0, 4),
-    ("test_ordered_aggregates.test", 32, 0, 9, 28),
+    ("test_ordered_aggregates.test", 39, 0, 2, 28),
     ("test_overflow.test", 18, 0, 0, 22),
     ("test_pad.test", 29, 0, 0, 20),
     ("test_pow.test", 13, 0, 0, 4),
