@@ -78,6 +78,7 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
     // The REPLACE expressions and the COLUMNS predicate inside the marker can hold sequence calls.
     UnpackStar(spec~) =>
       UnpackStar(spec=resolve_sequences_in_star_spec(db, spec))
+    ExportState(expr~) => ExportState(expr=resolve_sequence_expr(db, expr))
     Lambda(params~, body~) =>
       Lambda(params~, body=resolve_sequence_expr(db, body))
     Call(name~, args~, named~) => {

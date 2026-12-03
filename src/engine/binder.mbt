@@ -126,6 +126,16 @@ pub(all) enum BoundExpr {
     BoundExpr?,
     LogicalType,
   )
+  /// An aggregate marked EXPORT_STATE: bound for its TYPE (the AGGREGATE_STATE the selector
+  /// produces), executed by the aggregate operator, never by eval_bound. The payload is the
+  /// ordinary aggregate node and the state type.
+  BExportedAggregate(BoundExpr, LogicalType)
+  /// finalize(state): the aggregate's answer, from a state value.
+  BFinalize(BoundExpr, LogicalType)
+  /// combine(left, right): one state covering both inputs.
+  BCombine(BoundExpr, BoundExpr, LogicalType)
+  /// to_aggregate_state(data, name, signature): a state built from a value.
+  BToAggregateState(BoundExpr, LogicalType)
 }
 
 ///|
@@ -149,6 +159,10 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BStructField(_, _, type_) => type_
     BVariantField(_, _, type_) => type_
     BAggregate(_, _, _, _, _, type_) => type_
+    BExportedAggregate(_, type_) => type_
+    BFinalize(_, type_) => type_
+    BCombine(_, _, type_) => type_
+    BToAggregateState(_, type_) => type_
     BUnnest(_, _, type_) => type_
     BStructInsert(_, _, type_) => type_
     BSequenceNext(_, type_) => type_
@@ -670,6 +684,14 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       }
     }
     Call(name~, args~, named~) => {
+      // The aggregate-state functions are scalar-shaped but their result type is decided by the
+      // STATE's type, not by a fixed signature, so they bind here before the scalar registry.
+      match name.to_lower() {
+        "finalize" => return bind_finalize(schema, args)
+        "combine" => return bind_combine(schema, args)
+        "to_aggregate_state" => return bind_to_aggregate_state(schema, args)
+        _ => ()
+      }
       match higher_order_kind_of(name.to_lower()) {
         Some(kind) =>
           return bind_higher_order_list(schema, name, kind, args, named)
@@ -948,6 +970,10 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       let depth = unnest_expansion_depth(operand_type, recursive, max_depth)
       BUnnest(inner, depth, unnest_type_at_depth(operand_type, depth))
     }
+    // EXPORT_STATE marks an aggregate call. The aggregate operator is the only thing that can
+    // produce a state, so the node binds for its TYPE here and is executed there; reaching
+    // eval_bound with it is the aggregate-position refusal below.
+    ExportState(expr~) => bind_export_state(schema, expr)
     // A window call is computed over the whole relation, not per input row, so it cannot be
     // bound as a scalar over the row it appears in. The planner lifts every window out of a
     // select list before binding; reaching this node means the call sits somewhere the operator
@@ -1041,6 +1067,34 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       let bound_extra = match extra {
         Some(inner) => Some(bind_expr(schema, inner))
         None => None
+      }
+      // combine_aggr's second argument is DuckDB's BIGINT multiplicity; an integer of any width
+      // casts to it, and a non-integer is the binder error DuckDB answers for the call.
+      if func == AggFunc::CombineAggr {
+        match bound_extra {
+          Some(multiplicities) =>
+            match multiplicities.bound_type() {
+              Null
+              | Unknown
+              | TinyInt
+              | UTinyInt
+              | SmallInt
+              | USmallInt
+              | Integer
+              | UInteger
+              | BigInt
+              | UBigInt
+              | HugeInt
+              | UHugeInt => ()
+              other =>
+                raise EngineError::Binder(
+                  message="No function matches the given name and argument types 'combine_aggr(AGGREGATE_STATE, " +
+                    other.sql_name() +
+                    ")'.",
+                )
+            }
+          None => ()
+        }
       }
       let bound_order = bind_aggregate_order_by(schema, func, order_by)
       if func == AggFunc::ApproxTopK {
@@ -1549,6 +1603,13 @@ fn aggregate_result_type_from(
     AggFunc::BoolAnd | AggFunc::BoolOr => Boolean
     // The compensated sum and its average are DOUBLE, like DuckDB's.
     AggFunc::Fsum | AggFunc::Favg => Double
+    // combine_aggr's value IS an aggregate state: its result type is the type of the states it
+    // merges, which the binder has already checked is an AGGREGATE_STATE.
+    AggFunc::CombineAggr =>
+      match arg_type {
+        Some(type_) => type_
+        None => LogicalType::Null
+      }
     // DuckDB declares product DOUBLE for every numeric argument, not the argument's width.
     AggFunc::Product => Double
     // GEOMEAN is DOUBLE for every numeric argument (measured: typeof(geomean(INTEGER)) is
@@ -1638,6 +1699,12 @@ fn aggregate_argument_type_valid(
     AggFunc::DecimalAverage =>
       match arg_type {
         Null | Unknown | Decimal(_, _) => true
+        _ => false
+      }
+    // combine_aggr consumes states, never plain values.
+    AggFunc::CombineAggr =>
+      match arg_type {
+        AggregateState(..) => true
         _ => false
       }
     // FSUM/FAVG take the numeric types DuckDB converts to DOUBLE; a VARCHAR is a binder error.
@@ -1784,6 +1851,7 @@ fn bind_aggregate_order_by(
   }
   match func {
     AggFunc::ApproxTopK => ()
+    AggFunc::CombineAggr => ()
     AggFunc::BitstringAgg => ()
     AggFunc::Count
     | AggFunc::Min
@@ -2008,6 +2076,57 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       column_from_scalars(type_, values)
     }
     BColumn(index, _) => rel.columns[index]
+    BExportedAggregate(_, _) =>
+      raise EngineError::Internal(
+        message="an exported aggregate reached scalar evaluation; the aggregate operator owns it",
+      )
+    BFinalize(inner, type_) => {
+      let column = eval_bound(rel, inner)
+      let (kind, arg) = match inner.bound_type() {
+        AggregateState(kind~, arg~, ..) => (kind, arg)
+        _ =>
+          raise EngineError::Internal(
+            message="finalize was bound without a state type",
+          )
+      }
+      let out : Array[Scalar] = []
+      for row = 0; row < rel.row_count; row = row + 1 {
+        out.push(finalize_aggregate_state(column.value_at(row), kind, arg))
+      }
+      column_from_scalars(type_, out)
+    }
+    BCombine(left, right, type_) => {
+      let left_column = eval_bound(rel, left)
+      let right_column = eval_bound(rel, right)
+      let out : Array[Scalar] = []
+      for row = 0; row < rel.row_count; row = row + 1 {
+        out.push(
+          combine_aggregate_state(
+            left_column.value_at(row),
+            right_column.value_at(row),
+          ),
+        )
+      }
+      column_from_scalars(type_, out)
+    }
+    BToAggregateState(inner, type_) => {
+      let column = eval_bound(rel, inner)
+      let data_type = inner.bound_type()
+      let (kind, arg) = match type_ {
+        AggregateState(kind~, arg~, ..) => (kind, arg)
+        _ =>
+          raise EngineError::Internal(
+            message="to_aggregate_state was bound without a state type",
+          )
+      }
+      let out : Array[Scalar] = []
+      for row = 0; row < rel.row_count; row = row + 1 {
+        out.push(
+          aggregate_state_from_data(column.value_at(row), data_type, kind, arg),
+        )
+      }
+      column_from_scalars(type_, out)
+    }
     BCall(name, args, type_) => {
       let columns = args.map(a => eval_bound(rel, a))
       // The argument types travel with the values because a few functions need the SOURCE type:
@@ -2622,6 +2741,11 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
       list.contains_sequence() || body.contains_sequence() || init_seq
     }
     BSequenceNext(_, _) | BSequenceCurrent(_, _) => true
+    BExportedAggregate(inner, _) => inner.contains_sequence()
+    BFinalize(inner, _) => inner.contains_sequence()
+    BCombine(left, right, _) =>
+      left.contains_sequence() || right.contains_sequence()
+    BToAggregateState(inner, _) => inner.contains_sequence()
     BColumn(_, _) | BLiteral(_, _) => false
     BUnary(_, inner, _) => inner.contains_sequence()
     BBinary(_, left, right, _) =>

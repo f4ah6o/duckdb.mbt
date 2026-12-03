@@ -243,6 +243,18 @@ pub(all) enum AggFunc {
   /// aggregate's own `ORDER BY` when one is written. Same order rules as `First`: the
   /// unordered answer is the input order's last row, and NULLs are not skipped.
   Last
+  /// combine_aggr(state [, multiplicities]): an aggregate over EXPORTED STATES that merges
+  /// them into one state. arg is the state expression and extra the multiplicity (BIGINT),
+  /// which repeats that row's state that many times; without it each state counts once.
+  ///
+  /// It is an aggregate rather than a scalar because its input is a COLUMN of states, one per
+  /// row -- the corpus's form combines a CTE's per-group states in a second query:
+  ///   WITH s AS (SELECT avg(x) EXPORT_STATE st FROM ...) SELECT finalize(combine_aggr(st, 200000000)) FROM s
+  /// DuckDB refuses a NESTED aggregate, so the state argument is always a plain expression
+  /// over one row's state. Measured on 2.0.1: a multiplicity of 0 answers the NULL state, a
+  /// negative one is "combine_aggr multiplicity must be non-negative", and the result type is
+  /// AGGREGATE_STATE of the same kind as the argument.
+  CombineAggr
 }
 
 ///|
@@ -454,6 +466,16 @@ pub(all) enum Expr {
     distinct~ : Bool,
     order_by~ : Array[OrderKey],
   )
+  /// An aggregate call marked EXPORT_STATE: its value is the aggregate's intermediate state
+  /// rather than its final answer, so finalize(state) recovers the answer and
+  /// combine_aggr/combine merge states from different row sets.
+  ///
+  /// Written POSTFIX, after the call's closing parenthesis and (when present) its FILTER clause:
+  /// sum(x) EXPORT_STATE, avg(x) FILTER (WHERE ...) EXPORT_STATE. DuckDB's parser accepts the
+  /// marker after ANY call and ignores it for a non-aggregate (upper(x) EXPORT_STATE is
+  /// accepted there), but this engine refuses a marker whose call is not an aggregate by name:
+  /// silently dropping it would make an expression mean something other than what it says.
+  ExportState(expr~ : Expr)
   /// A window call: `func(...) [FILTER (WHERE ...)] OVER (...)`.
   ///
   /// It is its own node rather than a flag on `Aggregate` because it changes what the

@@ -95,6 +95,7 @@ fn aggregate_sql_name(func : AggFunc) -> String {
     AggFunc::Histogram => "histogram"
     AggFunc::First => "first"
     AggFunc::Last => "last"
+    AggFunc::CombineAggr => "combine_aggr"
   }
 }
 
@@ -108,6 +109,7 @@ fn contains_window(expr : Expr) -> Bool {
     ScalarSubquery(..) => false
     UnpackStar(..) => false
     Lambda(body~, ..) => contains_window(body)
+    ExportState(expr~) => contains_window(expr)
     Window(..) => true
     Unary(operand~, ..) => contains_window(operand)
     Binary(left~, right~, ..) => contains_window(left) || contains_window(right)
@@ -202,6 +204,7 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
     UnpackStar(..) => expr
     // A lambda body is left untouched so a window inside it keeps its named refusal.
     Lambda(..) => expr
+    ExportState(expr~) => ExportState(expr=lift_window_expr(expr, found))
     Window(
       func~,
       arg~,
@@ -693,6 +696,7 @@ fn check_fill_type(ty : LogicalType, what : String) -> Unit raise EngineError {
     | Bignum
     | Uuid
     | Variant
+    | AggregateState(..)
     | List(_)
     | Array(_, _)
     | Struct(_)
@@ -1756,6 +1760,7 @@ fn expr_contains_aggregate_everywhere(expr : Expr) -> Bool {
     // refused by name in the binder.
     Lambda(..) => false
     Aggregate(..) => true
+    ExportState(expr~) => expr_contains_aggregate_everywhere(expr)
     Window(arg~, filter~, partition_by~, order_by~, offset~, default_value~, ..) =>
       option_has_aggregate(arg) ||
       option_has_aggregate(filter) ||
@@ -1836,6 +1841,7 @@ fn expr_has_column_outside_aggregate(expr : Expr) -> Bool {
     Column(..) => true
     // An aggregate's arguments are read before grouping, so they are not bound columns.
     Aggregate(..) => false
+    ExportState(expr~) => expr_has_column_outside_aggregate(expr)
     Window(arg~, filter~, partition_by~, order_by~, offset~, default_value~, ..) =>
       option_has_column_outside(arg) ||
       option_has_column_outside(filter) ||
@@ -2025,6 +2031,15 @@ fn collect_grouped_aggregates(expr : Expr, found : Array[Expr]) -> Unit {
     UnpackStar(..) => ()
     // A lambda is not part of the grouping: an aggregate inside one is refused by name.
     Lambda(..) => ()
+    // The WRAPPER is collected, not the call inside it: the stage's item then computes the
+    // state (execute_aggregate has an EXPORT_STATE arm), and substituting the expression finds
+    // this exact node again.
+    ExportState(..) =>
+      if !found
+        .iter()
+        .any(fn(existing) { select_exprs_equivalent(existing, expr) }) {
+        found.push(expr)
+      }
     Aggregate(arg~, extra~, order_by~, ..) => {
       if !found
         .iter()
@@ -2183,6 +2198,17 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
     UnpackStar(..) => expr
     // A lambda body is rebuilt by the binder, not by the grouped rewrite.
     Lambda(..) => expr
+    // An exported aggregate is a stage aggregate like any other: the collector records the
+    // EXPORT_STATE expression itself, so the match below finds it and the stage's item computes
+    // the state.
+    ExportState(..) => {
+      for j = 0; j < stage.aggregates.length(); j = j + 1 {
+        if select_exprs_equivalent(expr, stage.aggregates[j]) {
+          return Column(name=stage.aggregate_names[j], qualifier=None)
+        }
+      }
+      expr
+    }
     Aggregate(..) => {
       for j = 0; j < stage.aggregates.length(); j = j + 1 {
         if select_exprs_equivalent(expr, stage.aggregates[j]) {

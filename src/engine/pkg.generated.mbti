@@ -8,6 +8,14 @@ import {
 }
 
 // Values
+pub fn aggregate_kind_of_func(AggFunc) -> AggregateKind?
+
+pub fn aggregate_kind_of_name(String) -> AggregateKind?
+
+pub fn aggregate_state_type(AggregateKind, LogicalType, LogicalType) -> LogicalType
+
+pub fn aggregate_state_value(AggregateKind, Array[(String, Scalar)]) -> Scalar
+
 pub fn binary_result_type(BinaryOp, LogicalType, LogicalType) -> LogicalType raise EngineError
 
 pub fn bind_expr(Schema, Expr) -> BoundExpr raise EngineError
@@ -198,7 +206,21 @@ pub(all) enum AggFunc {
   Product
   First
   Last
+  CombineAggr
 }
+
+#derive(Eq, @debug.Debug)
+pub(all) enum AggregateKind {
+  Count
+  Sum
+  Avg
+  Min
+  Max
+  Fsum
+  Favg
+}
+pub fn AggregateKind::field_names(Self) -> Array[String]
+pub fn AggregateKind::name(Self) -> String
 
 #derive(Eq, @debug.Debug)
 pub(all) enum BinaryOp {
@@ -249,6 +271,10 @@ pub(all) enum BoundExpr {
   BSequenceCurrent(Sequence, LogicalType)
   BAggregate(AggFunc, BoundExpr?, BoundExpr?, Bool, Array[PlanSortKey], LogicalType)
   BHigherOrderList(HigherOrderKind, BoundExpr, Int32, BoundExpr, Array[Int32], BoundExpr?, LogicalType)
+  BExportedAggregate(BoundExpr, LogicalType)
+  BFinalize(BoundExpr, LogicalType)
+  BCombine(BoundExpr, BoundExpr, LogicalType)
+  BToAggregateState(BoundExpr, LogicalType)
 }
 pub fn BoundExpr::bound_type(Self) -> LogicalType
 
@@ -311,6 +337,7 @@ pub(all) enum ColumnData {
   List(Array[Array[Scalar]])
   Map(Array[Array[(Scalar, Scalar)]])
   Struct(Array[Array[Scalar]])
+  AggregateState(Array[Scalar])
   Variant(Array[Scalar])
 }
 
@@ -371,6 +398,7 @@ pub(all) enum Expr {
   StructLiteral(fields~ : Array[(String, Expr)])
   FieldAccess(expr~ : Expr, field~ : String)
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool, order_by~ : Array[OrderKey])
+  ExportState(expr~ : Expr)
   Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?, offset~ : Expr?, default_value~ : Expr?)
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
   Lambda(params~ : Array[String], body~ : Expr)
@@ -485,6 +513,7 @@ pub(all) enum LogicalType {
   Map(LogicalType, LogicalType)
   Tuple(Array[LogicalType])
   Variant
+  AggregateState(kind~ : AggregateKind, arg~ : LogicalType, result~ : LogicalType)
   Null
   Unknown
 }
@@ -597,6 +626,7 @@ pub(all) enum Scalar {
   Struct(Array[(String, Scalar)])
   Map(Array[(Scalar, Scalar)])
   Tuple(Array[Scalar])
+  AggregateState(kind~ : AggregateKind, fields~ : Array[(String, Scalar)])
   Variant(Scalar)
 }
 pub fn Scalar::decimal_of_text(String, Int32) -> Self

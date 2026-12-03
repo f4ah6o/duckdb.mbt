@@ -1187,6 +1187,13 @@ fn fmt_coerce(value : Scalar) -> FmtArg raise EngineError {
         feature="formatting a MAP value",
         detail="printf/format over a MAP are not implemented",
       )
+    // A state's printf argument kind is not pinned: DuckDB's formatting path has a rule per
+    // type, and the state type is internal. Refused by name rather than guessed.
+    AggregateState(..) =>
+      raise EngineError::NotSupported(
+        feature="formatting an AGGREGATE_STATE value",
+        detail="printf/format over an aggregate state are not implemented; the state's own text form is CAST(state AS VARCHAR)",
+      )
     Float(f) => FmtArgDouble(Float::to_double(f))
     Double(d) => FmtArgDouble(d)
     Decimal(_, _) =>

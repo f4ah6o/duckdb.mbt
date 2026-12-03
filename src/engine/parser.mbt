@@ -1429,6 +1429,38 @@ fn parse_insert(p : Parser) -> Statement {
 }
 
 ///|
+
+///|
+/// Parse one type name from TEXT, for the signature list to_aggregate_state takes.
+///
+/// The same parse_type the CAST target uses, so a spelling this engine accepts in a cast is a
+/// spelling it accepts here; anything left over after the type is a parse error rather than a
+/// silently ignored suffix.
+fn parse_type_text(text : String) -> LogicalType raise EngineError {
+  let tokens = match tokenize(text) {
+    Ok(tokens) => tokens
+    Err(error) => raise error
+  }
+  let chars : Array[Char] = []
+  for c in text {
+    chars.push(c)
+  }
+  let parser = Parser::new(tokens, chars)
+  let type_ = parse_type(parser)
+  match parser.err.val {
+    Some(error) => raise error
+    None => ()
+  }
+  if !parser.at_eof() {
+    raise EngineError::parse_at(
+      "unexpected text after a type name",
+      parser.peek().offset,
+    )
+  }
+  type_
+}
+
+///|
 fn parse_type(p : Parser) -> LogicalType {
   let mut logical_type = parse_base_type(p)
   // DuckDB spells a list type with a suffix: `INTEGER[]`, `DECIMAL(2,1)[]`, `INTEGER[][]`, and
@@ -3109,6 +3141,12 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
         ignore(p.bump())
         return parse_window_tail(p, parse_quantile_fn(p, lower))
       }
+      // combine_aggr(state [, multiplicities]) takes a SECOND argument that the generic
+      // aggregate path has no slot for, so it parses on its own path like arg_max.
+      if lower == "combine_aggr" && p.peek_at(1).kind == LParen {
+        ignore(p.bump())
+        return parse_window_tail(p, parse_combine_aggr(p))
+      }
       // An aggregate name is a CALL only when a `(` follows. Without this guard, adding a name
       // to the aggregate table would make a column of that name unreadable: DuckDB accepts
       // `select sum from t(sum)` and `select first from t(first)`, and a bare `sum` is a column
@@ -3645,6 +3683,29 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
   } else {
     None
   }
+  // EXPORT_STATE is POSTFIX, after the closing parenthesis and after FILTER (measured:
+  // sum(x) FILTER (WHERE x > 1) EXPORT_STATE is the accepted order). It marks the call whose
+  // value is the aggregate's intermediate state; the binder checks that the call really is an
+  // aggregate. DuckDB accepts the marker after any call and ignores it for a scalar, but
+  // dropping it silently is a different expression from the one written, so a non-aggregate
+  // call is refused by name in the binder.
+  let marked = if p.at_keyword("export_state") {
+    ignore(p.bump())
+    if p.at_keyword("over") && p.peek_at(1).kind == LParen {
+      p.fail(
+        EngineError::NotSupported(
+          feature="EXPORT_STATE with OVER",
+          detail="a window aggregate produces the aggregate's final value per frame; exporting its state would need one state per row and a combine across frames, which this engine does not implement",
+        ),
+      )
+      base
+    } else {
+      ExportState(expr=base)
+    }
+  } else {
+    base
+  }
+  let base = marked
   let has_over = p.at_keyword("over") && p.peek_at(1).kind == LParen
   if !has_over && p.at_keyword("over") {
     // `OVER w` names a WINDOW clause entry. It is a naming device, not a semantic one, and every
@@ -4461,6 +4522,38 @@ fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
 /// non-constant `k` too, and where the error can name the value rather than the token after it.
 /// `DISTINCT` is refused: counting distinct values would answer a different question than
 /// counting occurrences, and `approx_top_k(DISTINCT x, k)` reads like the latter.
+
+///|
+/// Parse combine_aggr(state) and combine_aggr(state, multiplicities).
+///
+/// The state stays arg and the multiplicity extra, which is the slot a two-argument aggregate
+/// already has (arg_max's key). DISTINCT is refused: it would ask which states are distinct,
+/// and a state is not a value this engine orders or hashes.
+fn parse_combine_aggr(p : Parser) -> Expr {
+  p.expect_kind(LParen, "(")
+  let distinct = p.eat_keyword("distinct")
+  if distinct {
+    p.fail(
+      EngineError::NotSupported(
+        feature="DISTINCT with combine_aggr",
+        detail="combine_aggr merges every state it is given; DISTINCT would need an equality on states that this engine does not define",
+      ),
+    )
+  }
+  let arg = parse_expr(p)
+  let extra : Expr? = if p.eat_kind(Comma) { Some(parse_expr(p)) } else { None }
+  let order_by = parse_aggregate_order_by(p)
+  p.expect_kind(RParen, ")")
+  Aggregate(
+    func=AggFunc::CombineAggr,
+    arg=Some(arg),
+    extra~,
+    distinct=false,
+    order_by~,
+  )
+}
+
+///|
 fn parse_approx_top_k(p : Parser) -> Expr {
   p.expect_kind(LParen, "(")
   let distinct = p.eat_keyword("distinct")

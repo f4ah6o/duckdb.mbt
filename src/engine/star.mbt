@@ -648,6 +648,8 @@ fn expand_unpack_star(
       raise EngineError::Binder(
         message="*COLUMNS not allowed at the root level, use COLUMNS instead",
       )
+    ExportState(expr~) =>
+      ExportState(expr=expand_unpack_star(names, types, origins, expr))
     Call(name~, args~, named~) => {
       let expanded : Array[Expr] = []
       for arg in args {
@@ -839,6 +841,7 @@ fn expr_has_unpack_star(expr : Expr) -> Bool {
         let (_, value) = entry
         expr_has_unpack_star(value)
       })
+    ExportState(expr~) => expr_has_unpack_star(expr)
     Unary(operand~, ..) => expr_has_unpack_star(operand)
     Binary(left~, right~, ..) =>
       expr_has_unpack_star(left) || expr_has_unpack_star(right)

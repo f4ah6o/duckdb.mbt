@@ -199,6 +199,7 @@ fn contains_unnest(expr : Expr) -> Bool {
     UnpackStar(..) => false
     Lambda(body~, ..) => contains_unnest(body)
     Unnest(_) => true
+    ExportState(expr~) => contains_unnest(expr)
     Call(args~, named~, ..) =>
       args.iter().any(fn(a) { contains_unnest(a) }) ||
       named
@@ -287,6 +288,7 @@ fn collect_unnest_exprs(expr : Expr, found : Array[Expr]) -> Unit {
         .any(fn(existing) { select_exprs_equivalent(existing, expr) }) {
         found.push(expr)
       }
+    ExportState(expr~) => collect_unnest_exprs(expr, found)
     Unary(operand~, ..) => collect_unnest_exprs(operand, found)
     Binary(left~, right~, ..) => {
       collect_unnest_exprs(left, found)
@@ -371,6 +373,8 @@ fn substitute_unnest_columns(
     UnpackStar(..) => expr
     Lambda(params~, body~) =>
       Lambda(params~, body=substitute_unnest_columns(body, bindings))
+    ExportState(expr~) =>
+      ExportState(expr=substitute_unnest_columns(expr, bindings))
     Unary(op~, operand~) =>
       Unary(op~, operand=substitute_unnest_columns(operand, bindings))
     Binary(op~, left~, right~) =>
@@ -1874,6 +1878,7 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
     Lambda(params~, body~) =>
       Lambda(params~, body=expr_without_qualifiers(body))
     Column(name~, ..) => Column(name~, qualifier=None)
+    ExportState(expr~) => ExportState(expr=expr_without_qualifiers(expr))
     Unary(op~, operand~) => Unary(op~, operand=expr_without_qualifiers(operand))
     Binary(op~, left~, right~) =>
       Binary(
@@ -2013,6 +2018,7 @@ fn expr_mentions_column(expr : Expr, name : String) -> Bool {
     // A lambda body can capture an outer column, so a mention there is a mention here.
     Lambda(body~, ..) => expr_mentions_column(body, name)
     Column(name=column_name, qualifier=None) => column_name.to_lower() == target
+    ExportState(expr~) => expr_mentions_column(expr, name)
     Unary(operand~, ..) => expr_mentions_column(operand, name)
     Binary(left~, right~, ..) =>
       expr_mentions_column(left, name) || expr_mentions_column(right, name)
@@ -2095,6 +2101,8 @@ fn substitute_select_aliases(
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     UnpackStar(..) => expr
+    ExportState(expr~) =>
+      ExportState(expr=substitute_select_aliases(expr, aliases))
     Lambda(params~, body~) =>
       Lambda(params~, body=substitute_select_aliases(body, aliases))
     Column(name~, qualifier=None) => {

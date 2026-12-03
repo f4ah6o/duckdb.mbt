@@ -52,6 +52,9 @@ fn variant_rank(value : Scalar) -> Int32 {
         TimeMicros | TimeNanos => 9
         TimeTzMicros => 10
       }
+    // Unreachable: casting an aggregate state to VARIANT is refused by name (cast_scalar), so
+    // no variant payload holds one. The arm keeps the match total rather than inventing a rank.
+    AggregateState(..) => 16
     Interval(_) => 11
     // Measured on 2.0.1: a TUPLE encodes as a VARIANT(ARRAY) -- ROW(1,2)::VARIANT equals
     // [1,2]::VARIANT and displays as [1, 2] -- so it shares the ARRAY rank. The encoder
@@ -422,6 +425,10 @@ fn variant_inner_type(value : Scalar) -> LogicalType {
     Struct(_) => Struct([])
     // Unreachable: MAP-to-VARIANT is refused by name, so this type is never observed.
     Map(_) => LogicalType::Map(Null, Null)
+    // Unreachable: aggregate-state-to-VARIANT is refused by name, so this type is never
+    // observed.
+    AggregateState(..) =>
+      AggregateState(kind=AggregateKind::Count, arg=Null, result=Null)
     Variant(_) => Variant
   }
 }
