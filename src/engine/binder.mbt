@@ -1192,6 +1192,17 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
     // produce a state, so the node binds for its TYPE here and is executed there; reaching
     // eval_bound with it is the aggregate-position refusal below.
     ExportState(expr~) => bind_export_state(schema, expr)
+    // An UNRESOLVED `OVER <name>` reaching the binder means the parser's WINDOW clause
+    // substitution did not run for this node (a path that builds a select without
+    // `resolve_named_windows_in_select`). Treating the node as an empty window would compute
+    // over every row instead of the named partition, so the reference is refused by name.
+    Window(window_ref=Some(named), ..) =>
+      raise EngineError::NotSupported(
+        feature="a named window",
+        detail="OVER " +
+          named.name +
+          " names a WINDOW clause entry that the parser did not substitute into this call; a named window is resolved while the select body is parsed, so this position is one the substitution does not reach",
+      )
     // A window call is computed over the whole relation, not per input row, so it cannot be
     // bound as a scalar over the row it appears in. The planner lifts every window out of a
     // select list before binding; reaching this node means the call sits somewhere the operator
@@ -3068,6 +3079,14 @@ fn coerce_pair(
       (Varchar, Enum(_)) => return (l, BCast(r, Varchar))
       _ => ()
     }
+    // The pairs `comparison_common_type` names compare after casting BOTH sides to their common
+    // type: the DATE / TIMESTAMP family compares at the finer resolution, and a LIST pair whose
+    // element types differ compares at the common element type (text absorbs the other side).
+    // Structs are deliberately not handled here -- their exact widening has its own rule below.
+    match comparison_common_type(lt, rt) {
+      Some(common) => return (BCast(l, common), BCast(r, common))
+      None => ()
+    }
   }
   // Two structs that differ only in a NULL field type compare after the narrower one adopts the
   // wider type. The cast changes no value (type_cast_is_exact), which is what makes the pair
@@ -3080,7 +3099,13 @@ fn coerce_pair(
       } else if type_cast_is_exact(rt, lt) {
         return (l, BCast(r, lt))
       } else {
-        return (l, r)
+        // Two structs of DIFFERENT shape compare by casting both to the union of their fields,
+        // which is DuckDB's common type for the pair (see `struct_comparison_union`). A field
+        // pair with types that do not unify has no union, and the result type refuses it.
+        return match comparison_common_type(lt, rt) {
+          Some(common) => (BCast(l, common), BCast(r, common))
+          None => (l, r)
+        }
       }
     _ => ()
   }

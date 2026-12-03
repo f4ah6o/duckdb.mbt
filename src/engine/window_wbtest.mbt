@@ -456,8 +456,6 @@ test "window: the unimplemented surface is refused by name" {
      "select arg from t1 where row_number() over (order by arg) = 1",
     // unnest changes the number of rows a window would read.
      "select unnest([1, 2]), row_number() over (order by arg) from t1",
-    // A named window (OVER w) is a naming device this engine does not parse.
-     "select row_number() over w from t1",
   ]
   for sql in refused {
     inspect(window_run(db, sql), content="ERROR[not_supported]")
@@ -1022,4 +1020,107 @@ test "window: the newly windowed aggregates keep the same frame rules" {
     ] {
     inspect(window_run(db, sql), content="ERROR[binder]")
   }
+}
+
+///|
+/// A `WINDOW w AS (...)` definition is a NAMING device: `OVER w` is exactly the clauses it
+/// abbreviates, and the parser substitutes them into the call.
+///
+/// Every expectation below is libduckdb 2.0.1's answer, measured never produced by this engine.
+test "window: a named WINDOW clause entry is the clauses it names" {
+  let db = Database::new()
+  ignore(window_run(db, "create table nw (i integer, k integer, v integer)"))
+  ignore(
+    window_run(db, "insert into nw values (1, 1, 10), (2, 1, 20), (3, 2, 30)"),
+  )
+  // The corpus shape: the definition carries the frame, the call carries the name.
+  inspect(
+    window_run(
+      db, "select i, sum(v) over w from nw window w as (partition by k order by i rows between unbounded preceding and unbounded following) order by i",
+    ),
+    content="1 | 30\n2 | 30\n3 | 30",
+  )
+  // Several definitions in one clause, each used once.
+  inspect(
+    window_run(
+      db, "select sum(v) over a, sum(v) over b from nw window a as (order by i rows between unbounded preceding and unbounded following), b as (partition by k) order by 1, 2",
+    ),
+    content="60 | 30\n60 | 30\n60 | 30",
+  )
+  // Inheritance: `w2` starts from `w` and adds the ORDER BY and frame `w` does not have.
+  inspect(
+    window_run(
+      db, "select i, sum(v) over w2 from nw window w as (partition by k), w2 as (w order by i rows between unbounded preceding and current row) order by i",
+    ),
+    content="1 | 10\n2 | 30\n3 | 30",
+  )
+  // The parenthesised spelling COPIES a definition and may add to it.
+  inspect(
+    window_run(
+      db, "select i, sum(v) over (w rows between unbounded preceding and current row) from nw window w as (order by i) order by i",
+    ),
+    content="1 | 10\n2 | 30\n3 | 60",
+  )
+  // Names are matched case-insensitively, as in DuckDB.
+  inspect(
+    window_run(
+      db, "select i, sum(v) over W from nw window w as (order by i rows between unbounded preceding and current row) order by i",
+    ),
+    content="1 | 10\n2 | 30\n3 | 60",
+  )
+  // A definition a query never uses is legal and changes nothing.
+  inspect(
+    window_run(db, "select 1 from nw window w as (order by i) limit 1"),
+    content="1",
+  )
+}
+
+///|
+/// The rules DuckDB states for a named window that cannot be resolved are Parser errors, and
+/// this engine reports the same rejection for the same reason.
+///
+/// Measured on 2.0.1: an unknown name is `window "w" does not exist`, a repeated definition is
+/// `window "w" is already defined`, a definition that COPIES one carrying a frame clause is
+/// `cannot copy window "w" because it has a frame clause` (even when nothing is written after the
+/// name), and a copy may not override the base's PARTITION BY or ORDER BY.
+test "window: an unresolvable named window is a parser error" {
+  let db = Database::new()
+  ignore(window_run(db, "create table nw (i integer, k integer, v integer)"))
+  ignore(
+    window_run(db, "insert into nw values (1, 1, 10), (2, 1, 20), (3, 2, 30)"),
+  )
+  let refused : Array[String] = [
+    // No WINDOW clause at all.
+    "select sum(v) over z from nw",
+    // A forward reference: definitions resolve left to right.
+     "select sum(v) over b from nw window b as (a order by i), a as (partition by k)",
+    // A repeated name.
+     "select 1 from nw window w as (order by i), w as (partition by k)",
+    // Copying a definition that carries a frame clause, with and without extra clauses.
+     "select sum(v) over (w) from nw window w as (order by i rows between 1 preceding and current row)",
+    "select sum(v) over (w rows between 1 preceding and current row) from nw window w as (order by i rows between 2 preceding and current row)",
+    "select sum(v) over z from nw window w as (order by i rows between 1 preceding and current row), z as (w)",
+    // Overriding a clause the base already has.
+     "select sum(v) over z from nw window w as (order by i), z as (w order by v)",
+    "select sum(v) over z from nw window w as (partition by k), z as (w partition by i)",
+  ]
+  for sql in refused {
+    inspect(window_run(db, sql), content="ERROR[parser]")
+  }
+}
+
+///|
+/// `favg` is a window aggregate too, over the same frame machinery as `fsum`.
+///
+/// Measured on 2.0.1: a compensated average and a compensated sum over the same
+/// whole-partition frame answer 0.33333333333333331 and 1, not the plain left-to-right sum
+/// (1e16 + 1.0 - 1e16 is 0 in DOUBLE arithmetic, which would give 0 and 0).
+test "window: favg is a window aggregate" {
+  let db = Database::new()
+  inspect(
+    window_run(
+      db, "select i, printf('%.17g', favg(v) over (order by i rows between unbounded preceding and unbounded following)), printf('%.17g', fsum(v) over (order by i rows between unbounded preceding and unbounded following)) from (values (1, 1e16::double), (2, 1.0), (3, -1e16::double)) t(i, v) order by i",
+    ),
+    content="1 | 0.33333333333333331 | 1\n2 | 0.33333333333333331 | 1\n3 | 0.33333333333333331 | 1",
+  )
 }

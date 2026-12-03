@@ -366,6 +366,7 @@ fn resolve_subquery_expr(
       frame~,
       offset~,
       default_value~,
+      window_ref~,
     ) => {
       let resolved_arg = match arg {
         Some(inner) => Some(resolve(inner))
@@ -404,6 +405,7 @@ fn resolve_subquery_expr(
         frame~,
         offset=resolved_offset,
         default_value=resolved_default,
+        window_ref~,
       )
     }
     SequenceCall(..) => expr

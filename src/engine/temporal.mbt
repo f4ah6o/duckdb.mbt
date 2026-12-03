@@ -84,6 +84,46 @@ fn is_temporal_type(t : LogicalType) -> Bool {
 }
 
 ///|
+/// The comparison resolution of a temporal type: 0 for DATE, then one step per timestamp unit,
+/// coarsest to finest.
+///
+/// Comparing two DIFFERENT temporal types is a cast to their common type in DuckDB, and for
+/// this family the common type is the FINER resolution (measured on 2.0.1: comparing
+/// `TIMESTAMP '2000-01-01 00:00:00'` with `TIMESTAMP_NS '...00.000000001'` keeps the
+/// nanosecond, so the microsecond side is the one that widens). `None` means the type is not in
+/// the comparable family this engine implements.
+fn temporal_comparison_rank(t : LogicalType) -> Int32? {
+  match t {
+    Date => Some(0)
+    TimestampS => Some(1)
+    TimestampMs => Some(2)
+    Timestamp => Some(3)
+    TimestampNs => Some(4)
+    _ => None
+  }
+}
+
+///|
+/// The type a DATE / TIMESTAMP / TIMESTAMP_S / TIMESTAMP_MS / TIMESTAMP_NS pair is compared AS:
+/// the finer of the two.
+///
+/// The family is deliberately the UTC-free one. A zone-aware type (TIMESTAMPTZ, TIMETZ) or a
+/// time of day (TIME) beside a DATE or a TIMESTAMP is NOT compared here: DuckDB has a rule for
+/// some of those pairs and none for others (`TIME < DATE` is a Binder error there, measured on
+/// 2.0.1), so the pairs this engine has not measured stay named refusals rather than guesses.
+fn temporal_comparison_type(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType? {
+  let left_rank = temporal_comparison_rank(left)
+  let right_rank = temporal_comparison_rank(right)
+  match (left_rank, right_rank) {
+    (Some(a), Some(b)) => if a >= b { Some(left) } else { Some(right) }
+    _ => None
+  }
+}
+
+///|
 /// Storage units per second for a temporal kind.
 fn temporal_per_second(kind : TemporalKind) -> Int64 {
   match kind {

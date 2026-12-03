@@ -222,6 +222,7 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
       frame~,
       offset~,
       default_value~,
+      ..
     ) => {
       found.push({
         func,
@@ -2442,6 +2443,7 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
       frame~,
       offset~,
       default_value~,
+      window_ref~,
     ) =>
       Window(
         func~,
@@ -2472,6 +2474,7 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
           Some(value) => Some(substitute_grouped_expr(value, stage))
           None => None
         },
+        window_ref~,
       )
     Literal(..) | Column(..) | SequenceCall(..) => expr
   }

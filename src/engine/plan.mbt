@@ -2321,6 +2321,7 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
       frame~,
       offset~,
       default_value~,
+      window_ref~,
     ) =>
       Window(
         func~,
@@ -2351,6 +2352,7 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
           Some(value) => Some(expr_without_qualifiers(value))
           None => None
         },
+        window_ref~,
       )
     Literal(..) | SequenceCall(..) => expr
   }
@@ -2580,6 +2582,7 @@ fn substitute_select_aliases(
       frame~,
       offset~,
       default_value~,
+      window_ref~,
     ) =>
       Window(
         func~,
@@ -2610,6 +2613,7 @@ fn substitute_select_aliases(
           Some(value) => Some(substitute_select_aliases(value, aliases))
           None => None
         },
+        window_ref~,
       )
     Literal(..) | Column(..) | SequenceCall(..) => expr
   }

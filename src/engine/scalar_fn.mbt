@@ -976,27 +976,32 @@ fn scalar_type_for_call(
         ">" => BinaryOp::Gt
         _ => BinaryOp::GtEq
       }
-      // Two pairs the operator path refuses for a real, separately measured reason are kept
-      // REFUSED here rather than turned into a binder error: DuckDB answers a struct comparison
-      // across different arities (the corpus records {'a':1,'b':2} < {'a':1} as true, which is
-      // not the positional rule this engine implements) and a DATE/TIMESTAMP comparison. A
-      // binder error would turn those steps into mismatches instead of named gaps.
-      match (arg_types[0], arg_types[1]) {
-        (Struct(_), Struct(_)) =>
-          if arg_types[0] != arg_types[1] {
-            raise EngineError::NotSupported(
-              feature="comparison function call over STRUCTs of different arity",
-              detail="DuckDB's cross-arity struct order is not the positional rule this engine implements",
-            )
+      // A pair with no common comparison type stays a NAMED refusal here, as it was before the
+      // struct-union and DATE/TIMESTAMP rules existed. The two families that keep one are
+      // exactly the two the operator path cannot decide: two structs whose field types do not
+      // unify, and two temporal types outside the DATE / TIMESTAMP family this engine has
+      // measured (a TIME beside a DATE, a zone-aware type beside a local one).
+      match comparison_common_type(arg_types[0], arg_types[1]) {
+        Some(_) => ()
+        None =>
+          match (arg_types[0], arg_types[1]) {
+            (Struct(_), Struct(_)) =>
+              if arg_types[0] != arg_types[1] {
+                raise EngineError::NotSupported(
+                  feature="comparison function call over STRUCTs of different arity",
+                  detail="DuckDB's cross-arity struct order is not the positional rule this engine implements",
+                )
+              }
+            _ => ()
           }
-        _ => ()
       }
       if is_temporal_type(arg_types[0]) &&
         is_temporal_type(arg_types[1]) &&
-        arg_types[0] != arg_types[1] {
+        arg_types[0] != arg_types[1] &&
+        comparison_common_type(arg_types[0], arg_types[1]) is None {
         raise EngineError::NotSupported(
           feature="comparison function call over different temporal types",
-          detail="DuckDB casts one temporal type to the other here; this engine has no cross-temporal comparison rule",
+          detail="DuckDB casts one temporal type to the other here; this engine has no cross-temporal comparison rule for this pair",
         )
       }
       binary_result_type(op, arg_types[0], arg_types[1])
@@ -1024,7 +1029,13 @@ fn scalar_type_for_call(
             arg_types[1] is Array(_, _)
           ) &&
           comparable(arg_types[0], arg_types[1])
-        if !list_family {
+        // A pair with a common comparison type is compared after the same cast the `=`/`!=`
+        // spellings use (`comparison_common_type`): `"IS NOT DISTINCT FROM"([1], ['1'])` is
+        // true in DuckDB because the two lists compare as text, exactly as `"="([1], ['1'])`
+        // is. `is_distinct_call_value` performs the cast on the values.
+        let needs_cast = comparison_common_type(arg_types[0], arg_types[1])
+          is Some(_)
+        if !list_family && !needs_cast {
           let list_beside_non_list = match (arg_types[0], arg_types[1]) {
             (List(_), other) => !(other is List(_) || other is Array(_, _))
             (other, List(_)) => !(other is List(_) || other is Array(_, _))
@@ -3501,6 +3512,60 @@ fn numeric_to_double(value : Scalar) -> Double? {
 }
 
 ///|
+/// The two `IS [NOT] DISTINCT FROM` argument VALUES after the pair's comparison cast.
+///
+/// The operator's binder path casts its operands with `coerce_pair`; this function spelling
+/// evaluates values, so it applies `comparison_common_type` itself. A pair with no common type is
+/// returned as written -- the type rule has already decided whether the pair is allowed.
+fn is_distinct_operands(
+  args : Array[Scalar],
+  arg_types : Array[LogicalType],
+) -> (Scalar, Scalar) raise EngineError {
+  if args.length() != 2 || arg_types.length() != 2 {
+    return (args[0], args[1])
+  }
+  match comparison_common_type(arg_types[0], arg_types[1]) {
+    Some(common) =>
+      (
+        cast_scalar(args[0], arg_types[0], common),
+        cast_scalar(args[1], arg_types[1], common),
+      )
+    None => (args[0], args[1])
+  }
+}
+
+///|
+/// Evaluate one quoted-function comparison, casting the operands the way the infix operator does.
+///
+/// The infix spelling is cast at BIND time by `coerce_pair`; `"="(a, b)` evaluates VALUES and has
+/// no bound expressions to rewrite, so the same `comparison_common_type` rule is applied to the
+/// values here. Without it a pair like a DATE and a TIMESTAMP would compare two different stored
+/// payloads -- a value no rule produced -- and a pair of structs with different shapes would
+/// compare positionally instead of by field name.
+///
+/// A pair with no common type is compared as written: the type rule has already decided that the
+/// pair is comparable without a cast (the alternative is a Binder error or a named refusal).
+fn comparison_call_value(
+  op : BinaryOp,
+  args : Array[Scalar],
+  arg_types : Array[LogicalType],
+) -> Scalar raise EngineError {
+  if args.length() != 2 || arg_types.length() != 2 {
+    return eval_binary_scalar(op, args[0], args[1], Boolean)
+  }
+  match comparison_common_type(arg_types[0], arg_types[1]) {
+    Some(common) =>
+      eval_binary_scalar(
+        op,
+        cast_scalar(args[0], arg_types[0], common),
+        cast_scalar(args[1], arg_types[1], common),
+        Boolean,
+      )
+    None => eval_binary_scalar(op, args[0], args[1], Boolean)
+  }
+}
+
+///|
 /// Apply a scalar function when the binder has already decided the result type.
 ///
 /// Most functions do not need it, but `equi_width_bins` produces a LIST whose element type is
@@ -3921,19 +3986,22 @@ fn scalar_apply_typed(
     "subtract" => eval_binary_scalar(Subtract, args[0], args[1], result_type)
     "multiply" => eval_binary_scalar(Multiply, args[0], args[1], result_type)
     // Comparison functions: the operator evaluator, so NULL propagation and the exact nested
-    // rules are shared with the infix spelling.
-    "=" | "==" => eval_binary_scalar(BinaryOp::Eq, args[0], args[1], Boolean)
-    "!=" | "<>" =>
-      eval_binary_scalar(BinaryOp::NotEq, args[0], args[1], Boolean)
-    "<" => eval_binary_scalar(BinaryOp::Lt, args[0], args[1], Boolean)
-    "<=" => eval_binary_scalar(BinaryOp::LtEq, args[0], args[1], Boolean)
-    ">" => eval_binary_scalar(BinaryOp::Gt, args[0], args[1], Boolean)
-    ">=" => eval_binary_scalar(BinaryOp::GtEq, args[0], args[1], Boolean)
+    // rules are shared with the infix spelling. The infix spelling is CAST at bind time
+    // (`coerce_pair`); this one evaluates VALUES, so it performs the same cast here from the
+    // bound argument types -- otherwise `"<="(DATE '...', TIMESTAMP '...')` would compare a DATE
+    // payload with a TIMESTAMP payload and answer a value no rule produced.
+    "=" | "==" => comparison_call_value(BinaryOp::Eq, args, arg_types)
+    "!=" | "<>" => comparison_call_value(BinaryOp::NotEq, args, arg_types)
+    "<" => comparison_call_value(BinaryOp::Lt, args, arg_types)
+    "<=" => comparison_call_value(BinaryOp::LtEq, args, arg_types)
+    ">" => comparison_call_value(BinaryOp::Gt, args, arg_types)
+    ">=" => comparison_call_value(BinaryOp::GtEq, args, arg_types)
     // IS [NOT] DISTINCT FROM is NULL-safe: two NULLs are not distinct, exactly one NULL is.
     "is distinct from" | "is not distinct from" => {
       let negated = name.to_lower() == "is not distinct from"
-      let a = args[0]
-      let b = args[1]
+      // The same value coercion the comparison operators use: a pair with a common type is
+      // cast first, so a list pair with different element types compares as text here too.
+      let (a, b) = is_distinct_operands(args, arg_types)
       let distinct = match (a, b) {
         (Null, Null) => false
         (Null, _) | (_, Null) => true

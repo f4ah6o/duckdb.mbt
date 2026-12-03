@@ -658,7 +658,8 @@ streaming -- stays independent.
 | percent_rank / cume_dist | yes | `(rank - 1) / (rows - 1)` and `(rows up to and including the peer group) / rows`, DOUBLE; a one-row partition answers 0 rather than dividing by zero. |
 | lag / lead | yes | the argument value `offset` rows away inside the partition (`offset` defaults to 1, is evaluated PER ROW, may be negative or NULL, and NULL answers NULL); outside it, the `default_value` cast to the argument's type, or NULL. BIGINT offset, argument-typed result. |
 | fill | yes | linear interpolation of NULLs between the surrounding non-NULL values, with the single ORDER BY value as x; both ends EXTRAPOLATE from the last two anchors, a NULL ordering value is not a coordinate, and the interpolated value converts back by the argument type's own rule (see below). |
-| Window aggregates | `count`, `sum`, `min`, `max`, `avg` | computed by the same `eval_aggregate` the grouped path uses, over the frame's row indices, so an empty frame gives COUNT 0 and SUM/MIN/MAX/AVG NULL. |
+| Window aggregates | `count`, `sum`, `min`, `max`, `avg`, `any_value`, `stddev_pop`, `product`, `fsum`, `favg` | computed by the same `eval_aggregate` the grouped path uses, over the frame's row indices, so an empty frame gives COUNT 0 and SUM/MIN/MAX/AVG NULL. `fsum`/`favg` keep the compensated (Kahan-Babuska-Neumaier) state per frame, so a window segment tree can be combined without losing the correction. |
+| Named windows | yes | `WINDOW w AS (...)` may appear after HAVING and may define several windows; `w2 AS (w ORDER BY i)` copies an earlier definition and may add the clauses it does not have (`w` is resolved left to right, case-insensitively). `OVER w` uses a definition as written and `OVER (w ...)` copies it. The parser substitutes the definition into the call, so a parsed statement is the one the writer would have got by writing the clauses out. DuckDB's copying rules are enforced as Parser errors: a framed definition cannot be copied at all, and a base's `PARTITION BY`/`ORDER BY` cannot be overridden. The clause's scope is the select list, as in DuckDB -- a name written in ORDER BY or in a nested query is `window "w" does not exist`. |
 
 **Refused by name, never guessed at** (all checked by tests, with the error category):
 
@@ -668,13 +669,25 @@ streaming -- stays independent.
 | `EXCLUDE GROUP`, `EXCLUDE TIES` | need peer groups for the same reason. |
 | a window aggregate with an `ORDER BY` but no explicit `ROWS` frame | DuckDB's default frame ends at the current row's PEER GROUP, which is the rule above. `OVER ()` -- no ORDER BY, so every row is a peer -- IS answered as the whole partition. |
 | `row_number`, `ntile`, `lag`/`lead` or `fill` with no `ORDER BY` | they step through (or interpolate along) an order, and without one it would be whatever the scan returned. |
-| `PARTITION BY`… is implemented; `OVER <name>` | a named window abbreviates clauses this engine already accepts written out; treating it as empty would compute over every row. |
 | `list`, `arg_max`, … over a window | not implemented as window functions; the refusal names the function. |
 | `DISTINCT` inside a window aggregate, `ORDER BY` inside a window aggregate, an aggregate inside one, a two-argument aggregate as one | each would add a second ordering or a second level of aggregation this operator does not have. |
 | `FILTER` on a plain aggregate (no `OVER`) | valid SQL, but the grouped aggregate path has no slot for it; the refusal says so instead of dropping the predicate. |
 | a window in WHERE, or beside `unnest` | a window is not a per-row scalar, and `unnest` changes the number of rows a window would read; the planner and the reference path use the same refusal. |
 | a window in GROUP BY | a group key is evaluated before any window exists over the groups; the binder refuses the node there by name. (A window in the SELECT list of a grouped query IS supported, over the grouped rows.) |
 | impossible frame bounds (`UNBOUNDED FOLLOWING` as a start, `1 FOLLOWING AND 1 PRECEDING`, …) | rejected at parse time with DuckDB's reading and the same Parser category. |
+
+**Named windows, measured.** `WINDOW` is a naming device, so the parser substitutes each
+definition into the `OVER` calls that name it and nothing downstream knows a name was written.
+The rules are DuckDB's own, checked on 2.0.1 and pinned by tests: definitions resolve left to
+right and match case-insensitively, `OVER w` uses a definition as written while `OVER (w ...)`
+copies it, a copied definition that carries a frame clause is the Parser error
+`cannot copy window "w" because it has a frame clause` (even with no extra clauses written), and
+a copy may only ADD the clauses the base does not have (`Cannot override ORDER BY clause of
+window "w"`). The clause's scope is the select list, as in DuckDB: a name written in ORDER BY or
+in a nested SELECT is `window "w" does not exist`. `favg` was added as a window aggregate
+alongside `fsum`; the corpus step named both.
+
+Measured: SQLLogicTest pass 8144 -> 8145, unsupported 393 -> 392, mismatch 0, skip unchanged.
 
 **Two visible differences from DuckDB, both deliberate.**
 
@@ -726,6 +739,40 @@ Measured: SQLLogicTest pass 2396 -> 2407, unsupported 191 -> 180, mismatch 0, sk
 The eleven steps are all of `group_by_all_window.test` (6), `test_group_by_error.test` (2) and
 the three `fill` steps in `test_hugeint_cast_from_floating_bounds.test`. `SUM` over HUGEINT had
 to be added for `sum(sum(v)) OVER ()`; it is exact, with a checked 128-bit add.
+
+### Comparing values whose types differ
+
+Three cross-type comparison rules were measured on 2.0.1 and are implemented; the coercion is
+decided in ONE place (`comparison_common_type` in `eval.mbt`), so the infix operator, the
+quoted-function spelling (`"="(a, b)`) and `IS [NOT] DISTINCT FROM` cannot disagree about what a
+pair means. The infix spelling is cast at bind time; the quoted-function spelling evaluates
+values and casts them from the bound argument types, because DuckDB would otherwise be told a
+DATE payload and a TIMESTAMP payload are the same kind of number.
+
+- **DATE / TIMESTAMP family.** The common type is the FINER unit: DATE < TIMESTAMP_S <
+  TIMESTAMP_MS < TIMESTAMP < TIMESTAMP_NS. `DATE '2000-01-02' = TIMESTAMP '2000-01-02 12:00:00'`
+  is false, and `DATE '2000-01-01' < TIMESTAMP '2000-01-01 00:00:00.000001'` is true -- casting
+  the other way would answer both differently. Two temporal types outside the family (TIME beside
+  a DATE, TIMESTAMPTZ beside a local instant) keep the named refusal in the quoted spelling and
+  the Binder rejection DuckDB reports for the infix one.
+- **STRUCTs of different shape.** The common type is the UNION of the two field lists, by NAME,
+  with the LEFT operand's fields first and a field only one side has becoming NULL; NULL sorts
+  after every non-NULL field, so `{'a':1,'b':2} < {'a':1}` is true (b is 2 vs NULL). The order
+  is observable: `{'a':0,'b':9} < {'b':5,'a':1}` is true because `a` is compared first.
+  A name-matched field pair whose TYPES differ still keeps the named refusal -- DuckDB widens
+  those with numeric-promotion and VARCHAR rules this engine has not measured.
+- **LISTs of different element types, for EQUALITY only.** A VARCHAR element absorbs the other
+  side and the lists compare as TEXT: `"="(['a'], [1])` is false, `"="([1], ['1'])` is true and
+  `"="([1], ['01'])` is false (a numeric comparison would answer that last one true). ORDERING
+  such a pair is DuckDB's own rejection ("Cannot compare values of type INTEGER[] and type
+  VARCHAR[] - an explicit cast is required"), which is a Binder error here too.
+
+What stays refused: the SCALAR spelling of the same idea (`1 = '1'`). DuckDB casts the text to
+the number there, including its Conversion error for a non-numeric string, and that rule is a
+different one from the list rule above -- it would need its own measurement.
+
+Measured: SQLLogicTest pass 8145 -> 8147, unsupported 392 -> 390, mismatch 0, skip unchanged.
+The two steps are the two comparison rows of `test_comparison_function_call_types.test`.
 
 ### `is_histogram_other_bin`: what the sentinel is
 

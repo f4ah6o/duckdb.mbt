@@ -765,6 +765,7 @@ fn expand_unpack_star(
       frame~,
       offset~,
       default_value~,
+      window_ref~,
     ) =>
       Window(
         func~,
@@ -793,6 +794,7 @@ fn expand_unpack_star(
           Some(value) => Some(expand_unpack_star(names, types, origins, value))
           None => None
         },
+        window_ref~,
       )
     Lambda(params~, body~) =>
       Lambda(params~, body=expand_unpack_star(names, types, origins, body))
