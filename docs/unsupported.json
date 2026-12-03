@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8402,
-    "pass": 7997,
+    "judged": 8436,
+    "pass": 8038,
     "mismatch": 0,
-    "unsupported": 405,
-    "skip": 2460
+    "unsupported": 398,
+    "skip": 2426
   },
   "rootCauses": [
     {
@@ -1080,47 +1080,6 @@
       ]
     },
     {
-      "feature": "scalar function: hash over VARIANT",
-      "casesUnlocked": 8,
-      "files": [
-        "hash_comparison_keys.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON hash(a.v) = hash(b.v) WHERE a.v <> b.v"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(DISTINCT v), count(DISTINCT hash(v)), count(DISTINCT hash(v, label = 'two')) FROM vals"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT list(label ORDER BY label), count(*) FROM vals GROUP BY hash(v) ORDER BY ALL"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash({'a': 1::TINYINT::VARIANT, 'b': 'x'}) = hash({'a': 1::BIGINT::VARIANT, 'b': 'x'}),        hash([1::TINYINT::VARIANT, NULL]) = hash([1.00::DECIMAL(5,2)::VARIANT, NULL]),        hash([1::UINTEGER::VARIANT, 2::INTEGER::VARIANT]::VARIANT[2]) = hash([1::BIGNUM::VARIANT, 2.0::DECIMAL(3,1)::VARIANT]::VARIANT[2])"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash({'a': 1::TINYINT, 'b': [2::SMALLINT]}::VARIANT) = hash({'b': [2::BIGINT], 'a': 1::INTEGER}::VARIANT),        hash({'a': 1}::VARIANT) = hash({'a': 2}::VARIANT)"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash(1::TINYINT::VARIANT, 'x') = hash(1::BIGINT::VARIANT, 'x'), hash(0, 'x', 1::TINYINT::VARIANT) = hash(0, 'x', 1::BIGINT::VARIANT)"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash(NULL::VARIANT) = hash(NULL), hash({'a': NULL::VARIANT}) = hash({'a': NULL::INTEGER})"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: trunc over a floating value",
       "casesUnlocked": 8,
       "files": [
@@ -1479,34 +1438,6 @@
       ]
     },
     {
-      "feature": "set operation with different column types",
-      "casesUnlocked": 4,
-      "files": [
-        "test_any_value.test",
-        "test_stddev.test",
-        "test_top_n_lists.test",
-        "unnest_table_function.test"
-      ],
-      "cases": [
-        {
-          "file": "test_any_value.test",
-          "sql": "CREATE TABLE five_complex AS  SELECT   1 AS i,   NULL::VARCHAR AS s,   NULL::BIGINT[] AS l,   NULL AS r         UNION ALL  SELECT   i::integer AS i,   i::VARCHAR AS s,   [i] AS l,   {'a': i} AS r  FROM range(1, 6, 1) t1(i)"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "CREATE TABLE inf_test AS SELECT 1.0/0.0 AS inf_col, 2.0 AS normal_col UNION ALL SELECT 2.0, 3.0;"
-        },
-        {
-          "file": "test_top_n_lists.test",
-          "sql": "CREATE TABLE tbl AS SELECT [i] l FROM range(1000) tbl(i) UNION ALL SELECT [NULL] l FROM range(3)"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "CREATE TABLE lists AS SELECT [1,2,3] l UNION ALL SELECT [4,5] UNION ALL SELECT [] UNION ALL SELECT [NULL] UNION ALL SELECT [7, 8];"
-        }
-      ]
-    },
-    {
       "feature": "statement: COPY",
       "casesUnlocked": 4,
       "files": [
@@ -1628,6 +1559,27 @@
       ]
     },
     {
+      "feature": "unnest() over a column of another FROM item (the LATERAL form)",
+      "casesUnlocked": 3,
+      "files": [
+        "unnest_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "unnest_table_function.test",
+          "sql": "SELECT u FROM lists, UNNEST(l) AS unnest(u) ORDER BY l, u;"
+        },
+        {
+          "file": "unnest_table_function.test",
+          "sql": "SELECT unnest FROM (SELECT ARRAY[1,2,3] AS x), UNNEST(x);"
+        },
+        {
+          "file": "unnest_table_function.test",
+          "sql": "SELECT b FROM (SELECT ARRAY[1,2,3] AS x), UNNEST(x) t(b);"
+        }
+      ]
+    },
+    {
       "feature": "window function mode",
       "casesUnlocked": 3,
       "files": [
@@ -1679,6 +1631,23 @@
         {
           "file": "format_large_precision.test",
           "sql": "SELECT format('{:.3f}', 1.5), printf('%.2f', 2.25), length(format('{:.{}f}', 1.5, 1000000))"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unexpected keyword 'SELECT' where an expression was expected",
+      "casesUnlocked": 2,
+      "files": [
+        "unnest_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "unnest_table_function.test",
+          "sql": "SELECT list_sort(array(  SELECT list_contains(b, ax)  FROM UNNEST(a) ta(ax) )) ab_intersect FROM tbl ORDER BY ALL;"
+        },
+        {
+          "file": "unnest_table_function.test",
+          "sql": "SELECT k, a, b,  list_sort(ARRAY(   SELECT DISTINCT ax    FROM UNNEST(a) ta(ax)    WHERE ax = any(b)    ORDER BY ALL  )) ab_intersect  FROM tbl  ORDER BY k;"
         }
       ]
     },
@@ -1803,24 +1772,6 @@
         {
           "file": "test_url_encode.test",
           "sql": "CHECKPOINT;"
-        }
-      ]
-    },
-    {
-      "feature": "unnest outside a top-level select-list item",
-      "casesUnlocked": 2,
-      "files": [
-        "recursive_unnest.test",
-        "unnest_group_by.test"
-      ],
-      "cases": [
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST(UNNEST([[1, 2, 3]]))"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT trim(unnest([' a ', 'b '])) AS tag ORDER BY tag"
         }
       ]
     },
@@ -2215,6 +2166,19 @@
       ]
     },
     {
+      "feature": "statement: DESCRIBE",
+      "casesUnlocked": 1,
+      "files": [
+        "test_stddev.test"
+      ],
+      "cases": [
+        {
+          "file": "test_stddev.test",
+          "sql": "SUMMARIZE inf_test;"
+        }
+      ]
+    },
+    {
       "feature": "SUMMARIZE",
       "casesUnlocked": 1,
       "files": [
@@ -2263,6 +2227,19 @@
         {
           "file": "test_sleep.test",
           "sql": "CREATE OR REPLACE TABLE sleep_nested_profiling AS SELECT * FROM read_json('{TEST_DIR}/sleep_nested_profiling.json')"
+        }
+      ]
+    },
+    {
+      "feature": "window function any_value",
+      "casesUnlocked": 1,
+      "files": [
+        "test_any_value.test"
+      ],
+      "cases": [
+        {
+          "file": "test_any_value.test",
+          "sql": "SELECT ANY_VALUE(i) OVER (PARTITION BY i) AS a FROM generate_series(1, 5) t(i) ORDER BY ALL"
         }
       ]
     },
