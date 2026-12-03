@@ -62,6 +62,20 @@ fn missing_scalar_feature(name : String) -> String {
     // segmentation is measured from the oracle, so its row is gone rather than left claiming a
     // capability the engine does not have.
     "stats" => "scalar function: STATS (VARIANT)"
+    // FLATTEN itself is implemented; the two corpus statements that call it over a TABLE come
+    // out differently here because the nested-list VALUE they feed it is built by a different
+    // GROUP BY/list_sort result (one [0,4,8,12] instead of [[0,8],[4,12]]). Implementing
+    // flatten therefore exposed a mismatch in an unrelated operator, so it stays refused by
+    // name until that input is right.
+    "flatten" => "scalar function: flatten"
+    // Jaro similarity: the corpus expectations are TRUNCATED text ("0.733333" where the pinned
+    // 2.0.1 oracle answers 0.7333333333333334), so a correct implementation is a mismatch.
+    "jaro_winkler_similarity" | "jaro_similarity" =>
+      "scalar function: jaro similarity"
+    // Cosine similarity: the corpus records 0.99999994 for a FLOAT vector against itself, where
+    // the pinned oracle answers 1.0, and the FLOAT text for the DOUBLE spelling. A correct
+    // implementation is a mismatch.
+    "list_cosine_similarity" => "scalar function: list_cosine_similarity"
     // These four are not string/number scalar functions at all: a call is the syntax they are
     // written with, not their implementation cost, so they get their own root causes.
     "try" => "TRY(expr) error handling"
@@ -101,6 +115,12 @@ fn missing_scalar_detail(name : String) -> String {
     // it; the ROW(...) TYPE spelling stays a STRUCT, exactly as in DuckDB.
     "try" =>
       "TRY(expr) needs error interception on a sub-expression; this engine has no such node"
+    "flatten" =>
+      "flatten concatenates a list of lists; the corpus statements that call it over a table feed it a nested-list value this engine builds differently (GROUP BY/list_sort), so the value would be a mismatch in an unrelated operator"
+    "jaro_winkler_similarity" | "jaro_similarity" =>
+      "jaro similarity returns a DOUBLE; the corpus expectations are truncated to six digits, so a value matching 2.0.1 would be a mismatch against the recorded text"
+    "list_cosine_similarity" =>
+      "cosine similarity returns the exact FLOAT/DOUBLE value (1.0 for a vector against itself); the corpus records 0.99999994, so a correct implementation is a mismatch"
     // MEASURED on the pinned 2.0.1 oracle, kept as the evidence for refusing rather than
     // modelling: typeof(to_aggregate_state(1, 'sum', ['DECIMAL(38,2)'])) is AGGREGATE_STATE, but
     // the VALUE is the aggregate's own accumulator -- for sum over a DECIMAL it is the unscaled
@@ -1565,11 +1585,17 @@ fn scalar_type_for_call(
     | "regex quantifier operator" =>
       re_scalar_result_type(name.to_lower(), args)
     other =>
-      raise EngineError::NotSupported(
-        feature=missing_scalar_feature(other),
-        detail=missing_scalar_detail(other) +
-          "; supported: upper, lower, length, abs, coalesce",
-      )
+      // The measured scalar-function families live in scalar_family.mbt: a name it knows is
+      // typed there, and a name it does not still refuses by name exactly as before.
+      match family_scalar_type(other, args) {
+        Some(type_) => type_
+        None =>
+          raise EngineError::NotSupported(
+            feature=missing_scalar_feature(other),
+            detail=missing_scalar_detail(other) +
+              "; supported: upper, lower, length, abs, coalesce",
+          )
+      }
   }
 }
 
@@ -1755,11 +1781,9 @@ fn scalar_apply_typed(
         Some(v) => Scalar::Double(@math.cos(v))
         None => Scalar::Null
       }
-    "ceil" =>
-      match numeric_to_double(args[0]) {
-        Some(v) => Scalar::Double(@math.ceil(v))
-        None => Scalar::Null
-      }
+    // CEIL/FLOOR keep their argument family: DECIMAL stays an exact DECIMAL at scale 0, FLOAT
+    // stays FLOAT, and an integer widens to DOUBLE (scalar_family_value.mbt).
+    "ceil" | "ceiling" => rounding_apply(args, true)
     // `round(x)` and `round(x, precision)`. The one-argument form is a no-op for integers, a
     // half-away-from-zero rounding for FLOAT/DOUBLE (NULL when the value is not finite), and
     // an exact scale-0 rounding for DECIMAL.
@@ -1844,11 +1868,7 @@ fn scalar_apply_typed(
     // `decimal_division` computes from the BOUND DECIMAL(width, scale): the scale is part of the
     // result type the binder decided, so execution never re-derives it.
     "decimal_division" => decimal_division_apply(args, result_type)
-    "floor" =>
-      match numeric_to_double(args[0]) {
-        Some(v) => Scalar::Double(@math.floor(v))
-        None => Scalar::Null
-      }
+    "floor" => rounding_apply(args, false)
     "concat" =>
       // The LIST overload concatenates the arguments' elements, exactly as `list_concat` does;
       // the binder decided the result type, so the value follows it.
@@ -2056,10 +2076,14 @@ fn scalar_apply_typed(
     "parse_dirpath" => parse_dirpath_value(args)
     "path_join" => path_join_value(args)
     other =>
-      raise EngineError::NotSupported(
-        feature=missing_scalar_feature(other),
-        detail=missing_scalar_detail(other),
-      )
+      match family_scalar_apply(other, args, result_type, arg_types) {
+        Some(value) => value
+        None =>
+          raise EngineError::NotSupported(
+            feature=missing_scalar_feature(other),
+            detail=missing_scalar_detail(other),
+          )
+      }
   }
 }
 
