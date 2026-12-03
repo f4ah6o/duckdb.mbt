@@ -657,11 +657,13 @@ test "count(), unquoted struct fields and label: expr" {
 }
 
 ///|
-/// CREATE TYPE stays REFUSED BY NAME (2 corpus steps): a half-implementation would answer a
-/// wrong value. A qualified star LEFT this list when #283 implemented it, so the shape DuckDB
-/// still rejects -- a star nested inside an expression -- replaces that assertion instead of
-/// being deleted; it is a binder error in DuckDB, and one here too.
-test "nested star is a binder error and CREATE TYPE is refused by name" {
+/// ENUM CREATE TYPE is implemented now, but a NON-ENUM user-defined type (DuckDB's alias/DISTINCT
+/// type) is still refused by name, because its casts have their own rules. The old assertion is
+/// moved to that still-refused form rather than deleted. A qualified star LEFT this list when
+/// #283 implemented it, so the shape DuckDB still rejects -- a star nested inside an expression
+/// -- replaces that assertion instead of being deleted; it is a binder error in DuckDB, and one
+/// here too.
+test "nested star is a binder error and a non-ENUM CREATE TYPE is refused by name" {
   let db = Database::new()
   inspect(
     grammar_refusal(db, "SELECT 1 + t1.*").contains(
@@ -670,9 +672,7 @@ test "nested star is a binder error and CREATE TYPE is refused by name" {
     content="true",
   )
   inspect(
-    grammar_refusal(db, "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')").contains(
-      "CREATE TYPE",
-    ),
+    grammar_refusal(db, "CREATE TYPE num AS INTEGER").contains("CREATE TYPE"),
     content="true",
   )
 }

@@ -174,6 +174,7 @@ pub fn Database::stream(
       self.regex_match_operator_full,
       default_order_descending=self.default_order_descending,
       max_expression_depth=self.max_expression_depth,
+      enum_types=self.enums,
     ) {
     Ok(parsed) => parsed
     Err(error) => return Err(error)

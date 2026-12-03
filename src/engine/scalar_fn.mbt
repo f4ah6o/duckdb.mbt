@@ -1012,18 +1012,46 @@ fn scalar_type_for_call(
             "'. You might need to add explicit type casts.",
         )
       }
-      // Mirrors the operator's binding: two different concrete types have no comparison coercion
-      // in this engine, so the call is refused by the same name instead of inventing one.
+      // The call obeys the operator's rule exactly. The one cross-type pair that rule accepts
+      // is the LIST family (see IsDistinct in the binder); a LIST beside a non-LIST is the
+      // oracle's own rejection (`Unimplemented type for cast`), and every other different pair
+      // stays a NAMED refusal so that a coercion DuckDB would perform is not reported as a
+      // rejection this engine never made.
       if arg_types[0] != arg_types[1] &&
         arg_types[0] != Null &&
         arg_types[1] != Null {
-        raise EngineError::NotSupported(
-          feature="IS DISTINCT FROM between different types",
-          detail=arg_types[0].sql_name() +
-            " and " +
-            arg_types[1].sql_name() +
-            " have no implemented comparison coercion",
-        )
+        let list_family = (
+            arg_types[0] is List(_) ||
+            arg_types[1] is List(_) ||
+            arg_types[0] is Array(_, _) ||
+            arg_types[1] is Array(_, _)
+          ) &&
+          comparable(arg_types[0], arg_types[1])
+        if !list_family {
+          let list_beside_non_list = match (arg_types[0], arg_types[1]) {
+            (List(_), other) => !(other is List(_) || other is Array(_, _))
+            (other, List(_)) => !(other is List(_) || other is Array(_, _))
+            (Array(_, _), other) => !(other is List(_) || other is Array(_, _))
+            (other, Array(_, _)) => !(other is List(_) || other is Array(_, _))
+            _ => false
+          }
+          if list_beside_non_list {
+            raise EngineError::Binder(
+              message="cannot compare " +
+                arg_types[0].sql_name() +
+                " with " +
+                arg_types[1].sql_name(),
+            )
+          } else {
+            raise EngineError::NotSupported(
+              feature="IS DISTINCT FROM between different types",
+              detail=arg_types[0].sql_name() +
+                " and " +
+                arg_types[1].sql_name() +
+                " have no implemented comparison coercion",
+            )
+          }
+        }
       }
       Boolean
     }
@@ -2234,8 +2262,12 @@ fn scalar_type_for_call(
             " takes exactly one LIST argument",
         )
       }
+      // An ARRAY is accepted too: DuckDB casts ARRAY to LIST implicitly for a function argument
+      // (measured on 2.0.1: list_unique([1,2,3]::INT[3]) is 3), and an ARRAY value is stored as a
+      // Scalar::List here, so the same count applies. A genuinely non-list argument stays the
+      // Binder error the oracle reports.
       match arg_types[0] {
-        List(_) | Null | Unknown => UBigInt
+        List(_) | Array(_, _) | Null | Unknown => UBigInt
         other =>
           raise EngineError::Binder(
             message="No function matches the given name and argument types '" +

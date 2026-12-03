@@ -332,3 +332,24 @@ test "decimal from a floating source: scaled in double, then rounded" {
     content="ERROR[conversion]",
   )
 }
+
+///|
+/// Narrowing a DECIMAL's scale rounds half AWAY FROM ZERO and only then range-checks, which is
+/// the rule the oracle reports (handoff 43-decimal-cast-rounding). Every value below was
+/// recorded from DuckDB 2.0.1.
+test "decimal text: a narrower scale rounds half away from zero, then range-checks" {
+  let db = Database::new()
+  inspect(
+    dt_run(db, "select 9.49::DECIMAL(1,0), -9.49::DECIMAL(1,0)"),
+    content="9 | -9",
+  )
+  inspect(
+    dt_run(
+      db, "select 0.25::DECIMAL(2,1), -0.15::DECIMAL(2,1), 2.5::DECIMAL(2,0), 123.456::DECIMAL(5,1)",
+    ),
+    content="0.3 | -0.2 | 3 | 123.5",
+  )
+  // 9.5 rounds to 10, which DECIMAL(1,0) cannot hold: the range check happens AFTER rounding.
+  inspect(dt_run(db, "select 9.5::DECIMAL(1,0)"), content="ERROR[conversion]")
+  inspect(dt_run(db, "select -9.5::DECIMAL(1,0)"), content="ERROR[conversion]")
+}

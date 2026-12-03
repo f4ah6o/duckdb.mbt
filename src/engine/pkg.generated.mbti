@@ -120,7 +120,7 @@ pub fn parse_numeric_literal(String) -> Result[(Scalar, LogicalType), EngineErro
 
 pub fn parse_sql(String) -> Result[Statement, EngineError]
 
-pub fn parse_sql_with(String, Bool, default_order_descending? : Bool, max_expression_depth? : Int32) -> Result[Statement, EngineError]
+pub fn parse_sql_with(String, Bool, default_order_descending? : Bool, max_expression_depth? : Int32, enum_types? : Array[EnumType]) -> Result[Statement, EngineError]
 
 pub fn parse_timestamp_literal(String) -> Int64?
 
@@ -370,6 +370,7 @@ pub(all) struct Database {
   mut recursive_frames : Array[(String, Relation)]
   mut macros : Array[Macro]
   mut expanding_views : Array[String]
+  mut enums : Array[EnumType]
 }
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
@@ -386,6 +387,11 @@ pub(all) struct EngineConfig {
 }
 pub fn EngineConfig::default() -> Self
 pub fn EngineConfig::validate(Self) -> Result[Unit, String]
+
+pub(all) struct EnumType {
+  name : String
+  labels : Array[String]
+}
 
 #derive(Eq)
 pub(all) enum ErrorCategory {
@@ -535,6 +541,7 @@ pub(all) enum LogicalType {
   Tuple(Array[LogicalType])
   Variant
   AggregateState(kind~ : AggregateKind, arg~ : LogicalType, result~ : LogicalType)
+  Enum(labels~ : Array[String])
   Null
   Unknown
 }
@@ -583,6 +590,7 @@ pub(all) struct Parser {
   expr_nesting : @ref.Ref[Int32]
   recursive_scope : Array[String]
   mut recursive_refs : Int32
+  enum_types : Array[EnumType]
 }
 
 pub(all) enum PhysicalPlan {
@@ -673,6 +681,7 @@ pub(all) enum Scalar {
   Map(Array[(Scalar, Scalar)])
   Tuple(Array[Scalar])
   AggregateState(kind~ : AggregateKind, fields~ : Array[(String, Scalar)])
+  Enum(labels~ : Array[String], index~ : Int32)
   Variant(Scalar)
 }
 pub fn Scalar::decimal_of_text(String, Int32) -> Self
@@ -757,7 +766,10 @@ pub(all) enum Statement {
   DropTable(name~ : String, if_exists~ : Bool)
   DropView(name~ : String, if_exists~ : Bool)
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
+  Update(table~ : String, table_alias~ : String?, assignments~ : Array[(String, Expr)], from~ : FromSource?, where_~ : Expr?)
+  Delete(table~ : String, where_~ : Expr?)
   CreateSequence(name~ : String)
+  CreateEnum(name~ : String, labels~ : Array[String], or_replace~ : Bool)
   Set(name~ : String, value~ : Expr)
   Pragma(name~ : String, value~ : Expr?)
   Reset(name~ : String)

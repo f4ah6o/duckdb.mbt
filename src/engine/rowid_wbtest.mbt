@@ -6,10 +6,10 @@
 /// `coalesce(rowid + i, rowid)` would answer a different value for the same stored row on the
 /// next scan. These tests hold the storage model to the oracle's rule instead.
 ///
-/// DELETE and UPDATE are not implemented as statements yet, so the two tests below perform the
-/// same mutation those statements will perform, directly on the storage the statements will use.
-/// That pins the model now: the statements can only be added on top of it, and a scan counter
-/// cannot be substituted for the stored identity without failing these tests.
+/// DELETE and UPDATE now exist as statements, and the storage-level tests below still perform the
+/// same mutation directly so the model is pinned independently of the parser and the join path.
+/// The statement-level tests that follow them drive the real statements: a failed statement must
+/// leave the table unchanged, and a successful one must keep every survivor's identity.
 test "rowid: zero-based insertion identity, one space per table" {
   let db = Database::new()
   ignore(run(db, "create table t (id integer, v varchar)"))
@@ -242,4 +242,118 @@ test "rowid: the streaming path reports the stored identity" {
     }
   }
   inspect(rows.join(" ; "), content="0|10 ; 1|20 ; 2|30")
+}
+
+///|
+/// The DELETE statement removes a row and its identity together, and reports the number of rows
+/// it matched, like the oracle's `Count` row.
+test "rowid: DELETE statement keeps the surviving identities" {
+  let db = Database::new()
+  ignore(run(db, "create table t (id integer, v varchar)"))
+  ignore(run(db, "insert into t values (10, 'a'), (20, 'b'), (30, 'c')"))
+  inspect(text_of(run(db, "delete from t where id = 20")), content="1")
+  inspect(
+    text_of(run(db, "select rowid, id, v from t order by rowid")),
+    content="0|10|a ; 2|30|c",
+  )
+  // The freed identity 1 is never handed out again.
+  ignore(run(db, "insert into t values (40, 'd')"))
+  inspect(
+    text_of(run(db, "select rowid, id from t order by rowid")),
+    content="0|10 ; 2|30 ; 3|40",
+  )
+  // DELETE with no WHERE removes every row and reports the count; the counter does not rewind,
+  // so the next insert continues after the last identity ever given out.
+  inspect(text_of(run(db, "delete from t")), content="3")
+  inspect(text_of(run(db, "select * from t")), content="")
+  ignore(run(db, "insert into t values (9, 'z')"))
+  inspect(text_of(run(db, "select rowid, id from t")), content="4|9")
+}
+
+///|
+/// UPDATE keeps the identity of every row it rewrites and evaluates every right-hand side
+/// against the OLD row, so `SET a = b, b = a` swaps the pair.
+test "rowid: UPDATE statement keeps the identity and reads old values" {
+  let db = Database::new()
+  ignore(run(db, "create table s (a integer, b integer)"))
+  ignore(run(db, "insert into s values (1, 2)"))
+  inspect(text_of(run(db, "update s set a = b, b = a")), content="1")
+  inspect(text_of(run(db, "select rowid, a, b from s")), content="0|2|1")
+  // A value expression that fails on a LATER row leaves the whole table unchanged: every new
+  // row is staged and cast before anything is written.
+  ignore(run(db, "create table n (i integer)"))
+  ignore(run(db, "insert into n values (1), (2), (3)"))
+  match
+    db.execute("update n set i = case when i = 3 then 2147483648 else i end") {
+    Ok(_) =>
+      fail("an assignment that does not fit INTEGER must abort the statement")
+    Err(_) => ()
+  }
+  inspect(
+    text_of(run(db, "select rowid, i from n order by rowid")),
+    content="0|1 ; 1|2 ; 2|3",
+  )
+}
+
+///|
+/// A failed predicate aborts a DELETE before any row is removed.
+test "rowid: a failing DELETE changes nothing" {
+  let db = Database::new()
+  ignore(run(db, "create table n (i integer)"))
+  ignore(run(db, "insert into n values (1), (2), (3)"))
+  match db.execute("delete from n where cast('x' as integer) = i") {
+    Ok(_) => fail("a predicate that cannot convert must abort the statement")
+    Err(_) => ()
+  }
+  inspect(
+    text_of(run(db, "select rowid, i from n order by rowid")),
+    content="0|1 ; 1|2 ; 2|3",
+  )
+}
+
+///|
+/// `rowid` is assignable only when a real column of that name exists. The hidden identity is
+/// not a column of the table, so assigning it is the Binder error the oracle reports.
+test "rowid: UPDATE cannot assign the hidden identity" {
+  let db = Database::new()
+  ignore(run(db, "create table a (i integer)"))
+  ignore(run(db, "insert into a values (42), (44)"))
+  match db.execute("update a set rowid = 5") {
+    Ok(_) => fail("the hidden row identity must not be assignable")
+    Err(error) => inspect(error.category() is Binder, content="true")
+  }
+  ignore(run(db, "create table b (rowid integer)"))
+  ignore(run(db, "insert into b values (42), (22)"))
+  inspect(text_of(run(db, "update b set rowid = 5")), content="2")
+  inspect(text_of(run(db, "select * from b")), content="5 ; 5")
+}
+
+///|
+/// `UPDATE ... FROM` pairs the target with each source row. An agreeing pair set is applied
+/// once; a disagreeing one is refused by name rather than given an invented choice.
+test "rowid: UPDATE FROM matches the corpus cross product" {
+  let db = Database::new()
+  ignore(run(db, "create table lists (id integer, i integer[])"))
+  ignore(
+    run(db, "insert into lists values (1, [1, 2, 3]), (2, [4, 5]), (3, [NULL])"),
+  )
+  inspect(
+    text_of(
+      run(db, "update lists set i = [5, 6, 7] from lists l2 where lists.id = 1"),
+    ),
+    content="1",
+  )
+  inspect(
+    text_of(run(db, "select * from lists order by id")),
+    content="1|[5, 6, 7] ; 2|[4, 5] ; 3|[NULL]",
+  )
+  ignore(run(db, "create table s (id integer, v varchar)"))
+  ignore(run(db, "insert into s values (10, 'x'), (10, 'y')"))
+  ignore(run(db, "create table t (id integer, v varchar)"))
+  ignore(run(db, "insert into t values (10, 'a')"))
+  match db.execute("update t set v = s.v from s where t.id = s.id") {
+    Ok(_) =>
+      fail("two source rows with different values have no documented rule")
+    Err(error) => inspect(error.category() is NotSupported, content="true")
+  }
 }
