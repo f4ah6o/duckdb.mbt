@@ -8,6 +8,9 @@
 pub(all) struct WindowCall {
   func : WindowFunc
   arg : Expr?
+  /// `regr_count(x, y)`'s SECOND argument, when written. It is evaluated per input row as the
+  /// frame aggregate's `key` column, exactly as the grouped aggregate path uses it.
+  extra : Expr?
   filter : Expr?
   partition_by : Array[Expr]
   order_by : Array[OrderKey]
@@ -27,6 +30,9 @@ pub(all) struct WindowCall {
 pub(all) struct WindowSpec {
   func : WindowFunc
   arg : BoundExpr?
+  /// The bound form of `WindowCall::extra`: the second value of a two-argument aggregate
+  /// (`regr_count`'s pair), read per frame row by the aggregate executor.
+  extra : BoundExpr?
   filter : BoundExpr?
   /// The expressions that decide which rows share a window. Empty means one window over the
   /// whole input, which is the same code path with one partition.
@@ -218,6 +224,7 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
       partition_by~,
       order_by~,
@@ -229,6 +236,7 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
       found.push({
         func,
         arg,
+        extra,
         filter,
         partition_by,
         order_by,
@@ -412,6 +420,7 @@ fn bind_window(
       {
         func: WindowFunc::RowNumber,
         arg: None,
+        extra: None,
         filter: None,
         partition_by,
         order_by,
@@ -455,6 +464,7 @@ fn bind_window(
       {
         func: WindowFunc::Ntile,
         arg: Some(bound_arg),
+        extra: None,
         filter: None,
         partition_by,
         order_by,
@@ -504,6 +514,7 @@ fn bind_window(
       {
         func: call.func,
         arg: Some(bound_arg),
+        extra: None,
         filter: None,
         partition_by,
         order_by,
@@ -535,6 +546,7 @@ fn bind_window(
       {
         func: WindowFunc::Fill,
         arg: Some(bound_arg),
+        extra: None,
         filter: None,
         partition_by,
         order_by,
@@ -559,6 +571,30 @@ fn bind_window(
           feature="lttb in a window",
           detail="lttb downsamples the points of a whole group and needs both axes of each point; the window frame executor carries one argument column per frame, so the second axis has no value here",
         )
+      }
+      // `regr_count(x, y)` is the one two-argument aggregate whose window form this engine
+      // implements. Its pair's second value is `extra`, evaluated per input row exactly as the
+      // grouped path's key column. Only the WHOLE-PARTITION default frame is measured (2.0.1 over
+      // the corpus's aggr table: every row of a partition answers the same count of rows whose
+      // both arguments are non-NULL), so an ORDER BY or a written frame keeps a NAMED refusal
+      // instead of answering an interval whose pair selection has not been derived.
+      let bound_extra = match call.extra {
+        Some(inner) => {
+          if func != AggFunc::RegrCount {
+            raise EngineError::NotSupported(
+              feature="a two-argument aggregate as a window function",
+              detail="only the one-argument aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/list are implemented over a window",
+            )
+          }
+          if order_by.length() > 0 || call.frame is Some(_) {
+            raise EngineError::NotSupported(
+              feature="a two-argument aggregate over an ordered or framed window",
+              detail="regr_count(x, y) is answered only over the whole-partition default frame; an ORDER BY or a written frame changes which pairs a row's frame holds, and that rule is not implemented here",
+            )
+          }
+          Some(bind_expr(schema, inner))
+        }
+        None => None
       }
       // A window aggregate with an ORDER BY gets DuckDB's default frame:
       // RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, whose END is the end of the current
@@ -626,6 +662,10 @@ fn bind_window(
         Some(bound) => check_aggregate_argument_type(func, bound.bound_type())
         None => ()
       }
+      match bound_extra {
+        Some(bound) => check_aggregate_argument_type(func, bound.bound_type())
+        None => ()
+      }
       let bound_filter = match call.filter {
         Some(predicate) => {
           let bound = bind_expr(schema, predicate)
@@ -650,6 +690,7 @@ fn bind_window(
       {
         func: WindowFunc::FrameAggregate(func),
         arg: bound_arg,
+        extra: bound_extra,
         filter: bound_filter,
         partition_by,
         order_by,
@@ -728,6 +769,7 @@ fn bind_rank_window(
   {
     func: call.func,
     arg: None,
+    extra: None,
     filter: None,
     partition_by,
     order_by,
@@ -1640,6 +1682,12 @@ fn compute_window_column(
     Some(bound) => Some(eval_bound(rel, bound))
     None => None
   }
+  // A two-argument frame aggregate's second value, evaluated once for the whole relation like
+  // the first: the frame selects ROWS, and both columns are read at those rows.
+  let extra_argument = match spec.extra {
+    Some(bound) => Some(eval_bound(rel, bound))
+    None => None
+  }
   // The ordering keys are needed as COLUMNS only by the functions whose answer depends on
   // their values: the ranking family (peer groups), fill (the interpolation coordinate), and a
   // RANGE frame aggregate, whose frame END is the current row's peer group.
@@ -1808,7 +1856,7 @@ fn compute_window_column(
           )
           values[row] = eval_aggregate(
             argument,
-            None,
+            extra_argument,
             func,
             frame_row_indices,
             frame_row_indices.length(),
@@ -2241,6 +2289,17 @@ fn validate_group_keys(
         message="GROUP BY clause cannot contain aggregates",
       )
     }
+    // A window in a group key is DuckDB's rejection, not a missing feature: measured on the
+    // pinned 2.0.1 oracle, `GROUP BY unnest([row_number() OVER ()])` is the Binder error
+    // "GROUP BY clause cannot contain window functions!" (the corpus's `statement error` step
+    // in unnest_group_by.test). The grouped-with-unnest planner already raises this; the plain
+    // grouped path left the window to `bind_expr`, whose refusal is NOT_SUPPORTED and would
+    // report a query error as an unimplemented capability.
+    if contains_window(group) {
+      raise EngineError::Binder(
+        message="GROUP BY clause cannot contain window functions",
+      )
+    }
     match group {
       Column(name~, ..) =>
         if name.to_lower() == "default" {
@@ -2550,6 +2609,7 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
       partition_by~,
       order_by~,
@@ -2561,6 +2621,10 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
       Window(
         func~,
         arg=match arg {
+          Some(value) => Some(substitute_grouped_expr(value, stage))
+          None => None
+        },
+        extra=match extra {
           Some(value) => Some(substitute_grouped_expr(value, stage))
           None => None
         },
@@ -2602,6 +2666,10 @@ fn substitute_grouped_call(
   {
     func: call.func,
     arg: match call.arg {
+      Some(value) => Some(substitute_grouped_expr(value, stage))
+      None => None
+    },
+    extra: match call.extra {
       Some(value) => Some(substitute_grouped_expr(value, stage))
       None => None
     },

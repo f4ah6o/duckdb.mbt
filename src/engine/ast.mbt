@@ -548,6 +548,12 @@ pub(all) enum Expr {
   Window(
     func~ : WindowFunc,
     arg~ : Expr?,
+    /// `regr_count(x, y)`'s SECOND argument. The window executor evaluates it per row as the
+    /// aggregate's `key` column, exactly as the grouped path does, so it stays an expression on
+    /// the node like `arg`. `None` for every window function that takes one argument, and the
+    /// parser only fills it for the two-argument aggregates whose window form this engine
+    /// implements.
+    extra~ : Expr?,
     filter~ : Expr?,
     partition_by~ : Array[Expr],
     order_by~ : Array[OrderKey],

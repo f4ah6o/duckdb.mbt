@@ -161,6 +161,7 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
       partition_by~,
       order_by~,
@@ -170,6 +171,10 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
       window_ref~,
     ) => {
       let resolved_arg = match arg {
+        Some(inner) => Some(resolve_sequence_expr(db, inner))
+        None => None
+      }
+      let resolved_extra = match extra {
         Some(inner) => Some(resolve_sequence_expr(db, inner))
         None => None
       }
@@ -200,6 +205,7 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
       Window(
         func~,
         arg=resolved_arg,
+        extra=resolved_extra,
         filter=resolved_filter,
         partition_by=resolved_partition,
         order_by=resolved_order,

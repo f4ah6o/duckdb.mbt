@@ -2387,6 +2387,7 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
       partition_by~,
       order_by~,
@@ -2398,6 +2399,10 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
       Window(
         func~,
         arg=match arg {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
+        extra=match extra {
           Some(value) => Some(expr_without_qualifiers(value))
           None => None
         },
@@ -2650,6 +2655,7 @@ fn substitute_select_aliases(
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
       partition_by~,
       order_by~,
@@ -2661,6 +2667,10 @@ fn substitute_select_aliases(
       Window(
         func~,
         arg=match arg {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
+        extra=match extra {
           Some(value) => Some(substitute_select_aliases(value, aliases))
           None => None
         },

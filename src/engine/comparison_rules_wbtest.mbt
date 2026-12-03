@@ -208,3 +208,73 @@ test "comparison: the quoted-function call rows from the corpus" {
     content="true | true | false | true",
   )
 }
+
+///|
+/// A TUPLE's identity is POSITIONAL, with the same nested NULL rule a STRUCT's fields follow.
+///
+/// Every expectation was measured on the pinned 2.0.1 oracle, never produced by this engine:
+/// `(1::TINYINT::VARIANT, 'x') IS NOT DISTINCT FROM (1::BIGINT::VARIANT, 'x')` is true (the
+/// variant numbers compare equal), a differing text position is false, `ROW(1, NULL)` is equal to
+/// itself, and two tuples of different arity are DuckDB's own type error rather than a value.
+/// The last pair is REFUSED here by name: this engine's binder does not coerce different tuple
+/// types, so it stays a named refusal instead of a guessed answer.
+test "comparison: tuple equality is positional" {
+  let db = Database::new()
+  let cases : Array[(String, String)] = [
+    (
+      "SELECT (1::TINYINT::VARIANT, 'x') IS NOT DISTINCT FROM (1::BIGINT::VARIANT, 'x')",
+      "true",
+    ),
+    (
+      "SELECT (1::TINYINT::VARIANT, 'x') IS NOT DISTINCT FROM (1::TINYINT::VARIANT, 'y')",
+      "false",
+    ),
+    ("SELECT ROW(1, 2) IS NOT DISTINCT FROM ROW(1, 2)", "true"),
+    ("SELECT ROW(1, 2) IS NOT DISTINCT FROM ROW(1, 3)", "false"),
+    ("SELECT ROW(1, NULL) IS NOT DISTINCT FROM ROW(1, NULL)", "true"),
+    // A NULL position makes the whole TUPLE value NULL, and a NULL value is not distinct from
+    // itself; the nested NULL rule above is about positions, not the top-level value.
+    (
+      "SELECT NULL::ROW(i INTEGER) IS NOT DISTINCT FROM NULL::ROW(i INTEGER)", "true",
+    ),
+  ]
+  for entry in cases {
+    let (sql, expected) = entry
+    inspect(cmp_rule_run(db, sql), content=expected)
+  }
+  inspect(
+    cmp_rule_run(db, "SELECT ROW(1, 2) IS NOT DISTINCT FROM ROW(1)"),
+    content="ERROR[not_supported]",
+  )
+}
+
+///|
+/// The nested-container equality of `hash_comparison_keys.test`, which is what the corpus names.
+///
+/// The table's `l` is a VARIANT[], `s` a STRUCT whose fields are VARIANT and VARIANT[], and `r` a
+/// TUPLE(VARIANT, VARCHAR); the join's three `IS NOT DISTINCT FROM` comparisons reach
+/// `values_identical` with a runtime TUPLE on both sides, which used to fall into the named
+/// refusal. The expectations (12 matching row pairs and 0 pairs that the hash disagrees about)
+/// are the corpus file's own, and the equality rule each position obeys was measured on the
+/// pinned 2.0.1 oracle in the test above.
+test "comparison: the nested-container equality of hash_comparison_keys" {
+  let db = Database::new()
+  inspect(
+    cmp_rule_run(
+      db, "CREATE TABLE nested AS SELECT * FROM (VALUES (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x')), (2, [1.00::DECIMAL(5,2)::VARIANT, NULL], {'a': 1::BIGINT::VARIANT, 'b': [2.0::DECIMAL(3,1)::VARIANT]}, (1::BIGNUM::VARIANT, 'x')), (3, [], {'a': NULL, 'b': []}, (NULL, NULL)), (4, [], {'a': NULL, 'b': []}, (NULL, NULL)), (5, NULL, NULL, NULL), (6, NULL, NULL, NULL)) t(id, l, s, r)",
+    ),
+    content="(no rows)",
+  )
+  inspect(
+    cmp_rule_run(
+      db, "SELECT count(*) FROM nested a JOIN nested b ON a.l IS NOT DISTINCT FROM b.l AND a.s IS NOT DISTINCT FROM b.s AND a.r IS NOT DISTINCT FROM b.r",
+    ),
+    content="12",
+  )
+  inspect(
+    cmp_rule_run(
+      db, "SELECT count(*) FROM nested a JOIN nested b ON a.l IS NOT DISTINCT FROM b.l AND a.s IS NOT DISTINCT FROM b.s AND a.r IS NOT DISTINCT FROM b.r WHERE hash(a.l, a.s, a.r) <> hash(b.l, b.s, b.r)",
+    ),
+    content="0",
+  )
+}

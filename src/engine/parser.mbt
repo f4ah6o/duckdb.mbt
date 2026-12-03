@@ -1501,6 +1501,7 @@ fn resolve_named_windows_expr(
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
       partition_by~,
       order_by~,
@@ -1510,6 +1511,10 @@ fn resolve_named_windows_expr(
       window_ref~,
     ) => {
       let resolved_arg = match arg {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_extra = match extra {
         Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
         None => None
       }
@@ -1572,6 +1577,7 @@ fn resolve_named_windows_expr(
       Window(
         func~,
         arg=resolved_arg,
+        extra=resolved_extra,
         filter=resolved_filter,
         partition_by=final_partition,
         order_by=final_order,
@@ -3536,35 +3542,35 @@ fn parse_unqualified_base_type(p : Parser, word : String) -> LogicalType {
             }
             None =>
               match unimplemented_duckdb_type_name(word) {
-            // A type DuckDB has and this engine does not. Refused by name, not as a syntax
-            // error: the SQL is valid DuckDB, so a `statement error` step that used it must not
-            // be scored as a correct rejection. A word that is NOT a DuckDB type -- including
-            // POINTER, HASH and ANY, which the oracle rejects itself -- still fails below.
-            Some(name) => {
-              p.fail(
-                EngineError::NotSupported(
-                  feature="type: " + name,
-                  detail="'" +
-                    word +
-                    "' names DuckDB's " +
-                    name +
-                    " type, which this engine does not implement",
-                ),
-              )
-              Unknown
-            }
-            None => {
-              p.fail(
-                EngineError::parse_at(
-                  "unknown type name '" + word + "'",
-                  p.peek().offset,
-                ),
-              )
-              Unknown
-            }
+                // A type DuckDB has and this engine does not. Refused by name, not as a syntax
+                // error: the SQL is valid DuckDB, so a `statement error` step that used it must not
+                // be scored as a correct rejection. A word that is NOT a DuckDB type -- including
+                // POINTER, HASH and ANY, which the oracle rejects itself -- still fails below.
+                Some(name) => {
+                  p.fail(
+                    EngineError::NotSupported(
+                      feature="type: " + name,
+                      detail="'" +
+                        word +
+                        "' names DuckDB's " +
+                        name +
+                        " type, which this engine does not implement",
+                    ),
+                  )
+                  Unknown
+                }
+                None => {
+                  p.fail(
+                    EngineError::parse_at(
+                      "unknown type name '" + word + "'",
+                      p.peek().offset,
+                    ),
+                  )
+                  Unknown
+                }
+              }
           }
       }
-    }
   }
 }
 
@@ -6308,6 +6314,7 @@ fn window_node_from_base(
         return Window(
           func=WindowFunc::Ntile,
           arg=Some(args[0]),
+          extra=None,
           filter=None,
           partition_by~,
           order_by~,
@@ -6353,6 +6360,7 @@ fn window_node_from_base(
           return Window(
             func~,
             arg=None,
+            extra=None,
             filter=None,
             partition_by~,
             order_by~,
@@ -6399,6 +6407,7 @@ fn window_node_from_base(
         return Window(
           func=if lower == "lag" { WindowFunc::Lag } else { WindowFunc::Lead },
           arg=Some(args[0]),
+          extra=None,
           filter=None,
           partition_by~,
           order_by~,
@@ -6432,6 +6441,7 @@ fn window_node_from_base(
         return Window(
           func=WindowFunc::Fill,
           arg=Some(args[0]),
+          extra=None,
           filter=None,
           partition_by~,
           order_by~,
@@ -6474,6 +6484,7 @@ fn window_node_from_base(
       Window(
         func=WindowFunc::RowNumber,
         arg=None,
+        extra=None,
         filter=None,
         partition_by~,
         order_by~,
@@ -6505,7 +6516,13 @@ fn window_node_from_base(
         )
         return base
       }
-      if extra is Some(_) {
+      match (func, extra) {
+        // `regr_count(x, y)` is the one two-argument aggregate whose window form this engine
+        // implements. The pair's second value stays on the Window node (`extra`) and is
+        // evaluated per row as the aggregate's key column; the binder accepts only the
+        // whole-partition frame for it and refuses an ordered or explicitly framed form by
+        // name.
+        (AggFunc::RegrCount, Some(_)) => ()
         // DuckDB validates `approx_top_k`'s `k` while it binds the aggregate's arguments,
         // which happens before the window is planned. A non-constant k is therefore the
         // Binder error it reports for the plain aggregate form, not a window-shape
@@ -6513,25 +6530,33 @@ fn window_node_from_base(
         // so the two sites cannot disagree about what a constant k is. A CONSTANT k still
         // reaches the refusal below, because the two-argument window aggregate itself is not
         // implemented and answering the sketch's values is not this engine's contract.
-        match (func, extra) {
-          (AggFunc::ApproxTopK, Some(k)) =>
-            if !approx_top_k_window_constant(k) {
-              p.fail(
-                EngineError::Binder(
-                  message="approx_top_k requires a constant k, not a column or an expression",
-                ),
-              )
-              return base
-            }
-          _ => ()
+        (AggFunc::ApproxTopK, Some(k)) => {
+          if !approx_top_k_window_constant(k) {
+            p.fail(
+              EngineError::Binder(
+                message="approx_top_k requires a constant k, not a column or an expression",
+              ),
+            )
+            return base
+          }
+          p.fail(
+            EngineError::NotSupported(
+              feature="a two-argument aggregate as a window function",
+              detail="only the one-argument aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/list are implemented over a window",
+            ),
+          )
+          return base
         }
-        p.fail(
-          EngineError::NotSupported(
-            feature="a two-argument aggregate as a window function",
-            detail="only the one-argument aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/list are implemented over a window",
-          ),
-        )
-        return base
+        (_, Some(_)) => {
+          p.fail(
+            EngineError::NotSupported(
+              feature="a two-argument aggregate as a window function",
+              detail="only the one-argument aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/list are implemented over a window",
+            ),
+          )
+          return base
+        }
+        (_, None) => ()
       }
       let window_func = match func {
         AggFunc::Count
@@ -6544,7 +6569,8 @@ fn window_node_from_base(
         | AggFunc::Product
         | AggFunc::Fsum
         | AggFunc::List
-        | AggFunc::Favg => WindowFunc::FrameAggregate(func)
+        | AggFunc::Favg
+        | AggFunc::RegrCount => WindowFunc::FrameAggregate(func)
         other => {
           p.fail(
             EngineError::NotSupported(
@@ -6558,6 +6584,7 @@ fn window_node_from_base(
       Window(
         func=window_func,
         arg~,
+        extra~,
         filter~,
         partition_by~,
         order_by~,

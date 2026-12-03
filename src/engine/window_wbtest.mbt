@@ -1257,3 +1257,85 @@ test "window: favg is a window aggregate" {
     content="1 | 0.33333333333333331 | 1\n2 | 0.33333333333333331 | 1\n3 | 0.33333333333333331 | 1",
   )
 }
+
+///|
+/// `regr_count(x, y) OVER (...)` carries its SECOND argument through the window frame.
+///
+/// Measured on the pinned 2.0.1 oracle over the corpus's `aggr` table: the whole-partition
+/// default frame answers, for every row of a partition, the number of rows in that partition
+/// whose BOTH arguments are non-NULL -- 0 for the single row of k = 1 and 3 for each of the four
+/// rows of k = 2. `OVER ()` is the same whole-partition frame with one partition, so every row
+/// answers 3. The grouped form is pinned too, because the window path must not change it.
+///
+/// An ORDER BY or a written frame changes which pairs a row's frame holds, and that rule is not
+/// derived here, so those shapes stay NAMED refusals rather than a plausible wrong count.
+test "window: regr_count carries its second argument through the frame" {
+  let db = Database::new()
+  ignore(
+    window_run(
+      db, "create table aggr(k int, v decimal(10,2), v2 decimal(10, 2))",
+    ),
+  )
+  ignore(
+    window_run(
+      db, "insert into aggr values(1, 10, null), (2, 10, 11), (2, 20, 22), (2, 25, null), (2, 30, 35)",
+    ),
+  )
+  inspect(
+    window_run(
+      db, "select regr_count(v, v2) over (partition by k) from aggr order by k, v",
+    ),
+    content="0\n3\n3\n3\n3",
+  )
+  inspect(
+    window_run(db, "select regr_count(v, v2) over () from aggr order by v"),
+    content="3\n3\n3\n3\n3",
+  )
+  // The grouped path is unchanged and still counts both non-NULL arguments per group.
+  inspect(
+    window_run(
+      db, "select k, regr_count(v, v2) from aggr group by k order by k",
+    ),
+    content="1 | 0\n2 | 3",
+  )
+  for
+    sql in [
+      "select regr_count(v, v2) over (partition by k order by v) from aggr", "select regr_count(v, v2) over (partition by k rows between unbounded preceding and current row) from aggr",
+    ] {
+    match db.execute(sql) {
+      Ok(_) =>
+        fail(
+          "a framed two-argument window aggregate must be refused, not answered",
+        )
+      Err(error) => {
+        inspect(error.category() is NotSupported, content="true")
+        inspect(
+          error.message().contains("ordered or framed window"),
+          content="true",
+        )
+      }
+    }
+  }
+}
+
+///|
+/// A window call in GROUP BY is DuckDB's Binder REJECTION, not an unimplemented feature.
+///
+/// The corpus's `unnest_group_by.test` step is `statement error` with "GROUP BY clause cannot
+/// contain window functions"; the same error is what the pinned 2.0.1 oracle reports for both
+/// spellings below. Reporting NOT_SUPPORTED here would score a query error as a refusal.
+test "window: a window call in GROUP BY is a binder rejection" {
+  let db = Database::new()
+  inspect(
+    window_run(
+      db, "SELECT count(*) FROM range(3) t(i) GROUP BY unnest([row_number() OVER ()]);",
+    ),
+    content="ERROR[binder]",
+  )
+  inspect(
+    window_run(
+      db, "SELECT count(*) FROM range(3) t(i) GROUP BY row_number() OVER ()",
+    ),
+    content="ERROR[binder]",
+  )
+}
