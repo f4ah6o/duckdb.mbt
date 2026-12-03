@@ -47,7 +47,7 @@
     {"name": "first_last_alloc_reuse.test", "pass": 15, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "flatten.test", "pass": 27, "mismatch": 0, "unsupported": 2, "skip": 8},
     {"name": "float_integer_cast.test", "pass": 84, "mismatch": 0, "unsupported": 0, "skip": 34},
-    {"name": "format_large_precision.test", "pass": 1, "mismatch": 0, "unsupported": 2, "skip": 4},
+    {"name": "format_large_precision.test", "pass": 3, "mismatch": 0, "unsupported": 0, "skip": 4},
     {"name": "generate_series_timestamp.test", "pass": 17, "mismatch": 0, "unsupported": 0, "skip": 5},
     {"name": "group_by_all_collation.test", "pass": 7, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "group_by_all_having.test", "pass": 4, "mismatch": 0, "unsupported": 0, "skip": 0},
