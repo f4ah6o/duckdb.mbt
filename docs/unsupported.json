@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8614,
-    "pass": 8243,
+    "judged": 8656,
+    "pass": 8285,
     "mismatch": 0,
     "unsupported": 371,
-    "skip": 2248
+    "skip": 2206
   },
   "rootCauses": [
     {
@@ -1112,12 +1112,13 @@
     },
     {
       "feature": "statement: EXPLAIN",
-      "casesUnlocked": 10,
+      "casesUnlocked": 11,
       "files": [
         "expression_tree_depth.test",
         "mode_rewrite.test",
         "regex_replace.test",
         "test_conjunction.test",
+        "test_ordered_aggregates.test",
         "test_table_param.test",
         "test_top_n.test",
         "transitive_filter_bounds.test"
@@ -1148,6 +1149,10 @@
           "sql": "explain SELECT * FROM a WHERE (i > 3 AND j < 5) OR (i > 3 AND j > 5);"
         },
         {
+          "file": "test_ordered_aggregates.test",
+          "sql": "EXPLAIN (FORMAT JSON) SELECT first(i ORDER BY j), last(i ORDER BY j), any_value(i ORDER BY j) FROM (VALUES (1, 2)) t(i, j);"
+        },
+        {
           "file": "test_table_param.test",
           "sql": "EXPLAIN SELECT * FROM summary((SELECT * FROM a))"
         },
@@ -1162,6 +1167,48 @@
         {
           "file": "transitive_filter_bounds.test",
           "sql": "EXPLAIN SELECT * FROM single_scan, range(1) u(j) WHERE i0 >= 5 AND i1 >= i0 AND i2 >= i1 AND i3 >= i2 AND i4 >= i3  AND i5 >= i4 AND i6 >= i5 AND i7 >= i6 AND i0 >= j;"
+        }
+      ]
+    },
+    {
+      "feature": "mode with tied counts",
+      "casesUnlocked": 8,
+      "files": [
+        "mode_rewrite.test",
+        "test_ordered_aggregates.test"
+      ],
+      "cases": [
+        {
+          "file": "mode_rewrite.test",
+          "sql": "SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;"
+        },
+        {
+          "file": "mode_rewrite.test",
+          "sql": "SELECT mode(v) IN ('y', 'z'), count(*) FROM mode_rewrite WHERE g = 2;"
+        },
+        {
+          "file": "mode_rewrite.test",
+          "sql": "WITH d(v, ord) AS (  VALUES ('a', NULL), ('a', 4), ('b', 3), ('b', 5) ) SELECT mode(v ORDER BY ord ASC NULLS LAST),  mode(v ORDER BY ord DESC NULLS FIRST),  mode(v ORDER BY ord DESC NULLS LAST) FROM d;"
+        },
+        {
+          "file": "mode_rewrite.test",
+          "sql": "SELECT g,  mode(v ORDER BY ord) FILTER (WHERE keep),  mode(ord) FILTER (WHERE false) FROM mode_rewrite GROUP BY g ORDER BY g;"
+        },
+        {
+          "file": "mode_rewrite.test",
+          "sql": "SELECT g, mode(v) AS m FROM mode_rewrite GROUP BY g HAVING mode(v) = 'a' ORDER BY mode(v);"
+        },
+        {
+          "file": "mode_rewrite.test",
+          "sql": "SELECT m BETWEEN 1 AND 4, total FROM (  SELECT mode(nextval('mode_rewrite_seq')) AS m, sum(i) AS total  FROM range(4) tbl(i) );"
+        },
+        {
+          "file": "mode_rewrite.test",
+          "sql": "SELECT mode(v ORDER BY nextval('mode_rewrite_order_seq')) FROM (VALUES ('b'), ('a')) tbl(v);"
+        },
+        {
+          "file": "test_ordered_aggregates.test",
+          "sql": "SELECT MODE() WITHIN GROUP (ORDER BY order_occurrences DESC) FROM ( VALUES  (500, 1),  (1000, 2),  (800, 3),  (1000, 4),  (500, 5),  (550, 6),  (400, 7),  (200, 8),  (10, 9) ) items_per_order(order_occurrences, item_count);"
         }
       ]
     },
@@ -1241,43 +1288,6 @@
         {
           "file": "test_corr.test",
           "sql": "SELECT corr(b,a) FROM (values (1e301, 0), (-1e301, 0)) tbl(a,b);"
-        }
-      ]
-    },
-    {
-      "feature": "mode with tied counts",
-      "casesUnlocked": 7,
-      "files": [
-        "mode_rewrite.test"
-      ],
-      "cases": [
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT mode(v) IN ('y', 'z'), count(*) FROM mode_rewrite WHERE g = 2;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "WITH d(v, ord) AS (  VALUES ('a', NULL), ('a', 4), ('b', 3), ('b', 5) ) SELECT mode(v ORDER BY ord ASC NULLS LAST),  mode(v ORDER BY ord DESC NULLS FIRST),  mode(v ORDER BY ord DESC NULLS LAST) FROM d;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT g,  mode(v ORDER BY ord) FILTER (WHERE keep),  mode(ord) FILTER (WHERE false) FROM mode_rewrite GROUP BY g ORDER BY g;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT g, mode(v) AS m FROM mode_rewrite GROUP BY g HAVING mode(v) = 'a' ORDER BY mode(v);"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT m BETWEEN 1 AND 4, total FROM (  SELECT mode(nextval('mode_rewrite_seq')) AS m, sum(i) AS total  FROM range(4) tbl(i) );"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT mode(v ORDER BY nextval('mode_rewrite_order_seq')) FROM (VALUES ('b'), ('a')) tbl(v);"
         }
       ]
     },
@@ -1412,6 +1422,31 @@
       ]
     },
     {
+      "feature": "ordered-set aggregate: percentile_disc with a non-literal fraction",
+      "casesUnlocked": 4,
+      "files": [
+        "test_ordered_aggregates.test"
+      ],
+      "cases": [
+        {
+          "file": "test_ordered_aggregates.test",
+          "sql": "SELECT percentile_disc(CAST('NaN' AS REAL)) WITHIN GROUP (ORDER BY 1);"
+        },
+        {
+          "file": "test_ordered_aggregates.test",
+          "sql": "SELECT percentile_disc(NULL::DOUBLE[]) WITHIN GROUP (ORDER BY i ASC) FROM range(3) t(i);"
+        },
+        {
+          "file": "test_ordered_aggregates.test",
+          "sql": "SELECT percentile_disc(NULL::DOUBLE[]) WITHIN GROUP (ORDER BY i DESC) FROM range(3) t(i);"
+        },
+        {
+          "file": "test_ordered_aggregates.test",
+          "sql": "SELECT percentile_disc(sum(1)) WITHIN GROUP (ORDER BY 1 DESC);"
+        }
+      ]
+    },
+    {
       "feature": "range() materialisation",
       "casesUnlocked": 4,
       "files": [
@@ -1483,6 +1518,27 @@
         {
           "file": "test_order_by_aggregate.test",
           "sql": "SELECT     user_id,     list(DISTINCT cause ORDER BY \"date\" DESC) FILTER(cause IS NOT NULL) AS causes FROM user_causes GROUP BY user_id;"
+        }
+      ]
+    },
+    {
+      "feature": "ordered-set aggregate: percentile_cont with a non-literal fraction",
+      "casesUnlocked": 3,
+      "files": [
+        "test_ordered_aggregates.test"
+      ],
+      "cases": [
+        {
+          "file": "test_ordered_aggregates.test",
+          "sql": "SELECT percentile_cont(NULL::DOUBLE[]) WITHIN GROUP (ORDER BY i ASC) FROM range(3) t(i);"
+        },
+        {
+          "file": "test_ordered_aggregates.test",
+          "sql": "SELECT percentile_cont(NULL::DOUBLE[]) WITHIN GROUP (ORDER BY i DESC) FROM range(3) t(i);"
+        },
+        {
+          "file": "test_ordered_aggregates.test",
+          "sql": "SELECT percentile_cont(CASE 1 WHEN 2 THEN 3 END) WITHIN GROUP (ORDER BY 1 DESC);"
         }
       ]
     },
@@ -1593,23 +1649,6 @@
       ]
     },
     {
-      "feature": "table function in FROM: histogram()",
-      "casesUnlocked": 2,
-      "files": [
-        "histogram_table_function.test"
-      ],
-      "cases": [
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT bin, count FROM histogram(integers, i, bin_count := 10, technique := 'equi-width')"
-        },
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT COUNT(bin), AVG(count) FROM histogram(integers, i::VARCHAR, technique := 'equi-height')"
-        }
-      ]
-    },
-    {
       "feature": "USING SAMPLE",
       "casesUnlocked": 2,
       "files": [
@@ -1653,28 +1692,15 @@
       ]
     },
     {
-      "feature": "AVG over TIME WITH TIME ZONE",
+      "feature": "column constraint: PRIMARY",
       "casesUnlocked": 1,
       "files": [
-        "test_avg.test"
+        "insert_by_name.test"
       ],
       "cases": [
         {
-          "file": "test_avg.test",
-          "sql": "SELECT AVG(ttz) FROM timetzs;"
-        }
-      ]
-    },
-    {
-      "feature": "CAST to TIME from this value",
-      "casesUnlocked": 1,
-      "files": [
-        "test_avg.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg.test",
-          "sql": "SELECT AVG(ts::TIME) FROM times"
+          "file": "insert_by_name.test",
+          "sql": "CREATE TABLE tbl2 (a INTEGER, b INTEGER PRIMARY KEY);"
         }
       ]
     },
@@ -1705,19 +1731,6 @@
       ]
     },
     {
-      "feature": "DISTINCT inside a window aggregate",
-      "casesUnlocked": 1,
-      "files": [
-        "test_avg_timestamp_infinity.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT i, avg(ts) OVER (PARTITION BY i % 2), avg(DISTINCT ts) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM (VALUES (1, TIMESTAMP '2000-01-01'), (2, '-infinity'::TIMESTAMP), (3, TIMESTAMP '2000-01-03'), (4, TIMESTAMP '2000-01-05')) t(i, ts) ORDER BY i;"
-        }
-      ]
-    },
-    {
       "feature": "DISTINCT with an aggregate ORDER BY",
       "casesUnlocked": 1,
       "files": [
@@ -1744,19 +1757,6 @@
       ]
     },
     {
-      "feature": "generated column in CREATE TABLE",
-      "casesUnlocked": 1,
-      "files": [
-        "insert_by_name.test"
-      ],
-      "cases": [
-        {
-          "file": "insert_by_name.test",
-          "sql": "CREATE TABLE tbl (  price INTEGER,  total_price AS ((price)::DATE) );"
-        }
-      ]
-    },
-    {
       "feature": "list literal with a decimal cast that drops digits",
       "casesUnlocked": 1,
       "files": [
@@ -1770,71 +1770,6 @@
       ]
     },
     {
-      "feature": "list literal with mixed element types",
-      "casesUnlocked": 1,
-      "files": [
-        "mode_rewrite.test"
-      ],
-      "cases": [
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT list_mode(values)::VARCHAR, round(list_entropy(values), 6)::VARCHAR FROM (VALUES (['nan'::DOUBLE, 'nan'::DOUBLE, 'nan'::DOUBLE, 1.0, 1.0])) t(values);"
-        }
-      ]
-    },
-    {
-      "feature": "ORDER BY inside a window aggregate",
-      "casesUnlocked": 1,
-      "files": [
-        "mode_rewrite.test"
-      ],
-      "cases": [
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT mode(v) OVER (), list_mode(list(v ORDER BY ord) OVER ()) FROM mode_rewrite WHERE g = 1 ORDER BY ord LIMIT 1;"
-        }
-      ]
-    },
-    {
-      "feature": "ordered-set aggregate: percentile_cont with a list of fractions",
-      "casesUnlocked": 1,
-      "files": [
-        "test_ordered_aggregates.test"
-      ],
-      "cases": [
-        {
-          "file": "test_ordered_aggregates.test",
-          "sql": "SELECT \"dest\", percentile_cont([0.25, 0.5, 0.75]) WITHIN GROUP (ORDER BY \"arr_delay\") AS \"iqr_delay\" FROM \"flights\" GROUP BY \"dest\""
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected trailing input",
-      "casesUnlocked": 1,
-      "files": [
-        "test_avg_timestamp_infinity.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT i, avg(ts) OVER (ORDER BY i ROWS BETWEEN 80 PRECEDING AND CURRENT ROW) AS a FROM (SELECT i, CASE WHEN i = 50 THEN 'infinity'::TIMESTAMP WHEN i = 120 THEN '-infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) HOUR END AS ts FROM range(200) t(i)) QUALIFY i = 49;"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: divide/mod over a non-integer",
-      "casesUnlocked": 1,
-      "files": [
-        "test_mod.test"
-      ],
-      "cases": [
-        {
-          "file": "test_mod.test",
-          "sql": "select mod(b, 2.1) from modme"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: nextafter over two integers",
       "casesUnlocked": 1,
       "files": [
@@ -1844,19 +1779,6 @@
         {
           "file": "test_nextafter.test",
           "sql": "select nextafter(99, 1)"
-        }
-      ]
-    },
-    {
-      "feature": "scalar subquery over a WITH clause",
-      "casesUnlocked": 1,
-      "files": [
-        "lttb.test"
-      ],
-      "cases": [
-        {
-          "file": "lttb.test",
-          "sql": "WITH data AS (     SELECT i,            (CASE WHEN i = 37 THEN 1000 ELSE i % 7 END)::DOUBLE AS y,            make_timestamp_ns(1577836800000000000 + i) AS ts     FROM range(100) t(i) ), num AS (     SELECT UNNEST(lttb(i::DOUBLE, y, 10 ORDER BY i)) AS p     FROM data ), ns AS (     SELECT UNNEST(lttb(ts, y, 10 ORDER BY ts)) AS p     FROM data ) SELECT (SELECT list(p.x ORDER BY p.x) FROM num)        = (SELECT list((epoch_ns(p.x) - 1577836800000000000)::DOUBLE ORDER BY epoch_ns(p.x)) FROM ns)"
         }
       ]
     },
@@ -1909,6 +1831,19 @@
         {
           "file": "test_stddev.test",
           "sql": "SUMMARIZE inf_test;"
+        }
+      ]
+    },
+    {
+      "feature": "statement: QUALIFY",
+      "casesUnlocked": 1,
+      "files": [
+        "test_avg_timestamp_infinity.test"
+      ],
+      "cases": [
+        {
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "SELECT i, avg(ts) OVER (ORDER BY i ROWS BETWEEN 80 PRECEDING AND CURRENT ROW) AS a FROM (SELECT i, CASE WHEN i = 50 THEN 'infinity'::TIMESTAMP WHEN i = 120 THEN '-infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) HOUR END AS ts FROM range(200) t(i)) QUALIFY i = 49;"
         }
       ]
     },
@@ -1987,6 +1922,19 @@
         {
           "file": "histogram_table_function.test",
           "sql": "SELECT * FROM histogram_values(integers, i%2, technique := 'sample')"
+        }
+      ]
+    },
+    {
+      "feature": "table function in FROM: histogram() with technique 'equi-height'",
+      "casesUnlocked": 1,
+      "files": [
+        "histogram_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "histogram_table_function.test",
+          "sql": "SELECT COUNT(bin), AVG(count) FROM histogram(integers, i::VARCHAR, technique := 'equi-height')"
         }
       ]
     },
