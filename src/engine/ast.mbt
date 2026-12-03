@@ -117,6 +117,20 @@ pub(all) enum AggFunc {
   /// `arg_min(value, key, n)`: a LIST of the `value`s from the `n` rows whose keys rank
   /// lowest.
   ArgMinN(Int32)
+  /// `arg_max_nulls_last(value, key)`: `arg_max` with NULL keys sorting after every value.
+  ///
+  /// Measured on 2.0.1: rows whose key is NULL are considered only after every non-NULL key, so
+  /// a group with at least one non-NULL key answers the value of its greatest non-NULL key even
+  /// when that value is itself NULL. When EVERY key is NULL the value of the first row in scan
+  /// order is returned.
+  ArgMaxNullsLast
+  /// `arg_min_nulls_last(value, key)`: `arg_min` with NULL keys sorting after every value.
+  ArgMinNullsLast
+  /// `arg_max_nulls_last(value, key, n)`: the LIST form; NULL-key rows sort last and
+  /// contribute their own value as the final entries.
+  ArgMaxNullsLastN(Int32)
+  /// `arg_min_nulls_last(value, key, n)`: the LIST form of `arg_min_nulls_last`.
+  ArgMinNullsLastN(Int32)
   /// `approx_top_k(value, k)`: the `k` most frequent values of `value`, as a LIST.
   ///
   /// SEMANTIC DEVIATION, stated loudly on purpose. DuckDB's `approx_top_k` is a SpaceSaving

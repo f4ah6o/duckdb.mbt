@@ -333,6 +333,16 @@ fn eval_aggregate(
       arg_extreme_n_values(argument.unwrap(), key, true, count, rows)
     AggFunc::ArgMinN(count) =>
       arg_extreme_n_values(argument.unwrap(), key, false, count, rows)
+    // The NULLS LAST family: NULL keys rank after every value instead of being skipped, so a
+    // group with a greatest non-NULL key answers that row's value -- which may itself be NULL.
+    AggFunc::ArgMaxNullsLast =>
+      arg_extreme_nulls_last_value(argument.unwrap(), key, true, rows)
+    AggFunc::ArgMinNullsLast =>
+      arg_extreme_nulls_last_value(argument.unwrap(), key, false, rows)
+    AggFunc::ArgMaxNullsLastN(count) =>
+      arg_extreme_nulls_last_values(argument.unwrap(), key, true, count, rows)
+    AggFunc::ArgMinNullsLastN(count) =>
+      arg_extreme_nulls_last_values(argument.unwrap(), key, false, count, rows)
     AggFunc::ApproxTopK => {
       // SEMANTIC DEVIATION, stated loudly on purpose:
       //
@@ -1275,6 +1285,289 @@ fn arg_extreme_n_values(
   } else {
     Scalar::List(out)
   }
+}
+
+///|
+/// Whether a scalar is a NaN FLOAT/DOUBLE.
+fn scalar_is_nan(value : Scalar) -> Bool {
+  match value {
+    Float(x) => {
+      let d = Float::to_double(x)
+      d != d
+    }
+    Double(d) => d != d
+    _ => false
+  }
+}
+
+///|
+/// Order two non-NULL keys for the `*_nulls_last` aggregates.
+///
+/// NaN sorts after every finite value and before NULL, which the ordinary scalar comparison does
+/// not express (it answers 0 for `NaN` against a finite number). Measured on 2.0.1:
+/// `arg_min_nulls_last(id, val, 4)` over 0, NaN, -1, NULL returns [id(-1), id(0), id(NaN),
+/// id(NULL)] and the max form returns [id(NaN), id(0), id(-1), id(NULL)].
+fn nulls_last_key_compare(
+  left : Scalar,
+  right : Scalar,
+) -> Int32 raise EngineError {
+  let left_nan = scalar_is_nan(left)
+  let right_nan = scalar_is_nan(right)
+  if left_nan || right_nan {
+    if left_nan && right_nan {
+      return 0
+    }
+    return if left_nan { 1 } else { -1 }
+  }
+  compare_scalars(left, right)
+}
+
+///|
+/// Raise the family's key-order refusal when a key cannot be compared at all.
+fn nulls_last_key_compare_or_refuse(
+  left : Scalar,
+  right : Scalar,
+) -> Int32 raise EngineError {
+  nulls_last_key_compare(left, right) catch {
+    _ =>
+      raise EngineError::NotSupported(
+        feature="arg_max_nulls_last/arg_min_nulls_last over this key type",
+        detail="only ordered scalar key types are implemented",
+      )
+  }
+}
+
+///|
+/// `arg_max_nulls_last(value, key)` / `arg_min_nulls_last(value, key)`.
+///
+/// A NULL key ranks after every non-NULL key but is still a row, unlike `arg_max`/`arg_min`
+/// which skip it: a group whose greatest key is NULL answers that row's VALUE (measured:
+/// `arg_max_nulls_last(arg, val)` over the test table's group 3, whose only key is NULL, is 1).
+/// When every key is NULL the FIRST row's value is the answer (measured with three NULL-key
+/// rows: both the min and the max form return the first row's value).
+fn arg_extreme_nulls_last_value(
+  value_column : Column,
+  key : Column?,
+  want_max : Bool,
+  rows : Array[Int32],
+) -> Scalar raise EngineError {
+  let key_column = match key {
+    Some(column) => column
+    None =>
+      raise EngineError::Binder(
+        message="arg_max_nulls_last/arg_min_nulls_last requires a value and a key argument",
+      )
+  }
+  let mut fallback = Scalar::Null
+  let mut have_fallback = false
+  let mut best_key = Scalar::Null
+  let mut best_value = Scalar::Null
+  let mut have_best = false
+  for row in rows {
+    let candidate_key = key_column.value_at(row)
+    let candidate_value = value_column.value_at(row)
+    if candidate_key.is_null() {
+      // The first row in scan order is the answer when no key is non-NULL.
+      if !have_fallback {
+        fallback = candidate_value
+        have_fallback = true
+      }
+      continue
+    }
+    if !have_best {
+      best_key = candidate_key
+      best_value = candidate_value
+      have_best = true
+      continue
+    }
+    let ordering = nulls_last_key_compare_or_refuse(candidate_key, best_key)
+    // Only a strictly better key replaces the incumbent, so equal keys keep the earliest row.
+    if (want_max && ordering > 0) || (!want_max && ordering < 0) {
+      best_key = candidate_key
+      best_value = candidate_value
+    }
+  }
+  if have_best {
+    best_value
+  } else if have_fallback {
+    fallback
+  } else {
+    Scalar::Null
+  }
+}
+
+///|
+/// The stable merge sort behind the LIST form, ordered by (key, NULLS LAST).
+///
+/// Written here rather than reused from the planner because the key order is this aggregate's
+/// own: NaN after finite values, NULL after everything, and the direction flipped for the max
+/// form. The sort is stable, which keeps equal keys in input order; a group whose SELECTED
+/// non-NULL keys repeat is refused below because DuckDB's answer there is a heap artifact.
+fn sort_nulls_last_rows(
+  order : Array[Int32],
+  key : Column,
+  want_max : Bool,
+) -> Unit {
+  let n = order.length()
+  if n <= 1 {
+    return
+  }
+  let buffer : Array[Int32] = Array::make(n, 0)
+  let mut width = 1
+  while width < n {
+    let mut start = 0
+    while start < n {
+      let middle = if start + width < n { start + width } else { n }
+      let end = if start + 2 * width < n { start + 2 * width } else { n }
+      let mut left = start
+      let mut right = middle
+      let mut out = start
+      while left < middle && right < end {
+        if compare_nulls_last_rows(key, want_max, order[left], order[right]) <=
+          0 {
+          buffer[out] = order[left]
+          left = left + 1
+        } else {
+          buffer[out] = order[right]
+          right = right + 1
+        }
+        out = out + 1
+      }
+      while left < middle {
+        buffer[out] = order[left]
+        left = left + 1
+        out = out + 1
+      }
+      while right < end {
+        buffer[out] = order[right]
+        right = right + 1
+        out = out + 1
+      }
+      start = start + 2 * width
+    }
+    for i = 0; i < n; i = i + 1 {
+      order[i] = buffer[i]
+    }
+    width = width * 2
+  }
+}
+
+///|
+/// Compare two rows for `sort_nulls_last_rows`: NULL keys last in both directions.
+fn compare_nulls_last_rows(
+  key : Column,
+  want_max : Bool,
+  a_index : Int32,
+  b_index : Int32,
+) -> Int32 {
+  let left = key.value_at(a_index)
+  let right = key.value_at(b_index)
+  let left_null = left.is_null()
+  let right_null = right.is_null()
+  if left_null && right_null {
+    return 0
+  }
+  if left_null {
+    return 1
+  }
+  if right_null {
+    return -1
+  }
+  let ordering = nulls_last_key_compare(left, right) catch { _ => 0 }
+  if want_max {
+    -ordering
+  } else {
+    ordering
+  }
+}
+
+///|
+/// `arg_max_nulls_last(value, key, n)` / `arg_min_nulls_last(value, key, n)`.
+///
+/// The group's rows are ordered by key with NULLs last; the first `n` rows' VALUES are the
+/// list. A NULL-key row still contributes its own value (measured: a NULL-key row whose value is
+/// 30 appears as 30), and the list is shorter than `n` when the group has fewer rows -- it is not
+/// padded with NULLs.
+fn arg_extreme_nulls_last_values(
+  value_column : Column,
+  key : Column?,
+  want_max : Bool,
+  count : Int32,
+  rows : Array[Int32],
+) -> Scalar raise EngineError {
+  let key_column = match key {
+    Some(column) => column
+    None =>
+      raise EngineError::Binder(
+        message="arg_max_nulls_last/arg_min_nulls_last requires a value and a key argument",
+      )
+  }
+  if rows.is_empty() {
+    return Scalar::Null
+  }
+  // Validate the key order once, before sorting, so an incomparable key type is refused by name
+  // instead of being ordered by a swallowed error.
+  let mut reference : Scalar = Scalar::Null
+  let mut have_reference = false
+  for row in rows {
+    let candidate = key_column.value_at(row)
+    if candidate.is_null() {
+      continue
+    }
+    if !have_reference {
+      reference = candidate
+      have_reference = true
+    } else {
+      ignore(nulls_last_key_compare_or_refuse(candidate, reference))
+    }
+  }
+  let ordered = rows.copy()
+  sort_nulls_last_rows(ordered, key_column, want_max)
+  let available = ordered.length()
+  let take = if count.to_int() < available { count.to_int() } else { available }
+  let out : Array[Scalar] = []
+  let mut previous_key = Scalar::Null
+  let mut have_previous = false
+  // A single selected NULL-key row is unambiguous: there is nothing to order it against. Two or
+  // more are ordered by DuckDB's heap, and the selected value then follows that order (measured:
+  // four NULL-key rows inserted as 30, 10, 40, 20 come back as 40, 20, 10 -- neither insertion
+  // order nor value order). That case is refused below; a NULL value is the same wherever the
+  // row lands, which is why the corpus's NULL-valued rows are still answered.
+  let mut selected_null_keys = 0
+  let mut selected_null_key_has_value = false
+  for i = 0; i < take; i = i + 1 {
+    let row = ordered[i]
+    let candidate_key = key_column.value_at(row)
+    let candidate_value = value_column.value_at(row)
+    if candidate_key.is_null() {
+      selected_null_keys = selected_null_keys + 1
+      if !candidate_value.is_null() {
+        selected_null_key_has_value = true
+      }
+    } else {
+      if have_previous {
+        let ordering = nulls_last_key_compare_or_refuse(
+          candidate_key, previous_key,
+        )
+        if ordering == 0 {
+          raise EngineError::NotSupported(
+            feature="arg_max/arg_min with a count over tied keys",
+            detail="the output order for equal keys is an artifact of DuckDB's internal heap; only a group whose n selected keys are distinct is answered",
+          )
+        }
+      }
+      previous_key = candidate_key
+      have_previous = true
+    }
+    out.push(candidate_value)
+  }
+  if selected_null_keys > 1 && selected_null_key_has_value {
+    raise EngineError::NotSupported(
+      feature="arg_max_nulls_last/arg_min_nulls_last over a NULL key with a non-NULL value",
+      detail="two or more selected rows have a NULL key, and their order is an artifact of DuckDB's internal heap (measured: four NULL-key rows inserted as 30, 10, 40, 20 come back as 40, 20, 10); the value selected there is refused rather than guessed",
+    )
+  }
+  Scalar::List(out)
 }
 
 ///|

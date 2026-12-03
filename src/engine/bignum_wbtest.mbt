@@ -164,18 +164,25 @@ test "bignum: comparison and equality are exact" {
 }
 
 ///|
-/// The operations this engine deliberately does NOT implement over BIGNUM are refused BY NAME:
-/// a wrong value would be worse than a refusal, and DuckDB's own answers are recorded here so
-/// the gap is named rather than hidden.
-test "bignum: arithmetic and narrowing casts are refused by name" {
+/// `+` and `-` are exact over BIGNUM, and `*` resolves to DOUBLE (DuckDB's own result type), so
+/// the arithmetic gap this test used to name is closed. The NARROWING cast is still refused BY
+/// NAME: a wrong value would be worse than a refusal, and DuckDB's own answers are recorded here
+/// so that gap is named rather than hidden.
+test "bignum: addition is exact and narrowing casts are refused by name" {
   let db = Database::new()
   inspect(
     bignum_run(db, "select 340282366920938463463374607431768211456 + 1"),
-    content="ERROR[not_supported]",
+    content="340282366920938463463374607431768211457",
   )
   inspect(
     bignum_run(db, "select typeof(340282366920938463463374607431768211456 + 1)"),
-    content="ERROR[not_supported]",
+    content="BIGNUM",
+  )
+  // DuckDB binds BIGNUM * BIGNUM to DOUBLE, so the result type is DOUBLE rather than an exact
+  // product; the value is the floating one, and this engine matches that rule.
+  inspect(
+    bignum_run(db, "select typeof(2::BIGNUM * 3::BIGNUM)"),
+    content="DOUBLE",
   )
   inspect(
     bignum_run(

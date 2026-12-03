@@ -19,4 +19,6 @@ import {
   "moonbitlang/core/bigint" @big,
   // Scalar maths for log/sqrt/exp/ceil/floor. A core library: no DuckDB, no platform binding.
   "moonbitlang/core/math",
+  // UTF-8 bytes for the VARCHAR overload of to_hex/to_binary (hex of the encoded text).
+  "moonbitlang/core/encoding/utf8",
 }

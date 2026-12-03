@@ -161,15 +161,6 @@ pub fn binary_result_type(
           )
         _ => ()
       }
-      // BIGNUM is stored, printed and compared exactly, but no operator over it is implemented.
-      // Refused by name: BIGNUM is not in the numeric family, and routing it through promotion
-      // would answer a plausible wrong type.
-      if left == Bignum || right == Bignum {
-        raise EngineError::NotSupported(
-          feature="arithmetic over BIGNUM",
-          detail="BIGNUM values are exact; +, -, *, /, // and % over them are not implemented",
-        )
-      }
       // DuckDB implements arithmetic over VARIANT by resolving the run-time numeric type
       // (measured: 1::VARIANT + 1 is 2). That resolution is not this engine's numeric promotion,
       // so the operator is refused by name instead of inventing a result type.
@@ -177,6 +168,21 @@ pub fn binary_result_type(
         raise EngineError::NotSupported(
           feature="arithmetic over VARIANT",
           detail="DuckDB resolves a variant's run-time numeric type for +, -, *, /, // and %; this engine does not, so the operator is refused rather than given a guessed type",
+        )
+      }
+      // BIGNUM is exact, and DuckDB has its own result-type rule for it (measured on 2.0.1):
+      // `+` and `-` stay BIGNUM beside a BIGNUM, any integer or an untyped NULL, while every
+      // other operator -- `*`, `/`, `//` and `%` -- resolves the pair to DOUBLE even when both
+      // operands are BIGNUM, so DuckDB evaluates those in floating point. The rule lives in
+      // bignum_arithmetic_type; the exact `+`/`-` values are computed in eval_arith_scalar.
+      if left == Bignum || right == Bignum {
+        return bignum_arithmetic_type(
+          op,
+          if left == Bignum {
+            right
+          } else {
+            left
+          },
         )
       }
       // An untyped NULL beside an INTEGER takes the integer's type: oracle-checked against
@@ -253,6 +259,60 @@ pub fn binary_result_type(
     ShiftLeft | ShiftRight => bitwise_result_type(left, right, false, false)
     ListContains | ListContainedBy | ListOverlaps =>
       list_operator_result_type(op, left, right)
+  }
+}
+
+///|
+/// Result type of an arithmetic operator with one BIGNUM operand.
+///
+/// DuckDB 2.0.1 has no generic "BIGNUM is numeric" promotion; each operator binds its own
+/// overload, and the measured rule is:
+///
+/// * `+` and `-` stay exact: beside a BIGNUM, any integer type or an untyped NULL they resolve
+///   to BIGNUM, so the value is a BigInt addition/subtraction with no rounding;
+/// * `*`, `/`, `//` and `%` resolve to DOUBLE even when BOTH operands are BIGNUM
+///   (`typeof(2::BIGNUM * 3::BIGNUM)` is DOUBLE), so DuckDB evaluates them after a BIGNUM to
+///   DOUBLE conversion;
+/// * beside a DOUBLE or DECIMAL operand, `+` and `-` also resolve to DOUBLE (the BIGNUM is
+///   converted to DOUBLE), never to the DECIMAL type;
+/// * a FLOAT operand on `+`/`-` resolves to BIGNUM in DuckDB because it implicitly casts the
+///   FLOAT to BIGNUM. That cast is a separately measured gap (a floating value to BIGNUM), so
+///   the operator is refused by name instead of approximating the FLOAT.
+fn bignum_arithmetic_type(
+  op : BinaryOp,
+  other : LogicalType,
+) -> LogicalType raise EngineError {
+  let numeric_other = other == Bignum ||
+    other.is_integer() ||
+    other == Null ||
+    other == Float ||
+    other == Double ||
+    other is Decimal(_, _)
+  if !numeric_other {
+    raise EngineError::Binder(
+      message="arithmetic requires numeric operands, got BIGNUM and " +
+        other.sql_name(),
+    )
+  }
+  match op {
+    Add | Subtract =>
+      if other == Bignum || other.is_integer() || other == Null {
+        Bignum
+      } else if other == Float {
+        raise EngineError::NotSupported(
+          feature="arithmetic over BIGNUM with a FLOAT operand",
+          detail="DuckDB resolves this pair to BIGNUM by implicitly casting the FLOAT to BIGNUM; the FLOAT-to-BIGNUM cast is a separately measured gap, so the operator is refused instead of approximating the FLOAT",
+        )
+      } else {
+        // DOUBLE or DECIMAL: the BIGNUM side is converted to DOUBLE and the value follows the
+        // ordinary floating path.
+        Double
+      }
+    Multiply | Divide | IntDivide | Modulo => Double
+    _ =>
+      raise EngineError::Internal(
+        message="a non-arithmetic operator reached the BIGNUM type rule",
+      )
   }
 }
 
@@ -629,6 +689,22 @@ pub fn eval_binary_scalar(
 }
 
 ///|
+/// The exact integer a BIGNUM arithmetic operand contributes.
+///
+/// BIGNUM, HUGEINT, UHUGEINT and every 64-bit integer are already held exactly by `Scalar`, so
+/// the conversion widens the value instead of rounding it. A non-integer answers `None`; the
+/// type rule never lets one reach exact BIGNUM arithmetic.
+fn bignum_operand(value : Scalar) -> @big.BigInt? {
+  match value {
+    Int(v) => Some(@big.BigInt::from_int64(v))
+    HugeInt(v) => Some(v)
+    UHugeInt(v) => Some(v)
+    Bignum(v) => Some(v)
+    _ => None
+  }
+}
+
+///|
 /// Arithmetic on two non-NULL scalars, producing `result_type`.
 fn eval_arith_scalar(
   op : BinaryOp,
@@ -668,6 +744,10 @@ fn eval_arith_scalar(
       // and DECIMAL operands (oracle-checked: `(1.00/0.00)::varchar` is `inf`). Integer `//` and
       // `%` by zero are a different operator and do raise.
       Divide => a / b
+      // `//` resolves to DOUBLE when the two integer operands have no common integer type
+      // (HUGEINT beside UHUGEINT) and for every BIGNUM pair; DuckDB then performs ordinary
+      // division, so `10::BIGNUM // 3::BIGNUM` is 3.3333333333333335 (measured on 2.0.1).
+      IntDivide => a / b
       Modulo =>
         if b == 0.0 {
           raise EngineError::InvalidInput(message="division by zero")
@@ -695,6 +775,32 @@ fn eval_arith_scalar(
       Float(Float::from_double(value))
     } else {
       Double(value)
+    }
+  } else if result_type == Bignum {
+    // Exact BIGNUM `+`/`-`: the value is a BigInt operation, never a double rounding. The type
+    // rule (bignum_arithmetic_type) is the only source of this result type, and it accepts only
+    // a BIGNUM, an integer or an untyped NULL beside it.
+    let a = match bignum_operand(left) {
+      Some(v) => v
+      None =>
+        raise EngineError::Internal(
+          message="a non-integer operand reached exact BIGNUM arithmetic",
+        )
+    }
+    let b = match bignum_operand(right) {
+      Some(v) => v
+      None =>
+        raise EngineError::Internal(
+          message="a non-integer operand reached exact BIGNUM arithmetic",
+        )
+    }
+    match op {
+      Add => Scalar::Bignum(a.add(b))
+      Subtract => Scalar::Bignum(a.sub(b))
+      _ =>
+        raise EngineError::Internal(
+          message="a non-additive operator reached exact BIGNUM arithmetic",
+        )
     }
   } else if result_type is Decimal(_, _) {
     let (width, scale) = match result_type {

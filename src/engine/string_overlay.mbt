@@ -257,9 +257,31 @@ fn repeat_value(args : Array[Scalar]) -> Scalar raise EngineError {
       }
       Scalar::String(out.to_string())
     }
+    // `repeat(BLOB, n)` repeats the BYTES and answers a BLOB; DuckDB renders it as the same hex
+    // text, but the type is BLOB (`typeof(repeat(blob '00', 2))` is BLOB on 2.0.1).
+    Blob(bytes) => {
+      let count = match integer_argument(args[1]) {
+        Some(v) => v
+        None =>
+          raise EngineError::Internal(
+            message="repeat was bound with a non-integer count",
+          )
+      }
+      if count <= 0L || bytes.length() == 0 {
+        return Scalar::Blob(Bytes::make(0, b'\x00'))
+      }
+      let total = bytes.length().to_int64() * count
+      if total > 16777216L {
+        raise EngineError::NotSupported(
+          feature="repeat longer than 16 MiB",
+          detail="the result would be larger than this engine is willing to materialize",
+        )
+      }
+      Scalar::Blob(bytes.repeat(count.to_int()))
+    }
     _ =>
       raise EngineError::Internal(
-        message="repeat was bound with a non-VARCHAR source",
+        message="repeat was bound with a non-VARCHAR, non-BLOB source",
       )
   }
 }
