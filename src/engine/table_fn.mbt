@@ -26,6 +26,11 @@ fn table_fn_column_name(
 /// the pinned oracle (DuckDB 2.0.1). A function whose rows this engine cannot establish exactly
 /// is refused with the function IN its feature name, never approximated: a wrong row set is a
 /// wrong answer, and one wrong answer is worse than a named gap.
+///
+/// `run` is the calling route's own SELECT executor. Only `query()` needs it: it executes SQL
+/// text at the point the FROM item is built, so the plan path must run it through the plan and
+/// the AST-walking reference path through the walker. Delegating to one route would make the
+/// reference path stop being an independent witness for the text's rows.
 fn table_fn_relation(
   db : Database,
   name : String,
@@ -33,12 +38,14 @@ fn table_fn_relation(
   named : Array[(String, Expr)],
   as_name : String?,
   column_names : Array[String],
+  run~ : (SelectStmt) -> Relation raise EngineError,
 ) -> Relation raise EngineError {
   match name {
     "unnest" => unnest_table_relation(args, as_name, column_names)
     "histogram_values" =>
       histogram_values_relation(db, args, named, column_names)
     "repeat" => repeat_table_relation(args, column_names)
+    "query" => query_table_relation(db, args, as_name, column_names, run~)
     _ => raise refuse_table_fn(name)
   }
 }
@@ -564,5 +571,154 @@ fn repeat_table_relation(
       column_from_scalars(column.logical_type, Array::make(count, value)),
     ],
     row_count: count,
+  }
+}
+
+///|
+/// `FROM query('<sql>')`: the relation the text's single query produces.
+///
+/// Measured on 2.0.1, the pinned oracle:
+///   * the text is executed when the FROM item is built and the relation IS the inner query's
+///     result -- its column names are the inner SELECT's own output names (`query('SELECT 1')`
+///     reports the column `1`), its types the inner types, its rows in the inner order;
+///   * a TABLE alias does not rename those columns (`query('SELECT 1 AS a') t` still reports
+///     `a`), while an explicit column list renames them positionally (`t(x)`), and a list whose
+///     length differs from the result's width is the Binder error `table "t" has 1 columns
+///     available but 2 columns specified`;
+///   * the text must hold exactly ONE query statement: an empty or blank text, a non-query
+///     statement, and two statements are all the Parser error "Expected a single SELECT
+///     statement". A `VALUES (...)` list is accepted, because DuckDB parses it as a query;
+///   * `NULL` as the argument is the Binder error "Cannot use NULL as function argument", and a
+///     non-VARCHAR argument has no overload at all.
+///
+/// Refused BY NAME: a non-constant argument. DuckDB tries to read a column-shaped argument as a
+/// TABLE name at bind time, which is a different question than executing a computed string; this
+/// engine executes the text once, before any row exists, so an argument that reads a row cannot
+/// produce that text.
+fn query_table_relation(
+  db : Database,
+  args : Array[Expr],
+  as_name : String?,
+  column_names : Array[String],
+  run~ : (SelectStmt) -> Relation raise EngineError,
+) -> Relation raise EngineError {
+  if args.length() != 1 {
+    let types : Array[String] = []
+    for arg in args {
+      types.push(query_argument_type(arg))
+    }
+    raise EngineError::Binder(message=no_query_overload(types.join(", ")))
+  }
+  let column = eval_expr(Relation::unit(1), args[0]) catch {
+    EngineError::Binder(message~) =>
+      if message.contains("does not exist in the current scope") {
+        raise EngineError::NotSupported(
+          feature="table function in FROM: query() over a non-constant argument",
+          detail="the text to execute must be an expression this engine can evaluate before " +
+            "the FROM item has a row; the argument reads a column, so it has none (the binder " +
+            "reported: " +
+            message +
+            ")",
+        )
+      } else {
+        raise EngineError::Binder(message~)
+      }
+    error => raise error
+  }
+  let text = match column.value_at(0) {
+    Null =>
+      raise EngineError::Binder(message="Cannot use NULL as function argument")
+    String(value) => value
+    _ =>
+      raise EngineError::Binder(
+        message=no_query_overload([column.logical_type.sql_name()].join(", ")),
+      )
+  }
+  let query = parse_query_function_body(db, text)
+  let inner = run(query)
+  let width = inner.names.length()
+  let names = if column_names.length() == 0 {
+    inner.names
+  } else if column_names.length() == width {
+    column_names
+  } else {
+    let display = match as_name {
+      Some(name) => name
+      None => "query"
+    }
+    raise EngineError::Binder(
+      message="table \"" +
+        display +
+        "\" has " +
+        width.to_string() +
+        " columns available but " +
+        column_names.length().to_string() +
+        " columns specified",
+    )
+  }
+  {
+    names,
+    types: inner.types,
+    columns: inner.columns,
+    row_count: inner.row_count,
+  }
+}
+
+///|
+/// `query()`'s overload text, which names the argument types the way DuckDB's binder does.
+fn no_query_overload(arguments : String) -> String {
+  "No function matches the given name and argument types 'query(" +
+  arguments +
+  ")'. You might need to add explicit type casts."
+}
+
+///|
+/// The SQL type name of a `query()` argument, for the no-overload message.
+///
+/// The argument is not bound here (binding is what `query()` refuses to do), so a column
+/// reference reports `COLUMN` rather than being resolved: the caller already refuses that shape
+/// BY NAME when the argument is evaluated, and the message only has to tell the writer which
+/// argument was wrong.
+fn query_argument_type(arg : Expr) -> String {
+  match arg {
+    Literal(logical_type~, ..) => logical_type.sql_name()
+    _ => "UNKNOWN"
+  }
+}
+
+///|
+/// Parse `query()`'s text into the one SELECT it must hold.
+///
+/// The batch splitter is the statement splitter the rest of the engine uses, so a `;` inside a
+/// string literal or a parenthesis does not divide the text. Empty and blank text produce no
+/// statements, which is the same rejection as two statements: DuckDB's "Expected a single SELECT
+/// statement" (measured on 2.0.1).
+fn parse_query_function_body(
+  db : Database,
+  text : String,
+) -> SelectStmt raise EngineError {
+  let statements = match split_sql_statements(text) {
+    Ok(parts) => parts
+    Err(_) =>
+      raise EngineError::parse_at("Expected a single SELECT statement", 0)
+  }
+  if statements.length() != 1 {
+    raise EngineError::parse_at("Expected a single SELECT statement", 0)
+  }
+  match
+    parse_sql_with(
+      statements[0],
+      db.regex_match_operator_full,
+      default_order_descending=db.default_order_descending,
+      max_expression_depth=db.max_expression_depth,
+      enum_types=db.enums,
+    ) {
+    Ok(Select(query)) => query
+    // A text that parses but is not a query statement is DuckDB's "Expected a single SELECT
+    // statement"; a text that does not parse keeps its OWN syntax error, which is what the
+    // oracle reports for a malformed inner query.
+    Ok(_) =>
+      raise EngineError::parse_at("Expected a single SELECT statement", 0)
+    Err(error) => raise error
   }
 }

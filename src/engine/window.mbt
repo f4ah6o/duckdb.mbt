@@ -109,6 +109,7 @@ fn contains_window(expr : Expr) -> Bool {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
     InSubquery(..) => false
+    ArraySubquery(..) => false
     UnpackStar(..) => false
     Lambda(body~, ..) => contains_window(body)
     ExportState(expr~) => contains_window(expr)
@@ -209,6 +210,7 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     UnpackStar(..) => expr
     // A lambda body is left untouched so a window inside it keeps its named refusal.
     Lambda(..) => expr
@@ -1814,6 +1816,7 @@ fn expr_contains_aggregate_everywhere(expr : Expr) -> Bool {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
     InSubquery(..) => false
+    ArraySubquery(..) => false
     UnpackStar(..) => false
     // A lambda body is not the enclosing query's aggregate; an aggregate inside one is
     // refused by name in the binder.
@@ -1895,6 +1898,7 @@ fn expr_has_column_outside_aggregate(expr : Expr) -> Bool {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
     InSubquery(..) => false
+    ArraySubquery(..) => false
     UnpackStar(..) => false
     // A lambda body's captures are columns of the enclosing scope, so a mention there counts.
     Lambda(body~, ..) => expr_has_column_outside_aggregate(body)
@@ -2060,6 +2064,7 @@ fn collect_ungrouped_columns(expr : Expr, found : Array[Expr]) -> Unit {
     Aggregate(..) => ()
     ScalarSubquery(..) => ()
     InSubquery(..) => ()
+    ArraySubquery(..) => ()
     UnpackStar(..) => ()
     Literal(..) | SequenceCall(..) => ()
     Lambda(body~, ..) => collect_ungrouped_columns(body, found)
@@ -2204,6 +2209,7 @@ fn collect_grouped_aggregates(expr : Expr, found : Array[Expr]) -> Unit {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => ()
     InSubquery(..) => ()
+    ArraySubquery(..) => ()
     UnpackStar(..) => ()
     // A lambda is not part of the grouping: an aggregate inside one is refused by name.
     Lambda(..) => ()
@@ -2378,6 +2384,7 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     UnpackStar(..) => expr
     // A lambda body is rebuilt by the binder, not by the grouped rewrite.
     Lambda(..) => expr

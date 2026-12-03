@@ -633,11 +633,24 @@ pub(all) enum Expr {
   /// The body is the subquery's own source text for the same type-level reason as
   /// `ScalarSubquery`: `Expr` derives `Eq` and `Debug` while `SelectStmt` holds `Expr`.
   ///
-  /// MEASURED LIMIT, refused by name: a CORRELATED body (one that reads the outer row) cannot
-  /// be folded, because the resolver runs the inner query once. DuckDB evaluates it per outer
-  /// row, which needs a semi-join operator this engine does not have, so the correlated form is
-  /// refused rather than answered from one arbitrary row.
+  /// A CORRELATED body is implemented by evaluating the body once per DISTINCT outer binding and
+  /// selecting the result by matching the outer row's values; the fold above is the value for
+  /// ONE binding (see `resolve_subquery_value`). The uncorrelated form is one execution, exactly
+  /// as before.
   InSubquery(expr~ : Expr, text~ : String, negated~ : Bool)
+  /// `ARRAY(SELECT ...)`: the LIST of the subquery's single column, one element per row.
+  ///
+  /// DuckDB desugars it -- visible in its own EXPLAIN output -- into
+  /// `CASE WHEN array_agg(x) IS NULL THEN list_value() ELSE array_agg(x) END` over the body, which
+  /// is why an EMPTY body is an empty LIST rather than NULL and why the element type is the
+  /// body's column type even when that type is NULL (`typeof(array(SELECT NULL))` is "NULL"[]).
+  /// `array(...)` accepts ONLY a subquery on 2.0.1: `array(1, 2)` and `array()` are syntax errors,
+  /// and the `list(...)` spelling of the constructor does not exist.
+  ///
+  /// The body is the subquery's own source text for the same type-level reason as
+  /// `ScalarSubquery`. It may read the outer row; the resolver implements that correlation the
+  /// same way the `IN` form does.
+  ArraySubquery(text~ : String)
 }
 
 ///|

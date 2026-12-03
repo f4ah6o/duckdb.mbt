@@ -645,6 +645,7 @@ fn expand_unpack_star(
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     UnpackStar(..) =>
       raise EngineError::Binder(
         message="*COLUMNS not allowed at the root level, use COLUMNS instead",
@@ -840,6 +841,7 @@ fn expr_has_unpack_star(expr : Expr) -> Bool {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
     InSubquery(..) => false
+    ArraySubquery(..) => false
     UnpackStar(..) => true
     Call(args~, named~, ..) =>
       args.iter().any(fn(arg) { expr_has_unpack_star(arg) }) ||

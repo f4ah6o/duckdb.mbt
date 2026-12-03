@@ -520,6 +520,12 @@ fn bind_expr_rewritable(
         feature="unresolved IN subquery",
         detail="x IN (SELECT ...) must be folded into a membership test before binding; reaching this layer with one means that pass did not run on this route",
       )
+    // The same rule for `ARRAY(SELECT ...)`: the resolver folds it into a LIST literal.
+    ArraySubquery(..) =>
+      raise EngineError::NotSupported(
+        feature="unresolved ARRAY subquery",
+        detail="ARRAY(SELECT ...) must be folded into a LIST before binding; reaching this layer with one means that pass did not run on this route",
+      )
     // `*COLUMNS(<star>)` is expanded into its CALL's argument list before binding (`expand_star_items`).
     // Reaching here means it was written where no expansion runs, which is the root-level refusal
     // DuckDB reports for the same spelling.
@@ -3215,6 +3221,17 @@ fn coerce_pair(
       // would answer false). The cast renders the label.
       (Enum(_), Varchar) => return (BCast(l, Varchar), r)
       (Varchar, Enum(_)) => return (l, BCast(r, Varchar))
+      // BIGNUM's floating partners, and the direction is MEASURED: a FLOAT is cast UP to BIGNUM
+      // (2::BIGNUM = 1.5::FLOAT is true, which the DOUBLE direction would answer false, and a
+      // BIGNUM beyond DOUBLE's range compares against a FLOAT with no error), while a DOUBLE
+      // partner casts the BIGNUM down to DOUBLE (9007199254740993::BIGNUM =
+      // 9007199254740992.0::DOUBLE is true, and an out-of-range BIGNUM raises the conversion
+      // error the CAST itself raises). DECIMAL is not in this list: the oracle rejects it with
+      // "Cannot compare values of type DECIMAL(2,1) and type BIGNUM".
+      (Bignum, Float) => return (l, BCast(r, Bignum))
+      (Float, Bignum) => return (BCast(l, Bignum), r)
+      (Bignum, Double) => return (BCast(l, Double), r)
+      (Double, Bignum) => return (l, BCast(r, Double))
       _ => ()
     }
     // The pairs `comparison_common_type` names compare after casting BOTH sides to their common

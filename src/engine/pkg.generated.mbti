@@ -443,6 +443,7 @@ pub(all) enum Expr {
   UnpackStar(spec~ : StarSpec)
   ScalarSubquery(text~ : String)
   InSubquery(expr~ : Expr, text~ : String, negated~ : Bool)
+  ArraySubquery(text~ : String)
 }
 
 #derive(Eq, @debug.Debug)
