@@ -1518,7 +1518,11 @@ fn scalar_type_for_call(
       }
       match arg_types[0] {
         List(_) | Array(_, _) => {
-          if !integer_argument_type(arg_types[1]) {
+          // The size parameter is DECLARED UINT64 by the oracle (see `function_parameters.mbt`),
+          // so every type its implicit cast matrix converts to UINT64 is accepted here; the
+          // binder inserts the cast that produces the value. A type that cannot reach UINT64
+          // keeps this rejection, which the oracle also raises (as its own cast error).
+          if !accepted_by_declared_unsigned_size(arg_types[1]) {
             raise EngineError::Binder(
               message="No function matches the given name and argument types '" +
                 name +
