@@ -460,6 +460,48 @@ test "regexp_split_to_array accepts the options argument" {
 }
 
 ///|
+/// `regexp_split_to_table` is the row-wise `regexp_split_to_array`: the parser rewrites it onto
+/// UNNEST of the split, and the oracle measurements below pin every edge that rewrite reaches.
+///
+/// The empty string with the empty pattern is NO rows on the pinned 2.0.1 oracle (the 2.0.0 CLI
+/// answered one empty row, which is why this is measured on the pinned version, not the CLI).
+/// A NULL input is also no rows, a non-empty delimiter keeps the empty string as one row, and
+/// the optional options argument still applies.
+test "regexp_split_to_table is the row-wise regexp_split_to_array" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(db, "SELECT count(*) FROM (SELECT regexp_split_to_table('', ''))"),
+    ),
+    content="0",
+  )
+  inspect(
+    text_of(
+      run(db, "SELECT count(*) FROM (SELECT regexp_split_to_table(NULL, ','))"),
+    ),
+    content="0",
+  )
+  inspect(
+    text_of(
+      run(db, "SELECT count(*) FROM (SELECT regexp_split_to_table('', ','))"),
+    ),
+    content="1",
+  )
+  inspect(
+    text_of(run(db, "SELECT regexp_split_to_table('a1b', '[0-9]')")),
+    content="a ; b",
+  )
+  inspect(
+    text_of(run(db, "SELECT regexp_split_to_table('abc', '')")),
+    content="a ; b ; c",
+  )
+  inspect(
+    text_of(run(db, "SELECT regexp_split_to_table('a1b', '[0-9]', 'i')")),
+    content="a ; b",
+  )
+}
+
+///|
 test "unsupported regex class syntax is refused, never mis-parsed" {
   let db = Database::new()
   // `[[:alpha:]]` must not be silently read as a class of `[ : a l p h a :` plus a literal `]`.

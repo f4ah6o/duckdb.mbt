@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 7820,
-    "pass": 7262,
+    "pass": 7277,
     "mismatch": 0,
-    "unsupported": 558,
+    "unsupported": 543,
     "skip": 3037
   },
   "rootCauses": [
@@ -1040,71 +1040,6 @@
       ]
     },
     {
-      "feature": "parse: expected NULL",
-      "casesUnlocked": 14,
-      "files": [
-        "test_boolean_test.test"
-      ],
-      "cases": [
-        {
-          "file": "test_boolean_test.test",
-          "sql": "select true is true"
-        },
-        {
-          "file": "test_boolean_test.test",
-          "sql": "select false is true"
-        },
-        {
-          "file": "test_boolean_test.test",
-          "sql": "select null is true"
-        },
-        {
-          "file": "test_boolean_test.test",
-          "sql": "select 42 is true"
-        },
-        {
-          "file": "test_boolean_test.test",
-          "sql": "select 0 is true"
-        },
-        {
-          "file": "test_boolean_test.test",
-          "sql": "select true is not true"
-        },
-        {
-          "file": "test_boolean_test.test",
-          "sql": "select false is not true"
-        },
-        {
-          "file": "test_boolean_test.test",
-          "sql": "select null is not true"
-        },
-        {
-          "file": "test_boolean_test.test",
-          "sql": "select 42 is not true"
-        },
-        {
-          "file": "test_boolean_test.test",
-          "sql": "select 0 is not true"
-        },
-        {
-          "file": "test_boolean_test.test",
-          "sql": "select null is unknown"
-        },
-        {
-          "file": "test_boolean_test.test",
-          "sql": "select 42 is unknown"
-        },
-        {
-          "file": "test_boolean_test.test",
-          "sql": "select null is not unknown"
-        },
-        {
-          "file": "test_boolean_test.test",
-          "sql": "select 42 is not unknown"
-        }
-      ]
-    },
-    {
       "feature": "aggregate statistics: var_pop/var_samp",
       "casesUnlocked": 13,
       "files": [
@@ -1224,68 +1159,6 @@
         {
           "file": "test_count_all_types.test",
           "sql": "SELECT n, COUNT(n) FROM test_vector_types(NULL::INT, all_flat=true) t(n) GROUP BY n ORDER BY ALL;"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function",
-      "casesUnlocked": 12,
-      "files": [
-        "dot_function_missing_error.test",
-        "lambda_constant_null.test",
-        "list_functions_constant_child.test",
-        "setseed_pinned_values.test",
-        "test_split_empty_string.test",
-        "test_stddev.test"
-      ],
-      "cases": [
-        {
-          "file": "dot_function_missing_error.test",
-          "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
-        },
-        {
-          "file": "lambda_constant_null.test",
-          "sql": "SELECT quantile(NULL, filter(NULL, (lambda c103: 'babea54a-2261-4b0c-b14b-1d0e9b794e1a')));"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cosine_similarity(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cross_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_negative_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cosine_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT random()"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT uuid()"
-        },
-        {
-          "file": "test_split_empty_string.test",
-          "sql": "SELECT count(*) FROM (SELECT regexp_split_to_table('', ''));"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select round(variance(val), 1) from stddev_test"
         }
       ]
     },
@@ -1463,6 +1336,63 @@
         {
           "file": "test_limit_parameter.test",
           "sql": "PREPARE v1 AS SELECT 'Test' LIMIT ?"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function",
+      "casesUnlocked": 11,
+      "files": [
+        "dot_function_missing_error.test",
+        "lambda_constant_null.test",
+        "list_functions_constant_child.test",
+        "setseed_pinned_values.test",
+        "test_stddev.test"
+      ],
+      "cases": [
+        {
+          "file": "dot_function_missing_error.test",
+          "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
+        },
+        {
+          "file": "lambda_constant_null.test",
+          "sql": "SELECT quantile(NULL, filter(NULL, (lambda c103: 'babea54a-2261-4b0c-b14b-1d0e9b794e1a')));"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cosine_similarity(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cross_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_negative_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cosine_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT random()"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT uuid()"
+        },
+        {
+          "file": "test_stddev.test",
+          "sql": "select round(variance(val), 1) from stddev_test"
         }
       ]
     },
