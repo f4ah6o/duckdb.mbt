@@ -2111,6 +2111,10 @@ fn validate_group_keys(
   schema : Schema,
   groups : Array[Expr],
 ) -> Unit raise EngineError {
+  // A struct unnest expands COLUMNS, and a group key is one expression: DuckDB refuses this
+  // shape by name ("UNNEST of struct cannot be used in GROUP BY clause", measured on 2.0.1), so
+  // it is a query error here rather than a missing feature.
+  reject_struct_unnest_group_keys(schema, groups)
   for group in groups {
     if contains_aggregate(group) {
       raise EngineError::Binder(

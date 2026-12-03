@@ -1761,6 +1761,11 @@ fn execute_reference_relation(
   // named by a later item and by a window clause.
   let aliased_items = resolve_select_aliases(expanded_items)
   let items = lift_windows(aliased_items, window_calls)
+  // The same column expansion the planner performs, so the two routes turn one select list into
+  // the same items: `UNNEST(<struct>)` is one field read per leaf, never a row expansion.
+  let items = expand_struct_unnest_items(items, fn(operand) raise EngineError {
+    infer_expr_type(source, operand)
+  })
   if stmt.distinct {
     reject_collated_distinct(items)
   }
