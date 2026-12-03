@@ -668,13 +668,13 @@ test "count(), unquoted struct fields and label: expr" {
 }
 
 ///|
-/// ENUM CREATE TYPE is implemented now, but a NON-ENUM user-defined type (DuckDB's alias/DISTINCT
-/// type) is still refused by name, because its casts have their own rules. The old assertion is
-/// moved to that still-refused form rather than deleted. A qualified star LEFT this list when
+/// ENUM and non-ENUM CREATE TYPE are both implemented now (the non-ENUM form is an ALIAS type, see
+/// type_alias_wbtest.mbt), so the still-refused user-type form is CREATE DOMAIN, which adds
+/// constraints and cast rules the engine does not model. A qualified star LEFT this list when
 /// #283 implemented it, so the shape DuckDB still rejects -- a star nested inside an expression
 /// -- replaces that assertion instead of being deleted; it is a binder error in DuckDB, and one
 /// here too.
-test "nested star is a binder error and a non-ENUM CREATE TYPE is refused by name" {
+test "nested star is a binder error and CREATE DOMAIN is refused by name" {
   let db = Database::new()
   inspect(
     grammar_refusal(db, "SELECT 1 + t1.*").contains(
@@ -683,7 +683,9 @@ test "nested star is a binder error and a non-ENUM CREATE TYPE is refused by nam
     content="true",
   )
   inspect(
-    grammar_refusal(db, "CREATE TYPE num AS INTEGER").contains("CREATE TYPE"),
+    grammar_refusal(db, "CREATE DOMAIN num AS INTEGER").contains(
+      "CREATE DOMAIN",
+    ),
     content="true",
   )
 }

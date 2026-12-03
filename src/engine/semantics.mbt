@@ -626,6 +626,12 @@ pub fn cast_scalar(
   if from == Null && target is Struct(_) {
     return value
   }
+  // An untyped NULL into a TUPLE column stores SQL NULL. A VALUES list can hold `(1, 'x')` in one
+  // row and a bare NULL in another; DuckDB unifies the column as a TUPLE and stores NULL for the
+  // bare row, which is the same rule the LIST, MAP and STRUCT targets already follow.
+  if from == Null && target is Tuple(_) {
+    return value
+  }
   // ENUM casts. An enum value IS its label: a VARCHAR converts by finding the label (exact and
   // case-sensitive -- measured on 2.0.1: 'SAD' does not match 'sad'), an enum converts to VARCHAR
   // as the label, and a cast between two DIFFERENT enum types is refused rather than re-indexed
@@ -653,18 +659,42 @@ pub fn cast_scalar(
   match target {
     AggregateState(kind~, result~, ..) =>
       match kind {
-        Lttb(_) =>
+        Lttb(_) => {
           if from == Null {
             return value
-          } else if from == result {
-            match value {
-              List(_) => return aggregate_state_value(kind, [("points", value)])
-              _ =>
-                raise EngineError::Internal(
-                  message="an lttb state cast received a value that is not a point list",
-                )
-            }
           }
+          // The IMPORT is a LIST-to-LIST conversion: the state's point list is the value, and
+          // each element goes through the ordinary scalar cast. Measured on 2.0.1 through the
+          // corpus, the list a VALUES row holds is typed from its literals (DECIMAL, say) while
+          // the state's result type is the aggregate's DOUBLE points, and DuckDB converts the
+          // elements. A NULL of the state's type stays NULL, and the identity case is returned
+          // as it stands rather than rebuilt.
+          match (value, from, result) {
+            (Null, _, _) => return value
+            (List(values), List(from_inner), List(to_inner)) => {
+              if from == result {
+                return aggregate_state_value(kind, [("points", value)])
+              }
+              let converted : Array[Scalar] = []
+              for element in values {
+                converted.push(cast_scalar(element, from_inner, to_inner))
+              }
+              return aggregate_state_value(kind, [
+                ("points", Scalar::List(converted)),
+              ])
+            }
+            _ =>
+              // Not the state's data type at all: the oracle's own TryVectorNullCast reports the
+              // conversion error `Unimplemented type for cast (INTEGER -> AGGREGATE_STATE)`
+              // (measured on 2.0.1 with `INSERT INTO lttb_states VALUES (5)`), so this is a
+              // Conversion error rather than a missing feature here.
+              raise EngineError::Conversion(
+                message="Unimplemented type for cast (" +
+                  from.sql_name() +
+                  " -> AGGREGATE_STATE)",
+              )
+          }
+        }
         _ => ()
       }
     _ => ()

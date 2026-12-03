@@ -712,6 +712,7 @@ fn parse_query_function_body(
       default_order_descending=db.default_order_descending,
       max_expression_depth=db.max_expression_depth,
       enum_types=db.enums,
+      alias_types=db.alias_types,
     ) {
     Ok(Select(query)) => query
     // A text that parses but is not a query statement is DuckDB's "Expected a single SELECT

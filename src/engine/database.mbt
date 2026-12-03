@@ -46,6 +46,19 @@ pub(all) struct EnumType {
 }
 
 ///|
+/// A user-defined ALIAS type created by `CREATE TYPE <name> AS <non-ENUM type>`.
+///
+/// DuckDB calls this an alias type: a value of the alias IS a value of its base type, `typeof`
+/// reports the BASE type (`typeof(1::no_modifiers)` is INTEGER, measured on 2.0.1), and a cast to
+/// or from the alias is the base type's cast. The engine therefore stores the resolved base type
+/// and substitutes it when the name is parsed, which is the whole rule rather than an
+/// approximation of a DISTINCT type's semantics.
+pub(all) struct AliasType {
+  name : String
+  base : LogicalType
+}
+
+///|
 /// A stored view: the parsed query plus the column aliases the CREATE wrote.
 ///
 /// The rows are NOT stored. DuckDB keeps the view and re-binds it on every reference (measured
@@ -157,6 +170,11 @@ pub(all) struct Database {
   /// ENUM types created by `CREATE TYPE`, in creation order. A type name is resolved while the
   /// TYPE is parsed, so the parser sees this list; the executor is what adds to it.
   mut enums : Array[EnumType]
+  /// ALIAS types created by `CREATE TYPE`, in creation order. Kept apart from `enums` because a
+  /// cast to an enum is a label lookup while a cast to an alias is its base type's cast, and
+  /// mixing the two lists would lose which rule applies. A CREATE TYPE name may not collide with
+  /// a name in EITHER list.
+  mut alias_types : Array[AliasType]
 }
 
 ///|
@@ -189,6 +207,7 @@ pub fn Database::new() -> Database {
     macros: [],
     expanding_views: [],
     enums: [],
+    alias_types: [],
   }
 }
 
@@ -223,6 +242,7 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
     macros: [],
     expanding_views: [],
     enums: [],
+    alias_types: [],
   }
 }
 
@@ -252,6 +272,7 @@ pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
     macros: self.macros,
     expanding_views: self.expanding_views,
     enums: self.enums,
+    alias_types: self.alias_types,
   }
 }
 
@@ -525,6 +546,7 @@ fn execute_ordinary_statement(
       default_order_descending=db.default_order_descending,
       max_expression_depth=db.max_expression_depth,
       enum_types=db.enums,
+      alias_types=db.alias_types,
     ) {
     Err(error) => Err(error)
     Ok(statement) =>
@@ -553,6 +575,7 @@ pub fn Database::execute_reference(
       default_order_descending=self.default_order_descending,
       max_expression_depth=self.max_expression_depth,
       enum_types=self.enums,
+      alias_types=self.alias_types,
     ) {
     Err(error) => Err(error)
     Ok(statement) =>
@@ -622,6 +645,38 @@ fn forget_enum(db : Database, name : String) -> Bool {
   db.enums.clear()
   for enum_type in kept {
     db.enums.push(enum_type)
+  }
+  found
+}
+
+///|
+/// The ALIAS type of a name, by case-insensitive lookup.
+fn find_alias(db : Database, name : String) -> AliasType? {
+  let target = name.to_lower()
+  for i = 0; i < db.alias_types.length(); i = i + 1 {
+    if db.alias_types[i].name.to_lower() == target {
+      return Some(db.alias_types[i])
+    }
+  }
+  None
+}
+
+///|
+/// Remove the ALIAS type of a name, returning whether one was found. Creation order of the other
+/// types is preserved, like the other catalog removers.
+fn forget_alias(db : Database, name : String) -> Bool {
+  let kept : Array[AliasType] = []
+  let mut found = false
+  for alias_type in db.alias_types {
+    if !found && alias_type.name.to_lower() == name.to_lower() {
+      found = true
+    } else {
+      kept.push(alias_type)
+    }
+  }
+  db.alias_types.clear()
+  for alias_type in kept {
+    db.alias_types.push(alias_type)
   }
   found
 }
@@ -1071,6 +1126,8 @@ fn execute_statement(
     Update(table~, table_alias~, assignments~, from~, where_~) =>
       execute_update(db, table, table_alias, assignments, from, where_)
     Delete(table~, where_~) => execute_delete(db, table, where_)
+    AlterColumnTypeUsing(table~, column~, type_~, using_~) =>
+      execute_alter_column_type_using(db, table, column, type_, using_)
     CreateEnum(name~, labels~, or_replace~) => {
       // Duplicate labels are the oracle's Invalid Input error, measured on 2.0.1:
       // "Attempted to create ENUM type with duplicate value sad".
@@ -1084,19 +1141,50 @@ fn execute_statement(
           }
         }
       }
-      let existing = find_enum(db, name)
-      match existing {
-        Some(_) =>
-          if !or_replace {
-            raise EngineError::Catalog(
-              message="Type with name \"" + name + "\" already exists!",
-            )
-          } else {
-            ignore(forget_enum(db, name))
-          }
-        None => ()
+      // A user type name is one namespace: ENUM and ALIAS types share it, and a built-in type name
+      // is already taken (measured on 2.0.1: `CREATE TYPE integer AS ENUM('a')` is the Catalog
+      // error `Type with name "integer" already exists!`). The name is checked BEFORE any state
+      // changes, so a rejected CREATE leaves the catalog exactly as it was.
+      if is_duckdb_builtin_type_name(name) {
+        raise EngineError::Catalog(
+          message="Type with name \"" + name + "\" already exists!",
+        )
+      }
+      let existing = find_enum(db, name) is Some(_) ||
+        find_alias(db, name) is Some(_)
+      if existing {
+        if !or_replace {
+          raise EngineError::Catalog(
+            message="Type with name \"" + name + "\" already exists!",
+          )
+        }
+        ignore(forget_enum(db, name))
+        ignore(forget_alias(db, name))
       }
       db.enums.push({ name, labels, })
+      QueryOutput::empty()
+    }
+    CreateTypeAlias(name~, base~, or_replace~) => {
+      // The same namespace rule as CreateEnum. `OR REPLACE` may change an ENUM into an ALIAS or
+      // the reverse: measured on 2.0.1, `CREATE OR REPLACE TYPE mood AS INTEGER` replaces an
+      // ENUM named mood and the name then types to INTEGER.
+      if is_duckdb_builtin_type_name(name) {
+        raise EngineError::Catalog(
+          message="Type with name \"" + name + "\" already exists!",
+        )
+      }
+      let existing = find_enum(db, name) is Some(_) ||
+        find_alias(db, name) is Some(_)
+      if existing {
+        if !or_replace {
+          raise EngineError::Catalog(
+            message="Type with name \"" + name + "\" already exists!",
+          )
+        }
+        ignore(forget_enum(db, name))
+        ignore(forget_alias(db, name))
+      }
+      db.alias_types.push({ name, base, })
       QueryOutput::empty()
     }
     CreateSequence(name~, start~) => {

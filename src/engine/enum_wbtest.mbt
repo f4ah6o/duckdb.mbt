@@ -99,11 +99,13 @@ test "enum: invalid labels and cross-enum casts are rejections" {
   // An empty enum accepts no label at all.
   ignore(enum_run(db, "create type empty_enum as enum ()"))
   inspect(enum_run(db, "select ''::empty_enum"), content="ERROR[conversion]")
-  // A non-ENUM user-defined type is refused by name, not created as an alias this engine cannot
-  // cast to.
+  // A non-ENUM CREATE TYPE is an ALIAS type now (see type_alias_wbtest.mbt). What stays a
+  // rejection in the user-type namespace is a name DuckDB's built-in types already own: measured
+  // on 2.0.1, `CREATE TYPE integer AS ENUM ('a')` is the Catalog error
+  // `Type with name "integer" already exists!`, never a type that shadows INTEGER.
   inspect(
-    enum_run(db, "create type num as integer"),
-    content="ERROR[not_supported]",
+    enum_run(db, "create type integer as enum('a')"),
+    content="ERROR[catalog]",
   )
 }
 

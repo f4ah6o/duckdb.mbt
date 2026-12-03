@@ -120,7 +120,7 @@ pub fn parse_numeric_literal(String) -> Result[(Scalar, LogicalType), EngineErro
 
 pub fn parse_sql(String) -> Result[Statement, EngineError]
 
-pub fn parse_sql_with(String, Bool, default_order_descending? : Bool, max_expression_depth? : Int32, enum_types? : Array[EnumType]) -> Result[Statement, EngineError]
+pub fn parse_sql_with(String, Bool, default_order_descending? : Bool, max_expression_depth? : Int32, enum_types? : Array[EnumType], alias_types? : Array[AliasType]) -> Result[Statement, EngineError]
 
 pub fn parse_timestamp_literal(String) -> Int64?
 
@@ -228,6 +228,11 @@ pub(all) enum AggregateKind {
 }
 pub fn AggregateKind::field_names(Self) -> Array[String]
 pub fn AggregateKind::name(Self) -> String
+
+pub(all) struct AliasType {
+  name : String
+  base : LogicalType
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum BinaryOp {
@@ -385,6 +390,7 @@ pub(all) struct Database {
   mut macros : Array[Macro]
   mut expanding_views : Array[String]
   mut enums : Array[EnumType]
+  mut alias_types : Array[AliasType]
 }
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
@@ -609,6 +615,7 @@ pub(all) struct Parser {
   mut recursive_refs : Int32
   mut window_refs : Int32
   enum_types : Array[EnumType]
+  alias_types : Array[AliasType]
 }
 
 pub(all) enum PhysicalPlan {
@@ -790,6 +797,8 @@ pub(all) enum Statement {
   Delete(table~ : String, where_~ : Expr?)
   CreateSequence(name~ : String, start~ : Int64)
   CreateEnum(name~ : String, labels~ : Array[String], or_replace~ : Bool)
+  CreateTypeAlias(name~ : String, base~ : LogicalType, or_replace~ : Bool)
+  AlterColumnTypeUsing(table~ : String, column~ : String, type_~ : LogicalType, using_~ : Expr)
   Set(name~ : String, value~ : Expr)
   Pragma(name~ : String, value~ : Expr?)
   Reset(name~ : String)

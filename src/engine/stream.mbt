@@ -176,6 +176,7 @@ pub fn Database::stream(
       default_order_descending=self.default_order_descending,
       max_expression_depth=self.max_expression_depth,
       enum_types=self.enums,
+      alias_types=self.alias_types,
     ) {
     Ok(parsed) => parsed
     Err(error) => return Err(error)
