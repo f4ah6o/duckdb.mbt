@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8656,
-    "pass": 8285,
+    "judged": 8659,
+    "pass": 8302,
     "mismatch": 0,
-    "unsupported": 371,
-    "skip": 2206
+    "unsupported": 357,
+    "skip": 2203
   },
   "rootCauses": [
     {
@@ -889,9 +889,8 @@
     },
     {
       "feature": "scalar function",
-      "casesUnlocked": 20,
+      "casesUnlocked": 18,
       "files": [
-        "dot_function_missing_error.test",
         "hash_func.test",
         "lambda_constant_null.test",
         "list_functions_constant_child.test",
@@ -905,14 +904,6 @@
         "unnest_table_function.test"
       ],
       "cases": [
-        {
-          "file": "dot_function_missing_error.test",
-          "sql": "select filename.replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
-        },
-        {
-          "file": "dot_function_missing_error.test",
-          "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
-        },
         {
           "file": "hash_func.test",
           "sql": "select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)"
@@ -1422,31 +1413,6 @@
       ]
     },
     {
-      "feature": "ordered-set aggregate: percentile_disc with a non-literal fraction",
-      "casesUnlocked": 4,
-      "files": [
-        "test_ordered_aggregates.test"
-      ],
-      "cases": [
-        {
-          "file": "test_ordered_aggregates.test",
-          "sql": "SELECT percentile_disc(CAST('NaN' AS REAL)) WITHIN GROUP (ORDER BY 1);"
-        },
-        {
-          "file": "test_ordered_aggregates.test",
-          "sql": "SELECT percentile_disc(NULL::DOUBLE[]) WITHIN GROUP (ORDER BY i ASC) FROM range(3) t(i);"
-        },
-        {
-          "file": "test_ordered_aggregates.test",
-          "sql": "SELECT percentile_disc(NULL::DOUBLE[]) WITHIN GROUP (ORDER BY i DESC) FROM range(3) t(i);"
-        },
-        {
-          "file": "test_ordered_aggregates.test",
-          "sql": "SELECT percentile_disc(sum(1)) WITHIN GROUP (ORDER BY 1 DESC);"
-        }
-      ]
-    },
-    {
       "feature": "range() materialisation",
       "casesUnlocked": 4,
       "files": [
@@ -1518,27 +1484,6 @@
         {
           "file": "test_order_by_aggregate.test",
           "sql": "SELECT     user_id,     list(DISTINCT cause ORDER BY \"date\" DESC) FILTER(cause IS NOT NULL) AS causes FROM user_causes GROUP BY user_id;"
-        }
-      ]
-    },
-    {
-      "feature": "ordered-set aggregate: percentile_cont with a non-literal fraction",
-      "casesUnlocked": 3,
-      "files": [
-        "test_ordered_aggregates.test"
-      ],
-      "cases": [
-        {
-          "file": "test_ordered_aggregates.test",
-          "sql": "SELECT percentile_cont(NULL::DOUBLE[]) WITHIN GROUP (ORDER BY i ASC) FROM range(3) t(i);"
-        },
-        {
-          "file": "test_ordered_aggregates.test",
-          "sql": "SELECT percentile_cont(NULL::DOUBLE[]) WITHIN GROUP (ORDER BY i DESC) FROM range(3) t(i);"
-        },
-        {
-          "file": "test_ordered_aggregates.test",
-          "sql": "SELECT percentile_cont(CASE 1 WHEN 2 THEN 3 END) WITHIN GROUP (ORDER BY 1 DESC);"
         }
       ]
     },
@@ -1632,23 +1577,6 @@
       ]
     },
     {
-      "feature": "table function in FROM: histogram_values() with technique 'equi-height'",
-      "casesUnlocked": 2,
-      "files": [
-        "histogram_table_function.test"
-      ],
-      "cases": [
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT COUNT(*), AVG(count) FROM histogram_values(integers, i, technique := 'equi-height')"
-        },
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT COUNT(*), AVG(count)  FROM histogram_values(integers, i::VARCHAR, technique := 'equi-height')"
-        }
-      ]
-    },
-    {
       "feature": "USING SAMPLE",
       "casesUnlocked": 2,
       "files": [
@@ -1666,19 +1594,6 @@
       ]
     },
     {
-      "feature": "aggregate function inside a lambda expression",
-      "casesUnlocked": 1,
-      "files": [
-        "test_lambda_with_struct_aliases.test"
-      ],
-      "cases": [
-        {
-          "file": "test_lambda_with_struct_aliases.test",
-          "sql": "SELECT list_transform([10], lambda x: sum(1) + {'title': x}.title)"
-        }
-      ]
-    },
-    {
       "feature": "arg_max/arg_min with a count over tied keys",
       "casesUnlocked": 1,
       "files": [
@@ -1688,19 +1603,6 @@
         {
           "file": "arg_min_max_n.test",
           "sql": "SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;"
-        }
-      ]
-    },
-    {
-      "feature": "column constraint: PRIMARY",
-      "casesUnlocked": 1,
-      "files": [
-        "insert_by_name.test"
-      ],
-      "cases": [
-        {
-          "file": "insert_by_name.test",
-          "sql": "CREATE TABLE tbl2 (a INTEGER, b INTEGER PRIMARY KEY);"
         }
       ]
     },
@@ -1753,6 +1655,19 @@
         {
           "file": "test_avg.test",
           "sql": "SELECT  FINALIZE(AVG(NULL::SMALLINT) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::DOUBLE) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::TIMESTAMP) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::INTERVAL) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::TIMETZ) EXPORT_STATE) IS NULL;"
+        }
+      ]
+    },
+    {
+      "feature": "INSERT OR REPLACE",
+      "casesUnlocked": 1,
+      "files": [
+        "insert_by_name.test"
+      ],
+      "cases": [
+        {
+          "file": "insert_by_name.test",
+          "sql": "INSERT OR REPLACE INTO tbl2 BY NAME (SELECT 22 AS b);"
         }
       ]
     },
@@ -1835,19 +1750,6 @@
       ]
     },
     {
-      "feature": "statement: QUALIFY",
-      "casesUnlocked": 1,
-      "files": [
-        "test_avg_timestamp_infinity.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT i, avg(ts) OVER (ORDER BY i ROWS BETWEEN 80 PRECEDING AND CURRENT ROW) AS a FROM (SELECT i, CASE WHEN i = 50 THEN 'infinity'::TIMESTAMP WHEN i = 120 THEN '-infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) HOUR END AS ts FROM range(200) t(i)) QUALIFY i = 49;"
-        }
-      ]
-    },
-    {
       "feature": "SUMMARIZE",
       "casesUnlocked": 1,
       "files": [
@@ -1922,19 +1824,6 @@
         {
           "file": "histogram_table_function.test",
           "sql": "SELECT * FROM histogram_values(integers, i%2, technique := 'sample')"
-        }
-      ]
-    },
-    {
-      "feature": "table function in FROM: histogram() with technique 'equi-height'",
-      "casesUnlocked": 1,
-      "files": [
-        "histogram_table_function.test"
-      ],
-      "cases": [
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT COUNT(bin), AVG(count) FROM histogram(integers, i::VARCHAR, technique := 'equi-height')"
         }
       ]
     },
