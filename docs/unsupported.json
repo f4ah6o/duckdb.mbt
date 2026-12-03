@@ -7,19 +7,18 @@
   "corpus": {
     "files": 366,
     "judged": 7718,
-    "pass": 6481,
+    "pass": 6489,
     "mismatch": 0,
-    "unsupported": 1237,
+    "unsupported": 1229,
     "skip": 3139
   },
   "rootCauses": [
     {
       "feature": "scalar function",
-      "casesUnlocked": 488,
+      "casesUnlocked": 478,
       "files": [
         "arg_min_max_nulls_last.test",
         "array_cross_product.test",
-        "array_length.test",
         "array_to_string.test",
         "can_cast_implicitly.test",
         "cardinality_list.test",
@@ -59,7 +58,6 @@
         "test_contains_utf8.test",
         "test_decimal_ops.test",
         "test_geomean.test",
-        "test_group_by_null_length.test",
         "test_histogram_3529.test",
         "test_hugeint_functions.test",
         "test_jaro_winkler.test",
@@ -145,22 +143,6 @@
         {
           "file": "array_cross_product.test",
           "sql": "SELECT array_cross_product(array_value(1,2,3), array_value(1.0,5.0,7.0)::FLOAT[3]);"
-        },
-        {
-          "file": "array_length.test",
-          "sql": "SELECT len(NULL)"
-        },
-        {
-          "file": "array_length.test",
-          "sql": "SELECT array_length(ARRAY[1, 2, 3], 1)"
-        },
-        {
-          "file": "array_length.test",
-          "sql": "SELECT array_length(ARRAY[1, 2, 3], 2)"
-        },
-        {
-          "file": "array_length.test",
-          "sql": "SELECT array_length(ARRAY[1, 2, 3], 0)"
         },
         {
           "file": "array_to_string.test",
@@ -1203,26 +1185,6 @@
           "sql": "SELECT geomean(x::integer) FROM numbers"
         },
         {
-          "file": "test_group_by_null_length.test",
-          "sql": "SELECT LENGTH(NULL) FROM t0 GROUP BY NULL;"
-        },
-        {
-          "file": "test_group_by_null_length.test",
-          "sql": "SELECT c0, LENGTH(NULL) FROM t0 GROUP BY c0;"
-        },
-        {
-          "file": "test_group_by_null_length.test",
-          "sql": "SELECT NULL, LENGTH(NULL) FROM t0 GROUP BY NULL;"
-        },
-        {
-          "file": "test_group_by_null_length.test",
-          "sql": "SELECT c0, LENGTH(NULL) FROM t0 GROUP BY c0 ORDER BY c0;"
-        },
-        {
-          "file": "test_group_by_null_length.test",
-          "sql": "SELECT LENGTH(NULL) + 0 FROM t0 GROUP BY NULL;"
-        },
-        {
           "file": "test_histogram_3529.test",
           "sql": "SELECT c0, histogram(c1) FROM tmp GROUP BY c0 ORDER BY ALL"
         },
@@ -1569,10 +1531,6 @@
         {
           "file": "test_repeat.test",
           "sql": "select REPEAT('hello', 'world', 3)"
-        },
-        {
-          "file": "test_resolve_types.test",
-          "sql": "SELECT array_length([[1, 2], [3, 4], [5, 6]]::INTEGER[2][3], 2), len([1, 2]::INTEGER[2]);"
         },
         {
           "file": "test_resolve_types.test",
@@ -5246,6 +5204,23 @@
         {
           "file": "null_constant_return_type.test",
           "sql": "SELECT typeof(NULL::BLOB || 'z'), typeof('z'::BLOB || 'z')"
+        }
+      ]
+    },
+    {
+      "feature": "array_length of a list dimension other than 1",
+      "casesUnlocked": 2,
+      "files": [
+        "array_length.test"
+      ],
+      "cases": [
+        {
+          "file": "array_length.test",
+          "sql": "SELECT array_length(ARRAY[1, 2, 3], 2)"
+        },
+        {
+          "file": "array_length.test",
+          "sql": "SELECT array_length(ARRAY[1, 2, 3], 0)"
         }
       ]
     },
