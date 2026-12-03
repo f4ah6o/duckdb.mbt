@@ -58,7 +58,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("group_by_all_collation.test", 4, 0, 1, 2),
     ("group_by_all_having.test", 4, 0, 0, 0),
     ("group_by_all_window.test", 7, 0, 0, 6),
-    ("hash_comparison_keys.test", 2, 0, 9, 29),
+    ("hash_comparison_keys.test", 10, 0, 1, 29),
     ("hash_func.test", 22, 0, 1, 10),
     ("hex_bignum.test", 13, 0, 2, 4),
     ("histogram_table_function.test", 5, 0, 1, 22),
