@@ -27,10 +27,7 @@ fn split_struct_text(
   text : String,
   names : Array[String],
 ) -> Array[StructTextField]? {
-  let chars : Array[Char] = []
-  for c in text {
-    chars.push(c)
-  }
+  let chars = text.to_array()
   let n = chars.length()
   let out : Array[StructTextField] = Array::make(
     names.length(),
@@ -175,4 +172,96 @@ fn split_struct_text(
     return None
   }
   Some(out)
+}
+
+///|
+/// Split DuckDB's TUPLE text -- `(1, 2)`, `('14:59:37',)` -- positionally into the DECLARED
+/// fields of a STRUCT. This is the other spelling DuckDB accepts when a VARCHAR is cast to a
+/// STRUCT: measured on 2.0.1, `'(1, 2)'::STRUCT(a INTEGER, b INTEGER)` is {a: 1, b: 2}, and it
+/// is what a TUPLE's own VARCHAR rendering round-trips through (`list_zip(...)::VARCHAR`
+/// renders `[('14:59:37',)]`). The single-element spelling's trailing comma is the arity
+/// marker, not an empty second field. A count that does not match the destination struct is
+/// the same Conversion error as malformed text, never a refusal.
+fn split_tuple_text(
+  text : String,
+  names : Array[String],
+) -> Array[StructTextField]? {
+  let chars = text.to_array()
+  let n = chars.length()
+  let mut pos = 0
+  while pos < n && list_text_space(chars[pos]) {
+    pos = pos + 1
+  }
+  if pos == n || chars[pos] != '(' {
+    return None
+  }
+  let close = list_text_skip_to_close(chars, pos, false)
+  if close < 0 {
+    return None
+  }
+  let mut end = close + 1
+  while end < n && list_text_space(chars[end]) {
+    end = end + 1
+  }
+  if end != n {
+    return None
+  }
+  // The body is everything between the parentheses, with the single-element arity comma
+  // removed. A body that is only whitespace is an empty tuple.
+  let mut body_start = pos + 1
+  let mut body_end = close
+  while body_start < body_end && list_text_space(chars[body_start]) {
+    body_start = body_start + 1
+  }
+  while body_end > body_start && list_text_space(chars[body_end - 1]) {
+    body_end = body_end - 1
+  }
+  if body_end > body_start && chars[body_end - 1] == ',' {
+    body_end = body_end - 1
+    while body_end > body_start && list_text_space(chars[body_end - 1]) {
+      body_end = body_end - 1
+    }
+  }
+  if body_start == body_end {
+    if names.length() == 0 {
+      let empty : Array[StructTextField] = []
+      return Some(empty)
+    }
+    return None
+  }
+  let builder = StringBuilder()
+  let mut at = body_start
+  while at < body_end {
+    builder.write_char(chars[at])
+    at = at + 1
+  }
+  let body = builder.to_string()
+  let elements = match split_list_text("[" + body + "]") {
+    Some(values) => values
+    None => return None
+  }
+  if elements.length() != names.length() {
+    return None
+  }
+  let out : Array[StructTextField] = []
+  for element in elements {
+    match element {
+      ListTextNull => out.push(StructTextFieldNull)
+      ListTextText(field_text) => out.push(StructTextFieldText(field_text))
+    }
+  }
+  Some(out)
+}
+
+///|
+/// The STRUCT text splitter with DuckDB's positional TUPLE spelling as a fallback: both
+/// spellings name a STRUCT value, and the cast must accept either.
+fn split_struct_or_tuple_text(
+  text : String,
+  names : Array[String],
+) -> Array[StructTextField]? {
+  match split_struct_text(text, names) {
+    Some(fields) => Some(fields)
+    None => split_tuple_text(text, names)
+  }
 }

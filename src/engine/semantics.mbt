@@ -826,7 +826,11 @@ pub fn cast_scalar(
     (Varchar, Struct(fields)) =>
       match value {
         String(text) =>
-          match split_struct_text(text, fields.map(fn(field) { field.name })) {
+          match
+            split_struct_or_tuple_text(
+              text,
+              fields.map(fn(field) { field.name }),
+            ) {
             None => raise string_to_struct_conversion_error(text, target)
             Some(parts) =>
               return Scalar::Struct(
@@ -1334,7 +1338,11 @@ fn try_cast_scalar(
     (Varchar, Struct(fields)) =>
       match value {
         String(text) =>
-          match split_struct_text(text, fields.map(fn(field) { field.name })) {
+          match
+            split_struct_or_tuple_text(
+              text,
+              fields.map(fn(field) { field.name }),
+            ) {
             None => Scalar::Null
             Some(parts) =>
               Scalar::Struct(

@@ -526,6 +526,309 @@ fn eval_aggregate(
           Scalar::Int(count)
         }
       }
+    // BIT_AND/BIT_OR/BIT_XOR: a bitwise reduction over the group's non-NULL integer values,
+    // keeping the argument's width. An empty or all-NULL group answers NULL (oracle-checked:
+    // `SELECT BIT_AND(i) ... WHERE i > 100` is NULL). 128-bit payloads are refused by name
+    // rather than folded through a 64-bit truncation, which would be a wrong value.
+    AggFunc::BitwiseAnd | AggFunc::BitwiseOr | AggFunc::BitwiseXor => {
+      let column = argument.unwrap()
+      match column.logical_type {
+        HugeInt | UHugeInt =>
+          raise EngineError::NotSupported(
+            feature="bitwise aggregate over " + column.logical_type.sql_name(),
+            detail="128-bit bitwise arithmetic is not implemented; folding the value through 64 bits would be a wrong answer",
+          )
+        _ => ()
+      }
+      let rows = ordered_group_rows(rows, order)
+      let mut found = false
+      let mut accumulator = 0L
+      for row in rows {
+        match column.value_at(row) {
+          Null => ()
+          Int(value) =>
+            if !found {
+              accumulator = value
+              found = true
+            } else {
+              accumulator = match func {
+                AggFunc::BitwiseAnd => accumulator & value
+                AggFunc::BitwiseOr => accumulator | value
+                _ => accumulator ^ value
+              }
+            }
+          _ =>
+            raise EngineError::NotSupported(
+              feature="bitwise aggregate over " + column.logical_type.sql_name(),
+              detail="only the 64-bit integer widths are implemented",
+            )
+        }
+      }
+      if found {
+        Scalar::Int(accumulator)
+      } else {
+        Scalar::Null
+      }
+    }
+    // STDDEV_POP: the same Welford recurrence STDDEV_SAMP uses, divided by n instead of n-1.
+    // A one-row group answers 0 (its deviation from its own mean is exactly zero), and an
+    // empty or all-NULL group answers NULL.
+    AggFunc::StddevPop => {
+      let column = argument.unwrap()
+      let ordered = ordered_group_rows(rows, order)
+      let mut count = 0.0
+      let mut mean = 0.0
+      let mut dsquared = 0.0
+      for row in ordered {
+        match numeric_to_double(column.value_at(row)) {
+          Some(input) => {
+            count = count + 1.0
+            let mean_differential = (input - mean) / count
+            let new_mean = mean + mean_differential
+            dsquared = dsquared + (input - new_mean) * (input - mean)
+            mean = new_mean
+          }
+          None => ()
+        }
+      }
+      if count == 0.0 {
+        Scalar::Null
+      } else {
+        Scalar::Double((dsquared / count).sqrt())
+      }
+    }
+    // COVAR_POP/COVAR_SAMP: Welford's online co-moment over the rows whose BOTH sides are
+    // non-NULL. Population divides by n, sample by n-1; a sample of fewer than two pairs is
+    // undefined and answers NULL, as does an empty or all-NULL group.
+    AggFunc::CovarPop | AggFunc::CovarSamp => {
+      let x_column = argument.unwrap()
+      let y_column = match key {
+        Some(column) => column
+        None =>
+          raise EngineError::Binder(
+            message=aggregate_sql_name(func) + " requires two arguments",
+          )
+      }
+      let ordered = ordered_group_rows(rows, order)
+      let mut count = 0.0
+      let mut mean_x = 0.0
+      let mut mean_y = 0.0
+      let mut co_moment = 0.0
+      for row in ordered {
+        let x = numeric_to_double(x_column.value_at(row))
+        let y = numeric_to_double(y_column.value_at(row))
+        match (x, y) {
+          (Some(x_value), Some(y_value)) => {
+            count = count + 1.0
+            let dx = x_value - mean_x
+            mean_x = mean_x + dx / count
+            let dy = y_value - mean_y
+            mean_y = mean_y + dy / count
+            co_moment = co_moment + dx * (y_value - mean_y)
+          }
+          _ => ()
+        }
+      }
+      if func == AggFunc::CovarPop {
+        if count == 0.0 {
+          Scalar::Null
+        } else {
+          Scalar::Double(co_moment / count)
+        }
+      } else if count < 2.0 {
+        Scalar::Null
+      } else {
+        Scalar::Double(co_moment / (count - 1.0))
+      }
+    }
+    // REGR_COUNT: how many rows have BOTH arguments non-NULL, declared UINTEGER in DuckDB.
+    AggFunc::RegrCount => {
+      let x_column = argument.unwrap()
+      let y_column = match key {
+        Some(column) => column
+        None =>
+          raise EngineError::Binder(message="regr_count requires two arguments")
+      }
+      let mut count = 0L
+      for row in rows {
+        if !x_column.value_at(row).is_null() &&
+          !y_column.value_at(row).is_null() {
+          count = count + 1L
+        }
+      }
+      Scalar::Int(count)
+    }
+    // DECIMAL_AVERAGE: exact 128-bit sum of the unscaled integers, then one half-to-even
+    // division by the count at the argument's scale. The sum is range-checked because DuckDB
+    // accumulates in HUGEINT and raises rather than wrapping.
+    AggFunc::DecimalAverage => {
+      let column = argument.unwrap()
+      match column.logical_type {
+        Decimal(_, scale) => {
+          let mut sum = @big.BigInt::from_int64(0L)
+          let mut count = 0L
+          for row in rows {
+            match column.value_at(row) {
+              Null => ()
+              Decimal(unscaled, _) => {
+                sum = sum.add(unscaled)
+                count = count + 1L
+              }
+              _ =>
+                raise EngineError::Internal(
+                  message="decimal_average reached evaluation with a non-DECIMAL value",
+                )
+            }
+          }
+          if count == 0L {
+            Scalar::Null
+          } else {
+            let minimum = integer_min_value(LogicalType::HugeInt)
+            let maximum = integer_max_value(LogicalType::HugeInt)
+            if sum.compare(minimum) < 0 || sum.compare(maximum) > 0 {
+              raise EngineError::InvalidInput(
+                message="decimal_average: intermediate sum overflowed HUGEINT range",
+              )
+            }
+            let rounded = decimal_division_round(
+              sum,
+              @big.BigInt::from_int64(count),
+            )
+            Scalar::Decimal(rounded, scale)
+          }
+        }
+        _ =>
+          raise EngineError::Internal(
+            message="decimal_average needs a DECIMAL argument column",
+          )
+      }
+    }
+    // ANY_VALUE: the first non-NULL value in the group's row order; an all-NULL group is NULL.
+    AggFunc::AnyValue => {
+      let column = argument.unwrap()
+      let ordered = ordered_group_rows(rows, order)
+      let mut found = Scalar::Null
+      for row in ordered {
+        let value = column.value_at(row)
+        if !value.is_null() {
+          found = value
+          break
+        }
+      }
+      found
+    }
+    // MODE: the most frequent non-NULL value. A tie between different values is DuckDB's hash
+    // table order, so the group is refused by name instead of picking one of the tied values.
+    AggFunc::Mode => {
+      let column = argument.unwrap()
+      let ordered = ordered_group_rows(rows, order)
+      let counts : Map[String, Int32] = Map([])
+      let values : Map[String, Scalar] = Map([])
+      let keys : Array[String] = []
+      for row in ordered {
+        let value = column.value_at(row)
+        if value.is_null() {
+          continue
+        }
+        let key = value.to_canonical_string()
+        if !counts.contains(key) {
+          keys.push(key)
+          values[key] = value
+        }
+        let current = match counts.get(key) {
+          Some(seen) => seen
+          None => 0
+        }
+        counts[key] = current + 1
+      }
+      if keys.is_empty() {
+        Scalar::Null
+      } else {
+        let mut best = 0
+        let mut best_count = 0
+        let mut tied = false
+        let mut i = 0
+        while i < keys.length() {
+          let seen = counts.get(keys[i]).unwrap()
+          if seen > best_count {
+            best = i
+            best_count = seen
+            tied = false
+          } else if seen == best_count {
+            tied = true
+          }
+          i = i + 1
+        }
+        if tied {
+          raise EngineError::NotSupported(
+            feature="mode with tied counts",
+            detail="DuckDB breaks the tie by its hash table's order, which is an artifact rather than a rule; this engine refuses instead of guessing",
+          )
+        }
+        values.get(keys[best]).unwrap()
+      }
+    }
+    // FSUM/FAVG: the Kahan-Babuska-Neumaier compensated sum, which is what DuckDB's `fsum`
+    // contract describes. Oracle-checked: (1e16, 1, -1e16) answers 1, the fourteen 37s added
+    // to and then cancelled by 3.6686354453820154e17 answer 518, and (9007199254740992, 1)
+    // answers 9007199254740992 (the correctly rounded exact sum), none of which a plain
+    // left-to-right sum produces. An infinite running sum is returned as that infinity:
+    // adding the compensation to it would turn DuckDB's documented infinity into NaN.
+    AggFunc::Fsum | AggFunc::Favg => {
+      let column = argument.unwrap()
+      let ordered = ordered_group_rows(rows, order)
+      let mut sum = 0.0
+      let mut compensation = 0.0
+      let mut count = 0L
+      for row in ordered {
+        match numeric_to_double(column.value_at(row)) {
+          Some(input) => {
+            count = count + 1L
+            let total = sum + input
+            if sum.abs() >= input.abs() {
+              compensation = compensation + (sum - total + input)
+            } else {
+              compensation = compensation + (input - total + sum)
+            }
+            sum = total
+          }
+          None => ()
+        }
+      }
+      if count == 0L {
+        Scalar::Null
+      } else {
+        let value = if sum.is_inf() { sum } else { sum + compensation }
+        if func == AggFunc::Favg {
+          Scalar::Double(value / count.to_double())
+        } else {
+          Scalar::Double(value)
+        }
+      }
+    }
+    // PRODUCT: a DOUBLE product over the group's non-NULL numeric values, in the aggregate's
+    // own order when one is given (multiplication is not associative in floating point). An
+    // empty or all-NULL group answers NULL; an overflow is DOUBLE's own infinity.
+    AggFunc::Product => {
+      let column = argument.unwrap()
+      let ordered = ordered_group_rows(rows, order)
+      let mut product = 1.0
+      let mut any = false
+      for row in ordered {
+        match numeric_to_double(column.value_at(row)) {
+          Some(input) => {
+            any = true
+            product = product * input
+          }
+          None => ()
+        }
+      }
+      if any {
+        Scalar::Double(product)
+      } else {
+        Scalar::Null
+      }
+    }
     AggFunc::Sum => {
       let column = argument.unwrap()
       if is_temporal_type(column.logical_type) {

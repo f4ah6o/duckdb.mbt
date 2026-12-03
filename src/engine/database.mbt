@@ -897,7 +897,7 @@ fn execute_reference_relation(
     let groups = if stmt.group_by_all {
       group_by_all_keys(aliased_items)
     } else {
-      resolve_group_aliases(items, stmt.group_by)
+      resolve_group_aliases(items, stmt.group_by, source_schema.names)
     }
     validate_group_keys(source_schema, groups)
     for item in items {
