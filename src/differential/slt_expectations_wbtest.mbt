@@ -134,7 +134,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("regex_extract_empty_group_name.test", 4, 0, 0, 6),
     ("regex_filter_pushdown.test", 6, 0, 0, 0),
     ("regex_operators.test", 40, 0, 0, 2),
-    ("regex_replace.test", 44, 0, 2, 22),
+    ("regex_replace.test", 45, 0, 1, 22),
     ("regex_single_byte.test", 22, 0, 0, 28),
     ("round_null_beyond_width.test", 19, 0, 0, 0),
     ("select_star_like.test", 25, 0, 0, 8),

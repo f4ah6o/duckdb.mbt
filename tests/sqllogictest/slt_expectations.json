@@ -128,7 +128,7 @@
     {"name": "regex_extract_empty_group_name.test", "pass": 4, "mismatch": 0, "unsupported": 0, "skip": 6},
     {"name": "regex_filter_pushdown.test", "pass": 6, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "regex_operators.test", "pass": 40, "mismatch": 0, "unsupported": 0, "skip": 2},
-    {"name": "regex_replace.test", "pass": 44, "mismatch": 0, "unsupported": 2, "skip": 22},
+    {"name": "regex_replace.test", "pass": 45, "mismatch": 0, "unsupported": 1, "skip": 22},
     {"name": "regex_single_byte.test", "pass": 22, "mismatch": 0, "unsupported": 0, "skip": 28},
     {"name": "round_null_beyond_width.test", "pass": 19, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "select_star_like.test", "pass": 25, "mismatch": 0, "unsupported": 0, "skip": 8},
