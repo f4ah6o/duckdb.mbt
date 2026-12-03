@@ -209,6 +209,37 @@ test "unnest: the single-column naming rule and the Binder rejections" {
 }
 
 ///|
+/// A table-function argument that reads a column of another FROM item is DuckDB's LATERAL form,
+/// which this engine refuses BY NAME instead of reporting an unknown column.
+///
+/// Measured on 2.0.1: `FROM lists, UNNEST(l)` reads the sibling row once per row -- over the five
+/// lists `[1,2,3]`, `[4,5]`, `[]`, `[NULL]` and `[7,8]` it answers the nine elements, ordered by
+/// `l, u` as 1, 2, 3, 4, 5, 7, 8, NULL. Every FROM item is built against an empty scope here, so
+/// there is no row to read and the binder's "column does not exist" would blame the name. The
+/// refusal is narrow: a non-column operand keeps its ordinary Binder rejection (pinned in the
+/// test above), so a `statement error` step in the corpus still sees the same category.
+test "unnest: a column of another FROM item is refused as the LATERAL form" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE lists(l INTEGER[])"))
+  ignore(run(db, "INSERT INTO lists VALUES ([1, 2, 3]), ([4, 5])"))
+  let lateral = "NOT SUPPORTED unnest() over a column of another FROM item (the LATERAL form)"
+  inspect(
+    table_fn_case(db, "SELECT u FROM lists, UNNEST(l) AS unnest(u)"),
+    content=lateral,
+  )
+  // A QUALIFIED reference and a column nested in a larger expression reach the same refusal: the
+  // scope is empty for every column, wherever it is written.
+  inspect(
+    table_fn_case(db, "SELECT u FROM lists, UNNEST(lists.l) AS unnest(u)"),
+    content=lateral,
+  )
+  inspect(
+    table_fn_case(db, "SELECT u FROM lists, UNNEST(l || [1]) AS unnest(u)"),
+    content=lateral,
+  )
+}
+
+///|
 test "histogram_values: equi-width bins with upper-inclusive counts" {
   let db = Database::new()
   ignore(run(db, "CREATE TABLE integers(i INT)"))

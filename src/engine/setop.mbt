@@ -30,44 +30,117 @@ fn is_scalar_varchar_target(type_ : LogicalType) -> Bool {
 ///|
 /// The one type a set-operation output column has, or an explicit refusal.
 ///
-/// Identical types, integer widening, and VARCHAR absorbing a scalar branch are the cases this
-/// engine can do exactly: widening a narrower integer preserves every value, and DuckDB's own
-/// rule for VARCHAR with a scalar is to cast the other branch through the ordinary VARCHAR cast
-/// (oracle-checked on 2.0.1: `typeof(x)` is VARCHAR for `SELECT 1 AS x UNION ALL SELECT
-/// 'asdf'`, and the same holds for DOUBLE, BOOLEAN and DATE, with 1 rendering as '1'). DECIMAL
-/// scale and FLOAT/DOUBLE coercion have a rule of their own in DuckDB, and inventing one here
-/// would be a plausible wrong type, so those stay refused by name.
+/// DuckDB decides this per column with its ordinary implicit-cast rule and then casts both
+/// branches to the common type, so the output type IS that common type. The rules implemented
+/// here, each measured with `typeof` over the union on the oracle, are:
+///
+/// - Identical types.
+/// - The untyped NULL adopting the other branch's type.
+/// - Integer widening, which preserves every value.
+/// - DOUBLE absorbing the numeric branch: FLOAT widening is exact, and DuckDB's common type for
+///   a signed integer or a DECIMAL beside DOUBLE is DOUBLE, through the ordinary casts this
+///   engine already has (measured with `typeof` over the union for INTEGER, BIGINT, HUGEINT,
+///   FLOAT and DECIMAL(2,1) beside DOUBLE: all DOUBLE). The corpus case that needed it is
+///   `SELECT 1.0/0.0 AS x UNION ALL SELECT 2.0`, whose DECIMAL(2,1) literal must become DOUBLE.
+/// - VARCHAR absorbing a SCALAR branch: DuckDB casts the other branch through the ordinary
+///   VARCHAR cast (oracle: `typeof(x)` is VARCHAR for `SELECT 1 AS x UNION ALL SELECT 'asdf'`,
+///   and the same holds for DOUBLE, BOOLEAN and DATE, with 1 rendering as '1').
+/// - Two LISTs whose ELEMENT types unify: the element type is unified by this same function and
+///   both branches' elements are then cast one by one (oracle: `SELECT [1] AS x UNION ALL SELECT
+///   [2.0]` is DECIMAL(11,1)[], and `SELECT [i] FROM range(1000) UNION ALL SELECT [NULL]` is
+///   BIGINT[]). A pair of lists whose elements do not unify is refused, never guessed.
+///
+/// Everything else stays refused by name rather than given a plausible type:
+/// - Any pair whose common type is FLOAT (DECIMAL beside FLOAT, an integer beside FLOAT). DuckDB
+///   answers FLOAT, but this engine renders a FLOAT value `2.0` as `2` where the oracle writes
+///   `2.0`, so unlocking that pair could publish a value whose own display disagrees with the
+///   oracle. The FLOAT display question has to be settled first; it is not this function's to
+///   invent.
+/// - DECIMAL beside an integer or another DECIMAL: DuckDB's result width is a rule of its own
+///   (INTEGER beside DECIMAL(2,1) is DECIMAL(11,1), BIGINT beside it is DECIMAL(20,1), and
+///   DECIMAL(2,1) beside DECIMAL(3,2) is DECIMAL(3,2)), and inventing one here would be a
+///   plausible wrong type. The unsigned integer widths are outside the signed-only widening
+///   above, and a BOOLEAN beside a number is outside it too, so both stay refused.
+/// - STRUCT, ARRAY and MAP branches: field-wise unification is a separate rule this engine does
+///   not implement.
 fn unify_setop_type(
   left : LogicalType,
   right : LogicalType,
 ) -> LogicalType raise EngineError {
+  match unify_setop_type_candidate(left, right) {
+    Some(unified) => unified
+    None =>
+      raise EngineError::NotSupported(
+        feature="set operation with different column types",
+        detail="the left branch produces " +
+          left.sql_name() +
+          " and the right branch " +
+          right.sql_name() +
+          "; identical types, NULL over the other branch, integer widening, DOUBLE over a" +
+          " numeric branch, VARCHAR over a scalar branch, and lists over element types that" +
+          " unify are the pairs implemented",
+      )
+  }
+}
+
+///|
+/// Whether DuckDB's common type for this type beside DOUBLE is DOUBLE, through a cast this engine
+/// already performs.
+///
+/// The unsigned widths are excluded on purpose: the integer widening above is signed-only, and the
+/// two rules must not disagree about what this engine can do. BOOLEAN is excluded too: DuckDB
+/// casts it into the number (BOOLEAN beside INTEGER is INTEGER), which belongs to the numeric
+/// promotion family this function implements only for the DOUBLE case.
+fn is_double_setop_operand(type_ : LogicalType) -> Bool {
+  match type_ {
+    TinyInt | SmallInt | Integer | BigInt | HugeInt | Float => true
+    Decimal(_, _) => true
+    _ => false
+  }
+}
+
+///|
+/// The common type of one output column, or None when this engine cannot justify one.
+///
+/// The LIST rule recurses through this same function so a list's element type is unified by
+/// exactly the rule a scalar column uses; the refusal, and the branch names in its message, stay
+/// in `unify_setop_type`.
+fn unify_setop_type_candidate(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType? {
   if left == right {
-    return left
+    return Some(left)
   }
   if left == LogicalType::Null {
-    return right
+    return Some(right)
   }
   if right == LogicalType::Null {
-    return left
+    return Some(left)
   }
   if left == LogicalType::Varchar && is_scalar_varchar_target(right) {
-    return LogicalType::Varchar
+    return Some(LogicalType::Varchar)
   }
   if right == LogicalType::Varchar && is_scalar_varchar_target(left) {
-    return LogicalType::Varchar
+    return Some(LogicalType::Varchar)
   }
   if is_integer_logical_type(left) && is_integer_logical_type(right) {
-    return promote_numeric(left, right)
+    return Some(promote_numeric(left, right))
   }
-  raise EngineError::NotSupported(
-    feature="set operation with different column types",
-    detail="the left branch produces " +
-      left.sql_name() +
-      " and the right branch " +
-      right.sql_name() +
-      "; identical types, integer widening, and VARCHAR over a scalar branch are the only" +
-      " cases implemented",
-  )
+  if right == Double && is_double_setop_operand(left) {
+    return Some(Double)
+  }
+  if left == Double && is_double_setop_operand(right) {
+    return Some(Double)
+  }
+  match (left, right) {
+    (List(left_element), List(right_element)) =>
+      match unify_setop_type_candidate(left_element, right_element) {
+        Some(unified_element) => Some(List(unified_element))
+        None => None
+      }
+    _ => None
+  }
 }
 
 ///|

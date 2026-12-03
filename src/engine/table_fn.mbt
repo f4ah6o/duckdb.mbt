@@ -87,8 +87,12 @@ fn refuse_table_fn(name : String) -> EngineError {
 /// type, a NULL element stays a NULL row, and an argument that is not a list or array is a
 /// BINDER error ("UNNEST requires a single list or array as input") -- a rejection, not a
 /// missing feature. The operand is evaluated against an empty scope, which is what makes
-/// `FROM UNNEST(l)` alongside another source uncorrelated: DuckDB would read the other
-/// source's column and this engine refuses the LATERAL form at parse time.
+/// `FROM UNNEST(l)` alongside another source uncorrelated: DuckDB reads the other source's
+/// column once per row (measured on 2.0.1: `FROM lists, UNNEST(l)` over the five lists
+/// `[1,2,3]`, `[4,5]`, `[]`, `[NULL]` and `[7,8]` answers the nine elements), and this engine
+/// refuses that LATERAL form BY NAME -- there is no row to read in an empty scope, so the
+/// binder's "column does not exist" would claim the name is wrong when the missing piece is
+/// the lateral join.
 fn unnest_table_relation(
   args : Array[Expr],
   as_name : String?,
@@ -99,7 +103,23 @@ fn unnest_table_relation(
       message="UNNEST requires a single list or array as input",
     )
   }
-  let column = eval_expr(Relation::unit(1), args[0])
+  let column = eval_expr(Relation::unit(1), args[0]) catch {
+    EngineError::Binder(message~) =>
+      if message.contains("does not exist in the current scope") {
+        raise EngineError::NotSupported(
+          feature="unnest() over a column of another FROM item (the LATERAL form)",
+          detail="the operand is evaluated against an empty scope because every FROM item is" +
+            " built before the join, so a column reference in it has no row to read; DuckDB's" +
+            " reading of that form is LATERAL -- `FROM lists, UNNEST(l)` reads the sibling's" +
+            " row once per row -- which this engine does not implement (the binder reported: " +
+            message +
+            ")",
+        )
+      } else {
+        raise EngineError::Binder(message~)
+      }
+    error => raise error
+  }
   let element = match column.logical_type {
     List(inner) => inner
     Array(inner, _) => inner
