@@ -1,0 +1,280 @@
+///|
+/// Statement-form and FROM-item tests for the by-name refusals, plus the WITH clause.
+///
+/// Every expectation here is either oracle-checked against libduckdb 2.0.1 (the recorded corpus)
+/// or derived from DuckDB's own parser: the refusals exist so that a statement this engine does
+/// not implement is named instead of surfacing as "expected a statement", which the harness reads
+/// as the rejection a `statement error` step asks for.
+
+///|
+/// The refusal feature name for a statement, or the empty string when it executed.
+fn statement_refusal_feature(db : Database, sql : String) -> String {
+  match db.execute(sql) {
+    Ok(_) => ""
+    Err(error) =>
+      match error {
+        NotSupported(feature~, ..) => feature
+        _ => "not a by-name refusal: " + error.message()
+      }
+  }
+}
+
+///|
+test "statement forms this engine does not implement are refused by name" {
+  let db = Database::new()
+  for
+    pair in [
+      ("PRAGMA disable_verification", "statement: PRAGMA"),
+      ("PRAGMA threads=1", "statement: PRAGMA"),
+      ("PRAGMA default_order='DESCENDING'", "statement: PRAGMA"),
+      ("BEGIN TRANSACTION", "statement: BEGIN/COMMIT/ROLLBACK"),
+      ("COMMIT", "statement: BEGIN/COMMIT/ROLLBACK"),
+      ("ROLLBACK", "statement: BEGIN/COMMIT/ROLLBACK"),
+      ("UPDATE w SET c = 1", "statement: UPDATE"),
+      ("DELETE FROM w WHERE c = 1", "statement: DELETE"),
+      ("COPY (SELECT 1) TO 'x.csv'", "statement: COPY"),
+      ("ATTACH 'x.duckdb' AS other", "statement: ATTACH/DETACH"),
+      ("EXPLAIN SELECT 1", "statement: EXPLAIN"),
+      ("CHECKPOINT", "statement: CHECKPOINT"),
+      ("ALTER TABLE t ADD COLUMN c INTEGER", "statement: ALTER TABLE"),
+      ("DESCRIBE SELECT 1", "statement: DESCRIBE"),
+      ("FROM t", "statement: FROM-first query"),
+    ] {
+    let (sql, feature) = pair
+    inspect(statement_refusal_feature(db, sql), content=feature)
+  }
+}
+
+///|
+/// A second statement after the terminator. DuckDB runs both and returns the last result; this
+/// engine executes one statement per call, so the command is refused by name rather than parsed
+/// as `SELECT 1` with `INSERT` as trailing input.
+test "a second statement after the terminator is refused by name" {
+  let db = Database::new()
+  inspect(
+    statement_refusal_feature(
+      db, "CREATE TABLE t AS SELECT 1 AS a; INSERT INTO t VALUES (2)",
+    ),
+    content="multiple statements in one command",
+  )
+  // One trailing semicolon is still the ordinary terminator.
+  inspect(text_of(run(db, "SELECT 1;")), content="1")
+}
+
+///|
+/// WITH is a statement form, not decoration: a CTE names a query that a later FROM can read.
+/// The bodies below are the corpus' shapes -- a VALUES list, a plain SELECT, a chain of CTEs --
+/// and the expected values are the ones DuckDB returns for the same text.
+test "WITH: a CTE is a query a later FROM can read" {
+  let db = Database::new()
+  inspect(
+    text_of(run(db, "WITH t AS (SELECT 1 AS a) SELECT a FROM t")),
+    content="1",
+  )
+  // A bare VALUES list in a CTE has positional column names, the same as the inline relation it
+  // is: reading a named column needs the CTE's own column list, which is why upstream writes
+  // `WITH t(a) AS (VALUES ...)` whenever it reads one by name.
+  inspect(
+    text_of(run(db, "WITH t AS (VALUES (1), (2)) SELECT * FROM t")),
+    content="1 ; 2",
+  )
+  // A column list renames the body's output, exactly as it does on a derived table.
+  inspect(
+    text_of(run(db, "WITH t(a, b) AS (SELECT 1, 2) SELECT a, b FROM t")),
+    content="1|2",
+  )
+  inspect(
+    text_of(run(db, "WITH t(x) AS (VALUES (10), (20)) SELECT x FROM t")),
+    content="10 ; 20",
+  )
+}
+
+///|
+test "WITH: later CTEs and the main query read earlier ones" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "WITH a AS (SELECT 1 AS x), b AS (SELECT x + 1 AS y FROM a) SELECT y FROM b",
+      ),
+    ),
+    content="2",
+  )
+  // The same CTE read twice is the same rows both times, and a comma list is a cross join.
+  inspect(
+    text_of(run(db, "WITH t AS (SELECT 1 AS x) SELECT p.x, q.x FROM t p, t q")),
+    content="1|1",
+  )
+  // A derived table sees the outer CTEs, and may open a CTE list of its own.
+  inspect(
+    text_of(
+      run(db, "WITH o AS (SELECT 3 AS x) SELECT x FROM (SELECT x FROM o) q"),
+    ),
+    content="3",
+  )
+  inspect(
+    text_of(
+      run(db, "SELECT x FROM (WITH i AS (SELECT 4 AS x) SELECT x FROM i) q"),
+    ),
+    content="4",
+  )
+}
+
+///|
+/// MATERIALIZED chooses WHEN the body runs, not what it returns. Every CTE body this engine can
+/// express is a deterministic query over the sources it names, so both spellings are accepted and
+/// mean the same rows; the flag is not carried, which is why there is no third behaviour to test.
+test "WITH: AS MATERIALIZED and AS NOT MATERIALIZED are the same rows" {
+  let db = Database::new()
+  for
+    sql in [
+      "WITH t AS MATERIALIZED (SELECT 7 AS x) SELECT x FROM t", "WITH t AS NOT MATERIALIZED (SELECT 7 AS x) SELECT x FROM t",
+      "WITH t AS (SELECT 7 AS x) SELECT x FROM t",
+    ] {
+    inspect(text_of(run(db, sql)), content="7")
+  }
+}
+
+///|
+test "WITH: the CTE shadows a table of the same name, and a reference can rename columns" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE shadowed AS SELECT 1 AS a"))
+  // Without the CTE the table is what FROM reads; with it the CTE wins, which is DuckDB's
+  // resolution order (the table is still there afterwards).
+  inspect(text_of(run(db, "SELECT a FROM shadowed")), content="1")
+  inspect(
+    text_of(run(db, "WITH shadowed AS (SELECT 99 AS a) SELECT a FROM shadowed")),
+    content="99",
+  )
+  inspect(text_of(run(db, "SELECT a FROM shadowed")), content="1")
+  inspect(
+    text_of(run(db, "WITH t AS (SELECT 1 AS a) SELECT z FROM t AS q(z)")),
+    content="1",
+  )
+}
+
+///|
+/// A recursion is a fixpoint, not a query, so it is refused by name instead of expanded once and
+/// answered with the first iteration's rows.
+test "WITH RECURSIVE and a data-modifying WITH are refused by name" {
+  let db = Database::new()
+  inspect(
+    statement_refusal_feature(
+      db, "WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM t WHERE n < 3) SELECT n FROM t",
+    ),
+    content="WITH RECURSIVE",
+  )
+  ignore(run(db, "CREATE TABLE into_cte AS SELECT 1 AS a"))
+  inspect(
+    statement_refusal_feature(
+      db, "WITH t AS (SELECT 1 AS a) INSERT INTO into_cte SELECT a FROM t",
+    ),
+    content="WITH introducing a non-SELECT statement",
+  )
+  // A body naming its own CTE is not a recursion here: the name enters scope only after the body
+  // is parsed, so the reference is a missing table -- an error, not an endless expansion.
+  let category = match
+    db.execute("WITH t AS (SELECT a FROM t) SELECT a FROM t") {
+    Ok(_) => "ok"
+    Err(error) => error.category().name()
+  }
+  inspect(category, content="catalog")
+}
+
+///|
+test "SELECT ALL is SELECT" {
+  let db = Database::new()
+  inspect(text_of(run(db, "SELECT ALL 1")), content="1")
+  inspect(
+    text_of(run(db, "SELECT ALL a FROM (VALUES (1), (1)) t(a) ORDER BY 1")),
+    content="1 ; 1",
+  )
+}
+
+///|
+/// The FROM-clause refusals. These were trailing input before: the FROM item ended and the next
+/// token was unparseable, so a JOIN and an UNNEST were reported as the same generic syntax error.
+test "FROM-clause shapes this engine does not implement are refused by name" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE joined AS SELECT 1 AS a"))
+  for
+    sql in [
+      "SELECT * FROM joined a JOIN joined b ON a.a = b.a", "SELECT * FROM joined a INNER JOIN joined b ON a.a = b.a",
+      "SELECT * FROM joined a LEFT JOIN joined b ON a.a = b.a", "SELECT * FROM joined a FULL OUTER JOIN joined b ON a.a = b.a",
+      "SELECT * FROM joined a CROSS JOIN joined b", "SELECT * FROM joined a NATURAL JOIN joined b",
+      "SELECT * FROM joined a, joined b JOIN joined c ON b.a = c.a",
+    ] {
+    inspect(statement_refusal_feature(db, sql), content="JOIN")
+  }
+  for
+    sql in [
+      "SELECT * FROM generate_series(0, 10, 1)", "SELECT * FROM UNNEST([1, 2, 3])",
+      "SELECT * FROM repeat(',', 5) t(k)",
+    ] {
+    inspect(
+      statement_refusal_feature(db, sql),
+      content="table function in FROM",
+    )
+  }
+  // The comma list itself is still a cross join, and an alias that is not a join keyword still
+  // parses: the refusal must not swallow either.
+  inspect(
+    text_of(run(db, "SELECT a.a, b.a FROM joined a, joined b")),
+    content="1|1",
+  )
+  inspect(text_of(run(db, "SELECT x.a FROM joined x")), content="1")
+}
+
+///|
+/// COLLATE, HAVING, a method call, and an interval amount computed at run time. Each was
+/// trailing input; each is one missing feature and is named as one.
+test "expression and clause shapes are refused by name" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE collated AS SELECT 'a' AS s"))
+  for
+    sql in [
+      "SELECT s COLLATE NOCASE FROM collated", "SELECT s COLLATE NOCASE.NFC FROM collated",
+      "SELECT s FROM collated GROUP BY s COLLATE NFC", "SELECT s FROM collated ORDER BY s COLLATE NOCASE",
+    ] {
+    inspect(statement_refusal_feature(db, sql), content="COLLATE")
+  }
+  for
+    sql in [
+      "SELECT s FROM collated GROUP BY s HAVING count(*) > 0", "SELECT s FROM collated GROUP BY ALL HAVING s > 'a'",
+    ] {
+    inspect(statement_refusal_feature(db, sql), content="HAVING")
+  }
+  inspect(
+    statement_refusal_feature(db, "SELECT list_distinct([1, 1, 2]).list_sort()"),
+    content="method-call syntax (x.f(args))",
+  )
+  inspect(
+    statement_refusal_feature(db, "SELECT INTERVAL (1) DAY"),
+    content="INTERVAL with an expression amount",
+  )
+  // The literal spellings are untouched.
+  inspect(text_of(run(db, "SELECT INTERVAL '1 day'")), content="1 day")
+  inspect(text_of(run(db, "SELECT INTERVAL 1 DAY")), content="1 day")
+}
+
+///|
+/// A refusal must be a `NotSupported`, never a parse error: the harness counts a parser failure as
+/// the rejection a `statement error` step asks for, so a parse error on a statement DuckDB accepts
+/// is a pass for the wrong reason. This is the property the whole change exists to preserve.
+test "every new refusal is NotSupported rather than a parse error" {
+  let db = Database::new()
+  for
+    sql in [
+      "PRAGMA threads=1", "UPDATE t SET a = 1", "DELETE FROM t", "BEGIN", "SELECT 1; SELECT 2",
+      "WITH RECURSIVE t AS (SELECT 1) SELECT * FROM t", "SELECT 'a' COLLATE NOCASE",
+      "SELECT 1 GROUP BY ALL HAVING 1 > 0", "SELECT * FROM generate_series(0, 1)",
+      "SELECT * FROM a JOIN b ON a.x = b.x", "SELECT list_distinct([1]).list_sort()",
+      "SELECT INTERVAL (1) DAY", "FROM (SELECT 1)",
+    ] {
+    let category = match db.execute(sql) {
+      Ok(_) => "ok"
+      Err(error) => error.category().name()
+    }
+    inspect(category, content="not_supported")
+  }
+}
