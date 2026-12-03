@@ -802,10 +802,16 @@ fn comparison_common_type(
 /// Whether two types may be compared directly.
 
 ///|
-/// Whether a type may stand beside a BIGNUM in a comparison: another BIGNUM or any integer type.
-/// Both sides are then exact integers, so the comparison needs no rounding rule.
+/// Whether a type may stand beside a BIGNUM in a comparison.
+///
+/// Another BIGNUM or any integer type: both sides are exact integers, so the comparison needs no
+/// rounding rule. A FLOAT or DOUBLE partner is comparable too, through DuckDB's implicit casts,
+/// which are DIRECTIONAL and therefore decided by `coerce_pair` (a FLOAT becomes a BIGNUM, a
+/// DOUBLE makes the BIGNUM a DOUBLE). A DECIMAL, text or temporal partner stays a rejection:
+/// measured on 2.0.1, `1.5::DECIMAL(2,1) < 1::BIGNUM` is the Binder error "Cannot compare values
+/// of type DECIMAL(2,1) and type BIGNUM - an explicit cast is required".
 fn bignum_comparable(type_ : LogicalType) -> Bool {
-  type_ == Bignum || type_.is_integer()
+  type_ == Bignum || type_.is_integer() || type_.is_floating()
 }
 
 ///|
@@ -890,7 +896,9 @@ fn comparable_non_list(left : LogicalType, right : LogicalType) -> Bool {
   } else if left == Bignum || right == Bignum {
     // BIGNUM compares exactly with another BIGNUM or with any integer type: both sides are exact
     // integers, so the comparison is a BigInt comparison with no floating point in the path. A
-    // comparison against a floating or text value is refused rather than approximated.
+    // FLOAT or DOUBLE partner is comparable through DuckDB's implicit casts (see
+    // `bignum_comparable` and `coerce_pair`); a text, DECIMAL or temporal partner is refused
+    // rather than approximated.
     bignum_comparable(left) && bignum_comparable(right)
   } else if left == Varchar && right == Varchar {
     true
@@ -1491,6 +1499,12 @@ pub fn infer_expr_type(
         feature="unresolved IN subquery",
         detail="x IN (SELECT ...) must be folded into a membership test before binding; reaching this layer with one means that pass did not run on this route",
       )
+    // The same rule for `ARRAY(SELECT ...)`: the resolver folds it into a LIST literal.
+    ArraySubquery(..) =>
+      raise EngineError::NotSupported(
+        feature="unresolved ARRAY subquery",
+        detail="ARRAY(SELECT ...) must be folded into a LIST before binding; reaching this layer with one means that pass did not run on this route",
+      )
     UnpackStar(..) =>
       raise EngineError::Binder(
         message="*COLUMNS not allowed at the root level, use COLUMNS instead",
@@ -1644,6 +1658,12 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
       raise EngineError::NotSupported(
         feature="unresolved IN subquery",
         detail="x IN (SELECT ...) must be folded into a membership test before binding; reaching this layer with one means that pass did not run on this route",
+      )
+    // The same rule for `ARRAY(SELECT ...)`: the resolver folds it into a LIST literal.
+    ArraySubquery(..) =>
+      raise EngineError::NotSupported(
+        feature="unresolved ARRAY subquery",
+        detail="ARRAY(SELECT ...) must be folded into a LIST before binding; reaching this layer with one means that pass did not run on this route",
       )
     UnpackStar(..) =>
       raise EngineError::Binder(

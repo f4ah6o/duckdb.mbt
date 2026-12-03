@@ -76,6 +76,7 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     // The REPLACE expressions and the COLUMNS predicate inside the marker can hold sequence calls.
     UnpackStar(spec~) =>
       UnpackStar(spec=resolve_sequences_in_star_spec(db, spec))

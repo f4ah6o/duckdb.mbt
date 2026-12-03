@@ -7,6 +7,7 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
     InSubquery(..) => false
+    ArraySubquery(..) => false
     // A lambda body is not the enclosing query's aggregate: it is evaluated once per list
     // element, and the binder refuses an aggregate inside one by name.
     Lambda(..) => false
@@ -2595,6 +2596,7 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     // A lambda body is left untouched: lifting an aggregate out of it would hide the
     // construct the binder refuses by name.
     Lambda(..) => expr

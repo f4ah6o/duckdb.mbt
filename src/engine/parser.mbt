@@ -1389,6 +1389,7 @@ fn resolve_named_windows_expr(
   match expr {
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     UnpackStar(..) => expr
     Lambda(..) => expr
     Unary(op~, operand~) =>
@@ -3428,6 +3429,7 @@ fn expression_children(expr : Expr) -> Array[Expr] {
     | Column(..)
     | SequenceCall(..)
     | ScalarSubquery(..)
+    | ArraySubquery(..)
     | UnpackStar(..) => []
     Unary(operand~, ..) => [operand]
     Binary(left~, right~, ..) => [left, right]
@@ -4582,6 +4584,47 @@ fn parse_primary(p : Parser) -> Expr {
         ignore(p.bump())
         ignore(p.bump())
         parse_list_literal_elements(p)
+      } else if name.to_lower() == "array" && p.peek_at(1).kind == LParen {
+        // `ARRAY(SELECT ...)` is DuckDB's LIST-from-subquery constructor, and a SUBQUERY is the
+        // only argument shape it accepts: measured on 2.0.1, `array(1, 2)` and `array()` are
+        // syntax errors and `list(SELECT 1)` does not exist. The body is kept as its own source
+        // text and re-parsed by the resolver, exactly like a scalar subquery's, for the same
+        // `Expr`-derives-`Eq` reason. It may read the outer row, which the resolver honours per
+        // binding.
+        ignore(p.bump())
+        ignore(p.bump())
+        let body = if p.at_keyword("select") {
+          let start = p.peek().offset
+          let cte_refs_before = p.cte_refs
+          ignore(parse_select(p))
+          if p.cte_refs > cte_refs_before {
+            p.fail(
+              EngineError::NotSupported(
+                feature="ARRAY(SELECT ...) over a WITH clause",
+                detail="the body is recorded as its own source text and re-parsed by the resolver, which runs where the enclosing statement's WITH names are no longer in scope; carrying the CTE scope into that re-parse is not implemented",
+              ),
+            )
+          }
+          let end = p.peek().offset
+          ArraySubquery(text=slice_chars(p.chars, start, end))
+        } else {
+          // `array((SELECT ...))` is the same constructor written around a parenthesised
+          // subquery, which 2.0.1 accepts; anything else is the syntax error it reports.
+          match parse_expr(p) {
+            ScalarSubquery(text~) => ArraySubquery(text~)
+            other => {
+              p.fail(
+                EngineError::parse_at(
+                  "expected a subquery after array(",
+                  p.peek().offset,
+                ),
+              )
+              other
+            }
+          }
+        }
+        p.expect_kind(RParen, ")")
+        body
         // `MAP {key: value, ...}` is DuckDB's map literal. Like ARRAY[...], the identifier only
         // becomes a constructor when the brace follows; a column named `map` still binds as one.
         // The node is the internal call `"map literal"` (a name no identifier can spell, as with

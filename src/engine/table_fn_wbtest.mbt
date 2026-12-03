@@ -548,3 +548,97 @@ test "repeat: rows, column name and rejections" {
     content="ERROR binder",
   )
 }
+
+///|
+/// `FROM query('<sql>')`: the relation the text's single query produces, measured on 2.0.1.
+///
+/// The text is executed when the FROM item is built, and the relation IS that query's result:
+/// its column names are the inner query's output names, its types the inner types. A table alias
+/// does not rename those columns, an explicit column list does, and a text that is not exactly one
+/// query statement is the Parser error "Expected a single SELECT statement".
+test "query(): executes its text and exposes the result" {
+  let db = Database::new()
+  // Names and values come from the inner query.
+  inspect(
+    table_fn_case(db, "SELECT * FROM query('SELECT 1 AS a, 2 AS b')"),
+    content="1|2",
+  )
+  inspect(
+    table_fn_case(db, "SELECT a, typeof(a) FROM query('SELECT 1 AS a')"),
+    content="1|INTEGER",
+  )
+  // Row order and row count are the inner query's.
+  inspect(
+    table_fn_case(db, "SELECT * FROM query('SELECT i FROM range(3) t(i)')"),
+    content="0 ; 1 ; 2",
+  )
+  // A bare table alias keeps the inner names; an explicit column list renames positionally.
+  inspect(
+    table_fn_case(db, "SELECT * FROM query('SELECT 1 AS a') t"),
+    content="1",
+  )
+  inspect(
+    table_fn_case(db, "SELECT x FROM query('SELECT 1') t(x)"),
+    content="1",
+  )
+  // A column list of the wrong width is the Binder error the oracle reports.
+  inspect(
+    table_fn_case(db, "SELECT * FROM query('SELECT 1') t(x, y)"),
+    content="ERROR binder",
+  )
+  // The text may itself contain a `query()`, and it may be a VALUES list.
+  inspect(
+    table_fn_case(db, "SELECT * FROM query('FROM query(''SELECT 42 AS x'')')"),
+    content="42",
+  )
+  inspect(table_fn_case(db, "SELECT * FROM query('VALUES (1)')"), content="1")
+  // Not exactly one query statement: blank, two statements, and a non-query statement.
+  inspect(table_fn_case(db, "FROM query('')"), content="ERROR parser")
+  inspect(
+    table_fn_case(db, "FROM query('SELECT 1; SELECT 2')"),
+    content="ERROR parser",
+  )
+  inspect(
+    table_fn_case(db, "FROM query('CREATE TABLE x(i INT)')"),
+    content="ERROR parser",
+  )
+  // The argument rules: NULL has DuckDB's dedicated message, a non-VARCHAR has no overload.
+  inspect(table_fn_case(db, "FROM query(NULL)"), content="ERROR binder")
+  inspect(table_fn_case(db, "FROM query(42)"), content="ERROR binder")
+}
+
+///|
+/// `query()` runs on the calling route: the plan path executes the text through the plan and the
+/// reference path through the AST walker, so both must produce the same relation.
+test "query(): both execution routes agree" {
+  let db = Database::new()
+  ignore(run(db, "create table q (i integer)"))
+  ignore(run(db, "insert into q values (1), (2)"))
+  for
+    sql in [
+      "SELECT * FROM query('SELECT 1 AS a')", "SELECT * FROM query('SELECT i FROM q ORDER BY i DESC')",
+      "SELECT * FROM query('SELECT count(*) FROM q')", "SELECT x FROM query('SELECT 1 AS a') t(x)",
+    ] {
+    let planned = table_fn_case(db, sql)
+    let reference = match db.execute_reference(sql) {
+      Ok(output) => text_of(output)
+      Err(error) =>
+        fail("reference path refused '" + sql + "': " + error.message())
+    }
+    inspect(reference == planned, content="true")
+  }
+}
+
+///|
+/// The corpus line from `test_hugeint_conversion.test`: the text is built by the query itself, so
+/// the 275- and 295-digit constants never appear in the test source, and the comparison it asks
+/// for is BIGNUM against DOUBLE.
+test "query(): the hugeint corpus line answers BIGNUM and true" {
+  let db = Database::new()
+  inspect(
+    table_fn_case(
+      db, "FROM query('SELECT typeof(1' || repeat('0', 274) || '), typeof(1' || repeat('0', 294) || '), typeof(2' || repeat('0', 294) || '), (1' || repeat('0', 274) || ') = 1e274')",
+    ),
+    content="BIGNUM|BIGNUM|BIGNUM|true",
+  )
+}

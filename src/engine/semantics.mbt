@@ -2229,6 +2229,22 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
     // not SQL's three-valued comparison: it applies to the fields INSIDE the struct, while a
     // NULL struct value still makes the whole comparison NULL (the caller checks that first).
     (Struct(a), Struct(b)) => compare_struct_values(a, b)
+    // BIGNUM's floating partners compare as DuckDB's implicit cast does, and that cast is
+    // DIRECTIONAL: a FLOAT partner becomes a BIGNUM (measured: 2::BIGNUM = 1.5::FLOAT is true,
+    // 3::BIGNUM = 2.5::FLOAT is false and 0::BIGNUM = 0.5::FLOAT is true, which is the FLOAT to
+    // BIGNUM half-to-even rule), while a DOUBLE partner makes the BIGNUM a DOUBLE (measured:
+    // 9007199254740993::BIGNUM = 9007199254740992.0::DOUBLE is true, and a BIGNUM beyond
+    // DOUBLE's range is the conversion error). `coerce_pair` inserts that cast for the infix
+    // operators; the quoted-function spelling evaluates the two argument values directly, so the
+    // rule is stated here too and both spellings agree.
+    (Bignum(_), Float(_)) =>
+      compare_scalars(left, cast_scalar(right, Float, Bignum))
+    (Float(_), Bignum(_)) =>
+      compare_scalars(cast_scalar(left, Float, Bignum), right)
+    (Bignum(_), Double(_)) =>
+      compare_scalars(cast_scalar(left, Bignum, Double), right)
+    (Double(_), Bignum(_)) =>
+      compare_scalars(left, cast_scalar(right, Bignum, Double))
     (Bool(a), Bool(b)) => if a == b { 0 } else if a { 1 } else { -1 }
     // A BOOLEAN beside a VARCHAR compares by casting the TEXT to BOOLEAN, which is the
     // direction DuckDB uses: `true = 'yes'` is true and `true = 'x'` is a conversion error

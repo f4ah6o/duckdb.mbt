@@ -2369,7 +2369,17 @@ fn build_source(
       )
     Some(TableFnRef(name~, args~, named~, as_name~, column_names~)) => {
       let relation = table_fn_relation(
-        db, name, args, named, as_name, column_names,
+        db,
+        name,
+        args,
+        named,
+        as_name,
+        column_names,
+        // `FROM query(...)` executes its text through THIS route's AST walker, exactly as a
+        // derived table here does, so this route is still the witness for the text's rows.
+        run=fn(query) raise EngineError {
+          execute_reference_relation(db, resolve_sequences_in_select(db, query))
+        },
       )
       (relation, star_origins_for_width(relation.names.length(), as_name))
     }

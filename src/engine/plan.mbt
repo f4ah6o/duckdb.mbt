@@ -213,6 +213,7 @@ fn contains_unnest(expr : Expr) -> Bool {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
     InSubquery(..) => false
+    ArraySubquery(..) => false
     UnpackStar(..) => false
     Lambda(body~, ..) => contains_unnest(body)
     Unnest(_) => true
@@ -301,6 +302,7 @@ fn collect_unnest_exprs(expr : Expr, found : Array[Expr]) -> Unit {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => ()
     InSubquery(..) => ()
+    ArraySubquery(..) => ()
     UnpackStar(..) => ()
     // An unnest inside a lambda body belongs to that lambda's own higher-order call, never to
     // the enclosing query's expansion.
@@ -398,6 +400,7 @@ fn substitute_unnest_columns(
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     UnpackStar(..) => expr
     Lambda(params~, body~) =>
       Lambda(params~, body=substitute_unnest_columns(body, bindings))
@@ -1903,7 +1906,16 @@ pub fn build_plan_source(
     // without an exact definition is refused by name inside `table_fn_relation`.
     Some(TableFnRef(name~, args~, named~, as_name~, column_names~)) => {
       let relation = table_fn_relation(
-        db, name, args, named, as_name, column_names,
+        db,
+        name,
+        args,
+        named,
+        as_name,
+        column_names,
+        // `FROM query(...)` executes its text HERE, through this route's own plan entry, so the
+        // plan path and the AST-walking reference path each execute the text with their own
+        // executor and stay independent witnesses for it.
+        run=fn(query) raise EngineError { execute_plan(plan_select(db, query)) },
       )
       (
         SourceRelation(relation),
@@ -2286,6 +2298,7 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     UnpackStar(..) => expr
     Lambda(params~, body~) =>
       Lambda(params~, body=expr_without_qualifiers(body))
@@ -2433,6 +2446,7 @@ fn expr_mentions_column(expr : Expr, name : String) -> Bool {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
     InSubquery(..) => false
+    ArraySubquery(..) => false
     UnpackStar(..) => false
     // A lambda body can capture an outer column, so a mention there is a mention here.
     Lambda(body~, ..) => expr_mentions_column(body, name)
@@ -2525,6 +2539,7 @@ fn substitute_select_aliases(
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     UnpackStar(..) => expr
     ExportState(expr~) =>
       ExportState(expr=substitute_select_aliases(expr, aliases))

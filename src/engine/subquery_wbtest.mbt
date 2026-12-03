@@ -176,9 +176,9 @@ test "scalar subquery: both routes refuse a correlated body" {
 
 ///|
 /// `IN (SELECT ...)`: the UNCORRELATED form is answered by folding the inner column into a
-/// membership test, which is SQL's `= ANY`; the CORRELATED form stays refused by name, because
-/// it would have to be tested once per outer row and this engine resolves a subquery once.
-test "IN (subquery): uncorrelated answered, correlated refused by name" {
+/// membership test, which is SQL's `= ANY`. The CORRELATED form is answered by the per-binding
+/// rule in the next test.
+test "IN (subquery): uncorrelated answered" {
   let db = Database::new()
   // A match, a miss, and the empty/NULL rules. Measured on 2.0.1: `NULL IN (empty)` is FALSE
   // (an empty ANY is false, not unknown) and a NULL in the set makes a miss NULL.
@@ -201,17 +201,181 @@ test "IN (subquery): uncorrelated answered, correlated refused by name" {
     content="NULL",
   )
   inspect(text_of(run(db, "select 1 not in (select 1)")), content="false")
-  // The correlated form still has no per-row evaluation, so it is refused BY NAME. The outer
-  // FROM is what makes the inner unknown column read as correlation rather than a typo.
-  match db.execute("select 1 in (select k) from (values (1)) t(k)") {
-    Ok(_) => fail("a correlated IN (subquery) must be refused by name")
-    Err(error) => {
-      inspect(error.category().name(), content="not_supported")
-      inspect(
-        error.message().contains("correlated IN (subquery)"),
-        content="true",
-      )
+}
+
+///|
+/// `IN (SELECT ...)` whose body reads the OUTER row: the body is executed once per distinct
+/// outer binding and the result is selected by matching that binding, which is the per-row
+/// evaluation DuckDB performs. Every answer below is measured on 2.0.1.
+test "IN (subquery): a correlated body is evaluated per outer row" {
+  let db = Database::new()
+  // A match and a miss, against a body that reads the outer row's `k`.
+  inspect(
+    text_of(run(db, "select 1 in (select k) from (values (1)) t(k)")),
+    content="true",
+  )
+  inspect(
+    text_of(run(db, "select 2 in (select k) from (values (1)) t(k)")),
+    content="false",
+  )
+  // Two outer rows: each row's test is decided by ITS OWN binding, so both are true.
+  inspect(
+    text_of(run(db, "select k, k in (select k) from (values (1), (2)) t(k)")),
+    content="1|true ; 2|true",
+  )
+  // A NULL outer value binds as NULL, so `1 IN (SELECT NULL)` is NULL -- not false.
+  inspect(
+    text_of(
+      run(db, "select 1 in (select k) from (values (null::integer)) t(k)"),
+    ),
+    content="NULL",
+  )
+  // NOT IN negates the same per-binding membership test.
+  inspect(
+    text_of(run(db, "select 1 not in (select k) from (values (1)) t(k)")),
+    content="false",
+  )
+  // Correlation in the body's WHERE: the body returns a row only for the positive outer value,
+  // so the second outer row sees the empty set, which is FALSE (SQL's empty-ANY rule).
+  inspect(
+    text_of(
+      run(db, "select 1 in (select 1 where k > 0) from (values (1), (-1)) t(k)"),
+    ),
+    content="true ; false",
+  )
+  // The corpus shape: `x IN (SELECT unnest(<outer list>))`, where the body's FROM reads the
+  // outer list. This is the implicit-LATERAL unnest of one binding's list.
+  inspect(
+    text_of(
+      run(
+        db, "select count(*) from (values ([1,2], 2), ([3], 1)) t(l, n) where n in (select unnest(l))",
+      ),
+    ),
+    content="1",
+  )
+  // A typo inside an INDEPENDENT subquery is not correlation: it keeps the binder error.
+  match db.execute("select 1 in (select zzz) from (values (1)) t(k)") {
+    Ok(_) => fail("an unknown column must not be read as correlation")
+    Err(error) => inspect(error.category().name(), content="binder")
+  }
+}
+
+///|
+/// The plan path and the AST-walking reference path must give the SAME per-binding answers: the
+/// resolver runs on both routes, so a difference would mean one route took a different rule.
+test "IN (subquery): both routes agree on a correlated body" {
+  let db = Database::new()
+  ignore(run(db, "create table t (a integer, l integer[])"))
+  ignore(run(db, "insert into t values (1, [1, 2]), (2, [2, 3]), (3, [9])"))
+  for
+    sql in [
+      "select a, a in (select a) from t order by a", "select a, a in (select x from unnest(l) u(x)) from t order by a",
+      "select a from t where a in (select x from unnest(l) u(x)) order by a", "select a, a not in (select x from unnest(l) u(x)) from t order by a",
+    ] {
+    let planned = text_of(run(db, sql))
+    let reference = match db.execute_reference(sql) {
+      Ok(output) => text_of(output)
+      Err(error) =>
+        fail("reference path refused '" + sql + "': " + error.message())
     }
+    inspect(reference == planned, content="true")
+  }
+}
+
+///|
+/// `ARRAY(SELECT ...)`: the body's single column as a LIST. Measured on 2.0.1, where DuckDB
+/// desugars the form into `array_agg` over the body: an EMPTY body is the empty LIST of the
+/// body's column type (never NULL), and a NULL element stays a NULL element.
+test "ARRAY(SELECT ...): the body's column as a LIST" {
+  let db = Database::new()
+  inspect(text_of(run(db, "select array(select 1)")), content="[1]")
+  inspect(text_of(run(db, "select array(select 1 where false)")), content="[]")
+  inspect(
+    text_of(run(db, "select typeof(array(select 1 where false))")),
+    content="INTEGER[]",
+  )
+  // A NULL element is kept, and the element type is the body's own column type.
+  inspect(text_of(run(db, "select array(select NULL)")), content="[NULL]")
+  inspect(
+    text_of(run(db, "select typeof(array(SELECT NULL))")),
+    content="\"NULL\"[]",
+  )
+  // The body's row order is the LIST's order, including an ORDER BY written inside it.
+  inspect(
+    text_of(run(db, "select array(select i from range(3) t(i))")),
+    content="[0, 1, 2]",
+  )
+  inspect(
+    text_of(
+      run(db, "select array(select i from range(3) t(i) order by i desc)"),
+    ),
+    content="[2, 1, 0]",
+  )
+  // More than one column is the binder error the scalar form reports.
+  match db.execute("select array(select i, i + 1 from range(2) t(i))") {
+    Ok(_) => fail("a two-column ARRAY body must be rejected")
+    Err(error) => inspect(error.category().name(), content="binder")
+  }
+  // `array(...)` accepts ONLY a subquery: the value-list spelling is a syntax error on 2.0.1,
+  // and it is reported as one here too (not as a missing function).
+  match db.execute("select array(1, 2)") {
+    Ok(_) => fail("array(1, 2) must not be accepted")
+    Err(error) => inspect(error.category().name(), content="parser")
+  }
+  // `array((SELECT ...))` is the same constructor around a parenthesised subquery.
+  inspect(text_of(run(db, "select array((select 1))")), content="[1]")
+}
+
+///|
+/// `ARRAY(SELECT ...)` whose body reads the OUTER row: the corpus cases from
+/// `unnest_table_function.test`, where the body's FROM is `UNNEST(<outer list>)`. Both answers
+/// are the values the corpus records for DuckDB 2.0.1.
+test "ARRAY(SELECT ...): a correlated body is evaluated per outer row" {
+  let db = Database::new()
+  ignore(
+    run(
+      db, "create table tbl as select * from (values ('a', array[4, 5, 5], array[5, 7]), ('b', array[2, 3], array[1, 2, 3, 4]), ('c', array[2, 3], array[4])) t(k, a, b)",
+    ),
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select list_sort(array(select list_contains(b, ax) from unnest(a) ta(ax))) ab_intersect from tbl order by all",
+      ),
+    ),
+    content="[false, false] ; [false, true, true] ; [true, true]",
+  )
+  // The same shape with DISTINCT and an ORDER BY inside the body. (The corpus line also filters
+  // with `ax = ANY(b)`, a quantified comparison this engine does not implement; the body below is
+  // the same query with that missing filter removed, so the correlation rule is what is pinned.)
+  inspect(
+    text_of(
+      run(
+        db, "select k, list_sort(array(select distinct ax from unnest(a) ta(ax) order by all)) from tbl order by k",
+      ),
+    ),
+    content="a|[4, 5] ; b|[2, 3] ; c|[2, 3]",
+  )
+}
+
+///|
+/// The reference path must produce the same lists for a correlated `ARRAY` body.
+test "ARRAY(SELECT ...): both routes agree on a correlated body" {
+  let db = Database::new()
+  ignore(run(db, "create table t (a integer[])"))
+  ignore(run(db, "insert into t values ([1, 2]), ([3]), ([]) , ([NULL])"))
+  for
+    sql in [
+      "select array(select x from unnest(a) u(x)) from t", "select list_sort(array(select x from unnest(a) u(x))) from t",
+      "select array(select x + 1 from unnest(a) u(x) order by all) from t",
+    ] {
+    let planned = text_of(run(db, sql))
+    let reference = match db.execute_reference(sql) {
+      Ok(output) => text_of(output)
+      Err(error) =>
+        fail("reference path refused '" + sql + "': " + error.message())
+    }
+    inspect(reference == planned, content="true")
   }
 }
 
