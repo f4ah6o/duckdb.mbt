@@ -1472,12 +1472,29 @@ fn aggregate_result_type_from(
       }
     AggFunc::Sum =>
       match arg_type {
-        // Oracle-checked: SUM over an integer column is HUGEINT in DuckDB.
+        // Oracle-checked on 2.0.1: SUM over any integer or BOOLEAN column is HUGEINT -- the
+        // unsigned widths too (SUM(UBIGINT) is HUGEINT, not UBIGINT), and SUM(BOOLEAN)
+        // counts TRUE as 1. Reporting the argument's own type for an unsigned argument made
+        // the declared type disagree with the HUGEINT the executor produced, and the
+        // conversion back into that narrow column stored 0.
         Some(type_) =>
           match type_ {
-            TinyInt | SmallInt | Integer | BigInt | HugeInt => HugeInt
+            TinyInt
+            | SmallInt
+            | Integer
+            | BigInt
+            | HugeInt
+            | UTinyInt
+            | USmallInt
+            | UInteger
+            | UBigInt
+            | Boolean => HugeInt
             // Oracle-checked: SUM(DECIMAL(p,s)) is DECIMAL(38,s), not the argument's width.
             Decimal(_, scale) => Decimal(38, scale)
+            // Oracle-checked: SUM(UHUGEINT) is DOUBLE, and the executor sums in DOUBLE.
+            // SUM(BIGNUM) stays exact BIGNUM; SUM(FLOAT) is widened to DOUBLE.
+            UHugeInt | Float | Double => Double
+            Bignum => Bignum
             other => other
           }
         None => BigInt

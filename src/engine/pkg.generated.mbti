@@ -713,6 +713,8 @@ pub(all) enum TokenKind {
   RBrace
   Dot
   Star
+  Caret
+  CaretAt
   Plus
   Minus
   DoubleSlash

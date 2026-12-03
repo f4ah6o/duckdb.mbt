@@ -2552,26 +2552,52 @@ fn cast_to_decimal(
 ) -> Scalar raise EngineError {
   match value {
     Null => Null
-    Int(i) =>
-      Decimal(@big.BigInt::from_int64(i).mul(pow10_decimal(scale)), scale)
-    HugeInt(unscaled) => Decimal(unscaled.mul(pow10_decimal(scale)), scale)
-    UHugeInt(unscaled) =>
+    // An integer source is scaled exactly, then RANGE-CHECKED against the destination:
+    // `42::DECIMAL(1,0)` is a conversion error in DuckDB, not a DECIMAL(1,0) holding 42.
+    // The width check was missing here for Int and HugeInt (it existed only for UHugeInt),
+    // which let the engine return a value no DECIMAL(w,s) can hold.
+    Int(i) => {
+      let unscaled = @big.BigInt::from_int64(i).mul(pow10_decimal(scale))
       Decimal(
-        checked_decimal_size(unscaled.mul(pow10_decimal(scale)), width, scale),
+        checked_integer_decimal(unscaled, width, scale, i.to_string()),
         scale,
       )
-    Decimal(unscaled, from_scale) =>
+    }
+    HugeInt(unscaled) => {
+      let scaled = unscaled.mul(pow10_decimal(scale))
+      Decimal(
+        checked_integer_decimal(scaled, width, scale, unscaled.to_string()),
+        scale,
+      )
+    }
+    UHugeInt(unscaled) => {
+      let scaled = unscaled.mul(pow10_decimal(scale))
+      Decimal(
+        checked_integer_decimal(scaled, width, scale, unscaled.to_string()),
+        scale,
+      )
+    }
+    // A decimal source is rescaled exactly. Reducing the scale is accepted only when nothing
+    // is dropped (9.90000000 at scale 8 to scale 7 keeps 9.9000000), and the result is then
+    // width-checked: narrowing 99.9::DECIMAL(3,1) to DECIMAL(2,1) is out of range in DuckDB.
+    // Both failures carry the decimal source's own text, which is how the oracle names it:
+    // `Casting value "99.9" to type DECIMAL(2,1) failed: value is out of range!`.
+    Decimal(unscaled, from_scale) => {
+      let text = decimal_canonical_string(unscaled, from_scale)
       if from_scale == scale {
-        Decimal(unscaled, scale)
+        Decimal(checked_decimal_rescale(unscaled, width, scale, text), scale)
       } else if from_scale < scale {
-        Decimal(unscaled.mul(pow10_decimal(scale - from_scale)), scale)
+        let scaled = unscaled.mul(pow10_decimal(scale - from_scale))
+        Decimal(checked_decimal_rescale(scaled, width, scale, text), scale)
       } else {
         let divisor = pow10_decimal(from_scale - scale)
         let quotient = unscaled.div(divisor)
         let remainder = unscaled.mod(divisor)
-        if remainder.is_zero() {
-          Decimal(quotient, scale)
-        } else {
+        // DuckDB ROUNDS an excess scale here (9.49::DECIMAL(1,0) is 9) and only then
+        // range-checks. This engine refuses the dropped digit instead of rounding it, which
+        // is the documented handoff `43-decimal-cast-rounding`; the refusal is a conversion
+        // error, not a value, and the message says what is actually missing.
+        if !remainder.is_zero() {
           raise EngineError::Conversion(
             message="cannot cast DECIMAL(" +
               width.to_string() +
@@ -2580,7 +2606,9 @@ fn cast_to_decimal(
               ") without dropping digits",
           )
         }
+        Decimal(checked_decimal_rescale(quotient, width, scale, text), scale)
       }
+    }
     // A text source parses DuckDB's numeric grammar and rounds half away from zero at the
     // destination scale, exactly: 2.345 at scale 2 is 2.35, not 2.34 and not a floating
     // approximation of either. A value that needs more integer digits than the width allows, or
@@ -2610,12 +2638,90 @@ fn cast_to_decimal(
     // 1e23 for the third, so the multiplication is part of the rule, not a shortcut.
     Float(f) => decimal_from_scaled_double(f.to_double(), width, scale)
     Double(d) => decimal_from_scaled_double(d, width, scale)
+    // BOOLEAN is DuckDB's 1/0 numeric source, and the destination range still applies:
+    // `true` is 1, so DECIMAL(w,s) with no integer digit (w == s, range -1 < x < 1) is an
+    // out-of-range conversion whose exact error names the value and the type
+    // (`Could not cast value true to DECIMAL(4,4)`), not a truncated 0.9. `false` is 0 and
+    // fits every DECIMAL, including DECIMAL(w,w). Both measurements are from 2.0.1; the
+    // corpus file `boolean_to_decimal_cast.test` is the same matrix.
+    Bool(b) =>
+      if !b {
+        Decimal(@big.BigInt::from_int64(0L), scale)
+      } else if width <= scale {
+        raise EngineError::Conversion(
+          message="Could not cast value true to DECIMAL(" +
+            width.to_string() +
+            "," +
+            scale.to_string() +
+            ")",
+        )
+      } else {
+        Decimal(pow10_decimal(scale), scale)
+      }
     _ =>
       raise EngineError::NotSupported(
         feature="CAST to DECIMAL from this type",
         detail="only integral, decimal, text and floating sources are converted exactly",
       )
   }
+}
+
+///|
+/// Range-check an INTEGER source's scaled value against DECIMAL(width, scale).
+///
+/// The message is DuckDB's own for this source: `Could not cast value 42 to DECIMAL(1,0)`
+/// (measured on 2.0.1). The count is the unscaled digit count, so 42 at scale 0 has two
+/// digits and does not fit width 1, while 0 always fits.
+fn checked_integer_decimal(
+  unscaled : @big.BigInt,
+  width : Int32,
+  scale : Int32,
+  text : String,
+) -> @big.BigInt raise EngineError {
+  if decimal_digit_count(unscaled) > width {
+    raise EngineError::Conversion(
+      message="Could not cast value " +
+        text +
+        " to DECIMAL(" +
+        width.to_string() +
+        "," +
+        scale.to_string() +
+        ")",
+    )
+  }
+  unscaled
+}
+
+///|
+/// Range-check a DECIMAL source's rescaled value against DECIMAL(width, scale).
+///
+/// A DECIMAL source that does not fit is DuckDB's
+/// `Casting value "99.9" to type DECIMAL(2,1) failed: value is out of range!` (measured on
+/// 2.0.1), which names the source text rather than the destination integer.
+fn checked_decimal_rescale(
+  unscaled : @big.BigInt,
+  width : Int32,
+  scale : Int32,
+  text : String,
+) -> @big.BigInt raise EngineError {
+  if decimal_digit_count(unscaled) > width {
+    raise EngineError::Conversion(
+      message=decimal_rescale_error(width, scale, text),
+    )
+  }
+  unscaled
+}
+
+///|
+/// The measured 2.0.1 message for a DECIMAL source that does not fit its destination.
+fn decimal_rescale_error(width : Int32, scale : Int32, text : String) -> String {
+  "Casting value \"" +
+  text +
+  "\" to type DECIMAL(" +
+  width.to_string() +
+  "," +
+  scale.to_string() +
+  ") failed: value is out of range!"
 }
 
 ///|
@@ -2846,7 +2952,12 @@ fn cast_from_unsigned(
     UTinyInt | USmallInt | UInteger | UBigInt => cast_to_unsigned(value, target)
     Decimal(width, scale) =>
       Decimal(
-        checked_decimal_size(exact.mul(pow10_decimal(scale)), width, scale),
+        checked_integer_decimal(
+          exact.mul(pow10_decimal(scale)),
+          width,
+          scale,
+          exact.to_string(),
+        ),
         scale,
       )
     Float => Float(Float::from_double(exact.to_double()))

@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 7819,
-    "pass": 7135,
+    "judged": 7820,
+    "pass": 7195,
     "mismatch": 0,
-    "unsupported": 684,
-    "skip": 3038
+    "unsupported": 625,
+    "skip": 3037
   },
   "rootCauses": [
     {
@@ -670,111 +670,6 @@
       ]
     },
     {
-      "feature": "CAST to DECIMAL from this type",
-      "casesUnlocked": 24,
-      "files": [
-        "boolean_to_decimal_cast.test"
-      ],
-      "cases": [
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT true::DECIMAL(1, 1)"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT TRY_CAST(true AS DECIMAL(1, 1)) IS NULL, false::DECIMAL(1, 1) = 0"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT true::DECIMAL(4, 4)"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT TRY_CAST(true AS DECIMAL(4, 4)) IS NULL, false::DECIMAL(4, 4) = 0"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT true::DECIMAL(5, 5)"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT TRY_CAST(true AS DECIMAL(5, 5)) IS NULL, false::DECIMAL(5, 5) = 0"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT true::DECIMAL(9, 9)"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT TRY_CAST(true AS DECIMAL(9, 9)) IS NULL, false::DECIMAL(9, 9) = 0"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT true::DECIMAL(10, 10)"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT TRY_CAST(true AS DECIMAL(10, 10)) IS NULL, false::DECIMAL(10, 10) = 0"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT true::DECIMAL(18, 18)"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT TRY_CAST(true AS DECIMAL(18, 18)) IS NULL, false::DECIMAL(18, 18) = 0"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT true::DECIMAL(19, 19)"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT TRY_CAST(true AS DECIMAL(19, 19)) IS NULL, false::DECIMAL(19, 19) = 0"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT true::DECIMAL(38, 38)"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT TRY_CAST(true AS DECIMAL(38, 38)) IS NULL, false::DECIMAL(38, 38) = 0"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT true::DECIMAL(2,1), true::DECIMAL(5,4), true::DECIMAL(10,9), true::DECIMAL(19,18), true::DECIMAL(38,37)"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT b::DECIMAL(4,4) FROM bools"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT count(*), count(TRY_CAST(b AS DECIMAL(4,4))), count(TRY_CAST(b AS DECIMAL(18,18))),        count(TRY_CAST(b AS DECIMAL(38,38))), sum(TRY_CAST(b AS DECIMAL(9,9))) = 0 FROM bools"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT count(*), sum(b::DECIMAL(4,4)) = 0 FROM bools WHERE NOT b"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "SELECT count(*) FROM bools WHERE b::DECIMAL(4,3) = 1"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "INSERT INTO dt VALUES (true)"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "INSERT INTO dt SELECT b FROM bools"
-        },
-        {
-          "file": "boolean_to_decimal_cast.test",
-          "sql": "INSERT INTO dt VALUES (false), (NULL)"
-        }
-      ]
-    },
-    {
       "feature": "parse: expected )",
       "casesUnlocked": 24,
       "files": [
@@ -1181,86 +1076,75 @@
       ]
     },
     {
-      "feature": "SUM over non-numeric values",
-      "casesUnlocked": 20,
+      "feature": "first/last without ORDER BY",
+      "casesUnlocked": 17,
       "files": [
-        "test_big_bignum.test",
-        "test_bignum_implicit_cast.test",
-        "test_bignum_sum.test",
+        "decimal_aggregates.test",
+        "first_last_alloc_reuse.test",
+        "test_hugeint_aggregates.test",
+        "test_last_noninlined.test",
         "test_uhugeint_aggregates.test"
       ],
       "cases": [
         {
-          "file": "test_big_bignum.test",
-          "sql": "select sum(a) from t"
+          "file": "decimal_aggregates.test",
+          "sql": "SELECT FIRST(NULL::DECIMAL),        FIRST('0.1'::DECIMAL(4,1))::VARCHAR,        FIRST('4938245.1'::DECIMAL(9,1))::VARCHAR,        FIRST('45672564564938245.1'::DECIMAL(18,1))::VARCHAR,        FIRST('4567645908450368043562342564564938245.1'::DECIMAL(38,1))::VARCHAR"
         },
         {
-          "file": "test_big_bignum.test",
-          "sql": "select sum(a) from t where a < 10000000"
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT length(last(s)) FROM t;"
         },
         {
-          "file": "test_bignum_implicit_cast.test",
-          "sql": "select sum(a) from t;"
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT length(first(s)) FROM t;"
         },
         {
-          "file": "test_bignum_implicit_cast.test",
-          "sql": "select sum(a) from t;"
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT length(last(s)) FROM (SELECT repeat('y', CASE WHEN i % 2 = 0 THEN 50000 ELSE 10 END) AS s FROM range(41) t(i));"
         },
         {
-          "file": "test_bignum_implicit_cast.test",
-          "sql": "select sum(a) from t;"
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT length(last(s)) FROM (SELECT repeat('y', CASE WHEN i % 2 = 0 THEN 50000 ELSE 10 END) AS s FROM range(40) t(i));"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "select sum(x) from (values ('1'::bignum), ('-2'::bignum)) t(x), range(100000) t(y);"
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT g, length(first(s)), length(last(s)) FROM (SELECT i % 3 AS g, repeat('z', 1000 + i) AS s FROM range(30) t(i)) GROUP BY g ORDER BY g;"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::bignum FROM numbers;"
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT first(s), last(s), any_value(s) FROM (VALUES ('abc'), ('de')) t(s);"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::bignum FROM numbers;"
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT last(b)::VARCHAR FROM (VALUES ('\\xAA\\xBB'::BLOB)) t(b);"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::bignum FROM numbers;"
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT first(s), last(s), any_value(s) FROM (VALUES (NULL), ('a')) t(s);"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(a)::BIGNUM FROM bignum_nulls;"
+          "file": "test_hugeint_aggregates.test",
+          "sql": "SELECT MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints;"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(b)::BIGNUM FROM bignum_nulls;"
+          "file": "test_hugeint_aggregates.test",
+          "sql": "SELECT g, MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints GROUP BY g ORDER BY 1;"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::BIGNUM FROM bignum_zero;"
+          "file": "test_last_noninlined.test",
+          "sql": "SELECT LAST(b) FROM tbl WHERE a=2"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
+          "file": "test_last_noninlined.test",
+          "sql": "SELECT LAST(b) FROM tbl WHERE a=1"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
+          "file": "test_last_noninlined.test",
+          "sql": "SELECT LAST(b) FROM tbl WHERE a=1 GROUP BY a"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
+          "file": "test_last_noninlined.test",
+          "sql": "SELECT a, LAST(b) FROM tbl GROUP BY a ORDER BY a"
         },
         {
           "file": "test_uhugeint_aggregates.test",
@@ -1269,85 +1153,6 @@
         {
           "file": "test_uhugeint_aggregates.test",
           "sql": "SELECT g, MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints GROUP BY g ORDER BY 1;"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected character '^'",
-      "casesUnlocked": 17,
-      "files": [
-        "test_pow.test",
-        "test_starts_with_operator.test",
-        "test_starts_with_operator_utf8.test"
-      ],
-      "cases": [
-        {
-          "file": "test_pow.test",
-          "sql": "SELECT 0.0::float8 ^ -1.0::float8;"
-        },
-        {
-          "file": "test_starts_with_operator.test",
-          "sql": "SELECT 'hello world' ^@ 'h',        'hello world' ^@ 'he',        'hello world' ^@ 'hel',        'hello world' ^@ 'hell',        'hello world' ^@ 'hello',        'hello world' ^@ 'hello ',        'hello world' ^@ 'hello w',        'hello world' ^@ 'hello wo',        'hello world' ^@ 'hello wor',        'hello world' ^@ 'hello worl'"
-        },
-        {
-          "file": "test_starts_with_operator.test",
-          "sql": "SELECT 'hello world' ^@ 'a',        'hello world' ^@ 'ha',        'hello world' ^@ 'hea',        'hello world' ^@ 'hela',        'hello world' ^@ 'hella',        'hello world' ^@ 'helloa',        'hello world' ^@ 'hello a',        'hello world' ^@ 'hello wa',        'hello world' ^@ 'hello woa',        'hello world' ^@ 'hello wora'"
-        },
-        {
-          "file": "test_starts_with_operator.test",
-          "sql": "select 'hello' ^@ '', '' ^@ '', NULL ^@ ''"
-        },
-        {
-          "file": "test_starts_with_operator.test",
-          "sql": "SELECT s ^@ 'h' FROM strings"
-        },
-        {
-          "file": "test_starts_with_operator.test",
-          "sql": "SELECT s ^@ 'he' FROM strings"
-        },
-        {
-          "file": "test_starts_with_operator.test",
-          "sql": "SELECT s ^@ 'he-man' FROM strings"
-        },
-        {
-          "file": "test_starts_with_operator.test",
-          "sql": "SELECT NULL ^@ 'h' FROM strings"
-        },
-        {
-          "file": "test_starts_with_operator.test",
-          "sql": "SELECT s ^@ NULL FROM strings"
-        },
-        {
-          "file": "test_starts_with_operator.test",
-          "sql": "SELECT NULL ^@ NULL FROM strings"
-        },
-        {
-          "file": "test_starts_with_operator.test",
-          "sql": "SELECT s ^@ '' FROM strings"
-        },
-        {
-          "file": "test_starts_with_operator_utf8.test",
-          "sql": "SELECT s ^@ 'á' FROM strings"
-        },
-        {
-          "file": "test_starts_with_operator_utf8.test",
-          "sql": "SELECT s ^@ 'olá mundo' FROM strings"
-        },
-        {
-          "file": "test_starts_with_operator_utf8.test",
-          "sql": "SELECT s ^@ '你好世界' FROM strings"
-        },
-        {
-          "file": "test_starts_with_operator_utf8.test",
-          "sql": "SELECT s ^@ 'two ñ thr' FROM strings"
-        },
-        {
-          "file": "test_starts_with_operator_utf8.test",
-          "sql": "SELECT s ^@ 'ñ' FROM strings"
-        },
-        {
-          "file": "test_starts_with_operator_utf8.test",
-          "sql": "SELECT s ^@ '₡ four 🦆 e' FROM strings"
         }
       ]
     },
@@ -1425,78 +1230,6 @@
         {
           "file": "unnest_group_by.test",
           "sql": "SELECT abs(CASE WHEN true THEN unnest([-1, -2]) ELSE 0 END) AS tag, count(*) FROM range(1) GROUP BY tag ORDER BY tag"
-        }
-      ]
-    },
-    {
-      "feature": "first/last without ORDER BY",
-      "casesUnlocked": 15,
-      "files": [
-        "decimal_aggregates.test",
-        "first_last_alloc_reuse.test",
-        "test_hugeint_aggregates.test",
-        "test_last_noninlined.test"
-      ],
-      "cases": [
-        {
-          "file": "decimal_aggregates.test",
-          "sql": "SELECT FIRST(NULL::DECIMAL),        FIRST('0.1'::DECIMAL(4,1))::VARCHAR,        FIRST('4938245.1'::DECIMAL(9,1))::VARCHAR,        FIRST('45672564564938245.1'::DECIMAL(18,1))::VARCHAR,        FIRST('4567645908450368043562342564564938245.1'::DECIMAL(38,1))::VARCHAR"
-        },
-        {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT length(last(s)) FROM t;"
-        },
-        {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT length(first(s)) FROM t;"
-        },
-        {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT length(last(s)) FROM (SELECT repeat('y', CASE WHEN i % 2 = 0 THEN 50000 ELSE 10 END) AS s FROM range(41) t(i));"
-        },
-        {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT length(last(s)) FROM (SELECT repeat('y', CASE WHEN i % 2 = 0 THEN 50000 ELSE 10 END) AS s FROM range(40) t(i));"
-        },
-        {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT g, length(first(s)), length(last(s)) FROM (SELECT i % 3 AS g, repeat('z', 1000 + i) AS s FROM range(30) t(i)) GROUP BY g ORDER BY g;"
-        },
-        {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT first(s), last(s), any_value(s) FROM (VALUES ('abc'), ('de')) t(s);"
-        },
-        {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT last(b)::VARCHAR FROM (VALUES ('\\xAA\\xBB'::BLOB)) t(b);"
-        },
-        {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT first(s), last(s), any_value(s) FROM (VALUES (NULL), ('a')) t(s);"
-        },
-        {
-          "file": "test_hugeint_aggregates.test",
-          "sql": "SELECT MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints;"
-        },
-        {
-          "file": "test_hugeint_aggregates.test",
-          "sql": "SELECT g, MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints GROUP BY g ORDER BY 1;"
-        },
-        {
-          "file": "test_last_noninlined.test",
-          "sql": "SELECT LAST(b) FROM tbl WHERE a=2"
-        },
-        {
-          "file": "test_last_noninlined.test",
-          "sql": "SELECT LAST(b) FROM tbl WHERE a=1"
-        },
-        {
-          "file": "test_last_noninlined.test",
-          "sql": "SELECT LAST(b) FROM tbl WHERE a=1 GROUP BY a"
-        },
-        {
-          "file": "test_last_noninlined.test",
-          "sql": "SELECT a, LAST(b) FROM tbl GROUP BY a ORDER BY a"
         }
       ]
     },
