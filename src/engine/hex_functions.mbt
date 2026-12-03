@@ -70,6 +70,21 @@ fn hex_bytes_text(bytes : Bytes, radix : Int32) -> String {
 }
 
 ///|
+/// A BIGNUM's rendering in the given radix: a sign and its MAGNITUDE.
+///
+/// An unbounded integer has no width to complement into, which is why `to_hex(-256::BIGNUM)` is
+/// `-100` while `to_hex(-256::HUGEINT)` is 128 bits of two's complement (oracle-checked). A
+/// FLOAT or DOUBLE argument arrives here through the same rule, since DuckDB reaches them by
+/// implicitly casting to BIGNUM.
+fn hex_bignum_text(value : @big.BigInt, radix : Int32) -> Scalar {
+  if value.compare_int(0) < 0 {
+    Scalar::String("-" + hex_integer_text(value.neg(), radix))
+  } else {
+    Scalar::String(hex_integer_text(value, radix))
+  }
+}
+
+///|
 /// `to_hex(x)` / `to_binary(x)`: the measured rendering of the scalar's own variant.
 fn hex_value(args : Array[Scalar], radix : Int32) -> Scalar raise EngineError {
   match args[0] {
@@ -92,14 +107,16 @@ fn hex_value(args : Array[Scalar], radix : Int32) -> Scalar raise EngineError {
     UHugeInt(v) => Scalar::String(hex_integer_text(v, radix))
     // BIGNUM is unbounded, so there is no fixed width to complement into: DuckDB writes a sign
     // and the magnitude.
-    Bignum(v) =>
-      if v.compare_int(0) < 0 {
-        Scalar::String("-" + hex_integer_text(v.neg(), radix))
-      } else {
-        Scalar::String(hex_integer_text(v, radix))
-      }
+    Bignum(v) => hex_bignum_text(v, radix)
     String(text) => Scalar::String(hex_bytes_text(@utf8.encode(text), radix))
     Blob(bytes) => Scalar::String(hex_bytes_text(bytes, radix))
+    // A FLOAT or DOUBLE is rendered as the BIGNUM the implicit cast produces, so the digits
+    // are the exact integer the floating number denotes: to_hex(2.5::FLOAT) is '2' (half to
+    // even), and to_hex(1e300::DOUBLE) is the full 301-digit value in the radix. A non-finite
+    // argument is that cast's Conversion error, never a hex for NaN or infinity (oracle-checked).
+    Float(f) =>
+      hex_bignum_text(bigint_of_double_rounded(Float::to_double(f)), radix)
+    Double(d) => hex_bignum_text(bigint_of_double_rounded(d), radix)
     _ =>
       raise EngineError::Internal(
         message="to_hex was bound with an unsupported argument type",

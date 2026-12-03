@@ -994,7 +994,13 @@ pub fn cast_scalar(
     // Every element goes through the scalar cast, so an element conversion this engine refuses
     // stays refused instead of being approximated.
     (Tuple(from_types), Tuple(to_types)) =>
-      if from != target {
+      if from == target {
+        // The identity cast: every element already has the target type, so there is nothing to
+        // convert. Without this the call fell through to the TUPLE target dispatch and raised
+        // Internal -- which is what LIST_VALUE over three equal TUPLEs of ARRAYs did -- because
+        // the LIST rule returns its identity case but this one only negated the unequal case.
+        return value
+      } else {
         // A NULL tuple stays NULL: a list of ROW(...) may hold NULL elements, and turning one
         // into an empty value would be a wrong answer.
         if value is Null {
@@ -2442,8 +2448,13 @@ fn bignum_of_decimal_rounded(
 /// Oracle-checked against 2.0.1:
 /// - a string is parsed by bignum_unscaled_from_text, which rounds half away from zero;
 /// - an integer or DECIMAL source is exact (the DECIMAL rounds half away from zero at scale 0);
-/// - a FLOAT or DOUBLE source is refused by name: DuckDB rounds such a cast half to EVEN, and
-///   that rule has not been verified for an unbounded target here.
+/// - a FLOAT or DOUBLE source is the exact binary value of the floating number, rounded half to
+///   EVEN at the integer, exactly as the BIGINT and HUGEINT casts round (1.5 is 2, 2.5 is 2,
+///   -2.5 is -2). Every digit of a magnitude beyond 128 bits is kept -- 1e300 becomes the
+///   301-digit integer its double actually denotes -- because the decomposition is from the
+///   IEEE-754 bits, not from the shortest decimal spelling. A non-finite source (NaN, +inf,
+///   -inf) is a Conversion error, which is also what makes TRY_CAST answer NULL; -0.0 and any
+///   magnitude below 0.5 (including every subnormal) round to the one BIGNUM zero.
 fn cast_to_bignum(value : Scalar) -> Scalar raise EngineError {
   match value {
     Null => Null
@@ -2461,15 +2472,12 @@ fn cast_to_bignum(value : Scalar) -> Scalar raise EngineError {
             message="Could not convert string '" + text + "' to BIGNUM",
           )
       }
-    Float(_) | Double(_) =>
-      raise EngineError::NotSupported(
-        feature="CAST from a floating value to BIGNUM",
-        detail="DuckDB rounds such a cast half to even; that rule is not implemented here",
-      )
+    Float(f) => Bignum(bigint_of_double_rounded(Float::to_double(f)))
+    Double(d) => Bignum(bigint_of_double_rounded(d))
     _ =>
       raise EngineError::NotSupported(
         feature="CAST to BIGNUM from this type",
-        detail="only strings, integers and DECIMALs are converted exactly",
+        detail="only strings, integers, DECIMALs and floating values are converted, and a floating value is exact",
       )
   }
 }

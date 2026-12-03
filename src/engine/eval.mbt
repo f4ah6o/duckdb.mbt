@@ -275,9 +275,10 @@ pub fn binary_result_type(
 ///   DOUBLE conversion;
 /// * beside a DOUBLE or DECIMAL operand, `+` and `-` also resolve to DOUBLE (the BIGNUM is
 ///   converted to DOUBLE), never to the DECIMAL type;
-/// * a FLOAT operand on `+`/`-` resolves to BIGNUM in DuckDB because it implicitly casts the
-///   FLOAT to BIGNUM. That cast is a separately measured gap (a floating value to BIGNUM), so
-///   the operator is refused by name instead of approximating the FLOAT.
+/// * a FLOAT operand on `+`/`-` resolves to BIGNUM, because DuckDB 2.0.1 has a BIGNUM/FLOAT
+///   overload that implicitly casts the FLOAT to BIGNUM. The FLOAT is therefore rounded to the
+///   integer half to even first: `1::BIGNUM + 1.5::FLOAT` is 3 and `2::BIGNUM + 2.5::FLOAT` is
+///   4 (oracle-checked), and a non-finite FLOAT raises the CAST's Conversion error.
 fn bignum_arithmetic_type(
   op : BinaryOp,
   other : LogicalType,
@@ -296,13 +297,11 @@ fn bignum_arithmetic_type(
   }
   match op {
     Add | Subtract =>
-      if other == Bignum || other.is_integer() || other == Null {
+      if other == Bignum ||
+        other.is_integer() ||
+        other == Null ||
+        other == Float {
         Bignum
-      } else if other == Float {
-        raise EngineError::NotSupported(
-          feature="arithmetic over BIGNUM with a FLOAT operand",
-          detail="DuckDB resolves this pair to BIGNUM by implicitly casting the FLOAT to BIGNUM; the FLOAT-to-BIGNUM cast is a separately measured gap, so the operator is refused instead of approximating the FLOAT",
-        )
       } else {
         // DOUBLE or DECIMAL: the BIGNUM side is converted to DOUBLE and the value follows the
         // ordinary floating path.
@@ -692,14 +691,18 @@ pub fn eval_binary_scalar(
 /// The exact integer a BIGNUM arithmetic operand contributes.
 ///
 /// BIGNUM, HUGEINT, UHUGEINT and every 64-bit integer are already held exactly by `Scalar`, so
-/// the conversion widens the value instead of rounding it. A non-integer answers `None`; the
-/// type rule never lets one reach exact BIGNUM arithmetic.
-fn bignum_operand(value : Scalar) -> @big.BigInt? {
+/// the conversion widens the value instead of rounding it. A FLOAT is exact too, but only after
+/// the FLOAT-to-BIGNUM cast rounds it half to even, which is why it comes through the same
+/// decomposition as an explicit CAST: `1::BIGNUM + 1.5::FLOAT` is 3, not 2.5 (oracle-checked)
+/// and a non-finite FLOAT raises the CAST's Conversion error. A non-numeric answers `None`; the
+/// type rule never lets a DOUBLE or a DECIMAL reach exact BIGNUM arithmetic.
+fn bignum_operand(value : Scalar) -> @big.BigInt? raise EngineError {
   match value {
     Int(v) => Some(@big.BigInt::from_int64(v))
     HugeInt(v) => Some(v)
     UHugeInt(v) => Some(v)
     Bignum(v) => Some(v)
+    Float(f) => Some(bigint_of_double_rounded(Float::to_double(f)))
     _ => None
   }
 }
