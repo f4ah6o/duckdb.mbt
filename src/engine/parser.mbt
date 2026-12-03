@@ -1869,16 +1869,10 @@ fn parse_comparison(p : Parser) -> Expr {
         parse_similar_to(p, left, false)
       } else if p.eat_keyword("is") {
         let negated = p.eat_keyword("not")
-        // IS [NOT] DISTINCT FROM binds like a comparison and is a total predicate: it is
-        // never NULL, which is the whole reason it is a separate node rather than `=`.
-        if p.eat_keyword("distinct") {
-          p.expect_keyword("from")
-          let other = parse_starts_with(p)
-          IsDistinct(expr=left, other~, negated~)
-        } else {
-          p.expect_keyword("null")
-          IsNull(expr=left, negated~)
-        }
+        // The IS family binds like a comparison and every form is a total predicate: none of
+        // them is ever NULL, which is why DISTINCT FROM is a node rather than `=` and why
+        // the boolean forms desugar onto a COALESCE rather than onto `=`.
+        parse_is_predicate(p, left, negated)
       } else if p.eat_keyword("between") {
         let low = parse_starts_with(p)
         p.expect_keyword("and")
@@ -2068,16 +2062,67 @@ fn at_quantifier(p : Parser) -> Bool {
 fn parse_is_tail(p : Parser, expr : Expr) -> Expr {
   if p.eat_keyword("is") {
     let negated = p.eat_keyword("not")
-    if p.eat_keyword("distinct") {
-      p.expect_keyword("from")
-      let other = parse_starts_with(p)
-      IsDistinct(expr~, other~, negated~)
-    } else {
-      p.expect_keyword("null")
-      IsNull(expr~, negated~)
-    }
+    parse_is_predicate(p, expr, negated)
   } else {
     expr
+  }
+}
+
+///|
+/// The predicate after `IS [NOT]`: NULL, UNKNOWN, TRUE, FALSE, or DISTINCT FROM.
+///
+/// The two boolean tests are TOTAL predicates, not `=` against a boolean: `NULL IS TRUE` is
+/// false while `NULL = TRUE` is NULL, and `42 IS TRUE` is true because the operand is first
+/// CAST to BOOLEAN (measured on 2.0.1: `0 IS TRUE` is false, `1.5 IS TRUE` is true, and a
+/// value that cannot be cast, such as a DATE, raises the conversion error). Writing the test as
+/// `coalesce(CAST(x AS BOOLEAN), false)` is exactly that rule: the cast owns what "truthy"
+/// means, and the coalesce turns the remaining NULL into false so the result is never NULL.
+/// `IS NOT TRUE` is that predicate negated, which is why it is true for NULL rather than NULL.
+///
+/// `IS [NOT] UNKNOWN` is `IS [NOT] NULL`: measured on 2.0.1, it accepts a DATE with no cast
+/// (`DATE '2020-01-01' IS UNKNOWN` is false) where `IS TRUE` raises the DATE-to-BOOLEAN
+/// conversion error, so UNKNOWN must not be routed through the boolean cast.
+fn parse_is_predicate(p : Parser, expr : Expr, negated : Bool) -> Expr {
+  if p.eat_keyword("distinct") {
+    p.expect_keyword("from")
+    let other = parse_starts_with(p)
+    IsDistinct(expr~, other~, negated~)
+  } else if p.eat_keyword("null") || p.eat_keyword("unknown") {
+    IsNull(expr~, negated~)
+  } else if p.eat_keyword("true") {
+    is_boolean_test(expr, negated, true)
+  } else if p.eat_keyword("false") {
+    is_boolean_test(expr, negated, false)
+  } else {
+    p.fail(
+      EngineError::parse_at(
+        "expected NULL, UNKNOWN, TRUE, FALSE or DISTINCT FROM after IS",
+        p.peek().offset,
+      ),
+    )
+    expr
+  }
+}
+
+///|
+/// `x IS [NOT] TRUE` / `x IS [NOT] FALSE` as the total test described on
+/// `parse_is_predicate`: `coalesce(CAST(x AS BOOLEAN), false)` for TRUE and
+/// `coalesce(NOT CAST(x AS BOOLEAN), false)` for FALSE, negated when the spelling says NOT.
+fn is_boolean_test(expr : Expr, negated : Bool, truth : Bool) -> Expr {
+  let cast = Expr::Cast(expr~, target=LogicalType::Boolean)
+  let truthy = if truth { cast } else { Unary(op=Not, operand=cast) }
+  let total = Call(
+    name="coalesce",
+    args=[
+      truthy,
+      Literal(value=Scalar::Bool(false), logical_type=LogicalType::Boolean),
+    ],
+    named=[],
+  )
+  if negated {
+    Unary(op=Not, operand=total)
+  } else {
+    total
   }
 }
 
@@ -3302,6 +3347,20 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
             return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
           }
           return Unnest(operand=args[0], recursive~, max_depth~)
+        }
+        // `regexp_split_to_table` is the row-wise form of `regexp_split_to_array`: one row per
+        // split element. The engine's UNNEST already owns exactly that expansion, so the parser
+        // rewrites the call onto the pair instead of growing a second row-producing operator.
+        // Measured on 2.0.1, the rewrite agrees on every edge this engine can reach: the empty
+        // string with the empty pattern is no rows (the split is []), a NULL input is no rows
+        // (UNNEST(NULL) is no rows), a non-empty delimiter keeps the empty string as one row
+        // ('' with ',' is ['']), and 'abc' with '' is three rows.
+        if name.to_lower() == "regexp_split_to_table" {
+          return Unnest(
+            operand=Call(name="regexp_split_to_array", args~, named~),
+            recursive=false,
+            max_depth=0,
+          )
         }
         // A call may be a window function: `row_number() OVER (ORDER BY ...)`. The tail is
         // parsed here, after the argument list, because SQL places FILTER and OVER outside it.

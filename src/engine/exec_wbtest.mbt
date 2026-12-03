@@ -93,6 +93,71 @@ test "three valued logic" {
 }
 
 ///|
+/// `IS [NOT] TRUE` / `IS [NOT] FALSE` / `IS [NOT] UNKNOWN` is the TOTAL boolean test, not
+/// `=` against a boolean. The first fourteen cases are test_boolean_test.test's own rows; the
+/// rest are measured on 2.0.1 to pin the rule the desugaring rests on:
+///
+/// * `NULL IS TRUE` is false and `NULL IS NOT TRUE` is true, while `NULL = TRUE` is NULL.
+/// * The operand is CAST to BOOLEAN first, so `42 IS TRUE`, `1.5 IS TRUE` and
+///   `'nan'::DOUBLE IS TRUE` are true and `0 IS TRUE` / `'-0.0'::DOUBLE IS TRUE` are false.
+/// * `IS UNKNOWN` is `IS NULL` with no cast: `DATE '2020-01-01' IS UNKNOWN` is false rather
+///   than the DATE-to-BOOLEAN conversion error that `IS TRUE` raises.
+test "IS TRUE/FALSE/UNKNOWN is a total predicate" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select true is true, false is true, null is true, 42 is true, 0 is true",
+      ),
+    ),
+    content="true|false|false|true|false",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select true is not true, false is not true, null is not true, 42 is not true, 0 is not true",
+      ),
+    ),
+    content="false|true|true|false|true",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select null is unknown, 42 is unknown, null is not unknown, 42 is not unknown",
+      ),
+    ),
+    content="true|false|false|true",
+  )
+  inspect(
+    text_of(
+      run(db, "select null is false, 0 is false, 42 is false, 42 is not false"),
+    ),
+    content="false|true|false|true",
+  )
+  // The total rule is exactly where `=` differs: the NULL row is NULL for `=` and FALSE/TRUE
+  // for the IS test.
+  inspect(
+    text_of(run(db, "select null = true, null is true, null is not true")),
+    content="NULL|false|true",
+  )
+  // The CAST owns truthiness, so every numeric zero spelling is false and every non-zero is
+  // true, including NaN; a VARCHAR goes through DuckDB's boolean text grammar.
+  inspect(
+    text_of(
+      run(
+        db, "select 'true' is true, 1.5 is true, '-0.0'::double is true, 'nan'::double is true",
+      ),
+    ),
+    content="true|true|false|true",
+  )
+  // UNKNOWN is IS NULL and does not consult the cast.
+  inspect(
+    text_of(run(db, "select date '2020-01-01' is unknown")),
+    content="false",
+  )
+}
+
+///|
 test "cast and implicit numeric widening" {
   let db = Database::new()
   inspect(text_of(run(db, "select cast('42' as bigint) as a")), content="42")
