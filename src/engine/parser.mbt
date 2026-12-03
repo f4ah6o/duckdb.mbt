@@ -303,15 +303,15 @@ pub fn parse_sql_with(
     None =>
       if !parser.at_eof() {
         if semicolon {
-          // A second statement after the terminator. DuckDB runs every statement in the string
-          // and returns the last result; this engine executes one statement per call. That is a
-          // statement FORM it does not implement, not a malformed statement, so it is refused
-          // by name: leaving it as a parse error would let a `statement error` step pass on a
-          // command DuckDB accepts.
+          // A second statement after the terminator. `Database::execute` splits a
+          // semicolon-separated list and runs each statement (see `batch.mbt`), so the parser is
+          // only ever handed ONE statement. A caller that hands this single-statement entry a
+          // list is refused by name: leaving it as a parse error would let a `statement error`
+          // step pass on a command DuckDB accepts.
           Err(
             EngineError::NotSupported(
               feature="multiple statements in one command",
-              detail="a SQL string holds exactly one statement here; DuckDB executes every statement in the string and returns the last result, which this API cannot express",
+              detail="this entry point parses exactly one statement; Database::execute splits a semicolon-separated list and runs each statement in order",
             ),
           )
         } else {

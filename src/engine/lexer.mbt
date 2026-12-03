@@ -179,18 +179,25 @@ fn tokenize_inner(
         i = i + 1
       }
     } else if c == '/' && i + 1 < n && chars[i + 1] == '*' {
+      // Block comment. DuckDB nests them, so a `*/` closes only the innermost one and an inner
+      // `;` stays text (measured on 2.0.0: `SELECT 1 /* a /* b */ ; */` answers 1). The
+      // statement splitter in `batch.mbt` uses the same rule, so a boundary and the tokenizer
+      // can never disagree about where a comment ends.
       let start = i
       i = i + 2
-      let mut closed = false
-      while i < n && !closed {
-        if chars[i] == '*' && i + 1 < n && chars[i + 1] == '/' {
+      let mut open = 1
+      while i < n && open > 0 {
+        if chars[i] == '/' && i + 1 < n && chars[i + 1] == '*' {
+          open = open + 1
           i = i + 2
-          closed = true
+        } else if chars[i] == '*' && i + 1 < n && chars[i + 1] == '/' {
+          open = open - 1
+          i = i + 2
         } else {
           i = i + 1
         }
       }
-      if !closed {
+      if open > 0 {
         return Err(EngineError::parse_at("unterminated block comment", start))
       }
     } else if (c == 'E' || c == 'e') && i + 1 < n && chars[i + 1] == '\'' {

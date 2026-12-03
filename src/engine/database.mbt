@@ -434,7 +434,14 @@ fn find_view_layer(db : Database, name : String, temp : Bool) -> View? {
 }
 
 ///|
-/// Execute one SQL statement.
+/// Execute the SQL string: every statement in it, in order, returning the LAST statement's
+/// output.
+///
+/// DuckDB executes a semicolon-separated list in one command and answers with the last result,
+/// so a call is not limited to one statement (see `batch.mbt` for the separator rules: only a
+/// top-level `;` divides, and an empty statement is ignored). The first failure stops the batch
+/// and is returned -- a statement before it has already run, which is DuckDB's measured behavior
+/// too: `CREATE TABLE x ...; SELEC 1` leaves `x` behind.
 ///
 /// This is the only place a `raise` is converted to a `Result`: callers inside the
 /// engine propagate, and callers outside match on the structured error.
@@ -443,6 +450,29 @@ pub fn Database::execute(
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
   install_session_arithmetic(self)
+  // The list is scanned WHOLE before any of it runs: an unterminated literal or comment rejects
+  // the command instead of leaving the statements before it applied, which is DuckDB's rule
+  // (measured: `CREATE TABLE x ...; SELECT 'unterminated` creates nothing).
+  let statements = match split_sql_statements(sql) {
+    Ok(statements) => statements
+    Err(error) => return Err(error)
+  }
+  let mut last = QueryOutput::empty()
+  for statement in statements {
+    match execute_one_statement(self, statement) {
+      Ok(output) => last = output
+      Err(error) => return Err(error)
+    }
+  }
+  Ok(last)
+}
+
+///|
+/// Execute one statement of a command: the dispatch that used to be the whole of `execute`.
+fn execute_one_statement(
+  db : Database,
+  sql : String,
+) -> Result[QueryOutput, EngineError] {
   // PREPARE, EXECUTE and DEALLOCATE are statement FORMS whose argument is not an expression this
   // engine's grammar can hold: a prepared body is kept as TEXT and re-parsed with the EXECUTE
   // arguments spliced into its parameter positions (see `prepared.mbt` for why, and for the
@@ -450,10 +480,10 @@ pub fn Database::execute(
   // parser, which cannot see a statement parameter at all.
   match prepared_command(sql) {
     Some(command) =>
-      Ok(execute_prepared_command(self, sql, command)) catch {
+      Ok(execute_prepared_command(db, sql, command)) catch {
         error => Err(error)
       }
-    None => execute_ordinary_statement(self, sql)
+    None => execute_ordinary_statement(db, sql)
   }
 }
 
