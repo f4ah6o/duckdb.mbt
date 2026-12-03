@@ -2762,6 +2762,62 @@ fn scalar_type_for_call(
           message="No function matches the given name and argument types 'make_timestamp': 2.0.1 has a one-argument and a six-argument form",
         )
       }
+    // MAKE_TIMESTAMP_NS(nanos BIGINT) -> TIMESTAMP_NS. Measured on 2.0.1: the argument is
+    // implicitly cast from every integer width up to UINTEGER, while HUGEINT, UHUGEINT and
+    // UBIGINT have no implicit cast to BIGINT and are the binder error DuckDB raises.
+    "make_timestamp_ns" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'make_timestamp_ns(...)': it takes exactly one BIGINT argument",
+        )
+      }
+      match arg_types[0] {
+        TinyInt
+        | UTinyInt
+        | SmallInt
+        | USmallInt
+        | Integer
+        | UInteger
+        | BigInt
+        | Null
+        | Unknown => TimestampNs
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'make_timestamp_ns(" +
+              other.sql_name() +
+              ")': " +
+              other.sql_name() +
+              " is not implicitly cast to BIGINT",
+          )
+      }
+    }
+    // EPOCH_NS is BIGINT and has an overload per temporal type. TIMESTAMP and TIMESTAMP_NS are
+    // implemented (the units are exact); the other temporal kinds keep a named refusal rather
+    // than being answered in the wrong unit. A non-temporal argument is DuckDB's own binder
+    // error: there is no VARCHAR/DOUBLE overload.
+    "epoch_ns" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'epoch_ns(...)': it takes exactly one temporal argument",
+        )
+      }
+      match arg_types[0] {
+        Timestamp | TimestampNs | Null | Unknown => BigInt
+        other =>
+          if is_temporal_type(other) {
+            raise EngineError::NotSupported(
+              feature="epoch_ns over " + other.sql_name(),
+              detail="epoch_ns is implemented for TIMESTAMP and TIMESTAMP_NS; the other temporal kinds have their own unit convention and are refused rather than answered in the wrong unit",
+            )
+          } else {
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types 'epoch_ns(" +
+                other.sql_name() +
+                ")'.",
+            )
+          }
+      }
+    }
     // TRY_STRPTIME is TIMESTAMP-valued and needs a VARCHAR text plus a CONSTANT VARCHAR format;
     // 2.0.1 raises a Binder error for a non-constant format and for a wrong argument type.
     "try_strptime" => {
@@ -4391,6 +4447,41 @@ fn scalar_apply_typed(
     "get_bit" => bit_get(args[0], args[1])
     "xor" => xor_scalar(args[0], args[1], result_type)
     "make_timestamp" => make_timestamp_value(args)
+    "make_timestamp_ns" =>
+      // The binder restricted the argument to the integer widths that implicitly cast to
+      // BIGINT, so a NULL or an integer payload is the only shape here.
+      match args[0] {
+        Null => Scalar::Null
+        Int(nanos) =>
+          Scalar::Temporal(kind=TimestampNanoseconds, value=nanos, offset=0)
+        _ =>
+          raise EngineError::Internal(
+            message="make_timestamp_ns received a value that is not an integer",
+          )
+      }
+    "epoch_ns" =>
+      // Measured on 2.0.1: a TIMESTAMP contributes micros * 1000 nanoseconds, a TIMESTAMP_NS
+      // contributes its stored count exactly, and an infinite value of either family answers
+      // NULL (there is no nanosecond count for infinity).
+      match args[0] {
+        Null => Scalar::Null
+        Timestamp(micros) =>
+          if micros == temporal_infinity || micros == temporal_neg_infinity {
+            Scalar::Null
+          } else {
+            Scalar::Int(epoch_nanos_from_micros(micros))
+          }
+        Temporal(kind=TimestampNanoseconds, value=nanos, ..) =>
+          if nanos == temporal_infinity || nanos == temporal_neg_infinity {
+            Scalar::Null
+          } else {
+            Scalar::Int(nanos)
+          }
+        _ =>
+          raise EngineError::Internal(
+            message="epoch_ns received a value that is not a timestamp",
+          )
+      }
     "try_strptime" => try_strptime_value(args)
     "strip_accents" => strip_accents_value(args)
     "nfc_normalize" => nfc_normalize_value(args)

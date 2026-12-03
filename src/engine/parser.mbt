@@ -24,7 +24,10 @@ pub(all) struct Parser {
   /// only names that evaluation strategy. A CTE that could observe its own evaluation count (a
   /// sequence, a volatile function) is not accepted anywhere in the language this engine
   /// implements, so there is nothing for the substitution to change.
-  ctes : Array[(String, SelectStmt, Array[String])]
+  /// The visible CTE list, innermost last. Each entry also carries the CTE body's SOURCE TEXT
+  /// when that body can be re-parsed on its own; `None` marks a `WITH RECURSIVE` body, whose
+  /// self-reference is only recognised inside the recursive scope.
+  ctes : Array[(String, SelectStmt, Array[String], String?)]
   /// How many FROM items were resolved as a CTE so far.
   ///
   /// A scalar subquery is recorded as its own source TEXT and re-parsed by the resolver, where
@@ -305,6 +308,12 @@ pub fn parse_sql_with(
   max_expression_depth~ : Int32 = 1000,
   enum_types~ : Array[EnumType] = [],
   alias_types~ : Array[AliasType] = [],
+  /// A scalar subquery body is recorded as source TEXT and re-parsed by the resolver, which
+  /// runs where the enclosing statement's `WITH` names are out of scope. The resolver passes
+  /// the scope it carried on the subquery node here: each definition is parsed in order (so a
+  /// body that names an earlier definition still resolves) and registered before the body
+  /// itself is parsed.
+  ctes~ : Array[(String, Array[String], String)] = [],
 ) -> Result[Statement, EngineError] {
   let tokens = match tokenize(sql) {
     Ok(t) => t
@@ -323,6 +332,34 @@ pub fn parse_sql_with(
     enum_types~,
     alias_types~,
   )
+  // A carried definition is a separate text, so it is parsed by a NESTED `parse_sql_with` call
+  // (its own token stream and offsets), with the definitions before it already in scope. Its
+  // parsed body is then registered on THIS parser, where the subquery body itself is parsed.
+  let preceding : Array[(String, Array[String], String)] = []
+  for entry in ctes {
+    let (name, columns, body_text) = entry
+    let body = match
+      parse_sql_with(
+        body_text,
+        regex_full,
+        default_order_descending~,
+        max_expression_depth~,
+        enum_types~,
+        alias_types~,
+        ctes=preceding,
+      ) {
+      Ok(Select(query)) => query
+      Ok(_) =>
+        return Err(
+          EngineError::Internal(
+            message="a carried CTE definition parsed as something other than a SELECT",
+          ),
+        )
+      Err(error) => return Err(error)
+    }
+    parser.ctes.push((name, body, columns, Some(body_text)))
+    preceding.push(entry)
+  }
   let statement = parse_statement(parser)
   // Tolerate one trailing semicolon, then demand end of input.
   let semicolon = parser.eat_kind(Semicolon)
@@ -569,6 +606,10 @@ fn parse_with_body(p : Parser, recursive : Bool) -> SelectStmt {
       ignore(p.eat_keyword("materialized"))
     }
     p.expect_kind(LParen, "(")
+    // The body's source text is recorded now so a scalar subquery written inside this CTE (or
+    // in a later one) can re-register the SAME definition when its own body text is re-parsed
+    // by the resolver. Slicing works here because token offsets index `p.chars`.
+    let body_start = p.peek().offset
     let refs_before = p.recursive_refs
     if recursive {
       p.recursive_scope.push(name)
@@ -577,6 +618,9 @@ fn parse_with_body(p : Parser, recursive : Bool) -> SelectStmt {
     if recursive {
       ignore(p.recursive_scope.pop())
     }
+    // The RParen token's offset is the end of the body text; it must be read before the
+    // parenthesis is consumed.
+    let body_end = p.peek().offset
     p.expect_kind(RParen, ")")
     // A body that referenced ITS OWN name is the recursive form and is stored as a fixpoint
     // definition. The reference site still substitutes the CTE into the FROM clause, so the
@@ -585,7 +629,12 @@ fn parse_with_body(p : Parser, recursive : Bool) -> SelectStmt {
       match recursive_cte_terms(body) {
         Some((seed, step, all)) =>
           p.ctes.push(
-            (name, recursive_cte_body(name, columns, seed, step, all), columns),
+            (
+              name,
+              recursive_cte_body(name, columns, seed, step, all),
+              columns,
+              None,
+            ),
           )
         None =>
           p.fail(
@@ -596,7 +645,8 @@ fn parse_with_body(p : Parser, recursive : Bool) -> SelectStmt {
           )
       }
     } else {
-      p.ctes.push((name, body, columns))
+      let body_text = slice_chars(p.chars, body_start, body_end)
+      p.ctes.push((name, body, columns, Some(body_text)))
     }
     if !p.eat_kind(Comma) {
       break
@@ -2080,6 +2130,24 @@ fn parse_create_macro(p : Parser) -> Statement {
 }
 
 ///|
+/// The enclosing WITH list as re-parsable TEXT, in scope order, for a scalar subquery's body to
+/// be re-parsed with. `None` when one entry is a recursive CTE, whose body text is not a
+/// standalone definition.
+fn Parser::scalar_subquery_ctes(
+  self : Parser,
+) -> Array[(String, Array[String], String)]? {
+  let out : Array[(String, Array[String], String)] = []
+  for entry in self.ctes {
+    let (name, _body, columns, text) = entry
+    match text {
+      Some(body_text) => out.push((name, columns, body_text))
+      None => return None
+    }
+  }
+  Some(out)
+}
+
+///|
 /// The CTE in scope with this name, innermost first, with the column names it declares.
 fn Parser::cte_body(
   self : Parser,
@@ -2087,7 +2155,7 @@ fn Parser::cte_body(
 ) -> (SelectStmt, Array[String])? {
   let mut index = self.ctes.length() - 1
   while index >= 0 {
-    let (candidate, body, columns) = self.ctes[index]
+    let (candidate, body, columns, _text) = self.ctes[index]
     if candidate.to_lower() == name.to_lower() {
       return Some((body, columns))
     }
@@ -2484,6 +2552,7 @@ fn parse_create_table(p : Parser) -> Statement {
     return CreateTableAs(name~, query~, or_replace~, temp~)
   }
   let columns : Array[(String, LogicalType)] = []
+  let generated : Array[(Int32, Expr)] = []
   let constraints : Array[ColumnConstraint] = []
   p.expect_kind(LParen, "(")
   while !p.failed() && !p.at_kind(RParen) {
@@ -2514,24 +2583,26 @@ fn parse_create_table(p : Parser) -> Statement {
       }
     }
     // `col AS (expr)` is a generated column: its value is computed from the row on every read
-    // and cannot be inserted or updated. This engine's catalog stores plain columns and has no
-    // expression to evaluate at read time, so the definition is refused BY NAME instead of
-    // being read as a type name (`parse_type` would answer "unknown type name 'AS'").
-    if p.at_keyword("as") {
-      p.fail(
-        EngineError::NotSupported(
-          feature="generated column in CREATE TABLE",
-          detail="a generated column's value is computed by an expression on read and cannot be inserted; this engine's catalog stores plain columns",
-        ),
-      )
-      break
+    // and cannot be inserted. The expression is kept as PARSED (the catalog has no rows yet,
+    // and DuckDB binds it against the table's own schema), so the column's type is UNKNOWN here
+    // and is replaced with the bound expression's type when the statement executes.
+    let mut generated_type_unknown = false
+    let t = if p.at_keyword("as") {
+      ignore(p.bump())
+      p.expect_kind(LParen, "(")
+      let expression = parse_expr(p)
+      p.expect_kind(RParen, ")")
+      generated.push((columns.length(), expression))
+      generated_type_unknown = true
+      LogicalType::Unknown
+    } else {
+      parse_type(p)
     }
-    let t = parse_type(p)
     // `VARCHAR COLLATE NOCASE` in a column definition makes the collation a property of the
     // stored type: it changes every later comparison, grouping and ordering of that column.
     // This engine's catalog stores a type, not a collation, so the clause is refused BY NAME
     // rather than dropped; dropping it would silently answer the binary-collation query.
-    if p.at_keyword("collate") {
+    if !generated_type_unknown && p.at_keyword("collate") {
       p.fail(
         EngineError::NotSupported(
           feature="COLLATE in a column definition",
@@ -2596,7 +2667,15 @@ fn parse_create_table(p : Parser) -> Statement {
     )
   }
   p.expect_kind(RParen, ")")
-  CreateTable(name~, columns~, constraints~, if_not_exists~, or_replace~, temp~)
+  CreateTable(
+    name~,
+    columns~,
+    generated~,
+    constraints~,
+    if_not_exists~,
+    or_replace~,
+    temp~,
+  )
 }
 
 ///|
@@ -4939,22 +5018,32 @@ fn parse_primary(p : Parser) -> Expr {
         let cte_refs_before = p.cte_refs
         ignore(parse_select(p))
         // The body is stored as TEXT and re-parsed by the resolver, which runs outside the
-        // statement's parse, so a body that named a CTE would re-parse as a missing table.
-        // The counter is the exact test: it counts the CTE substitutions this body performed.
-        // Refused by name rather than reported as `table '<name>' does not exist` later, which
-        // would be a wrong rejection of a column that does exist outside.
+        // statement's parse, so a body that named a CTE would re-parse as a missing table. The
+        // counter is the exact test for that shape: it counts the CTE substitutions this body
+        // performed. When it fired, the visible WITH list is carried on the node as TEXT and
+        // re-registered by the resolver before the body is parsed, so every name the body used
+        // resolves to the same definition again.
+        let mut ctes : Array[(String, Array[String], String)] = []
         if p.cte_refs > cte_refs_before {
-          p.fail(
-            EngineError::NotSupported(
-              feature="scalar subquery over a WITH clause",
-              detail="a scalar subquery is recorded as its own source text and re-parsed by the resolver, which runs where the enclosing statement's WITH names are no longer in scope; carrying the CTE scope into that re-parse is not implemented",
-            ),
-          )
+          match p.scalar_subquery_ctes() {
+            Some(list) => ctes = list
+            None =>
+              // One visible CTE is a WITH RECURSIVE body, whose self-reference is only
+              // recognised inside the parser's recursive scope and therefore cannot be
+              // re-parsed as a standalone definition. Refused by name rather than reported as
+              // `table '<name>' does not exist` later.
+              p.fail(
+                EngineError::NotSupported(
+                  feature="scalar subquery over a WITH clause",
+                  detail="a scalar subquery is recorded as its own source text and re-parsed by the resolver; this statement's WITH list contains a recursive CTE, whose body cannot be re-registered as a standalone definition, so the CTE scope cannot be carried into that re-parse",
+                ),
+              )
+          }
         }
         let end = p.peek().offset
         let text = slice_chars(p.chars, start, end)
         p.expect_kind(RParen, ")")
-        return ScalarSubquery(text~)
+        return ScalarSubquery(text~, ctes~)
       }
       let inner = parse_expr(p)
       // `(a, b)` is DuckDB's TUPLE literal, the same value ROW(a, b) builds: the fields are
@@ -5010,7 +5099,20 @@ fn parse_primary(p : Parser) -> Expr {
           // `array((SELECT ...))` is the same constructor written around a parenthesised
           // subquery, which 2.0.1 accepts; anything else is the syntax error it reports.
           match parse_expr(p) {
-            ScalarSubquery(text~) => ArraySubquery(text~)
+            // The ARRAY node carries no WITH scope, so a body that relied on one keeps the
+            // named refusal instead of re-parsing as a missing table later.
+            ScalarSubquery(text~, ctes~) =>
+              if ctes.length() > 0 {
+                p.fail(
+                  EngineError::NotSupported(
+                    feature="ARRAY(SELECT ...) over a WITH clause",
+                    detail="the body is recorded as its own source text and re-parsed by the resolver, which runs where the enclosing statement's WITH names are no longer in scope; carrying the CTE scope into that re-parse is not implemented",
+                  ),
+                )
+                ArraySubquery(text~)
+              } else {
+                ArraySubquery(text~)
+              }
             other => {
               p.fail(
                 EngineError::parse_at(

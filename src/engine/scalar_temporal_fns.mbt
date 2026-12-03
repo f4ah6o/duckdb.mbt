@@ -24,6 +24,20 @@
 /// the wrong instant would be worse than saying the specifier is not implemented.
 
 ///|
+/// `epoch_ns(TIMESTAMP)`: microseconds since the epoch widened to nanoseconds. The product can
+/// leave Int64 only for a TIMESTAMP a text literal cannot produce (the finite microsecond range
+/// is wider than the nanosecond one), so the overflow is a Conversion error instead of a wrapped
+/// count.
+fn epoch_nanos_from_micros(micros : Int64) -> Int64 raise EngineError {
+  let maximum = 9223372036854775807L
+  let minimum = -9223372036854775807L - 1L
+  if micros > maximum / 1000L || micros < minimum / 1000L {
+    raise EngineError::Conversion(message="timestamp out of range")
+  }
+  micros * 1000L
+}
+
+///|
 /// The largest legal time of day, and the fixed default date of `strptime` (1900-01-01,
 /// measured from the oracle).
 let temporal_max_time_of_day_micros : Int64 = 86400L * 1000000L

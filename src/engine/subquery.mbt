@@ -234,7 +234,7 @@ fn resolve_subquery_expr(
     // `(SELECT ...)`: one value. An uncorrelated body is executed once and folds to a literal; a
     // CORRELATED one keeps the named refusal, because this engine has not measured the per-row
     // rule for the SCALAR form (the `IN` and `ARRAY` forms have one, see below).
-    ScalarSubquery(text~) =>
+    ScalarSubquery(text~, ctes~) =>
       resolve_subquery_value(
         db,
         text,
@@ -242,6 +242,7 @@ fn resolve_subquery_expr(
         outer,
         kind="scalar subquery",
         allow_correlation=false,
+        ctes~,
         fold=fn(relation) raise EngineError {
           let value = scalar_subquery_literal(db, relation)
           (value, relation.types[0])
@@ -437,6 +438,7 @@ fn resolve_subquery_expr(
 fn parse_subquery_body(
   db : Database,
   text : String,
+  ctes~ : Array[(String, Array[String], String)] = [],
 ) -> SelectStmt raise EngineError {
   match
     parse_sql_with(
@@ -446,6 +448,7 @@ fn parse_subquery_body(
       max_expression_depth=db.max_expression_depth,
       enum_types=db.enums,
       alias_types=db.alias_types,
+      ctes~,
     ) {
     Ok(Select(query)) => query
     Ok(_) =>

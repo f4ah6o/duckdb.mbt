@@ -466,12 +466,95 @@ test "unsupported INSERT shapes are refused by name" {
     statement_refusal_feature(db, "INSERT INTO t DEFAULT VALUES"),
     content="INSERT ... DEFAULT VALUES",
   )
-  // A generated column is the INSERT-blocking shape in the corpus' insert_by_name file: the
-  // table cannot be created, so it is named here rather than reported as a bogus type.
+}
+
+///|
+/// A generated column is parsed (name plus expression) instead of being refused, because the
+/// corpus' insert_by_name file CREATES such a table and only then expects the INSERT naming it to
+/// be rejected. The statement reaches execution, which binds the expression and records the
+/// column; that half is pinned in the database whitebox tests.
+test "a generated column in CREATE TABLE parses with its expression" {
+  match parse_sql("CREATE TABLE g (a INTEGER, b AS ((a)::DATE))") {
+    Ok(CreateTable(columns~, generated~, ..)) => {
+      inspect(columns.length(), content="2")
+      inspect(generated.length(), content="1")
+      let (index, expression) = generated[0]
+      inspect(index, content="1")
+      inspect(
+        match expression {
+          Cast(..) => true
+          _ => false
+        },
+        content="true",
+      )
+    }
+    Ok(_) =>
+      fail("CREATE TABLE with a generated column must parse as CreateTable")
+    Err(error) => fail("unexpected error: " + error.message())
+  }
+}
+
+///|
+/// A GENERATED column is computed from the row on every read, its type is the expression's bound
+/// type, and an INSERT cannot write it. Measured on 2.0.1:
+///
+/// * `CREATE TABLE g (a INTEGER, b AS (a + 1), c INTEGER)` succeeds with b INTEGER;
+/// * `INSERT INTO g (a, c) VALUES (1, 10)` stores a and c, and `SELECT *` answers 1, 2, 10;
+/// * naming b in a BY NAME insert is the Binder error "Cannot insert into a generated column";
+/// * a positional `INSERT ... VALUES` takes only the insertable columns (a and c here);
+/// * a generated expression that reads ANOTHER generated column is refused BY NAME.
+test "generated columns: created, computed on read, refused on insert" {
+  let db = Database::new()
+  inspect(
+    list_run(db, "create table g (a INTEGER, b AS (a + 1), c INTEGER)"),
+    content="(no rows)",
+  )
+  inspect(
+    list_run(db, "insert into g (a, c) values (1, 10)"),
+    content="(no rows)",
+  )
+  inspect(list_run(db, "select * from g"), content="1 | 2 | 10")
+  inspect(list_run(db, "select typeof(b) from g"), content="INTEGER")
+  // A later base column may be read: the expression is bound against the table's own schema.
+  inspect(
+    list_run(db, "create table g2 (a INTEGER, b AS (c + 1), c INTEGER)"),
+    content="(no rows)",
+  )
+  inspect(list_run(db, "insert into g2 values (1, 10)"), content="(no rows)")
+  inspect(list_run(db, "select * from g2"), content="1 | 11 | 10")
+  // A generated column cannot be written by name or by an explicit column list.
+  inspect(
+    statement_refusal_feature(db, "insert into g by name select 5 as b"),
+    content="not a by-name refusal: Cannot insert into a generated column",
+  )
+  inspect(
+    list_run(db, "insert into g (a, b) values (5, 6)"),
+    content="ERROR[binder]",
+  )
+  // A positional INSERT takes only the insertable columns, so two values are correct here.
+  inspect(list_run(db, "insert into g values (2, 30)"), content="(no rows)")
+  inspect(
+    list_run(db, "select a, b, c from g order by a"),
+    content="1 | 2 | 10\n2 | 3 | 30",
+  )
+  inspect(list_run(db, "insert into g values (7)"), content="ERROR[binder]")
+  // Reading one generated column from another is the measured subset's named refusal.
+  inspect(
+    statement_refusal_feature(db, "create table g3 (a INTEGER, b AS (b + 1))"),
+    content="generated column that reads another generated column",
+  )
+  // The corpus' own insert_by_name case: the table is created, and the BY NAME insert that
+  // names the generated column is the statement error the file expects.
+  inspect(
+    list_run(
+      db, "create table tbl (price INTEGER, total_price AS ((price)::DATE))",
+    ),
+    content="(no rows)",
+  )
   inspect(
     statement_refusal_feature(
-      db, "CREATE TABLE g (a INTEGER, b AS ((a)::DATE))",
+      db, "insert into tbl by name select 1 as total_price",
     ),
-    content="generated column in CREATE TABLE",
+    content="not a by-name refusal: Cannot insert into a generated column",
   )
 }

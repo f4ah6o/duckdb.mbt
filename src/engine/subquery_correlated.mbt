@@ -52,9 +52,10 @@ fn resolve_subquery_value(
   outer : OuterScope?,
   kind~ : String,
   allow_correlation~ : Bool,
+  ctes~ : Array[(String, Array[String], String)] = [],
   fold~ : (Relation) -> (Expr, LogicalType) raise EngineError,
 ) -> Expr raise EngineError {
-  let query = parse_subquery_body(db, text)
+  let query = parse_subquery_body(db, text, ctes~)
   match run_or_error(run, query) {
     Ok(relation) => {
       let (value, _) = fold(relation)

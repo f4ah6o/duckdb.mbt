@@ -1591,10 +1591,21 @@ fn eval_aggregate(
         column.logical_type == TimestampTz {
         return avg_temporal(column, rows)
       }
+      // AVG over TIME is DuckDB's DiscreteAverageOperation over microseconds of the day, and
+      // AVG over TIMETZ first normalises each WRITTEN time to UTC and averages those. Both keep
+      // the argument's type (measured: `typeof(avg(TIME))` is TIME and `typeof(avg(TIMETZ))` is
+      // TIME WITH TIME ZONE), so they cannot go through the DOUBLE path above. See
+      // `avg_time_of_day` and `avg_time_with_zone`.
+      if column.logical_type == Time {
+        return avg_time_of_day(column, rows)
+      }
+      if column.logical_type == TimeTz {
+        return avg_time_with_zone(column, rows)
+      }
       if is_temporal_type(column.logical_type) {
         raise EngineError::NotSupported(
           feature="AVG over " + column.logical_type.sql_name(),
-          detail="AVG over DATE, TIMESTAMP, TIMESTAMPTZ and INTERVAL is implemented; the other temporal units need their own conversion rule and are refused rather than computed in the wrong unit",
+          detail="AVG over DATE, TIMESTAMP, TIMESTAMPTZ, TIME, TIME WITH TIME ZONE and INTERVAL is implemented; the other temporal units need their own conversion rule and are refused rather than computed in the wrong unit",
         )
       }
       // Same rule as SUM: an ordered AVG accumulates in the requested order. DuckDB does too
@@ -3450,6 +3461,121 @@ fn avg_temporal(
   } else {
     Scalar::Timestamp(micros)
   }
+}
+
+///|
+/// DuckDB's integer average finalize: `q = trunc(sum / n)`, `r = sum % n` and
+/// `answer = q + (r > n / 2)`. The remainder carries the dividend's sign, so the round-up arm
+/// only applies to a non-negative sum; every caller here sums time-of-day counts, which are
+/// non-negative.
+///
+/// Shared by AVG over TIME and AVG over TIMETZ; `avg_temporal` spells the same arithmetic out
+/// inline because it also has to handle the two infinity sentinels.
+fn avg_count_rounded(total : @big.BigInt, count : Int64) -> Int64 {
+  let zero = @big.BigInt::from_int64(0L)
+  let negative_total = total.compare(zero) < 0
+  let magnitude = if negative_total { total.neg() } else { total }
+  let divisor = @big.BigInt::from_int64(count)
+  let quotient = magnitude.div(divisor)
+  let remainder = magnitude.mod(divisor)
+  let mut result = if negative_total { quotient.neg() } else { quotient }
+  if !negative_total &&
+    remainder.compare(@big.BigInt::from_int64(count / 2L)) > 0 {
+    result = result.add(@big.BigInt::from_int64(1L))
+  }
+  result.to_int64()
+}
+
+///|
+/// `AVG(time)`: the arithmetic mean of the microseconds since midnight, rounded by DuckDB's
+/// integer-average rule (see `avg_count_rounded`). The result is a TIME, not a DOUBLE.
+///
+/// Measured on 2.0.1: avg of (00:00:00.000000, 00:00:00.000000, 00:00:00.000002) is
+/// 00:00:00.000001 (sum 2, count 3: remainder 2 > 1 rounds up), while avg of
+/// (00:00:00.000001, 00:00:00.000002) is 00:00:00.000001 (sum 3, count 2: remainder 1 is not
+/// greater than 1). The values do not wrap at midnight during the average: avg of
+/// (23:59:59.999999, 23:59:59.999999, 00:00:00) is 15:59:59.999999.
+fn avg_time_of_day(
+  column : Column,
+  rows : Array[Int32],
+) -> Scalar raise EngineError {
+  let mut total = @big.BigInt::from_int64(0L)
+  let mut count = 0L
+  for row in rows {
+    match column.value_at(row) {
+      Null => ()
+      Temporal(kind=TimeMicros, value=micros, ..) => {
+        total = total.add(@big.BigInt::from_int64(micros))
+        count = count + 1L
+      }
+      _ =>
+        raise EngineError::Internal(
+          message="AVG over TIME read a value that is not a time",
+        )
+    }
+  }
+  if count == 0L {
+    return Scalar::Null
+  }
+  Scalar::Temporal(
+    kind=TimeMicros,
+    value=avg_count_rounded(total, count),
+    offset=0,
+  )
+}
+
+///|
+/// `AVG(timetz)`: first normalise every written (local time, offset) pair to a UTC
+/// time-of-day, then average those microseconds. The answer is a TIMETZ at offset +00, which is
+/// the written offset of a normalised value.
+///
+/// Measured: DuckDB 2.0.1's own `test_avg.test` inserts
+/// `00:00:00+1559, 00:00:00+1558, 02:30:00, 02:30:00+04, 02:30:00+04:30, 02:30:00+04:30:45,
+/// 16:15:03.123456, 02:30:00+1200, 02:30:00-1200, 24:00:00-1558, 24:00:00-1559` plus a NULL and
+/// expects `14:44:56.193041+00`. Subtracting each written offset from its local time (and
+/// wrapping into [00:00, 24:00) -- `00:00:00+1559` becomes 08:01 and `24:00:00-1559` becomes
+/// 15:59) sums to 584058.123456 seconds over 11 values, and the integer average of that is
+/// exactly 14:44:56.193041. The corpus value is authoritative: the local 2.0.0 binary renders
+/// unqualified TIMETZ through its +09 session zone, which is why its printed answer differs.
+///
+/// The result type is TIMETZ because DuckDB's AVG function set has a TIMETZ overload that
+/// returns TIMETZ; the offset of the answer is the normalised (UTC) offset, which is 0 here.
+fn avg_time_with_zone(
+  column : Column,
+  rows : Array[Int32],
+) -> Scalar raise EngineError {
+  let micros_per_second = 1000000L
+  let micros_per_day = micros_per_second * 86400L
+  let mut total = @big.BigInt::from_int64(0L)
+  let mut count = 0L
+  for row in rows {
+    match column.value_at(row) {
+      Null => ()
+      Temporal(kind=TimeTzMicros, value=local_value, offset~) => {
+        let utc = local_value - offset.to_int64() * micros_per_second
+        let remainder = utc % micros_per_day
+        let normalised = if remainder < 0L {
+          remainder + micros_per_day
+        } else {
+          remainder
+        }
+        total = total.add(@big.BigInt::from_int64(normalised))
+        count = count + 1L
+      }
+      _ =>
+        raise EngineError::Internal(
+          message="AVG over TIME WITH TIME ZONE read a value that is not a timetz",
+        )
+    }
+  }
+  if count == 0L {
+    return Scalar::Null
+  }
+  Scalar::Temporal(
+    kind=TimeTzMicros,
+    value=avg_count_rounded(total, count),
+    offset=0,
+  )
 }
 
 ///|
