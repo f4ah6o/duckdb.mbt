@@ -94,6 +94,44 @@ fn missing_scalar_feature(name : String) -> String {
 }
 
 ///|
+/// The error for a scalar call whose NAME the registry does not implement.
+///
+/// Two different facts hide behind one unknown name, and DuckDB reports them differently:
+///
+///   * the name IS a DuckDB function this engine has not implemented (measured on 2.0.1:
+///     `array_distance`, `uuid`, `variance`, and every other name in `duckdb_functions()`).
+///     DuckDB binds it; this engine has no rule for it, so it is refused BY NAME and the gap
+///     stays a visible task. Reporting it as a Catalog error would claim DuckDB has no such
+///     function, which is false, and would turn a missing implementation into a mistyped name.
+///   * the name is not a DuckDB function at all (measured on 2.0.1: `SELECT replacezxcv('a',
+///     'b')` is the Catalog error "Scalar Function with name replacezxcv does not exist").
+///     There is no missing capability to record here, and refusing it "by name" would make the
+///     refusal look implemented; DuckDB's Catalog rejection is the answer.
+///
+/// The distinction is measured from DuckDB's own catalog (see `duckdb_function_names.mbt`), not
+/// guessed from the shape of the name.
+///
+/// `supported_hint` is appended to the refusal's detail at the one call site that has always
+/// carried the "supported: ..." sentence; it is empty at the call site that does not.
+fn unknown_scalar_function_error(
+  name : String,
+  supported_hint : String,
+) -> EngineError {
+  if is_known_duckdb_function_name(name) {
+    EngineError::NotSupported(
+      feature=missing_scalar_feature(name),
+      detail=missing_scalar_detail(name) + supported_hint,
+    )
+  } else {
+    // Measured wording on 2.0.1: `Catalog Error: Scalar Function with name replacezxcv does not
+    // exist!` (the trailing suggestion is DuckDB's, not part of the message contract).
+    EngineError::Catalog(
+      message="Scalar Function with name " + name + " does not exist!",
+    )
+  }
+}
+
+///|
 /// Why a missing scalar function is refused, in the words that make the missing capability
 /// discoverable. The generic sentence only names the function; families whose blocker is not
 /// "write the function body" say what is actually absent.
@@ -3362,10 +3400,8 @@ fn scalar_type_for_call(
       }
     }
     other =>
-      raise EngineError::NotSupported(
-        feature=missing_scalar_feature(other),
-        detail=missing_scalar_detail(other) +
-          "; supported: upper, lower, length, abs, coalesce",
+      raise unknown_scalar_function_error(
+        other, "; supported: upper, lower, length, abs, coalesce",
       )
   }
 }
@@ -4604,11 +4640,7 @@ fn scalar_apply_typed(
     }
     "switch" => switch_value(args)
     "list_aggr" => list_aggr_value(args)
-    other =>
-      raise EngineError::NotSupported(
-        feature=missing_scalar_feature(other),
-        detail=missing_scalar_detail(other),
-      )
+    other => raise unknown_scalar_function_error(other, "")
   }
 }
 

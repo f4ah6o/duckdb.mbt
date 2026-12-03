@@ -52,6 +52,7 @@ fn ct_kind_text(kind : ColumnConstraintKind) -> String {
   match kind {
     NotNull => "NOT NULL"
     Unique => "UNIQUE"
+    PrimaryKey => "PRIMARY KEY"
   }
 }
 
@@ -146,6 +147,75 @@ test "UPDATE honours the same constraints; DELETE does not need to" {
 }
 
 ///|
+/// A COLUMN-level `PRIMARY KEY` is NOT NULL plus UNIQUE, with DuckDB's own sentences for each.
+/// Every expectation below was measured on 2.0.1: a NULL is the NOT NULL failure, a duplicate
+/// against a stored row is `Duplicate key "... " violates primary key constraint.`, and a
+/// duplicate inside one INSERT is the batch sentence.
+test "PRIMARY KEY is NOT NULL plus UNIQUE, with the primary-key message" {
+  let db = Database::new()
+  inspect(
+    ct_run(db, "CREATE TABLE tbl2 (a INTEGER, b INTEGER PRIMARY KEY)"),
+    content="(no rows)",
+  )
+  let recorded : Array[String] = []
+  for constraint in db.tables[0].constraints {
+    recorded.push(constraint.column + ":" + ct_kind_text(constraint.kind))
+  }
+  inspect(recorded.join(", "), content="b:PRIMARY KEY")
+  // PRIMARY KEY implies NOT NULL, and DuckDB words it as the NOT NULL failure.
+  inspect(
+    ct_run(db, "INSERT INTO tbl2 VALUES (NULL, NULL)"),
+    content="ERROR[constraint] NOT NULL constraint failed: tbl2.b",
+  )
+  // A non-NULL key is accepted, including through `INSERT ... BY NAME`.
+  inspect(
+    ct_run(db, "INSERT INTO tbl2 BY NAME (SELECT 22 AS b)"),
+    content="(no rows)",
+  )
+  inspect(ct_run(db, "SELECT a, b FROM tbl2"), content="NULL | 22")
+  // A duplicate against a STORED row names the column and says "primary key".
+  inspect(
+    ct_run(db, "INSERT INTO tbl2 VALUES (1, 22)"),
+    content="ERROR[constraint] Duplicate key \"b: 22\" violates primary key constraint.",
+  )
+  // A duplicate inside ONE batch keeps DuckDB's multi-row sentence (no column, no period).
+  inspect(
+    ct_run(db, "INSERT INTO tbl2 VALUES (1, 30), (2, 30)"),
+    content="ERROR[constraint] PRIMARY KEY or UNIQUE constraint violation: duplicate key \"30\"",
+  )
+  // The failed batches left the table unchanged.
+  inspect(ct_run(db, "SELECT count(*) FROM tbl2"), content="1")
+}
+
+///|
+/// The PRIMARY KEY rules apply to UPDATE and to the ALTER COLUMN TYPE rejection, exactly as the
+/// UNIQUE ones do (measured on 2.0.1).
+test "PRIMARY KEY applies to UPDATE and refuses ALTER COLUMN TYPE" {
+  let db = Database::new()
+  inspect(
+    ct_run(db, "CREATE TABLE z(a INTEGER PRIMARY KEY)"),
+    content="(no rows)",
+  )
+  inspect(ct_run(db, "INSERT INTO z VALUES (1), (2)"), content="(no rows)")
+  inspect(
+    ct_run(db, "UPDATE z SET a = NULL WHERE a = 2"),
+    content="ERROR[constraint] NOT NULL constraint failed: z.a",
+  )
+  inspect(
+    ct_run(db, "UPDATE z SET a = 1 WHERE a = 2"),
+    content="ERROR[constraint] Duplicate key \"a: 1\" violates primary key constraint.",
+  )
+  inspect(ct_run(db, "UPDATE z SET a = 3 WHERE a = 2"), content="1")
+  inspect(ct_run(db, "SELECT a FROM z ORDER BY a"), content="1\n3")
+  // Changing the type of a PRIMARY KEY column is DuckDB's Binder error (one message for UNIQUE
+  // and PRIMARY KEY).
+  inspect(
+    ct_run(db, "ALTER TABLE z ALTER COLUMN a TYPE BIGINT USING (a)"),
+    content="ERROR[binder] Cannot change the type of a column that has a UNIQUE or PRIMARY KEY constraint specified",
+  )
+}
+
+///|
 test "constraint forms this engine does not record are refused by name" {
   let db = Database::new()
   // DEFAULT and CHECK change what a later statement stores; parsing and dropping them would be
@@ -158,14 +228,23 @@ test "constraint forms this engine does not record are refused by name" {
     ct_refusal(db, "CREATE TABLE p(a INTEGER CHECK (a > 0))"),
     content="column constraint: CHECK",
   )
+  // A TABLE-level PRIMARY KEY names a column SET (multi-column keys included), which is a
+  // different constraint from the column-level form implemented above; it stays refused.
   inspect(
-    ct_refusal(db, "CREATE TABLE p(a INTEGER PRIMARY KEY)"),
-    content="column constraint: PRIMARY",
+    ct_refusal(db, "CREATE TABLE p(a INTEGER, b INTEGER, PRIMARY KEY (a, b))"),
+    content="table-level constraint in CREATE TABLE",
   )
   inspect(
     ct_refusal(db, "CREATE TABLE p(a INTEGER, UNIQUE (a))"),
     content="table-level constraint in CREATE TABLE",
   )
+  // `PRIMARY` without the KEY word is a syntax error in DuckDB (measured on 2.0.1), not a
+  // constraint with an implied KEY.
+  let missing_key = match db.execute("CREATE TABLE p(a INTEGER PRIMARY)") {
+    Ok(_) => "PASSED"
+    Err(error) => error.category().name()
+  }
+  inspect(missing_key, content="parser")
   // Explicit NULL is DuckDB's spelling of the default and records nothing.
   inspect(ct_run(db, "CREATE TABLE p(a INTEGER NULL)"), content="(no rows)")
   inspect(ct_run(db, "INSERT INTO p VALUES (NULL)"), content="(no rows)")

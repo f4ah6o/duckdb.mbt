@@ -224,6 +224,54 @@ fn lift_windows(
 }
 
 ///|
+/// Resolve a QUALIFY predicate into the scope the post-window filter binds against.
+///
+/// The clause is evaluated over the WINDOW output, so two rewrites belong here:
+///
+/// - every window call IN the predicate joins the window stage (measured on 2.0.1:
+///   `... QUALIFY row_number() OVER () > 3` is accepted), which appends it to the same
+///   `window_calls` list the select list already populated, so the placeholder columns stay
+///   contiguous with the ones the projection reads;
+/// - select-list aliases stand for their expressions, since DuckDB accepts
+///   `... QUALIFY rn > 1` beside `row_number() OVER () AS rn`. An alias that is shadowed by an
+///   INPUT column loses: measured on 2.0.1, `SELECT i + 10 AS i ... QUALIFY i = 12` filters on
+///   the input `i` and answers no rows, so the alias list skips a name the source already has.
+///
+/// `items` are the POST-LIFT items, so an alias that names a window call maps to the window
+/// placeholder column, which is exactly the column the filter must read.
+fn resolve_qualify_predicate(
+  predicate : Expr,
+  items : Array[SelectItem],
+  source_names : Array[String],
+  window_calls : Array[WindowCall],
+) -> Expr {
+  let lifted = lift_window_expr(predicate, window_calls)
+  let aliases : Array[(String, Expr)] = []
+  for item in items {
+    match item {
+      Star | StarExpr(..) => ()
+      Item(expr~, as_name~) =>
+        match as_name {
+          Some(output_name) => {
+            let target = output_name.to_lower()
+            let mut shadowed = false
+            for source_name in source_names {
+              if source_name.to_lower() == target {
+                shadowed = true
+              }
+            }
+            if !shadowed {
+              aliases.push((output_name, expr))
+            }
+          }
+          None => ()
+        }
+    }
+  }
+  substitute_select_aliases(lifted, aliases)
+}
+
+///|
 /// Rewrite one expression: every window call in it becomes a placeholder column.
 fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
   match expr {

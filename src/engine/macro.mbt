@@ -204,7 +204,15 @@ fn macro_argument_spans(
 
 ///|
 /// The first macro call in `text`, as the span to replace and what to put there.
-fn macro_call_span(db : Database, text : String) -> (Int32, Int32, String)? {
+///
+/// A call whose ARGUMENT COUNT does not match the macro is not left for the scalar registry:
+/// DuckDB has the macro, so the statement is the Binder error "Macro m() does not support the
+/// supplied arguments" (measured on 2.0.1), not a missing function. Letting the call fall
+/// through would make the binder report the name as unknown, which is false.
+fn macro_call_span(
+  db : Database,
+  text : String,
+) -> (Int32, Int32, String)? raise EngineError {
   let tokens = match tokenize_with_parameters(text) {
     Ok(tokens) => tokens
     Err(_) => return None
@@ -244,6 +252,11 @@ fn macro_call_span(db : Database, text : String) -> (Int32, Int32, String)? {
               }
               return Some((call_start, call_end, replacement))
             }
+            raise EngineError::Binder(
+              message="Macro " +
+                entry.name +
+                "() does not support the supplied arguments. You might need to add explicit type casts.",
+            )
           }
           None => ()
         }

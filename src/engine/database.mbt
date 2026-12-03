@@ -1852,6 +1852,31 @@ fn duplicate_key_violation(column : String, value : Scalar) -> String {
 }
 
 ///|
+/// DuckDB's PRIMARY KEY message: `Duplicate key "<column>: <value>" violates primary key
+/// constraint.` (measured on 2.0.1; the UNIQUE sentence differs only in "unique").
+fn primary_key_duplicate_violation(column : String, value : Scalar) -> String {
+  "Duplicate key \"" +
+  column +
+  ": " +
+  value.to_duckdb_string() +
+  "\" violates primary key constraint."
+}
+
+///|
+/// The duplicate message for a constraint KIND. A PRIMARY KEY duplicate keeps its own sentence;
+/// the UNIQUE one says "unique constraint".
+fn duplicate_constraint_violation(
+  kind : ColumnConstraintKind,
+  column : String,
+  value : Scalar,
+) -> String {
+  match kind {
+    PrimaryKey => primary_key_duplicate_violation(column, value)
+    NotNull | Unique => duplicate_key_violation(column, value)
+  }
+}
+
+///|
 /// Check a replacement row set as the table's WHOLE new state: NOT NULL per row and UNIQUE
 /// across the set. UPDATE and DELETE rewrite through `replace_rows`, and DuckDB applies the
 /// same constraints to an UPDATE (`UPDATE p SET d = NULL` on a NOT NULL column is a constraint
@@ -1872,7 +1897,20 @@ fn Table::check_replacement_rows(
             )
           }
         }
-      Unique => {
+      Unique | PrimaryKey => {
+        // PRIMARY KEY is NOT NULL plus a unique index: the NULL rule fires before the
+        // duplicate rule (measured on 2.0.1, `INSERT INTO t (b INTEGER PRIMARY KEY) VALUES
+        // (NULL)` is the NOT NULL failure), and its duplicate sentence says "primary key".
+        if constraint.kind == PrimaryKey {
+          for row in rows {
+            let value = constraint_cell(row, index)
+            if value.is_null() {
+              raise EngineError::Constraint(
+                message=not_null_violation(self.name, constraint.column),
+              )
+            }
+          }
+        }
         let seen : Map[String, Bool] = Map([])
         for row in rows {
           let value = constraint_cell(row, index)
@@ -1880,7 +1918,11 @@ fn Table::check_replacement_rows(
             let key = value.to_canonical_string()
             if seen.contains(key) {
               raise EngineError::Constraint(
-                message=duplicate_key_violation(constraint.column, value),
+                message=duplicate_constraint_violation(
+                  constraint.kind,
+                  constraint.column,
+                  value,
+                ),
               )
             }
             seen[key] = true
@@ -1923,7 +1965,18 @@ fn Table::append_rows(
             )
           }
         }
-      Unique => {
+      Unique | PrimaryKey => {
+        // PRIMARY KEY is NOT NULL plus a unique index, so the NULL rule runs first and the
+        // duplicate sentence says "primary key" (measured on 2.0.1).
+        if constraint.kind == PrimaryKey {
+          for row in rows {
+            if constraint_cell(row, index).is_null() {
+              raise EngineError::Constraint(
+                message=not_null_violation(self.name, constraint.column),
+              )
+            }
+          }
+        }
         // Existing keys first: rows inserted since the last read, then the typed storage they
         // were merged from. The batch is checked against that set and against itself.
         let stored_keys : Map[String, Bool] = Map([])
@@ -1957,7 +2010,11 @@ fn Table::append_rows(
             let key = value.to_canonical_string()
             if stored_keys.contains(key) {
               raise EngineError::Constraint(
-                message=duplicate_key_violation(constraint.column, value),
+                message=duplicate_constraint_violation(
+                  constraint.kind,
+                  constraint.column,
+                  value,
+                ),
               )
             }
             if batch_keys.contains(key) {
@@ -2372,6 +2429,16 @@ fn execute_reference_relation(
   let items = expand_struct_unnest_items(items, fn(operand) raise EngineError {
     infer_expr_type(source, operand)
   })
+  // QUALIFY filters the window stage, so it is resolved against the POST-LIFT items, exactly as
+  // the planner resolves it: window calls in the predicate join the window stage and aliases
+  // stand for the expression (or placeholder) they name.
+  let qualify = match stmt.qualify {
+    Some(predicate) =>
+      Some(
+        resolve_qualify_predicate(predicate, items, source.names, window_calls),
+      )
+    None => None
+  }
   if stmt.distinct {
     reject_collated_distinct(items)
   }
@@ -2386,6 +2453,23 @@ fn execute_reference_relation(
     items_have_aggregate_everywhere(aliased_items)
   let aggregated = aggregated || stmt.having is Some(_)
   let expanding = items_have_unnest(items)
+  // The same two QUALIFY shape rules the planner applies, from the same measurements: the clause
+  // needs a window function in the same SELECT, and this engine filters only an ungrouped,
+  // non-expanding body. Both routes must refuse the same shapes or an optimized/unoptimized
+  // comparison would disagree about a statement one accepts.
+  if qualify is Some(_) {
+    if window_calls.length() == 0 {
+      raise EngineError::Binder(
+        message="at least one window function must appear in the SELECT column or QUALIFY clause",
+      )
+    }
+    if aggregated || expanding {
+      raise EngineError::NotSupported(
+        feature="statement: QUALIFY",
+        detail="QUALIFY filters the rows after the window stage, which this engine implements only for an ungrouped select list; a grouped or unnest-expanding query needs the QUALIFY predicate rewritten against that stage's own scope",
+      )
+    }
+  }
   match stmt.having {
     Some(_) =>
       if expanding {
@@ -2515,6 +2599,13 @@ fn execute_reference_relation(
         window_calls,
       )
       windowed = with_window_columns(filtered, specs)
+    }
+    // QUALIFY filters the window stage's rows, before the projection and before DISTINCT/ORDER
+    // BY/LIMIT. `apply_filter` binds the predicate against the relation the window operator
+    // produced, which is the clause's scope (input columns plus window placeholders).
+    let windowed = match qualify {
+      Some(predicate) => apply_filter(windowed, predicate)
+      None => windowed
     }
     project(windowed, items, origins=Some(source_origins))
   }

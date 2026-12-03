@@ -1043,6 +1043,22 @@ pub(all) struct SelectStmt {
   /// the filter from it above the aggregate; `GROUP BY ALL` also adds the columns HAVING names
   /// to its inferred grouping set, which is DuckDB's rule (measured on 2.0.1).
   having : Expr?
+  /// Optional QUALIFY predicate: a filter over the WINDOW stage.
+  ///
+  /// DuckDB's evaluation order, measured on 2.0.1 rather than assumed: WHERE filters input rows
+  /// BEFORE the windows run (so `WHERE i > 1 QUALIFY row_number() OVER (ORDER BY i) = 1` numbers
+  /// the surviving rows from 1), then the windows compute, then QUALIFY filters, then DISTINCT /
+  /// ORDER BY / LIMIT apply to the remaining rows (so a QUALIFY can drop a row DISTINCT would
+  /// have kept, and LIMIT counts the rows QUALIFY left).
+  ///
+  /// Its scope is that post-window relation: it may name input columns, window calls (measured:
+  /// both `QUALIFY rn > 1` beside `row_number() OVER () AS rn` and `QUALIFY row_number() OVER ()
+  /// > 1` work), and select-list aliases. An input column wins over an alias of the same name
+  /// (measured: `SELECT i + 10 AS i ... QUALIFY i = 12` filters on the INPUT i and answers no
+  /// rows). DuckDB requires at least one window function in the SELECT list or the QUALIFY
+  /// clause and answers the Binder error "at least one window function must appear in the SELECT
+  /// column or QUALIFY clause" otherwise.
+  qualify : Expr?
   /// ORDER BY keys, in priority order.
   order_by : Array[OrderKey]
   /// `ORDER BY ALL`, when written. Mutually exclusive with `order_by`; the planner expands it
@@ -1078,15 +1094,26 @@ pub(all) struct SelectStmt {
 ///|
 /// The column constraints `CREATE TABLE` records.
 ///
-/// Only the two the corpus writes are modelled. They are RECORDED rather than parsed and
-/// dropped: the executor enforces both on INSERT and on UPDATE, so a table created with them
-/// cannot later hold a row DuckDB would reject.
+/// Only the forms the corpus writes are modelled. They are RECORDED rather than parsed and
+/// dropped: the executor enforces every one on INSERT and on UPDATE, so a table created with
+/// them cannot later hold a row DuckDB would reject.
 #derive(Eq)
 pub(all) enum ColumnConstraintKind {
   /// `NOT NULL`: a NULL in this column is a constraint violation.
   NotNull
   /// `UNIQUE`: no two non-NULL values in this column may be equal.
   Unique
+  /// `PRIMARY KEY`: a column-level PRIMARY KEY is NOT NULL plus UNIQUE, with its own message.
+  ///
+  /// Measured on 2.0.1: `INSERT INTO t VALUES (NULL)` into `b INTEGER PRIMARY KEY` is the
+  /// NOT NULL constraint failure, and a duplicate is `Duplicate key "b: 1" violates primary key
+  /// constraint.` -- the same two rules as the separate constraints, but the duplicate's
+  /// sentence says "primary key". One kind rather than expanding into NotNull + Unique keeps the
+  /// message attributable: a PRIMARY KEY duplicate must not be reported as a UNIQUE one.
+  ///
+  /// A TABLE-level PRIMARY KEY (`PRIMARY KEY (a, b)`) is a column SET and stays refused by name
+  /// in the parser; this variant is only ever produced by the column-level spelling.
+  PrimaryKey
 }
 
 ///|

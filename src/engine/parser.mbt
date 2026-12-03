@@ -531,6 +531,7 @@ fn values_as_select(p : Parser) -> SelectStmt {
     from: Some(ValuesRef(rows~, as_name=None, column_names=[])),
     where_: None,
     having: None,
+    qualify: None,
     order_by: [],
     order_by_all: None,
     group_by: [],
@@ -707,6 +708,7 @@ fn recursive_cte_terms(body : SelectStmt) -> (SelectStmt, SelectStmt, Bool)? {
     from: body.from,
     where_: body.where_,
     having: body.having,
+    qualify: body.qualify,
     order_by: [],
     order_by_all: None,
     group_by: body.group_by,
@@ -741,6 +743,7 @@ fn recursive_cte_body(
     ),
     where_: None,
     having: None,
+    qualify: None,
     order_by: [],
     order_by_all: None,
     group_by: [],
@@ -761,6 +764,7 @@ fn empty_select() -> SelectStmt {
     from: None,
     where_: None,
     having: None,
+    qualify: None,
     order_by: [],
     order_by_all: None,
     group_by: [],
@@ -904,46 +908,34 @@ fn parse_parenthesised_query(p : Parser) -> SelectStmt {
 }
 
 ///|
-/// The `QUALIFY` clause, which DuckDB applies AFTER the window stage.
+/// The optional `QUALIFY` clause, whose predicate filters the WINDOW stage's rows.
 ///
-/// This engine computes windows but has no filter above the window operator, and the clause's
-/// scope is that post-window relation: measured on 2.0.1, its predicate may name window calls
-/// and select aliases (`QUALIFY rn > 1` beside `row_number() OVER () AS rn`), and DuckDB
-/// requires at least one window function in the SELECT list or the QUALIFY clause ("Binder
-/// Error: at least one window function must appear in the SELECT column or QUALIFY clause").
-/// Recognising the keyword turns what used to be `parse: unexpected trailing input` into a
-/// refusal that NAMES the missing clause: the parse is fine, the execution stage is absent.
-/// The predicate is still parsed first, so DuckDB's own rejection of an UNNEST in QUALIFY
-/// ("UNNEST not supported here") and any parse failure inside the predicate keep their own
-/// answers instead of being swallowed by the refusal.
+/// Parsed as data here; WHERE it filters is the planner's business (above the window operator,
+/// below DISTINCT/ORDER BY/LIMIT), because that is where the window output exists. Two
+/// decisions belong at parse time:
+///
+/// - an UNNEST inside QUALIFY is DuckDB's Binder error "UNNEST not supported here" (measured on
+///   2.0.1), which does not depend on the filter's implementation, so it keeps its own answer;
+/// - the predicate is parsed even though the planner may later refuse the SHAPE (a grouped or
+///   UNNEST select list), so a parse failure inside it -- a max-expression-depth violation, for
+///   example -- surfaces as the parse failure rather than being hidden by a later refusal.
+///
 /// `SELECT 1 AS qualify` stays valid because the alias position after AS does not consult the
 /// reserved-word list.
-fn refuse_qualify_clause(p : Parser) -> Unit {
+fn parse_qualify_clause(p : Parser) -> Expr? {
   if p.failed() || !p.at_keyword("qualify") {
-    return
+    return None
   }
   ignore(p.bump())
-  // The predicate is PARSED before the clause is refused, for two reasons:
-  // - DuckDB rejects an UNNEST inside QUALIFY with its own Binder error ("UNNEST not
-  //   supported here", measured on 2.0.1), and that rejection is independent of whether the
-  //   post-window filter exists, so it is reported as the rejection it is;
-  // - a parse error inside the predicate -- a max-expression-depth violation, for example --
-  //   must surface as the parse failure DuckDB's rejection has, not be hidden behind this
-  //   refusal.
   let predicate = parse_expr(p)
   if p.failed() {
-    return
+    return None
   }
   if contains_unnest(predicate) {
     p.fail(EngineError::Binder(message="UNNEST not supported here"))
-    return
+    return None
   }
-  p.fail(
-    EngineError::NotSupported(
-      feature="statement: QUALIFY",
-      detail="QUALIFY filters the rows after the window stage and may name window calls and select aliases; this engine computes windows but has no filter above the window operator, so the clause is recognised and refused by name instead of reported as trailing input",
-    ),
-  )
+  Some(predicate)
 }
 
 ///|
@@ -983,13 +975,14 @@ fn parse_from_first_select(p : Parser) -> SelectStmt {
     items
   }
   // QUALIFY closes the body after WINDOW, the position DuckDB's grammar gives it.
-  refuse_qualify_clause(p)
+  let qualify = parse_qualify_clause(p)
   {
     distinct,
     items,
     from: Some(from),
     where_,
     having,
+    qualify,
     order_by: [],
     order_by_all: None,
     group_by,
@@ -1082,6 +1075,7 @@ fn parse_select(p : Parser) -> SelectStmt {
     from: body.from,
     where_: body.where_,
     having: body.having,
+    qualify: body.qualify,
     order_by,
     order_by_all,
     group_by: body.group_by,
@@ -1192,6 +1186,7 @@ fn parse_intersect_chain(p : Parser) -> SelectStmt {
       from: first.from,
       where_: first.where_,
       having: first.having,
+      qualify: first.qualify,
       order_by: [],
       order_by_all: None,
       group_by: first.group_by,
@@ -1238,13 +1233,14 @@ fn parse_select_core(p : Parser) -> SelectStmt {
     items
   }
   // QUALIFY closes the body after WINDOW, the position DuckDB's grammar gives it.
-  refuse_qualify_clause(p)
+  let qualify = parse_qualify_clause(p)
   {
     distinct,
     items,
     from,
     where_,
     having,
+    qualify,
     order_by: [],
     order_by_all: None,
     group_by,
@@ -2692,10 +2688,17 @@ fn parse_create_table(p : Parser) -> Statement {
       } else if p.at_keyword("unique") {
         ignore(p.bump())
         constraints.push({ column: column_name, kind: Unique, })
+      } else if p.at_keyword("primary") {
+        // `PRIMARY KEY` at COLUMN level: one column, NOT NULL plus UNIQUE. The KEY word is NOT
+        // optional (measured on 2.0.1: `CREATE TABLE x (a INTEGER PRIMARY)` is a syntax error),
+        // so it is required here. A table-level `PRIMARY KEY (a, b)` names a column SET; it is
+        // caught before the column name is read and stays refused by name.
+        ignore(p.bump())
+        p.expect_keyword("key")
+        constraints.push({ column: column_name, kind: PrimaryKey, })
       } else if p.at_keyword("null") {
         ignore(p.bump())
-      } else if p.at_keyword("primary") ||
-        p.at_keyword("default") ||
+      } else if p.at_keyword("default") ||
         p.at_keyword("check") ||
         p.at_keyword("references") ||
         p.at_keyword("constraint") {
@@ -3191,6 +3194,7 @@ fn parse_insert(p : Parser) -> Statement {
       from: Some(from),
       where_: None,
       having: None,
+      qualify: None,
       order_by: [],
       order_by_all: None,
       group_by: [],
