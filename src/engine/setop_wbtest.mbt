@@ -106,6 +106,202 @@ test "union unifies VARCHAR with a scalar branch" {
 }
 
 ///|
+/// DOUBLE absorbs the numeric branches DuckDB's common type calls DOUBLE.
+///
+/// Oracle-checked on 2.0.1 with `typeof` over the union: INTEGER, BIGINT, HUGEINT, FLOAT and
+/// DECIMAL beside DOUBLE all answer DOUBLE, because DuckDB casts the other branch through its
+/// ordinary DOUBLE cast. The corpus case that needed this is the `CREATE TABLE inf_test AS
+/// SELECT 1.0/0.0 AS inf_col, 2.0 AS normal_col UNION ALL SELECT 2.0, 3.0` statement in
+/// test_stddev.test: the engine types `1.0/0.0` as DOUBLE and the literal `2.0` as DECIMAL(2,1),
+/// and the oracle's common type is DOUBLE.
+///
+/// A pair whose common type would be FLOAT stays refused: this engine renders a FLOAT value
+/// `2.0` as `2` where the oracle writes `2.0`, so that pair is a named gap rather than a value
+/// this test could pin. A DECIMAL width rule stays refused for the same reason -- it is a rule of
+/// its own, not a widening.
+///
+/// `setop_text` uses the CANONICAL form, which prints a non-finite double as `Infinity` and an
+/// integral one as `2`; DuckDB's DISPLAY of those same values is `inf` and `2.0`. The canonical
+/// text is the engine's value identity (what the SLT renderer replaces with the display form for
+/// an `R`/`I` column), so the snapshots below are the right place to pin it.
+test "union unifies DOUBLE with the numeric branches the oracle calls DOUBLE" {
+  let db = Database::new()
+  let decimal_inf = setop_run(db, "select 1.0/0.0 as x union all select 2.0")
+  inspect(
+    setop_text(decimal_inf),
+    content=(
+      #|Infinity ; 2
+    ),
+  )
+  inspect(decimal_inf.types[0].sql_name(), content="DOUBLE")
+  let from_integer = setop_run(db, "select 1 as x union all select 2.5::DOUBLE")
+  inspect(setop_text(from_integer), content="1 ; 2.5")
+  inspect(from_integer.types[0].sql_name(), content="DOUBLE")
+  // FLOAT widens to DOUBLE, and 0.1 keeps the exact double the widening produces: the oracle
+  // answers 0.10000000149011612 for the same query.
+  let from_float = setop_run(
+    db, "select 0.1::FLOAT as x union all select 1.23::DOUBLE",
+  )
+  inspect(setop_text(from_float), content="0.10000000149011612 ; 1.23")
+  inspect(from_float.types[0].sql_name(), content="DOUBLE")
+  // The corpus statement itself, with the DECIMAL column beside the DOUBLE one.
+  ignore(
+    setop_run(
+      db, "create table inf_test as select 1.0/0.0 as inf_col, 2.0 as normal_col union all select 2.0, 3.0",
+    ),
+  )
+  let stored = setop_run(db, "select inf_col, normal_col from inf_test")
+  inspect(
+    setop_text(stored),
+    content=(
+      #|Infinity|2.0 ; 2|3.0
+    ),
+  )
+  inspect(stored.types[0].sql_name(), content="DOUBLE")
+  inspect(
+    stored.types[1].sql_name(),
+    content=(
+      #|DECIMAL(2,1)
+    ),
+  )
+  // FLOAT as a RESULT, and the DECIMAL width rule, stay refused by name.
+  setop_expect_refused(db, "select 2.0::FLOAT as x union all select 2.0")
+  setop_expect_refused(db, "select 1 as x union all select 1.5")
+  setop_expect_refused(
+    db, "select 1.0::DECIMAL(2,1) as x union all select 2.00::DECIMAL(3,2)",
+  )
+}
+
+///|
+/// LIST branches unify ELEMENT by element, and the elements are then cast one by one.
+///
+/// Oracle-checked on 2.0.1 with `typeof` over the union: `SELECT [i] FROM range(1000) UNION ALL
+/// SELECT [NULL]` is BIGINT[] (the all-NULL list has element type NULL, which adopts BIGINT),
+/// `SELECT [1,2,3] UNION ALL SELECT [] UNION ALL SELECT [NULL]` is INTEGER[], INTEGER[] beside
+/// BIGINT[] is BIGINT[], and `SELECT [1] UNION ALL SELECT ['a']` is VARCHAR[] with elements 1
+/// and 'a'. A pair of lists whose ELEMENTS do not unify is refused, never guessed:
+/// `SELECT [1] UNION ALL SELECT [2.0]` is DECIMAL(11,1)[] on the oracle, which is the DECIMAL
+/// width rule this engine does not implement.
+test "union unifies LIST branches by their element types" {
+  let db = Database::new()
+  // The corpus cases: `[i]` over range() is BIGINT[] and an all-NULL list adopts it.
+  let with_null = setop_run(
+    db, "select [i] as l from range(3) t(i) union all select [null]",
+  )
+  inspect(setop_text(with_null), content="[0] ; [1] ; [2] ; [NULL]")
+  inspect(with_null.types[0].sql_name(), content="BIGINT[]")
+  let with_empty = setop_run(
+    db, "select [1, 2, 3] as l union all select [] union all select [null] union all select [7, 8]",
+  )
+  inspect(setop_text(with_empty), content="[1, 2, 3] ; [] ; [NULL] ; [7, 8]")
+  inspect(with_empty.types[0].sql_name(), content="INTEGER[]")
+  // Integer widening and VARCHAR absorption apply INSIDE the list, by the scalar rules.
+  let widened = setop_run(
+    db, "select [1]::INTEGER[] as l union all select [2]::BIGINT[]",
+  )
+  inspect(setop_text(widened), content="[1] ; [2]")
+  inspect(widened.types[0].sql_name(), content="BIGINT[]")
+  let as_text = setop_run(db, "select [1] as l union all select ['a']")
+  inspect(setop_text(as_text), content="[1] ; [a]")
+  inspect(as_text.types[0].sql_name(), content="VARCHAR[]")
+  // The element rule recurses, and the corpus `lists` table keeps UNNEST's element type.
+  let nested = setop_run(db, "select [[1]] as l union all select [[null]]")
+  inspect(setop_text(nested), content="[[1]] ; [[NULL]]")
+  inspect(nested.types[0].sql_name(), content="INTEGER[][]")
+  ignore(
+    setop_run(
+      db, "create table lists as select [1,2,3] l union all select [4,5] union all select [] union all select [null] union all select [7, 8]",
+    ),
+  )
+  let lists_type = setop_run(db, "select l from lists")
+  inspect(lists_type.types[0].sql_name(), content="INTEGER[]")
+  inspect(
+    setop_text(setop_run(db, "select unnest(l) from lists where l is not null")),
+    content=(
+      #|1 ; 2 ; 3 ; 4 ; 5 ; NULL ; 7 ; 8
+    ),
+  )
+  // A pair of lists whose ELEMENTS do not unify stays refused, and so does a nested branch
+  // beside a scalar VARCHAR (the scalar-only VARCHAR rule).
+  setop_expect_refused(db, "select [1] as l union all select [2.0]")
+  setop_expect_refused(db, "select [1] union all select 'a'")
+}
+
+///|
+/// The corpus statements that were refused as `set operation with different column types` now
+/// run and answer the values the corpus asks for.
+///
+/// The four statements are the `CREATE TABLE ... UNION ALL ...` steps of test_any_value.test,
+/// test_stddev.test, test_top_n_lists.test and unnest_table_function.test. test_stddev.test's
+/// `inf_test` is pinned in the DOUBLE test above; the other three are pinned here.
+///
+/// The struct column of `five_complex` is typed `STRUCT(a INTEGER)` rather than the oracle's
+/// `STRUCT(a BIGINT)` because this engine's select-list alias resolution shadows the FROM column
+/// `i` with the earlier `i::integer AS i` item (a documented divergence with its own skip reason
+/// in the SLT report). The VALUES are DuckDB's, and a `query` step compares values, so the
+/// corpus case is judged on the part this change is about; the field type is not pinned here
+/// because pinning it would enshrine that separate gap.
+test "the corpus set-operation cases over mixed column types execute" {
+  let db = Database::new()
+  ignore(
+    setop_run(
+      db, "create table five_complex as select 1 as i, null::varchar as s, null::bigint[] as l, null as r union all select i::integer as i, i::varchar as s, [i] as l, {'a': i} as r from range(1, 6, 1) t1(i)",
+    ),
+  )
+  // test_any_value.test asks for exactly this row, then a GROUP BY over the same three columns.
+  let complex = setop_run(
+    db, "select any_value(s), any_value(l), any_value(r) from five_complex",
+  )
+  inspect(setop_text(complex), content="1|[1]|{'a': 1}")
+  inspect(complex.types[0].sql_name(), content="VARCHAR")
+  inspect(complex.types[1].sql_name(), content="BIGINT[]")
+  inspect(
+    setop_text(
+      setop_run(
+        db, "select i % 3 as g, any_value(s), any_value(l), any_value(r) from five_complex group by 1 order by 1",
+      ),
+    ),
+    content="0|3|[3]|{'a': 3} ; 1|1|[1]|{'a': 1} ; 2|2|[2]|{'a': 2}",
+  )
+  // test_top_n_lists.test: `[i]` over range() is BIGINT[] and the all-NULL list adopts it, so
+  // the table is 1000 list rows plus three `[NULL]` rows, and ordering is the LIST order.
+  ignore(
+    setop_run(
+      db, "create table top_n_lists as select [i] l from range(1000) tbl(i) union all select [null] l from range(3)",
+    ),
+  )
+  inspect(
+    setop_text(setop_run(db, "select count(*) from top_n_lists")),
+    content="1003",
+  )
+  let ordered = setop_run(
+    db, "select l from top_n_lists order by l nulls first limit 5",
+  )
+  inspect(setop_text(ordered), content="[0] ; [1] ; [2] ; [3] ; [4]")
+  inspect(ordered.types[0].sql_name(), content="BIGINT[]")
+  inspect(
+    setop_text(
+      setop_run(
+        db, "select l from top_n_lists order by l nulls first limit 3 offset 1000",
+      ),
+    ),
+    content="[NULL] ; [NULL] ; [NULL]",
+  )
+  // unnest_table_function.test's `lists` table: the empty list contributes no row to the
+  // unnesting, the `[NULL]` list contributes one NULL row.
+  ignore(
+    setop_run(
+      db, "create table lists as select [1,2,3] l union all select [4,5] union all select [] union all select [null] union all select [7, 8]",
+    ),
+  )
+  let unnested = setop_run(
+    db, "select unnest(l) from lists where l is not null",
+  )
+  inspect(setop_text(unnested), content="1 ; 2 ; 3 ; 4 ; 5 ; NULL ; 7 ; 8")
+  inspect(unnested.types[0].sql_name(), content="INTEGER")
+}
+
+///|
 test "union refuses a type pair it cannot unify and keeps a branch's DISTINCT" {
   let db = Database::new()
   setop_expect_refused(db, "select 1 union select 1.5")
