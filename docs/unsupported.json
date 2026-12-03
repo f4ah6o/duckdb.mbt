@@ -6,20 +6,18 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 7758,
-    "pass": 6931,
+    "judged": 7769,
+    "pass": 6978,
     "mismatch": 0,
-    "unsupported": 827,
-    "skip": 3099
+    "unsupported": 791,
+    "skip": 3088
   },
   "rootCauses": [
     {
       "feature": "scalar function",
-      "casesUnlocked": 59,
+      "casesUnlocked": 47,
       "files": [
-        "array_cross_product.test",
         "can_cast_implicitly.test",
-        "cardinality_list.test",
         "dot_function_missing_error.test",
         "generate_series_timestamp.test",
         "interval_ten_digit_hours.test",
@@ -28,31 +26,17 @@
         "list_resize.test",
         "list_select_empty_child.test",
         "list_sort_typed_null.test",
-        "list_value_nested_lists.test",
-        "list_value_structs.test",
         "nfc_normalize.test",
-        "null_constant_return_type.test",
         "reference_only_output.test",
         "setseed_pinned_values.test",
-        "test_ascii.test",
         "test_bitstring_agg_small_types.test",
-        "test_complex_expressions.test",
         "test_geomean.test",
         "test_histogram_3529.test",
-        "test_hugeint_functions.test",
         "test_resolve_types.test",
         "test_split_empty_string.test",
         "test_stddev.test"
       ],
       "cases": [
-        {
-          "file": "array_cross_product.test",
-          "sql": "SELECT array_cross_product(array_value(1,2,3), array_value(1.0,5.0,7.0)::DOUBLE[3]);"
-        },
-        {
-          "file": "array_cross_product.test",
-          "sql": "SELECT array_cross_product(array_value(1,2,3), array_value(1.0,5.0,7.0)::FLOAT[3]);"
-        },
         {
           "file": "can_cast_implicitly.test",
           "sql": "SELECT can_cast_implicitly(i, NULL::BIGINT) FROM tbl LIMIT 1"
@@ -68,10 +52,6 @@
         {
           "file": "can_cast_implicitly.test",
           "sql": "SELECT can_cast_implicitly(i, NULL::VARCHAR) FROM tbl LIMIT 1"
-        },
-        {
-          "file": "cardinality_list.test",
-          "sql": "SELECT cardinality(array_value(1, 2, 3, 4))"
         },
         {
           "file": "dot_function_missing_error.test",
@@ -154,24 +134,12 @@
           "sql": "SELECT list_select(x, [1]) FROM (VALUES ([]::INTEGER[])) t(x);"
         },
         {
-          "file": "list_select_empty_child.test",
-          "sql": "SELECT list_where(map_extract(MAP {'k': 1}::MAP(VARCHAR, INTEGER), v), [true]) FROM (VALUES ('z'), ('y')) t(v);"
-        },
-        {
           "file": "list_sort_typed_null.test",
           "sql": "SELECT typeof(list_sort(NULL::INT[])), typeof(list_reverse_sort(NULL::INT[])), typeof(array_sort(NULL::INT[3])),  typeof(list_grade_up(NULL::INT[])), typeof(list_sort(NULL::VARCHAR[], 'DESC'));"
         },
         {
           "file": "list_sort_typed_null.test",
           "sql": "CREATE TABLE t2 AS SELECT list_sort(NULL::INT[]) l, list_grade_up(NULL::INT[]) g;"
-        },
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT list_value([ARRAY_VALUE(1,2,3)],       [ARRAY_VALUE(4,5,6)],       [ARRAY_VALUE(7,8,9)]);"
-        },
-        {
-          "file": "list_value_structs.test",
-          "sql": "SELECT list_value(ROW(ARRAY_VALUE(1,2,3), ARRAY_VALUE('a','b','c')),       ROW(ARRAY_VALUE(4,5,6), ARRAY_VALUE('d','e','f')),       ROW(ARRAY_VALUE(7,8,9), ARRAY_VALUE('g','h','i')));"
         },
         {
           "file": "nfc_normalize.test",
@@ -194,14 +162,6 @@
           "sql": "SELECT id, hex(nfc_normalize(s)) FROM hangul ORDER BY id"
         },
         {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(struct_extract(NULL::STRUCT(a DATE), 'a'))"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(list_concat(NULL::INT[], [1::BIGINT])), typeof(array_slice(NULL::INT[3], 1, 2)), typeof(map_extract(NULL::MAP(INT, DATE), 1))"
-        },
-        {
           "file": "reference_only_output.test",
           "sql": "WITH p AS MATERIALIZED (     SELECT s, r, i AS j, l, i AS duplicate FROM projection_input WHERE i % 2 = 1 ) SELECT count(*), sum(j), count(s), bool_and(j = duplicate),        bool_and(l[1] = j AND l[2] IS NULL AND l[3] = j + 1),        bool_and(r.x = j AND r.y = j::VARCHAR AND (s IS NOT DISTINCT FROM            CASE WHEN j % 7 = 0 THEN NULL ELSE 'long value carried through a projection ' || j::VARCHAR END)) FROM p"
         },
@@ -212,10 +172,6 @@
         {
           "file": "setseed_pinned_values.test",
           "sql": "SELECT setseed(0.42)"
-        },
-        {
-          "file": "test_ascii.test",
-          "sql": "SELECT CHR()"
         },
         {
           "file": "test_bitstring_agg_small_types.test",
@@ -238,10 +194,6 @@
           "sql": "SELECT bitstring_agg(v) FROM bb;"
         },
         {
-          "file": "test_complex_expressions.test",
-          "sql": "SELECT ABS(1), ABS(-1), ABS(NULL)"
-        },
-        {
           "file": "test_geomean.test",
           "sql": "SELECT geomean(x) FROM numbers"
         },
@@ -258,16 +210,8 @@
           "sql": "SELECT c0, histogram(c1) FROM tmp GROUP BY c0 ORDER BY ALL"
         },
         {
-          "file": "test_hugeint_functions.test",
-          "sql": "select sign(1::HUGEINT), sign('-1329227995784915872903807060280344576'::HUGEINT), sign(0::HUGEINT)"
-        },
-        {
           "file": "test_resolve_types.test",
           "sql": "SELECT current_schemas('true');"
-        },
-        {
-          "file": "test_resolve_types.test",
-          "sql": "SELECT struct_extract(row(1, 2), 'a');"
         },
         {
           "file": "test_resolve_types.test",
@@ -1004,127 +948,6 @@
       ]
     },
     {
-      "feature": "CAST from a floating value to BIGNUM",
-      "casesUnlocked": 27,
-      "files": [
-        "test_bignum_boundaries.test",
-        "test_bignum_from_double_rounding.test",
-        "test_bignum_from_non_finite.test",
-        "test_bignum_implicit_cast.test",
-        "test_int_bignum_conversion.test"
-      ],
-      "cases": [
-        {
-          "file": "test_bignum_boundaries.test",
-          "sql": "select 1.7976931348623157E+308::double::bignum = '179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368'::bignum"
-        },
-        {
-          "file": "test_bignum_boundaries.test",
-          "sql": "select (-1.7976931348623157E+308)::double::bignum = '-179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368'::bignum"
-        },
-        {
-          "file": "test_bignum_boundaries.test",
-          "sql": "select 3.4028235E+38::float::bignum = '340282346638528859811704183484516925440'::bignum"
-        },
-        {
-          "file": "test_bignum_boundaries.test",
-          "sql": "select (-3.4028235E+38)::float::bignum = '-340282346638528859811704183484516925440'::bignum"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT 1.5::DOUBLE::BIGNUM, 2.5::DOUBLE::BIGNUM, (-1.5)::DOUBLE::BIGNUM, 1.5::DOUBLE::BIGINT, 2.5::DOUBLE::BIGINT, 1.5::DOUBLE::HUGEINT"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT x, x::BIGINT, x::HUGEINT, x::BIGNUM FROM (VALUES (0.5::DOUBLE), (1.5), (2.5), (3.5), (-0.5), (-1.5), (-2.5), (-3.5), (0.49999999999999994), (2.7), (-2.7),              (4503599627370495.5), (-4503599627370495.5), (255.5), (-255.5), (65535.5)) t(x)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT hex(255.5::DOUBLE::BIGNUM) = hex(256::BIGNUM), hex((-255.5)::DOUBLE::BIGNUM) = hex((-256)::BIGNUM)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT x, x::BIGINT, x::HUGEINT, x::BIGNUM FROM (VALUES (0.5::FLOAT), (1.5), (2.5), (3.5), (-0.5), (-1.5), (-2.5), (-3.5), (2.7), (-2.7), (8388607.5), (-8388607.5)) t(x)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT x::BIGNUM, x::BIGNUM = 0::BIGNUM, hex(x::BIGNUM) = hex(0::BIGNUM), x::FLOAT::BIGNUM = 0::BIGNUM FROM (VALUES (1e-10::DOUBLE), (-1e-10), (-0.3), (-0.5), ('-0.0'::DOUBLE)) t(x)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT x::BIGNUM FROM (VALUES (1e300::DOUBLE), (-1e300), (1.7976931348623157e308), (-1.7976931348623157e308)) t(x)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT x::BIGNUM, x::BIGNUM = x::HUGEINT::BIGNUM, (-x)::BIGNUM, (-x)::BIGNUM = (-x)::HUGEINT::BIGNUM FROM (VALUES (1e30::DOUBLE)) t(x)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT x::BIGNUM, x::BIGNUM = x::UHUGEINT::BIGNUM, (-x)::BIGNUM FROM (VALUES (3.4028235e38::FLOAT)) t(x)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT 'inf'::DOUBLE::BIGNUM"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT '-inf'::DOUBLE::BIGNUM"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT 'nan'::DOUBLE::BIGNUM"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT '-inf'::FLOAT::BIGNUM"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT TRY_CAST(x AS BIGNUM), TRY_CAST(x AS BIGINT), TRY_CAST(x::FLOAT AS BIGNUM), TRY_CAST(x::FLOAT AS BIGINT) FROM (VALUES ('inf'::DOUBLE), ('-inf'::DOUBLE), ('nan'::DOUBLE), (2.5::DOUBLE), (NULL::DOUBLE)) t(x)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "INSERT INTO b SELECT x FROM d"
-        },
-        {
-          "file": "test_bignum_from_non_finite.test",
-          "sql": "SELECT 'nan'::FLOAT::BIGNUM"
-        },
-        {
-          "file": "test_bignum_from_non_finite.test",
-          "sql": "SELECT 'inf'::DOUBLE::BIGNUM"
-        },
-        {
-          "file": "test_bignum_from_non_finite.test",
-          "sql": "SELECT TRY(x::BIGNUM), TRY_CAST(x AS BIGNUM) FROM f"
-        },
-        {
-          "file": "test_bignum_from_non_finite.test",
-          "sql": "SELECT 1.5::DOUBLE::BIGNUM, 2::FLOAT::BIGNUM"
-        },
-        {
-          "file": "test_bignum_implicit_cast.test",
-          "sql": "insert into t values (1), (10), (1000) , (33999999014383402399481480781255147520::DOUBLE), (17976931348623157081452742373170435679807056752584499659891747);"
-        },
-        {
-          "file": "test_int_bignum_conversion.test",
-          "sql": "select distinct i::double::bignum = i::bignum from range(0, 100) t(i);"
-        },
-        {
-          "file": "test_int_bignum_conversion.test",
-          "sql": "select distinct i::float::bignum = i::bignum from range(0, 100) t(i);"
-        },
-        {
-          "file": "test_int_bignum_conversion.test",
-          "sql": "select distinct i::double::bignum = i::bignum from range(-100, 0) t(i);"
-        },
-        {
-          "file": "test_int_bignum_conversion.test",
-          "sql": "select distinct i::float::bignum = i::bignum from range(-100, 0) t(i);"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: list distance/cosine",
       "casesUnlocked": 26,
       "files": [
@@ -1534,6 +1357,105 @@
       ]
     },
     {
+      "feature": "JOIN",
+      "casesUnlocked": 20,
+      "files": [
+        "hash_comparison_keys.test",
+        "limit_full_outer_join.test",
+        "nested_comparison_validity.test",
+        "regex_replace.test",
+        "table_overflow.test",
+        "test_bignum_from_double_rounding.test",
+        "test_columns_replace_using.test",
+        "test_decimal_2411.test",
+        "test_table_star.test",
+        "top_n_issue_21623.test",
+        "transitive_filter_bounds.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON hash(a.v) = hash(b.v) WHERE a.v <> b.v"
+        },
+        {
+          "file": "limit_full_outer_join.test",
+          "sql": "SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k ORDER BY ALL LIMIT 2"
+        },
+        {
+          "file": "limit_full_outer_join.test",
+          "sql": "SELECT COUNT(*) FROM (SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k LIMIT 2) tbl"
+        },
+        {
+          "file": "nested_comparison_validity.test",
+          "sql": "SELECT p.id,q.id,p.x=q.y FROM nested_pairs p JOIN nested_pairs q ON p.id=q.id AND p.x=q.y ORDER BY p.id;"
+        },
+        {
+          "file": "nested_comparison_validity.test",
+          "sql": "SELECT p.id,q.id,p.x<>q.y FROM nested_pairs p JOIN nested_pairs q ON p.id=q.id AND p.x<>q.y ORDER BY p.id;"
+        },
+        {
+          "file": "regex_replace.test",
+          "sql": "SELECT COUNT(*) FROM (SELECT 'x x') t1(a) JOIN (SELECT regexp_replace('hello world', '.*', 'x', 'ng')) t2(a) USING (a)"
+        },
+        {
+          "file": "table_overflow.test",
+          "sql": "SELECT i + j from smallints si_left LEFT JOIN smallints2 si_right ON (i = j);"
+        },
+        {
+          "file": "table_overflow.test",
+          "sql": "SELECT i + j from smallints LEFT JOIN smallints2  ON (i = j);"
+        },
+        {
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT d.x::BIGNUM, b.x, d.x::HUGEINT FROM d POSITIONAL JOIN b"
+        },
+        {
+          "file": "test_columns_replace_using.test",
+          "sql": "SELECT * FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)"
+        },
+        {
+          "file": "test_decimal_2411.test",
+          "sql": "select count(*) from decimals inner join decimals2 on (decimals.i = decimals2.i)"
+        },
+        {
+          "file": "test_table_star.test",
+          "sql": "select t1.i, t1.j as a, t2.j as b from r4 t1 inner join r4 t2 using(i,j) ORDER BY a"
+        },
+        {
+          "file": "test_table_star.test",
+          "sql": "select t1.i, t1.j as a, t2.j as b from r4 t1 inner join r4 t2 on t1.i=t2.i and t1.j=t2.j ORDER BY a"
+        },
+        {
+          "file": "test_table_star.test",
+          "sql": "select t1.*, t2.j b from r4 t1 inner join r4 t2 using(i,j) ORDER BY t1.j"
+        },
+        {
+          "file": "test_table_star.test",
+          "sql": "select t1.*, t2.j b from r4 t1 inner join r4 t2 on t1.i=t2.i and t1.j=t2.j ORDER BY t1.j"
+        },
+        {
+          "file": "top_n_issue_21623.test",
+          "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
+        },
+        {
+          "file": "transitive_filter_bounds.test",
+          "sql": "SELECT i,j FROM lhs LEFT JOIN rhs ON j >= i WHERE i >= 1;"
+        },
+        {
+          "file": "transitive_filter_bounds.test",
+          "sql": "SELECT i,j FROM rhs RIGHT JOIN lhs ON j >= i WHERE i >= 1;"
+        }
+      ]
+    },
+    {
       "feature": "scalar function: STATS over a non-constant expression",
       "casesUnlocked": 20,
       "files": [
@@ -1625,96 +1547,94 @@
       ]
     },
     {
-      "feature": "JOIN",
-      "casesUnlocked": 19,
+      "feature": "SUM over non-numeric values",
+      "casesUnlocked": 20,
       "files": [
-        "hash_comparison_keys.test",
-        "limit_full_outer_join.test",
-        "nested_comparison_validity.test",
-        "regex_replace.test",
-        "table_overflow.test",
-        "test_columns_replace_using.test",
-        "test_decimal_2411.test",
-        "test_table_star.test",
-        "top_n_issue_21623.test",
-        "transitive_filter_bounds.test"
+        "test_big_bignum.test",
+        "test_bignum_implicit_cast.test",
+        "test_bignum_sum.test",
+        "test_uhugeint_aggregates.test"
       ],
       "cases": [
         {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v"
+          "file": "test_big_bignum.test",
+          "sql": "select sum(a) from t"
         },
         {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)"
+          "file": "test_big_bignum.test",
+          "sql": "select sum(a) from t where a < 10000000"
         },
         {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON hash(a.v) = hash(b.v) WHERE a.v <> b.v"
+          "file": "test_bignum_implicit_cast.test",
+          "sql": "select sum(a) from t;"
         },
         {
-          "file": "limit_full_outer_join.test",
-          "sql": "SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k ORDER BY ALL LIMIT 2"
+          "file": "test_bignum_implicit_cast.test",
+          "sql": "select sum(a) from t;"
         },
         {
-          "file": "limit_full_outer_join.test",
-          "sql": "SELECT COUNT(*) FROM (SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k LIMIT 2) tbl"
+          "file": "test_bignum_implicit_cast.test",
+          "sql": "select sum(a) from t;"
         },
         {
-          "file": "nested_comparison_validity.test",
-          "sql": "SELECT p.id,q.id,p.x=q.y FROM nested_pairs p JOIN nested_pairs q ON p.id=q.id AND p.x=q.y ORDER BY p.id;"
+          "file": "test_bignum_sum.test",
+          "sql": "select sum(x) from (values ('1'::bignum), ('-2'::bignum)) t(x), range(100000) t(y);"
         },
         {
-          "file": "nested_comparison_validity.test",
-          "sql": "SELECT p.id,q.id,p.x<>q.y FROM nested_pairs p JOIN nested_pairs q ON p.id=q.id AND p.x<>q.y ORDER BY p.id;"
+          "file": "test_bignum_sum.test",
+          "sql": "SELECT sum(x)::bignum FROM numbers;"
         },
         {
-          "file": "regex_replace.test",
-          "sql": "SELECT COUNT(*) FROM (SELECT 'x x') t1(a) JOIN (SELECT regexp_replace('hello world', '.*', 'x', 'ng')) t2(a) USING (a)"
+          "file": "test_bignum_sum.test",
+          "sql": "SELECT sum(x)::bignum FROM numbers;"
         },
         {
-          "file": "table_overflow.test",
-          "sql": "SELECT i + j from smallints si_left LEFT JOIN smallints2 si_right ON (i = j);"
+          "file": "test_bignum_sum.test",
+          "sql": "SELECT sum(x)::bignum FROM numbers;"
         },
         {
-          "file": "table_overflow.test",
-          "sql": "SELECT i + j from smallints LEFT JOIN smallints2  ON (i = j);"
+          "file": "test_bignum_sum.test",
+          "sql": "SELECT sum(a)::BIGNUM FROM bignum_nulls;"
         },
         {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT * FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)"
+          "file": "test_bignum_sum.test",
+          "sql": "SELECT sum(b)::BIGNUM FROM bignum_nulls;"
         },
         {
-          "file": "test_decimal_2411.test",
-          "sql": "select count(*) from decimals inner join decimals2 on (decimals.i = decimals2.i)"
+          "file": "test_bignum_sum.test",
+          "sql": "SELECT sum(x)::BIGNUM FROM bignum_zero;"
         },
         {
-          "file": "test_table_star.test",
-          "sql": "select t1.i, t1.j as a, t2.j as b from r4 t1 inner join r4 t2 using(i,j) ORDER BY a"
+          "file": "test_bignum_sum.test",
+          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
         },
         {
-          "file": "test_table_star.test",
-          "sql": "select t1.i, t1.j as a, t2.j as b from r4 t1 inner join r4 t2 on t1.i=t2.i and t1.j=t2.j ORDER BY a"
+          "file": "test_bignum_sum.test",
+          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
         },
         {
-          "file": "test_table_star.test",
-          "sql": "select t1.*, t2.j b from r4 t1 inner join r4 t2 using(i,j) ORDER BY t1.j"
+          "file": "test_bignum_sum.test",
+          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
         },
         {
-          "file": "test_table_star.test",
-          "sql": "select t1.*, t2.j b from r4 t1 inner join r4 t2 on t1.i=t2.i and t1.j=t2.j ORDER BY t1.j"
+          "file": "test_bignum_sum.test",
+          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
         },
         {
-          "file": "top_n_issue_21623.test",
-          "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
+          "file": "test_bignum_sum.test",
+          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
         },
         {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT i,j FROM lhs LEFT JOIN rhs ON j >= i WHERE i >= 1;"
+          "file": "test_bignum_sum.test",
+          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
         },
         {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT i,j FROM rhs RIGHT JOIN lhs ON j >= i WHERE i >= 1;"
+          "file": "test_uhugeint_aggregates.test",
+          "sql": "SELECT MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints;"
+        },
+        {
+          "file": "test_uhugeint_aggregates.test",
+          "sql": "SELECT g, MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints GROUP BY g ORDER BY 1;"
         }
       ]
     },
@@ -1794,85 +1714,6 @@
         {
           "file": "test_starts_with_operator_utf8.test",
           "sql": "SELECT s ^@ '₡ four 🦆 e' FROM strings"
-        }
-      ]
-    },
-    {
-      "feature": "SUM over non-numeric values",
-      "casesUnlocked": 17,
-      "files": [
-        "test_big_bignum.test",
-        "test_bignum_sum.test",
-        "test_uhugeint_aggregates.test"
-      ],
-      "cases": [
-        {
-          "file": "test_big_bignum.test",
-          "sql": "select sum(a) from t"
-        },
-        {
-          "file": "test_big_bignum.test",
-          "sql": "select sum(a) from t where a < 10000000"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "select sum(x) from (values ('1'::bignum), ('-2'::bignum)) t(x), range(100000) t(y);"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::bignum FROM numbers;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::bignum FROM numbers;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::bignum FROM numbers;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(a)::BIGNUM FROM bignum_nulls;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(b)::BIGNUM FROM bignum_nulls;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::BIGNUM FROM bignum_zero;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT sum(x)::BIGNUM FROM mixed_values;"
-        },
-        {
-          "file": "test_uhugeint_aggregates.test",
-          "sql": "SELECT MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints;"
-        },
-        {
-          "file": "test_uhugeint_aggregates.test",
-          "sql": "SELECT g, MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints GROUP BY g ORDER BY 1;"
         }
       ]
     },
@@ -4409,19 +4250,6 @@
         {
           "file": "array_to_string.test",
           "sql": "SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 5) t(k)"
-        }
-      ]
-    },
-    {
-      "feature": "to_hex over a floating or DECIMAL value",
-      "casesUnlocked": 1,
-      "files": [
-        "hex_bignum.test"
-      ],
-      "cases": [
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT to_hex(256::BIGNUM), to_hex(-256::BIGNUM), bin(5::BIGNUM), to_hex(4294967296::BIGNUM * 4294967296::BIGNUM)"
         }
       ]
     },

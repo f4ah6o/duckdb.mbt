@@ -725,8 +725,30 @@ fn column_from_pending(
         validity,
       )
     }
-    Double | Float => {
-      let values = Array::makei(n, fn(_) { 0.0 })
+    // FLOAT and DOUBLE keep their own payload widths. Sharing one arm made every stored FLOAT
+    // column a DOUBLE column wearing the FLOAT type: `create table hf(x float); insert into
+    // hf values (2.7); select x from hf` printed 2.700000047683716 instead of 2.7, and a
+    // one-row relation rebuilt from such a cell lost the value entirely, because
+    // column_from_scalars builds a FLOAT column only from Scalar::Float (TRY(x::BIGNUM) over
+    // that table answered 0). The scalars are cross-assigned through the same conversion the
+    // INSERT cast performs, so neither direction rounds twice.
+    Float => {
+      let values = Array::make(n, 0.0F)
+      for i = 0; i < n; i = i + 1 {
+        match rows[i][index] {
+          Float(x) => values[i] = x
+          Double(d) => values[i] = Float::from_double(d)
+          _ => validity.set(i, false)
+        }
+      }
+      Column::from_data_with_validity(
+        ty,
+        ColumnData::Float(FixedArray::from_array(values)),
+        validity,
+      )
+    }
+    Double => {
+      let values = Array::make(n, 0.0)
       for i = 0; i < n; i = i + 1 {
         match rows[i][index] {
           Double(d) => values[i] = d

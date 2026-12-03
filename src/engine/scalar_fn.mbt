@@ -524,6 +524,11 @@ fn scalar_type_for_call(
       }
       if arg_types[0].is_numeric() {
         arg_types[0]
+      } else if arg_types[0] == Null {
+        // An untyped NULL keeps the type DuckDB gives the call: typeof(abs(NULL)) is BIGINT, so
+        // `ABS(1), ABS(-1), ABS(NULL)` folds the third cell to a typed NULL instead of being
+        // refused. Measured on 2.0.1.
+        BigInt
       } else {
         raise EngineError::NotSupported(
           feature="scalar function",
@@ -531,6 +536,40 @@ fn scalar_type_for_call(
         )
       }
     }
+    // SIGN: -1, 0 or 1 as TINYINT for every numeric argument type. Measured on 2.0.1:
+    // typeof(sign(1.5)) and typeof(sign(1::DECIMAL(3,1))) are TINYINT, sign('nan'::DOUBLE) and
+    // sign(-0.0) are 0, and sign(inf)/sign(-inf) are 1/-1. sign(NULL) folds to a NULL TINYINT.
+    "sign" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'sign'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[0] {
+        TinyInt
+        | SmallInt
+        | Integer
+        | BigInt
+        | UTinyInt
+        | USmallInt
+        | UInteger
+        | UBigInt
+        | HugeInt
+        | UHugeInt
+        | Float
+        | Double
+        | Decimal(_, _)
+        | Null
+        | Unknown => TinyInt
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'sign(" +
+              other.sql_name() +
+              ")'. You might need to add explicit type casts.",
+          )
+      }
+    }
+
     // `divide(x, y)` and `mod(x, y)`: truncating integer division and its remainder. On integer
     // arguments DuckDB answers the same type it does for `//` and `%` (divide(7,2) is 3, not
     // 3.5), and a zero divisor is an invalid-input error. This engine implements the signed
@@ -932,9 +971,13 @@ fn scalar_type_for_call(
       Boolean
     }
     // to_hex/to_binary and their hex/bin aliases. The candidate list is VARCHAR, BLOB, the
-    // integer widths, HUGEINT, UHUGEINT and BIGNUM; FLOAT/DOUBLE/DECIMAL reach DuckDB through
-    // its implicit floating-to-BIGNUM cast, which this engine does not implement, so they are
-    // refused BY NAME (a binder error would turn a recorded step into a mismatch).
+    // integer widths, HUGEINT, UHUGEINT, BIGNUM, FLOAT and DOUBLE. DuckDB reaches a FLOAT or
+    // DOUBLE through its implicit floating-to-BIGNUM cast, so the value rendered is the exact
+    // integer the floating number denotes (to_hex(2.5::FLOAT) is '2' and
+    // to_hex(1e300::DOUBLE) is 1e300's full 301-digit value in hex, oracle-checked); a
+    // non-finite argument is that cast's Conversion error. DECIMAL is NOT a candidate in the
+    // oracle either -- to_hex(1.5::DECIMAL(2,1)) is a Binder error there -- so it stays a
+    // Binder error here rather than being given a plausible hex.
     "to_hex" | "hex" | "to_binary" | "bin" => {
       if arity != 1 {
         raise EngineError::Binder(
@@ -957,12 +1000,21 @@ fn scalar_type_for_call(
         | HugeInt
         | UHugeInt
         | Bignum
+        | Float
+        | Double
         | Null
         | Unknown => Varchar
+        Decimal(_, _) =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(DECIMAL)'. You might need to add explicit type casts.",
+          )
         _ =>
-          raise EngineError::NotSupported(
-            feature="to_hex over a floating or DECIMAL value",
-            detail="DuckDB casts the value to BIGNUM implicitly; that floating-to-BIGNUM cast is a separately measured gap",
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "'. You might need to add explicit type casts.",
           )
       }
     }
@@ -977,10 +1029,12 @@ fn scalar_type_for_call(
       Blob
     }
     "chr" => {
+      // No chr overload takes a different arity, so DuckDB answers its Binder error
+      // (measured: SELECT CHR() is "No function matches the given name and argument types");
+      // a refusal here would call an unavailable overload a missing feature.
       if arity != 1 {
-        raise EngineError::NotSupported(
-          feature="scalar function",
-          detail="chr takes exactly one argument",
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'chr'. You might need to add explicit type casts.",
         )
       }
       if !integer_argument_type(arg_types[0]) {
@@ -2056,6 +2110,82 @@ fn scalar_type_for_call(
     // lists unify their element types the same way, so `LIST_VALUE([1], [NULL])` is
     // INTEGER[][] rather than a refusal -- oracle-checked against DuckDB 2.0.1.
     "list_value" => LogicalType::List(list_value_element_type(arg_types))
+    // ARRAY_VALUE(...) is LIST_VALUE's fixed-size sibling: the arguments unify to one element
+    // type and the result is an ARRAY of exactly that many elements (oracle-checked:
+    // typeof(array_value(1,2,3)) is INTEGER[3] and typeof(array_value(NULL,1)) is INTEGER[2]).
+    // DuckDB refuses the empty call as an Invalid Input error, so a zero-argument array_value
+    // is a value error here too rather than a refusal or an empty ARRAY of unknown width.
+    "array_value" => {
+      if arity == 0 {
+        raise EngineError::InvalidInput(
+          message="array_value requires at least one argument",
+        )
+      }
+      LogicalType::Array(list_value_element_type(arg_types), arity)
+    }
+    // STRUCT_EXTRACT(struct, 'field'): the named field's own value and type (oracle:
+    // typeof(struct_extract(NULL::STRUCT(a DATE), 'a')) is DATE, and
+    // struct_extract({'a':1,'b':'x'},'b') is 'x'). A TUPLE has no field names, so DuckDB
+    // refuses the string-key form on it ("unnamed struct, use a numeric index instead"), and a
+    // key that is not in the struct is its Binder error naming the key -- never NULL, so a typo
+    // cannot become a value.
+    "struct_extract" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'struct_extract'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[0] {
+        Struct(fields) =>
+          match args[1].literal {
+            Some(String(text)) =>
+              match struct_field_index(fields, text) {
+                Some(index) => fields[index.to_int()].type_
+                None =>
+                  raise EngineError::Binder(
+                    message="Could not find key \"" + text + "\" in struct",
+                  )
+              }
+            // A non-constant key has no field to name at bind time. DuckDB resolves it per
+            // row; this engine refuses it by name instead of answering NULL.
+            _ =>
+              raise EngineError::NotSupported(
+                feature="scalar function: struct_extract with a non-constant field name",
+                detail="the field is chosen at bind time here, so a computed key would need a per-row field lookup this engine does not implement",
+              )
+          }
+        Tuple(_) =>
+          raise EngineError::Binder(
+            message="struct_extract with a string key cannot be used on an unnamed struct, use a numeric index instead",
+          )
+        _ =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'struct_extract'. You might need to add explicit type casts.",
+          )
+      }
+    }
+    // MAP_EXTRACT(map, key): the values whose key equals `key`, as a LIST of the map's VALUE
+    // type (oracle: typeof(map_extract(MAP{1:'a'},1)) is VARCHAR[] and
+    // typeof(map_extract(NULL::MAP(INT,DATE),1)) is DATE[]). An absent or NULL key answers the
+    // EMPTY list, never NULL; a NULL map answers NULL.
+    "map_extract" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'map_extract'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[0] {
+        Map(_, value) => LogicalType::List(value)
+        _ =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'map_extract(" +
+              arg_types[0].sql_name() +
+              ", " +
+              arg_types[1].sql_name() +
+              ")'. You might need to add explicit type casts.",
+          )
+      }
+    }
     // STRING_SPLIT / STR_SPLIT: a VARCHAR split on a literal separator, as a VARCHAR LIST.
     // DuckDB has a two-argument VARCHAR overload; anything else is refused rather than
     // coerced. An empty separator splits into characters; a NULL separator answers the whole
@@ -2959,6 +3089,45 @@ fn scalar_apply_typed(
     "array_slice" | "list_slice" => slice_function_apply(name, args)
     "divide" => divide_mod_apply(args, result_type, false)
     "mod" => divide_mod_apply(args, result_type, true)
+    // SIGN answers TINYINT: -1, 0 or 1. A comparison per arm keeps NaN and -0.0 at 0 without a
+    // special case, which is exactly the oracle's answer (sign('nan') is 0, sign(-0.0) is 0,
+    // sign(inf) is 1).
+    "sign" =>
+      match args[0] {
+        Null => Scalar::Null
+        Int(v) =>
+          Scalar::Int(if v < 0L { -1L } else if v > 0L { 1L } else { 0L })
+        Float(f) =>
+          Scalar::Int(if f < 0.0F { -1L } else if f > 0.0F { 1L } else { 0L })
+        Double(d) =>
+          Scalar::Int(if d < 0.0 { -1L } else if d > 0.0 { 1L } else { 0L })
+        HugeInt(v) =>
+          Scalar::Int(
+            if v.compare_int(0) < 0 {
+              -1L
+            } else if v.is_zero() {
+              0L
+            } else {
+              1L
+            },
+          )
+        // An unsigned value is never negative, so it is either zero or one.
+        UHugeInt(v) => Scalar::Int(if v.is_zero() { 0L } else { 1L })
+        Decimal(unscaled, _) =>
+          Scalar::Int(
+            if unscaled.compare_int(0) < 0 {
+              -1L
+            } else if unscaled.is_zero() {
+              0L
+            } else {
+              1L
+            },
+          )
+        _ =>
+          raise EngineError::Internal(
+            message="sign was bound with an unsupported argument type",
+          )
+      }
     "abs" =>
       match args[0] {
         Int(v) => Scalar::Int(if v < 0L { -v } else { v })
@@ -3403,6 +3572,28 @@ fn scalar_apply_typed(
         }
       }
     }
+    // ARRAY_VALUE builds the same payload as LIST_VALUE; only the declared type differs (a fixed
+    // ARRAY instead of a LIST), so the element casting is shared verbatim and an argument that
+    // is NULL stays NULL.
+    "array_value" => {
+      let inner = match result_type {
+        Array(element, _) => element
+        _ => LogicalType::Unknown
+      }
+      if inner == LogicalType::Unknown || arg_types.length() != args.length() {
+        Scalar::List(args)
+      } else {
+        let out : Array[Scalar] = []
+        for i = 0; i < args.length(); i = i + 1 {
+          if args[i] is Null {
+            out.push(Scalar::Null)
+          } else {
+            out.push(cast_scalar(args[i], arg_types[i], inner))
+          }
+        }
+        Scalar::List(out)
+      }
+    }
     // LIST_VALUE collects its already-evaluated arguments as one LIST. The binder has already
     // decided the element type, so no coercion happens here; a mixed-type call was refused
     // there rather than being silently stored under one element type.
@@ -3430,6 +3621,62 @@ fn scalar_apply_typed(
       }
     }
     "list_where" => list_where_apply(args)
+    // STRUCT_EXTRACT reads the field by POSITION, resolved from the declared type and the
+    // constant key at bind time, so no name is compared per row. A NULL struct is NULL, not an
+    // error: the field of NULL is NULL. The bind rule has already rejected an unnamed TUPLE and
+    // a missing key, so the arms below cannot be reached with a value they cannot answer.
+    "struct_extract" =>
+      match args[0] {
+        Null => Scalar::Null
+        _ => {
+          let key = match args[1] {
+            String(text) => text
+            _ =>
+              raise EngineError::Internal(
+                message="struct_extract was bound without a constant field name",
+              )
+          }
+          let position = match arg_types[0] {
+            Struct(declared) => struct_field_index(declared, key)
+            _ => None
+          }
+          let values = args[0].struct_values()
+          match position {
+            Some(index) =>
+              if index.to_int() < values.length() {
+                values[index.to_int()]
+              } else {
+                Scalar::Null
+              }
+            None =>
+              raise EngineError::Internal(
+                message="struct_extract reached evaluation without a resolved field",
+              )
+          }
+        }
+      }
+    // MAP_EXTRACT answers the LIST of values under the key; a key with no match answers the
+    // empty list, which is what DuckDB returns for an absent or NULL key. A NULL map is NULL.
+    // The KEY is matched by exact value, the same comparison the map constructor uses to reject a
+    // duplicate key, so an extracted value can never come from a different key.
+    "map_extract" =>
+      match args[0] {
+        Null => Scalar::Null
+        Map(entries) => {
+          let out : Array[Scalar] = []
+          for entry in entries {
+            let (key, value) = entry
+            if values_identical(key, args[1]) {
+              out.push(value)
+            }
+          }
+          Scalar::List(out)
+        }
+        _ =>
+          raise EngineError::Internal(
+            message="map_extract was bound with a non-MAP argument",
+          )
+      }
     "string_split" | "str_split" => string_split_apply(args)
     // `list_has_any`/`list_has_all`: a NULL list answers NULL; otherwise the elements are
     // matched as values, never through `=`, so NULL elements never match.
