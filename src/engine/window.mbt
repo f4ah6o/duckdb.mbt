@@ -358,12 +358,35 @@ fn bind_window(
   // schema, like the ordering keys, because a window is computed before the select list exists.
   let partition_by : Array[BoundExpr] = []
   for expr in call.partition_by {
-    partition_by.push(bind_expr(schema, expr))
+    // An explicit COLLATE in a window key would be consumed by the binder before the session
+    // default is applied, so the two collations cannot be composed here; refuse by name.
+    if session_default_collation() is Some(_) &&
+      collation_name_of(expr) is Some(_) {
+      raise EngineError::NotSupported(
+        feature="explicit COLLATE in a window key under SET default_collation",
+        detail="the explicit collation and the session default would both apply to one PARTITION BY or ORDER BY key; this engine will not silently apply one or combine both",
+      )
+    }
+    partition_by.push(
+      default_collation_bound(Some(expr), bind_expr(schema, expr)),
+    )
   }
   let order_by : Array[PlanSortKey] = []
   for key in call.order_by {
+    if session_default_collation() is Some(_) &&
+      collation_name_of(key.expr) is Some(_) {
+      raise EngineError::NotSupported(
+        feature="explicit COLLATE in a window key under SET default_collation",
+        detail="the explicit collation and the session default would both apply to one PARTITION BY or ORDER BY key; this engine will not silently apply one or combine both",
+      )
+    }
     order_by.push({
-      bound: bind_expr(schema, key.expr),
+      // PARTITION BY and ORDER BY decide which rows share a window and their order; under a
+      // session default collation both must compare the normalised text.
+      bound: default_collation_bound(
+        Some(key.expr),
+        bind_expr(schema, key.expr),
+      ),
       descending: key.descending,
       // DuckDB's default, oracle-checked: NULLS LAST in both directions.
       nulls_first: match key.nulls_first {
@@ -1993,9 +2016,11 @@ fn group_by_all_keys(
           if contains_window(expr) {
             raise EngineError::Binder(message="Cannot group on a window clause")
           }
-          // A collated item is its normalised expression that becomes the key; the select
-          // item itself keeps the original value for the projection.
-          groups.push(collation_key_expr(expr))
+          // The key is kept as WRITTEN (including a `COLLATE` node): the aggregate operator
+          // normalises it for the hash -- explicit COLLATE first, else the session
+          // `default_collation` -- and the select item keeps the original value for the
+          // projection.
+          groups.push(expr)
         }
       }
     }

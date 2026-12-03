@@ -568,8 +568,25 @@ fn sort_grouped_output(
             )
           expr => {
             let hidden = hidden_group_order_name(names, types.length())
-            let type_ = bind_expr(input_schema, expr).bound_type()
-            extended_items.push(Item(expr~, as_name=Some(hidden)))
+            // A hidden sort key is computed by the aggregate operator from the grouped rows.
+            // Under a session default collation a VARCHAR key must be the NORMALISED value,
+            // or the final sort would compare the raw text; wrapping the expression keeps the
+            // projected rows unchanged and matches the non-grouped ORDER BY path.
+            let (item_expr, type_) = match session_default_collation() {
+              Some(name) => {
+                let bound_type = bind_expr(input_schema, expr).bound_type()
+                if bound_type == Varchar {
+                  let folded = apply_collation(expr, name)
+                  (folded, bind_expr(input_schema, folded).bound_type())
+                } else if type_contains_varchar(bound_type) {
+                  raise nested_varchar_refusal("a grouped ORDER BY key")
+                } else {
+                  (expr, bound_type)
+                }
+              }
+              None => (expr, bind_expr(input_schema, expr).bound_type())
+            }
+            extended_items.push(Item(expr=item_expr, as_name=Some(hidden)))
             names.push(hidden)
             types.push(type_)
             {
@@ -701,8 +718,26 @@ fn plan_resolved_select(
   // An ORDER BY key that names a collation sorts by its normalised value; the projected row
   // keeps the original string.
   let order_by = {
+    if order_by.length() > 0 {
+      reject_collated_order_by_items(stmt.items)
+    }
     let normalised : Array[OrderKey] = []
     for key in order_by {
+      // An explicit COLLATE on a key is rewritten to its normalised expression here, which
+      // loses the marker that the session default collation checks for. The composition is
+      // refused by name rather than folded twice or folded with the wrong chain.
+      match session_default_collation() {
+        Some(_) =>
+          match collation_name_of(key.expr) {
+            Some(_) =>
+              raise EngineError::NotSupported(
+                feature="explicit COLLATE in an ORDER BY key under SET default_collation",
+                detail="the explicit collation is rewritten to its normalised expression before the sort binds the key, so this engine cannot tell an explicit collation from an ordinary expression when it also applies the session default; it will not silently apply one or combine both",
+              )
+            None => ()
+          }
+        None => ()
+      }
       normalised.push({
         expr: collation_key_expr(key.expr),
         descending: key.descending,
@@ -992,18 +1027,20 @@ fn plan_select_body(
       // UNNEST key by name instead of expanding it.
       group_by_all_keys(aliased_items, stmt.having)
     } else {
-      collation_group_keys(
-        resolve_group_aliases(items, stmt.group_by, source_schema.names),
-      )
+      // The keys stay as WRITTEN; the aggregate operator normalises each one for the hash
+      // (explicit COLLATE or the session default_collation) and keeps the written expression
+      // for the projection.
+      resolve_group_aliases(items, stmt.group_by, source_schema.names)
     }
     plan_grouped_unnest(filtered, source_schema, items, groups)
   } else if aggregated {
     let groups = if stmt.group_by_all {
       group_by_all_keys(aliased_items, stmt.having)
     } else {
-      collation_group_keys(
-        resolve_group_aliases(items, stmt.group_by, source_schema.names),
-      )
+      // The keys stay as WRITTEN; the aggregate operator normalises each one for the hash
+      // (explicit COLLATE or the session default_collation) and keeps the written expression
+      // for the projection.
+      resolve_group_aliases(items, stmt.group_by, source_schema.names)
     }
     // The group keys are validated BEFORE a starred select list is refused: `SELECT * FROM t
     // GROUP BY DEFAULT` and `... GROUP BY SUM(41)` are the GROUP BY rejection the corpus
@@ -1497,6 +1534,7 @@ fn bind_set_op_sort_keys(
             }
         }
     }
+    let bound = default_collation_bound(Some(key.expr), bound)
     keys.push({
       bound,
       descending: key.descending,
@@ -1710,7 +1748,7 @@ pub fn execute_plan(plan : LogicalPlan) -> Relation raise EngineError {
 fn bind_sort_keys(
   schema : Schema,
   order_by : Array[OrderKey],
-) -> Array[PlanSortKey]? {
+) -> Array[PlanSortKey]? raise EngineError {
   let keys : Array[PlanSortKey] = []
   for key in order_by {
     let bound = match key.expr {
@@ -1740,6 +1778,9 @@ fn bind_sort_keys(
           None => return None
         }
     }
+    // The session's default collation makes the sort compare the normalised text, exactly as a
+    // written `COLLATE` on the key does; the explicit form is already rewritten by the caller.
+    let bound = default_collation_bound(Some(key.expr), bound)
     keys.push({
       bound,
       descending: key.descending,

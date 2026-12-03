@@ -479,12 +479,31 @@ fn bind_higher_order_list(
 
 ///|
 pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
+  bind_expr_rewritable(schema, expr, true)
+}
+
+///|
+/// Bind an expression, optionally skipping the collation rewrite at the TOP of it.
+///
+/// The rewrite runs on a comparison (or LIKE) whose operands must be normalised through one
+/// collation -- an explicit `COLLATE`, or the session's `default_collation`. It returns the
+/// rewritten comparison, which is bound with the rewrite DISABLED at its top so the default
+/// collation is not applied a second time on the already-normalised operands. The operands
+/// themselves are bound with the rewrite ENABLED, so a comparison nested inside one is still
+/// normalised on its own.
+fn bind_expr_rewritable(
+  schema : Schema,
+  expr : Expr,
+  allow_collation_rewrite : Bool,
+) -> BoundExpr raise EngineError {
   // A comparison (or LIKE) that names a collation is rewritten FIRST: the collation decides
   // which operand values are compared, so both sides are normalised before the ordinary
   // comparison rules bind them. After the rewrite no COLLATE is left on those operands.
-  match rewrite_collated_comparison(expr) {
-    Some(rewritten) => return bind_expr(schema, rewritten)
-    None => ()
+  if allow_collation_rewrite {
+    match rewrite_collated_comparison(schema, expr) {
+      Some(rewritten) => return bind_expr_rewritable(schema, rewritten, false)
+      None => ()
+    }
   }
   match expr {
     // A scalar subquery is folded into a literal by resolve_subqueries_in_select before anything
@@ -987,6 +1006,31 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         }
         let first = bind_expr(schema, args[0])
         let second = bind_expr(schema, args[1])
+        // NULLIF's equality is the ordinary `a = b` comparison, so the session default
+        // collation decides it too. Measured on 2.0.1: with `default_collation='nocase'`,
+        // `NULLIF('a', 'A')` is NULL. An explicit COLLATE inside an argument is not applied by
+        // this node's equality, so that combination is refused rather than compared binary.
+        match session_default_collation() {
+          Some(name) => {
+            let first_type = first.bound_type()
+            let second_type = second.bound_type()
+            if first_type == Varchar && second_type == Varchar {
+              if expr_contains_collation(args[0]) ||
+                expr_contains_collation(args[1]) {
+                raise EngineError::NotSupported(
+                  feature="NULLIF with COLLATE under SET default_collation",
+                  detail="NULLIF's equality is the ordinary comparison, which this engine applies the session default to; an explicit COLLATE inside an argument would have to win over it, and that composition is not implemented",
+                )
+              }
+              return BNullIf(
+                bind_expr(schema, apply_collation(args[0], name)),
+                bind_expr(schema, apply_collation(args[1], name)),
+                Varchar,
+              )
+            }
+          }
+          None => ()
+        }
         // The operands are compared AS BOUND, not through a promoted pair. Promoting `first`
         // and returning the promoted value under the original type is how `NULLIF(1, 2.0)`
         // once answered 0: the DECIMAL 1 was relabelled INTEGER and read as its default
@@ -1157,6 +1201,42 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         }
       }
       let bound = args.map(a => bind_expr(schema, a))
+      // HASH under a session default collation has the same problem the explicit-COLLATE
+      // refusal above has: 2.0.1 hashes the NORMALISED text when the session default is set
+      // (measured: with `default_collation='nocase'`, `hash('A') = hash('a')` is true and so
+      // is `hash({'s':'A'}) = hash({'s':'a'})`), and this engine does not push the session
+      // collation into HASH. Hashing the raw text would be a different value under the same
+      // name, so a VARCHAR-bearing argument is refused by name instead.
+      if name.to_lower() == "hash" && session_default_collation() is Some(_) {
+        for argument in bound {
+          if type_contains_varchar(argument.bound_type()) {
+            raise EngineError::NotSupported(
+              feature="scalar function: hash under SET default_collation",
+              detail="2.0.1 pushes the session default collation into HASH and hashes the normalised text; this engine does not, so hashing the raw text would be a different value",
+            )
+          }
+        }
+      }
+      // The list-membership functions decide a VARCHAR equality INSIDE the function
+      // (`list_contains(['a'],'A')` is true on 2.0.1), which a rewrite of the operands cannot
+      // express without changing what the function returns. They are refused by name instead of
+      // answered with the binary rule. (LEAST/GREATEST and the map lookups were measured to
+      // stay binary on 2.0.1, so they are NOT on this list.)
+      match session_default_collation() {
+        Some(_) => {
+          let arg_types = bound.map(fn(argument) { argument.bound_type() })
+          if scalar_compares_varchar_values(name, arg_types) &&
+            arg_types.iter().any(fn(type_) { type_contains_varchar(type_) }) {
+            raise EngineError::NotSupported(
+              feature="scalar function: " +
+                name +
+                " over VARCHAR under SET default_collation",
+              detail="this function decides its answer by comparing values inside the function; this engine applies the session default collation to the comparison operators, GROUP BY, ORDER BY and DISTINCT, but not inside this function, so answering would use the binary rule",
+            )
+          }
+        }
+        None => ()
+      }
       let call_args = bound.map(bound_scalar_arg)
       BCall(name, bound, scalar_type_for_call(name, call_args))
     }
@@ -1305,6 +1385,59 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       let bound_extra = match extra {
         Some(inner) => Some(bind_expr(schema, inner))
         None => None
+      }
+      // Aggregates that compare VALUES are affected by a session default collation exactly as
+      // a comparison is: measured on 2.0.1, with `default_collation='nocase'` over
+      // ('a'),('A'),('B'), `count(DISTINCT s)` is 2, `min(s)` is 'a' and `max(s)` is 'B',
+      // while this engine's aggregate comparisons are binary. The affected families are
+      // refused by name rather than answered with a different value:
+      // * DISTINCT (any aggregate): the kept values are decided by equality;
+      // * MIN/MAX/MIN_N/MAX_N, HISTOGRAM, MODE and APPROX_TOP_K: the value is decided by
+      //   ordering or by value equality;
+      // * ARG_MIN/ARG_MAX: the chosen row is decided by the key's order.
+      match session_default_collation() {
+        Some(_) => {
+          let arg_type = match bound_arg {
+            Some(inner) => inner.bound_type()
+            None => LogicalType::Null
+          }
+          let extra_type = match bound_extra {
+            Some(inner) => inner.bound_type()
+            None => LogicalType::Null
+          }
+          let compares_values = match func {
+            AggFunc::Min
+            | AggFunc::Max
+            | AggFunc::MinN(_)
+            | AggFunc::MaxN(_)
+            | AggFunc::Histogram
+            | AggFunc::Mode
+            | AggFunc::ApproxTopK
+            | AggFunc::ArgMin
+            | AggFunc::ArgMax
+            | AggFunc::ArgMinNullsLast
+            | AggFunc::ArgMaxNullsLast
+            | AggFunc::ArgMinN(_)
+            | AggFunc::ArgMaxN(_)
+            | AggFunc::ArgMinNullsLastN(_)
+            | AggFunc::ArgMaxNullsLastN(_) => true
+            _ => false
+          }
+          if (distinct && type_contains_varchar(arg_type)) ||
+            (
+              compares_values &&
+              (
+                type_contains_varchar(arg_type) ||
+                type_contains_varchar(extra_type)
+              )
+            ) {
+            raise EngineError::NotSupported(
+              feature="aggregate over VARCHAR under SET default_collation",
+              detail="DuckDB's default collation decides which values an aggregate treats as equal or ordered (DISTINCT, MIN/MAX, HISTOGRAM, MODE, APPROX_TOP_K, ARG_MIN/ARG_MAX); this engine's aggregate comparisons are binary, so the answer would be a different value",
+            )
+          }
+        }
+        None => ()
       }
       // combine_aggr's second argument is DuckDB's BIGINT multiplicity; an integer of any width
       // casts to it, and a non-integer is the binder error DuckDB answers for the call.
@@ -2484,7 +2617,12 @@ fn bind_aggregate_order_by(
   let keys : Array[PlanSortKey] = []
   for key in order_by {
     keys.push({
-      bound: bind_expr(schema, key.expr),
+      // The aggregate's own ORDER BY orders its input; under a session default collation a
+      // VARCHAR key compares the normalised text (the same rule the query-level ORDER BY uses).
+      bound: default_collation_bound(
+        Some(key.expr),
+        bind_expr(schema, key.expr),
+      ),
       descending: key.descending,
       // DuckDB's default, oracle-checked: NULLS LAST in both directions.
       nulls_first: match key.nulls_first {
