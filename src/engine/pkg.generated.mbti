@@ -326,6 +326,7 @@ pub(all) struct Database {
   optimize : Bool
   mut regex_match_operator_full : Bool
   mut order_by_non_integer_literal : Bool
+  mut scalar_subquery_error_on_multiple_rows : Bool
 }
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
@@ -374,6 +375,7 @@ pub(all) enum Expr {
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
   Lambda(params~ : Array[String], body~ : Expr)
   UnpackStar(spec~ : StarSpec)
+  ScalarSubquery(text~ : String)
 }
 
 #derive(Eq, @debug.Debug)
@@ -511,6 +513,7 @@ pub(all) struct Parser {
   regex_full : Bool
   ctes : Array[(String, SelectStmt, Array[String])]
   unpack_star_ok : @ref.Ref[Bool]
+  chars : Array[Char]
 }
 
 pub(all) enum PhysicalPlan {

@@ -1109,6 +1109,14 @@ pub fn infer_expr_type(
   expr : Expr,
 ) -> LogicalType raise EngineError {
   match expr {
+    // A scalar subquery is folded into a literal by resolve_subqueries_in_select before anything
+    // is bound. Reaching one here means that pass did not run on this route, which is an
+    // invariant violation rather than a value this layer may invent.
+    ScalarSubquery(..) =>
+      raise EngineError::NotSupported(
+        feature="unresolved scalar subquery",
+        detail="a scalar subquery must be folded into a literal before binding; reaching this layer with one means that pass did not run on this route",
+      )
     UnpackStar(..) =>
       raise EngineError::Binder(
         message="*COLUMNS not allowed at the root level, use COLUMNS instead",
@@ -1217,6 +1225,14 @@ pub fn infer_expr_type(
 /// Evaluate an expression over every row of `rel`, producing one typed column.
 pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
   match expr {
+    // A scalar subquery is folded into a literal by resolve_subqueries_in_select before anything
+    // is bound. Reaching one here means that pass did not run on this route, which is an
+    // invariant violation rather than a value this layer may invent.
+    ScalarSubquery(..) =>
+      raise EngineError::NotSupported(
+        feature="unresolved scalar subquery",
+        detail="a scalar subquery must be folded into a literal before binding; reaching this layer with one means that pass did not run on this route",
+      )
     UnpackStar(..) =>
       raise EngineError::Binder(
         message="*COLUMNS not allowed at the root level, use COLUMNS instead",
