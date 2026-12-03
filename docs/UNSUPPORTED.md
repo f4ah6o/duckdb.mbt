@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=8352 pass=7916 mismatch=0 unsupported=436 skip=2510
+SQLLOGICTEST judged=8352 pass=7921 mismatch=0 unsupported=431 skip=2510
 SLTCORPUS files=366
 ```
 
@@ -36,7 +36,6 @@ SLTCORPUS files=366
 | `mode with tied counts` | 5 | 1 | `SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;` |
 | `parse: unknown type name 'UNION'` | 5 | 2 | `SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))` |
 | `scalar function: nextafter over two integers` | 5 | 1 | `select nextafter(99, 1)` |
-| `CAST to TIMESTAMP WITH TIME ZONE from this value` | 4 | 1 | `SELECT ANY_VALUE(dt::TIMESTAMPTZ), ANY_VALUE(t::TIMETZ) FROM five_dates` |
 | `INTERVAL arithmetic and comparison` | 4 | 1 | `SELECT INTERVAL '1 day' / 0` |
 | `parse: expected VALUES` | 4 | 4 | `INSERT INTO integers FROM range(127)` |
 | `regex POSIX character class` | 4 | 2 | `select regexp_extract_all('AbCdE', '([[:lower:]]+)C([[:lower:]]+)', 1);` |
@@ -69,7 +68,6 @@ SLTCORPUS files=366
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
 | `CAST to or from LIST` | 1 | 1 | `INSERT INTO lttb_states VALUES ([{'x':0.0,'y':0.0}, NULL, NULL, {'x':3.0,'y':3.0}, {'x':4.0,'y':4.0},                                  {'x':5.0,'y':5.0}, {'x':6` |
 | `CAST to or from TUPLE` | 1 | 1 | `CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x` |
-| `CAST to TIMESTAMP_S from this value` | 1 | 1 | `SELECT len(lttb(ts::TIMESTAMP_S, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_MS, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_NS, v, 3 ORDER BY ts)) ` |
 | `comparison function call over different temporal types` | 1 | 1 | `SELECT "="(1, 1.0), "<"(1, 2::BIGINT), ">="('b', 'a'), "<="(DATE '2000-01-01', TIMESTAMP '2000-01-01 00:00:01'), "IS NOT DISTINCT FROM"(NULL, NULL), "IS DISTINC` |
 | `comparison function call over STRUCTs of different arity` | 1 | 1 | `SELECT "="([1,2]::INT[2], [1,2]), "<"({a:1,b:2}, {a:1}), "="(['a'], [1]), "!="(['a'], [1])` |
 | `correlated IN (subquery)` | 1 | 1 | `SELECT count(*) FROM t WHERE list_contains(tags, needle) = (needle IN (SELECT unnest(tags)))` |
@@ -117,7 +115,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=8352, of which 436 were refused. 2510 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=8352, of which 431 were refused. 2510 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

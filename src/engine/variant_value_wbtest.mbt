@@ -380,11 +380,11 @@ test "variant: the unimplemented surface stays refused by name" {
     ),
     content="comparison over a VARIANT holding a TIME WITH TIME ZONE",
   )
-  // DATE -> TIMESTAMP is a calendar conversion the engine does not implement for ANY cast; the
-  // variant path inherits that refusal rather than inventing a timestamp.
+  // DATE -> TIMESTAMP is midnight and IS implemented now, including through a variant; the
+  // variant path answers the same instant the direct cast does (measured on 2.0.1).
   inspect(
-    variant_refusal(db, "SELECT DATE '2020-01-01'::VARIANT::TIMESTAMP"),
-    content="CAST to TIMESTAMP from this value",
+    text_of(run(db, "SELECT DATE '2020-01-01'::VARIANT::TIMESTAMP")),
+    content="2020-01-01 00:00:00",
   )
   // Extracting from a variant that holds a list has DuckDB's own index errors (index 0 is a
   // binder error, a negative index an invalid-input error), which are NOT the plain LIST rules,
