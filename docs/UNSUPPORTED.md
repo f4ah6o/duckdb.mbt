@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=8402 pass=7997 mismatch=0 unsupported=405 skip=2460
+SQLLOGICTEST judged=8436 pass=8038 mismatch=0 unsupported=398 skip=2426
 SLTCORPUS files=366
 ```
 
@@ -25,7 +25,6 @@ SLTCORPUS files=366
 | `scalar function` | 18 | 9 | `select filename.replacezxcv('a', 'b') from (values ('xxxx')) t("filename");` |
 | `aggregate statistics: var_pop/var_samp` | 13 | 1 | `SELECT var_samp(1)` |
 | `table function in FROM: test_vector_types()` | 13 | 2 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
-| `scalar function: hash over VARIANT` | 8 | 1 | `SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)` |
 | `scalar function: trunc over a floating value` | 8 | 2 | `select trunc('NAN'::DOUBLE), trunc('infinity'::DOUBLE), trunc('-infinity'::DOUBLE);` |
 | `aggregate statistics: corr` | 7 | 1 | `select corr()` |
 | `statement: EXPLAIN` | 7 | 6 | `EXPLAIN SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(a` |
@@ -37,15 +36,16 @@ SLTCORPUS files=366
 | `INTERVAL arithmetic and comparison` | 4 | 1 | `SELECT INTERVAL '1 day' / 0` |
 | `parse: expected VALUES` | 4 | 4 | `INSERT INTO integers FROM range(127)` |
 | `regex POSIX character class` | 4 | 2 | `select regexp_extract_all('AbCdE', '([[:lower:]]+)C([[:lower:]]+)', 1);` |
-| `set operation with different column types` | 4 | 4 | `CREATE TABLE five_complex AS  SELECT   1 AS i,   NULL::VARCHAR AS s,   NULL::BIGINT[] AS l,   NULL AS r         UNION ALL  SELECT   i::integer AS i,   i::VARCHA` |
 | `statement: COPY` | 4 | 4 | `COPY (SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs` |
 | `table function in FROM: duckdb_sequences()` | 4 | 1 | `SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_calls';` |
 | `CASE branches of different types` | 3 | 3 | `CREATE TABLE big AS SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999999 THEN -1e16::DOUBLE ELSE 1.0 END AS v FROM range(1000000) r(i);` |
 | `date and timestamp literals` | 3 | 2 | `select date::bignum FROM test_all_types() limit 1;` |
 | `range() materialisation` | 3 | 3 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
+| `unnest() over a column of another FROM item (the LATERAL form)` | 3 | 1 | `SELECT u FROM lists, UNNEST(l) AS unnest(u) ORDER BY l, u;` |
 | `window function mode` | 3 | 1 | `WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v) OVER ()::VARCHAR, round(entropy(v) OVER (), 6)::VARCHAR ` |
 | ``\|\|` between a LIST and a non-LIST` | 2 | 1 | `SELECT typeof([1] \|\| NULL::BIGINT[]), typeof(NULL::INT[3] \|\| [2])` |
 | `dynamic format precision` | 2 | 1 | `SELECT length(format('{:.{}f}', 1.5, 200000000))` |
+| `parse: unexpected keyword 'SELECT' where an expression was expected` | 2 | 1 | `SELECT list_sort(array(  SELECT list_contains(b, ax)  FROM UNNEST(a) ta(ax) )) ab_intersect FROM tbl ORDER BY ALL;` |
 | `parse: unknown type name 'INT32'` | 2 | 2 | `SELECT ANY_VALUE(i) FROM (VALUES (NULL::INT32)) tbl(i)` |
 | `prepared statement parameter type inference for a function argument` | 2 | 1 | `execute q1([1, 2, 3], 1.4);` |
 | `scalar function: ceil/floor over a 128-bit integer` | 2 | 1 | `select floor(1::HUGEINT), floor('-1329227995784915872903807060280344576'::HUGEINT), floor(0::HUGEINT)` |
@@ -53,7 +53,6 @@ SLTCORPUS files=366
 | `statement: ATTACH/DETACH` | 2 | 2 | `ATTACH '{TEST_DIR}/array_fold_validity.duckdb' AS array_fold_db (ROW_GROUP_SIZE 2048)` |
 | `statement: BEGIN/COMMIT/ROLLBACK` | 2 | 2 | `BEGIN TRANSACTION` |
 | `statement: CHECKPOINT` | 2 | 2 | `CHECKPOINT` |
-| `unnest outside a top-level select-list item` | 2 | 2 | `SELECT UNNEST(UNNEST([[1, 2, 3]]))` |
 | `a named window` | 1 | 1 | `SELECT DISTINCT printf('%.17g', fsum(v) OVER w), printf('%.17g', favg(v) OVER w) FROM (  SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999 THEN -1e16::DO` |
 | `a two-argument aggregate as a window function` | 1 | 1 | `select  regr_count(v, v2) over (partition by k)     from aggr;` |
 | `a window function in this position` | 1 | 1 | `SELECT count(*) FROM range(3) t(i) GROUP BY unnest([row_number() OVER ()]);` |
@@ -84,10 +83,12 @@ SLTCORPUS files=366
 | `scalar function: STATS over a non-ASCII string` | 1 | 1 | `SELECT s.min, s.max, s.has_null, s.has_no_null, s.has_unicode, s.max_string_length FROM (SELECT STATS('1234567ü') s);` |
 | `scalar subquery over a WITH clause` | 1 | 1 | `WITH data AS (     SELECT i,            (CASE WHEN i = 37 THEN 1000 ELSE i % 7 END)::DOUBLE AS y,            make_timestamp_ns(1577836800000000000 + i) AS ts   ` |
 | `statement: ALTER TABLE` | 1 | 1 | `ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));` |
+| `statement: DESCRIBE` | 1 | 1 | `SUMMARIZE inf_test;` |
 | `SUMMARIZE` | 1 | 1 | `SELECT column_name, avg FROM (SUMMARIZE (SELECT * FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP)) t(ts)));` |
 | `table function in FROM: duckdb_columns()` | 1 | 1 | `SELECT data_type FROM duckdb_columns() WHERE table_name = 'v'` |
 | `table function in FROM: query()` | 1 | 1 | `FROM query('SELECT typeof(1' \|\| repeat('0', 274) \|\| '), typeof(1' \|\| repeat('0', 294) \|\| '), typeof(2' \|\| repeat('0', 294) \|\| '), (1' \|\| repeat('0', 274) \|\| ') ` |
 | `table function in FROM: read_json()` | 1 | 1 | `CREATE OR REPLACE TABLE sleep_nested_profiling AS SELECT * FROM read_json('{TEST_DIR}/sleep_nested_profiling.json')` |
+| `window function any_value` | 1 | 1 | `SELECT ANY_VALUE(i) OVER (PARTITION BY i) AS a FROM generate_series(1, 5) t(i) ORDER BY ALL` |
 | `window function array_agg` | 1 | 1 | `with v_data (col, list) as ( select * FROM (VALUES ('a', [1,2,3]), ('b', [4,5]), ('a', [2,6])) ),         v_list_of_lists ( col, list, list_of_lists ) as ( sele` |
 | `window function corr` | 1 | 1 | `select  corr(v, v2) over (partition by k)     from aggr;` |
 | `window function fsum` | 1 | 1 | `SELECT DISTINCT fsum(v) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM (  SELECT i, CASE WHEN i = 999 THEN -1e308::DOUBLE ELSE ` |
@@ -107,7 +108,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=8402, of which 405 were refused. 2460 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=8436, of which 398 were refused. 2426 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several
