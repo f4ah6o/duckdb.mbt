@@ -299,7 +299,9 @@ test "FROM-clause shapes this engine does not implement are refused by name" {
       (
         "SELECT * FROM test_all_types()", "table function in FROM: test_all_types()",
       ),
-      ("SELECT * FROM repeat(',', 5) t(k)", "table function in FROM: repeat()"),
+      (
+        "SELECT * FROM read_json('x.json')", "table function in FROM: read_json()",
+      ),
       ("SELECT * FROM read_csv('x.csv')", "table function in FROM: read_csv()"),
     ] {
     inspect(statement_refusal_feature(db, pair.0), content=pair.1)
@@ -339,10 +341,6 @@ test "expression and clause shapes are refused by name" {
     content="HAVING with a window function",
   )
   inspect(
-    statement_refusal_feature(db, "SELECT list_distinct([1, 1, 2]).list_sort()"),
-    content="method-call syntax (x.f(args))",
-  )
-  inspect(
     statement_refusal_feature(db, "SELECT INTERVAL '1 day' * 2.5"),
     content="INTERVAL multiplication by a non-integer",
   )
@@ -370,8 +368,8 @@ test "every new refusal is NotSupported rather than a parse error" {
       // The JOIN refusal this used to pin is retired: INNER joins are implemented. SEMI is the
       // same position with a row rule this engine still does not produce, so the property this
       // test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
-       "SELECT * FROM a SEMI JOIN b ON a.x = b.x", "SELECT list_distinct([1]).list_sort()",
-      "SELECT INTERVAL '1 day' * 2.5", "USE db",
+       "SELECT * FROM a SEMI JOIN b ON a.x = b.x", "SELECT INTERVAL '1 day' * 2.5",
+      "USE db",
     ] {
     let category = match db.execute(sql) {
       Ok(_) => "ok"

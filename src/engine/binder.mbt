@@ -675,16 +675,47 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
     }
     ListLiteral(elements~) => {
       let bound = elements.map(e => bind_expr(schema, e))
-      let inner = list_element_type(bound.map(b => b.bound_type()))
+      // DuckDB treats a STRING LITERAL as untyped in a list literal: it adopts the other
+      // elements' common type instead of forcing VARCHAR (measured on 2.0.1: [1, '2', 3] is
+      // INTEGER[] and [1, '2', 3]::INT[] is [1, 2, 3], while a TYPED varchar column beside an
+      // integer is a refusal). Only a literal written as a string is adoptable; an expression
+      // whose type happens to be VARCHAR is not.
+      let literal_strings : Array[Bool] = elements.map(fn(e) {
+        match e {
+          Literal(value=String(_), ..) => true
+          _ => false
+        }
+      })
+      let typed_types : Array[LogicalType] = []
+      for i = 0; i < bound.length(); i = i + 1 {
+        if !literal_strings[i] {
+          typed_types.push(bound[i].bound_type())
+        }
+      }
+      let has_typed_value = typed_types.any(fn(type_) {
+        type_ != LogicalType::Null && type_ != LogicalType::Unknown
+      })
+      let inner = if literal_strings.any(fn(is_string) { is_string }) &&
+        !has_typed_value {
+        // Every typed element is NULL (or there is none): the string literals decide VARCHAR.
+        LogicalType::Varchar
+      } else {
+        list_element_type(typed_types)
+      }
       // Elements whose type the common type widens are CAST, so the value and the declared
       // element type agree: `[1.33, 10.0]` must render 10.00, not 10.0. A NULL element and
       // a STRUCT/LIST element that only absorbed NULL fields need no cast, and forcing one
       // there would hit the separate STRUCT-cast refusal.
       let casted : Array[BoundExpr] = []
-      for value in bound {
+      for i = 0; i < bound.length(); i = i + 1 {
+        let value = bound[i]
         let value_type = value.bound_type()
         if value_type == inner {
           casted.push(value)
+        } else if literal_strings[i] && inner != LogicalType::Varchar {
+          // The untyped string is cast to the adopted element type here; a value that cannot be
+          // converted ('a' in an INTEGER list) raises the cast's own Conversion error.
+          casted.push(BCast(value, inner))
         } else if value_type.is_numeric() && inner.is_numeric() {
           match (value_type, inner) {
             (Decimal(_, source_scale), Decimal(_, target_scale)) =>

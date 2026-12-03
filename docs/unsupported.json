@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8349,
-    "pass": 7908,
+    "judged": 8352,
+    "pass": 7916,
     "mismatch": 0,
-    "unsupported": 441,
-    "skip": 2513
+    "unsupported": 436,
+    "skip": 2510
   },
   "rootCauses": [
     {
@@ -874,7 +874,6 @@
         "dot_function_missing_error.test",
         "lambda_constant_null.test",
         "list_functions_constant_child.test",
-        "list_select_empty_child.test",
         "list_zip.test",
         "mode_rewrite.test",
         "setseed_pinned_values.test",
@@ -882,6 +881,10 @@
         "test_stddev.test"
       ],
       "cases": [
+        {
+          "file": "dot_function_missing_error.test",
+          "sql": "select filename.replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
+        },
         {
           "file": "dot_function_missing_error.test",
           "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
@@ -913,10 +916,6 @@
         {
           "file": "list_functions_constant_child.test",
           "sql": "SELECT array_cosine_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_select_empty_child.test",
-          "sql": "UPDATE w SET c2 = list_select(list_distinct(c2), [1, 1]);"
         },
         {
           "file": "list_zip.test",
@@ -1825,23 +1824,6 @@
       ]
     },
     {
-      "feature": "array_length of a list dimension other than 1",
-      "casesUnlocked": 2,
-      "files": [
-        "array_length.test"
-      ],
-      "cases": [
-        {
-          "file": "array_length.test",
-          "sql": "SELECT array_length(ARRAY[1, 2, 3], 2)"
-        },
-        {
-          "file": "array_length.test",
-          "sql": "SELECT array_length(ARRAY[1, 2, 3], 0)"
-        }
-      ]
-    },
-    {
       "feature": "dynamic format precision",
       "casesUnlocked": 2,
       "files": [
@@ -2257,32 +2239,6 @@
       ]
     },
     {
-      "feature": "list literal with mixed element types",
-      "casesUnlocked": 1,
-      "files": [
-        "list_zip.test"
-      ],
-      "cases": [
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1, '2', 3]::int[], [1, 2, 3]::int[3])"
-        }
-      ]
-    },
-    {
-      "feature": "method-call syntax (x.f(args))",
-      "casesUnlocked": 1,
-      "files": [
-        "test_resolve_types.test"
-      ],
-      "cases": [
-        {
-          "file": "test_resolve_types.test",
-          "sql": "SELECT list_aggr([1, 2, 3]::INTEGER[3], 'sum'), list_distinct([1, 1, 2]::INTEGER[3]).list_sort(), list_resize([1, 2]::INTEGER[2], 3);"
-        }
-      ]
-    },
-    {
       "feature": "parse: expected :=",
       "casesUnlocked": 1,
       "files": [
@@ -2487,19 +2443,6 @@
         {
           "file": "test_sleep.test",
           "sql": "CREATE OR REPLACE TABLE sleep_nested_profiling AS SELECT * FROM read_json('{TEST_DIR}/sleep_nested_profiling.json')"
-        }
-      ]
-    },
-    {
-      "feature": "table function in FROM: repeat()",
-      "casesUnlocked": 1,
-      "files": [
-        "array_to_string.test"
-      ],
-      "cases": [
-        {
-          "file": "array_to_string.test",
-          "sql": "SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 5) t(k)"
         }
       ]
     },

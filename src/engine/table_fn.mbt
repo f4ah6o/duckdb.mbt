@@ -38,6 +38,7 @@ fn table_fn_relation(
     "unnest" => unnest_table_relation(args, as_name, column_names)
     "histogram_values" =>
       histogram_values_relation(db, args, named, column_names)
+    "repeat" => repeat_table_relation(args, column_names)
     _ => raise refuse_table_fn(name)
   }
 }
@@ -70,11 +71,6 @@ fn refuse_table_fn(name : String) -> EngineError {
       EngineError::NotSupported(
         feature="table function in FROM: duckdb_views()",
         detail="the view exposes view_oid and schema/database oids that are DuckDB catalog allocations, and its sql column is DuckDB's re-printed statement text; reproducing either from this engine's catalog would be a plausible wrong row set",
-      )
-    "repeat" =>
-      EngineError::NotSupported(
-        feature="table function in FROM: repeat()",
-        detail="DuckDB's table-function overload of repeat() produces one row per copy and names its column after the evaluated first argument; only the scalar repeat() is implemented here, so the table form is refused rather than guessed at",
       )
     _ =>
       EngineError::NotSupported(
@@ -295,5 +291,72 @@ fn histogram_values_relation(
       column_from_scalars(BigInt, counts),
     ],
     row_count: boundaries.length(),
+  }
+}
+
+///|
+/// `FROM repeat(value, count)`: `count` rows, each holding `value`.
+///
+/// Measured on 2.0.1, and every rule below is a row set or an error the oracle produces:
+///   * the output column is the FIRST ARGUMENT'S VALUE with its own type, so
+///     `repeat(',', 3)` is a VARCHAR column of ',' and `repeat(1, 2)` is an INTEGER column of
+///     1 -- the value is not cast to VARCHAR;
+///   * its NAME is that value's text (',', '1', a literal NULL names it "NULL"), and an
+///     explicit column alias list still renames it (`repeat('ab', 2) t(k)` names it `k`) while a
+///     bare table alias does not (`repeat('ab', 2) t` stays `ab`);
+///   * count 0 answers zero rows, a NULL count is the Binder error "Repeat second parameter
+///     cannot be NULL", a negative count is "Repeat second parameter cannot be be less than 0"
+///     (DuckDB's own doubled "be"), and a non-integer count has no overload at all.
+fn repeat_table_relation(
+  args : Array[Expr],
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  if args.length() != 2 {
+    raise EngineError::Binder(
+      message="No function matches the given name and argument types 'repeat'. You might need to add explicit type casts.",
+    )
+  }
+  let column = eval_expr(Relation::unit(1), args[0])
+  let count_column = eval_expr(Relation::unit(1), args[1])
+  let count = match count_column.value_at(0) {
+    Null =>
+      raise EngineError::Binder(
+        message="Repeat second parameter cannot be NULL",
+      )
+    Int(value) =>
+      if value < 0L {
+        raise EngineError::Binder(
+          message="Repeat second parameter cannot be be less than 0",
+        )
+      } else {
+        value.to_int()
+      }
+    _ =>
+      raise EngineError::Binder(
+        message="No function matches the given name and argument types 'repeat(" +
+          column.logical_type.sql_name() +
+          ", " +
+          count_column.logical_type.sql_name() +
+          ")'. You might need to add explicit type casts.",
+      )
+  }
+  let value = column.value_at(0)
+  let name = if column_names.length() >= 1 {
+    column_names[0]
+  } else {
+    match args[0] {
+      Literal(value=String(text), ..) => text
+      Literal(value=Int(number), ..) => number.to_string()
+      Literal(value=Null, ..) => "NULL"
+      _ => "repeat"
+    }
+  }
+  {
+    names: [name],
+    types: [column.logical_type],
+    columns: [
+      column_from_scalars(column.logical_type, Array::make(count, value)),
+    ],
+    row_count: count,
   }
 }

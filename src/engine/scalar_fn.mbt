@@ -1435,6 +1435,15 @@ fn scalar_type_for_call(
             "'. You might need to add explicit type casts.",
         )
       }
+      // The SEPARATOR must be a constant expression (measured on 2.0.1: a VARCHAR column in that
+      // position is the Binder error `The "arg" argument in function "string_agg" must be a
+      // constant expression`, even when the list itself is NULL). DuckDB folds arithmetic, this
+      // binder does not, so only a literal (or a list of literals) counts as constant here.
+      if args[1].literal is None {
+        raise EngineError::Binder(
+          message="The \"arg\" argument in function \"string_agg\" must be a constant expression",
+        )
+      }
       match arg_types[0] {
         List(_) | Array(_, _) | Null | Unknown =>
           if varchar_argument(arg_types[1]) {
@@ -2269,6 +2278,28 @@ fn scalar_type_for_call(
               ")': " +
               other.sql_name() +
               " is not a LIST",
+          )
+      }
+    }
+    // LIST_DISTINCT takes one LIST or ARRAY and answers a LIST of the same element type.
+    // Measured on 2.0.1: typeof(list_distinct([1,2]::INT[2])) is INTEGER[], a NULL ELEMENT is
+    // DROPPED rather than kept once (`list_distinct([1, NULL])` is [1]), and an untyped NULL
+    // argument answers the NULL type.
+    "list_distinct" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'list_distinct(...)': list_distinct takes exactly one LIST argument",
+        )
+      }
+      match arg_types[0] {
+        List(inner) => List(inner)
+        Array(inner, _) => List(inner)
+        Null | Unknown => Null
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'list_distinct(" +
+              other.sql_name() +
+              ")'. You might need to add explicit type casts.",
           )
       }
     }
@@ -3392,9 +3423,14 @@ fn array_length_apply(
               if dim == 1L {
                 Scalar::Int(values.length().to_int64())
               } else {
-                raise EngineError::NotSupported(
-                  feature="array_length of a list dimension other than 1",
-                  detail="DuckDB 2.0.1 raises its own not-implemented error here, on a rectangular and a ragged list alike; only dimension 1 has a value to return",
+                // DuckDB rejects this call itself, with "array_length for lists with
+                // dimensions other than 1 not implemented". It is an InvalidInput rejection
+                // rather than a NotSupported refusal: the engine HAS judged the statement and
+                // knows there is no value to answer, which is exactly what the oracle says.
+                // (A fixed-size ARRAY takes the range-check path above instead, because DuckDB
+                // answers "array_length dimension 'n' out of range" for it.)
+                raise EngineError::InvalidInput(
+                  message="array_length for lists with dimensions other than 1 not implemented",
                 )
               }
           }
@@ -4019,6 +4055,7 @@ fn scalar_apply_typed(
     "jaccard" => jaccard_value(args)
     "bar" => bar_value(args)
     "list_unique" | "array_unique" => list_unique_value(args)
+    "list_distinct" => list_distinct_value(args)
     "lpad" => pad_value(name, args, true)
     "rpad" => pad_value(name, args, false)
     "concat_ws" => {

@@ -87,7 +87,15 @@ test "list literals refuse mixed element types" {
     ),
     content="ERROR[not_supported]",
   )
-  inspect(list_run(db, "select [1, 'a']"), content="ERROR[not_supported]")
+  // A string LITERAL adopts the other elements' type; a value that cannot be converted is the
+  // cast's own Conversion error (measured on 2.0.1: `[1, 'a']` is "Could not convert string
+  // 'a' to INT32"), not a mixed-list refusal.
+  inspect(list_run(db, "select [1, 'a']"), content="ERROR[conversion]")
+  // A string literal that CAN be converted adopts the other elements' type instead of forcing
+  // VARCHAR (measured on 2.0.1: [1, '2', 3] is INTEGER[] and its value is [1, 2, 3]).
+  inspect(list_run(db, "select typeof([1, '2', 3])"), content="INTEGER[]")
+  inspect(list_run(db, "select [1, '2', 3]"), content="[1, 2, 3]")
+  inspect(list_run(db, "select typeof(['1', NULL])"), content="VARCHAR[]")
   inspect(list_run(db, "select [1, true]"), content="ERROR[not_supported]")
 }
 
