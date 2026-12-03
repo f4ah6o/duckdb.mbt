@@ -1080,6 +1080,20 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
             )
         }
       }
+      // HASH's value changes under a collation (2.0.1 hashes the normalised text), and this
+      // engine does not push a collation into it; refuse the call by name instead of hashing
+      // the raw text. A collated COLUMN loses its collation in this engine's type model, a
+      // limitation stated where collations are implemented.
+      if name.to_lower() == "hash" {
+        for arg in args {
+          if expr_contains_collation(arg) {
+            raise EngineError::NotSupported(
+              feature="scalar function: hash over a collated VARCHAR",
+              detail="2.0.1 pushes a COLLATE into HASH and hashes the normalised text; this engine does not push it, so hashing the raw text would be a different value",
+            )
+          }
+        }
+      }
       let bound = args.map(a => bind_expr(schema, a))
       let call_args = bound.map(bound_scalar_arg)
       BCall(name, bound, scalar_type_for_call(name, call_args))

@@ -42,10 +42,6 @@ fn missing_scalar_feature(name : String) -> String {
     // evaluation with the generic key. It is its own root cause: round(x, precision) is the
     // form the corpus asks for, and the single-argument form is not implemented either.
     "round" => "scalar function: round/precision"
-    // HASH is refused by name rather than answered with *a* 64-bit hash. DuckDB's value is its
-    // own algorithm over the value's bytes and, for a nested type, a fold over its children's
-    // hashes; a different hash under the same name would be a wrong value.
-    "hash" => "scalar function: hash"
     "bar" => "scalar function: bar"
     // COS is implemented for the numeric arguments DuckDB auto-casts to DOUBLE; the one
     // remaining gap is a VARCHAR argument, which DuckDB binds and then converts (a conversion
@@ -138,13 +134,6 @@ fn missing_scalar_detail(name : String) -> String {
     // sort buffer, a distinct set), and none of that is modelled here. Refused by name instead.
     "to_aggregate_state" =>
       "to_aggregate_state produces an aggregate state value; this engine has no state type (measured: typeof is AGGREGATE_STATE, the value is the aggregate's internal accumulator -- a HUGEINT for sum over DECIMAL, which finalize divides by 10^scale and range-checks)"
-    // The observed values are kept as evidence for whoever has the 2.0.1 source: hash(NULL) is
-    // 13787848793156543929 (= 0xbf58476d1ce4e5b9) for every type; hash(0) and hash(0.0) are 0;
-    // hash([1]) equals hash(1) and is 4717996019076358352; hash([]) equals hash(NULL);
-    // hash([1, 2]) is 6530802887144669425 and hash([1, 2, 3]) is 12722334483198565868. A fold
-    // that matches these ten numbers is still not the algorithm, so none of it is shipped.
-    "hash" =>
-      "hash(x) is DuckDB's own 64-bit hash (murmur-style over the value's bytes, folding the children of a LIST or STRUCT); reproducing it from observed values alone would be guessing, and a merely different hash is a wrong value"
     "map" =>
       "the MAP literal and the two-list MAP(keys, values) constructor are implemented; this call shape is not, and a LIST of key/value pairs is a different value"
     // The measurements below are the whole reason these are refused. The corpus files are
@@ -2747,6 +2736,22 @@ fn scalar_type_for_call(
       }
       Timestamp
     }
+    // HASH is VARIADIC over ANY: hash(x, y, ...) hashes the first value and folds every
+    // remaining value into it with CombineHashScalar. The VALUE is DuckDB's own 64-bit hash
+    // (hash_value.mbt, reproduced from the 2.0.1 source) and the result type is UBIGINT.
+    // Zero arguments are DuckDB's binder error, and a type whose mixing is not reproduced
+    // exactly is refused BY NAME at bind time rather than answered with a different number.
+    "hash" => {
+      if arity == 0 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'hash()'. You might need to add explicit type casts.",
+        )
+      }
+      for type_ in arg_types {
+        hash_check_type(type_)
+      }
+      UBigInt
+    }
     // MD5 is VARCHAR -> VARCHAR. The pin also has a BLOB overload, which hashes the raw bytes,
     // and no INTEGER one (measured on 2.0.1: md5(1) is a binder error).
     "md5" => {
@@ -4259,6 +4264,16 @@ fn scalar_apply_typed(
     "strip_accents" => strip_accents_value(args)
     "nfc_normalize" => nfc_normalize_value(args)
     "md5" => md5_value(args)
+    "hash" => {
+      if arg_types.length() != args.length() {
+        raise EngineError::Internal(
+          message="HASH needs one bound type per argument",
+        )
+      }
+      Scalar::UHugeInt(
+        @big.BigInt::from_uint64(hash_arguments(args, arg_types)),
+      )
+    }
     "nextval" | "currval" =>
       // Unreachable through the engine, which resolves these calls before evaluation; kept so a
       // direct caller of this registry gets a refusal instead of a value with no state behind it.
