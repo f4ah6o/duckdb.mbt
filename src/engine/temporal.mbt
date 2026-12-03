@@ -355,7 +355,11 @@ fn days_in_month(year : Int32, month : Int32) -> Int32 {
 /// A year wider than four digits is accepted because DuckDB accepts it and because the
 /// corpus's TIMESTAMPTZ range test is written as `294247-01-10`; the day count is still checked
 /// to fit DATE's INT32 payload, excluding both infinity sentinels.
-fn parse_date_part(text : StringView) -> Int64? {
+///
+/// `bc` is the ` (BC)` suffix the caller stripped: DuckDB maps the written year N to the
+/// astronomical year `1 - N` (measured on 2.0.1: DATE '0001-01-01 (BC)' is the day count of
+/// 0000-01-01 and DATE '0002-01-01 (BC)' of -0001-01-01).
+fn parse_date_part(text : StringView, bc : Bool) -> Int64? {
   let first = match text.find("-") {
     Some(index) => index
     None => return None
@@ -367,10 +371,11 @@ fn parse_date_part(text : StringView) -> Int64? {
   if second + 3 != text.length() || text[second] != '-' {
     return None
   }
-  let year = match parse_temporal_digits(text[:first]) {
+  let written_year = match parse_temporal_digits(text[:first]) {
     Some(value) => value
     None => return None
   }
+  let year = if bc { 1L - written_year } else { written_year }
   let month = match parse_temporal_digits(text[first + 1:second]) {
     Some(value) => value
     None => return None
@@ -393,6 +398,38 @@ fn parse_date_part(text : StringView) -> Int64? {
     return None
   }
   Some(days)
+}
+
+///|
+/// Whether the five-character DuckDB ` (BC)` date suffix starts at byte `index`, ignoring case.
+///
+/// Measured on 2.0.1: the space, both parentheses and the two letters are all required, so
+/// `'0001-01-01(BC)'`, `'0001-01-01 BC'` and `'0001-01-01 (B.C.)'` are conversion errors.
+fn bc_suffix_at(text : StringView, index : Int32) -> Bool {
+  if index + 5 > text.length() {
+    return false
+  }
+  text[index] == ' ' &&
+  text[index + 1] == '(' &&
+  (text[index + 2].to_int() | 0x20) == 'b'.to_int() &&
+  (text[index + 3].to_int() | 0x20) == 'c'.to_int() &&
+  text[index + 4] == ')'
+}
+
+///|
+/// Split DuckDB's optional ` (BC)` suffix off a DATE text: `(date text, is_bc)`.
+///
+/// The suffix is what makes `TIMESTAMP '290309-12-22 (BC) 00:00:00'` a finite timestamp near the
+/// bottom of INT64's microsecond range rather than a malformed literal: measured on 2.0.1 its
+/// epoch microseconds are -9223372022400000000, i.e. day -106751991 at midnight, which is the
+/// day count of -290308-12-22 in the proleptic calendar.
+fn split_bc_suffix(text : StringView) -> (StringView, Bool) {
+  let length = text.length()
+  if length >= 5 && bc_suffix_at(text, length - 5) {
+    (text[:length - 5], true)
+  } else {
+    (text, false)
+  }
 }
 
 ///|
@@ -673,17 +710,35 @@ fn parse_timestamp_parts(
     }
     i = i + 1
   }
+  // The first space is not always the date/time separator: DuckDB's ` (BC)` suffix belongs to
+  // the DATE text, so `290309-12-22 (BC) 00:00:00` splits before the marker, not after the day.
+  let bc = split >= 0 && bc_suffix_at(trimmed, split)
   let date_text = if split >= 0 { trimmed[:split] } else { trimmed }
-  let days = match parse_date_part(date_text) {
+  let days = match parse_date_part(date_text, bc) {
     Some(value) => value
     None => return None
   }
   let mut within = 0L
   let mut offset = 0
-  if split >= 0 {
+  let clock_start = if bc {
+    if split + 5 == trimmed.length() {
+      -1
+    } else if trimmed[split + 5] != ' ' {
+      // Measured on 2.0.1: `'... (BC)12:00:00'` is a conversion error, so the marker must be
+      // followed by a space before a time.
+      return None
+    } else {
+      split + 6
+    }
+  } else if split >= 0 {
+    split + 1
+  } else {
+    -1
+  }
+  if clock_start >= 0 {
     match
       parse_clock_with_zone(
-        trimmed[split + 1:trimmed.length()],
+        trimmed[clock_start:trimmed.length()],
         per_second,
         digits,
       ) {

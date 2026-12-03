@@ -439,6 +439,9 @@ fn scalar_type_for_call(
         // An ARRAY index is a 1-based element position like a LIST's: it keeps the same
         // integer-index rule below and answers the element type.
         Array(inner, _) => return inner
+        // A VARIANT has its OWN extraction overloads (`variant_extract`), with their own index
+        // type and constancy rules; see `variant_extract_call_type`.
+        Variant => return variant_extract_call_type(args[1])
         _ => ()
       }
       let index_is_integer = match arg_types[1] {
@@ -464,15 +467,6 @@ fn scalar_type_for_call(
       match arg_types[0] {
         List(inner) => inner
         Varchar | Null | Unknown => Varchar
-        // A VARIANT can hold a LIST and DuckDB extracts from it, answering a VARIANT. That rule
-        // is not a plain list rule: measured on 2.0.1, index 0 is a BINDER error for a variant
-        // array and a negative index an INVALID INPUT error, while a plain LIST answers NULL and
-        // counts from the end. Refused by name so it is not silently answered by the LIST rule.
-        Variant =>
-          raise EngineError::NotSupported(
-            feature="scalar function: list index over VARIANT",
-            detail="DuckDB extracts a LIST from a variant with variant-specific index errors (0 is a binder error, a negative index an invalid-input error); this engine does not implement that rule",
-          )
         other =>
           raise EngineError::NotSupported(
             feature="scalar function: list functions",
@@ -4476,8 +4470,110 @@ fn array_extract_apply(args : Array[Scalar]) -> Scalar raise EngineError {
         values[position.to_int()]
       }
     }
+    // `variant[index]` on a VARIANT: DuckDB's variant_extract(VARIANT, UINTEGER). The index
+    // rules (constant-only, 1-based, no negatives) are enforced at bind time by
+    // variant_extract_call_type, so a value reaching here is a legal 1..UINT32_MAX position.
+    // Measured on 2.0.1: a position past the end answers NULL, and a variant that does NOT hold
+    // an ARRAY answers NULL for every index -- it is not an error.
+    (Variant(inner), Int(index)) => variant_element_at(inner, index)
     _ => Scalar::Null
   }
+}
+
+///|
+/// The element a VARIANT array holds at `index`, already re-boxed as a VARIANT.
+///
+/// Only an ARRAY payload is indexable: measured on 2.0.1, `(1::VARIANT)[1]`, `('abc'::VARIANT)[1]`
+/// and `({'a':1}::VARIANT)[1]` are all NULL.
+fn variant_element_at(inner : Scalar, index : Int64) -> Scalar {
+  match inner {
+    List(values) => {
+      let position = index - 1L
+      if position < 0L || position >= values.length().to_int64() {
+        Scalar::Null
+      } else {
+        Scalar::Variant(values[position.to_int()])
+      }
+    }
+    _ => Scalar::Null
+  }
+}
+
+///|
+/// The result type of `variant_extract(VARIANT, index)`, with DuckDB's index rules.
+///
+/// Oracle-measured on 2.0.1:
+///   * the only integer overload is `variant_extract(VARIANT, UINTEGER) -> VARIANT`, so the
+///     result is a VARIANT (`typeof(([10,20,30]::VARIANT)[1])` is `VARIANT`);
+///   * the index must be a CONSTANT: a UINTEGER column is a Binder error ("The \"index\"
+///     argument in function \"variant_extract\" must be a constant expression");
+///   * a bare integer LITERAL is narrowed to UINTEGER whatever its own width, so `[1]`,
+///     `[2147483648]` and `[4294967295]` all bind, while a typed INTEGER/BIGINT EXPRESSION has
+///     no matching overload (`1 + 0`, `1::INTEGER` and `1::BIGINT` are Binder errors);
+///   * a constant 0 is a Binder error whatever the variant holds at run time, and a negative or
+///     above-UINTEGER constant is an Invalid Input cast error.
+///
+/// The field overload `variant_extract(VARIANT, VARCHAR)` (`(v)['a']`) is NOT implemented: it is
+/// a separate rule with its own constancy requirement, so the shape is named instead of being
+/// answered by the element rule.
+fn variant_extract_call_type(
+  arg : ScalarCallArg,
+) -> LogicalType raise EngineError {
+  match arg.type_ {
+    Null | Unknown => Variant
+    Varchar =>
+      raise EngineError::NotSupported(
+        feature="scalar function: variant_extract with a field name",
+        detail="DuckDB's variant_extract(VARIANT, VARCHAR) reads a FIELD and requires that field to be a constant; this engine implements only the integer element form",
+      )
+    // The index must be a bind-time literal, which is the one form of constant this binder can
+    // read (`literal`). A UINTEGER column has a value only at run time, so it is refused with
+    // DuckDB's own wording.
+    UInteger | UTinyInt | USmallInt =>
+      match arg.literal {
+        Some(_) => Variant
+        None =>
+          raise EngineError::Binder(
+            message="The \"index\" argument in function \"variant_extract\" must be a constant expression",
+          )
+      }
+    // A bare integer literal arrives as INTEGER or BIGINT depending on its width; DuckDB
+    // narrows any of them to UINTEGER. An expression of the same type has no overload.
+    Integer | BigInt =>
+      match arg.literal {
+        Some(Int(value)) => {
+          if value == 0L {
+            raise EngineError::Binder(
+              message="Extracting index 0 from VARIANT(ARRAY) is invalid, indexes are 1-based",
+            )
+          }
+          if value < 0L || value > 4294967295L {
+            raise EngineError::InvalidInput(
+              message="Failed to cast value: Type " +
+                (if arg.type_ == BigInt { "INT64" } else { "INT32" }) +
+                " with value " +
+                value.to_string() +
+                " can't be cast because the value is out of range for the destination type UINT32",
+            )
+          }
+          Variant
+        }
+        _ =>
+          raise EngineError::Binder(
+            message=variant_extract_no_overload(arg.type_),
+          )
+      }
+    other =>
+      raise EngineError::Binder(message=variant_extract_no_overload(other))
+  }
+}
+
+///|
+/// DuckDB's no-overload binder message for one `variant_extract(VARIANT, <type>)` call.
+fn variant_extract_no_overload(t : LogicalType) -> String {
+  "No function matches the given name and argument types 'variant_extract(VARIANT, " +
+  t.sql_name() +
+  ")'. You might need to add explicit type casts."
 }
 
 ///|

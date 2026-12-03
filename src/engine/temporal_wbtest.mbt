@@ -447,3 +447,88 @@ test "temporal: cross-unit and zone casts" {
     content="ERROR[not_supported]",
   )
 }
+
+///|
+/// DuckDB's ` (BC)` date suffix.
+///
+/// Oracle-measured on 2.0.1: the written year N is the astronomical year `1 - N`, so
+/// `0001-01-01 (BC)` is astronomical year 0 -- the same day as a plain `0000-01-01` -- and
+/// `0002-01-01 (BC)` is year -1. The suffix needs its leading space and both parentheses, and
+/// its letters are case-insensitive. `TIMESTAMP '290309-12-22 (BC) 00:00:00'` is a FINITE
+/// timestamp near the bottom of the microsecond range (epoch micros -9223372022400000000), so
+/// it is not a stand-in for `-infinity`; its average with `-infinity` is `-infinity` only
+/// because one infinite operand dominates.
+test "temporal: the (BC) suffix parses and renders as a finite BC instant" {
+  let db = Database::new()
+  inspect(
+    list_run(db, "select DATE '0001-01-01 (BC)'"),
+    content="0001-01-01 (BC)",
+  )
+  inspect(
+    list_run(db, "select DATE '0001-01-01 (bc)'"),
+    content="0001-01-01 (BC)",
+  )
+  inspect(
+    list_run(db, "select DATE '0002-01-01 (BC)'"),
+    content="0002-01-01 (BC)",
+  )
+  // A plain year 0 is the same day and renders as 1 BC.
+  inspect(list_run(db, "select DATE '0000-01-01'"), content="0001-01-01 (BC)")
+  // The suffix survives the CAST path as well as the literal path.
+  inspect(
+    list_run(db, "select '0001-01-01 (BC)'::DATE"),
+    content="0001-01-01 (BC)",
+  )
+  inspect(
+    list_run(db, "select TIMESTAMP '0001-01-01 (BC) 12:00:00'"),
+    content="0001-01-01 (BC) 12:00:00",
+  )
+  inspect(
+    list_run(db, "select '0001-01-01 (BC) 12:00:00'::TIMESTAMP"),
+    content="0001-01-01 (BC) 12:00:00",
+  )
+  // Crossing year zero forward leaves the BC era.
+  inspect(
+    list_run(db, "select DATE '0001-12-31 (BC)' + INTERVAL '1 day'"),
+    content="0001-01-01 00:00:00",
+  )
+  inspect(
+    list_run(db, "select DATE '0001-01-01 (BC)' + INTERVAL '365 days'"),
+    content="0001-12-31 (BC) 00:00:00",
+  )
+  // The corpus case: the finite BC extreme is NOT the -infinity sentinel, yet averaging it with
+  // -infinity answers -infinity.
+  inspect(
+    list_run(
+      db, "select TIMESTAMP '290309-12-22 (BC) 00:00:00' = '-infinity'::TIMESTAMP",
+    ),
+    content="false",
+  )
+  inspect(
+    list_run(
+      db, "select avg(ts)::VARCHAR from (values ('-infinity'::TIMESTAMP), (TIMESTAMP '290309-12-22 (BC) 00:00:00')) t(ts)",
+    ),
+    content="-infinity",
+  )
+  // Malformed spellings and out-of-range BC instants are conversion errors, so TRY_CAST nulls.
+  inspect(
+    list_run(db, "select try_cast('0001-01-01(BC)' as date) is null"),
+    content="true",
+  )
+  inspect(
+    list_run(db, "select try_cast('0001-01-01 BC' as date) is null"),
+    content="true",
+  )
+  inspect(
+    list_run(
+      db, "select try_cast('0001-01-01 (BC)12:00:00' as timestamp) is null",
+    ),
+    content="true",
+  )
+  inspect(
+    list_run(
+      db, "select try_cast('294247-01-10 (BC) 00:00:00' as timestamp) is null",
+    ),
+    content="true",
+  )
+}
