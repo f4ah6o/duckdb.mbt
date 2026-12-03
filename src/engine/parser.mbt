@@ -3424,18 +3424,13 @@ fn parse_cast_tail(p : Parser, initial : Expr) -> Expr {
       }
       if p.at_kind(LParen) {
         // `expr.method(args)` is DuckDB's method-call spelling for a function whose first
-        // argument is the left-hand value. Field access is the only dot postfix here, so a
-        // parenthesis after the name is a call this parser cannot represent; naming it keeps the
-        // refusal from being reported as trailing input.
-        p.fail(
-          EngineError::NotSupported(
-            feature="method-call syntax (x.f(args))",
-            detail="the dot postfix here reads a STRUCT field; a method call needs the receiver prepended as the first argument",
-          ),
-        )
-        break
+        // argument is the left-hand value. It is the same node an ordinary call builds, with the
+        // receiver prepended positionally (measured on 2.0.1:
+        // `list_distinct([1,1,2]).list_sort()` is [1, 2]).
+        expr = parse_method_call(p, expr, field)
+      } else {
+        expr = FieldAccess(expr~, field~)
       }
-      expr = FieldAccess(expr~, field~)
     } else {
       break
     }
@@ -4322,7 +4317,14 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
         match p.peek().kind {
           Ident(column) => {
             ignore(p.bump())
-            Column(name=column, qualifier=Some(name))
+            // A parenthesis makes this DuckDB's method-call spelling with a bare column as the
+            // receiver (`s.upper()`), not a qualified reference: a column reference is never
+            // followed by an argument list.
+            if p.at_kind(LParen) {
+              parse_method_call(p, Column(name~, qualifier=None), column)
+            } else {
+              Column(name=column, qualifier=Some(name))
+            }
           }
           _ => {
             p.fail(
@@ -4540,6 +4542,51 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       }
     }
   }
+}
+
+///|
+/// `receiver.method(args...)`: DuckDB's method-call spelling, rewritten onto the ordinary call
+/// with the receiver as the first POSITIONAL argument.
+///
+/// Only the argument list is shared with the ordinary call path; the receiver is already parsed,
+/// and named arguments keep their names after it (measured on 2.0.1: `'abc'.prefix('a')` is true
+/// and `[1, 1, 2].list_distinct()` is [1, 2]).
+fn parse_method_call(p : Parser, receiver : Expr, method_name : String) -> Expr {
+  p.expect_kind(LParen, "(")
+  let args : Array[Expr] = [receiver]
+  let named : Array[(String, Expr)] = []
+  while !p.failed() && !p.at_kind(RParen) {
+    let named_name = match (p.peek().kind, p.peek_at(1).kind) {
+      (Ident(text), ColonEq) => Some(text)
+      _ => None
+    }
+    match named_name {
+      Some(field_name) => {
+        ignore(p.bump())
+        ignore(p.bump())
+        named.push((field_name, parse_expr(p)))
+      }
+      None => {
+        if named.length() > 0 {
+          p.fail(
+            EngineError::Binder(
+              message="Positional argument cannot follow named arguments in function call.",
+            ),
+          )
+          break
+        }
+        args.push(parse_expr(p))
+      }
+    }
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  if p.failed() {
+    return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+  }
+  Call(name=method_name, args~, named~)
 }
 
 ///|

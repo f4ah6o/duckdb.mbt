@@ -325,8 +325,46 @@ test "table functions with no exact row set are refused by name" {
     table_fn_case(db, "SELECT * FROM duckdb_sequences()"),
     content="NOT SUPPORTED table function in FROM: duckdb_sequences()",
   )
+}
+
+///|
+/// `FROM repeat(value, count)`: `count` rows of `value`, measured against 2.0.1.
+///
+/// The output column is the first argument's VALUE with its own type, its NAME is that value's
+/// text unless an explicit column alias renames it, and a negative or NULL count is a Binder
+/// rejection rather than a refusal.
+test "repeat: rows, column name and rejections" {
+  let db = Database::new()
+  // One row per copy; the alias list renames the single output column.
   inspect(
-    table_fn_case(db, "SELECT * FROM repeat(',', 5) t(k)"),
-    content="NOT SUPPORTED table function in FROM: repeat()",
+    table_fn_case(db, "SELECT * FROM repeat(',', 3)"),
+    content=", ; , ; ,",
+  )
+  // The alias list renames the column, and the rows are the separator value.
+  inspect(
+    table_fn_case(db, "SELECT k FROM repeat(',', 2) t(k)"),
+    content=", ; ,",
+  )
+  // The corpus step over this table function is a `statement error`: array_to_string's
+  // separator must be a constant, so a column in that position is a Binder rejection.
+  inspect(
+    table_fn_case(
+      db, "SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 2) t(k)",
+    ),
+    content="ERROR binder",
+  )
+  inspect(table_fn_case(db, "SELECT count(*) FROM repeat(',', 0)"), content="0")
+  // The column keeps the argument's type: an integer separator makes an INTEGER column.
+  inspect(
+    table_fn_case(db, "SELECT typeof(\"1\") FROM repeat(1, 2)"),
+    content="INTEGER ; INTEGER",
+  )
+  inspect(
+    table_fn_case(db, "SELECT * FROM repeat(',', -1)"),
+    content="ERROR binder",
+  )
+  inspect(
+    table_fn_case(db, "SELECT * FROM repeat(',', NULL)"),
+    content="ERROR binder",
   )
 }
