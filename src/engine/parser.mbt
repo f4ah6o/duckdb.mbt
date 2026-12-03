@@ -262,7 +262,11 @@ fn is_reserved_word(word : String) -> Bool {
     // USING is a join/clause keyword in DuckDB: without it, `FROM a JOIN b USING (h)` parsed
     // USING as b's table alias and reported the column list as trailing input.
     | "using"
-    | "values"
+    // VALUES is a statement keyword, but DuckDB still uses it as a plain identifier: measured
+    // on 2.0.1, `SELECT 1 AS values`, `SELECT 1 values`, `SELECT values` (a Binder error about
+    // the missing column, not a syntax error) and `SELECT list_mode(values)` all accept it, and
+    // `{'values': 1}` names a struct field. Reserving it rejected the corpus's
+    // `FROM (VALUES (...)) t(values)` when the column was then read.
     | "into"
     | "create"
     | "drop"
@@ -3200,130 +3204,221 @@ fn parse_base_type(p : Parser) -> LogicalType {
   match p.peek().kind {
     Ident(word) => {
       ignore(p.bump())
-      let lower = word.to_lower()
-      // VARCHAR(n) and CHAR(n): the length is advisory and the TYPE is plain VARCHAR (measured
-      // on 2.0.1: typeof(VARCHAR(5) '12345') is VARCHAR and typeof(CHAR(5) 'ab') is VARCHAR).
-      if lower == "varchar" || lower == "char" {
-        if p.at_kind(LParen) {
-          ignore(p.bump())
-          ignore(parse_type_modifier(p, "VARCHAR length"))
-          p.expect_kind(RParen, ")")
-        }
-        return Varchar
+      // A schema-qualified type name: `main.text`, `main.char`, `main.decimal(4, 1)`. The
+      // qualification is resolved here, before the type keyword, because the last component is
+      // the type and the leading ones name the catalog/schema that holds it.
+      if p.at_kind(Dot) {
+        return parse_qualified_base_type(p, word)
       }
-      // CHARACTER VARYING and NATIONAL CHARACTER are the standard spellings of VARCHAR; the
-      // oracle reports VARCHAR for both (measured: typeof(CHARACTER VARYING 'text') and
-      // typeof(NATIONAL CHARACTER 'x') are VARCHAR).
-      if lower == "character" {
-        ignore(p.eat_keyword("varying"))
-        if p.at_kind(LParen) {
-          ignore(p.bump())
-          ignore(parse_type_modifier(p, "CHARACTER length"))
-          p.expect_kind(RParen, ")")
-        }
-        return Varchar
-      }
-      if lower == "national" {
-        if p.at_keyword("character") || p.at_keyword("char") {
-          ignore(p.bump())
-        } else {
-          p.fail(
-            EngineError::parse_at(
-              "expected CHARACTER after NATIONAL",
-              p.peek().offset,
-            ),
-          )
-          return Unknown
-        }
-        ignore(p.eat_keyword("varying"))
-        if p.at_kind(LParen) {
-          ignore(p.bump())
-          ignore(parse_type_modifier(p, "NATIONAL CHARACTER length"))
-          p.expect_kind(RParen, ")")
-        }
-        return Varchar
-      }
-      // TIMESTAMP(p) names a timestamp at p fractional digits, which DuckDB maps onto the
-      // unit-specific types (measured: TIMESTAMP(0) is TIMESTAMP_S, (3) TIMESTAMP_MS, (6)
-      // TIMESTAMP, (9) TIMESTAMP_NS and an in-between precision rounds up to the next unit).
-      if lower == "timestamp" && p.at_kind(LParen) {
-        ignore(p.bump())
-        let precision = parse_type_modifier(p, "TIMESTAMP precision")
-        p.expect_kind(RParen, ")")
-        let unit = if precision <= 0 {
-          TimestampS
-        } else if precision <= 3 {
-          TimestampMs
-        } else if precision <= 6 {
-          Timestamp
-        } else {
-          TimestampNs
-        }
-        return parse_time_zone_modifier(p, unit)
-      }
-      // DECIMAL and NUMERIC take an optional (width, scale); DuckDB's default is DECIMAL(18,3).
-      if lower == "decimal" || lower == "numeric" {
-        return parse_decimal_type(p)
-      }
-      // STRUCT(a INTEGER, b VARCHAR) names the fields and their types in order. DuckDB's ROW
-      // type is the same type under another name -- DESCRIBE reports STRUCT for a column
-      // declared ROW(a INTEGER) -- so both spellings build the same LogicalType.
-      if lower == "struct" || lower == "row" {
-        return parse_struct_type(p)
-      }
-      // MAP(K, V) is DuckDB's map TYPE. A bare MAP is not a type, so the parentheses are required
-      // and a missing one is a parse error, exactly as in the oracle.
-      if lower == "map" {
-        return parse_map_type(p)
-      }
-      // An inline ENUM type: ENUM('sad', 'ok'). DuckDB accepts it wherever a type name is
-      // allowed, and it is the same type CREATE TYPE builds.
-      if lower == "enum" {
-        return parse_inline_enum(p)
-      }
-      match logical_type_from_keyword(word) {
-        Some(t) => parse_time_zone_modifier(p, t)
-        None =>
-          match p.enum_labels(word) {
-            // A user-defined ENUM. Its name is resolved HERE, while the type is parsed, because
-            // the executor that will run the statement has not seen it yet.
-            Some(labels) => parse_time_zone_modifier(p, Enum(labels~))
-            None =>
-              match unimplemented_duckdb_type_name(word) {
-                // A type DuckDB has and this engine does not. Refused by name, not as a syntax
-                // error: the SQL is valid DuckDB, so a `statement error` step that used it must not
-                // be scored as a correct rejection. A word that is NOT a DuckDB type -- including
-                // POINTER, HASH and ANY, which the oracle rejects itself -- still fails below.
-                Some(name) => {
-                  p.fail(
-                    EngineError::NotSupported(
-                      feature="type: " + name,
-                      detail="'" +
-                        word +
-                        "' names DuckDB's " +
-                        name +
-                        " type, which this engine does not implement",
-                    ),
-                  )
-                  Unknown
-                }
-                None => {
-                  p.fail(
-                    EngineError::parse_at(
-                      "unknown type name '" + word + "'",
-                      p.peek().offset,
-                    ),
-                  )
-                  Unknown
-                }
-              }
-          }
-      }
+      parse_unqualified_base_type(p, word)
     }
     _ => {
       p.fail(EngineError::parse_at("expected a type name", p.peek().offset))
       Unknown
     }
+  }
+}
+
+///|
+/// Parse a dotted type name whose first component `first` has been consumed.
+///
+/// DuckDB resolves the LAST component as the built-in type and lets the leading ones name the
+/// catalog/schema. Measured on 2.0.1: `main.text` and `memory.text` are VARCHAR, `temp.text` is
+/// VARCHAR, `memory.main.text` is VARCHAR, while `pg_catalog.text` is a Catalog Error ("Type
+/// with name text does not exist!") and `memory.main.bla.text` is a Catalog Error saying the
+/// schema does not exist. A qualified name that does not resolve is therefore a CATALOG error,
+/// not a syntax error: the SQL is valid DuckDB, the object is missing.
+fn parse_qualified_base_type(p : Parser, first : String) -> LogicalType {
+  let components : Array[String] = [first]
+  while p.at_kind(Dot) {
+    ignore(p.bump())
+    match p.peek().kind {
+      Ident(word) => {
+        ignore(p.bump())
+        components.push(word)
+      }
+      _ => {
+        p.fail(EngineError::parse_at("expected a type name", p.peek().offset))
+        return Unknown
+      }
+    }
+  }
+  let n = components.length()
+  let last = components[n - 1]
+  // The catalogs/schemas a built-in type can be found under, mirroring DuckDB's lookup: a
+  // two-part name is schema.type (main, memory and temp hold the built-ins), and a three-part
+  // one is catalog.schema.type where only the memory/temp catalogs have a main schema.
+  let resolves = if n == 2 {
+    let qualifier = components[0].to_lower()
+    qualifier == "main" || qualifier == "memory" || qualifier == "temp"
+  } else if n == 3 {
+    let catalog = components[0].to_lower()
+    (catalog == "memory" || catalog == "temp") &&
+    components[1].to_lower() == "main"
+  } else {
+    false
+  }
+  if !resolves {
+    let message = if n == 2 {
+      "Type with name " + last + " does not exist!"
+    } else {
+      // DuckDB names the path minus a KNOWN catalog as the type, and everything before the
+      // last component as the schema that is missing.
+      let catalog = components[0].to_lower()
+      let type_start = if catalog == "memory" || catalog == "temp" {
+        1
+      } else {
+        0
+      }
+      "Type with name \"" +
+      join_dotted_path(components, type_start, n) +
+      "\" does not exist because schema \"" +
+      join_dotted_path(components, type_start, n - 1) +
+      "\" does not exist."
+    }
+    p.fail(EngineError::Catalog(message~))
+    return Unknown
+  }
+  parse_unqualified_base_type(p, last)
+}
+
+///|
+/// Join `components[start..end)` with dots, for a catalog error that names a path.
+fn join_dotted_path(
+  components : Array[String],
+  start : Int32,
+  end : Int32,
+) -> String {
+  let builder = StringBuilder()
+  for i = start; i < end; i = i + 1 {
+    if i > start {
+      builder.write_char('.')
+    }
+    builder.write_string(components[i])
+  }
+  builder.to_string()
+}
+
+///|
+fn parse_unqualified_base_type(p : Parser, word : String) -> LogicalType {
+  let lower = word.to_lower()
+  // VARCHAR(n) and CHAR(n): the length is advisory and the TYPE is plain VARCHAR (measured
+  // on 2.0.1: typeof(VARCHAR(5) '12345') is VARCHAR and typeof(CHAR(5) 'ab') is VARCHAR).
+  if lower == "varchar" || lower == "char" {
+    if p.at_kind(LParen) {
+      ignore(p.bump())
+      ignore(parse_type_modifier(p, "VARCHAR length"))
+      p.expect_kind(RParen, ")")
+    }
+    return Varchar
+  }
+  // CHARACTER VARYING and NATIONAL CHARACTER are the standard spellings of VARCHAR; the
+  // oracle reports VARCHAR for both (measured: typeof(CHARACTER VARYING 'text') and
+  // typeof(NATIONAL CHARACTER 'x') are VARCHAR).
+  if lower == "character" {
+    ignore(p.eat_keyword("varying"))
+    if p.at_kind(LParen) {
+      ignore(p.bump())
+      ignore(parse_type_modifier(p, "CHARACTER length"))
+      p.expect_kind(RParen, ")")
+    }
+    return Varchar
+  }
+  if lower == "national" {
+    if p.at_keyword("character") || p.at_keyword("char") {
+      ignore(p.bump())
+    } else {
+      p.fail(
+        EngineError::parse_at(
+          "expected CHARACTER after NATIONAL",
+          p.peek().offset,
+        ),
+      )
+      return Unknown
+    }
+    ignore(p.eat_keyword("varying"))
+    if p.at_kind(LParen) {
+      ignore(p.bump())
+      ignore(parse_type_modifier(p, "NATIONAL CHARACTER length"))
+      p.expect_kind(RParen, ")")
+    }
+    return Varchar
+  }
+  // TIMESTAMP(p) names a timestamp at p fractional digits, which DuckDB maps onto the
+  // unit-specific types (measured: TIMESTAMP(0) is TIMESTAMP_S, (3) TIMESTAMP_MS, (6)
+  // TIMESTAMP, (9) TIMESTAMP_NS and an in-between precision rounds up to the next unit).
+  if lower == "timestamp" && p.at_kind(LParen) {
+    ignore(p.bump())
+    let precision = parse_type_modifier(p, "TIMESTAMP precision")
+    p.expect_kind(RParen, ")")
+    let unit = if precision <= 0 {
+      TimestampS
+    } else if precision <= 3 {
+      TimestampMs
+    } else if precision <= 6 {
+      Timestamp
+    } else {
+      TimestampNs
+    }
+    return parse_time_zone_modifier(p, unit)
+  }
+  // DECIMAL and NUMERIC take an optional (width, scale); DuckDB's default is DECIMAL(18,3).
+  if lower == "decimal" || lower == "numeric" {
+    return parse_decimal_type(p)
+  }
+  // STRUCT(a INTEGER, b VARCHAR) names the fields and their types in order. DuckDB's ROW
+  // type is the same type under another name -- DESCRIBE reports STRUCT for a column
+  // declared ROW(a INTEGER) -- so both spellings build the same LogicalType.
+  if lower == "struct" || lower == "row" {
+    return parse_struct_type(p)
+  }
+  // MAP(K, V) is DuckDB's map TYPE. A bare MAP is not a type, so the parentheses are required
+  // and a missing one is a parse error, exactly as in the oracle.
+  if lower == "map" {
+    return parse_map_type(p)
+  }
+  // An inline ENUM type: ENUM('sad', 'ok'). DuckDB accepts it wherever a type name is
+  // allowed, and it is the same type CREATE TYPE builds.
+  if lower == "enum" {
+    return parse_inline_enum(p)
+  }
+  match logical_type_from_keyword(word) {
+    Some(t) => parse_time_zone_modifier(p, t)
+    None =>
+      match p.enum_labels(word) {
+        // A user-defined ENUM. Its name is resolved HERE, while the type is parsed, because
+        // the executor that will run the statement has not seen it yet.
+        Some(labels) => parse_time_zone_modifier(p, Enum(labels~))
+        None =>
+          match unimplemented_duckdb_type_name(word) {
+            // A type DuckDB has and this engine does not. Refused by name, not as a syntax
+            // error: the SQL is valid DuckDB, so a `statement error` step that used it must not
+            // be scored as a correct rejection. A word that is NOT a DuckDB type -- including
+            // POINTER, HASH and ANY, which the oracle rejects itself -- still fails below.
+            Some(name) => {
+              p.fail(
+                EngineError::NotSupported(
+                  feature="type: " + name,
+                  detail="'" +
+                    word +
+                    "' names DuckDB's " +
+                    name +
+                    " type, which this engine does not implement",
+                ),
+              )
+              Unknown
+            }
+            None => {
+              p.fail(
+                EngineError::parse_at(
+                  "unknown type name '" + word + "'",
+                  p.peek().offset,
+                ),
+              )
+              Unknown
+            }
+          }
+      }
   }
 }
 
@@ -5476,6 +5571,29 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
         }
         // A call may be a window function: `row_number() OVER (ORDER BY ...)`. The tail is
         // parsed here, after the argument list, because SQL places FILTER and OVER outside it.
+        // `percentile_cont(0.5) WITHIN GROUP (...)` is an ordered-set aggregate, not a scalar
+        // call: DuckDB accepts the spelling, so a parse error would turn a `statement error`
+        // step into a phantom pass and hide the real gap. The unimplemented ordered-set
+        // aggregates are refused BY NAME; a name DuckDB does not have as an ordered-set
+        // aggregate keeps its own rejection ("Unknown ordered aggregate").
+        if p.at_keyword("within") {
+          if is_unimplemented_ordered_set_aggregate(name.to_lower()) {
+            p.fail(
+              EngineError::NotSupported(
+                feature="ordered-set aggregate: " + name.to_lower(),
+                detail="this function reads its input through the WITHIN GROUP (ORDER BY ...) clause; only mode() is an ordered-set aggregate in this engine",
+              ),
+            )
+          } else {
+            p.fail(
+              EngineError::parse_at(
+                "Unknown ordered aggregate \"" + name + "\".",
+                p.peek().offset,
+              ),
+            )
+          }
+          return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+        }
         parse_window_tail(p, Call(name~, args~, named~))
       } else {
         Column(name~, qualifier=None)
@@ -5755,6 +5873,24 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "first" => Some(AggFunc::First)
     "last" => Some(AggFunc::Last)
     _ => None
+  }
+}
+
+///|
+/// Whether `word` names one of DuckDB's ordered-set aggregates that this engine does not
+/// implement.
+///
+/// The members are DuckDB 2.0.1's ordered-set set minus MODE, which is implemented: the
+/// percentile/quantile family and MEDIAN take their input through `WITHIN GROUP (ORDER BY ...)`.
+/// They are refused by name rather than as a syntax error because the spelling is valid DuckDB.
+fn is_unimplemented_ordered_set_aggregate(word : String) -> Bool {
+  match word {
+    "percentile_cont"
+    | "percentile_disc"
+    | "quantile_cont"
+    | "quantile_disc"
+    | "median" => true
+    _ => false
   }
 }
 
@@ -6677,6 +6813,86 @@ fn parser_static_integer(p : Parser, expr : Expr) -> Int32 {
 fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
   p.expect_kind(LParen, "(")
   let distinct = p.eat_keyword("distinct")
+  // `mode() WITHIN GROUP (ORDER BY x)` is the ordered-set spelling of MODE. The ORDER BY
+  // expression is the aggregated VALUE -- measured on 2.0.1, `mode() WITHIN GROUP (ORDER BY x)`
+  // answers `mode(x)` -- so it becomes the argument and keeps the sort key. MODE is the only
+  // ordered-set aggregate this engine implements; for any other aggregate name DuckDB itself
+  // rejects the spelling ("Unknown ordered aggregate"), and that rejection is kept here rather
+  // than turned into a named refusal, which would score a `statement error` step as a pass.
+  if p.at_kind(RParen) && p.at_keyword_at(1, "within") {
+    if distinct {
+      p.fail(
+        EngineError::parse_at(
+          "DISTINCT is not allowed in combination with WITHIN GROUP",
+          p.peek().offset,
+        ),
+      )
+      return Aggregate(
+        func~,
+        arg=None,
+        extra=None,
+        distinct~,
+        order_by=[],
+        filter=None,
+      )
+    }
+    if func != AggFunc::Mode {
+      p.fail(
+        EngineError::parse_at(
+          "Unknown ordered aggregate \"" + name + "\".",
+          p.peek().offset,
+        ),
+      )
+      return Aggregate(
+        func~,
+        arg=None,
+        extra=None,
+        distinct~,
+        order_by=[],
+        filter=None,
+      )
+    }
+    ignore(p.bump())
+    ignore(p.bump())
+    p.expect_keyword("group")
+    p.expect_kind(LParen, "(")
+    let order_by = parse_aggregate_order_by(p)
+    if !p.failed() && order_by.length() == 0 {
+      p.fail(
+        EngineError::parse_at(
+          "WITHIN GROUP requires an ORDER BY clause",
+          p.peek().offset,
+        ),
+      )
+    }
+    // DuckDB's own rule for the spelling: measured on 2.0.1, two sort keys are the Parser
+    // error "Cannot use multiple ORDER BY clauses with WITHIN GROUP".
+    if !p.failed() && order_by.length() > 1 {
+      p.fail(
+        EngineError::parse_at(
+          "Cannot use multiple ORDER BY clauses with WITHIN GROUP",
+          p.peek().offset,
+        ),
+      )
+    }
+    let value = if order_by.length() > 0 {
+      order_by[0].expr
+    } else {
+      Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+    }
+    p.expect_kind(RParen, ")")
+    return parse_window_tail(
+      p,
+      Aggregate(
+        func~,
+        arg=Some(value),
+        extra=None,
+        distinct=false,
+        order_by~,
+        filter=None,
+      ),
+    )
+  }
   // `ALL` is DuckDB's explicit "not DISTINCT" marker: `AVG(ALL 97)` is `AVG(97)`. It is eaten
   // only where DISTINCT could stand, which is where DuckDB's grammar puts it. With DISTINCT
   // already written DuckDB answers a parse error; leaving the word to `parse_expr` produces the
