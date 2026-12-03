@@ -11,6 +11,22 @@ fn refusal_of(db : Database, sql : String) -> String raise {
 }
 
 ///|
+/// The error category and message of a refused statement, as `category|message`.
+///
+/// A `statement error` step asks for a rejection and accepts any category except NotSupported, so
+/// the category is part of what a whitebox test has to pin: the wording alone would not catch a
+/// refusal sliding back into an unimplemented feature that the harness merely refuses.
+fn rejection_of(db : Database, sql : String) -> String raise {
+  match db.execute(sql) {
+    Ok(_) => {
+      fail("expected a rejection for '" + sql + "', but it executed")
+      ""
+    }
+    Err(error) => error.category().name() + "|" + error.message()
+  }
+}
+
+///|
 /// `approx_quantile` is EXACT here, on purpose: DuckDB's version is a t-digest sketch. The
 /// deviation is documented in docs/HANDOFF.md and stated in `eval_aggregate`; these tests pin the
 /// behaviour that replaces it, so a later change to a real sketch has to come with a decision.
@@ -468,45 +484,168 @@ test "percentile_disc: discrete rank" {
 }
 
 ///|
-/// The invalid fraction shapes are the oracle's own rejections, kept with its wording; a
-/// fraction that is not a literal at all (DuckDB folds a constant expression) is refused BY NAME,
-/// so a `statement error` step does not become a phantom pass.
-test "percentile fractions: rejections and named refusals" {
+/// A constant fraction expression is FOLDED to its value, as DuckDB folds it while binding,
+/// instead of being refused by name.
+///
+/// Measured on 2.0.1: `percentile_cont(0.25 + 0.25)` over 0..2 is 1.0 (the median of 0, 1, 2),
+/// `2 - 1` is 2.0, `CASE WHEN false THEN 0.5 ELSE 0.25 END` is 0.5, and the LIST form folds each
+/// element with the same rule.
+test "percentile fractions: constant expressions fold to their value" {
   let db = Database::new()
-  let computed = refusal_of(
-    db, "SELECT percentile_cont(0.25 + 0.25) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
-  )
-  inspect(computed.contains("non-literal fraction"), content="true")
+  for
+    sql in [
+      "SELECT percentile_cont(0.25 + 0.25) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      "SELECT percentile_cont(abs(-0.5)) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      "SELECT percentile_cont(CAST('0.5' AS DOUBLE)) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      "SELECT percentile_cont(0.5::DECIMAL) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      "SELECT percentile_cont(coalesce(NULL, 0.5)) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ] {
+    inspect(text_of(run(db, sql)), content="1")
+  }
   inspect(
-    refusal_of(
-      db, "SELECT percentile_disc() WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
-    ).contains("Wrong number of arguments for PERCENTILE_DISC"),
-    content="true",
+    text_of(
+      run(
+        db, "SELECT percentile_cont(2 - 1) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      ),
+    ),
+    content="2",
   )
   inspect(
-    refusal_of(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(CASE WHEN false THEN 0.5 ELSE 0.25 END) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      ),
+    ),
+    content="0.5",
+  )
+  // The folded value decides the overload: a constant LIST expression is the LIST form, and each
+  // element is folded and validated by the same rule as a written element.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont([0.25 + 0.25, 0.5]) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      ),
+    ),
+    content="[1.0, 1.0]",
+  )
+}
+
+///|
+/// The invalid fraction shapes are the oracle's own rejections, kept with the category AND wording
+/// measured on 2.0.1.
+///
+/// A `statement error` step is scored as a pass only for a real rejection, so the category matters:
+/// recording a non-constant fraction as `not_supported` turned these steps into refusals instead of
+/// passes even though the oracle rejects them.
+test "percentile fractions: measured rejections" {
+  let db = Database::new()
+  // NaN is rejected before the range rule: both comparisons against [0, 1] are FALSE for a NaN, so
+  // an ordered range test alone would let it through. A list element NaN has the same wording.
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_disc(CAST('NaN' AS REAL)) WITHIN GROUP (ORDER BY 1)",
+    ),
+    content="binder|QUANTILE parameter cannot be NaN",
+  )
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont([CAST('NaN' AS REAL)]) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="binder|QUANTILE parameter cannot be NaN",
+  )
+  // A NULL list is the SCALAR-form NULL rejection (the value, not the written type, decides the
+  // overload); a NULL ELEMENT of the LIST form has its own shorter wording.
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont(NULL::DOUBLE[]) WITHIN GROUP (ORDER BY i ASC) FROM range(3) t(i)",
+    ),
+    content="binder|The \"quantile\" argument in function \"quantile_cont\" must not be NULL",
+  )
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_disc(NULL::DOUBLE[]) WITHIN GROUP (ORDER BY i DESC) FROM range(3) t(i)",
+    ),
+    content="binder|The \"quantile\" argument in function \"quantile_disc\" must not be NULL",
+  )
+  // A constant CASE with no matching arm folds to NULL, which is the same rejection.
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont(CASE 1 WHEN 2 THEN 3 END) WITHIN GROUP (ORDER BY 1 DESC)",
+    ),
+    content="binder|The \"quantile\" argument in function \"quantile_cont\" must not be NULL",
+  )
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont([NULL]) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="binder|QUANTILE parameter cannot be NULL",
+  )
+  // A nested aggregate and a window call are rejected even though the expression is not constant,
+  // and the nested aggregate outranks the column written beside it.
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_disc(sum(1)) WITHIN GROUP (ORDER BY 1 DESC)",
+    ),
+    content="binder|aggregate function calls cannot be nested",
+  )
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont(i + sum(1)) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="binder|aggregate function calls cannot be nested",
+  )
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont(row_number() over ()) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="binder|aggregate function calls cannot contain window function calls",
+  )
+  // A column reference is DuckDB's constant-expression rejection.
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont(i + 0.1) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="binder|The \"quantile\" argument in function \"quantile_cont\" must be a constant expression",
+  )
+  // The remaining shapes keep their previous measured categories and wording.
+  inspect(
+    rejection_of(
       db, "SELECT percentile_cont(NULL) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
     ),
-    content="The \"quantile\" argument in function '\"quantile_cont\"' must not be NULL",
+    content="binder|The \"quantile\" argument in function \"quantile_cont\" must not be NULL",
   )
   inspect(
-    refusal_of(
+    rejection_of(
+      db, "SELECT percentile_cont('duck') WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="invalid_input|Could not convert string 'duck' to DOUBLE",
+  )
+  inspect(
+    rejection_of(
       db, "SELECT percentile_disc(-0.5) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
     ),
-    content="PERCENTILEs can only take parameters in the range [0, 1]",
+    content="binder|PERCENTILEs can only take parameters in the range [0, 1]",
   )
   // A negative fraction in the LIST form is rejected by the same range rule, and an empty list
   // is DuckDB's own Binder error.
   inspect(
-    refusal_of(
+    rejection_of(
       db, "SELECT percentile_disc([-0.25, 0.5]) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
     ),
-    content="PERCENTILEs can only take parameters in the range [0, 1]",
+    content="binder|PERCENTILEs can only take parameters in the range [0, 1]",
   )
   inspect(
-    refusal_of(
+    rejection_of(
       db, "SELECT percentile_disc([]) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
     ),
-    content="Empty list in percentile not allowed",
+    content="binder|Empty list in percentile not allowed",
+  )
+  // The Parser message carries the token offset, which depends on where the argument list ended;
+  // the category and the wording are what the corpus's `statement error` step needs pinned.
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_disc() WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ).contains("parser|Wrong number of arguments for PERCENTILE_DISC"),
+    content="true",
   )
 }

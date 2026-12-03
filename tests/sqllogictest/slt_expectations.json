@@ -275,7 +275,7 @@
     {"name": "test_order_range_mapping.test", "pass": 76, "mismatch": 0, "unsupported": 0, "skip": 6},
     {"name": "test_order_unnest.test", "pass": 8, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "test_ordered_aggregate_inner_error.test", "pass": 3, "mismatch": 0, "unsupported": 0, "skip": 4},
-    {"name": "test_ordered_aggregates.test", "pass": 32, "mismatch": 0, "unsupported": 9, "skip": 28},
+    {"name": "test_ordered_aggregates.test", "pass": 39, "mismatch": 0, "unsupported": 2, "skip": 28},
     {"name": "test_overflow.test", "pass": 18, "mismatch": 0, "unsupported": 0, "skip": 22},
     {"name": "test_pad.test", "pass": 29, "mismatch": 0, "unsupported": 0, "skip": 20},
     {"name": "test_pow.test", "pass": 13, "mismatch": 0, "unsupported": 0, "skip": 4},

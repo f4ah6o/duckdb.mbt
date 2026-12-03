@@ -5911,9 +5911,12 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
           // `percentile_disc(...)` shares the clause and the scalar/list fraction shape; it
           // answers the value at the discrete rank `ceil(p * n) - 1` instead of interpolating.
           // The LIST form of either name is DuckDB's `[p1, p2, ...]` fraction and returns a
-          // LIST with one percentile per fraction. A non-literal fraction is refused BY NAME.
-          // The remaining ordered-set aggregates are refused by name too; a name DuckDB does
-          // not have as an ordered-set aggregate keeps its own rejection ("Unknown ordered
+          // LIST with one percentile per fraction. A CONSTANT fraction expression of any shape
+          // is folded to its value (`0.25 + 0.25`, `CAST('NaN' AS REAL)`, `NULL::DOUBLE[]`),
+          // which is what the oracle's binder does; a non-constant one, a nested aggregate and
+          // a window call keep the oracle's own rejections (see `ordered_set_fraction`).
+          // The remaining ordered-set aggregates are refused by name; a name DuckDB does not
+          // have as an ordered-set aggregate keeps its own rejection ("Unknown ordered
           // aggregate").
           if ordered_set_name == "percentile_cont" ||
             ordered_set_name == "percentile_disc" {
@@ -8489,83 +8492,340 @@ priv enum OrderedSetFraction {
 }
 
 ///|
-/// Read and validate one percentile fraction from a (possibly signed) numeric literal.
+/// What keeps a percentile-fraction expression from folding to a constant.
 ///
-/// `-0.5` is a Negate over the literal, and DuckDB folds the sign before it validates the range,
-/// so the sign is folded here too. Every failure is DuckDB's own category, measured on 2.0.1: a
-/// NULL is the Binder error "must not be NULL", a VARCHAR is Invalid Input "Could not convert
-/// string ... to DOUBLE", a value outside [0, 1] is the Binder error "PERCENTILEs can only take
-/// parameters in the range [0, 1]", a non-numeric literal is the no-function Binder error, and a
-/// fraction that is not a literal at all is refused by NAME (DuckDB folds constant expressions,
-/// which this engine does not do at parse time; a named refusal keeps a `statement error` step
-/// from becoming a phantom pass).
-fn ordered_set_fraction(p : Parser, name : String, expr : Expr) -> Double {
-  match signed_literal_scalar(expr) {
-    Some(value) =>
-      match value {
-        Scalar::Null => {
-          // DuckDB reports the INTERNAL function name in this message, measured on 2.0.0:
-          // percentile_cont says '"quantile_cont"' and percentile_disc says '"quantile_disc"'.
-          let internal_name = if name.to_lower() == "percentile_disc" {
-            "quantile_disc"
-          } else {
-            "quantile_cont"
-          }
-          p.fail(
-            EngineError::Binder(
-              message="The \"quantile\" argument in function '\"" +
-                internal_name +
-                "\"' must not be NULL",
-            ),
-          )
-          0.0
-        }
-        Scalar::String(text) => {
-          p.fail(
-            EngineError::InvalidInput(
-              message="Could not convert string '" + text + "' to DOUBLE",
-            ),
-          )
-          0.0
-        }
-        _ =>
-          match literal_as_double(value) {
-            Some(percentile) =>
-              if percentile < 0.0 || percentile > 1.0 {
-                p.fail(
-                  EngineError::Binder(
-                    message="PERCENTILEs can only take parameters in the range [0, 1]",
-                  ),
-                )
-                0.0
-              } else {
-                percentile
-              }
-            // A literal with no numeric value (BOOLEAN, for instance): DuckDB has no overload
-            // that takes it, so this is its Binder rejection rather than a missing feature.
-            None => {
-              p.fail(
-                EngineError::Binder(
-                  message="No function matches the given name and argument types '" +
-                    name +
-                    "(...)'.",
-                ),
-              )
-              0.0
-            }
-          }
+/// An ordered-set aggregate accepts a CONSTANT fraction of any shape: DuckDB evaluates the
+/// expression while binding and only the VALUE decides the answer or the rejection. Three shapes
+/// stop that fold, and each has its own measured wording on 2.0.1, so they are distinguished here
+/// instead of being refused under one feature name.
+priv enum FractionFold {
+  Foldable
+  NestsAggregate
+  ContainsWindow
+  NotConstant
+}
+
+///|
+/// How strongly one fold obstruction outranks another when both appear in one expression.
+///
+/// Measured on 2.0.1, the oracle reports the STRONGEST obstruction in the expression:
+/// `percentile_cont(i + sum(1)) ...` is "aggregate function calls cannot be nested", even though
+/// the expression also holds a column; `percentile_cont(sum(1) + row_number() over ()) ...` names
+/// the nested aggregate; `percentile_cont(i + row_number() over ()) ...` names the window call;
+/// and a column alone is the constant-expression rejection. The rank reproduces that order.
+fn fraction_fold_rank(kind : FractionFold) -> Int32 {
+  match kind {
+    Foldable => 0
+    NotConstant => 1
+    ContainsWindow => 2
+    NestsAggregate => 3
+  }
+}
+
+///|
+fn fraction_fold_stronger(
+  left : FractionFold,
+  right : FractionFold,
+) -> FractionFold {
+  if fraction_fold_rank(left) >= fraction_fold_rank(right) {
+    left
+  } else {
+    right
+  }
+}
+
+///|
+/// Classify a percentile-fraction expression by the reason it cannot be folded, if any.
+///
+/// The walk is over the whole expression: `CAST('NaN' AS REAL)`, `NULL::DOUBLE[]`,
+/// `CASE 1 WHEN 2 THEN 3 END`, `0.25 + 0.25` and `abs(-0.5)` are all Foldable, which is exactly
+/// what DuckDB's binder does with them. A column reference, a star, a subquery, a lambda, an
+/// UNNEST or a sequence call is NOT constant (the oracle's wording for a column and for
+/// `(SELECT 0.5)` is "must be a constant expression"); an aggregate call is the nesting rejection;
+/// a window call is the window-in-aggregate rejection. A subquery is a leaf on purpose: its body
+/// belongs to another scope, so folding must not reach into it.
+fn fraction_fold_kind(expr : Expr) -> FractionFold {
+  match expr {
+    Literal(..) => Foldable
+    Column(..) => NotConstant
+    Unary(operand~, ..) => fraction_fold_kind(operand)
+    Binary(left~, right~, ..) =>
+      fraction_fold_stronger(
+        fraction_fold_kind(left),
+        fraction_fold_kind(right),
+      )
+    Cast(expr~, ..)
+    | TryCast(expr~, ..)
+    | IsNull(expr~, ..)
+    | FieldAccess(expr~, ..)
+    | ExportState(expr~) => fraction_fold_kind(expr)
+    IsDistinct(expr~, other~, ..) =>
+      fraction_fold_stronger(
+        fraction_fold_kind(expr),
+        fraction_fold_kind(other),
+      )
+    Call(args~, named~, ..) => {
+      let mut kind = Foldable
+      for arg in args {
+        kind = fraction_fold_stronger(kind, fraction_fold_kind(arg))
       }
-    None => {
+      for entry in named {
+        let (_, value) = entry
+        kind = fraction_fold_stronger(kind, fraction_fold_kind(value))
+      }
+      kind
+    }
+    Unnest(..) => NotConstant
+    Case(conditions~, results~, else_~) => {
+      let mut kind = Foldable
+      for condition in conditions {
+        kind = fraction_fold_stronger(kind, fraction_fold_kind(condition))
+      }
+      for result in results {
+        kind = fraction_fold_stronger(kind, fraction_fold_kind(result))
+      }
+      match else_ {
+        Some(value) =>
+          kind = fraction_fold_stronger(kind, fraction_fold_kind(value))
+        None => ()
+      }
+      kind
+    }
+    ListLiteral(elements~) => {
+      let mut kind = Foldable
+      for element in elements {
+        kind = fraction_fold_stronger(kind, fraction_fold_kind(element))
+      }
+      kind
+    }
+    StructLiteral(fields~) => {
+      let mut kind = Foldable
+      for entry in fields {
+        let (_, value) = entry
+        kind = fraction_fold_stronger(kind, fraction_fold_kind(value))
+      }
+      kind
+    }
+    Aggregate(..) => NestsAggregate
+    Window(..) => ContainsWindow
+    SequenceCall(..) => NotConstant
+    Lambda(..) => NotConstant
+    UnpackStar(..) => NotConstant
+    ScalarSubquery(..) => NotConstant
+    InSubquery(..) => NotConstant
+    ArraySubquery(..) => NotConstant
+  }
+}
+
+///|
+/// DuckDB's INTERNAL name for an ordered-set aggregate, which its errors spell out: percentile_cont
+/// is "quantile_cont" and percentile_disc is "quantile_disc" (measured on 2.0.1).
+fn ordered_set_internal_name(name : String) -> String {
+  if name.to_lower() == "percentile_disc" {
+    "quantile_disc"
+  } else {
+    "quantile_cont"
+  }
+}
+
+///|
+/// Fold a constant fraction expression with the engine's own evaluator.
+///
+/// The caller has already classified `expr` as Foldable, so it contains no column, aggregate,
+/// window, subquery, lambda, UNNEST or sequence call: evaluating it over the one-row unit relation
+/// cannot read a row or change state. Reusing `eval_expr` rather than writing a second constant
+/// folder here means a folded fraction and the same expression in a select list cannot disagree
+/// about its value or about the error it raises.
+fn eval_fraction_constant(expr : Expr) -> Scalar? raise EngineError {
+  Some(eval_expr(Relation::unit(1), expr).value_at(0))
+}
+
+///|
+/// Read and validate one percentile fraction VALUE, scalar or list element.
+///
+/// Every failure is DuckDB's own category and wording, measured on 2.0.1: a scalar NULL is the
+/// Binder error `The "quantile" argument in function "quantile_cont" must not be NULL` (the internal
+/// name is what DuckDB prints), a NULL list element is the shorter `QUANTILE parameter cannot be
+/// NULL`, a NaN is `QUANTILE parameter cannot be NaN`, a VARCHAR is Invalid Input `Could not
+/// convert string ... to DOUBLE`, a value outside [0, 1] is the Binder error `PERCENTILEs can only
+/// take parameters in the range [0, 1]`, and a value with no numeric reading (BOOLEAN, for
+/// instance) is the no-function Binder error.
+fn ordered_set_fraction_value(
+  p : Parser,
+  name : String,
+  value : Scalar,
+  in_list~ : Bool,
+) -> Double {
+  match value {
+    Scalar::Null =>
+      if in_list {
+        p.fail(EngineError::Binder(message="QUANTILE parameter cannot be NULL"))
+        0.0
+      } else {
+        p.fail(
+          EngineError::Binder(
+            message="The \"quantile\" argument in function \"" +
+              ordered_set_internal_name(name) +
+              "\" must not be NULL",
+          ),
+        )
+        0.0
+      }
+    Scalar::String(text) => {
       p.fail(
-        EngineError::NotSupported(
-          feature="ordered-set aggregate: " +
-            name.to_lower() +
-            " with a non-literal fraction",
-          detail="DuckDB folds a constant fraction expression; this engine reads only a numeric literal, so a computed fraction is refused rather than evaluated",
+        EngineError::InvalidInput(
+          message="Could not convert string '" + text + "' to DOUBLE",
         ),
       )
       0.0
     }
+    _ =>
+      // NaN is neither inside nor outside [0, 1]: both comparisons are FALSE, so it has to be
+      // checked before the range and reported with its own message (measured on 2.0.1 for a
+      // scalar NaN, a list element NaN and a negated NaN alike).
+      if scalar_is_nan(value) {
+        p.fail(EngineError::Binder(message="QUANTILE parameter cannot be NaN"))
+        0.0
+      } else {
+        match literal_as_double(value) {
+          Some(percentile) =>
+            if percentile < 0.0 || percentile > 1.0 {
+              p.fail(
+                EngineError::Binder(
+                  message="PERCENTILEs can only take parameters in the range [0, 1]",
+                ),
+              )
+              0.0
+            } else {
+              percentile
+            }
+          // A value with no numeric reading (BOOLEAN, for instance): DuckDB has no overload that
+          // takes it, so this is its Binder rejection rather than a missing feature.
+          None => {
+            p.fail(
+              EngineError::Binder(
+                message="No function matches the given name and argument types '" +
+                  name +
+                  "(...)'.",
+              ),
+            )
+            0.0
+          }
+        }
+      }
+  }
+}
+
+///|
+/// The value of ONE fraction expression, literal or folded constant; `None` when it could not be
+/// read (the parser already holds the error).
+///
+/// The classification refusals are recorded here so both the scalar form and the LIST form report
+/// them with the same wording.
+fn ordered_set_fraction_scalar(
+  p : Parser,
+  name : String,
+  expr : Expr,
+) -> Scalar? {
+  match signed_literal_scalar(expr) {
+    Some(value) => Some(value)
+    None =>
+      match fraction_fold_kind(expr) {
+        NestsAggregate => {
+          p.fail(
+            EngineError::Binder(
+              message="aggregate function calls cannot be nested",
+            ),
+          )
+          None
+        }
+        ContainsWindow => {
+          p.fail(
+            EngineError::Binder(
+              message="aggregate function calls cannot contain window function calls",
+            ),
+          )
+          None
+        }
+        NotConstant => {
+          p.fail(
+            EngineError::Binder(
+              message="The \"quantile\" argument in function \"" +
+                ordered_set_internal_name(name) +
+                "\" must be a constant expression",
+            ),
+          )
+          None
+        }
+        Foldable =>
+          eval_fraction_constant(expr) catch {
+            error => {
+              p.fail(error)
+              None
+            }
+          }
+      }
+  }
+}
+
+///|
+/// Read and validate the percentile fraction of `percentile_cont` / `percentile_disc`.
+///
+/// `-0.5` is a Negate over the literal, and DuckDB folds the sign before it validates the range,
+/// so the sign is folded here first. Any other CONSTANT expression is folded with the engine's own
+/// evaluator, which is what the oracle does while binding: `0.25 + 0.25` is 0.5, `CAST('NaN' AS
+/// REAL)` is a NaN, `NULL::DOUBLE[]` is NULL, `CASE 1 WHEN 2 THEN 3 END` is NULL and
+/// `0.5::DECIMAL` is 0.5. The folded value then decides scalar vs LIST form, exactly as DuckDB's
+/// overload resolution does. A non-constant expression, a nested aggregate and a window call are
+/// rejected with the oracle's own wording instead of being folded or refused by name.
+fn ordered_set_fraction(
+  p : Parser,
+  name : String,
+  expr : Expr,
+) -> OrderedSetFraction {
+  match expr {
+    ListLiteral(elements~) => {
+      if elements.is_empty() {
+        p.fail(
+          EngineError::Binder(message="Empty list in percentile not allowed"),
+        )
+        return Many([])
+      }
+      let percentiles : Array[Double] = []
+      for element in elements {
+        match ordered_set_fraction_scalar(p, name, element) {
+          Some(value) =>
+            percentiles.push(
+              ordered_set_fraction_value(p, name, value, in_list=true),
+            )
+          None => ()
+        }
+      }
+      Many(percentiles)
+    }
+    _ =>
+      match ordered_set_fraction_scalar(p, name, expr) {
+        Some(Scalar::List(elements)) =>
+          if elements.is_empty() {
+            p.fail(
+              EngineError::Binder(
+                message="Empty list in percentile not allowed",
+              ),
+            )
+            Many([])
+          } else {
+            let percentiles : Array[Double] = []
+            for element in elements {
+              percentiles.push(
+                ordered_set_fraction_value(p, name, element, in_list=true),
+              )
+            }
+            Many(percentiles)
+          }
+        Some(value) =>
+          Single(ordered_set_fraction_value(p, name, value, in_list=false))
+        None => Single(0.0)
+      }
   }
 }
 
@@ -8575,10 +8835,11 @@ fn ordered_set_fraction(p : Parser, name : String, expr : Expr) -> Double {
 /// DuckDB's shape, measured on 2.0.1: exactly one argument, either positional or the named
 /// `quantile :=` parameter; a wrong count is the Parser error "Wrong number of arguments for
 /// PERCENTILE_CONT" (PERCENTILE_DISC for the other name), any other parameter name is the Binder
-/// error "No function matches ...". A LIST of literal fractions is DuckDB's list form: each
-/// element is validated by the same rule as the scalar fraction, an empty list is the Binder
-/// error "Empty list in percentile not allowed", and the answer is a LIST with one percentile per
-/// fraction.
+/// error "No function matches ...". A LIST fraction is DuckDB's list form: each element is
+/// validated by the same rule as the scalar fraction, an empty list is the Binder error "Empty
+/// list in percentile not allowed", and the answer is a LIST with one percentile per fraction. A
+/// constant expression is folded to its value (see `ordered_set_fraction`); only a non-constant
+/// one is rejected.
 fn parse_ordered_set_percentile(
   p : Parser,
   name : String,
@@ -8613,20 +8874,7 @@ fn parse_ordered_set_percentile(
   }
   match fraction_expr {
     None => Single(0.0)
-    Some(ListLiteral(elements~)) => {
-      if elements.is_empty() {
-        p.fail(
-          EngineError::Binder(message="Empty list in percentile not allowed"),
-        )
-        return Many([])
-      }
-      let percentiles : Array[Double] = []
-      for element in elements {
-        percentiles.push(ordered_set_fraction(p, name, element))
-      }
-      Many(percentiles)
-    }
-    Some(expr) => Single(ordered_set_fraction(p, name, expr))
+    Some(expr) => ordered_set_fraction(p, name, expr)
   }
 }
 
@@ -8635,8 +8883,9 @@ fn parse_ordered_set_percentile(
 /// the number (`-0.5` parses as `Negate(Literal(0.5))`).
 ///
 /// Returns `None` for anything that is not a literal with an optional `+`/`-` in front, which is
-/// what lets the fraction reader tell `0.25 + 0.25` (a constant EXPRESSION, refused by name) from
-/// `-0.25` (a signed literal, which DuckDB validates and rejects as out of range).
+/// what lets the fraction reader tell `-0.25` (a signed literal, which DuckDB validates and rejects
+/// as out of range) from `0.25 + 0.25` (a constant EXPRESSION, which the fraction reader folds to
+/// the value 0.5).
 fn signed_literal_scalar(expr : Expr) -> Scalar? {
   match expr {
     Literal(value~, ..) => Some(value)
