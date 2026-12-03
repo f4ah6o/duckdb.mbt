@@ -10,15 +10,15 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=7718 pass=6489 mismatch=0 unsupported=1229 skip=3139
+SQLLOGICTEST judged=7718 pass=6505 mismatch=0 unsupported=1213 skip=3139
 SLTCORPUS files=366
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `scalar function` | 478 | 61 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
-| `table function in FROM` | 82 | 15 | `SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 5) t(k)` |
+| `scalar function` | 479 | 61 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
 | `aggregate statistics: regr family` | 46 | 1 | `select regr_avgx(NULL,NULL)` |
+| `table function in FROM: test_all_types()` | 41 | 4 | `SELECT to_hex(min(bignum)), to_hex(max(bignum)) FROM test_all_types()` |
 | `parse: expected )` | 38 | 13 | `WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;` |
 | `arithmetic over BIGNUM` | 32 | 3 | `SELECT CAST(repeat('9', 100000) AS BIGNUM) + 1 = CAST('1' \|\| repeat('0', 100000) AS BIGNUM);` |
 | `round over DECIMAL with a precision` | 28 | 3 | `SELECT x, round(x, -20), round_even(x, -20), trunc(x, -20), round(x, -16) FROM dec18 ORDER BY x NULLS FIRST;` |
@@ -33,14 +33,15 @@ SLTCORPUS files=366
 | `unnest with GROUP BY or an aggregate` | 17 | 1 | `SELECT unnest(['a', 'b']) AS tag, count(*) FROM range(1) GROUP BY tag ORDER BY tag` |
 | `first/last without ORDER BY` | 15 | 4 | `SELECT FIRST(NULL::DECIMAL),        FIRST('0.1'::DECIMAL(4,1))::VARCHAR,        FIRST('4938245.1'::DECIMAL(9,1))::VARCHAR,        FIRST('45672564564938245.1'::D` |
 | `INTERVAL arithmetic and comparison` | 15 | 3 | `select interval '28 days 432000 seconds' = interval '1 month 3 days';` |
+| `scalar subquery` | 15 | 8 | `SELECT * FROM range(5) LIMIT (SELECT 18446744073709551615);` |
 | `parse: expected NULL` | 14 | 1 | `select true is true` |
 | `aggregate statistics: var_pop/var_samp` | 13 | 1 | `SELECT var_samp(1)` |
+| `table function in FROM: test_vector_types()` | 13 | 2 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
 | `COLUMNS star expression` | 11 | 1 | `SELECT COLUMNS(* REPLACE a AS a) FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)` |
 | `list literal with mixed element types` | 11 | 5 | `SELECT [1.33, 10.0]` |
 | `scalar function: hash` | 10 | 2 | `SELECT count(DISTINCT v), count(DISTINCT hash(v)), count(DISTINCT hash(v, label = 'two')) FROM vals` |
 | `COLLATE` | 9 | 4 | `SELECT s COLLATE NOCASE AS s, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1` |
 | `prepared statement parameters` | 9 | 8 | `PREPARE implicit_cast_parameter AS SELECT can_cast_implicitly(?, NULL::BIGINT)` |
-| `scalar subquery` | 9 | 5 | `SELECT * FROM range(5) LIMIT (SELECT 18446744073709551615);` |
 | `statement: PRAGMA` | 9 | 9 | `PRAGMA disable_verification` |
 | `FILTER on a non-window aggregate` | 8 | 3 | `SELECT count(*) FILTER (WHERE list_contains(tags, needle)), count(*) FILTER (WHERE list_contains(tags, 1::DECIMAL(4,1)::VARIANT)) FROM t` |
 | `parse: expected (` | 8 | 5 | `WITH t(pattern) AS (     VALUES   (NULL),   ('(a)'),   ('(a)(a)(a)'),   ('()'),   ('(a)(a)'),   (NULL),   ('(a)'),   ('(a)(b)?(a)'),   ('(a)(a)(a)(a)(a)(a)(a)')` |
@@ -62,6 +63,7 @@ SLTCORPUS files=366
 | `parse: malformed interval literal '30'` | 4 | 1 | `SELECT INTERVAL '30' DAY > INTERVAL '1' MONTH` |
 | `parse: unknown type name 'UNION'` | 4 | 2 | `SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))` |
 | `regex POSIX character class` | 4 | 2 | `select regexp_extract_all('AbCdE', '([[:lower:]]+)C([[:lower:]]+)', 1);` |
+| `table function in FROM: duckdb_sequences()` | 4 | 1 | `SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_calls';` |
 | `aggregate state functions` | 3 | 1 | `SELECT finalize(to_aggregate_state(100000000000000000000000000000000000000, 'sum', ['DECIMAL(38,2)']))::DOUBLE;` |
 | `CASE branches of different types` | 3 | 3 | `CREATE TABLE big AS SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999999 THEN -1e16::DOUBLE ELSE 1.0 END AS v FROM range(1000000) r(i);` |
 | `INTERVAL with an expression amount` | 3 | 3 | `CREATE TABLE five_dates AS         SELECT 1 AS i,                NULL::DATE AS d,                NULL::TIMESTAMP AS dt,                NULL::TIME AS t,         ` |
@@ -119,6 +121,7 @@ SLTCORPUS files=366
 | `SET scalar_subquery_error_on_multiple_rows` | 1 | 1 | `SET scalar_subquery_error_on_multiple_rows=false` |
 | `star expression as a function argument` | 1 | 1 | `SELECT COALESCE(*COLUMNS(lambda c: {'title': c}.title IN ('a', 'c'))) FROM (SELECT NULL, 2, 3) t(a, b, c);` |
 | `statement: ALTER TABLE` | 1 | 1 | `ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));` |
+| `table function in FROM: repeat()` | 1 | 1 | `SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 5) t(k)` |
 | `unnest over STRUCT(a INTEGER, b INTEGER)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY unnest({'a': 1, 'b': 2});` |
 | `unnest over STRUCT(a INTEGER[2], b INTEGER[2])` | 1 | 1 | `SELECT id, UNNEST(i) FROM (VALUES (1, {'a': [1,2]::INT[2], 'b': [3, 4]::INT[2]}), (2, {'a': [5, NULL]::INT[2], 'b': [7, 8]::INT[2]}), (3, {'a': NULL::INT[2], 'b` |
 | `unnest over STRUCT(a VARCHAR)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY lower(unnest({'a': 'x'}));` |
@@ -141,7 +144,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=7718, of which 1229 were refused. 3139 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=7718, of which 1213 were refused. 3139 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

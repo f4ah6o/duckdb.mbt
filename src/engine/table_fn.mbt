@@ -1,0 +1,289 @@
+///|
+/// Names of a table function's output columns, following DuckDB 2.0.1.
+///
+/// An explicit column alias list wins positionally; then the table alias, which renames a
+/// SINGLE-column output (`FROM UNNEST([1, 2, 3]) t` reports column `t`); then the function's own
+/// name. A table alias cannot rename a multi-column output: measured on the oracle,
+/// `histogram_values(...) t` still reports `bin` and `count`, while `t(x, y)` renames both.
+fn table_fn_column_name(
+  base : String,
+  as_name : String?,
+  column_names : Array[String],
+) -> String {
+  if column_names.length() >= 1 {
+    return column_names[0]
+  }
+  match as_name {
+    Some(name) => name
+    None => base
+  }
+}
+
+///|
+/// The relation a FROM-clause table function produces, or an explicit refusal by name.
+///
+/// Each implemented function below is a row producer whose exact row set was measured against
+/// the pinned oracle (DuckDB 2.0.1). A function whose rows this engine cannot establish exactly
+/// is refused with the function IN its feature name, never approximated: a wrong row set is a
+/// wrong answer, and one wrong answer is worse than a named gap.
+fn table_fn_relation(
+  db : Database,
+  name : String,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+  as_name : String?,
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  match name {
+    "unnest" => unnest_table_relation(args, as_name, column_names)
+    "histogram_values" =>
+      histogram_values_relation(db, args, named, column_names)
+    _ => raise refuse_table_fn(name)
+  }
+}
+
+///|
+/// A structured refusal for a table function this engine does not implement exactly.
+fn refuse_table_fn(name : String) -> EngineError {
+  match name {
+    "test_all_types" =>
+      EngineError::NotSupported(
+        feature="table function in FROM: test_all_types()",
+        detail="the fixture has 59 columns including ENUM, UNION, GEOMETRY and TUPLE, and this engine has no types for them; a table without those columns would not be DuckDB's test_all_types and would answer a different question",
+      )
+    "test_vector_types" =>
+      EngineError::NotSupported(
+        feature="table function in FROM: test_vector_types()",
+        detail="its rows are DuckDB's internal vector-layout test data -- constant, dictionary and sequence vector payloads over the requested type -- so the row values are an artifact of DuckDB's execution engine rather than a defined table this engine can reproduce",
+      )
+    "duckdb_sequences" =>
+      EngineError::NotSupported(
+        feature="table function in FROM: duckdb_sequences()",
+        detail="the view exposes catalog allocations this engine cannot reproduce (database_oid, schema_oid, sequence_oid) beside the canonical CREATE SEQUENCE text; answering those ids with this engine's own numbers would be a plausible wrong row set",
+      )
+    "repeat" =>
+      EngineError::NotSupported(
+        feature="table function in FROM: repeat()",
+        detail="DuckDB's table-function overload of repeat() produces one row per copy and names its column after the evaluated first argument; only the scalar repeat() is implemented here, so the table form is refused rather than guessed at",
+      )
+    _ =>
+      EngineError::NotSupported(
+        feature="table function in FROM: " + name + "()",
+        detail="this engine has no exact row producer for this table function; implemented here: generate_series(), unnest() and histogram_values() (equi-width only)",
+      )
+  }
+}
+
+///|
+/// `FROM UNNEST(expr)`: one row per element of the LIST or fixed-size ARRAY, in element order.
+///
+/// Measured on 2.0.1: a NULL list and an empty list both produce zero rows but keep the element
+/// type, a NULL element stays a NULL row, and an argument that is not a list or array is a
+/// BINDER error ("UNNEST requires a single list or array as input") -- a rejection, not a
+/// missing feature. The operand is evaluated against an empty scope, which is what makes
+/// `FROM UNNEST(l)` alongside another source uncorrelated: DuckDB would read the other
+/// source's column and this engine refuses the LATERAL form at parse time.
+fn unnest_table_relation(
+  args : Array[Expr],
+  as_name : String?,
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  if args.length() != 1 {
+    raise EngineError::Binder(
+      message="UNNEST requires a single list or array as input",
+    )
+  }
+  let column = eval_expr(Relation::unit(1), args[0])
+  let element = match column.logical_type {
+    List(inner) => inner
+    Array(inner, _) => inner
+    _ =>
+      raise EngineError::Binder(
+        message="UNNEST requires a single list or array as input",
+      )
+  }
+  let values : Array[Scalar] = match column.value_at(0) {
+    List(elements) => elements
+    // A NULL list has no rows but still has a schema, which is why the element type comes from
+    // the declared type rather than from a value.
+    _ => []
+  }
+  {
+    names: [table_fn_column_name("unnest", as_name, column_names)],
+    types: [element],
+    columns: [column_from_scalars(element, values)],
+    row_count: values.length(),
+  }
+}
+
+///|
+/// `FROM histogram_values(tbl, expr [, bin_count := n] [, technique := 'equi-width'])`: one row
+/// per equi-width bin, holding the bin's upper boundary and the number of values in it.
+///
+/// Measured on 2.0.1 against a table holding 42 and 84: `histogram_values(t, i, bin_count := 2)`
+/// answers (60, 1), (80, 0), (100, 1). The boundaries are exactly `equi_width_bins(min, max, n,
+/// true)` -- the function this engine already ports from DuckDB's binning.cpp -- and a value is
+/// counted in the first bin whose boundary is >= it, which makes each bin (previous, boundary].
+/// NULLs are ignored, and a column with no non-NULL value produces no rows.
+///
+/// Only the equi-width technique is implemented. DuckDB's other techniques (equi-height,
+/// sample) and its special bins for BOOLEAN and LIST are refused by name instead of being
+/// answered with equi-width bins.
+fn histogram_values_relation(
+  db : Database,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  if args.length() != 2 {
+    raise EngineError::Binder(
+      message="histogram_values() takes a table and a column: histogram_values(tbl, column [, bin_count := n])",
+    )
+  }
+  let table_name = match args[0] {
+    Column(name~, qualifier=None) => name
+    _ =>
+      raise EngineError::NotSupported(
+        feature="table function in FROM: histogram_values()",
+        detail="the first argument must be a table name",
+      )
+  }
+  // DuckDB's defaults, measured on 2.0.1: 10 bins and the `equi-width` technique.
+  let mut bin_count = 10L
+  let mut technique = "equi-width"
+  for pair in named {
+    let (key, value) = pair
+    match key {
+      "bin_count" =>
+        bin_count = match folded_int_literal(value) {
+          Some(count) => count
+          None =>
+            raise EngineError::Binder(
+              message="histogram_values() bin_count must be an integer constant",
+            )
+        }
+      "technique" =>
+        technique = match value {
+          Literal(value=String(label), ..) => label.to_lower()
+          _ =>
+            raise EngineError::Binder(
+              message="histogram_values() technique must be a string constant",
+            )
+        }
+      other =>
+        raise EngineError::Binder(
+          message="histogram_values() does not support the named argument '" +
+            other +
+            "'",
+        )
+    }
+  }
+  if technique != "equi-width" {
+    raise EngineError::NotSupported(
+      feature="table function in FROM: histogram_values() with technique '" +
+        technique +
+        "'",
+      detail="only equi-width bins are ported; DuckDB's equi-height and sample techniques need their own bin rule",
+    )
+  }
+  let table = match db.find_table(table_name) {
+    Some(found) => found
+    None =>
+      raise EngineError::Catalog(
+        message="table '" + table_name + "' does not exist",
+      )
+  }
+  let relation = materialise_source(SourceTable(table), 2147483647)
+  let column = eval_expr(relation, args[1])
+  let column_type = column.logical_type
+  // The element type follows equi_width_bins: the maximum argument's type. A VARCHAR column is
+  // a BINDER error there too ("Unsupported type \"VARCHAR\" for equi_width_bins"), which is the
+  // rejection DuckDB answers, so it is kept as one.
+  let element = equi_width_bins_element_type(column_type, column_type) catch {
+    error =>
+      match error {
+        EngineError::Binder(..) => raise error
+        _ =>
+          raise EngineError::NotSupported(
+            feature="table function in FROM: histogram_values() over " +
+              column_type.sql_name(),
+            detail="DuckDB's histogram has a per-type bin rule for this type (booleans keep the value, lists keep the list, ...) that this engine does not implement; only the equi-width numeric, DATE and TIMESTAMP bins are ported",
+          )
+      }
+  }
+  let names : Array[String] = [
+    if column_names.length() >= 1 {
+      column_names[0]
+    } else {
+      "bin"
+    },
+    if column_names.length() >= 2 {
+      column_names[1]
+    } else {
+      "count"
+    },
+  ]
+  let values : Array[Scalar] = []
+  for i = 0; i < column.row_count(); i = i + 1 {
+    let value = column.value_at(i)
+    if !value.is_null() {
+      values.push(value)
+    }
+  }
+  if values.length() == 0 {
+    return {
+      names,
+      types: [element, BigInt],
+      columns: [Column::nulls(element, 0), Column::nulls(BigInt, 0)],
+      row_count: 0,
+    }
+  }
+  let mut minimum = values[0]
+  let mut maximum = values[0]
+  for i = 1; i < values.length(); i = i + 1 {
+    if compare_scalars(values[i], minimum) < 0 {
+      minimum = values[i]
+    }
+    if compare_scalars(values[i], maximum) > 0 {
+      maximum = values[i]
+    }
+  }
+  let boundaries = match
+    equi_width_bins_apply(element, [
+      minimum,
+      maximum,
+      Scalar::Int(bin_count),
+      Scalar::Bool(true),
+    ]) {
+    List(items) => items
+    _ =>
+      raise EngineError::Internal(
+        message="equi_width_bins did not return a LIST",
+      )
+  }
+  let counts : Array[Scalar] = []
+  let mut previous : Scalar? = None
+  for boundary in boundaries {
+    let mut count = 0L
+    for value in values {
+      let above_previous = match previous {
+        Some(lower) => compare_scalars(value, lower) > 0
+        None => true
+      }
+      if above_previous && compare_scalars(value, boundary) <= 0 {
+        count = count + 1
+      }
+    }
+    counts.push(Scalar::Int(count))
+    previous = Some(boundary)
+  }
+  {
+    names,
+    types: [element, BigInt],
+    columns: [
+      column_from_scalars(element, boundaries),
+      column_from_scalars(BigInt, counts),
+    ],
+    row_count: boundaries.length(),
+  }
+}
