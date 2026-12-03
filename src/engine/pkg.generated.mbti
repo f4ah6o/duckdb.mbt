@@ -366,6 +366,8 @@ pub(all) struct Database {
   mut default_order_descending : Bool
   mut max_expression_depth : Int32
   mut prepared : Array[PreparedStatement]
+  mut recursive_frames : Array[(String, Relation)]
+  mut macros : Array[Macro]
 }
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
@@ -437,6 +439,8 @@ pub(all) enum FromSource {
   SubqueryRef(query~ : SelectStmt, as_name~ : String?, column_names~ : Array[String])
   CrossRef(items~ : Array[FromSource])
   JoinRef(base~ : FromSource, clauses~ : Array[JoinClause])
+  RecursiveCteRef(name~ : String, columns~ : Array[String], seed~ : SelectStmt, step~ : SelectStmt, all~ : Bool, as_name~ : String?, column_names~ : Array[String])
+  RecursiveStepRef(name~ : String, as_name~ : String?, column_names~ : Array[String])
 }
 
 #derive(Eq)
@@ -484,6 +488,7 @@ pub(all) enum LogicalPlan {
   PWindow(LogicalPlan, Array[WindowSpec])
   PSort(LogicalPlan, Array[PlanSortKey])
   PLimit(LogicalPlan, Int32, Int32)
+  PLimitPercent(LogicalPlan, Double, Int32)
   PSetOp(LogicalPlan, LogicalPlan, SetOpKind)
 }
 pub fn LogicalPlan::describe(Self) -> String
@@ -537,6 +542,13 @@ pub fn LogicalType::nested_name(Self) -> String
 pub fn LogicalType::numeric_rank(Self) -> Int32
 pub fn LogicalType::sql_name(Self) -> String
 
+pub(all) struct Macro {
+  name : String
+  params : Array[String]
+  body : String
+  is_table : Bool
+}
+
 pub(all) struct OrderAll {
   descending : Bool
   nulls_first : Bool?
@@ -566,6 +578,8 @@ pub(all) struct Parser {
   default_order_descending : Bool
   max_expression_depth : Int32
   expr_nesting : @ref.Ref[Int32]
+  recursive_scope : Array[String]
+  mut recursive_refs : Int32
 }
 
 pub(all) enum PhysicalPlan {
@@ -578,6 +592,7 @@ pub(all) enum PhysicalPlan {
   PhysicalWindow(PhysicalPlan, Array[WindowSpec])
   PhysicalMergeSort(PhysicalPlan, Array[PlanSortKey])
   PhysicalLimit(PhysicalPlan, Int32, Int32)
+  PhysicalLimitPercent(PhysicalPlan, Double, Int32)
   PhysicalSetOp(PhysicalPlan, PhysicalPlan, SetOpKind)
 }
 pub fn PhysicalPlan::describe(Self) -> String
@@ -687,6 +702,7 @@ pub(all) struct SelectStmt {
   group_by : Array[Expr]
   group_by_all : Bool
   limit : Expr?
+  limit_percent : Bool
   offset : Expr?
   set_ops : Array[SetOp]
 }
@@ -740,6 +756,7 @@ pub(all) enum Statement {
   Set(name~ : String, value~ : Expr)
   Pragma(name~ : String, value~ : Expr?)
   Reset(name~ : String)
+  CreateMacro(name~ : String, params~ : Array[String], body~ : String, is_table~ : Bool, or_replace~ : Bool)
 }
 
 #derive(Eq, @debug.Debug)

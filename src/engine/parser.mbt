@@ -59,6 +59,17 @@ pub(all) struct Parser {
   /// enclosing expression, so this counts SUBQUERY nesting too -- which the finished expression
   /// tree cannot, because a subquery is carried as its own source text.
   expr_nesting : Ref[Int32]
+  /// The names whose own CTE body may reference them, innermost last.
+  ///
+  /// A `WITH RECURSIVE` body is the one place a CTE name is visible inside its own definition.
+  /// The reference is parsed as `RecursiveStepRef` rather than substituted, because substituting
+  /// the body into itself is an infinite expansion; the executor binds it to the working table.
+  recursive_scope : Array[String]
+  /// How many FROM items were resolved to such a reference so far.
+  ///
+  /// The count is how the CTE parser decides whether the body it just parsed is recursive at
+  /// all: `WITH RECURSIVE x AS (SELECT 1)` is legal and simply not recursive.
+  mut recursive_refs : Int32
 }
 
 ///|
@@ -81,6 +92,8 @@ fn Parser::new(
     cte_refs: 0,
     unpack_star_ok: Ref(false),
     chars,
+    recursive_scope: [],
+    recursive_refs: 0,
   }
 }
 
@@ -147,6 +160,15 @@ fn Parser::at_keyword(self : Parser, word : String) -> Bool {
   match self.upper_keyword() {
     Some(w) => w == word
     None => false
+  }
+}
+
+///|
+/// Whether the token `n` ahead is this keyword, without consuming anything.
+fn Parser::at_keyword_at(self : Parser, n : Int32, word : String) -> Bool {
+  match self.peek_at(n).kind {
+    Ident(name) => name.to_lower() == word
+    _ => false
   }
 }
 
@@ -438,6 +460,7 @@ fn values_as_select(p : Parser) -> SelectStmt {
     group_by: [],
     group_by_all: false,
     limit: None,
+    limit_percent: false,
     offset: None,
     set_ops: [],
   }
@@ -470,17 +493,12 @@ fn parse_query(p : Parser) -> SelectStmt {
 /// over the sources it names, so both spellings return the same rows.
 fn parse_with_query(p : Parser) -> SelectStmt {
   p.expect_keyword("with")
-  if p.at_keyword("recursive") {
-    p.fail(
-      EngineError::NotSupported(
-        feature="WITH RECURSIVE",
-        detail="a recursive CTE needs a fixpoint iteration operator, which the executor does not have",
-      ),
-    )
-    return empty_select()
-  }
+  // `RECURSIVE` only LICENSES a self-reference; a body that does not use one is an ordinary CTE,
+  // which is DuckDB's rule too. The reference itself is parsed as `RecursiveStepRef` while the
+  // body is in scope, and the executor evaluates the fixpoint.
+  let recursive = p.eat_keyword("recursive")
   let base = p.ctes.length()
-  let query = parse_with_body(p)
+  let query = parse_with_body(p, recursive)
   while p.ctes.length() > base {
     ignore(p.ctes.pop())
   }
@@ -489,7 +507,7 @@ fn parse_with_query(p : Parser) -> SelectStmt {
 
 ///|
 /// The CTE list plus the query it introduces.
-fn parse_with_body(p : Parser) -> SelectStmt {
+fn parse_with_body(p : Parser, recursive : Bool) -> SelectStmt {
   while !p.failed() {
     let name = match p.peek().kind {
       Ident(word) => {
@@ -518,9 +536,35 @@ fn parse_with_body(p : Parser) -> SelectStmt {
       ignore(p.eat_keyword("materialized"))
     }
     p.expect_kind(LParen, "(")
+    let refs_before = p.recursive_refs
+    if recursive {
+      p.recursive_scope.push(name)
+    }
     let body = parse_query(p)
+    if recursive {
+      ignore(p.recursive_scope.pop())
+    }
     p.expect_kind(RParen, ")")
-    p.ctes.push((name, body, columns))
+    // A body that referenced ITS OWN name is the recursive form and is stored as a fixpoint
+    // definition. The reference site still substitutes the CTE into the FROM clause, so the
+    // main query reads the recursion as an ordinary derived table.
+    if recursive && p.recursive_refs > refs_before {
+      match recursive_cte_terms(body) {
+        Some((seed, step, all)) =>
+          p.ctes.push(
+            (name, recursive_cte_body(name, columns, seed, step, all), columns),
+          )
+        None =>
+          p.fail(
+            EngineError::NotSupported(
+              feature="WITH RECURSIVE body that is not <seed> UNION [ALL] <step>",
+              detail="a recursive CTE here must be exactly one UNION or UNION ALL of an anchor term and a recursive term; the executor has no fixpoint rule for any other shape",
+            ),
+          )
+      }
+    } else {
+      p.ctes.push((name, body, columns))
+    }
     if !p.eat_kind(Comma) {
       break
     }
@@ -543,6 +587,83 @@ fn parse_with_body(p : Parser) -> SelectStmt {
 }
 
 ///|
+/// The two terms of a recursive CTE, with its duplicate rule, when the body has the only shape
+/// the fixpoint implements: `<one SELECT body> UNION [ALL] <one SELECT body>`.
+///
+/// Every other shape -- no union at all, EXCEPT/INTERSECT, more than one term, or an ORDER BY /
+/// LIMIT / DISTINCT on the combined body -- is answered with None so the caller can refuse it by
+/// name. Accepting a shape the executor does not implement would mean answering a different
+/// question than the SQL asks, and refusing it as a parse error would hide a real gap.
+fn recursive_cte_terms(body : SelectStmt) -> (SelectStmt, SelectStmt, Bool)? {
+  if body.set_ops.length() != 1 {
+    return None
+  }
+  let term = body.set_ops[0]
+  let all = match term.kind {
+    UnionAll => true
+    Union => false
+    _ => return None
+  }
+  if body.distinct ||
+    body.order_by.length() > 0 ||
+    body.order_by_all is Some(_) ||
+    body.limit is Some(_) ||
+    body.offset is Some(_) ||
+    term.query.set_ops.length() > 0 {
+    return None
+  }
+  let seed : SelectStmt = {
+    distinct: body.distinct,
+    items: body.items,
+    from: body.from,
+    where_: body.where_,
+    having: body.having,
+    order_by: [],
+    order_by_all: None,
+    group_by: body.group_by,
+    group_by_all: body.group_by_all,
+    limit: None,
+    limit_percent: false,
+    offset: None,
+    set_ops: [],
+  }
+  Some((seed, term.query, all))
+}
+
+///|
+/// The query a recursive CTE's name substitutes to: `SELECT * FROM <the fixpoint>`.
+///
+/// Substitution is how every CTE reaches its reference sites, so the recursion is expressed as
+/// an ordinary FROM source. Evaluating it once per reference is what the existing substitution
+/// already promises (a CTE body here is a pure query), and the fixpoint is deterministic, so a
+/// second reference computes the same rows.
+fn recursive_cte_body(
+  name : String,
+  columns : Array[String],
+  seed : SelectStmt,
+  step : SelectStmt,
+  all : Bool,
+) -> SelectStmt {
+  {
+    distinct: false,
+    items: [Star],
+    from: Some(
+      RecursiveCteRef(name~, columns~, seed~, step~, all~, as_name=None, column_names=[]),
+    ),
+    where_: None,
+    having: None,
+    order_by: [],
+    order_by_all: None,
+    group_by: [],
+    group_by_all: false,
+    limit: None,
+    limit_percent: false,
+    offset: None,
+    set_ops: [],
+  }
+}
+
+///|
 /// An empty SELECT, used as the placeholder wherever a parse has already failed.
 fn empty_select() -> SelectStmt {
   {
@@ -556,6 +677,7 @@ fn empty_select() -> SelectStmt {
     group_by: [],
     group_by_all: false,
     limit: None,
+    limit_percent: false,
     offset: None,
     set_ops: [],
   }
@@ -573,12 +695,18 @@ fn parse_statement(p : Parser) -> Statement {
     // statement that reaches the executor is an ordinary SELECT.
     Select(parse_with_query(p))
   } else if p.at_keyword("create") {
-    // `CREATE TABLE` and `CREATE SEQUENCE` share a prefix; the next token decides which
-    // grammar applies.
-    let is_sequence = match p.peek_at(1).kind {
-      Ident(word) => word.to_lower() == "sequence"
-      _ => false
+    // `CREATE [OR REPLACE] [TEMP] MACRO` writes up to three words before the object kind, so the
+    // kind is found by skipping those modifiers rather than by looking at one fixed position.
+    let kind_index = match p.skip_create_modifiers() {
+      Some(index) => index
+      None => 1
     }
+    let kind_word = match p.peek_at(kind_index).kind {
+      Ident(word) => word.to_lower()
+      _ => ""
+    }
+    let is_sequence = kind_word == "sequence"
+    let is_macro = kind_word == "macro"
     let is_user_type = match p.peek_at(1).kind {
       Ident(word) => word.to_lower() == "type" || word.to_lower() == "domain"
       _ => false
@@ -599,6 +727,8 @@ fn parse_statement(p : Parser) -> Statement {
       parse_create_table(p)
     } else if is_sequence {
       parse_create_sequence(p)
+    } else if is_macro {
+      parse_create_macro(p)
     } else {
       parse_create_table(p)
     }
@@ -687,11 +817,22 @@ fn parse_select(p : Parser) -> SelectStmt {
   } else {
     ([], None)
   }
+  let mut limit_percent = false
   let limit = if p.eat_keyword("limit") {
-    // A trailing `%` makes this a PERCENTAGE limit, which this engine does not implement. Checked
-    // before the expression is parsed, because the expression grammar would read the marker as a
-    // modulo operator and then fail on the missing operand.
-    refuse_percent_limit(p)
+    // A trailing `%` makes this a PERCENTAGE limit: `floor(input rows * percent / 100)`, refused
+    // above 100%. The marker is recognised BEFORE the expression is parsed, because the expression
+    // grammar reads `%` as the modulo operator and would then fail on the missing right operand.
+    // The token is REMOVED from the stream rather than special-cased in the expression grammar:
+    // it is the last token of the clause by construction (see `trailing_percent_index`), so
+    // dropping it leaves a well-formed `<expr>` followed by `OFFSET`/`)`/`;` and an ordinary
+    // modulo (`LIMIT 10 % 3`) is untouched because its last token is the `3`.
+    match trailing_percent_index(p) {
+      Some(index) => {
+        limit_percent = true
+        ignore(p.tokens.remove(index))
+      }
+      None => ()
+    }
     Some(parse_expr(p))
   } else {
     None
@@ -708,32 +849,31 @@ fn parse_select(p : Parser) -> SelectStmt {
     group_by: body.group_by,
     group_by_all: body.group_by_all,
     limit,
+    limit_percent,
     offset,
     set_ops,
   }
 }
 
 ///|
-/// Refuse DuckDB's `LIMIT <expr> %` (a PERCENTAGE limit) BY NAME, before the expression is
-/// parsed.
+/// The token index of the trailing `%` of `LIMIT <expr> %`, or None.
 ///
 /// The marker is the LAST token of the LIMIT clause; a `%` anywhere else in the clause is the
-/// modulo operator (`LIMIT 10 % 3` is 1), so the check is a bounded scan of the clause and not a
+/// modulo operator (`LIMIT 10 % 3` is 1), so this is a bounded scan of the clause rather than a
 /// change to the expression grammar. Measured on 2.0.1: `SELECT * FROM range(10) LIMIT 20 %`
-/// keeps `floor(10 * 20 / 100)` = 2 rows, `LIMIT 0 %` keeps none, and a percentage above 100 is
-/// "Out of Range Error: Limit percent out of range, should be between 0% and 100%".
+/// keeps `floor(10 * 20 / 100)` = 2 rows, `LIMIT 0 %` keeps none, and a percentage outside
+/// 0..100 is "Out of Range Error: Limit percent out of range, should be between 0% and 100%".
 ///
-/// A named refusal rather than a parse error: the construct exists in the oracle, and a parse
-/// error on a `statement ok` step that uses it would be scored as a mismatch instead of a named
-/// gap. Refusing it is also what keeps the parameter layer from answering the percent form with
-/// a plain row count.
-fn refuse_percent_limit(p : Parser) -> Unit {
+/// The scan stops at the end of the clause: a comma or an unbalanced closing bracket at depth 0,
+/// the end of the statement, or a keyword that introduces the next clause.
+fn trailing_percent_index(p : Parser) -> Int32? {
   if p.failed() {
-    return
+    return None
   }
   let mut index = p.pos.val
   let mut depth = 0
   let mut last_is_percent = false
+  let mut percent_at : Int32? = None
   while index < p.tokens.length() {
     let token = p.tokens[index]
     let mut stop = false
@@ -770,16 +910,10 @@ fn refuse_percent_limit(p : Parser) -> Unit {
     if stop {
       break
     }
+    percent_at = if last_is_percent { Some(index) } else { None }
     index = index + 1
   }
-  if last_is_percent {
-    p.fail(
-      EngineError::NotSupported(
-        feature="statement: LIMIT <expr> %",
-        detail="DuckDB reads a trailing % in a LIMIT clause as a percentage limit -- floor(input rows * percent / 100), refused above 100% -- while this engine implements LIMIT as a row count only; the percentage form is refused rather than approximated",
-      ),
-    )
-  }
+  percent_at
 }
 
 ///|
@@ -822,6 +956,7 @@ fn parse_intersect_chain(p : Parser) -> SelectStmt {
       group_by: first.group_by,
       group_by_all: first.group_by_all,
       limit: None,
+      limit_percent: false,
       offset: None,
       set_ops: ops,
     }
@@ -863,6 +998,7 @@ fn parse_select_core(p : Parser) -> SelectStmt {
     group_by,
     group_by_all,
     limit: None,
+    limit_percent: false,
     offset: None,
     set_ops: [],
   }
@@ -1201,6 +1337,94 @@ fn parse_join_clause(p : Parser) -> JoinClause {
 }
 
 ///|
+
+///|
+/// Skip `OR REPLACE`, `TEMP` and `TEMPORARY` after `CREATE` and report the index of the object
+/// kind that follows.
+///
+/// `CREATE MACRO` is the reason: it is the one CREATE that writes modifiers, and looking at a
+/// fixed offset would report `CREATE OR REPLACE MACRO` as `expected TABLE`.
+fn Parser::skip_create_modifiers(self : Parser) -> Int32? {
+  let mut index = 1
+  if self.at_keyword_at(index, "or") {
+    if self.at_keyword_at(index + 1, "replace") {
+      index = index + 2
+    }
+  }
+  if self.at_keyword_at(index, "temp") || self.at_keyword_at(index, "temporary") {
+    index = index + 1
+  }
+  Some(index)
+}
+
+///|
+/// `CREATE [OR REPLACE] [TEMP] MACRO <name>[(<params>)] AS [TABLE] <body>`.
+///
+/// The body is recorded as its own source TEXT rather than as a parsed node, which is what makes
+/// macro expansion exact: the body is re-read with the argument expressions substituted into
+/// the parameter positions, so a parameter written inside a subquery -- `AS (SELECT f(x))` --
+/// is substituted by the same rule as one written in the top-level expression. The parse here
+/// is still performed, so a body this grammar cannot read is reported at the CREATE (with the
+/// statement's own offsets) instead of at the first reference.
+fn parse_create_macro(p : Parser) -> Statement {
+  p.expect_keyword("create")
+  let mut or_replace = false
+  if p.at_keyword("or") {
+    ignore(p.bump())
+    p.expect_keyword("replace")
+    or_replace = true
+  }
+  if p.at_keyword("temp") || p.at_keyword("temporary") {
+    ignore(p.bump())
+  }
+  p.expect_keyword("macro")
+  let name = match p.peek().kind {
+    Ident(word) => {
+      ignore(p.bump())
+      word
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected a macro name", p.peek().offset))
+      ""
+    }
+  }
+  let params : Array[String] = []
+  if p.at_kind(LParen) {
+    ignore(p.bump())
+    while !p.failed() && !p.at_kind(RParen) {
+      match p.peek().kind {
+        Ident(parameter) => {
+          ignore(p.bump())
+          params.push(parameter)
+        }
+        _ =>
+          p.fail(
+            EngineError::parse_at(
+              "expected a macro parameter name",
+              p.peek().offset,
+            ),
+          )
+      }
+      if !p.eat_kind(Comma) {
+        break
+      }
+    }
+    p.expect_kind(RParen, ")")
+  }
+  p.expect_keyword("as")
+  let is_table = p.eat_keyword("table")
+  let start = p.peek().offset
+  if is_table {
+    ignore(parse_query(p))
+  } else {
+    ignore(parse_expr(p))
+  }
+  let end = p.peek().offset
+  let body = slice_chars(p.chars, start, end)
+  CreateMacro(name~, params~, body~, is_table~, or_replace~)
+}
+
+///|
 /// The CTE in scope with this name, innermost first, with the column names it declares.
 fn Parser::cte_body(
   self : Parser,
@@ -1215,6 +1439,19 @@ fn Parser::cte_body(
     index = index - 1
   }
   None
+}
+
+///|
+/// Whether a word can spell a join: the operator itself, a join type, or `OUTER`.
+/// Whether `name` is the CTE whose own body is being parsed (a `WITH RECURSIVE` body).
+fn Parser::in_recursive_scope(self : Parser, name : String) -> Bool {
+  let lower = name.to_lower()
+  for candidate in self.recursive_scope {
+    if candidate.to_lower() == lower {
+      return true
+    }
+  }
+  false
 }
 
 ///|
@@ -1317,38 +1554,52 @@ fn parse_from_item(p : Parser) -> FromSource {
     match p.peek().kind {
       Ident(name) => {
         ignore(p.bump())
-        match p.cte_body(name) {
-          // A CTE shadows a table of the same name, which is DuckDB's resolution order. Its own
-          // column list renames the body's output; a column list on the reference renames it too.
-          Some((body, cte_columns)) => {
-            p.cte_refs = p.cte_refs + 1
-            let as_name = parse_from_alias(p)
-            let own = parse_optional_column_list(p)
-            let column_names = if own.length() > 0 { own } else { cte_columns }
-            SubqueryRef(query=body, as_name~, column_names~)
-          }
-          None =>
-            // `range(n)` / `range(start, stop[, step])` is desugared into a VALUES source with one
-            // column. Upstream's files use it inside CREATE TABLE AS SELECT and INSERT ... SELECT,
-            // where a setup step failing makes the harness skip every remaining step in the file.
-            if p.at_kind(LParen) {
-              if name.to_lower() == "range" {
-                parse_range_ref(p)
-              } else if name.to_lower() == "generate_series" {
-                parse_generate_series_ref(p)
-              } else {
-                // Every other table function in FROM position. `UNNEST`, `generate_series`,
-                // `test_all_types()` and the rest are real FROM sources with their own row shapes,
-                // not tables, so leaving the parenthesis as trailing input would report one missing
-                // feature as a dozen unrelated syntax errors. The CALL is parsed here and the
-                // row producer is decided in the planner, where a function this engine cannot
-                // reproduce exactly is refused by name.
-                parse_table_fn_ref(p, name)
-              }
-            } else {
+        // A recursive CTE's own body is the one place its name is visible inside its own
+        // definition. The reference stays a marker: substituting the body into itself would
+        // expand forever, and the executor is what binds it to the working table.
+        if p.in_recursive_scope(name) {
+          p.recursive_refs = p.recursive_refs + 1
+          let as_name = parse_from_alias(p)
+          let column_names = parse_optional_column_list(p)
+          RecursiveStepRef(name~, as_name~, column_names~)
+        } else {
+          match p.cte_body(name) {
+            // A CTE shadows a table of the same name, which is DuckDB's resolution order. Its own
+            // column list renames the body's output; a column list on the reference renames it too.
+            Some((body, cte_columns)) => {
+              p.cte_refs = p.cte_refs + 1
               let as_name = parse_from_alias(p)
-              TableRef(name~, as_name~)
+              let own = parse_optional_column_list(p)
+              let column_names = if own.length() > 0 {
+                own
+              } else {
+                cte_columns
+              }
+              SubqueryRef(query=body, as_name~, column_names~)
             }
+            None =>
+              // `range(n)` / `range(start, stop[, step])` is desugared into a VALUES source with one
+              // column. Upstream's files use it inside CREATE TABLE AS SELECT and INSERT ... SELECT,
+              // where a setup step failing makes the harness skip every remaining step in the file.
+              if p.at_kind(LParen) {
+                if name.to_lower() == "range" {
+                  parse_range_ref(p)
+                } else if name.to_lower() == "generate_series" {
+                  parse_generate_series_ref(p)
+                } else {
+                  // Every other table function in FROM position. `UNNEST`, `generate_series`,
+                  // `test_all_types()` and the rest are real FROM sources with their own row shapes,
+                  // not tables, so leaving the parenthesis as trailing input would report one missing
+                  // feature as a dozen unrelated syntax errors. The CALL is parsed here and the
+                  // row producer is decided in the planner, where a function this engine cannot
+                  // reproduce exactly is refused by name.
+                  parse_table_fn_ref(p, name)
+                }
+              } else {
+                let as_name = parse_from_alias(p)
+                TableRef(name~, as_name~)
+              }
+          }
         }
       }
       _ => {

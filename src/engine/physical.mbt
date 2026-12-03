@@ -36,6 +36,14 @@ pub(all) enum PhysicalPlan {
   PhysicalMergeSort(PhysicalPlan, Array[PlanSortKey])
   /// OFFSET then LIMIT over sliced columns.
   PhysicalLimit(PhysicalPlan, Int32, Int32)
+  /// OFFSET then a PERCENTAGE limit over sliced columns. See `PLimitPercent`.
+  ///
+  /// Not folded into `PhysicalLimit`: that operator's count is a constant, and the whole
+  /// reason this one exists is that its count is `floor(input rows * percent / 100)`, which
+  /// needs the input. It also cannot use the bounded-execution shortcut the constant form uses,
+  /// because the percentage is of the TOTAL row count: truncating the input to a budget would
+  /// take a percentage of the wrong number.
+  PhysicalLimitPercent(PhysicalPlan, Double, Int32)
   /// `UNION` / `UNION ALL`: concatenate, removing duplicate rows for UNION.
   ///
   /// This is a blocking operator: it needs both inputs before it can emit the first row for
@@ -64,6 +72,8 @@ pub fn compile_physical(plan : LogicalPlan) -> PhysicalPlan raise EngineError {
     PSort(input, keys) => PhysicalMergeSort(compile_physical(input), keys)
     PLimit(input, limit, offset) =>
       PhysicalLimit(compile_physical(input), limit, offset)
+    PLimitPercent(input, percent, offset) =>
+      PhysicalLimitPercent(compile_physical(input), percent, offset)
     PSetOp(left, right, kind) =>
       PhysicalSetOp(compile_physical(left), compile_physical(right), kind)
   }
@@ -153,6 +163,8 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
         row_count: count,
       }
     }
+    PhysicalLimitPercent(input, percent, offset) =>
+      percent_limit_slice(execute_physical_full(input), percent, offset)
     PhysicalSetOp(left, right, kind) =>
       execute_set_op(
         kind,
@@ -345,6 +357,14 @@ pub fn PhysicalPlan::describe(self : PhysicalPlan) -> String {
       ", " +
       input.describe() +
       ")"
+    PhysicalLimitPercent(input, percent, offset) =>
+      "LimitPercent(" +
+      percent.to_string() +
+      ", " +
+      offset.to_string() +
+      ", " +
+      input.describe() +
+      ")"
     PhysicalSetOp(left, right, kind) =>
       (match kind {
         Union => "SetOpUnion("
@@ -393,6 +413,11 @@ pub fn execute_physical_bounded(
         row_count: count,
       }
     }
+    // A percentage limit reads the WHOLE input: its count is a percentage of the total, so a
+    // budget-reduced input would take a percentage of a different number. The answer is exact,
+    // which is what the caller needs; it simply does not get to skip rows.
+    PhysicalLimitPercent(input, percent, offset) =>
+      percent_limit_slice(execute_physical_full(input), percent, offset)
     PhysicalProject(input, items) => {
       let rel = execute_physical_bounded(input, budget)
       let columns : Array[Column] = []
@@ -447,6 +472,7 @@ pub fn execute_physical_bounded(
 fn execute_physical_empty(plan : PhysicalPlan) -> Relation raise EngineError {
   match plan {
     PhysicalLimit(input, _, _) => execute_physical_empty(input)
+    PhysicalLimitPercent(input, _, _) => execute_physical_empty(input)
     PhysicalProject(input, items) => {
       ignore(execute_physical_empty(input))
       {
@@ -557,9 +583,52 @@ pub fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
       PhysicalMergeSort(optimize_physical(input), keys)
     PhysicalLimit(input, limit, offset) =>
       PhysicalLimit(optimize_physical(input), limit, offset)
+    PhysicalLimitPercent(input, percent, offset) =>
+      PhysicalLimitPercent(optimize_physical(input), percent, offset)
     PhysicalSetOp(left, right, kind) =>
       PhysicalSetOp(optimize_physical(left), optimize_physical(right), kind)
     PhysicalScan(source) => PhysicalScan(source)
+  }
+}
+
+///|
+/// The row count a percentage limit keeps: `floor(rows * percent / 100)`, clamped to `rows`.
+///
+/// The multiplication is done in DOUBLE, which is what the oracle does; a percentage that
+/// computes at or above the row count keeps every row, and a non-positive one keeps none.
+fn percent_row_count(rows : Int32, percent : Double) -> Int32 {
+  if percent <= 0.0 || rows <= 0 {
+    return 0
+  }
+  let raw = percent * rows.to_double() / 100.0
+  if raw >= rows.to_double() {
+    return rows
+  }
+  raw.to_int()
+}
+
+///|
+/// OFFSET then a percentage limit over a materialised relation.
+///
+/// The rule is the oracle's (measured on 2.0.1 over five rows): `LIMIT 20 %` keeps
+/// `floor(5 * 20 / 100)` = 1 row, `LIMIT 20 % OFFSET 1` keeps the second row -- the percentage
+/// is of the WHOLE input, and OFFSET then skips rows from that count rather than shrinking it --
+/// and `LIMIT 100 % OFFSET 1` keeps the last four. The count is clamped to the rows that remain,
+/// so an OFFSET past the end answers no rows instead of an error.
+fn percent_limit_slice(
+  rel : Relation,
+  percent : Double,
+  offset : Int32,
+) -> Relation {
+  let start = if offset > rel.row_count { rel.row_count } else { offset }
+  let available = rel.row_count - start
+  let count = percent_row_count(rel.row_count, percent)
+  let count = if count > available { available } else { count }
+  {
+    names: rel.names,
+    types: rel.types,
+    columns: rel.columns.map(fn(column) { column.slice(start, count) }),
+    row_count: count,
   }
 }
 

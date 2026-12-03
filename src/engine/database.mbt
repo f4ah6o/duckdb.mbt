@@ -89,6 +89,16 @@ pub(all) struct Database {
   /// Statements stored by `PREPARE`, in creation order. One name means one statement: a second
   /// PREPARE with the same name replaces the first (measured on 2.0.1).
   mut prepared : Array[PreparedStatement]
+  /// Working tables of the `WITH RECURSIVE` fixpoints being evaluated, innermost last.
+  ///
+  /// Execution state, not catalog: a recursive term references its own CTE, and the rows that
+  /// reference sees are the ones the PREVIOUS iteration produced. Carrying it here is what lets
+  /// the reference to a recursive CTE be an ordinary FROM source instead of a second binder.
+  mut recursive_frames : Array[(String, Relation)]
+  /// Macros created by `CREATE MACRO`, in creation order. One name means one macro: a second
+  /// plain CREATE of the same name is a Catalog Error, and `OR REPLACE` replaces it (measured
+  /// on 2.0.1).
+  mut macros : Array[Macro]
 }
 
 ///|
@@ -115,6 +125,8 @@ pub fn Database::new() -> Database {
     default_order_descending: false,
     max_expression_depth: 1000,
     prepared: [],
+    recursive_frames: [],
+    macros: [],
   }
 }
 
@@ -143,6 +155,8 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
     default_order_descending: false,
     max_expression_depth: 1000,
     prepared: [],
+    recursive_frames: [],
+    macros: [],
   }
 }
 
@@ -166,8 +180,159 @@ pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
     default_order_descending: self.default_order_descending,
     max_expression_depth: self.max_expression_depth,
     prepared: self.prepared,
+    recursive_frames: self.recursive_frames,
+    macros: self.macros,
   }
 }
+
+///|
+/// The working table of the recursive CTE being evaluated, innermost first.
+///
+/// A `WITH RECURSIVE` self-reference is not a table: it names the rows the previous iteration
+/// produced. Looking it up here is what keeps that reference an ordinary FROM source instead of
+/// a second binder, and the named refusal is what stops the same spelling outside a recursion
+/// from reading a stale or unrelated table.
+fn recursive_working_relation(
+  db : Database,
+  name : String,
+) -> Relation raise EngineError {
+  let target = name.to_lower()
+  let mut index = db.recursive_frames.length() - 1
+  while index >= 0 {
+    let (candidate, relation) = db.recursive_frames[index]
+    if candidate.to_lower() == target {
+      return relation
+    }
+    index = index - 1
+  }
+  raise EngineError::NotSupported(
+    feature="reference to a recursive CTE outside the definition being evaluated",
+    detail="a WITH RECURSIVE self-reference names the working table only while that CTE's recursive term runs; anywhere else it would name a table the statement never created",
+  )
+}
+
+///|
+/// Evaluate a `WITH RECURSIVE` fixpoint.
+///
+/// The rule is SQL's, and it is the reason a recursive CTE is not a UNION of two queries:
+/// `seed` runs once, then `step` runs REPEATEDLY, each time seeing only the rows the previous
+/// iteration produced. UNION ALL keeps every produced row and stops when an iteration produces
+/// none; UNION keeps only rows not produced before and stops when an iteration adds none. Both
+/// forms are measured against DuckDB 2.0.1 by the corpus's own recursion.
+///
+/// `run` is the route that evaluates one SELECT body, so the plan route and the AST-walking
+/// reference route each drive this same rule with their own executor; neither becomes the
+/// other's witness for the recursion itself.
+///
+/// Two bounds are named rather than silent. More than `recursive_row_bound` rows, or more than
+/// `recursive_iteration_bound` iterations, is refused by name: a recursion that needs them is a
+/// recursion whose termination rule this engine cannot honour, and answering a prefix of it
+/// would be a plausible wrong answer.
+fn run_recursive_cte(
+  db : Database,
+  name : String,
+  columns : Array[String],
+  seed : SelectStmt,
+  step : SelectStmt,
+  all : Bool,
+  run : (SelectStmt) -> Relation raise EngineError,
+) -> Relation raise EngineError {
+  let anchor = run(seed)
+  let width = anchor.names.length()
+  if width == 0 {
+    raise EngineError::Binder(
+      message="recursive CTE '" + name + "' returns no columns",
+    )
+  }
+  // The declared column list renames the seed's output, and those names are what the recursive
+  // term binds against -- `FROM r WHERE i < 20` reads column `i`, which only exists because the
+  // CTE declared it.
+  let anchor = derived_relation(anchor, None, columns)
+  let names = anchor.names
+  let mut types = anchor.types
+  let mut result = anchor
+  let mut working = anchor
+  let mut iterations = 0
+  while working.row_count > 0 {
+    iterations = iterations + 1
+    if iterations > recursive_iteration_bound {
+      raise EngineError::NotSupported(
+        feature="recursive CTE exceeding " +
+          recursive_iteration_bound.to_string() +
+          " iterations",
+        detail="the recursion has not reached a fixed point within this engine's iteration bound; a prefix of it would not be the answer the query asks for",
+      )
+    }
+    db.recursive_frames.push((name, working))
+    let outcome = Ok(run(step)) catch { error => Err(error) }
+    ignore(db.recursive_frames.pop())
+    let stepped = match outcome {
+      Ok(relation) => relation
+      Err(error) => raise error
+    }
+    if stepped.names.length() != width {
+      raise EngineError::Binder(
+        message="recursive CTE '" +
+          name +
+          "' terms return different numbers of columns: " +
+          width.to_string() +
+          " and " +
+          stepped.names.length().to_string(),
+      )
+    }
+    // The two terms share one column type per position, decided the way a UNION decides it. The
+    // working table is recast with the result, so a later iteration reads the same types the
+    // first one produced.
+    let unified : Array[LogicalType] = []
+    for c = 0; c < width; c = c + 1 {
+      unified.push(unify_setop_type(types[c], stepped.types[c]))
+    }
+    let mut changed = false
+    for c = 0; c < width; c = c + 1 {
+      if unified[c] != types[c] {
+        changed = true
+      }
+    }
+    if changed {
+      types = unified
+      result = cast_relation_to(result, types)
+      working = cast_relation_to(working, types)
+    }
+    let stepped = cast_relation_to(stepped, types)
+    // UNION ALL: every produced row is kept. UNION: only rows never produced before, and the
+    // deduplication IS the termination rule -- an iteration that adds nothing ends it.
+    let added = if all {
+      stepped
+    } else {
+      filter_distinct_rows(dedupe_relation(stepped), result, false)
+    }
+    if added.row_count == 0 {
+      break
+    }
+    result = concat_relations(result, added)
+    if result.row_count > recursive_row_bound {
+      raise EngineError::NotSupported(
+        feature="recursive CTE producing more than " +
+          recursive_row_bound.to_string() +
+          " rows",
+        detail="the recursion has not reached a fixed point within this engine's row bound; a prefix of it would not be the answer the query asks for",
+      )
+    }
+    // The working table is the CTE, not the recursive term's projection: its columns are named
+    // the way the CTE declared them, so the next iteration binds the same names the first one
+    // did. Without the rename the second iteration sees the step's own output names.
+    working = derived_relation(added, None, names)
+  }
+  result
+}
+
+///|
+/// The iteration bound of a recursive CTE. Reaching it is a named refusal, never a truncation.
+let recursive_iteration_bound : Int32 = 100000
+
+///|
+/// The row bound of a recursive CTE's accumulated result. Same rule as the iteration bound.
+let recursive_row_bound : Int32 = 1000000
 
 ///|
 /// Case-insensitive table lookup.
@@ -214,6 +379,10 @@ fn execute_ordinary_statement(
   db : Database,
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
+  // Macro calls are expanded BEFORE the statement is parsed: a macro stands in an expression or
+  // in FROM, and neither the grammar nor the binder knows about macros. The rewrite is textual
+  // (see `macro.mbt`), so it is done once, here, where the statement text still exists.
+  let sql = expand_macro_calls(db, sql) catch { error => return Err(error) }
   match
     parse_sql_with(
       sql,
@@ -239,6 +408,7 @@ pub fn Database::execute_reference(
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
   install_session_arithmetic(self)
+  let sql = expand_macro_calls(self, sql) catch { error => return Err(error) }
   match
     parse_sql_with(
       sql,
@@ -544,6 +714,21 @@ fn execute_statement(
         last_value: 0L,
         started: false,
       })
+      QueryOutput::empty()
+    }
+    CreateMacro(name~, params~, body~, is_table~, or_replace~) => {
+      let existing = find_macro(db, name) is Some(_)
+      if existing && !or_replace {
+        // Measured on 2.0.1: a second plain CREATE of the same name is a Catalog Error, and only
+        // OR REPLACE overwrites.
+        raise EngineError::Catalog(
+          message="Macro Function with name \"" + name + "\" already exists!",
+        )
+      }
+      if existing {
+        ignore(forget_macro(db, name))
+      }
+      db.macros.push({ name, params, body, is_table, })
       QueryOutput::empty()
     }
     Set(name~, value~) => {
@@ -1399,7 +1584,7 @@ fn execute_reference_relation(
     projected
   }
   let ordered = apply_order_by(deduplicated, order_by)
-  apply_limit(ordered, stmt.limit, stmt.offset)
+  apply_limit(ordered, stmt.limit, stmt.offset, percent=stmt.limit_percent)
 }
 
 ///|
@@ -1523,6 +1708,35 @@ fn build_source(
     Some(TableFnRef(name~, args~, named~, as_name~, column_names~)) => {
       let relation = table_fn_relation(
         db, name, args, named, as_name, column_names,
+      )
+      (relation, star_origins_for_width(relation.names.length(), as_name))
+    }
+    // `WITH RECURSIVE`: the fixpoint, materialised here. This route is the independent witness
+    // for the plan, so its recursive term runs through the AST walker rather than the plan.
+    Some(
+      RecursiveCteRef(
+        name~,
+        columns~,
+        seed~,
+        step~,
+        all~,
+        as_name~,
+        column_names~,
+      ),
+    ) => {
+      let relation = run_recursive_cte(db, name, columns, seed, step, all, fn(
+        query,
+      ) raise EngineError {
+        execute_reference_relation(db, resolve_sequences_in_select(db, query))
+      })
+      let relation = derived_relation(relation, as_name, column_names)
+      (relation, star_origins_for_width(relation.names.length(), as_name))
+    }
+    Some(RecursiveStepRef(name~, as_name~, column_names~)) => {
+      let relation = derived_relation(
+        recursive_working_relation(db, name),
+        as_name,
+        column_names,
       )
       (relation, star_origins_for_width(relation.names.length(), as_name))
     }
@@ -2095,13 +2309,24 @@ fn apply_limit(
   rel : Relation,
   limit : Expr?,
   offset : Expr?,
+  percent~ : Bool = false,
 ) -> Relation raise EngineError {
   let skip = match offset {
     Some(expr) => const_int(expr, "OFFSET", when_null=0)
     None => 0
   }
   let take = match limit {
-    Some(expr) => const_int(expr, "LIMIT", when_null=rel.row_count)
+    Some(expr) =>
+      if percent {
+        // Measured on 2.0.1: the percentage is of the WHOLE input and OFFSET skips rows from
+        // that count, so `LIMIT 20 % OFFSET 1` over five rows keeps row 2 rather than none.
+        match const_percent(expr) {
+          Some(value) => percent_row_count(rel.row_count, value)
+          None => rel.row_count
+        }
+      } else {
+        const_int(expr, "LIMIT", when_null=rel.row_count)
+      }
     None => rel.row_count
   }
   let start = if skip > rel.row_count { rel.row_count } else { skip }
@@ -2145,6 +2370,37 @@ fn const_int(
       }
     Null => when_null
     _ => raise EngineError::Binder(message=clause + " must be an integer")
+  }
+}
+
+///|
+/// Evaluate a PERCENTAGE LIMIT argument, which must be a constant in 0..100.
+///
+/// Measured on 2.0.1: the argument is cast to DOUBLE, so an integer, a DECIMAL and a VARCHAR
+/// spelling of the same number all work (`LIMIT '50' %` keeps half the rows), a NULL is not an
+/// error and means no restriction, and a value outside 0..100 is
+/// "Out of Range Error: Limit percent out of range, should be between 0% and 100%". A
+/// percentage that is not a constant is refused by name: the oracle requires one (a column
+/// reference is a Binder Error there), and a per-row percentage would make the clause mean
+/// something the engine cannot express.
+///
+/// The result is `None` for a NULL percentage and `Some(value)` otherwise; the CALLER decides
+/// what no-limit means for the clause it is evaluating. An out-of-range value is an
+/// InvalidInput rejection rather than a named refusal, because the oracle rejects it too.
+fn const_percent(expr : Expr) -> Double? raise EngineError {
+  let column = eval_expr(Relation::unit(1), expr)
+  let value = cast_scalar(column.value_at(0), column.logical_type, Double)
+  match value {
+    Double(percent) =>
+      if percent > 100.0 || percent < 0.0 {
+        raise EngineError::InvalidInput(
+          message="Limit percent out of range, should be between 0% and 100%",
+        )
+      } else {
+        Some(percent)
+      }
+    Null => None
+    _ => raise EngineError::Binder(message="LIMIT percentage must be a number")
   }
 }
 

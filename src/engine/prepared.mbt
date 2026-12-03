@@ -774,6 +774,10 @@ fn execute_stored(
   ) {
     "(" + args[number - 1] + ")"
   })
+  // A macro call in a prepared body is expanded here, after the EXECUTE arguments are in place:
+  // `PREPARE p AS SELECT m(?)` has no argument to substitute at PREPARE time, and DuckDB binds the
+  // macro when the statement runs.
+  let assembled = expand_macro_calls(db, assembled)
   let statement = match
     parse_sql_with(
       assembled,

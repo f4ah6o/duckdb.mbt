@@ -367,6 +367,7 @@ fn resolve_sequences_in_select(
     group_by,
     group_by_all: stmt.group_by_all,
     limit,
+    limit_percent: stmt.limit_percent,
     offset,
     set_ops,
   }
