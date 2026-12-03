@@ -1093,7 +1093,7 @@ pub fn cast_scalar(
       )
     // A STRUCT keeps its own field values; the identity cast is exact, and anything else would
     // have to align fields by name or convert every field, which this engine does not implement.
-    (Struct(_), Struct(_)) =>
+    (Struct(from_fields), Struct(to_fields)) =>
       // A struct cast is exact when it only RELABELS the value: the same fields in the same
       // order, and every field either already the target type or NULL. That is the case VALUES
       // unification produces -- ({'i': 2, 's': NULL}) in a column of STRUCT(i INTEGER,
@@ -1103,10 +1103,62 @@ pub fn cast_scalar(
       if type_cast_is_exact(from, target) {
         return value
       } else {
-        raise EngineError::NotSupported(
-          feature="CAST between STRUCT types",
-          detail="a struct cast is implemented only when every field is already the target type or NULL",
-        )
+        // DuckDB aligns struct fields BY NAME: the TARGET declares the result's field order, a
+        // source field the target does not name is DROPPED, and a target field the source does
+        // not have is NULL (measured on 2.0.1: {'a': 1, 'b': 2}::STRUCT(b INTEGER, a INTEGER)
+        // is {'b': 2, 'a': 1}, {'a': 1, 'b': 2}::STRUCT(a INTEGER) drops b, and
+        // {'a': 1}::STRUCT(a INTEGER, b INTEGER) is {'a': 1, 'b': NULL}). Every aligned field
+        // goes through the ordinary scalar cast, so an out-of-range field is the Conversion
+        // error the oracle raises (measured: {'a': 100000}::STRUCT(a SMALLINT)).
+        // DuckDB pairs the fields BY NAME and requires at least ONE pair: a target field set
+        // that shares no name with the source is the Binder error "STRUCT to STRUCT cast must
+        // have at least one matching member" (measured on 2.0.1), not an all-NULL struct.
+        let mut matched = false
+        for field in to_fields {
+          if struct_field_index(from_fields, field.name) is Some(_) {
+            matched = true
+            break
+          }
+        }
+        if !matched && to_fields.length() > 0 {
+          raise EngineError::Binder(
+            message="STRUCT to STRUCT cast must have at least one matching member, inputs are (" +
+              from.sql_name() +
+              ") and (" +
+              target.sql_name() +
+              ")",
+          )
+        }
+        match value {
+          Null => return value
+          Struct(entries) => {
+            let out : Array[(String, Scalar)] = []
+            for i = 0; i < to_fields.length(); i = i + 1 {
+              let to_field = to_fields[i]
+              let converted = match
+                struct_field_index(from_fields, to_field.name) {
+                Some(index) =>
+                  if index.to_int() < entries.length() &&
+                    index.to_int() < from_fields.length() {
+                    cast_scalar(
+                      entries[index.to_int()].1,
+                      from_fields[index.to_int()].type_,
+                      to_field.type_,
+                    )
+                  } else {
+                    Scalar::Null
+                  }
+                None => Scalar::Null
+              }
+              out.push((to_field.name, converted))
+            }
+            return Scalar::Struct(out)
+          }
+          _ =>
+            raise EngineError::Internal(
+              message="a STRUCT cast received a non-STRUCT value",
+            )
+        }
       }
     // A struct to VARCHAR is a display conversion, and the renderer's rules for it are pinned
     // (cast_to_varchar), so it falls through to the target dispatch below instead of being
@@ -1504,6 +1556,57 @@ fn try_cast_scalar(
         _ =>
           raise EngineError::Internal(
             message="a LIST try-cast received a non-LIST value",
+          )
+      }
+    // A STRUCT-to-STRUCT try-cast nulls the FIELD whose conversion failed, not the whole
+    // struct: measured on 2.0.1, TRY_CAST(s AS STRUCT(b BIGINT, a SMALLINT)) over
+    // {'a': 100000, 'b': 1} is {'b': 1, 'a': NULL}. The no-matching-member check is a BINDER
+    // error in DuckDB and is not suppressed by TRY_CAST, so it is raised here too.
+    (Struct(from_fields), Struct(to_fields)) =>
+      match value {
+        Null => Scalar::Null
+        Struct(entries) => {
+          let mut matched = false
+          for field in to_fields {
+            if struct_field_index(from_fields, field.name) is Some(_) {
+              matched = true
+              break
+            }
+          }
+          if !matched && to_fields.length() > 0 {
+            raise EngineError::Binder(
+              message="STRUCT to STRUCT cast must have at least one matching member, inputs are (" +
+                from.sql_name() +
+                ") and (" +
+                target.sql_name() +
+                ")",
+            )
+          }
+          let out : Array[(String, Scalar)] = []
+          for i = 0; i < to_fields.length(); i = i + 1 {
+            let to_field = to_fields[i]
+            let converted = match
+              struct_field_index(from_fields, to_field.name) {
+              Some(index) =>
+                if index.to_int() < entries.length() &&
+                  index.to_int() < from_fields.length() {
+                  try_cast_scalar(
+                    entries[index.to_int()].1,
+                    from_fields[index.to_int()].type_,
+                    to_field.type_,
+                  )
+                } else {
+                  Scalar::Null
+                }
+              None => Scalar::Null
+            }
+            out.push((to_field.name, converted))
+          }
+          Scalar::Struct(out)
+        }
+        _ =>
+          raise EngineError::Internal(
+            message="a STRUCT try-cast received a non-STRUCT value",
           )
       }
     // A struct try-cast nulls the FIELD that failed, not the struct: measured on 2.0.1,
