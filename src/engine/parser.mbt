@@ -251,6 +251,9 @@ fn is_reserved_word(word : String) -> Bool {
     | "except"
     | "join"
     | "on"
+    // USING is a join/clause keyword in DuckDB: without it, `FROM a JOIN b USING (h)` parsed
+    // USING as b's table alias and reported the column list as trailing input.
+    | "using"
     | "values"
     | "into"
     | "create"
