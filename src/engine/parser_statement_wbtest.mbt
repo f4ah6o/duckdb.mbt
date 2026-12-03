@@ -206,15 +206,18 @@ test "FROM-clause shapes this engine does not implement are refused by name" {
     ] {
     inspect(statement_refusal_feature(db, sql), content="JOIN")
   }
+  // `generate_series` and `UNNEST` are row producers now (see table_fn_wbtest.mbt); the
+  // refusal this loop pins moved to the functions whose exact row set this engine cannot
+  // reproduce, and each is named with its function so the report stays actionable.
   for
-    sql in [
-      "SELECT * FROM generate_series(0, 10, 1)", "SELECT * FROM UNNEST([1, 2, 3])",
-      "SELECT * FROM repeat(',', 5) t(k)",
+    pair in [
+      (
+        "SELECT * FROM test_all_types()", "table function in FROM: test_all_types()",
+      ),
+      ("SELECT * FROM repeat(',', 5) t(k)", "table function in FROM: repeat()"),
+      ("SELECT * FROM read_csv('x.csv')", "table function in FROM: read_csv()"),
     ] {
-    inspect(
-      statement_refusal_feature(db, sql),
-      content="table function in FROM",
-    )
+    inspect(statement_refusal_feature(db, pair.0), content=pair.1)
   }
   // The comma list itself is still a cross join, and an alias that is not a join keyword still
   // parses: the refusal must not swallow either.
@@ -267,9 +270,8 @@ test "every new refusal is NotSupported rather than a parse error" {
     sql in [
       "PRAGMA threads=1", "UPDATE t SET a = 1", "DELETE FROM t", "BEGIN", "SELECT 1; SELECT 2",
       "WITH RECURSIVE t AS (SELECT 1) SELECT * FROM t", "SELECT 'a' COLLATE NOCASE",
-      "SELECT 1 GROUP BY ALL HAVING 1 > 0", "SELECT * FROM generate_series(0, 1)",
-      "SELECT * FROM a JOIN b ON a.x = b.x", "SELECT list_distinct([1]).list_sort()",
-      "SELECT INTERVAL (1) DAY", "FROM (SELECT 1)",
+      "SELECT 1 GROUP BY ALL HAVING 1 > 0", "SELECT * FROM test_all_types()", "SELECT * FROM a JOIN b ON a.x = b.x",
+      "SELECT list_distinct([1]).list_sort()", "SELECT INTERVAL (1) DAY", "FROM (SELECT 1)",
     ] {
     let category = match db.execute(sql) {
       Ok(_) => "ok"

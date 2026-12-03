@@ -12,7 +12,13 @@ pub(all) struct RangeSource {
   start : Int64
   step : Int64
   count : Int32
+  /// The output column's name.
   name : String
+  /// The function that generated the rows, `range` or `generate_series`.
+  ///
+  /// Carried because the two sources share one generator and one materialisation bound, and a
+  /// refusal that said "range()" for a `generate_series` query would name the wrong construct.
+  base : String
 }
 
 ///|
@@ -52,14 +58,16 @@ let max_materialised_range_rows : Int32 = 100000
 pub fn range_relation(source : RangeSource) -> Relation raise EngineError {
   if source.count > max_materialised_range_rows {
     raise EngineError::NotSupported(
-      feature="range() materialisation",
+      feature=source.base + "() materialisation",
       detail="this plan needs all " +
         source.count.to_string() +
-        " rows of range(), and the executor materialises every row for a blocking operator; " +
-        "at most " +
+        " rows of " +
+        source.base +
+        "(), and the executor materialises every row for a blocking operator; at most " +
         max_materialised_range_rows.to_string() +
-        " rows are materialised. count(*) and a LIMIT over range() are generated without " +
-        "materialising and are not limited by this bound",
+        " rows are materialised. count(*) and a LIMIT over " +
+        source.base +
+        "() are generated without materialising and are not limited by this bound",
     )
   }
   // Every generated value lies between start and stop, so it is representable as Int64 even

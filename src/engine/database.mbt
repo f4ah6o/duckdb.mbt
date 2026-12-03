@@ -1075,9 +1075,27 @@ fn build_source(
           step,
           count,
           name: range_column_name(as_name, column_names),
+          base: "range",
         }),
         star_origins_for_width(1, as_name),
       )
+    Some(GenerateSeriesRef(start~, step~, count~, as_name~, column_names~)) =>
+      (
+        range_relation({
+          start,
+          step,
+          count,
+          name: table_fn_column_name("generate_series", as_name, column_names),
+          base: "generate_series",
+        }),
+        star_origins_for_width(1, as_name),
+      )
+    Some(TableFnRef(name~, args~, named~, as_name~, column_names~)) => {
+      let relation = table_fn_relation(
+        db, name, args, named, as_name, column_names,
+      )
+      (relation, star_origins_for_width(relation.names.length(), as_name))
+    }
     Some(SubqueryRef(query~, as_name~, column_names~)) => {
       let relation = derived_relation(
         execute_reference_relation(db, resolve_sequences_in_select(db, query)),
