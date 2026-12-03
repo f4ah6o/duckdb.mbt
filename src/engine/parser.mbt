@@ -5730,6 +5730,11 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "geomean" => Some(AggFunc::Geomean)
     "histogram" => Some(AggFunc::Histogram)
     "list" => Some(AggFunc::List)
+    // ARRAY_AGG is DuckDB's PostgreSQL-compatible name for the same aggregate: measured on
+    // 2.0.0, `array_agg(x)` and `list(x)` agree on value, element order, NULL elements, the
+    // empty group's NULL and the declared type (`INTEGER[]`), and both honour an aggregate
+    // ORDER BY. One AggFunc, so the two names cannot drift apart.
+    "array_agg" => Some(AggFunc::List)
     // STDDEV is DuckDB's alias of STDDEV_SAMP (measured: `stddev(a)` and `stddev_samp(a)`
     // agree, including inf/nan).
     "stddev_samp" | "stddev" => Some(AggFunc::StddevSamp)
@@ -6141,7 +6146,7 @@ fn window_node_from_base(
         p.fail(
           EngineError::NotSupported(
             feature="window function " + lower,
-            detail="the implemented window functions are row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, fill and the aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/favg",
+            detail="the implemented window functions are row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, fill and the aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/favg/list",
           ),
         )
         return base
@@ -6224,7 +6229,7 @@ fn window_node_from_base(
         p.fail(
           EngineError::NotSupported(
             feature="a two-argument aggregate as a window function",
-            detail="only the one-argument aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum are implemented over a window",
+            detail="only the one-argument aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/list are implemented over a window",
           ),
         )
         return base
@@ -6239,12 +6244,13 @@ fn window_node_from_base(
         | AggFunc::StddevPop
         | AggFunc::Product
         | AggFunc::Fsum
+        | AggFunc::List
         | AggFunc::Favg => WindowFunc::FrameAggregate(func)
         other => {
           p.fail(
             EngineError::NotSupported(
               feature="window function " + aggregate_sql_name(other),
-              detail="only row_number() and the aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/favg are implemented as window functions",
+              detail="only row_number() and the aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/favg/list are implemented as window functions",
             ),
           )
           return base

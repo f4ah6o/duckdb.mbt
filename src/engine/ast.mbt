@@ -343,7 +343,11 @@ pub(all) enum WindowFrameMode {
   /// `ROWS`: the bounds count ROWS before and after the current row. Implemented.
   Rows
   /// `RANGE`: the bounds are VALUES of the window's ORDER BY expression, so rows that tie with
-  /// the current one are in the frame together. Implemented as a refusal: it needs peer groups.
+  /// the current one are in the frame together. ONE interval is implemented -- the prefix that
+  /// ends at the current row's peer group (`RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`,
+  /// DuckDB's default frame when an ORDER BY is written); a RANGE bound that offsets by a value
+  /// is refused by name, because it needs an arithmetic over the key that this engine has not
+  /// established.
   Range
   /// `GROUPS`: the bounds count PEER GROUPS. Implemented as a refusal: it needs peer groups.
   Groups

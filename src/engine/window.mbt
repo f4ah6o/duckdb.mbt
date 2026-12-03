@@ -560,11 +560,12 @@ fn bind_window(
           detail="lttb downsamples the points of a whole group and needs both axes of each point; the window frame executor carries one argument column per frame, so the second axis has no value here",
         )
       }
-      // A window aggregate with an ORDER BY must name its frame. DuckDB's default is
-      // RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, whose END is the current row's PEER
-      // GROUP -- rows equal on the window's ORDER BY. Peer groups are exactly what this engine
-      // does not implement, so the default is refused by name rather than approximated with
-      // ROWS arithmetic, which would include or exclude tied rows the user never asked about.
+      // A window aggregate with an ORDER BY gets DuckDB's default frame:
+      // RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, whose END is the end of the current
+      // row's PEER GROUP -- the rows equal on the window's ORDER BY. That ONE interval is
+      // implemented exactly (see `refuse_unimplemented_frame` and `window_peer_groups`), so the
+      // default is answered rather than approximated with ROWS arithmetic, which would include
+      // or exclude tied rows the user never asked about.
       //
       // WITHOUT an ORDER BY every row is a peer, so the same default frame is the WHOLE
       // partition. That is one interval with no order-dependent edge, so it is answered; a
@@ -584,10 +585,12 @@ fn bind_window(
           )
         (_, Some(value)) => value
         (_, None) =>
-          raise EngineError::NotSupported(
-            feature="a window aggregate without an explicit ROWS frame",
-            detail="DuckDB's default frame ends at the current row's PEER GROUP; this engine does not implement peer groups, so a window aggregate must write the ROWS frame it means, as in `sum(x) OVER (ORDER BY i ROWS BETWEEN 2 PRECEDING AND 2 FOLLOWING)`",
-          )
+          {
+            mode: WindowFrameMode::Range,
+            start: FrameBound::UnboundedPreceding,
+            end: FrameBound::CurrentRow,
+            exclusion: WindowExclusion::NoOthers,
+          }
       }
       // The frame is validated once, here: an unimplemented mode or exclusion is refused by name
       // before any row is read, and a frame that survives is one the executor can turn into a
@@ -806,15 +809,26 @@ fn refuse_unimplemented_frame(
 ) -> WindowFrame raise EngineError {
   match frame.mode {
     WindowFrameMode::Rows => ()
-    WindowFrameMode::Range =>
-      raise EngineError::NotSupported(
-        feature="window frame RANGE",
-        detail="a RANGE frame is measured in VALUES of the window's ORDER BY, so rows that tie with the current one are in the frame together -- that is a peer group, and this engine implements only ROWS, which counts rows",
-      )
+    WindowFrameMode::Range => {
+      // RANGE measures a frame in VALUES of the window's ORDER BY, so its ends are PEER GROUPS.
+      // The one interval whose END needs no arithmetic is the whole prefix through the current
+      // row's peer group; that is exactly DuckDB's default frame when an ORDER BY is written,
+      // and it is implemented (see `window_peer_groups`). A RANGE bound that offsets from the
+      // current row by a VALUE -- `RANGE 2 PRECEDING` -- would need an ordering arithmetic over
+      // every key type this engine has not established, so it stays refused by name.
+      let supported = frame.start == FrameBound::UnboundedPreceding &&
+        frame.end == FrameBound::CurrentRow
+      if !supported {
+        raise EngineError::NotSupported(
+          feature="window frame RANGE",
+          detail="this engine implements only RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, whose END is the current row's PEER GROUP; a RANGE bound that adds or subtracts a value would need an ordering arithmetic over the ORDER BY key that this engine does not implement",
+        )
+      }
+    }
     WindowFrameMode::Groups =>
       raise EngineError::NotSupported(
         feature="window frame GROUPS",
-        detail="a GROUPS frame counts PEER GROUPS, which this engine does not implement; only ROWS, which counts rows, is implemented",
+        detail="a GROUPS frame counts PEER GROUPS by number; this engine implements only ROWS, which counts rows, and the RANGE prefix that ends at the current row's peer group",
       )
   }
   match frame.exclusion {
@@ -917,15 +931,19 @@ fn window_partitions(
 /// The frame of one row: the first and last LOCAL position it covers, inclusive.
 ///
 /// Returns `(0, -1)` for an empty frame. This is the single place the four frame parts are
-/// interpreted: the MODE has already been checked to be ROWS at bind time, the two bounds are
-/// turned into positions relative to the current row, and the partition's edges CLIP the result
-/// instead of being clamped into it -- `ROWS BETWEEN 5 FOLLOWING AND 10 FOLLOWING` near the end
-/// of a partition is empty, not one row.
+/// interpreted: the MODE has already been checked to be ROWS, or to be the one implemented
+/// RANGE shape, at bind time; the two bounds are turned into positions relative to the current
+/// row, and the partition's edges CLIP the result instead of being clamped into it -- `ROWS
+/// BETWEEN 5 FOLLOWING AND 10 FOLLOWING` near the end of a partition is empty, not one row.
+///
+/// `peer_end` is the inclusive last position of the current row's peer group, passed only for a
+/// RANGE frame; it replaces `CurrentRow`'s meaning for the END bound.
 fn frame_positions(
   start : FrameBound,
   end : FrameBound,
   position : Int32,
   partition_size : Int32,
+  peer_end : Int32?,
 ) -> (Int32, Int32) {
   if partition_size <= 0 {
     return (0, -1)
@@ -944,7 +962,14 @@ fn frame_positions(
   let last = match end {
     FrameBound::UnboundedFollowing => size - 1L
     FrameBound::Following(offset) => at + offset.to_int64()
-    FrameBound::CurrentRow => at
+    // CURRENT ROW is this row in a ROWS frame, and the LAST row of this row's peer group in
+    // the RANGE frame. `peer_end` is Some exactly for the one RANGE shape the binder accepts
+    // (see `refuse_unimplemented_frame`), so a ROWS frame cannot accidentally read peers.
+    FrameBound::CurrentRow =>
+      match peer_end {
+        Some(value) => value.to_int64()
+        None => at
+      }
     FrameBound::Preceding(offset) => at - offset.to_int64()
     // Rejected by the parser; see above.
     FrameBound::UnboundedPreceding => -1L
@@ -1020,6 +1045,41 @@ fn window_rows_are_peers(
 }
 
 ///|
+/// The peer groups of one partition, as (first, past-the-last) position arrays.
+///
+/// Two adjacent rows are peers when they are equal on every ORDER BY key
+/// (`window_rows_are_peers`: NULL equals NULL). The partition's sort is stable, so each peer
+/// group is a contiguous run: `starts[position]` is the run's first position and
+/// `ends[position]` the position AFTER its last row. The ranking family and the RANGE frame
+/// aggregate both read these arrays, so the grouping rule is stated and implemented once.
+fn window_peer_groups(
+  partition : Array[Int32],
+  key_columns : Array[Column],
+) -> (Array[Int32], Array[Int32]) {
+  let size = partition.length()
+  let starts : Array[Int32] = Array::make(size, 0)
+  let ends : Array[Int32] = Array::make(size, size)
+  if size == 0 {
+    return (starts, ends)
+  }
+  let mut start : Int32 = 0
+  for position = 1; position < size; position = position + 1 {
+    if !window_rows_are_peers(
+        key_columns,
+        partition[(position - 1).to_int()],
+        partition[position.to_int()],
+      ) {
+      for p = start; p < position; p = p + 1 {
+        ends[p.to_int()] = position
+      }
+      start = position
+    }
+    starts[position.to_int()] = start
+  }
+  (starts, ends)
+}
+
+///|
 /// Compute a ranking column for one partition, in the window's order.
 ///
 /// The peer groups are the runs of adjacent rows equal on every ORDER BY key; the sort is
@@ -1037,29 +1097,16 @@ fn compute_rank_partition(
   if size == 0 {
     return
   }
-  let starts : Array[Int32] = Array::make(size, 0)
-  let ends : Array[Int32] = Array::make(size, 0)
+  let (starts, ends) = window_peer_groups(rows, key_columns)
   let ordinals : Array[Int32] = Array::make(size, 0)
-  let mut start : Int32 = 0
   let mut ordinal : Int32 = 0
   for position = 0; position < size; position = position + 1 {
+    // `starts` is non-decreasing, so it changes exactly where a new peer group begins.
     if position > 0 &&
-      !window_rows_are_peers(
-        key_columns,
-        rows[(position - 1).to_int()],
-        rows[position.to_int()],
-      ) {
-      for p = start; p < position; p = p + 1 {
-        ends[p.to_int()] = position
-      }
-      start = position
+      starts[(position - 1).to_int()] != starts[position.to_int()] {
       ordinal = ordinal + 1
     }
-    starts[position.to_int()] = start
     ordinals[position.to_int()] = ordinal
-  }
-  for p = start; p < size; p = p + 1 {
-    ends[p.to_int()] = size
   }
   let n = size.to_double()
   for position = 0; position < size; position = position + 1 {
@@ -1594,13 +1641,24 @@ fn compute_window_column(
     None => None
   }
   // The ordering keys are needed as COLUMNS only by the functions whose answer depends on
-  // their values: the ranking family (peer groups) and fill (the interpolation coordinate).
+  // their values: the ranking family (peer groups), fill (the interpolation coordinate), and a
+  // RANGE frame aggregate, whose frame END is the current row's peer group.
   let order_columns : Array[Column] = match spec.func {
     WindowFunc::Rank
     | WindowFunc::DenseRank
     | WindowFunc::PercentRank
     | WindowFunc::CumeDist
     | WindowFunc::Fill => spec.order_by.map(key => eval_bound(rel, key.bound))
+    WindowFunc::FrameAggregate(_) =>
+      match spec.frame {
+        Some(frame) =>
+          if frame.mode == WindowFrameMode::Range {
+            spec.order_by.map(key => eval_bound(rel, key.bound))
+          } else {
+            []
+          }
+        None => []
+      }
     _ => []
   }
   let offset_column = match spec.offset {
@@ -1645,6 +1703,23 @@ fn compute_window_column(
         continue
       }
       _ => ()
+    }
+    // A RANGE frame's END is the end of the current row's peer group, so the group boundaries
+    // are computed once per partition; the loop below then reads them positionally. A ROWS
+    // frame counts rows and needs none.
+    let peer_ends : Array[Int32] = match spec.func {
+      WindowFunc::FrameAggregate(_) =>
+        match spec.frame {
+          Some(frame) =>
+            if frame.mode == WindowFrameMode::Range {
+              let (_, ends) = window_peer_groups(rows, order_columns)
+              ends
+            } else {
+              []
+            }
+          None => []
+        }
+      _ => []
     }
     for position = 0; position < size; position = position + 1 {
       let row = rows[position.to_int()].to_int()
@@ -1716,6 +1791,12 @@ fn compute_window_column(
             frame.end,
             position,
             size,
+            if frame.mode == WindowFrameMode::Range {
+              // `peer_ends` is exclusive; the frame's bounds are inclusive positions.
+              Some(peer_ends[position.to_int()] - 1)
+            } else {
+              None
+            },
           )
           let frame_row_indices = frame_rows(
             rows,
