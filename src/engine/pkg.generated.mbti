@@ -763,7 +763,7 @@ pub(all) enum Statement {
   CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], if_not_exists~ : Bool, or_replace~ : Bool, temp~ : Bool)
   CreateTableAs(name~ : String, query~ : SelectStmt, or_replace~ : Bool, temp~ : Bool)
   CreateView(name~ : String, columns~ : Array[String], query~ : SelectStmt, or_replace~ : Bool, if_not_exists~ : Bool, temp~ : Bool)
-  InsertSelect(table~ : String, columns~ : Array[String], query~ : SelectStmt)
+  InsertSelect(table~ : String, columns~ : Array[String], by_name~ : Bool, query~ : SelectStmt)
   DropTable(name~ : String, if_exists~ : Bool)
   DropView(name~ : String, if_exists~ : Bool)
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])

@@ -413,3 +413,65 @@ test "from-first queries are selects with the source written first" {
     Err(error) => inspect(error.category() is Parser, content="true")
   }
 }
+
+///|
+/// `INSERT INTO t FROM <source>` is the same statement as `INSERT INTO t SELECT * FROM
+/// <source>`, and `BY NAME` is a flag the executor reads. Both are carried in the one
+/// `InsertSelect` node, so the executor has no second body shape to implement.
+test "insert from and by name parse into the insert-select statement" {
+  let from_statement = match parse_sql("insert into t from range(3) r(i)") {
+    Ok(statement) => statement
+    Err(error) => fail("unexpected error: " + error.message())
+  }
+  match from_statement {
+    InsertSelect(table~, columns~, by_name~, query~) => {
+      inspect(table, content="t")
+      inspect(columns.length(), content="0")
+      inspect(by_name, content="false")
+      match query.items[0] {
+        Star => ()
+        _ => fail("INSERT ... FROM must desugar to a SELECT *")
+      }
+      inspect(query.from is Some(_), content="true")
+    }
+    _ => fail("INSERT ... FROM must parse as InsertSelect")
+  }
+  match parse_sql("insert into t by name select 1 as j") {
+    Ok(InsertSelect(by_name~, query~, ..)) => {
+      inspect(by_name, content="true")
+      inspect(query.items.length(), content="1")
+    }
+    Ok(_) => fail("INSERT ... BY NAME must parse as InsertSelect")
+    Err(error) => fail("unexpected error: " + error.message())
+  }
+  // BY POSITION is the default order, so it carries no flag.
+  match parse_sql("insert into t by position select 1") {
+    Ok(InsertSelect(by_name~, ..)) => inspect(by_name, content="false")
+    Ok(_) => fail("BY POSITION must parse as InsertSelect")
+    Err(error) => fail("unexpected error: " + error.message())
+  }
+}
+
+///|
+/// The INSERT shapes this engine does not implement are refused by NAME, not left as parse
+/// errors: a parse error would be the rejection a `statement error` step asks for, and the
+/// statement is valid DuckDB.
+test "unsupported INSERT shapes are refused by name" {
+  let db = Database::new()
+  inspect(
+    statement_refusal_feature(db, "INSERT OR REPLACE INTO t VALUES (1)"),
+    content="INSERT OR REPLACE",
+  )
+  inspect(
+    statement_refusal_feature(db, "INSERT INTO t DEFAULT VALUES"),
+    content="INSERT ... DEFAULT VALUES",
+  )
+  // A generated column is the INSERT-blocking shape in the corpus' insert_by_name file: the
+  // table cannot be created, so it is named here rather than reported as a bogus type.
+  inspect(
+    statement_refusal_feature(
+      db, "CREATE TABLE g (a INTEGER, b AS ((a)::DATE))",
+    ),
+    content="generated column in CREATE TABLE",
+  )
+}

@@ -1003,7 +1003,18 @@ pub(all) enum Statement {
     temp~ : Bool,
   )
   /// INSERT INTO ... SELECT ....
-  InsertSelect(table~ : String, columns~ : Array[String], query~ : SelectStmt)
+  ///
+  /// `by_name` is `INSERT ... BY NAME`: the query's output columns are matched to the table's
+  /// columns by NAME instead of by position, and a table column the query does not name is
+  /// filled with NULL. `BY POSITION` is the default, so it carries no flag. `INSERT INTO t
+  /// FROM <source>` is desugared by the parser into this statement with a `SELECT *` query,
+  /// which is the same statement DuckDB reads it as.
+  InsertSelect(
+    table~ : String,
+    columns~ : Array[String],
+    by_name~ : Bool,
+    query~ : SelectStmt,
+  )
   /// DROP TABLE.
   DropTable(name~ : String, if_exists~ : Bool)
   /// DROP VIEW.

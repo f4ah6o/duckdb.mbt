@@ -1716,6 +1716,25 @@ fn parenthesised_query_ahead(p : Parser) -> Bool {
 }
 
 ///|
+/// Whether the parenthesised query at the cursor begins with `VALUES`, after however many
+/// redundant parentheses.
+///
+/// `INSERT ... BY NAME` accepts a SELECT body but not a VALUES body (both DuckDB's grammar and
+/// its Binder distinguish the two: `INSERT INTO t BY NAME (VALUES (1, 2))` is "INSERT BY NAME can
+/// only be used when inserting from a SELECT statement"), and this engine parses a VALUES body
+/// into the same `SelectStmt` shape, so the distinction has to be read off the tokens here.
+fn parenthesised_values_ahead(p : Parser) -> Bool {
+  let mut ahead = 0
+  while p.peek_at(ahead).kind == LParen {
+    ahead = ahead + 1
+  }
+  match p.peek_at(ahead).kind {
+    Ident(word) => word.to_lower() == "values"
+    _ => false
+  }
+}
+
+///|
 /// Parse ONE FROM source. `parse_from` owns the comma list around it.
 fn parse_from_item(p : Parser) -> FromSource {
   if p.at_keyword("lateral") {
@@ -1993,6 +2012,19 @@ fn parse_create_table(p : Parser) -> Statement {
         ""
       }
     }
+    // `col AS (expr)` is a generated column: its value is computed from the row on every read
+    // and cannot be inserted or updated. This engine's catalog stores plain columns and has no
+    // expression to evaluate at read time, so the definition is refused BY NAME instead of
+    // being read as a type name (`parse_type` would answer "unknown type name 'AS'").
+    if p.at_keyword("as") {
+      p.fail(
+        EngineError::NotSupported(
+          feature="generated column in CREATE TABLE",
+          detail="a generated column's value is computed by an expression on read and cannot be inserted; this engine's catalog stores plain columns",
+        ),
+      )
+      break
+    }
     let t = parse_type(p)
     // `VARCHAR COLLATE NOCASE` in a column definition makes the collation a property of the
     // stored type: it changes every later comparison, grouping and ordering of that column.
@@ -2159,8 +2191,41 @@ fn parse_drop_object(p : Parser) -> Statement {
 }
 
 ///|
+/// `INSERT [OR REPLACE] INTO <table> [BY NAME | BY POSITION] [(<columns>)]
+/// [OVERRIDING {SYSTEM|USER} VALUE] <body>`.
+///
+/// The body is `VALUES ...`, `SELECT ...`, `FROM <source>`, or a parenthesised query. Each
+/// form here was measured on the oracle, and the ones that change the inserted rows get a
+/// rule, while the ones that cannot change anything this engine can express are accepted as
+/// the no-ops DuckDB treats them as:
+///
+/// * `FROM <source>` is the same statement as `SELECT * FROM <source>` (measured: `INSERT INTO
+///   t FROM (VALUES (1, 2)) v(a, b)` stores the row, and a column list applies as it does to
+///   the SELECT spelling). It is desugared HERE into that query so the executor keeps one
+///   insert rule instead of a second body shape.
+/// * `BY NAME` matches the query's output columns to the table's columns by name; `BY
+///   POSITION` is the default and carries no flag. A column list cannot be combined with `BY
+///   NAME`, and `BY NAME` cannot stand over a VALUES body -- both are DuckDB's Binder errors,
+///   so they are raised as Binder here rather than silently read as something else.
+/// * `OVERRIDING {SYSTEM|USER} VALUE` is accepted and IGNORED. The clause only changes what an
+///   IDENTITY column does, and this engine refuses an IDENTITY column at CREATE by name, so
+///   for every table it can create the clause is a no-op -- which is DuckDB's own rule for a
+///   non-identity column. Combining it with `DEFAULT VALUES` is the error DuckDB reports, and
+///   `DEFAULT VALUES` alone is refused by name.
+/// * `INSERT OR REPLACE` is refused by name: replacing the row a PRIMARY KEY collides with
+///   needs a primary-key rule this engine does not implement, and inserting a duplicate row
+///   instead would be a different statement.
 fn parse_insert(p : Parser) -> Statement {
   p.expect_keyword("insert")
+  if p.eat_keyword("or") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="INSERT OR REPLACE",
+        detail="replacing the row a PRIMARY KEY conflicts with needs a primary-key rule this engine does not implement; a plain INSERT would add a duplicate row instead",
+      ),
+    )
+    return Insert(table="", columns=[], rows=[])
+  }
   p.expect_keyword("into")
   let table = match p.peek().kind {
     Ident(n) => {
@@ -2172,20 +2237,126 @@ fn parse_insert(p : Parser) -> Statement {
       ""
     }
   }
-  let columns = parse_optional_column_list(p)
-  // `INSERT INTO t SELECT ...` is the other half of the setup chain: upstream fills tables
-  // from range() rather than from a VALUES list.
-  let is_select = match p.peek().kind {
-    Ident(word) => word.to_lower() == "select"
-    _ => false
+  // The BY clause comes directly after the table name (measured: `INSERT INTO t (a, b) BY NAME
+  // ...` is a syntax error in DuckDB, so it may not move after the column list).
+  let mut by_name = false
+  if p.eat_keyword("by") {
+    if p.eat_keyword("name") {
+      by_name = true
+    } else if !p.eat_keyword("position") {
+      p.fail(
+        EngineError::parse_at(
+          "expected NAME or POSITION after BY",
+          p.peek().offset,
+        ),
+      )
+      return Insert(table~, columns=[], rows=[])
+    }
   }
-  if is_select {
-    let query = parse_select(p)
-    return InsertSelect(table~, columns~, query~)
+  // `(i, j)` is a column list; `(SELECT ...)`/`(VALUES ...)` is the body. Both start with a
+  // parenthesis, so the token after the parens decides which one this is.
+  let parenthesised_body = p.at_kind(LParen) && parenthesised_query_ahead(p)
+  let columns = if p.at_kind(LParen) && !parenthesised_body {
+    parse_optional_column_list(p)
+  } else {
+    []
   }
-  p.expect_keyword("values")
-  let rows = parse_values_body(p)
-  Insert(table~, columns~, rows~)
+  if by_name && columns.length() > 0 {
+    p.fail(
+      EngineError::Binder(
+        message="INSERT BY NAME cannot be combined with an explicit column list",
+      ),
+    )
+    return Insert(table~, columns=[], rows=[])
+  }
+  // The clause only picks whether an identity column's value is used. This engine has no
+  // identity columns, so both spellings are the same no-op here; what is NOT a no-op is the
+  // combination with DEFAULT VALUES, which DuckDB rejects.
+  let mut overriding = false
+  if p.eat_keyword("overriding") {
+    if p.eat_keyword("system") || p.eat_keyword("user") {
+      p.expect_keyword("value")
+      overriding = true
+    } else {
+      p.fail(
+        EngineError::parse_at(
+          "expected SYSTEM or USER after OVERRIDING",
+          p.peek().offset,
+        ),
+      )
+      return Insert(table~, columns=[], rows=[])
+    }
+  }
+  if p.at_keyword("default") {
+    if overriding {
+      p.fail(
+        EngineError::Binder(
+          message="OVERRIDING SYSTEM|USER VALUE can not be combined with DEFAULT VALUES",
+        ),
+      )
+    } else {
+      p.fail(
+        EngineError::NotSupported(
+          feature="INSERT ... DEFAULT VALUES",
+          detail="a row built entirely from column defaults needs the DEFAULT clause and its evaluation rule, which this engine does not implement",
+        ),
+      )
+    }
+    return Insert(table~, columns=[], rows=[])
+  }
+  if p.at_keyword("values") {
+    if by_name {
+      p.fail(
+        EngineError::Binder(
+          message="INSERT BY NAME can only be used when inserting from a SELECT statement",
+        ),
+      )
+      return Insert(table~, columns=[], rows=[])
+    }
+    p.expect_keyword("values")
+    let rows = parse_values_body(p)
+    return Insert(table~, columns~, rows~)
+  }
+  let query = if p.at_keyword("from") {
+    // `INSERT INTO t FROM <source>` is `INSERT INTO t SELECT * FROM <source>`. The projection
+    // is the plain Star the FROM-first query would use, so the plan expands it exactly as it
+    // does for `FROM <source>` written as a query.
+    p.expect_keyword("from")
+    let from = parse_from(p)
+    {
+      distinct: false,
+      items: [Star],
+      from: Some(from),
+      where_: None,
+      having: None,
+      order_by: [],
+      order_by_all: None,
+      group_by: [],
+      group_by_all: false,
+      limit: None,
+      limit_percent: false,
+      offset: None,
+      set_ops: [],
+    }
+  } else if p.at_keyword("select") {
+    parse_select(p)
+  } else if parenthesised_body {
+    // A parenthesised VALUES is a query expression but not a SELECT statement, and DuckDB
+    // refuses BY NAME over one (measured), so that combination is the Binder error above.
+    if by_name && parenthesised_values_ahead(p) {
+      p.fail(
+        EngineError::Binder(
+          message="INSERT BY NAME can only be used when inserting from a SELECT statement",
+        ),
+      )
+      return Insert(table~, columns=[], rows=[])
+    }
+    parse_parenthesised_query(p)
+  } else {
+    p.fail(EngineError::parse_at("expected VALUES", p.peek().offset))
+    return Insert(table~, columns=[], rows=[])
+  }
+  InsertSelect(table~, columns~, by_name~, query~)
 }
 
 ///|
