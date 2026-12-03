@@ -96,14 +96,25 @@ priv struct FrequencyBuckets {
 }
 
 ///|
-/// Count the non-NULL values of `column` among `rows` into their frequency buckets.
+/// Count the non-NULL values of `column` among `rows` into their frequency buckets. The counting
+/// rule lives on `frequency_buckets_of_values` so the LIST-level MODE and ENTROPY
+/// (`list_mode`/`list_entropy`) count one list with exactly the aggregate's equality rule.
 fn frequency_buckets(column : Column, rows : Array[Int32]) -> FrequencyBuckets {
+  let values : Array[Scalar] = []
+  for row in rows {
+    values.push(column.value_at(row))
+  }
+  frequency_buckets_of_values(values)
+}
+
+///|
+/// Count values into their frequency buckets, keyed by the canonical text.
+fn frequency_buckets_of_values(input : Array[Scalar]) -> FrequencyBuckets {
   let counts : Map[String, Int32] = Map([])
   let values : Map[String, Scalar] = Map([])
   let keys : Array[String] = []
   let mut total = 0
-  for row in rows {
-    let value = column.value_at(row)
+  for value in input {
     if value.is_null() {
       continue
     }

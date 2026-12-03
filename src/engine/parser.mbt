@@ -286,6 +286,12 @@ fn is_reserved_word(word : String) -> Bool {
     // is accepted). Without the reservation the table-alias parser would eat `WINDOW` as an
     // alias and the clause could never be reached.
     | "window"
+    // QUALIFY is a clause keyword in DuckDB, but the alias position must still take it after
+    // AS (`SELECT 1 AS qualify` is valid there), exactly like WINDOW above. Reserving it is
+    // what lets the SELECT-body parser SEE the clause: without the reservation the alias parser
+    // ate it (`SELECT 1 QUALIFY true` parsed QUALIFY as the item's alias and then reported
+    // `true` as trailing input).
+    | "qualify"
     | "cast" => true
     _ => false
   }
@@ -898,6 +904,49 @@ fn parse_parenthesised_query(p : Parser) -> SelectStmt {
 }
 
 ///|
+/// The `QUALIFY` clause, which DuckDB applies AFTER the window stage.
+///
+/// This engine computes windows but has no filter above the window operator, and the clause's
+/// scope is that post-window relation: measured on 2.0.1, its predicate may name window calls
+/// and select aliases (`QUALIFY rn > 1` beside `row_number() OVER () AS rn`), and DuckDB
+/// requires at least one window function in the SELECT list or the QUALIFY clause ("Binder
+/// Error: at least one window function must appear in the SELECT column or QUALIFY clause").
+/// Recognising the keyword turns what used to be `parse: unexpected trailing input` into a
+/// refusal that NAMES the missing clause: the parse is fine, the execution stage is absent.
+/// The predicate is still parsed first, so DuckDB's own rejection of an UNNEST in QUALIFY
+/// ("UNNEST not supported here") and any parse failure inside the predicate keep their own
+/// answers instead of being swallowed by the refusal.
+/// `SELECT 1 AS qualify` stays valid because the alias position after AS does not consult the
+/// reserved-word list.
+fn refuse_qualify_clause(p : Parser) -> Unit {
+  if p.failed() || !p.at_keyword("qualify") {
+    return
+  }
+  ignore(p.bump())
+  // The predicate is PARSED before the clause is refused, for two reasons:
+  // - DuckDB rejects an UNNEST inside QUALIFY with its own Binder error ("UNNEST not
+  //   supported here", measured on 2.0.1), and that rejection is independent of whether the
+  //   post-window filter exists, so it is reported as the rejection it is;
+  // - a parse error inside the predicate -- a max-expression-depth violation, for example --
+  //   must surface as the parse failure DuckDB's rejection has, not be hidden behind this
+  //   refusal.
+  let predicate = parse_expr(p)
+  if p.failed() {
+    return
+  }
+  if contains_unnest(predicate) {
+    p.fail(EngineError::Binder(message="UNNEST not supported here"))
+    return
+  }
+  p.fail(
+    EngineError::NotSupported(
+      feature="statement: QUALIFY",
+      detail="QUALIFY filters the rows after the window stage and may name window calls and select aliases; this engine computes windows but has no filter above the window operator, so the clause is recognised and refused by name instead of reported as trailing input",
+    ),
+  )
+}
+
+///|
 /// `FROM <source> [SELECT <list>] [WHERE ...] [GROUP BY ...] [HAVING ...]`, without the trailing
 /// ORDER BY / LIMIT / set operations, which `parse_select` applies to the whole expression.
 ///
@@ -933,6 +982,8 @@ fn parse_from_first_select(p : Parser) -> SelectStmt {
   } else {
     items
   }
+  // QUALIFY closes the body after WINDOW, the position DuckDB's grammar gives it.
+  refuse_qualify_clause(p)
   {
     distinct,
     items,
@@ -1186,6 +1237,8 @@ fn parse_select_core(p : Parser) -> SelectStmt {
   } else {
     items
   }
+  // QUALIFY closes the body after WINDOW, the position DuckDB's grammar gives it.
+  refuse_qualify_clause(p)
   {
     distinct,
     items,

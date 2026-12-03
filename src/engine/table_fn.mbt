@@ -44,6 +44,7 @@ fn table_fn_relation(
     "unnest" => unnest_table_relation(args, as_name, column_names)
     "histogram_values" =>
       histogram_values_relation(db, args, named, column_names)
+    "histogram" => histogram_table_relation(db, args, named, column_names)
     "repeat" => repeat_table_relation(args, column_names)
     "query" => query_table_relation(db, args, as_name, column_names, run~)
     "duckdb_types" => duckdb_types_relation(args, named, column_names)
@@ -83,7 +84,7 @@ fn refuse_table_fn(name : String) -> EngineError {
     _ =>
       EngineError::NotSupported(
         feature="table function in FROM: " + name + "()",
-        detail="this engine has no exact row producer for this table function; implemented here: generate_series(), unnest(), histogram_values() (equi-width only), repeat(), query() and duckdb_types()",
+        detail="this engine has no exact row producer for this table function; implemented here: generate_series(), unnest(), histogram_values() and histogram() (both equi-width only), repeat(), query() and duckdb_types()",
       )
   }
 }
@@ -314,34 +315,40 @@ fn cross_with_lateral_unnest(
 }
 
 ///|
-/// `FROM histogram_values(tbl, expr [, bin_count := n] [, technique := 'equi-width'])`: one row
-/// per equi-width bin, holding the bin's upper boundary and the number of values in it.
+/// The equi-width bins a histogram table function reads: the boundary values' element type, the
+/// boundaries themselves, and how many values fall in each bin.
 ///
-/// Measured on 2.0.1 against a table holding 42 and 84: `histogram_values(t, i, bin_count := 2)`
-/// answers (60, 1), (80, 0), (100, 1). The boundaries are exactly `equi_width_bins(min, max, n,
-/// true)` -- the function this engine already ports from DuckDB's binning.cpp -- and a value is
-/// counted in the first bin whose boundary is >= it, which makes each bin (previous, boundary].
-/// NULLs are ignored, and a column with no non-NULL value produces no rows.
+/// Shared by `histogram_values()` and `histogram()` because DuckDB's two table functions bin the
+/// SAME way -- measured on 2.0.1 against a table holding 42 and 84, `histogram_values(t, i,
+/// bin_count := 2)` answers the boundaries 60, 80, 100 with counts 1, 0, 1, and `histogram(t, i,
+/// bin_count := 2)` prints the ranges ending at exactly those boundaries. The boundaries are
+/// `equi_width_bins(min, max, n, nice_rounding)` -- the function this engine ports from DuckDB's
+/// binning.cpp -- and a value is counted in the first bin whose boundary is >= it, which makes
+/// each bin (previous, boundary]. NULLs are ignored, and a column with no non-NULL value
+/// produces no bins.
 ///
 /// Only the equi-width technique is implemented. DuckDB's other techniques (equi-height,
 /// sample) and its special bins for BOOLEAN and LIST are refused by name instead of being
 /// answered with equi-width bins.
-fn histogram_values_relation(
+fn histogram_equi_width_bins(
   db : Database,
   args : Array[Expr],
   named : Array[(String, Expr)],
-  column_names : Array[String],
-) -> Relation raise EngineError {
+  function_name : String,
+) -> (LogicalType, Array[Scalar], Array[Int64]) raise EngineError {
   if args.length() != 2 {
     raise EngineError::Binder(
-      message="histogram_values() takes a table and a column: histogram_values(tbl, column [, bin_count := n])",
+      message=function_name +
+        "() takes a table and a column: " +
+        function_name +
+        "(tbl, column [, bin_count := n])",
     )
   }
   let table_name = match args[0] {
     Column(name~, qualifier=None) => name
     _ =>
       raise EngineError::NotSupported(
-        feature="table function in FROM: histogram_values()",
+        feature="table function in FROM: " + function_name + "()",
         detail="the first argument must be a table name",
       )
   }
@@ -363,7 +370,7 @@ fn histogram_values_relation(
           Some(count) => count
           None =>
             raise EngineError::Binder(
-              message="histogram_values() bin_count must be an integer constant",
+              message=function_name + "() bin_count must be an integer constant",
             )
         }
       "technique" =>
@@ -374,12 +381,13 @@ fn histogram_values_relation(
           }
           _ =>
             raise EngineError::Binder(
-              message="histogram_values() technique must be a string constant",
+              message=function_name + "() technique must be a string constant",
             )
         }
       other =>
         raise EngineError::Binder(
-          message="histogram_values() does not support the named argument '" +
+          message=function_name +
+            "() does not support the named argument '" +
             other +
             "'",
         )
@@ -387,7 +395,9 @@ fn histogram_values_relation(
   }
   if technique != "equi-width" {
     raise EngineError::NotSupported(
-      feature="table function in FROM: histogram_values() with technique '" +
+      feature="table function in FROM: " +
+        function_name +
+        "() with technique '" +
         technique +
         "'",
       detail="only equi-width bins are ported; DuckDB's equi-height and sample techniques need their own bin rule",
@@ -418,31 +428,23 @@ fn histogram_values_relation(
             raise error
           } else {
             raise EngineError::NotSupported(
-              feature="table function in FROM: histogram_values() default technique over " +
+              feature="table function in FROM: " +
+                function_name +
+                "() default technique over " +
                 column_type.sql_name(),
               detail="DuckDB resolves the implicit histogram technique per type (a VARCHAR column keeps its values, for example); this engine implements only the equi-width numeric, DATE and TIMESTAMP bins",
             )
           }
         _ =>
           raise EngineError::NotSupported(
-            feature="table function in FROM: histogram_values() over " +
+            feature="table function in FROM: " +
+              function_name +
+              "() over " +
               column_type.sql_name(),
             detail="DuckDB's histogram has a per-type bin rule for this type (booleans keep the value, lists keep the list, ...) that this engine does not implement; only the equi-width numeric, DATE and TIMESTAMP bins are ported",
           )
       }
   }
-  let names : Array[String] = [
-    if column_names.length() >= 1 {
-      column_names[0]
-    } else {
-      "bin"
-    },
-    if column_names.length() >= 2 {
-      column_names[1]
-    } else {
-      "count"
-    },
-  ]
   let values : Array[Scalar] = []
   for i = 0; i < column.row_count(); i = i + 1 {
     let value = column.value_at(i)
@@ -451,12 +453,7 @@ fn histogram_values_relation(
     }
   }
   if values.length() == 0 {
-    return {
-      names,
-      types: [element, BigInt],
-      columns: [Column::nulls(element, 0), Column::nulls(BigInt, 0)],
-      row_count: 0,
-    }
+    return (element, [], [])
   }
   let mut minimum = values[0]
   let mut maximum = values[0]
@@ -486,7 +483,7 @@ fn histogram_values_relation(
         message="equi_width_bins did not return a LIST",
       )
   }
-  let counts : Array[Scalar] = []
+  let counts : Array[Int64] = []
   let mut previous : Scalar? = None
   for boundary in boundaries {
     let mut count = 0L
@@ -499,15 +496,151 @@ fn histogram_values_relation(
         count = count + 1
       }
     }
-    counts.push(Scalar::Int(count))
+    counts.push(count)
     previous = Some(boundary)
   }
+  (element, boundaries, counts)
+}
+
+///|
+/// `FROM histogram_values(tbl, expr [, bin_count := n] [, technique := 'equi-width'])`: one row
+/// per equi-width bin, holding the bin's upper boundary and the number of values in it.
+///
+/// Measured on 2.0.1 against a table holding 42 and 84: `histogram_values(t, i, bin_count := 2)`
+/// answers (60, 1), (80, 0), (100, 1). The binning itself is in `histogram_equi_width_bins`.
+fn histogram_values_relation(
+  db : Database,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  let (element, boundaries, counts) = histogram_equi_width_bins(
+    db, args, named, "histogram_values",
+  )
+  let names : Array[String] = [
+    if column_names.length() >= 1 {
+      column_names[0]
+    } else {
+      "bin"
+    },
+    if column_names.length() >= 2 {
+      column_names[1]
+    } else {
+      "count"
+    },
+  ]
+  let count_values : Array[Scalar] = counts.map(fn(count) { Scalar::Int(count) })
   {
     names,
     types: [element, BigInt],
     columns: [
       column_from_scalars(element, boundaries),
-      column_from_scalars(BigInt, counts),
+      column_from_scalars(BigInt, count_values),
+    ],
+    row_count: boundaries.length(),
+  }
+}
+
+///|
+/// `FROM histogram(tbl, expr [, bin_count := n] [, technique := 'equi-width'])`: DuckDB's
+/// DISPLAYED histogram -- one row per equi-width bin holding the bin's range as text, its count,
+/// and a bar chart.
+///
+/// Measured on 2.0.1, the same table holding 42 and 84 with `bin_count := 2`:
+/// ```
+/// x <= 60        1  <80 full blocks>
+/// 60 < x <= 80   0  <80 spaces>
+/// 80 < x <= 100  1  <80 full blocks>
+/// ```
+/// The output columns are `bin` VARCHAR, `count` UBIGINT and `bar` VARCHAR. The corpus's
+/// histogram_table_function.test selects only `bin, count`, but the bar is a real column of
+/// DuckDB's table function, and answering without it would give `SELECT *` a different shape
+/// than the oracle's, so it is implemented too.
+///
+/// The `bin` text is DuckDB's value text for the boundary, so a DATE bin reads
+/// `x <= 2020-02-04` and a DECIMAL(4,1) bin `x <= 2.0` (measured on the local CLI, v2.0.0). The
+/// `bar` column is DuckDB's own `bar()` rendering at the fixed default width 80, scaled to the
+/// largest count in the histogram: measured counts 6, 5, 5, 4 give 80 full blocks,
+/// 66 full + `▋`, 66 full + `▋` and 53 full + `▎`, each padded to 80 CHARACTERS, which is
+/// exactly what `bar(count, 0, max_count, 80)` answers.
+///
+/// Only the equi-width technique is implemented: `technique := 'equi-height'`, the corpus's
+/// other histogram() step, needs DuckDB's sort-and-split bin rule and is refused by name.
+fn histogram_table_relation(
+  db : Database,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  let (_, boundaries, counts) = histogram_equi_width_bins(
+    db, args, named, "histogram",
+  )
+  let names : Array[String] = [
+    if column_names.length() >= 1 {
+      column_names[0]
+    } else {
+      "bin"
+    },
+    if column_names.length() >= 2 {
+      column_names[1]
+    } else {
+      "count"
+    },
+    if column_names.length() >= 3 {
+      column_names[2]
+    } else {
+      "bar"
+    },
+  ]
+  // The range text: the first bin is `x <= boundary`, every later one is
+  // `previous < x <= boundary`.
+  let bins : Array[Scalar] = []
+  let mut previous : String? = None
+  for boundary in boundaries {
+    let text = boundary.to_duckdb_string()
+    bins.push(
+      Scalar::String(
+        match previous {
+          Some(lower) => lower + " < x <= " + text
+          None => "x <= " + text
+        },
+      ),
+    )
+    previous = Some(text)
+  }
+  let mut maximum = 0L
+  for count in counts {
+    if count > maximum {
+      maximum = count
+    }
+  }
+  let bars : Array[Scalar] = []
+  let count_values : Array[Scalar] = []
+  for count in counts {
+    count_values.push(Scalar::Int(count))
+    // `bar(count, 0, max, 80)`: the same renderer as the scalar function, so the two cannot
+    // disagree about a block character or the padding.
+    bars.push(
+      if maximum == 0L {
+        Scalar::String(" ".repeat(80))
+      } else {
+        bar_value([
+          Scalar::Int(count),
+          Scalar::Int(0L),
+          Scalar::Int(maximum),
+          Scalar::Int(80L),
+        ])
+      },
+    )
+  }
+  {
+    names,
+    // DuckDB's `describe` of this table function: bin VARCHAR, count UBIGINT, bar VARCHAR.
+    types: [Varchar, UBigInt, Varchar],
+    columns: [
+      column_from_scalars(Varchar, bins),
+      column_from_scalars(UBigInt, count_values),
+      column_from_scalars(Varchar, bars),
     ],
     row_count: boundaries.length(),
   }

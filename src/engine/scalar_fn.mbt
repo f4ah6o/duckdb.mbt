@@ -613,8 +613,23 @@ fn scalar_type_for_call(
     // `divide(x, y)` and `mod(x, y)`: truncating integer division and its remainder. On integer
     // arguments DuckDB answers the same type it does for `//` and `%` (divide(7,2) is 3, not
     // 3.5), and a zero divisor is an invalid-input error. This engine implements the signed
-    // integer forms; a floating or DECIMAL argument would need a different result rule, so it is
-    // refused by name instead of approximated.
+    // integer and floating forms plus the DECIMAL forms measured below; an unsigned-integer or
+    // other argument type is refused by name instead of approximated.
+    //
+    // The DECIMAL rule is measured on the local CLI (v2.0.0; the corpus step that needs it is
+    // `select mod(b, 2.1) from modme`, judged by the pinned 2.0.1 recording):
+    // - `mod` follows `%`'s DECIMAL width rule exactly -- the larger scale and the larger
+    //   integer-digit count, DOUBLE when that width would pass 38 digits. Measured:
+    //   mod(INTEGER, DECIMAL(2,1)) is DECIMAL(11,1), mod(BIGINT, DECIMAL(2,1)) is
+    //   DECIMAL(20,1), mod(DECIMAL(2,1), TINYINT) is DECIMAL(4,1), mod(INTEGER,
+    //   DECIMAL(10,5)) is DECIMAL(15,5) and mod(HUGEINT, DECIMAL(2,1)) is DOUBLE.
+    // - `divide` is TRUE division when a DECIMAL is involved: divide(7, 2.1) is 3.33... in
+    //   DOUBLE, not the truncating 3 the integer overload gives. Measured: divide(DECIMAL,
+    //   INTEGER) and divide(DECIMAL, DECIMAL) are DOUBLE; a FLOAT beside the DECIMAL keeps
+    //   FLOAT (divide(FLOAT, DECIMAL) is FLOAT), which `promote_numeric` already decides.
+    // A floating argument beside the DECIMAL keeps the ordinary DOUBLE/FLOAT promotion, which
+    // the same measurements confirm (mod(DOUBLE, DECIMAL) is DOUBLE, mod(FLOAT, DECIMAL) is
+    // FLOAT), so only the all-exact pair needs the decimal branch.
     "divide" | "mod" => {
       if arity != 2 {
         raise EngineError::Binder(
@@ -634,6 +649,7 @@ fn scalar_type_for_call(
           | HugeInt
           | Float
           | Double
+          | Decimal(_, _)
           | Null
           | Unknown => ()
           UTinyInt | USmallInt | UInteger | UBigInt | UHugeInt =>
@@ -656,7 +672,27 @@ fn scalar_type_for_call(
         (Null | Unknown, Null | Unknown) => BigInt
         (Null | Unknown, other) => other
         (other, Null | Unknown) => other
-        _ => promote_numeric(arg_types[0], arg_types[1])
+        _ => {
+          let exact_decimal_pair = (match (arg_types[0], arg_types[1]) {
+              (Decimal(_, _), _) | (_, Decimal(_, _)) => true
+              _ => false
+            }) &&
+            !arg_types[0].is_floating() &&
+            !arg_types[1].is_floating()
+          if exact_decimal_pair {
+            if name == "mod" {
+              // The `%` DECIMAL rule, not a `mod`-specific one: measured equal on every pair
+              // above, including the 38-digit DOUBLE fallback.
+              decimal_arithmetic_type(Modulo, arg_types[0], arg_types[1])
+            } else {
+              // Measured: true division over a DECIMAL answers DOUBLE, while the integer
+              // overload above truncates.
+              Double
+            }
+          } else {
+            promote_numeric(arg_types[0], arg_types[1])
+          }
+        }
       }
     }
     // `cos(x)` is one template `(DOUBLE) -> DOUBLE`: DuckDB auto-casts every numeric argument
@@ -2271,6 +2307,48 @@ fn scalar_type_for_call(
       }
       Varchar
     }
+    // LIST_MODE and LIST_ENTROPY are the LIST-level forms of the MODE and ENTROPY aggregates.
+    // Measured on the local CLI (v2.0.0; the corpus step is mode_rewrite.test, judged by the
+    // pinned 2.0.1 recording):
+    // - list_mode answers the most frequent non-NULL element in the ELEMENT's own type, ties
+    //   keep the first occurrence, and an empty/all-NULL/NULL list answers NULL;
+    // - list_entropy answers DOUBLE, 0.0 for an empty or all-NULL list and NULL for a NULL list.
+    // A non-LIST argument is DuckDB's Binder error (its overload takes LIST), while an ARRAY is
+    // accepted through the same implicit ARRAY-to-LIST cast list_unique uses. The value rules
+    // are on list_mode_value/list_entropy_value.
+    "list_mode" | "list_entropy" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)': " +
+            name +
+            " takes exactly one LIST argument",
+        )
+      }
+      match arg_types[0] {
+        List(inner) | Array(inner, _) =>
+          if name == "list_mode" {
+            inner
+          } else {
+            Double
+          }
+        Null | Unknown =>
+          if name == "list_mode" {
+            LogicalType::Null
+          } else {
+            Double
+          }
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(" +
+              other.sql_name() +
+              ")'. You might need to add explicit type casts.",
+          )
+      }
+    }
     // LIST_UNIQUE (alias ARRAY_UNIQUE) takes one LIST and answers the number of distinct
     // non-NULL elements as UBIGINT (oracle: `typeof(list_unique([1.0, 1.0]))` is UBIGINT). A
     // NULL argument is the untyped NULL list, not a wrong type.
@@ -2294,35 +2372,6 @@ fn scalar_type_for_call(
       // Binder error the oracle reports.
       match arg_types[0] {
         List(_) | Array(_, _) | Null | Unknown => UBigInt
-        other =>
-          raise EngineError::Binder(
-            message="No function matches the given name and argument types '" +
-              name +
-              "(" +
-              other.sql_name() +
-              ")': " +
-              other.sql_name() +
-              " is not a LIST",
-          )
-      }
-    }
-    // LIST_MODE(list): the most frequent non-NULL element, typed as the ELEMENT type (measured
-    // on 2.0.0: typeof(list_mode([1,2,2])) is INTEGER). The tie rule is first occurrence; see
-    // `list_mode_value`.
-    "list_mode" => {
-      if arity != 1 {
-        raise EngineError::Binder(
-          message="No function matches the given name and argument types '" +
-            name +
-            "(...)': " +
-            name +
-            " takes exactly one LIST argument",
-        )
-      }
-      match arg_types[0] {
-        List(inner) => inner
-        Array(inner, _) => inner
-        Null | Unknown => Null
         other =>
           raise EngineError::Binder(
             message="No function matches the given name and argument types '" +
@@ -4222,8 +4271,9 @@ fn scalar_apply_typed(
     "jaccard" => jaccard_value(args)
     "bar" => bar_value(args)
     "list_unique" | "array_unique" => list_unique_value(args)
-    "list_mode" => list_mode_value(args)
     "list_distinct" => list_distinct_value(args)
+    "list_mode" => list_mode_value(args)
+    "list_entropy" => list_entropy_value(args)
     "lpad" => pad_value(name, args, true)
     "rpad" => pad_value(name, args, false)
     "concat_ws" => {
@@ -5837,6 +5887,15 @@ fn divide_mod_apply(
     } else {
       Scalar::Double(value)
     }
+  }
+  // The DECIMAL `mod`: the result type is the `%` width/scale rule, and the VALUE is the exact
+  // integer remainder of the two operands rescaled to that shared scale -- the same arithmetic
+  // `%` runs, so `-7.5 % 2` is -1.5 and a zero divisor is DuckDB's division-by-zero error (or
+  // NULL when the setting turns that off), exactly like the integer arm below.
+  match result_type {
+    Decimal(width, scale) =>
+      return eval_arith_decimal(Modulo, args[0], args[1], width, scale)
+    _ => ()
   }
   let left = match integer_operand(args[0]) {
     Some(value) => value
