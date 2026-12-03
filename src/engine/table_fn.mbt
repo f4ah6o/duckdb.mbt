@@ -177,6 +177,13 @@ fn histogram_values_relation(
   // DuckDB's defaults, measured on 2.0.1: 10 bins and the `equi-width` technique.
   let mut bin_count = 10L
   let mut technique = "equi-width"
+  // Whether the WRITER named the technique. The distinction matters for a type the equi-width
+  // rule cannot bin: DuckDB's default is not the same as an explicit `equi-width`. Measured on
+  // 2.0.1, `histogram_values(t, v)` over a VARCHAR column returns value bins, while
+  // `histogram_values(t, v, technique := 'equi-width')` is the Binder error "Unsupported type
+  // \"VARCHAR\" for equi_width_bins". So the implicit technique resolves per type (a rule this
+  // engine does not have for VARCHAR) and the explicit one is a real rejection.
+  let mut technique_named = false
   for pair in named {
     let (key, value) = pair
     match key {
@@ -190,7 +197,10 @@ fn histogram_values_relation(
         }
       "technique" =>
         technique = match value {
-          Literal(value=String(label), ..) => label.to_lower()
+          Literal(value=String(label), ..) => {
+            technique_named = true
+            label.to_lower()
+          }
           _ =>
             raise EngineError::Binder(
               message="histogram_values() technique must be a string constant",
@@ -228,7 +238,20 @@ fn histogram_values_relation(
   let element = equi_width_bins_element_type(column_type, column_type) catch {
     error =>
       match error {
-        EngineError::Binder(..) => raise error
+        // An explicit `equi-width` over a type it cannot bin is DuckDB's own Binder rejection.
+        // The IMPLICIT technique is not the same question: DuckDB resolves it per type, and
+        // this engine has no rule for those types, so it refuses by name instead of answering
+        // the explicit-technique error for a query that does not ask for it.
+        EngineError::Binder(..) =>
+          if technique_named {
+            raise error
+          } else {
+            raise EngineError::NotSupported(
+              feature="table function in FROM: histogram_values() default technique over " +
+                column_type.sql_name(),
+              detail="DuckDB resolves the implicit histogram technique per type (a VARCHAR column keeps its values, for example); this engine implements only the equi-width numeric, DATE and TIMESTAMP bins",
+            )
+          }
         _ =>
           raise EngineError::NotSupported(
             feature="table function in FROM: histogram_values() over " +

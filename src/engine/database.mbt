@@ -798,15 +798,7 @@ fn execute_statement(
       }
       QueryOutput::empty()
     }
-    InsertSelect(table~, columns~, query~) => {
-      // A column list reorders the target, which the SELECT form does not need yet; refuse it
-      // rather than silently ignoring the positions.
-      if columns.length() > 0 {
-        raise EngineError::NotSupported(
-          feature="INSERT ... SELECT with a column list",
-          detail="the values are inserted in query order",
-        )
-      }
+    InsertSelect(table~, columns~, by_name~, query~) => {
       let target = match db.find_table(table) {
         Some(t) => t
         None =>
@@ -815,19 +807,71 @@ fn execute_statement(
           )
       }
       let output = execute_select(db, query)
-      // DuckDB binds the INSERT before running the query, so a width mismatch is an error even
-      // though the query itself would succeed. Storing the shorter rows would pad the missing
-      // columns with NULL, which is a partial row masquerading as data.
-      if output.names.length() != target.columns.length() {
-        raise EngineError::Binder(
-          message="table '" +
-            table +
-            "' has " +
-            target.columns.length().to_string() +
-            " columns but " +
-            output.names.length().to_string() +
-            " values were supplied",
-        )
+      // Which target column each source column writes to. `BY NAME` matches on the name; the
+      // default and `BY POSITION` match on position, over the whole table or over an explicit
+      // column list. The row buffer is always the target's full width, so a BY NAME insert can
+      // leave a column the query does not name as NULL -- which is DuckDB's rule, not padding.
+      let indices : Array[Int32] = []
+      if by_name {
+        let seen : Array[String] = []
+        for name in output.names {
+          // Two source columns of the same name would both write one target column, and the
+          // last would win. DuckDB rejects the statement (measured on 2.0.1: "Duplicate column
+          // name \"i\" in INSERT"), so the pair must not be stored as if it were a match.
+          for earlier in seen {
+            if earlier.to_lower() == name.to_lower() {
+              raise EngineError::Binder(
+                message="Duplicate column name \"" + name + "\" in INSERT",
+              )
+            }
+          }
+          seen.push(name)
+          match find_name(target.columns, name) {
+            Some(index) => indices.push(index)
+            None =>
+              raise EngineError::Binder(
+                message="Table \"" +
+                  table +
+                  "\" does not have a column with name \"" +
+                  name +
+                  "\"",
+              )
+          }
+        }
+      } else if columns.length() > 0 {
+        // A column list is a positional insert onto the named columns, in written order.
+        if output.names.length() != columns.length() {
+          raise EngineError::Binder(
+            message="Column name/value mismatch for insert on \"" +
+              table +
+              "\": expected " +
+              columns.length().to_string() +
+              " columns but " +
+              output.names.length().to_string() +
+              " values were supplied",
+          )
+        }
+        for index in resolve_insert_columns(table, target.columns, columns) {
+          indices.push(index)
+        }
+      } else {
+        // DuckDB binds the INSERT before running the query, so a width mismatch is an error even
+        // though the query itself would succeed. Storing the shorter rows would pad the missing
+        // columns with NULL, which is a partial row masquerading as data.
+        if output.names.length() != target.columns.length() {
+          raise EngineError::Binder(
+            message="table '" +
+              table +
+              "' has " +
+              target.columns.length().to_string() +
+              " columns but " +
+              output.names.length().to_string() +
+              " values were supplied",
+          )
+        }
+        for c = 0; c < output.names.length(); c = c + 1 {
+          indices.push(c)
+        }
       }
       // DuckDB casts every source column to the target column type as part of the INSERT, and a
       // single uncastable value fails the whole statement. This used to append the query's raw
@@ -839,22 +883,24 @@ fn execute_statement(
       let staged : Array[Array[Scalar]] = []
       for chunk in output.chunks {
         for r = 0; r < chunk.row_count; r = r + 1 {
-          let row : Array[Scalar] = []
+          let stored : Array[Scalar] = Array::make(
+            target.columns.length(),
+            Scalar::Null,
+          )
           for c = 0; c < output.names.length(); c = c + 1 {
+            let target_index = indices[c]
             let from = output.types[c]
-            let to = target.types[c]
+            let to = target.types[target_index]
             let value = chunk.value_at(r, c)
             // An identity cast is not a cast: routing it through `cast_scalar` would refuse a
             // LIST of the same type, whose values are already exact.
-            row.push(
-              if from == to {
-                value
-              } else {
-                cast_scalar(value, from, to)
-              },
-            )
+            stored[target_index] = if from == to {
+              value
+            } else {
+              cast_scalar(value, from, to)
+            }
           }
-          staged.push(row)
+          staged.push(stored)
         }
       }
       for row in staged {
@@ -923,6 +969,14 @@ fn execute_statement(
       } else {
         columns.length()
       }
+      // Resolve the explicit column list ONCE, not per cell: an unknown column or a name
+      // written twice is a property of the statement, and resolving it up front also means a
+      // duplicate cannot silently write the last value into the one column it names.
+      let target_indices = if columns.length() == 0 {
+        Array::makei(width, fn(i) { i })
+      } else {
+        resolve_insert_columns(table, target.columns, columns)
+      }
       // DuckDB leaves the table unchanged when any row of an INSERT fails, so the statement is
       // staged in a local buffer and appended only after every row has passed its cast. The
       // earlier code pushed each row as it went, which kept the rows before a failing one -- a
@@ -943,21 +997,7 @@ fn execute_statement(
           Scalar::Null,
         )
         for i = 0; i < row.length(); i = i + 1 {
-          let target_index = if columns.length() == 0 {
-            i
-          } else {
-            match find_name(target.columns, columns[i]) {
-              Some(index) => index
-              None =>
-                raise EngineError::Binder(
-                  message="column '" +
-                    columns[i] +
-                    "' does not exist in table '" +
-                    table +
-                    "'",
-                )
-            }
-          }
+          let target_index = target_indices[i]
           // A literal needs no relation and no column: building one per cell made a
           // 100 000-row load allocate 200 000 single-element relations.
           let (scalar, scalar_type) = match row[i] {
@@ -1649,6 +1689,44 @@ fn find_name(names : Array[String], name : String) -> Int32? {
     }
   }
   None
+}
+
+///|
+/// Map an explicit INSERT column list onto target column indices.
+///
+/// DuckDB rejects a name the table does not have and a name written twice (measured on 2.0.1:
+/// `INSERT INTO t (i, i) SELECT ...` is "Duplicate column name \"i\" in INSERT"). The duplicate is
+/// not only a spelling problem here: rows are stored by index, so a duplicated name would write
+/// one column twice and leave the statement's second target untouched.
+fn resolve_insert_columns(
+  table : String,
+  target_columns : Array[String],
+  columns : Array[String],
+) -> Array[Int32] raise EngineError {
+  let indices : Array[Int32] = []
+  for column in columns {
+    match find_name(target_columns, column) {
+      Some(index) => indices.push(index)
+      None =>
+        raise EngineError::Binder(
+          message="column '" +
+            column +
+            "' does not exist in table '" +
+            table +
+            "'",
+        )
+    }
+  }
+  for i = 0; i < indices.length(); i = i + 1 {
+    for j = i + 1; j < indices.length(); j = j + 1 {
+      if indices[i] == indices[j] {
+        raise EngineError::Binder(
+          message="Duplicate column name \"" + columns[j] + "\" in INSERT",
+        )
+      }
+    }
+  }
+  indices
 }
 
 ///|

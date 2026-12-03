@@ -2018,3 +2018,117 @@ test "BLOB concatenation keeps bytes and the BLOB type" {
   )
   inspect(text_of(run(db, "select 'ab'::blob || 'cd'::blob")), content="abcd")
 }
+
+///|
+/// `INSERT INTO t FROM <source>` inserts every column of the source, which is the statement
+/// `INSERT INTO t SELECT * FROM <source>`. Oracle-checked against DuckDB 2.0.1: the row width
+/// comes from the source, so a one-column source into a two-column table is a Binder error, and
+/// an explicit column list applies to the FROM spelling exactly as it does to SELECT.
+test "insert into from inserts every column of the source" {
+  let db = Database::new()
+  ignore(run(db, "create table t(i integer)"))
+  ignore(run(db, "insert into t from range(3) r(i)"))
+  inspect(text_of(run(db, "select * from t")), content="0 ; 1 ; 2")
+  ignore(run(db, "create table wide(i integer, j integer)"))
+  match db.execute("insert into wide from (values (1)) v(a)") {
+    Ok(_) => fail("a one-column source into a two-column table must be refused")
+    Err(error) => inspect(error.category() is Binder, content="true")
+  }
+  ignore(run(db, "insert into wide from (values (7, 8), (9, 10)) v(a, b)"))
+  inspect(text_of(run(db, "select * from wide")), content="7|8 ; 9|10")
+  // With a column list the source's first column lands in `j` and `i` stays NULL.
+  ignore(run(db, "create table u(i integer, j integer)"))
+  ignore(run(db, "insert into u (j) from (values (5)) v(a)"))
+  ignore(run(db, "insert into u (j) select 6"))
+  inspect(text_of(run(db, "select * from u")), content="NULL|5 ; NULL|6")
+}
+
+///|
+/// `INSERT ... BY NAME` matches the query's output columns to the table's columns by NAME, so
+/// the query order does not matter and a column the query does not name is stored as NULL.
+/// Oracle-checked against DuckDB 2.0.1; `BY POSITION` is the default order whatever aliases the
+/// query writes.
+test "insert by name matches columns by name" {
+  let db = Database::new()
+  ignore(run(db, "create table t(i integer, j integer)"))
+  ignore(run(db, "insert into t by name select 42 as j"))
+  ignore(run(db, "insert into t by name select 84 as i"))
+  ignore(run(db, "insert into t by name select 99 as j, 9 as i"))
+  ignore(run(db, "insert into t by position select 1 as j, 10 as i"))
+  inspect(
+    text_of(run(db, "select * from t")),
+    content="NULL|42 ; 84|NULL ; 9|99 ; 1|10",
+  )
+  // A quoted column name matches the table's column by its spelled name.
+  ignore(
+    run(
+      db, "create table \"My Table\"(\"My Column 1\" integer, \"My Column 2\" integer)",
+    ),
+  )
+  ignore(
+    run(db, "insert into \"My Table\" by name select 1 as \"My Column 2\""),
+  )
+  inspect(text_of(run(db, "select * from \"My Table\"")), content="NULL|1")
+  // A parenthesised SELECT is a body too.
+  ignore(run(db, "insert into t by name (select 7 as i)"))
+  inspect(text_of(run(db, "select * from t where i = 7")), content="7|NULL")
+}
+
+///|
+/// The shapes `INSERT ... BY NAME` rejects. Each is DuckDB's own Binder error (measured on
+/// 2.0.1), not a refusal, so the statement must fail AND leave the table unchanged.
+test "insert by name refuses the shapes DuckDB rejects" {
+  let db = Database::new()
+  ignore(run(db, "create table t(i integer, j integer)"))
+  for
+    sql in [
+      // A name the table does not have, including the rowid pseudo-column.
+      "insert into t by name select 1 as xxx", "insert into t by name select 1 as rowid",
+      // Two source columns of one name would write one target column twice.
+       "insert into t by name select 1 as i, 2 as i",
+      // A column list cannot be combined with BY NAME, and BY NAME needs a SELECT body.
+       "insert into t by name (i) select 1 as j", "insert into t by name values (1, 2)",
+      "insert into t by name (values (1, 2))",
+      // An explicit column list cannot name one column twice either.
+       "insert into t (i, i) select 1, 2",
+    ] {
+    match db.execute(sql) {
+      Ok(_) => fail("'" + sql + "' must be refused")
+      Err(error) => inspect(error.category() is Binder, content="true")
+    }
+  }
+  inspect(text_of(run(db, "select * from t")), content="")
+}
+
+///|
+/// `OVERRIDING {SYSTEM|USER} VALUE` is accepted and ignored. The clause only picks whether an
+/// identity column's value is used, and this engine refuses an IDENTITY column at CREATE, so for
+/// every table it can create the clause is a no-op -- DuckDB's own rule for a non-identity
+/// column (measured on 2.0.1). What is not a no-op is the combination with DEFAULT VALUES, which
+/// DuckDB rejects, and `OVERRIDING VALUE`, which is not grammar.
+test "overriding system or user value is accepted and ignored" {
+  let db = Database::new()
+  ignore(run(db, "create table strings(i varchar)"))
+  ignore(run(db, "insert into strings overriding system value values (1)"))
+  ignore(run(db, "insert into strings overriding user value select 2"))
+  ignore(
+    run(db, "insert into strings (i) overriding system value select 'three'"),
+  )
+  inspect(
+    text_of(run(db, "select * from strings order by i")),
+    content="1 ; 2 ; three",
+  )
+  match db.execute("insert into strings overriding value select 3") {
+    Ok(_) => fail("OVERRIDING VALUE is not grammar")
+    Err(error) => inspect(error.category() is Parser, content="true")
+  }
+  for
+    sql in [
+      "insert into strings overriding system value default values", "insert into strings overriding user value default values",
+    ] {
+    match db.execute(sql) {
+      Ok(_) => fail("OVERRIDING cannot be combined with DEFAULT VALUES")
+      Err(error) => inspect(error.category() is Binder, content="true")
+    }
+  }
+}
