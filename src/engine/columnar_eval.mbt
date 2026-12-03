@@ -21,6 +21,20 @@ fn binary_column_fast(
   if is_unsigned_type(left.logical_type) || is_unsigned_type(right.logical_type) {
     return None
   }
+  // A TEMPORAL operand shares its storage kind with a plain integer (DATE is an Int32 day count,
+  // TIMESTAMP an Int64 microsecond count), so the storage kind alone would route DATE + INTEGER
+  // here and add the day field as a raw Int32 -- wrapping instead of reporting the date range
+  // error, and returning a DATE column the arithmetic did not produce. Arithmetic on a temporal
+  // value belongs to the generic path, which applies each type's own rules. Comparisons are
+  // exempt: comparing two values of the same temporal type compares their payloads, which is
+  // exactly what the payload means.
+  if !is_comparison(op) &&
+    (
+      is_temporal_type(left.logical_type) ||
+      is_temporal_type(right.logical_type)
+    ) {
+    return None
+  }
   match (left.kind, right.kind) {
     (Flat(ColumnData::Int32(a)), Flat(ColumnData::Int32(b))) =>
       if integer_op_supported(op) {

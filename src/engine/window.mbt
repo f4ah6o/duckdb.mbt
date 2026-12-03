@@ -146,7 +146,7 @@ fn contains_window(expr : Expr) -> Bool {
       })
     FieldAccess(expr~, ..) => contains_window(expr)
     Unnest(operand~, ..) => contains_window(operand)
-    Aggregate(arg~, extra~, order_by~, ..) => {
+    Aggregate(arg~, extra~, order_by~, filter~, ..) => {
       let in_arg = match arg {
         Some(inner) => contains_window(inner)
         None => false
@@ -155,8 +155,13 @@ fn contains_window(expr : Expr) -> Bool {
         Some(inner) => contains_window(inner)
         None => false
       }
+      let in_filter = match filter {
+        Some(inner) => contains_window(inner)
+        None => false
+      }
       in_arg ||
       in_extra ||
+      in_filter ||
       order_by.iter().any(fn(key) { contains_window(key.expr) })
     }
     Literal(..) | Column(..) | SequenceCall(..) => false
@@ -281,12 +286,16 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
       FieldAccess(expr=lift_window_expr(expr, found), field~)
     Unnest(operand~, recursive~, max_depth~) =>
       Unnest(operand=lift_window_expr(operand, found), recursive~, max_depth~)
-    Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
+    Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) => {
       let lifted_arg = match arg {
         Some(inner) => Some(lift_window_expr(inner, found))
         None => None
       }
       let lifted_extra = match extra {
+        Some(inner) => Some(lift_window_expr(inner, found))
+        None => None
+      }
+      let lifted_filter = match filter {
         Some(inner) => Some(lift_window_expr(inner, found))
         None => None
       }
@@ -303,6 +312,7 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
         arg=lifted_arg,
         extra=lifted_extra,
         distinct~,
+        filter=lifted_filter,
         order_by=lifted_order,
       )
     }
@@ -582,12 +592,11 @@ fn bind_window(
       let bound_filter = match call.filter {
         Some(predicate) => {
           let bound = bind_expr(schema, predicate)
-          if bound.bound_type() != Boolean {
-            raise EngineError::Binder(
-              message="FILTER condition must be BOOLEAN",
-            )
-          }
-          Some(bound)
+          // The same coercion a WHERE condition gets, and the same one the plain aggregate's
+          // FILTER gets: DuckDB accepts an INTEGER here and treats non-zero as TRUE (measured
+          // on 2.0.1: `count(*) FILTER (WHERE 0) OVER ()` is 0 and `WHERE 1` keeps the row),
+          // and a VARCHAR must spell a BOOLEAN.
+          Some(coerce_to_boolean(bound, "FILTER condition"))
         }
         None => None
       }
@@ -2059,7 +2068,7 @@ fn collect_grouped_aggregates(expr : Expr, found : Array[Expr]) -> Unit {
         .any(fn(existing) { select_exprs_equivalent(existing, expr) }) {
         found.push(expr)
       }
-    Aggregate(arg~, extra~, order_by~, ..) => {
+    Aggregate(arg~, extra~, order_by~, filter~, ..) => {
       if !found
         .iter()
         .any(fn(existing) { select_exprs_equivalent(existing, expr) }) {
@@ -2070,6 +2079,12 @@ fn collect_grouped_aggregates(expr : Expr, found : Array[Expr]) -> Unit {
         None => ()
       }
       match extra {
+        Some(inner) => collect_grouped_aggregates(inner, found)
+        None => ()
+      }
+      // A nested aggregate in the filter is collected too, so the aggregate executor refuses it
+      // rather than silently dropping it.
+      match filter {
         Some(inner) => collect_grouped_aggregates(inner, found)
         None => ()
       }

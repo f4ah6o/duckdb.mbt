@@ -90,6 +90,8 @@ pub fn interval_add_to_time(Int64, Interval, Int64) -> Int64 raise EngineError
 
 pub fn interval_add_to_timestamp(Int64, Interval, Int64) -> Int64 raise EngineError
 
+pub fn interval_multiply(Interval, Int64) -> Interval raise EngineError
+
 pub fn interval_negate(Interval) -> Interval raise EngineError
 
 pub fn interval_normalized(Interval) -> Interval
@@ -399,7 +401,7 @@ pub(all) enum Expr {
   ListLiteral(elements~ : Array[Expr])
   StructLiteral(fields~ : Array[(String, Expr)])
   FieldAccess(expr~ : Expr, field~ : String)
-  Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool, order_by~ : Array[OrderKey])
+  Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool, order_by~ : Array[OrderKey], filter~ : Expr?)
   ExportState(expr~ : Expr)
   Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?, offset~ : Expr?, default_value~ : Expr?)
   SequenceCall(sequence~ : Sequence, advance~ : Bool)

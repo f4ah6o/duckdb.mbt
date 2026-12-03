@@ -2917,17 +2917,54 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
     ignore(p.bump())
     return parse_case(p)
   }
-  // `INTERVAL (expr) unit` -- an interval amount computed at run time. The two literal spellings
-  // below cover a constant amount only; an expression amount needs the interval constructor to be
-  // evaluated per row, which this engine does not have.
+  // `INTERVAL (expr) unit` -- an interval amount computed at run time. It is desugared into the
+  // engine's internal amount constructor, whose first argument is evaluated per row and whose
+  // unit is a literal beside it. The unit word is validated HERE, where DuckDB's parser also
+  // accepts only the full unit names; a word outside that set is a parse error, not a refusal,
+  // because the oracle has no such interval either.
   if lower == "interval" && p.peek_at(1).kind == LParen {
-    p.fail(
-      EngineError::NotSupported(
-        feature="INTERVAL with an expression amount",
-        detail="only a literal amount (INTERVAL '1 day' / INTERVAL 1 DAY) is implemented; a computed amount needs the constructor to run per row",
-      ),
+    let offset = p.peek().offset
+    ignore(p.bump())
+    ignore(p.bump())
+    let amount = parse_expr(p)
+    if p.failed() {
+      return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+    }
+    p.expect_kind(RParen, ")")
+    let unit_word = match p.peek().kind {
+      Ident(word) => word
+      _ => {
+        p.fail(
+          EngineError::parse_at(
+            "expected a unit after the interval amount",
+            p.peek().offset,
+          ),
+        )
+        ""
+      }
+    }
+    if p.failed() {
+      return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+    }
+    ignore(p.bump())
+    let unit = unit_word.to_lower()
+    match interval_amount_unit_of(unit) {
+      Some(_) => ()
+      None => {
+        p.fail(
+          EngineError::parse_at(
+            "unexpected interval unit '" + unit_word + "'",
+            offset,
+          ),
+        )
+        return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+      }
+    }
+    return Call(
+      name=interval_amount_call(),
+      args=[amount, Literal(value=Scalar::String(unit), logical_type=Varchar)],
+      named=[],
     )
-    return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
   }
   // `INTERVAL '1 day'` and DuckDB's shorthand `INTERVAL 1 DAY`. As with DATE, the lookahead
   // keeps a column named `interval` working when no literal follows.
@@ -3757,9 +3794,15 @@ fn parse_aggregate_order_by(p : Parser) -> Array[OrderKey] {
 /// Parse the optional `FILTER (WHERE ...)` and `OVER (...)` after a function call.
 ///
 /// Returns the call unchanged when neither is present, which is the ordinary scalar and aggregate
-/// path. A `FILTER` without `OVER` is refused by name: DuckDB also accepts it on a plain
-/// aggregate, and dropping the predicate here would answer a different question than the one
-/// written.
+/// path.
+///
+/// A `FILTER` without `OVER` belongs to the AGGREGATE call itself and is stored on its node:
+/// `count(*) FILTER (WHERE p)` removes the rows `p` does not keep before the aggregate reads
+/// any of them. DuckDB's grammar also accepts the standard's spelling without the `WHERE`
+/// keyword (`FILTER (p)`), so the keyword is optional here.
+///
+/// A `FILTER` on a SCALAR call is DuckDB's invalid-input error, raised here with the same
+/// wording: dropping the predicate would answer a different question than the one written.
 fn parse_window_tail(p : Parser, base : Expr) -> Expr {
   if p.failed() {
     return base
@@ -3767,12 +3810,65 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
   let filter = if p.at_keyword("filter") && p.peek_at(1).kind == LParen {
     ignore(p.bump())
     p.expect_kind(LParen, "(")
-    p.expect_keyword("where")
+    // The WHERE keyword is optional in DuckDB: `FILTER (WHERE p)` and `FILTER (p)` are the
+    // same clause (measured on 2.0.1, both answer count(*) FILTER (i > 0) = 4 over range(5)).
+    ignore(p.eat_keyword("where"))
     let predicate = parse_expr(p)
     p.expect_kind(RParen, ")")
     Some(predicate)
   } else {
     None
+  }
+  if p.failed() {
+    return base
+  }
+  // OVER is peeked BEFORE the FILTER is attached: with an OVER the window node carries the
+  // filter (the frame decides which rows are read, then the filter removes some of them), while
+  // without one the aggregate node carries it. The two are different operators, so the same
+  // clause lives in different slots.
+  let has_over = p.at_keyword("over") && p.peek_at(1).kind == LParen
+  let base = if has_over {
+    base
+  } else {
+    match filter {
+      None => base
+      Some(predicate) =>
+        match base {
+          Aggregate(func~, arg~, extra~, distinct~, order_by~, ..) =>
+            Aggregate(
+              func~,
+              arg~,
+              extra~,
+              distinct~,
+              order_by~,
+              filter=Some(predicate),
+            )
+          // DuckDB's message, measured on 2.0.1: `upper('a') FILTER (WHERE true)` is
+          // "Function "upper" is a Scalar Function. "DISTINCT", "FILTER", and "ORDER BY" are
+          // only applicable to window and aggregate functions."
+          Call(name~, ..) => {
+            p.fail(
+              EngineError::InvalidInput(
+                message="Function \"" +
+                  name +
+                  "\" is a Scalar Function. \"DISTINCT\", \"FILTER\", and \"ORDER BY\" are only applicable to window and aggregate functions.",
+              ),
+            )
+            base
+          }
+          _ => {
+            // FILTER is only part of a CALL's syntax, so DuckDB's parser rejects it anywhere
+            // else ("syntax error at or near "FILTER"").
+            p.fail(
+              EngineError::parse_at(
+                "syntax error at or near \"FILTER\"",
+                p.peek().offset,
+              ),
+            )
+            base
+          }
+        }
+    }
   }
   // EXPORT_STATE is POSTFIX, after the closing parenthesis and after FILTER (measured:
   // sum(x) FILTER (WHERE x > 1) EXPORT_STATE is the accepted order). It marks the call whose
@@ -3797,7 +3893,6 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
     base
   }
   let base = marked
-  let has_over = p.at_keyword("over") && p.peek_at(1).kind == LParen
   if !has_over && p.at_keyword("over") {
     // `OVER w` names a WINDOW clause entry. It is a naming device, not a semantic one, and every
     // form it can abbreviate is accepted written out; treating it as an empty window would
@@ -3811,18 +3906,7 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
     return base
   }
   if !has_over {
-    match filter {
-      Some(_) => {
-        p.fail(
-          EngineError::NotSupported(
-            feature="FILTER on a non-window aggregate",
-            detail="a FILTER clause is implemented only on a window aggregate, where the frame decides which rows are read and the filter then removes some of them; DuckDB also accepts it on a plain aggregate, which this engine does not implement",
-          ),
-        )
-        return base
-      }
-      None => return base
-    }
+    return base
   }
   ignore(p.bump())
   let (partition_by, order_by, frame) = parse_over(p)
@@ -4029,7 +4113,7 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
         default_value=None,
       )
     }
-    Aggregate(func~, arg~, extra~, distinct~, order_by=aggregate_order) => {
+    Aggregate(func~, arg~, extra~, distinct~, order_by=aggregate_order, ..) => {
       // DuckDB accepts DISTINCT inside a window aggregate. Keeping one row per value would make
       // the frame depend on a deduplication step as well as on the frame, and this engine
       // implements neither that combination nor the order it would return values in.
@@ -4481,7 +4565,14 @@ fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
     ignore(p.bump())
     return parse_window_tail(
       p,
-      Aggregate(func~, arg=None, extra=None, distinct~, order_by=[]),
+      Aggregate(
+        func~,
+        arg=None,
+        extra=None,
+        distinct~,
+        order_by=[],
+        filter=None,
+      ),
     )
   }
   if p.at_kind(Star) {
@@ -4494,7 +4585,14 @@ fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
     }
     return parse_window_tail(
       p,
-      Aggregate(func~, arg=None, extra=None, distinct~, order_by=[]),
+      Aggregate(
+        func~,
+        arg=None,
+        extra=None,
+        distinct~,
+        order_by=[],
+        filter=None,
+      ),
     )
   }
   // A named argument on an aggregate: DuckDB's parameter names, measured on 2.0.1, are `x` for
@@ -4536,7 +4634,14 @@ fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
   }
   let arg = parse_expr(p)
   if p.failed() {
-    return Aggregate(func~, arg=None, extra=None, distinct~, order_by=[])
+    return Aggregate(
+      func~,
+      arg=None,
+      extra=None,
+      distinct~,
+      order_by=[],
+      filter=None,
+    )
   }
   // `bitstring_agg(arg, min, max)` carries a RANGE, which is not the min/max-n count. Both
   // bounds stay expressions (the corpus writes them as casts), so they are bundled into one
@@ -4556,6 +4661,7 @@ fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
         extra=Some(ListLiteral(elements=[low, high])),
         distinct~,
         order_by~,
+        filter=None,
       ),
     )
   }
@@ -4581,7 +4687,14 @@ fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
               detail="f(name := value) names a function parameter; this engine's functions have no parameter names to bind it to",
             ),
           )
-          return Aggregate(func~, arg=Some(arg), extra=None, distinct~, order_by=[])
+          return Aggregate(
+            func~,
+            arg=Some(arg),
+            extra=None,
+            distinct~,
+            order_by=[],
+            filter=None,
+          )
         }
         // The aggregate itself exists but the extra argument does not: DuckDB has no overload
         // for this call and answers a BINDER error ("No function matches the given name and
@@ -4594,7 +4707,14 @@ fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
               "(...)': this aggregate takes exactly one argument",
           ),
         )
-        return Aggregate(func~, arg=Some(arg), extra=None, distinct~, order_by=[])
+        return Aggregate(
+          func~,
+          arg=Some(arg),
+          extra=None,
+          distinct~,
+          order_by=[],
+          filter=None,
+        )
       }
     }
   }
@@ -4602,7 +4722,14 @@ fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
   p.expect_kind(RParen, ")")
   parse_window_tail(
     p,
-    Aggregate(func~, arg=Some(arg), extra=None, distinct~, order_by~),
+    Aggregate(
+      func~,
+      arg=Some(arg),
+      extra=None,
+      distinct~,
+      order_by~,
+      filter=None,
+    ),
   )
 }
 
@@ -4641,6 +4768,7 @@ fn parse_combine_aggr(p : Parser) -> Expr {
     extra~,
     distinct=false,
     order_by~,
+    filter=None,
   )
 }
 
@@ -4667,6 +4795,7 @@ fn parse_approx_top_k(p : Parser) -> Expr {
     extra=Some(k),
     distinct=false,
     order_by~,
+    filter=None,
   )
 }
 
@@ -4736,6 +4865,7 @@ fn parse_lttb(p : Parser) -> Expr {
     extra=Some(y),
     distinct=false,
     order_by~,
+    filter=None,
   )
 }
 
@@ -4791,7 +4921,14 @@ fn parse_two_argument_aggregate(p : Parser, func : AggFunc) -> Expr {
   }
   let order_by = parse_aggregate_order_by(p)
   p.expect_kind(RParen, ")")
-  Aggregate(func~, arg=Some(value), extra=Some(key), distinct~, order_by~)
+  Aggregate(
+    func~,
+    arg=Some(value),
+    extra=Some(key),
+    distinct~,
+    order_by~,
+    filter=None,
+  )
 }
 
 ///|
@@ -5269,6 +5406,7 @@ fn parse_quantile_fn(p : Parser, name : String) -> Expr {
       extra=None,
       distinct=false,
       order_by~,
+      filter=None,
     )
   }
   let percentile_expr = parse_expr(p)
@@ -5313,7 +5451,14 @@ fn parse_quantile_fn(p : Parser, name : String) -> Expr {
   } else {
     AggFunc::QuantileCont(percentile)
   }
-  Aggregate(func~, arg=Some(arg), extra=None, distinct=false, order_by~)
+  Aggregate(
+    func~,
+    arg=Some(arg),
+    extra=None,
+    distinct=false,
+    order_by~,
+    filter=None,
+  )
 }
 
 ///|

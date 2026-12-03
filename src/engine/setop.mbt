@@ -114,13 +114,14 @@ fn exprs_equivalent(left : Expr, right : Expr) -> Bool {
       Unnest(operand=b, recursive=rb, max_depth=mb),
     ) => ra == rb && ma == mb && exprs_equivalent(a, b)
     (
-      Aggregate(func=fa, arg=aa, extra=xa, distinct=da, order_by=oa),
-      Aggregate(func=fb, arg=ab, extra=xb, distinct=db, order_by=ob),
+      Aggregate(func=fa, arg=aa, extra=xa, distinct=da, order_by=oa, filter=pa),
+      Aggregate(func=fb, arg=ab, extra=xb, distinct=db, order_by=ob, filter=pb),
     ) =>
       fa == fb &&
       optional_exprs_equivalent(aa, ab) &&
       optional_exprs_equivalent(xa, xb) &&
       da == db &&
+      optional_exprs_equivalent(pa, pb) &&
       order_keys_equivalent(oa, ob)
     _ => false
   }

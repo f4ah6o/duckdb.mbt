@@ -698,6 +698,40 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         "to_aggregate_state" => return bind_to_aggregate_state(schema, args)
         _ => ()
       }
+      // `INTERVAL (expr) unit`, desugared by the parser into this internal call. The amount is
+      // cast to DOUBLE here, which is the type DuckDB's transform uses: a DECIMAL stays exact
+      // while it is truncated, and a VARCHAR must spell a number (the CAST raises the same
+      // conversion error it would anywhere else). The unit is a literal the parser already
+      // validated; re-reading it here keeps the parser from being the only place that knows it.
+      if name == interval_amount_call() {
+        if args.length() != 2 || named.length() != 0 {
+          raise EngineError::Internal(
+            message="the INTERVAL amount constructor was bound with the wrong shape",
+          )
+        }
+        let unit_word = match args[1] {
+          Literal(value=Scalar::String(word), ..) => word
+          _ =>
+            raise EngineError::Internal(
+              message="the INTERVAL amount constructor needs a unit literal",
+            )
+        }
+        match interval_amount_unit_of(unit_word.to_lower()) {
+          Some(_) => ()
+          None =>
+            raise EngineError::Internal(
+              message="the INTERVAL amount constructor carried an unknown unit '" +
+                unit_word +
+                "'",
+            )
+        }
+        let amount = bind_expr(schema, args[0])
+        return BCall(
+          name,
+          [BCast(amount, Double), BLiteral(Scalar::String(unit_word), Varchar)],
+          Interval,
+        )
+      }
       match higher_order_kind_of(name.to_lower()) {
         Some(kind) =>
           return bind_higher_order_list(schema, name, kind, args, named)
@@ -989,7 +1023,7 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         feature="a window function in this position",
         detail="window functions are implemented only in the select list of a query that does not group, where the planner computes them over the whole input once; in WHERE, GROUP BY or a grouped select list they would need a value per row or per group that no operator here produces",
       )
-    Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
+    Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) => {
       // `list(DISTINCT x)` is refused by name. DuckDB answers it in its hash table's order --
       // `list(DISTINCT x)` over (1), (1), (2) is `[2, 1]`, not `[1, 2]`, checked against
       // 2.0.1 -- and that order is an artifact of the table, not a defined ordering. Answering
@@ -1103,6 +1137,31 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         }
       }
       let bound_order = bind_aggregate_order_by(schema, func, order_by)
+      // The FILTER predicate is bound against the same scope as the aggregate's ARGUMENT, not
+      // against the grouped output: DuckDB evaluates it on the pre-grouping rows, so
+      // `sum(x) FILTER (WHERE y > 0)` needs no GROUP BY on y. The coercion is the WHERE
+      // condition's -- DuckDB accepts an INTEGER here and treats non-zero as TRUE (measured on
+      // 2.0.1: `count(*) FILTER (WHERE i)` over range(5) is 4), and a VARCHAR must spell a
+      // BOOLEAN, so the two clauses cannot disagree about what a condition is.
+      //
+      // The bound predicate is NOT stored in the BAggregate: the aggregate operator takes the
+      // AST, like its argument and its ORDER BY, and re-binds it against the relation it
+      // actually reads. Binding here is what makes an unknown column or a non-boolean predicate
+      // fail BEFORE any row is read, which is where DuckDB reports it.
+      match filter {
+        Some(predicate) =>
+          if contains_aggregate(predicate) {
+            // DuckDB's own rejection (measured on 2.0.1): "aggregate functions are not allowed
+            // in FILTER".
+            raise EngineError::Binder(
+              message="aggregate functions are not allowed in FILTER",
+            )
+          } else {
+            let bound_filter = bind_expr(schema, predicate)
+            ignore(coerce_to_boolean(bound_filter, "FILTER condition"))
+          }
+        None => ()
+      }
       if func == AggFunc::ApproxTopK {
         // Bound here as well as checked at execution: the binder is where DuckDB reports a
         // non-constant `k`, and it fails before any row is read.
@@ -2766,6 +2825,13 @@ fn arithmetic_column_int(
   if !literal_on_right {
     // Integer subtraction, division and modulo are not commutative, and a left-hand literal is
     // rare enough that the general path can keep it.
+    return None
+  }
+  // A TEMPORAL column is stored in the same Int32/Int64 payload as a plain integer (DATE is a day
+  // count), so this constant shortcut would add the day field raw and wrap it instead of applying
+  // the date rules -- DATE + 2147483647 came out as a date nobody computed. The generic path owns
+  // every temporal operand.
+  if is_temporal_type(column.logical_type) || is_temporal_type(result_type) {
     return None
   }
   if literal == 0L && (op == Divide || op == Modulo) {

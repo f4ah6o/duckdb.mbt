@@ -269,6 +269,18 @@ fn scalar_type_for_call(
 ) -> LogicalType raise EngineError {
   let arg_types = args.map(arg => arg.type_)
   let arity = arg_types.length()
+  // `INTERVAL (expr) unit`, desugared by the parser into this internal call. Its arity and unit
+  // are checked by the binder's own arm; this entry exists so that `infer_expr_type` can type
+  // the AST node before anything is bound (a GROUP BY key or an aggregate argument goes through
+  // that route).
+  if name.to_lower() == interval_amount_call() {
+    if arity != 2 {
+      raise EngineError::Internal(
+        message="the INTERVAL amount constructor takes an amount and a unit",
+      )
+    }
+    return Interval
+  }
   match name.to_lower() {
     // `to_microseconds(BIGINT)` is DuckDB's interval constructor from a microsecond count. Its
     // overload takes BIGINT (an integer literal is cast to it); HUGEINT, UHUGEINT and the
@@ -3408,6 +3420,38 @@ fn scalar_apply_typed(
   result_type : LogicalType,
   arg_types~ : Array[LogicalType] = [],
 ) -> Scalar raise EngineError {
+  // `INTERVAL (expr) unit`. The plan route binds the amount to DOUBLE, but the AST route
+  // (`infer_expr_type`/`eval_expr`, which evaluates aggregate arguments and GROUP BY keys) hands
+  // over whatever type the amount has, so the value goes through the ordinary CAST to DOUBLE
+  // here. That is the same rule in both routes, which is why the cast is not duplicated in the
+  // binder.
+  if name.to_lower() == interval_amount_call() {
+    let amount = cast_to_double(args[0])
+    let unit_word = match args[1] {
+      String(word) => word
+      _ =>
+        raise EngineError::Internal(
+          message="the INTERVAL amount constructor needs a unit literal",
+        )
+    }
+    let unit = match interval_amount_unit_of(unit_word.to_lower()) {
+      Some(found) => found
+      None =>
+        raise EngineError::Internal(
+          message="the INTERVAL amount constructor carried an unknown unit '" +
+            unit_word +
+            "'",
+        )
+    }
+    return match amount {
+      Null => Scalar::Null
+      Double(value) => Scalar::Interval(interval_from_amount(value, unit))
+      _ =>
+        raise EngineError::Internal(
+          message="the INTERVAL amount constructor received a value that is not a DOUBLE",
+        )
+    }
+  }
   match name.to_lower() {
     // `to_microseconds(v)` builds the interval whose microseconds field is v. The binder has
     // already restricted v to the integer types that implicitly cast to BIGINT.

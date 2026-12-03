@@ -449,8 +449,9 @@ test "window: the unimplemented surface is refused by name" {
     // Forms of a window aggregate this engine will not guess at.
      "select count(distinct arg) over (order by arg rows between 1 preceding and current row) from t1",
     "select sum(arg order by arg) over (order by arg rows between 1 preceding and current row) from t1",
-    // FILTER on a plain aggregate is valid SQL this engine does not implement.
-     "select count(*) filter (where arg > 1) from t1",
+    // FILTER still has one unimplemented position: a function that reads no rows has nothing to
+    // filter, and this engine refuses the clause there by name instead of ignoring it.
+     "select ntile(2) filter (where arg > 1) over (order by arg) from t1",
     // A window is not a per-row scalar.
      "select arg from t1 where row_number() over (order by arg) = 1",
     // unnest changes the number of rows a window would read.

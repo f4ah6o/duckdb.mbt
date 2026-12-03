@@ -932,3 +932,366 @@ pub fn interval_normalized(value : Interval) -> Interval {
   }
   { months: months.to_int(), days: normalised_days.to_int(), micros, }
 }
+
+///|
+/// The internal call the parser emits for `INTERVAL (expr) unit`.
+///
+/// The name starts with NUL, which no SQL identifier can contain, so a user-written call can
+/// never reach it: the ONLY way to bind this function is the parser's desugaring. DuckDB has
+/// real `to_years`/`to_months`/... functions behind the same transform, but exposing those
+/// would be wrong here: their parameter is DOUBLE, so `to_hours(DECIMAL)` is a binder error in
+/// DuckDB while `INTERVAL (DECIMAL) HOUR` is accepted, and one function cannot be both.
+fn interval_amount_call() -> String {
+  "\u{0}interval_amount"
+}
+
+///|
+/// The unit of an INTERVAL built from a COMPUTED amount: `INTERVAL (expr) unit`.
+///
+/// A separate type from `IntervalUnit` because the two forms do not follow the same rules. The
+/// LITERAL form rounds a fraction into the next smaller field (`INTERVAL '1.9 year'` is 1 year
+/// 11 months); the computed form TRUNCATES the amount before multiplying (`INTERVAL (1.9) YEAR`
+/// is exactly 12 months) and rounds only the microsecond field. One enum for both would invite
+/// one rule to quietly stand in for the other.
+priv enum IntervalAmountUnit {
+  AmountYear
+  AmountQuarter
+  AmountMonth
+  AmountDecade
+  AmountCentury
+  AmountMillennium
+  AmountWeek
+  AmountDay
+  AmountHour
+  AmountMinute
+  AmountSecond
+  AmountMillisecond
+  AmountMicrosecond
+}
+
+///|
+/// The amount unit of a written unit word, or `None` for a word the computed form does not take.
+///
+/// Measured on 2.0.1: the computed form accepts the FULL unit names only (`year`/`years`,
+/// `quarter`, `month`, `decade`, `century`/`centuries`, `millennium`/`millennia`, `week`, `day`,
+/// `hour`, `minute`, `second`, `millisecond`, `microsecond`, each with its plural). The short
+/// aliases the LITERAL form accepts (`y`, `mon`, `w`, `h`, `min`, `s`, `ms`, `us`) are parser
+/// errors in `INTERVAL (expr) unit`, so they are absent here.
+fn interval_amount_unit_of(word : String) -> IntervalAmountUnit? {
+  match word {
+    "year" | "years" => Some(AmountYear)
+    "quarter" | "quarters" => Some(AmountQuarter)
+    "month" | "months" => Some(AmountMonth)
+    "decade" | "decades" => Some(AmountDecade)
+    "century" | "centuries" => Some(AmountCentury)
+    "millennium" | "millennia" => Some(AmountMillennium)
+    "week" | "weeks" => Some(AmountWeek)
+    "day" | "days" => Some(AmountDay)
+    "hour" | "hours" => Some(AmountHour)
+    "minute" | "minutes" => Some(AmountMinute)
+    "second" | "seconds" => Some(AmountSecond)
+    "millisecond" | "milliseconds" => Some(AmountMillisecond)
+    "microsecond" | "microseconds" => Some(AmountMicrosecond)
+    _ => None
+  }
+}
+
+///|
+/// The unit name DuckDB uses in its out-of-range message for this unit.
+fn interval_amount_unit_text(unit : IntervalAmountUnit) -> String {
+  match unit {
+    AmountYear => "years"
+    AmountQuarter => "quarters"
+    AmountMonth => "months"
+    AmountDecade => "decades"
+    AmountCentury => "centuries"
+    AmountMillennium => "millennia"
+    AmountWeek => "weeks"
+    AmountDay => "days"
+    AmountHour => "hours"
+    AmountMinute => "minutes"
+    AmountSecond => "seconds"
+    AmountMillisecond => "milliseconds"
+    AmountMicrosecond => "microseconds"
+  }
+}
+
+///|
+/// A DOUBLE as error-message text, in the engine's own DuckDB rendering.
+fn interval_amount_double_text(value : Double) -> String {
+  Scalar::Double(value).to_duckdb_string()
+}
+
+///|
+/// The amount truncated toward zero, as an Int32, refusing exactly the values DuckDB refuses.
+///
+/// DuckDB checks the TRUNCATED amount against the destination field: `INTERVAL (2147483647.9)
+/// MONTH` is 2147483647 months and `INTERVAL (2147483648) MONTH` is the DOUBLE-to-INT32
+/// conversion error (both measured on 2.0.1).
+fn interval_amount_truncated_int32(amount : Double) -> Int32 raise EngineError {
+  let truncated = if amount >= 0.0 { amount.floor() } else { amount.ceil() }
+  if truncated < -2147483648.0 || truncated > 2147483647.0 {
+    raise EngineError::Conversion(
+      message="Type DOUBLE with value " +
+        interval_amount_double_text(amount) +
+        " can't be cast because the value is out of range for the destination type INT32",
+    )
+  }
+  truncated.to_int()
+}
+
+///|
+/// The amount truncated toward zero, as an Int64, refusing exactly the values DuckDB refuses.
+fn interval_amount_truncated_int64(amount : Double) -> Int64 raise EngineError {
+  let truncated = if amount >= 0.0 { amount.floor() } else { amount.ceil() }
+  if truncated >= 9223372036854775808.0 || truncated < -9223372036854775808.0 {
+    raise EngineError::Conversion(
+      message="Type DOUBLE with value " +
+        interval_amount_double_text(amount) +
+        " can't be cast because the value is out of range for the destination type INT64",
+    )
+  }
+  truncated.to_int64()
+}
+
+///|
+/// The nearest integer to `value`, with an exact half going to the EVEN neighbour.
+///
+/// DuckDB converts the microsecond field of to_seconds/to_milliseconds with a half-to-even
+/// rounding, which is observable: `INTERVAL (0.0000025) SECOND` is 2 microseconds and
+/// `INTERVAL (0.0000045) SECOND` is 4, while `INTERVAL (2.9999999) SECOND` is 3000000
+/// (measured on 2.0.1). Truncation would answer 2999999 for the last one; half-away-from-zero
+/// would answer 3 and 5 for the first two.
+fn interval_round_half_even(value : Double) -> Double {
+  let lower = value.floor()
+  let fraction = value - lower
+  if fraction > 0.5 {
+    lower + 1.0
+  } else if fraction < 0.5 {
+    lower
+  } else if (lower / 2.0).floor() == lower / 2.0 {
+    // Exactly halfway: `lower` is integral, so its parity decides. An even neighbour keeps the
+    // double's own value, which is what IEEE's default rounding mode does.
+    lower
+  } else {
+    lower + 1.0
+  }
+}
+
+///|
+/// One field multiplied by a positive factor, refusing instead of wrapping.
+fn interval_amount_field(
+  value : Int64,
+  factor : Int64,
+  unit : IntervalAmountUnit,
+) -> Int64 raise EngineError {
+  match interval_checked_mul(value, factor) {
+    Some(product) => product
+    None =>
+      raise EngineError::InvalidInput(
+        message="Interval value " +
+          value.to_string() +
+          " " +
+          interval_amount_unit_text(unit) +
+          " out of range",
+      )
+  }
+}
+
+///|
+/// An INTERVAL from a computed amount in a month-folded unit (year, quarter, month, decade,
+/// century, millennium).
+fn interval_from_month_amount(
+  amount : Double,
+  factor : Int64,
+  unit : IntervalAmountUnit,
+) -> Interval raise EngineError {
+  let truncated = interval_amount_truncated_int32(amount).to_int64()
+  let months = interval_amount_field(truncated, factor, unit)
+  if months < -2147483648L || months > 2147483647L {
+    raise EngineError::InvalidInput(
+      message="Interval value " +
+        truncated.to_string() +
+        " " +
+        interval_amount_unit_text(unit) +
+        " out of range",
+    )
+  }
+  { months: months.to_int(), days: 0, micros: 0L, }
+}
+
+///|
+/// An INTERVAL from a computed amount in a day-folded unit (week, day).
+fn interval_from_day_amount(
+  amount : Double,
+  factor : Int64,
+  unit : IntervalAmountUnit,
+) -> Interval raise EngineError {
+  let truncated = interval_amount_truncated_int32(amount).to_int64()
+  let days = interval_amount_field(truncated, factor, unit)
+  if days < -2147483648L || days > 2147483647L {
+    raise EngineError::InvalidInput(
+      message="Interval value " +
+        truncated.to_string() +
+        " " +
+        interval_amount_unit_text(unit) +
+        " out of range",
+    )
+  }
+  { months: 0, days: days.to_int(), micros: 0L, }
+}
+
+///|
+/// An INTERVAL from a computed amount in hour or minute: the amount is truncated to whole units
+/// and the microsecond field is the exact product, so no double rounding can move it.
+fn interval_from_micro_amount(
+  amount : Double,
+  factor : Int64,
+  unit : IntervalAmountUnit,
+) -> Interval raise EngineError {
+  let truncated = interval_amount_truncated_int64(amount)
+  let micros = interval_amount_field(truncated, factor, unit)
+  { months: 0, days: 0, micros, }
+}
+
+///|
+/// An INTERVAL from a computed amount whose microsecond field keeps the fraction (second,
+/// millisecond): the scaled value is rounded half to even and must fit the Int64 field.
+fn interval_from_scaled_amount(
+  amount : Double,
+  factor : Int64,
+  unit : IntervalAmountUnit,
+) -> Interval raise EngineError {
+  let scaled = interval_round_half_even(amount * factor.to_double())
+  if scaled >= 9223372036854775808.0 || scaled < -9223372036854775808.0 {
+    raise EngineError::InvalidInput(
+      message="Interval value " +
+        interval_amount_double_text(amount) +
+        " " +
+        interval_amount_unit_text(unit) +
+        " out of range",
+    )
+  }
+  { months: 0, days: 0, micros: scaled.to_int64(), }
+}
+
+///|
+/// `INTERVAL (amount) unit`, with DuckDB 2.0.1's field-carrying rules.
+///
+/// Measured on the oracle, in the order the rules apply:
+///
+/// - the amount is a DOUBLE; a DECIMAL or VARCHAR amount takes the ordinary cast to one;
+/// - a month/day unit TRUNCATES it toward zero first, then multiplies: `(1.9) YEAR` is 12
+///   months, `(1.9) HOUR` is 1 hour, `(2.5) DAY` is 2 days;
+/// - second and millisecond multiply FIRST and round the microsecond field half to even:
+///   `(1.9) SECOND` is 1900000, `(0.1234567) SECOND` is 123457;
+/// - microsecond truncates the amount directly: `(1.5) MICROSECOND` is 1;
+/// - the month and day fields are INT32 and the microsecond field is INT64. A truncated amount
+///   that does not fit is the DOUBLE conversion error; a product that does not fit is DuckDB's
+///   "Interval value N <unit> out of range" rejection. Both keep a wrong value from being
+///   answered.
+fn interval_from_amount(
+  amount : Double,
+  unit : IntervalAmountUnit,
+) -> Interval raise EngineError {
+  match unit {
+    AmountYear => interval_from_month_amount(amount, 12L, unit)
+    AmountQuarter => interval_from_month_amount(amount, 3L, unit)
+    AmountMonth => interval_from_month_amount(amount, 1L, unit)
+    AmountDecade => interval_from_month_amount(amount, 120L, unit)
+    AmountCentury => interval_from_month_amount(amount, 1200L, unit)
+    AmountMillennium => interval_from_month_amount(amount, 12000L, unit)
+    AmountWeek => interval_from_day_amount(amount, 7L, unit)
+    AmountDay => interval_from_day_amount(amount, 1L, unit)
+    AmountHour => interval_from_micro_amount(amount, 3600000000L, unit)
+    AmountMinute => interval_from_micro_amount(amount, 60000000L, unit)
+    AmountSecond => interval_from_scaled_amount(amount, 1000000L, unit)
+    AmountMillisecond => interval_from_scaled_amount(amount, 1000L, unit)
+    AmountMicrosecond => {
+      let micros = interval_amount_truncated_int64(amount)
+      { months: 0, days: 0, micros, }
+    }
+  }
+}
+
+///|
+/// The integer multiplier of interval * integer, as an Int64, refusing a value outside INT32.
+///
+/// DuckDB's overload takes INT32 and casts the argument to it, so a BIGINT multiplier beyond the
+/// 32-bit range is that conversion error (measured on 2.0.1: INTERVAL 1 MICROSECOND *
+/// 9223372036854775807 is "Type INT64 with value ... cannot be cast ... INT32"), never a wrap.
+fn interval_multiplier(value : Scalar) -> Int64 raise EngineError {
+  let exact = match value {
+    Int(v) => @big.BigInt::from_int64(v)
+    HugeInt(v) => v
+    UHugeInt(v) => v
+    _ =>
+      raise EngineError::Internal(
+        message="interval multiplication received a non-integer multiplier",
+      )
+  }
+  let fits = match interval_bigint_to_int64(exact) {
+    Some(v) => v >= -2147483648L && v <= 2147483647L
+    None => false
+  }
+  if !fits {
+    raise EngineError::InvalidInput(
+      message="Type BIGINT with value " +
+        exact.to_string() +
+        " cannot be cast because the value is out of range for the destination type INT32",
+    )
+  }
+  interval_bigint_to_int64(exact).unwrap()
+}
+
+///|
+/// interval * integer: each of the three fields is multiplied INDEPENDENTLY.
+///
+/// Measured on 2.0.1: INTERVAL '1 day 12:00:00' * 2 is 2 days 48:00:00 (the microseconds
+/// field doubles and does not carry into days), INTERVAL 1 MONTH * 13 is 13 months, and
+/// INTERVAL 1 DAY * 2147483647 is the largest day field. A product that does not fit its
+/// field is DuckDB's "Interval value ... out of range" rejection, so a wrap can never be
+/// answered.
+pub fn interval_multiply(
+  value : Interval,
+  multiplier : Int64,
+) -> Interval raise EngineError {
+  let months = match interval_checked_mul(value.months.to_int64(), multiplier) {
+    Some(product) => product
+    None =>
+      raise EngineError::InvalidInput(
+        message="Interval value " +
+          value.months.to_string() +
+          " months out of range",
+      )
+  }
+  let days = match interval_checked_mul(value.days.to_int64(), multiplier) {
+    Some(product) => product
+    None =>
+      raise EngineError::InvalidInput(
+        message="Interval value " +
+          value.days.to_string() +
+          " days out of range",
+      )
+  }
+  let micros = match interval_checked_mul(value.micros, multiplier) {
+    Some(product) => product
+    None =>
+      raise EngineError::InvalidInput(
+        message="Interval value " +
+          value.micros.to_string() +
+          " microseconds out of range",
+      )
+  }
+  if months < -2147483648L || months > 2147483647L {
+    raise EngineError::InvalidInput(
+      message="Interval value " + months.to_string() + " months out of range",
+    )
+  }
+  if days < -2147483648L || days > 2147483647L {
+    raise EngineError::InvalidInput(
+      message="Interval value " + days.to_string() + " days out of range",
+    )
+  }
+  { months: months.to_int(), days: days.to_int(), micros, }
+}

@@ -260,8 +260,8 @@ test "FROM-clause shapes this engine does not implement are refused by name" {
 }
 
 ///|
-/// COLLATE, HAVING, a method call, and an interval amount computed at run time. Each was
-/// trailing input; each is one missing feature and is named as one.
+/// COLLATE, HAVING, a method call, and a non-integer interval multiplier. Each was trailing
+/// input; each is one missing feature and is named as one.
 test "expression and clause shapes are refused by name" {
   let db = Database::new()
   ignore(run(db, "CREATE TABLE collated AS SELECT 'a' AS s"))
@@ -283,9 +283,11 @@ test "expression and clause shapes are refused by name" {
     content="method-call syntax (x.f(args))",
   )
   inspect(
-    statement_refusal_feature(db, "SELECT INTERVAL (1) DAY"),
-    content="INTERVAL with an expression amount",
+    statement_refusal_feature(db, "SELECT INTERVAL '1 day' * 2.5"),
+    content="INTERVAL multiplication by a non-integer",
   )
+  // The computed interval amount is implemented now, and both its spellings agree.
+  inspect(text_of(run(db, "SELECT INTERVAL (2) HOUR")), content="02:00:00")
   // The literal spellings are untouched.
   inspect(text_of(run(db, "SELECT INTERVAL '1 day'")), content="1 day")
   inspect(text_of(run(db, "SELECT INTERVAL 1 DAY")), content="1 day")
@@ -306,7 +308,7 @@ test "every new refusal is NotSupported rather than a parse error" {
       // same position with a row rule this engine still does not produce, so the property this
       // test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
        "SELECT * FROM a SEMI JOIN b ON a.x = b.x", "SELECT list_distinct([1]).list_sort()",
-      "SELECT INTERVAL (1) DAY", "FROM (SELECT 1)",
+      "SELECT INTERVAL '1 day' * 2.5", "FROM (SELECT 1)",
     ] {
     let category = match db.execute(sql) {
       Ok(_) => "ok"

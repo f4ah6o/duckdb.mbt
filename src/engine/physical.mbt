@@ -593,7 +593,12 @@ fn counts_only_table(
   }
   for item in items {
     match item {
-      Item(expr=Aggregate(func=AggFunc::Count, arg=None, ..), ..) => ()
+      // A FILTER clause needs the ROWS, not the table's size: the answer is the number of rows
+      // the predicate keeps, and the predicate itself is evaluated against the input's columns.
+      // Counting without them dropped every column from the relation the aggregate ran over, so
+      // `count(*) FILTER (WHERE i > 0)` failed to bind its own predicate.
+      Item(expr=Aggregate(func=AggFunc::Count, arg=None, filter=None, ..), ..) =>
+        ()
       _ => return None
     }
   }

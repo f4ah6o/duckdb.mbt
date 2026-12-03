@@ -477,12 +477,20 @@ pub(all) enum Expr {
   /// (`agg(args ORDER BY expr)`), not the query's. It is empty when the call has none, and it
   /// never reaches the enclosing SELECT's sort: the two are separate lists on purpose, because
   /// one orders the aggregate's input and the other orders the result rows.
+  ///
+  /// `filter` is the call's FILTER clause: `agg(x) FILTER (WHERE p)` feeds the aggregate only
+  /// the rows for which `p` is TRUE. It is DATA here rather than a desugared WHERE because the
+  /// predicate belongs to the AGGREGATE, not to the query: the query still sees every row
+  /// (a non-filtered aggregate in the same select list reads them all), and the aggregate's own
+  /// ORDER BY orders the surviving rows. `None` means no clause was written, which is the
+  /// ordinary aggregate and NOT the same as `WHERE true` when a volatile predicate is involved.
   Aggregate(
     func~ : AggFunc,
     arg~ : Expr?,
     extra~ : Expr?,
     distinct~ : Bool,
     order_by~ : Array[OrderKey],
+    filter~ : Expr?,
   )
   /// An aggregate call marked EXPORT_STATE: its value is the aggregate's intermediate state
   /// rather than its final answer, so finalize(state) recovers the answer and

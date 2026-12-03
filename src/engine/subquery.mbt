@@ -312,12 +312,16 @@ fn resolve_subquery_expr(
       StructLiteral(fields=resolved)
     }
     FieldAccess(expr~, field~) => FieldAccess(expr=resolve(expr), field~)
-    Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
+    Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) => {
       let resolved_arg = match arg {
         Some(inner) => Some(resolve(inner))
         None => None
       }
       let resolved_extra = match extra {
+        Some(inner) => Some(resolve(inner))
+        None => None
+      }
+      let resolved_filter = match filter {
         Some(inner) => Some(resolve(inner))
         None => None
       }
@@ -334,6 +338,7 @@ fn resolve_subquery_expr(
         arg=resolved_arg,
         extra=resolved_extra,
         distinct~,
+        filter=resolved_filter,
         order_by=resolved_order,
       )
     }
