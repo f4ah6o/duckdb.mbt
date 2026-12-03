@@ -86,13 +86,14 @@ fn refuse_table_fn(name : String) -> EngineError {
 /// Measured on 2.0.1: a NULL list and an empty list both produce zero rows but keep the element
 /// type, a NULL element stays a NULL row, and an argument that is not a list or array is a
 /// BINDER error ("UNNEST requires a single list or array as input") -- a rejection, not a
-/// missing feature. The operand is evaluated against an empty scope, which is what makes
-/// `FROM UNNEST(l)` alongside another source uncorrelated: DuckDB reads the other source's
-/// column once per row (measured on 2.0.1: `FROM lists, UNNEST(l)` over the five lists
-/// `[1,2,3]`, `[4,5]`, `[]`, `[NULL]` and `[7,8]` answers the nine elements), and this engine
-/// refuses that LATERAL form BY NAME -- there is no row to read in an empty scope, so the
-/// binder's "column does not exist" would claim the name is wrong when the missing piece is
-/// the lateral join.
+/// missing feature.
+///
+/// This is the LONE form, evaluated against an empty scope: `FROM UNNEST([1, 2, 3])`. A column
+/// reference in the operand names a column of an EARLIER FROM item, which DuckDB reads
+/// LATERALLY -- `FROM lists, UNNEST(l)` reads `l` once per row of `lists`. That shape is
+/// implemented by `unnest_lateral_relation`; a lone `UNNEST(l)` has no row to read, and the
+/// binder's "column does not exist" would blame the name when the missing piece is the earlier
+/// source, so it is refused BY NAME instead.
 fn unnest_table_relation(
   args : Array[Expr],
   as_name : String?,
@@ -109,9 +110,9 @@ fn unnest_table_relation(
         raise EngineError::NotSupported(
           feature="unnest() over a column of another FROM item (the LATERAL form)",
           detail="the operand is evaluated against an empty scope because every FROM item is" +
-            " built before the join, so a column reference in it has no row to read; DuckDB's" +
-            " reading of that form is LATERAL -- `FROM lists, UNNEST(l)` reads the sibling's" +
-            " row once per row -- which this engine does not implement (the binder reported: " +
+            " built before the join, so a column reference in it has no row to read; a" +
+            " comma-separated FROM now implements that LATERAL form, but a LONE UNNEST has no" +
+            " earlier item to read the row from (the binder reported: " +
             message +
             ")",
         )
@@ -120,6 +121,62 @@ fn unnest_table_relation(
       }
     error => raise error
   }
+  unnest_column_rows(Relation::unit(1), column, as_name, column_names)
+}
+
+///|
+/// `FROM <earlier item>, UNNEST(<expr over that item>)`: DuckDB's implicit LATERAL unnest.
+///
+/// Measured on 2.0.1: the argument is read once per row of the earlier source, and every element
+/// of that row's list becomes a row built from the earlier row plus the element.
+///   * an EMPTY list and a NULL list contribute NO row (the source row is dropped), while a NULL
+///     ELEMENT stays one NULL row -- `FROM lists, UNNEST(l)` over `[1,2,3]`, `[4,5]`, `[]`,
+///     `[NULL]` and `[7,8]` answers the eight elements `1, 2, 3, 4, 5, NULL, 7, 8`, in exactly
+///     that FROM-major order;
+///   * MULTIPLE laterals are a CARTESIAN product, not a zip: with `a = [1,2,3]` and
+///     `b = [10,20]` on one row, `FROM t, UNNEST(a) x, UNNEST(b) y` answers the six pairs, and a
+///     row whose list is empty drops out of the product;
+///   * a later lateral may read the earlier lateral's output: `FROM t, UNNEST(a) x,
+///     UNNEST([x, x * 10]) y` answers the pairs (x, x) and (x, 10x) per element of `a`;
+///   * the output is the earlier source's columns followed by the unnested one, so the caller
+///     can keep folding the comma list against it;
+///   * an operand that is not a list or array keeps the ordinary Binder rejection, and a column
+///     that no earlier item supplies is the binder's own "column does not exist" -- DuckDB
+///     rejects it too, so it must not become a named refusal.
+///
+/// `origins` is the per-column qualifier list of the earlier source: a QUALIFIED argument
+/// (`UNNEST(lists.l)`) has to resolve inside the source it names, and an unqualified one that
+/// two earlier sources both supply is DuckDB's ambiguous-reference Binder error, so the argument
+/// is bound against a schema that keeps those qualifiers rather than against the bare names.
+fn unnest_lateral_relation(
+  scope : Relation,
+  origins : Array[String],
+  args : Array[Expr],
+  as_name : String?,
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  if args.length() != 1 {
+    raise EngineError::Binder(
+      message="UNNEST requires a single list or array as input",
+    )
+  }
+  let schema = schema_with_origins(scope.names, scope.types, origins)
+  let column = eval_bound(scope, bind_expr(schema, args[0]))
+  unnest_column_rows(scope, column, as_name, column_names)
+}
+
+///|
+/// One row per element of `column`, with each output row carrying its scope row's columns.
+///
+/// The row count is bounded by the same `max_cross_join_rows` the comma-list product uses: a
+/// lateral unnest IS part of that product, so an expansion that would allocate a huge relation is
+/// refused by name here instead of at an allocation.
+fn unnest_column_rows(
+  scope : Relation,
+  column : Column,
+  as_name : String?,
+  column_names : Array[String],
+) -> Relation raise EngineError {
   let element = match column.logical_type {
     List(inner) => inner
     Array(inner, _) => inner
@@ -128,17 +185,123 @@ fn unnest_table_relation(
         message="UNNEST requires a single list or array as input",
       )
   }
-  let values : Array[Scalar] = match column.value_at(0) {
-    List(elements) => elements
-    // A NULL list has no rows but still has a schema, which is why the element type comes from
-    // the declared type rather than from a value.
-    _ => []
+  let names = scope.names +
+    [table_fn_column_name("unnest", as_name, column_names)]
+  let types = scope.types + [element]
+  let data : Array[Array[Scalar]] = Array::makei(scope.columns.length(), fn(_) {
+    []
+  })
+  let elements : Array[Scalar] = []
+  let mut total : Int64 = 0L
+  for i = 0; i < scope.row_count; i = i + 1 {
+    let values : Array[Scalar] = match column.value_at(i) {
+      List(items) => items
+      // A NULL list has no rows but still has a schema, which is why the element type comes
+      // from the declared type rather than from a value.
+      _ => []
+    }
+    if values.length() > 0 {
+      total = total + values.length().to_int64()
+      if total > max_cross_join_rows {
+        raise EngineError::NotSupported(
+          feature="cross join row count",
+          detail="the lateral unnest of a comma-separated FROM produces " +
+            total.to_string() +
+            " rows, above this engine's bound of " +
+            max_cross_join_rows.to_string() +
+            "; every combination is materialised",
+        )
+      }
+      for c = 0; c < scope.columns.length(); c = c + 1 {
+        let value = scope.columns[c].value_at(i)
+        for j = 0; j < values.length(); j = j + 1 {
+          data[c].push(value)
+        }
+      }
+      for value in values {
+        elements.push(value)
+      }
+    }
   }
-  {
-    names: [table_fn_column_name("unnest", as_name, column_names)],
-    types: [element],
-    columns: [column_from_scalars(element, values)],
-    row_count: values.length(),
+  data.push(elements)
+  Relation::from_columns(names, types, data)
+}
+
+///|
+/// Whether these comma-list items contain an `unnest` table function after the first item, which
+/// is the shape that has an earlier source to read: the implicit LATERAL form.
+fn from_items_need_lateral_unnest(items : Array[FromSource]) -> Bool {
+  if items.length() < 2 {
+    return false
+  }
+  for i = 1; i < items.length(); i = i + 1 {
+    match items[i] {
+      TableFnRef(name~, ..) => if name == "unnest" { return true }
+      _ => ()
+    }
+  }
+  false
+}
+
+///|
+/// Fold a comma-separated FROM left to right, expanding an `unnest` over the rows built so far.
+///
+/// The ordinary cross product is left-major order with the later item varying fastest, and this
+/// fold produces exactly the same order: one scope row at a time, its elements in list order.
+/// The output columns stay in FROM order because each lateral appends its column to the
+/// accumulated relation. `build` is the caller's materialiser for every non-lateral item, so
+/// this fold shares one row rule between the plan path and the AST-walking reference path.
+fn cross_with_lateral_unnest(
+  items : Array[FromSource],
+  build : (FromSource) -> (Relation, Array[String]) raise EngineError,
+) -> (Relation, Array[String]) raise EngineError {
+  let mut accumulated : Relation? = None
+  let origins : Array[String] = []
+  for item in items {
+    match accumulated {
+      None => {
+        let (relation, item_origins) = build(item)
+        accumulated = Some(relation)
+        for origin in item_origins {
+          origins.push(origin)
+        }
+      }
+      Some(scope) =>
+        match item {
+          TableFnRef(name~, args~, as_name~, column_names~, ..) =>
+            if name == "unnest" {
+              accumulated = Some(
+                unnest_lateral_relation(
+                  scope, origins, args, as_name, column_names,
+                ),
+              )
+              for origin in star_origins_for_width(1, as_name) {
+                origins.push(origin)
+              }
+            } else {
+              let (relation, item_origins) = build(item)
+              ignore(
+                cross_join_row_count([scope.row_count, relation.row_count]),
+              )
+              accumulated = Some(cross_relations([scope, relation]))
+              for origin in item_origins {
+                origins.push(origin)
+              }
+            }
+          _ => {
+            let (relation, item_origins) = build(item)
+            ignore(cross_join_row_count([scope.row_count, relation.row_count]))
+            accumulated = Some(cross_relations([scope, relation]))
+            for origin in item_origins {
+              origins.push(origin)
+            }
+          }
+        }
+    }
+  }
+  match accumulated {
+    Some(relation) => (relation, origins)
+    None => (Relation::unit(1), origins)
   }
 }
 

@@ -364,7 +364,7 @@
     {"name": "unnest_expand.test", "pass": 10, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "unnest_group_by.test", "pass": 24, "mismatch": 0, "unsupported": 1, "skip": 10},
     {"name": "unnest_having_qualify.test", "pass": 2, "mismatch": 0, "unsupported": 0, "skip": 4},
-    {"name": "unnest_table_function.test", "pass": 21, "mismatch": 0, "unsupported": 5, "skip": 5},
+    {"name": "unnest_table_function.test", "pass": 24, "mismatch": 0, "unsupported": 2, "skip": 5},
     {"name": "unnest_types.test", "pass": 14, "mismatch": 0, "unsupported": 0, "skip": 12},
     {"name": "variant_cast_stats.test", "pass": 10, "mismatch": 0, "unsupported": 9, "skip": 0}
   ]

@@ -209,34 +209,183 @@ test "unnest: the single-column naming rule and the Binder rejections" {
 }
 
 ///|
-/// A table-function argument that reads a column of another FROM item is DuckDB's LATERAL form,
-/// which this engine refuses BY NAME instead of reporting an unknown column.
+/// DuckDB's implicit LATERAL: an UNNEST argument that reads a column of an earlier FROM item is
+/// evaluated once per row of that item.
 ///
-/// Measured on 2.0.1: `FROM lists, UNNEST(l)` reads the sibling row once per row -- over the five
-/// lists `[1,2,3]`, `[4,5]`, `[]`, `[NULL]` and `[7,8]` it answers the nine elements, ordered by
-/// `l, u` as 1, 2, 3, 4, 5, 7, 8, NULL. Every FROM item is built against an empty scope here, so
-/// there is no row to read and the binder's "column does not exist" would blame the name. The
-/// refusal is narrow: a non-column operand keeps its ordinary Binder rejection (pinned in the
-/// test above), so a `statement error` step in the corpus still sees the same category.
-test "unnest: a column of another FROM item is refused as the LATERAL form" {
+/// Measured on 2.0.1: `FROM lists, UNNEST(l)` over the five lists `[1,2,3]`, `[4,5]`, `[]`,
+/// `[NULL]` and `[7,8]` answers the eight elements `1, 2, 3, 4, 5, NULL, 7, 8` in FROM-major
+/// order -- the empty list contributes no row, the NULL list contributes one NULL row. Ordered
+/// by `l, u` the corpus step answers 1, 2, 3, 4, 5, 7, 8, NULL: the empty list drops out and
+/// `[NULL]` sorts after every non-NULL list.
+test "unnest: the LATERAL form reads the earlier item once per row" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE lists(l INTEGER[])"))
+  ignore(
+    run(
+      db, "INSERT INTO lists VALUES ([1, 2, 3]), ([4, 5]), ([]), ([NULL]), ([7, 8])",
+    ),
+  )
+  // FROM-major order, with the elements in list order.
+  inspect(
+    text_of(run(db, "SELECT u FROM lists, UNNEST(l) AS unnest(u)")),
+    content="1 ; 2 ; 3 ; 4 ; 5 ; NULL ; 7 ; 8",
+  )
+  // The corpus step sorts by a column the projection does not output.
+  inspect(
+    text_of(
+      run(db, "SELECT u FROM lists, UNNEST(l) AS unnest(u) ORDER BY l, u"),
+    ),
+    content="1 ; 2 ; 3 ; 4 ; 5 ; 7 ; 8 ; NULL",
+  )
+  // A QUALIFIED reference resolves inside the source it names.
+  inspect(
+    text_of(
+      run(db, "SELECT u FROM lists, UNNEST(lists.l) AS unnest(u) ORDER BY l, u"),
+    ),
+    content="1 ; 2 ; 3 ; 4 ; 5 ; 7 ; 8 ; NULL",
+  )
+  // A larger expression over the earlier row is evaluated once per row as well.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT u FROM lists, UNNEST(l || [1]) AS unnest(u) ORDER BY l, u",
+      ),
+    ),
+    content="1 ; 1 ; 1 ; 2 ; 3 ; 1 ; 4 ; 5 ; 1 ; 7 ; 8 ; 1 ; NULL",
+  )
+  inspect(
+    text_of(run(db, "SELECT count(*) FROM lists, UNNEST(l) AS unnest(u)")),
+    content="8",
+  )
+}
+
+///|
+/// Multiple laterals are a CARTESIAN product, not a zip, and a later one may read the earlier
+/// one's output.
+///
+/// Measured on 2.0.1: with `a = [1,2,3]` and `b = [10,20]` on one row,
+/// `FROM t, UNNEST(a) x, UNNEST(b) y` answers the six pairs, and a row whose list is empty drops
+/// out of the product. `FROM t, UNNEST(a) x, UNNEST([x, x * 10]) y` answers (x, x) and
+/// (x, 10x) per element of `a`.
+test "unnest: two laterals are a cartesian product and chain" {
+  let db = Database::new()
+  ignore(
+    run(
+      db, "CREATE TABLE t AS SELECT * FROM (VALUES ('a', [1, 2, 3], [10, 20]), ('b', [4, 5], [30]), ('c', [], [40]), ('d', [NULL], [50])) v(k, a, b)",
+    ),
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT k, x, y FROM t, UNNEST(a) x, UNNEST(b) y ORDER BY k, x, y",
+      ),
+    ),
+    content="a|1|10 ; a|1|20 ; a|2|10 ; a|2|20 ; a|3|10 ; a|3|20 ; b|4|30 ; b|5|30 ; d|NULL|50",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT k, x, y FROM t, UNNEST(a) x, UNNEST([x, x * 10]) y ORDER BY k, x, y",
+      ),
+    ),
+    content="a|1|1 ; a|1|10 ; a|2|2 ; a|2|20 ; a|3|3 ; a|3|30 ; b|4|4 ; b|4|40 ; b|5|5 ; b|5|50 ; d|NULL|NULL ; d|NULL|NULL",
+  )
+}
+
+///|
+/// The lateral form's edges: an empty earlier source keeps the output schema with no rows, an
+/// operand that reads no earlier column stays an ordinary cross product, and every rejection
+/// keeps its Binder category (or, for a LONE unnest, the named refusal).
+test "unnest: LATERAL edges -- empty source, uncorrelated operand, rejections" {
   let db = Database::new()
   ignore(run(db, "CREATE TABLE lists(l INTEGER[])"))
   ignore(run(db, "INSERT INTO lists VALUES ([1, 2, 3]), ([4, 5])"))
-  let lateral = "NOT SUPPORTED unnest() over a column of another FROM item (the LATERAL form)"
-  inspect(
-    table_fn_case(db, "SELECT u FROM lists, UNNEST(l) AS unnest(u)"),
-    content=lateral,
+  // An empty earlier source still types the output; it produces no rows.
+  let empty = run(
+    db, "SELECT * FROM (SELECT * FROM lists WHERE false) e, UNNEST(e.l) u(x)",
   )
-  // A QUALIFIED reference and a column nested in a larger expression reach the same refusal: the
-  // scope is empty for every column, wherever it is written.
+  inspect(empty.names.join(","), content="l,x")
+  // The element type comes from the earlier column's DECLARED type, so an empty source still
+  // types the unnested column.
+  inspect(empty.types[1].sql_name(), content="INTEGER")
+  inspect(text_of(empty), content="")
   inspect(
-    table_fn_case(db, "SELECT u FROM lists, UNNEST(lists.l) AS unnest(u)"),
-    content=lateral,
+    text_of(
+      run(
+        db, "SELECT * FROM (SELECT * FROM lists WHERE false) e, UNNEST([1, 2]) u(x)",
+      ),
+    ),
+    content="",
+  )
+  // An operand with no column reference is uncorrelated: the FROM-major cross-product order.
+  inspect(
+    text_of(
+      run(db, "SELECT i, x FROM (VALUES (1), (2)) t(i), UNNEST([7, 8]) u(x)"),
+    ),
+    content="1|7 ; 1|8 ; 2|7 ; 2|8",
+  )
+  // The fold continues AFTER the lateral: a later ordinary item is crossed with its rows.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT i, x, s FROM (VALUES (1, [10, 20]), (2, [30])) t(i, l), UNNEST(l) u(x), (VALUES ('p'), ('q')) v(s) ORDER BY i, x, s",
+      ),
+    ),
+    content="1|10|p ; 1|10|q ; 1|20|p ; 1|20|q ; 2|30|p ; 2|30|q",
+  )
+  // A non-list argument and an unknown column are Binder rejections, exactly as before.
+  inspect(
+    table_fn_case(db, "SELECT * FROM lists, UNNEST(1) u(x)"),
+    content="ERROR binder",
   )
   inspect(
-    table_fn_case(db, "SELECT u FROM lists, UNNEST(l || [1]) AS unnest(u)"),
-    content=lateral,
+    table_fn_case(db, "SELECT * FROM lists, UNNEST(nope) u(x)"),
+    content="ERROR binder",
   )
+  // TWO earlier sources that both supply the name are DuckDB's ambiguous-reference rejection.
+  ignore(run(db, "CREATE TABLE lists2(l INTEGER[])"))
+  ignore(run(db, "INSERT INTO lists2 VALUES ([9])"))
+  inspect(
+    table_fn_case(db, "SELECT * FROM lists, lists2, UNNEST(l) u(x)"),
+    content="ERROR binder",
+  )
+  // A LONE unnest has no earlier item to read from and keeps the named refusal.
+  inspect(
+    table_fn_case(db, "SELECT * FROM UNNEST(l)"),
+    content="NOT SUPPORTED unnest() over a column of another FROM item (the LATERAL form)",
+  )
+}
+
+///|
+/// The plan path and the AST-walking reference path build the lateral form from the same
+/// `CrossRef` node through different executors, so they must answer the same rows.
+test "unnest: both execution routes agree on the LATERAL form" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE lists(l INTEGER[])"))
+  ignore(
+    run(
+      db, "INSERT INTO lists VALUES ([1, 2, 3]), ([4, 5]), ([]), ([NULL]), ([7, 8])",
+    ),
+  )
+  // No ORDER BY here: the reference route sorts after the projection, so a key over a source
+  // column the projection drops (`ORDER BY l` in the corpus step) is its own limitation. The
+  // fold's FROM-major order is what both routes share, and it is compared directly.
+  let queries : Array[String] = [
+    "SELECT u FROM lists, UNNEST(l) AS unnest(u)", "SELECT u FROM lists, UNNEST(l || [1]) AS unnest(u)",
+    "SELECT i, x FROM (VALUES (1), (2)) t(i), UNNEST([7, 8]) u(x)", "SELECT * FROM (SELECT * FROM lists WHERE false) e, UNNEST(e.l) u(x)",
+  ]
+  for sql in queries {
+    let planned = match db.execute(sql) {
+      Ok(value) => text_of(value)
+      Err(error) => fail(sql + " failed on the plan path: " + error.message())
+    }
+    let reference = match db.execute_reference(sql) {
+      Ok(value) => text_of(value)
+      Err(error) =>
+        fail(sql + " failed on the reference path: " + error.message())
+    }
+    inspect(planned, content=reference)
+  }
 }
 
 ///|
