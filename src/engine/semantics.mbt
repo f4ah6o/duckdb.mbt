@@ -582,6 +582,9 @@ fn cast_to_varchar(value : Scalar) -> Scalar raise EngineError {
     // renderer does; a nested child is written bare, which the recursion also does because each
     // level writes its own brackets. Measured: [[1, 2], [3]]::VARCHAR is [[1, 2], [3]].
     List(_) => String(value.to_duckdb_string())
+    // A MAP becomes its display text, which is exactly what MapToVarcharCast produces:
+    // {key=value, ...} with the map quoting rule per key and value.
+    Map(_) => String(value.to_duckdb_string())
     // DATE, TIMESTAMP and every unit-specific or zone-aware temporal value render through their
     // own display rule, which is exactly what CAST(value AS VARCHAR) means in DuckDB.
     Date(_) | Timestamp(_) | Temporal(..) => String(value.to_duckdb_string())
@@ -607,6 +610,12 @@ pub fn cast_scalar(
   if from == Null && target is List(_) {
     return value
   }
+  // An untyped NULL into a MAP column stores SQL NULL, exactly as it does for a LIST. The rule is
+  // stated separately because `target is Map(_, _)` is not a one-payload `is` test.
+  match target {
+    Map(_, _) => if from == Null { return value }
+    _ => ()
+  }
   // An untyped NULL into a STRUCT column stores SQL NULL. The temporal refusal below stays for
   // every other target, so this is a named widening of exactly one rule, not a general one.
   if from == Null && target is Struct(_) {
@@ -618,6 +627,17 @@ pub fn cast_scalar(
   // (measured: (1::VARIANT)::VARCHAR is '1'). The rules live in variant_value.mbt next to the
   // comparator, so a variant value and its order cannot drift apart.
   if target == LogicalType::Variant {
+    // A MAP cannot be encoded as a VARIANT here: DuckDB encodes it as an OBJECT and this
+    // engine's variant value does not model a map's key/value types, so wrapping it would make
+    // the display and the order a guess. Refused by name.
+    match value {
+      Map(_) =>
+        raise EngineError::NotSupported(
+          feature="CAST from MAP to VARIANT",
+          detail="a VARIANT of a MAP would need the map's entry rule in the variant encoder and renderer; wrapping the value would display and order it by a rule this engine has not verified",
+        )
+      _ => ()
+    }
     return cast_to_variant(value)
   }
   if from == LogicalType::Variant {
@@ -721,14 +741,110 @@ pub fn cast_scalar(
             message="a VARCHAR to STRUCT cast received a non-VARCHAR value",
           )
       }
+    // A VARCHAR holds DuckDB's MAP TEXT: `{key=value, ...}` with quoted and escaped keys and
+    // values. The split rules are the oracle's own (map_value.mbt), and each key and value then
+    // goes through the SAME scalar cast, so `{x=1}::MAP(INTEGER, INTEGER)` is a CONVERSION error
+    // and `{1=x}` stores a NULL value. A duplicate or NULL key makes the map invalid.
+    (Varchar, Map(key_type, value_type)) =>
+      match value {
+        String(text) =>
+          match split_map_text(text) {
+            None => raise string_to_map_conversion_error(text, target)
+            Some(parts) => {
+              let out : Array[(Scalar, Scalar)] = []
+              for part in parts {
+                let (key_text, value_part) = part
+                let key = cast_scalar(
+                  Scalar::String(key_text),
+                  Varchar,
+                  key_type,
+                )
+                let value = match value_part {
+                  MapTextNull => Scalar::Null
+                  MapTextText(element) =>
+                    cast_scalar(Scalar::String(element), Varchar, value_type)
+                }
+                out.push((key, value))
+              }
+              return Scalar::Map(check_map_entries(out))
+            }
+          }
+        // A NULL VARCHAR casts to a NULL map: there is no text to split.
+        Null => return value
+        _ =>
+          raise EngineError::Internal(
+            message="a VARCHAR to MAP cast received a non-VARCHAR value",
+          )
+      }
+    // A MAP-to-MAP cast converts every key and value through the same scalar cast, then applies
+    // the same key validity rule: a key that becomes NULL (or collides with another) is invalid.
+    (Map(from_key, from_value), Map(to_key, to_value)) =>
+      if from == target {
+        return value
+      } else {
+        match value {
+          Map(entries) => {
+            let out : Array[(Scalar, Scalar)] = []
+            for entry in entries {
+              let (key, element) = entry
+              out.push(
+                (
+                  cast_scalar(key, from_key, to_key),
+                  cast_scalar(element, from_value, to_value),
+                ),
+              )
+            }
+            return Scalar::Map(check_map_entries(out))
+          }
+          Null => return value
+          _ =>
+            raise EngineError::Internal(
+              message="a MAP cast received a non-MAP value",
+            )
+        }
+      }
+    // A STRUCT becomes a MAP by taking each field NAME as a key and each field VALUE as the
+    // value, positionally: measured on 2.0.1, `{'a': 1, 'b': 2}::MAP(VARCHAR, INTEGER)` is
+    // {a=1, b=2} and `{'1': 10}::MAP(INTEGER, INTEGER)` casts the name '1' to 1. A NULL struct
+    // stays a NULL map WITHOUT forcing the key cast, which is why the NULL check comes first:
+    // DuckDB's executor short-circuits it (struct_to_map_null_cast.test exists for that).
+    (Struct(fields), Map(key_type, value_type)) =>
+      match value {
+        Null => return value
+        Struct(entries) => {
+          let out : Array[(Scalar, Scalar)] = []
+          for i = 0; i < entries.length() && i < fields.length(); i = i + 1 {
+            let (_, field_value) = entries[i]
+            out.push(
+              (
+                cast_scalar(Scalar::String(fields[i].name), Varchar, key_type),
+                cast_scalar(field_value, fields[i].type_, value_type),
+              ),
+            )
+          }
+          return Scalar::Map(check_map_entries(out))
+        }
+        _ =>
+          raise EngineError::Internal(
+            message="a STRUCT to MAP cast received a non-STRUCT value",
+          )
+      }
     // A LIST to VARCHAR is the display conversion, and the renderer's rules for it are pinned
     // (cast_to_varchar), so it falls through to the target dispatch below instead of being
     // refused.
     (List(_), Varchar) => ()
+    // A MAP to VARCHAR is the display conversion, pinned by map_display_string, so it falls
+    // through to the target dispatch below instead of being refused.
+    (Map(_, _), Varchar) => ()
     (List(_), _) | (_, List(_)) =>
       raise EngineError::NotSupported(
         feature="CAST to or from LIST",
         detail="only the identity cast, LIST to LIST, VARCHAR to LIST, and LIST to VARCHAR are implemented",
+      )
+    (Map(_, _), _) | (_, Map(_, _)) =>
+      raise EngineError::NotSupported(
+        feature="CAST to or from MAP",
+        detail="only the identity cast, MAP to MAP, VARCHAR to MAP and MAP to VARCHAR are implemented",
       )
     // A STRUCT keeps its own field values; the identity cast is exact, and anything else would
     // have to align fields by name or convert every field, which this engine does not implement.
@@ -964,6 +1080,13 @@ pub fn cast_scalar(
           feature="CAST to LIST",
           detail="only the identity cast is implemented",
         )
+      // Unreachable through the MAP rules above; kept explicit so a MAP target can never fall
+      // into the temporal refusal and report the wrong missing feature.
+      Map(_, _) =>
+        raise EngineError::NotSupported(
+          feature="CAST to MAP",
+          detail="only the identity cast, MAP to MAP, VARCHAR to MAP and MAP to VARCHAR are implemented",
+        )
       Struct(_) =>
         raise EngineError::NotSupported(
           feature="CAST to STRUCT",
@@ -1113,6 +1236,113 @@ fn try_cast_scalar(
             message="a VARCHAR to STRUCT try-cast received a non-VARCHAR value",
           )
       }
+    // A VARCHAR-to-MAP try-cast mirrors the CAST rules but answers NULL for the ROW when the
+    // text cannot be split, a key cast fails (a NULL key invalidates the map) or two keys
+    // collide. A failed VALUE cast nulls only that value, which is the oracle's rule:
+    // TRY_CAST('{1=x}' AS MAP(INTEGER, INTEGER)) is {1=NULL}, measured on 2.0.1.
+    (Varchar, Map(key_type, value_type)) =>
+      match value {
+        String(text) =>
+          match split_map_text(text) {
+            None => Scalar::Null
+            Some(parts) => {
+              let out : Array[(Scalar, Scalar)] = []
+              for part in parts {
+                let (key_text, value_part) = part
+                let key = try_cast_scalar(
+                  Scalar::String(key_text),
+                  Varchar,
+                  key_type,
+                )
+                let element = match value_part {
+                  MapTextNull => Scalar::Null
+                  MapTextText(element_text) =>
+                    try_cast_scalar(
+                      Scalar::String(element_text),
+                      Varchar,
+                      value_type,
+                    )
+                }
+                out.push((key, element))
+              }
+              match map_entries_invalid_reason(out) {
+                Some(_) => Scalar::Null
+                None => Scalar::Map(out)
+              }
+            }
+          }
+        Null => Scalar::Null
+        _ =>
+          raise EngineError::Internal(
+            message="a VARCHAR to MAP try-cast received a non-VARCHAR value",
+          )
+      }
+    // A MAP-to-MAP try-cast nulls the ROW when a key cast fails or two cast keys collide, while
+    // a value cast failure nulls only the value.
+    (Map(from_key, from_value), Map(to_key, to_value)) =>
+      match value {
+        Map(entries) => {
+          let out : Array[(Scalar, Scalar)] = []
+          for entry in entries {
+            let (key, element) = entry
+            out.push(
+              (
+                try_cast_scalar(key, from_key, to_key),
+                try_cast_scalar(element, from_value, to_value),
+              ),
+            )
+          }
+          match map_entries_invalid_reason(out) {
+            Some(_) => Scalar::Null
+            None => Scalar::Map(out)
+          }
+        }
+        Null => Scalar::Null
+        _ =>
+          raise EngineError::Internal(
+            message="a MAP try-cast received a non-MAP value",
+          )
+      }
+    // A STRUCT to MAP try-cast follows the CAST rule for the values, but a KEY that cannot be
+    // cast (or two names that cast to the same key) is DuckDB's `{invalid}` state, which this
+    // representation cannot hold. Answering NULL there would be a different value, so the row
+    // is refused by name instead. Valid names produce the ordinary map.
+    (Struct(fields), Map(key_type, value_type)) =>
+      match value {
+        Null => Scalar::Null
+        Struct(entries) => {
+          let out : Array[(Scalar, Scalar)] = []
+          for i = 0; i < entries.length() && i < fields.length(); i = i + 1 {
+            let (_, field_value) = entries[i]
+            let key = try_cast_scalar(
+              Scalar::String(fields[i].name),
+              Varchar,
+              key_type,
+            )
+            if key.is_null() {
+              raise EngineError::NotSupported(
+                feature="TRY_CAST of a STRUCT to MAP with an uncastable field name",
+                detail="DuckDB represents the failed key as an invalid map, which displays as {invalid}; this engine cannot represent that state, and NULL would be a different value",
+              )
+            }
+            out.push(
+              (key, try_cast_scalar(field_value, fields[i].type_, value_type)),
+            )
+          }
+          match map_entries_invalid_reason(out) {
+            Some(_) =>
+              raise EngineError::NotSupported(
+                feature="TRY_CAST of a STRUCT to MAP with colliding field names",
+                detail="DuckDB represents the collision as an invalid map, which displays as {invalid}; this engine cannot represent that state",
+              )
+            None => Scalar::Map(out)
+          }
+        }
+        _ =>
+          raise EngineError::Internal(
+            message="a STRUCT to MAP try-cast received a non-STRUCT value",
+          )
+      }
     _ =>
       cast_scalar(value, from, target) catch {
         EngineError::Conversion(_) => Scalar::Null
@@ -1133,6 +1363,56 @@ fn string_to_struct_conversion_error(
       "' can't be cast to the destination type " +
       target.sql_name(),
   )
+}
+
+///|
+/// The Conversion error DuckDB raises when a VARCHAR is not a well-formed map of the target.
+fn string_to_map_conversion_error(
+  text : String,
+  target : LogicalType,
+) -> EngineError {
+  EngineError::Conversion(
+    message="Type VARCHAR with value '" +
+      text +
+      "' can't be cast to the destination type " +
+      target.sql_name(),
+  )
+}
+
+///|
+/// The first reason a MAP's entries are invalid, or `None` when they are valid.
+///
+/// DuckDB checks exactly these two things after a map cast: a key can never be NULL and two
+/// keys can never be equal. The CAST path raises the reason as an Invalid Input error (which is
+/// the oracle's category for both); the TRY_CAST path answers NULL for the whole map.
+fn map_entries_invalid_reason(
+  entries : Array[(Scalar, Scalar)],
+) -> String? raise EngineError {
+  let keys : Array[Scalar] = []
+  for entry in entries {
+    let (key, _) = entry
+    if key.is_null() {
+      return Some("Map keys can not be NULL.")
+    }
+    for existing in keys {
+      if values_identical(existing, key) {
+        return Some("Map keys must be unique.")
+      }
+    }
+    keys.push(key)
+  }
+  None
+}
+
+///|
+/// The entries, or the Invalid Input error DuckDB raises for a NULL or duplicate key.
+fn check_map_entries(
+  entries : Array[(Scalar, Scalar)],
+) -> Array[(Scalar, Scalar)] raise EngineError {
+  match map_entries_invalid_reason(entries) {
+    Some(reason) => raise EngineError::InvalidInput(message=reason)
+    None => entries
+  }
 }
 
 ///|
@@ -1328,6 +1608,12 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
     // `[] < [1]` is true. The comparison of two ELEMENT values is the ordinary scalar rule, so
     // numeric element types compare exactly across widths.
     (List(a), List(b)) => compare_list_values(a, b)
+    // Two maps compare as their entry sequences: entry by entry, key before value, with the
+    // nested NULL rule (a NULL value equals a NULL value and sorts after every non-NULL one),
+    // and a map that is a prefix of the other is smaller. Measured on 2.0.1:
+    // MAP {'a':1} < MAP {'a':2} is true, MAP {'a':1} < MAP {'a':1,'b':2} is true, and
+    // MAP {'b':1} < MAP {'a':2} is false, so the order is the stored one.
+    (Map(a), Map(b)) => compare_map_values(a, b)
     // A TUPLE compares positionally with the same nested rule: a NULL element equals another
     // NULL element and sorts after every non-NULL one, and the shorter tuple is smaller
     // (oracle: ROW(1, 2) < ROW(1, NULL) is true, ROW(1, NULL) = ROW(1, NULL) is true).
@@ -1341,6 +1627,10 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
     (List(_), _) | (_, List(_)) =>
       raise EngineError::Internal(
         message="a list comparison reached evaluation with a non-list operand",
+      )
+    (Map(_), _) | (_, Map(_)) =>
+      raise EngineError::Internal(
+        message="a map comparison reached evaluation with a non-map operand",
       )
     // A struct is compared field by field, in declaration order. Measured against 2.0.1: a NULL
     // field is EQUAL to another NULL field and sorts AFTER every non-NULL value, which is why
@@ -1532,6 +1822,56 @@ fn compare_struct_values(
 }
 
 ///|
+/// Order two map values by their entry sequences: key, then value, with the nested NULL rule.
+///
+/// This is DuckDB's LIST(STRUCT(key, value)) order, which is what a MAP is physically. Measured
+/// on 2.0.1: MAP {'a':1} < MAP {'a':2}, MAP {'a':1} < MAP {'a':1,'b':2}, and
+/// MAP {'b':1} < MAP {'a':2} is false.
+fn compare_map_values(
+  left : Array[(Scalar, Scalar)],
+  right : Array[(Scalar, Scalar)],
+) -> Int32 raise EngineError {
+  let n = if left.length() < right.length() {
+    left.length()
+  } else {
+    right.length()
+  }
+  for i = 0; i < n; i = i + 1 {
+    let (left_key, left_value) = left[i]
+    let (right_key, right_value) = right[i]
+    let key_order = compare_nested_scalars(left_key, right_key)
+    if key_order != 0 {
+      return key_order
+    }
+    let value_order = compare_nested_scalars(left_value, right_value)
+    if value_order != 0 {
+      return value_order
+    }
+  }
+  if left.length() == right.length() {
+    0
+  } else if left.length() < right.length() {
+    -1
+  } else {
+    1
+  }
+}
+
+///|
+/// Compare two entry components with the nested rule: NULL equals NULL and sorts last.
+fn compare_nested_scalars(
+  left : Scalar,
+  right : Scalar,
+) -> Int32 raise EngineError {
+  match (left, right) {
+    (Null, Null) => 0
+    (Null, _) => 1
+    (_, Null) => -1
+    _ => compare_scalars(left, right)
+  }
+}
+
+///|
 /// Numeric projection of a scalar for cross-family comparison.
 fn numeric_value(value : Scalar) -> Double? {
   match value {
@@ -1567,6 +1907,25 @@ fn values_identical(left : Scalar, right : Scalar) -> Bool raise EngineError {
         let mut same = true
         for i = 0; i < a.length(); i = i + 1 {
           if !values_identical(a[i], b[i]) {
+            same = false
+            break
+          }
+        }
+        same
+      }
+    // A map's identity is its ordered entry sequence: same length, and every key and value
+    // identical. Keys cannot be NULL in a valid map, but a nested NULL value compares equal to
+    // another NULL value here, exactly as it does inside a LIST.
+    (Map(a), Map(b)) =>
+      if a.length() != b.length() {
+        false
+      } else {
+        let mut same = true
+        for i = 0; i < a.length(); i = i + 1 {
+          let (left_key, left_value) = a[i]
+          let (right_key, right_value) = b[i]
+          if !values_identical(left_key, right_key) ||
+            !values_identical(left_value, right_value) {
             same = false
             break
           }
@@ -2190,6 +2549,14 @@ fn cast_from_unsigned(
     Float => Float(Float::from_double(exact.to_double()))
     Double => Double(exact.to_double())
     Varchar => String(exact.to_string())
+    // Unreachable: the unsigned-source check runs after the MAP cast rules in cast_scalar, so a
+    // MAP target never reaches this range-checked path. Kept explicit rather than falling into
+    // the temporal refusal.
+    Map(_, _) =>
+      raise EngineError::NotSupported(
+        feature="CAST from an unsigned integer to MAP",
+        detail="a MAP target is not convertible from an integer value",
+      )
     // The UUID rule in cast_scalar decides every UUID target before an unsigned source reaches
     // this range-checked path (and DuckDB refuses UBIGINT -> UUID anyway), so this arm is
     // unreachable; it stays explicit instead of falling into the temporal refusal or inventing

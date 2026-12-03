@@ -1189,6 +1189,14 @@ fn unify_types(types : Array[LogicalType]) -> LogicalType raise EngineError {
         // spelling of the same idea.
         (List(left), List(right)) =>
           unified = LogicalType::List(unify_field_types(left, right))
+        // A MAP unifies side by side the same way. A VALUES column of maps is how the corpus
+        // builds a map table (hash_func.test), and the empty map's MAP("NULL", "NULL") type
+        // adopts the concrete entry types without converting a value.
+        (Map(left_key, left_value), Map(right_key, right_value)) =>
+          unified = LogicalType::Map(
+            unify_field_types(left_key, right_key),
+            unify_field_types(left_value, right_value),
+          )
         _ =>
           raise EngineError::Binder(
             message="VALUES column mixes " +
@@ -1293,6 +1301,11 @@ fn unify_field_types(
     match (left, right) {
       (Struct(a), Struct(b)) => unify_struct_types(a, b)
       (List(a), List(b)) => LogicalType::List(unify_field_types(a, b))
+      (Map(left_key, left_value), Map(right_key, right_value)) =>
+        LogicalType::Map(
+          unify_field_types(left_key, right_key),
+          unify_field_types(left_value, right_value),
+        )
       _ =>
         raise EngineError::Binder(
           message="VALUES column mixes STRUCT field type " +

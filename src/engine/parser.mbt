@@ -971,6 +971,11 @@ fn parse_base_type(p : Parser) -> LogicalType {
       if lower == "struct" || lower == "row" {
         return parse_struct_type(p)
       }
+      // MAP(K, V) is DuckDB's map TYPE. A bare MAP is not a type, so the parentheses are required
+      // and a missing one is a parse error, exactly as in the oracle.
+      if lower == "map" {
+        return parse_map_type(p)
+      }
       match logical_type_from_keyword(word) {
         Some(t) => parse_time_zone_modifier(p, t)
         None =>
@@ -1553,6 +1558,28 @@ fn parse_list_literal_elements(p : Parser) -> Expr {
 }
 
 ///|
+/// `MAP {key: value, ...}`, after `MAP` and `{` have been consumed.
+///
+/// The keys and values are interleaved into one argument list of the internal call
+/// `"map literal"`. That keeps the AST's expression grammar unchanged -- every walker already
+/// handles `Call` -- while the binder and the scalar registry own the pairing rule and the type
+/// deduction. A trailing comma is not accepted, matching the oracle (`MAP {1: 2,}` is a parse
+/// error there).
+fn parse_map_literal(p : Parser) -> Expr {
+  let args : Array[Expr] = []
+  while !p.failed() && !p.at_kind(RBrace) {
+    args.push(parse_expr(p))
+    p.expect_kind(Colon, ":")
+    args.push(parse_expr(p))
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RBrace, "}")
+  Call(name="map literal", args~)
+}
+
+///|
 /// Consume any `::type` casts and `.field` reads that follow an already-parsed operand.
 ///
 /// Split out of `parse_postfix` because a sign-folded numeric literal is produced by
@@ -1803,6 +1830,15 @@ fn parse_primary(p : Parser) -> Expr {
         ignore(p.bump())
         ignore(p.bump())
         parse_list_literal_elements(p)
+        // `MAP {key: value, ...}` is DuckDB's map literal. Like ARRAY[...], the identifier only
+        // becomes a constructor when the brace follows; a column named `map` still binds as one.
+        // The node is the internal call `"map literal"` (a name no identifier can spell, as with
+        // `"slice operator"`), so every expression walker sees an ordinary call over its keys and
+        // values instead of a second literal grammar.
+      } else if name.to_lower() == "map" && p.peek_at(1).kind == LBrace {
+        ignore(p.bump())
+        ignore(p.bump())
+        parse_map_literal(p)
       } else {
         parse_ident_or_keyword_primary(p)
       }
@@ -3686,4 +3722,15 @@ fn parse_struct_type(p : Parser) -> LogicalType {
   }
   p.expect_kind(RParen, ")")
   LogicalType::Struct(fields)
+}
+
+///|
+/// `MAP(K, V)`: DuckDB's map type. Both type arguments are required, in that order.
+fn parse_map_type(p : Parser) -> LogicalType {
+  p.expect_kind(LParen, "(")
+  let key = parse_type(p)
+  p.expect_kind(Comma, ",")
+  let value = parse_type(p)
+  p.expect_kind(RParen, ")")
+  LogicalType::Map(key, value)
 }

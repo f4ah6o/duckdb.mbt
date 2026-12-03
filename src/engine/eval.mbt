@@ -362,6 +362,10 @@ fn comparable(left : LogicalType, right : LogicalType) -> Bool {
     match (left, right) {
       (List(left_inner), List(right_inner)) =>
         list_elements_comparable(left_inner, right_inner)
+      // Two maps compare entry by entry, so the pair is comparable exactly when both component
+      // types are: a map beside a non-map stays a binder error, as it does in DuckDB.
+      (Map(left_key, left_value), Map(right_key, right_value)) =>
+        comparable(left_key, right_key) && comparable(left_value, right_value)
       // A TUPLE compares positionally, so the pair is comparable when every position is. The
       // same rule lets a STRUCT compare with a TUPLE (DuckDB: {'a': 1} = ROW(1) is true),
       // which is the pairwise test with the struct's field types in declaration order.

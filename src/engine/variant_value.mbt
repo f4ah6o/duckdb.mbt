@@ -59,6 +59,10 @@ fn variant_rank(value : Scalar) -> Int32 {
     // keeps the match total.
     List(_) | Tuple(_) => 15
     Struct(_) => 16
+    // Unreachable: a MAP is refused as a VARIANT input (cast_scalar), so no variant payload holds
+    // one. The arm keeps the match total rather than inventing a rank that no measurement
+    // supports.
+    Map(_) => 16
     // Unreachable: callers unwrap first. The arm keeps the match total with the NULL value's
     // rank, which is where a nested NULL belongs.
     Variant(_) => 17
@@ -416,6 +420,8 @@ fn variant_inner_type(value : Scalar) -> LogicalType {
     // element type; only the refusal messages read it (a typed cast back is refused).
     Tuple(_) => List(Null)
     Struct(_) => Struct([])
+    // Unreachable: MAP-to-VARIANT is refused by name, so this type is never observed.
+    Map(_) => LogicalType::Map(Null, Null)
     Variant(_) => Variant
   }
 }

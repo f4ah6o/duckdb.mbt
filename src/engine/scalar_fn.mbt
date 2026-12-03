@@ -120,7 +120,7 @@ fn missing_scalar_detail(name : String) -> String {
     "hash" =>
       "hash(x) is DuckDB's own 64-bit hash (murmur-style over the value's bytes, folding the children of a LIST or STRUCT); reproducing it from observed values alone would be guessing, and a merely different hash is a wrong value"
     "map" =>
-      "MAP(...) constructs DuckDB's MAP type; this engine has no map type, and a LIST of key/value pairs is a different value"
+      "the MAP literal and the two-list MAP(keys, values) constructor are implemented; this call shape is not, and a LIST of key/value pairs is a different value"
     _ => name + " is not implemented"
   }
 }
@@ -163,6 +163,49 @@ fn scalar_type_for_call(
   let arg_types = args.map(arg => arg.type_)
   let arity = arg_types.length()
   match name.to_lower() {
+    // `MAP {k: v, ...}`: the argument list alternates key and value expressions. Each side has
+    // one type here (DuckDB unifies numerics across a side; this engine refuses a mixed side by
+    // name rather than guessing a promotion it has not measured). A NULL key is a runtime
+    // Invalid Input error, which is where DuckDB raises it too.
+    "map literal" => {
+      if arity == 0 || arity % 2 != 0 {
+        raise EngineError::Internal(
+          message="a MAP literal reached the binder with an odd argument list",
+        )
+      }
+      let keys : Array[LogicalType] = []
+      let values : Array[LogicalType] = []
+      let mut i = 0
+      while i + 1 < arity {
+        keys.push(arg_types[i])
+        values.push(arg_types[i + 1])
+        i = i + 2
+      }
+      LogicalType::Map(
+        map_component_type(keys, "key"),
+        map_component_type(values, "value"),
+      )
+    }
+    // `MAP(keys, values)`: DuckDB's list form, one MAP entry per aligned pair. Both arguments
+    // must be LISTs; the NULL literal is accepted and answers a NULL map of the NULL type
+    // (measured: typeof(MAP(NULL, NULL)) is MAP("NULL", "NULL")).
+    "map" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'map'. You might need to add explicit type casts.",
+        )
+      }
+      match (arg_types[0], arg_types[1]) {
+        (List(key), List(value)) => LogicalType::Map(key, value)
+        (Null, Null) => LogicalType::Map(Null, Null)
+        (Null, List(value)) => LogicalType::Map(Null, value)
+        (List(key), Null) => LogicalType::Map(key, Null)
+        _ =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'map'. You might need to add explicit type casts.",
+          )
+      }
+    }
     // UCASE/LCASE are DuckDB's SQL-standard spellings of upper/lower.
     "upper" | "lower" | "ucase" | "lcase" => {
       if arity != 1 {
@@ -203,12 +246,37 @@ fn scalar_type_for_call(
     // VARCHAR, 1-based with negatives counting from the end. The result type is the argument's
     // own: an element type for a list, VARCHAR for a string. The index must be an integer;
     // DuckDB refuses `array_extract('ab', 1.5)` at bind time.
+    // CARDINALITY: the element count of a LIST or an ARRAY, the entry count of a MAP. Measured on
+    // 2.0.1, every other argument type is a Binder error -- not a NULL -- with the oracle's own
+    // wording, so a `statement error` step for `cardinality(42)` is a real rejection.
+    "cardinality" => {
+      if arity != 1 {
+        raise EngineError::NotSupported(
+          feature="scalar function",
+          detail="cardinality takes exactly one argument",
+        )
+      }
+      match arg_types[0] {
+        List(_) | Map(_, _) => BigInt
+        _ =>
+          raise EngineError::Binder(
+            message="Cardinality can only operate on MAPs, LISTs and ARRAYs",
+          )
+      }
+    }
     "array_extract" | "list_extract" => {
       if arity != 2 {
         raise EngineError::NotSupported(
           feature="scalar function: list functions",
           detail=name + " takes exactly two arguments",
         )
+      }
+      // A MAP lookup is keyed, not indexed: the second argument is a KEY value of the map's key
+      // type, so the integer-index rule below does not apply. Measured on 2.0.1:
+      // MAP {'a': 1}['a'] is 1 and MAP {'a': 1}['b'] is NULL.
+      match arg_types[0] {
+        Map(_, value) => return value
+        _ => ()
       }
       let index_is_integer = match arg_types[1] {
         TinyInt
@@ -1693,6 +1761,47 @@ fn scalar_apply_typed(
         _ => Scalar::Null
       }
     "array_extract" | "list_extract" => array_extract_apply(args)
+    // cardinality() is a property of a sequential value: a LIST's length, a MAP's entry count, an
+    // ARRAY element count. Other types are a Binder error in the oracle, not NULL.
+    "cardinality" =>
+      match args[0] {
+        List(values) => Scalar::Int(values.length().to_int64())
+        Map(entries) => Scalar::Int(entries.length().to_int64())
+        _ => Scalar::Null
+      }
+    // `MAP {k: v, ...}`: pair the already-evaluated arguments and validate the keys, which is
+    // where a NULL or duplicate key becomes DuckDB's Invalid Input error.
+    "map literal" => {
+      let entries : Array[(Scalar, Scalar)] = []
+      let mut i = 0
+      while i + 1 < args.length() {
+        entries.push((args[i], args[i + 1]))
+        i = i + 2
+      }
+      Scalar::Map(check_map_entries(entries))
+    }
+    // `MAP(keys, values)`: DuckDB's list form. A length mismatch is an Invalid Input error, and a
+    // NULL list answers a NULL map.
+    "map" =>
+      match (args[0], args[1]) {
+        (List(keys), List(values)) => {
+          if keys.length() != values.length() {
+            raise EngineError::InvalidInput(
+              message="The map key list does not align with the map value list.",
+            )
+          }
+          let entries : Array[(Scalar, Scalar)] = []
+          for i = 0; i < keys.length(); i = i + 1 {
+            entries.push((keys[i], values[i]))
+          }
+          Scalar::Map(check_map_entries(entries))
+        }
+        (Null, _) | (_, Null) => Scalar::Null
+        _ =>
+          raise EngineError::Internal(
+            message="a MAP(keys, values) call reached evaluation with a non-LIST argument",
+          )
+      }
     "slice operator" => slice_apply(args)
     "divide" => divide_mod_apply(args, result_type, false)
     "mod" => divide_mod_apply(args, result_type, true)
@@ -2073,6 +2182,20 @@ fn scalar_apply_typed(
 fn array_extract_apply(args : Array[Scalar]) -> Scalar raise EngineError {
   match (args[0], args[1]) {
     (String(text), Int(index)) => Scalar::String(character_at(text, index))
+    // A MAP lookup: the second argument is a KEY, not an index. A missing key answers NULL
+    // (measured on 2.0.1: MAP {'a': 1}['b'] is NULL), and the entry order is irrelevant to the
+    // lookup. keys are compared with the same exact equality a duplicate-key check uses.
+    (Map(entries), key) => {
+      let mut found = Scalar::Null
+      for entry in entries {
+        let (entry_key, value) = entry
+        if values_identical(entry_key, key) {
+          found = value
+          break
+        }
+      }
+      found
+    }
     (List(values), Int(index)) => {
       let n = values.length().to_int64()
       let position = if index > 0L { index - 1L } else { n + index }
@@ -2617,4 +2740,34 @@ fn divide_mod_apply(
       Scalar::Int(result.to_int64())
     }
   }
+}
+
+///|
+/// The one type of a MAP literal's key (or value) side.
+///
+/// DuckDB unifies the expressions on each side of `MAP {k: v, ...}`. This engine accepts one
+/// type per side (a NULL literal adopts the other side's type) and REFUSES a mixed side by name:
+/// the numeric promotion DuckDB applies there has not been measured, and guessing it would
+/// answer a value of the wrong type.
+fn map_component_type(
+  types : Array[LogicalType],
+  what : String,
+) -> LogicalType raise EngineError {
+  let mut unified : LogicalType = LogicalType::Null
+  for type_ in types {
+    if type_ == LogicalType::Null {
+      continue
+    }
+    if unified == LogicalType::Null {
+      unified = type_
+    } else if unified != type_ {
+      raise EngineError::NotSupported(
+        feature="MAP literal with mixed " + what + " types",
+        detail="DuckDB unifies the " +
+          what +
+          " types across a map literal; this engine requires one type per side and refuses a mix rather than guessing the promotion",
+      )
+    }
+  }
+  unified
 }
