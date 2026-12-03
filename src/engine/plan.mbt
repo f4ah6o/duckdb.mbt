@@ -1884,6 +1884,21 @@ pub fn build_plan_source(
         star_origins_for_width(relation.names.length(), as_name),
       )
     }
+    // `FROM (DESCRIBE <query>)`: the source is the query's SCHEMA. Planning the inner query
+    // decides its output names and types without evaluating them, which is what DESCRIBE
+    // answers; the six VARCHAR rows are built from that schema alone.
+    Some(DescribeRef(query~, as_name~, column_names~)) => {
+      let inner = plan_select(db, query)
+      let relation = derived_relation(
+        describe_relation(plan_output_names(inner), plan_output_types(inner)),
+        as_name,
+        column_names,
+      )
+      (
+        SourceRelation(relation),
+        star_origins_for_width(relation.names.length(), as_name),
+      )
+    }
     // `WITH RECURSIVE`: the fixpoint, materialised here, with the recursive term planned and
     // executed once per iteration against the working table.
     Some(

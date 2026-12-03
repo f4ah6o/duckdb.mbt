@@ -783,9 +783,42 @@ fn parse_statement(p : Parser) -> Statement {
 fn parse_select_term(p : Parser) -> SelectStmt {
   if p.at_keyword("from") {
     parse_from_first_select(p)
+  } else if p.at_kind(LParen) {
+    parse_parenthesised_query(p)
   } else {
     parse_select_core(p)
   }
+}
+
+///|
+/// A parenthesised query operand: `( SELECT ... )`, `( VALUES ... )` or a nested
+/// parenthesisation of either, optionally followed by that operand's own set operations.
+///
+/// The inner expression is parsed as a whole query, so `(a Union b) INTERSECT c` keeps the
+/// grouping the parentheses write: the outer expression continues from the returned body and
+/// folds its own set operations AFTER the body's, which is the left-to-right order the plan
+/// uses. A tail on the operand itself -- its own ORDER BY / LIMIT / OFFSET -- cannot be kept in
+/// the flat `SelectStmt` representation, where those clauses belong to the whole expression, so
+/// that shape is refused by name rather than silently re-associated.
+fn parse_parenthesised_query(p : Parser) -> SelectStmt {
+  ignore(p.bump())
+  let query = parse_query(p)
+  p.expect_kind(RParen, ")")
+  if !p.failed() &&
+    (
+      query.order_by.length() > 0 ||
+      query.order_by_all is Some(_) ||
+      query.limit is Some(_) ||
+      query.offset is Some(_)
+    ) {
+    p.fail(
+      EngineError::NotSupported(
+        feature="parenthesised query operand with its own ORDER BY/LIMIT",
+        detail="ORDER BY/LIMIT/OFFSET written inside a set-operation operand apply to that operand alone; this engine's SelectStmt keeps them for the whole expression, so the grouping cannot be represented",
+      ),
+    )
+  }
+  query
 }
 
 ///|
@@ -843,7 +876,11 @@ fn parse_select(p : Parser) -> SelectStmt {
   // carries that without a second set-operation path: the flat list below is the UNION/EXCEPT
   // level, and an operand that is itself an INTERSECT chain arrives as a SelectStmt whose own
   // `set_ops` hold it, which the planner folds recursively.
-  let set_ops : Array[SetOp] = []
+  //
+  // A PARENTHESISED first operand arrives with its own operations already, and because the
+  // parentheses group it, those operations run FIRST: the flat list is folded left to right, so
+  // they start the list and the operations written after the closing parenthesis are appended.
+  let set_ops : Array[SetOp] = body.set_ops
   // The INTERSECT chain attached to the FIRST operand: `a INTERSECT b UNION c` is
   // `(a INTERSECT b) UNION c`, so those terms go into the same flat list first.
   while !p.failed() && p.at_keyword("intersect") {
@@ -1001,13 +1038,16 @@ fn parse_intersect_kind(p : Parser) -> SetOpKind {
 /// becomes a nested SelectStmt so the flat outer list does not lose the grouping.
 fn parse_intersect_chain(p : Parser) -> SelectStmt {
   let first = parse_select_term(p)
-  let ops : Array[SetOp] = []
+  // A parenthesised first operand may already carry its own operations; those run before the
+  // INTERSECT written after the parenthesis, so they stay at the front of the flat list.
+  let ops : Array[SetOp] = first.set_ops
+  let base = ops.length()
   while !p.failed() && p.at_keyword("intersect") {
     let kind = parse_intersect_kind(p)
     let right = parse_select_term(p)
     ops.push({ kind, query: right, })
   }
-  if ops.length() == 0 {
+  if ops.length() == base {
     first
   } else {
     {
@@ -1127,6 +1167,16 @@ fn parse_select_item(p : Parser) -> SelectItem {
       return parse_star_modifiers(p, Some(qualifier))
     }
     _ => ()
+  }
+  // `regexp_matches(*, 'pattern')` / `regexp_full_match(*, 'pattern')`: DuckDB's
+  // star-expression-as-first-function-argument form. It selects the columns whose NAME the
+  // function matches, exactly like `* ~ pattern` / `* SIMILAR TO pattern`, and yields the
+  // selected columns' values. Only these two functions accept a star there in DuckDB (every
+  // other `f(*)` is a binder error), so the shape is recognised by name rather than expanded
+  // generically.
+  match parse_regexp_star_item(p) {
+    Some(item) => return item
+    None => ()
   }
   // `label: expr` names the output column, which DuckDB accepts in a select list. Measured on
   // 2.0.1: `SELECT A:'a' || 'b'` is ONE column named A with the value 'ab', so the label
@@ -1618,6 +1668,54 @@ fn parse_from_alias(p : Parser) -> String? {
 }
 
 ///|
+/// The query a `DESCRIBE` names: `DESCRIBE SELECT ...`, `DESCRIBE VALUES ...` or
+/// `DESCRIBE (SELECT ...)`.
+///
+/// Only a query is implemented. DuckDB also accepts `DESCRIBE <table>` / `DESCRIBE <view>`,
+/// whose rows report catalogue details (the key/default/extra columns and per-column
+/// nullability) that this engine does not model; that form is refused by name here instead of
+/// parsing the table as if it were a query.
+fn parse_describe_query(p : Parser) -> SelectStmt {
+  p.expect_keyword("describe")
+  if p.at_keyword("select") ||
+    p.at_keyword("with") ||
+    p.at_keyword("values") ||
+    p.at_kind(LParen) {
+    parse_query(p)
+  } else {
+    p.fail(
+      EngineError::NotSupported(
+        feature="DESCRIBE of a table or view",
+        detail="only DESCRIBE of a query is implemented; describing a table reports catalogue key/default/extra details this engine does not model",
+      ),
+    )
+    empty_select()
+  }
+}
+
+///|
+/// Whether a FROM source's parentheses enclose a QUERY, judging by the first token after any
+/// run of opening parentheses.
+///
+/// A parenthesised query operand (`(SELECT ...) UNION ...`) begins with a query keyword, while
+/// a parenthesised table reference (`(t)`, `((t))`) begins with an identifier. The distinction
+/// matters because only the first is a derived table; the second keeps its named refusal.
+fn parenthesised_query_ahead(p : Parser) -> Bool {
+  let mut ahead = 0
+  while p.peek_at(ahead).kind == LParen {
+    ahead = ahead + 1
+  }
+  match p.peek_at(ahead).kind {
+    Ident(word) =>
+      match word.to_lower() {
+        "select" | "with" | "values" => true
+        _ => false
+      }
+    _ => false
+  }
+}
+
+///|
 /// Parse ONE FROM source. `parse_from` owns the comma list around it.
 fn parse_from_item(p : Parser) -> FromSource {
   if p.at_keyword("lateral") {
@@ -1660,13 +1758,45 @@ fn parse_from_item(p : Parser) -> FromSource {
       let as_name = parse_from_alias(p)
       let column_names = parse_optional_column_list(p)
       SubqueryRef(query~, as_name~, column_names~)
+    } else if p.at_keyword("describe") {
+      // `FROM (DESCRIBE SELECT ...)`: the DESCRIBE relation is a query's own schema, so the
+      // SELECT body is carried and the schema is read where the source is built. Only a query
+      // is implemented; `DESCRIBE <table>` reports catalogue details this engine has no
+      // definition of, so it is refused by name inside parse_describe_query.
+      let query = parse_describe_query(p)
+      p.expect_kind(RParen, ")")
+      let as_name = parse_from_alias(p)
+      let column_names = parse_optional_column_list(p)
+      DescribeRef(query~, as_name~, column_names~)
+    } else if p.at_keyword("summarize") {
+      // SUMMARIZE is its own statement with its own statistics columns (min, max,
+      // approx_unique, avg, std, q25, q50, q75, count, null_percentage), not a query over the
+      // input's schema. Accepting it as a derived table would answer a different question, so
+      // it is refused by name rather than left as the generic parenthesised-source refusal.
+      p.fail(
+        EngineError::NotSupported(
+          feature="SUMMARIZE",
+          detail="SUMMARIZE computes per-column statistics; its result columns and their exact rules are not implemented, so it cannot be a FROM source",
+        ),
+      )
+      ValuesRef(rows=[], as_name=None, column_names=[])
+    } else if p.at_kind(LParen) && parenthesised_query_ahead(p) {
+      // A parenthesised QUERY EXPRESSION: `((SELECT ...) INTERSECT ALL SELECT ...)`. The body
+      // starts with another parenthesis, so the first non-parenthesis token decides whether it
+      // is a query; a parenthesised table reference (`FROM ((t))`) is not one and keeps the
+      // named refusal below.
+      let query = parse_select(p)
+      p.expect_kind(RParen, ")")
+      let as_name = parse_from_alias(p)
+      let column_names = parse_optional_column_list(p)
+      SubqueryRef(query~, as_name~, column_names~)
     } else {
       // Redundant parentheses around a source, a table in parentheses, or a malformed query.
       // None of those is a derived table, so each is refused by name rather than guessed at.
       p.fail(
         EngineError::NotSupported(
           feature="parenthesised FROM source",
-          detail="FROM accepts (VALUES ...) and (SELECT ...) only",
+          detail="FROM accepts (VALUES ...), (SELECT ...) and a parenthesised query expression; a parenthesised table reference is not a derived table",
         ),
       )
       ValuesRef(rows=[], as_name=None, column_names=[])

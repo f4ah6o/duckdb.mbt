@@ -2010,6 +2010,47 @@ fn view_reference_relation(
 }
 
 ///|
+/// The relation a `DESCRIBE <query>` produces: one row per column of the query's schema.
+///
+/// The six columns are DuckDB's own (`column_name`, `column_type`, `null`, `key`, `default`,
+/// `extra`), all VARCHAR, measured on 2.0.1. For a QUERY every column is nullable and has no
+/// key, default or extra, so those cells are NULL and `null` is `YES`; describing a table would
+/// report catalogue details, which is why that form is refused by name in the parser.
+///
+/// Only the schema is needed, so this takes the inner query's output names and types. The caller
+/// decides the schema (planning the inner query), never the inner rows: DESCRIBE must not
+/// evaluate the query it describes.
+fn describe_relation(
+  names : Array[String],
+  types : Array[LogicalType],
+) -> Relation {
+  let column_name : Array[Scalar] = []
+  let column_type : Array[Scalar] = []
+  let nullable : Array[Scalar] = []
+  let key : Array[Scalar] = []
+  let default_value : Array[Scalar] = []
+  let extra : Array[Scalar] = []
+  for i = 0; i < names.length(); i = i + 1 {
+    column_name.push(Scalar::String(names[i]))
+    // DuckDB prints the type's own name here, and quotes a type that cannot be spelled in SQL:
+    // measured on 2.0.1, `DESCRIBE SELECT NULL AS c` reports column_type `"NULL"` (with the
+    // quotes). `nested_name` is exactly `sql_name` with that one quoting rule.
+    column_type.push(Scalar::String(types[i].nested_name()))
+    nullable.push(Scalar::String("YES"))
+    key.push(Scalar::Null)
+    default_value.push(Scalar::Null)
+    extra.push(Scalar::Null)
+  }
+  let out_names : Array[String] = [
+    "column_name", "column_type", "null", "key", "default", "extra",
+  ]
+  let out_types : Array[LogicalType] = Array::make(6, LogicalType::Varchar)
+  Relation::from_columns(out_names, out_types, [
+    column_name, column_type, nullable, key, default_value, extra,
+  ])
+}
+
+///|
 /// Materialize the FROM clause, with the per-column source qualifier the star expansion needs.
 ///
 /// The qualifier list is returned beside the relation because only the FROM clause knows it, and
@@ -2138,6 +2179,20 @@ fn build_source(
     Some(SubqueryRef(query~, as_name~, column_names~)) => {
       let relation = derived_relation(
         execute_reference_relation(db, resolve_sequences_in_select(db, query)),
+        as_name,
+        column_names,
+      )
+      (relation, star_origins_for_width(relation.names.length(), as_name))
+    }
+    // `FROM (DESCRIBE <query>)`: the relation is the query's SCHEMA, not its rows. The schema is
+    // computed by planning the inner query -- the same schema function the plan path uses -- so
+    // the DESCRIBE rows cannot depend on whether this route executes data. This route is still
+    // the witness for the OUTER query's rows (filter, projection, ordering, limit), which is
+    // what it would be compared against.
+    Some(DescribeRef(query~, as_name~, column_names~)) => {
+      let plan = plan_select(db, query)
+      let relation = derived_relation(
+        describe_relation(plan_output_names(plan), plan_output_types(plan)),
         as_name,
         column_names,
       )

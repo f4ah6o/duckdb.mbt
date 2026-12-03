@@ -741,6 +741,21 @@ pub(all) enum FromSource {
     as_name~ : String?,
     column_names~ : Array[String],
   )
+  /// `FROM (DESCRIBE <query>)`: DuckDB's DESCRIBE relation as a FROM source.
+  ///
+  /// The relation is NOT the query's rows: it is one row per column of the query's result, with
+  /// the six VARCHAR columns `column_name`, `column_type`, `null`, `key`, `default`, `extra`.
+  /// Only the query's SCHEMA is read, which is why the node carries a SELECT body rather than a
+  /// materialised relation: the schema is decided by planning, not by executing, and the rows
+  /// are the engine's own description of that schema.
+  ///
+  /// `DESCRIBE <table name>` is a different shape (it reports key/default/extra from the
+  /// catalogue) and is refused by name in the parser.
+  DescribeRef(
+    query~ : SelectStmt,
+    as_name~ : String?,
+    column_names~ : Array[String],
+  )
   /// `FROM a, b, ...`: SQL's comma-separated FROM, which is the CROSS JOIN of its items.
   ///
   /// It is a node of its own rather than a `JoinRef` because nothing about it is conditional:
