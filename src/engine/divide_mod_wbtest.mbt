@@ -62,10 +62,11 @@ test "divide and mod match DuckDB 2.0.1" {
     ),
     content="ERROR[conversion]",
   )
-  // A non-integer argument is refused by name, not given an approximate answer.
+  // A DECIMAL argument is TRUE division in DOUBLE (measured on the local CLI v2.0.0:
+  // typeof(divide(7.0, 2)) is DOUBLE and the value is 3.5, not the integer overload's 3).
   inspect(
-    divide_mod_run(db, "select divide(7.0, 2)"),
-    content="ERROR[not_supported]",
+    divide_mod_run(db, "select divide(7.0, 2), typeof(divide(7.0, 2))"),
+    content="3.5 | DOUBLE",
   )
   // Edit-distance functions have exactly one arity; anything else is a binder error.
   inspect(
@@ -116,11 +117,9 @@ test "divide and mod over floating values" {
     ),
     content="1.5 | FLOAT",
   )
-  // A DECIMAL argument still needs DuckDB's decimal modulo width rule, so it stays refused.
-  inspect(
-    divide_mod_run(db, "select mod(3::INTEGER, 2.1)"),
-    content="ERROR[not_supported]",
-  )
+  // A DECIMAL argument follows `%`'s width rule and value rule; the width rule is pinned in
+  // "divide and mod over a DECIMAL follow the measured rules" below.
+  inspect(divide_mod_run(db, "select mod(3::INTEGER, 2.1)"), content="0.9")
 }
 
 ///|
@@ -165,5 +164,104 @@ test "nextafter: floating and integer pairs" {
   inspect(
     divide_mod_run(db, "select nextafter(99, 1)"),
     content="ERROR[not_supported]",
+  )
+}
+
+///|
+/// `divide`/`mod` over a DECIMAL: the measured result types and exact values.
+///
+/// Measured on the local CLI (v2.0.0; the corpus step `select mod(b, 2.1) from modme` is judged
+/// by the pinned 2.0.1 recording):
+/// - `mod` follows `%`'s DECIMAL width rule -- the larger scale and the larger integer-digit
+///   count -- so INTEGER beside DECIMAL(2,1) is DECIMAL(11,1) and DECIMAL(2,1) beside BIGINT is
+///   DECIMAL(20,1); a width past 38 digits answers DOUBLE (HUGEINT beside DECIMAL(2,1)).
+/// - `divide` over a DECIMAL is TRUE division in DOUBLE (divide(7, 2.1) is 3.333...), unlike the
+///   truncating integer overload; a FLOAT beside the DECIMAL keeps FLOAT.
+test "divide and mod over a DECIMAL follow the measured rules" {
+  let db = Database::new()
+  // The corpus step's shape and value.
+  inspect(
+    divide_mod_run(db, "select typeof(mod(3, 2.1)), mod(3, 2.1)"),
+    content="DECIMAL(11,1) | 0.9",
+  )
+  inspect(
+    divide_mod_run(
+      db, "select mod(1, 2.1), mod(2, 2.1), mod(4, 2.1), mod(-5, 2.1)",
+    ),
+    content="1.0 | 2.0 | 1.9 | -0.8",
+  )
+  // The width is the larger integer-digit count and the larger scale.
+  inspect(
+    divide_mod_run(db, "select typeof(mod(7::BIGINT, 2.1))"),
+    content="DECIMAL(20,1)",
+  )
+  inspect(
+    divide_mod_run(db, "select typeof(mod(2.1, 7))"),
+    content="DECIMAL(11,1)",
+  )
+  inspect(
+    divide_mod_run(
+      db, "select typeof(mod(1::TINYINT, 2.1)), typeof(mod(1::SMALLINT, 2.1))",
+    ),
+    content="DECIMAL(4,1) | DECIMAL(6,1)",
+  )
+  inspect(
+    divide_mod_run(
+      db, "select typeof(mod(123456789::INTEGER, 2.15::DECIMAL(3,2))), mod(123456789::INTEGER, 2.15::DECIMAL(3,2))",
+    ),
+    content="DECIMAL(12,2) | 0.70",
+  )
+  inspect(
+    divide_mod_run(
+      db, "select typeof(mod(2.1::DECIMAL(2,1), 2.12::DECIMAL(3,2)))",
+    ),
+    content="DECIMAL(3,2)",
+  )
+  // A width past 38 digits is DOUBLE in DuckDB, not a clamped DECIMAL.
+  inspect(
+    divide_mod_run(
+      db, "select typeof(mod(1::HUGEINT, 2.1)), mod(1::HUGEINT, 2.1)",
+    ),
+    content="DOUBLE | 1",
+  )
+  // Truncation toward zero and the divisor's own sign, exactly like `%`.
+  inspect(
+    divide_mod_run(
+      db, "select mod(-7.5::DECIMAL(3,1), 2), mod(7.5::DECIMAL(3,1), -2)",
+    ),
+    content="-1.5 | 1.5",
+  )
+  // A zero divisor is the division-by-zero rejection; TRY turns it into NULL.
+  inspect(
+    divide_mod_run(db, "select mod(7.5::DECIMAL(3,1), 0)"),
+    content="ERROR[invalid_input]",
+  )
+  inspect(
+    divide_mod_run(db, "select try(mod(7.5::DECIMAL(3,1), 0))"),
+    content="NULL",
+  )
+  // divide is true division when a DECIMAL is involved, and a FLOAT beside it keeps FLOAT.
+  inspect(
+    divide_mod_run(db, "select typeof(divide(7, 2.1)), divide(7, 2.1)"),
+    content="DOUBLE | 3.333333333333333",
+  )
+  inspect(
+    divide_mod_run(
+      db, "select typeof(divide(2.1::DECIMAL(2,1), 2.1::DECIMAL(2,1))), divide(2.1::DECIMAL(2,1), 2.1::DECIMAL(2,1))",
+    ),
+    content="DOUBLE | 1",
+  )
+  inspect(
+    divide_mod_run(
+      db, "select typeof(mod(1.5::FLOAT, 2.1::DECIMAL(2,1))), typeof(divide(1.5::FLOAT, 2.1::DECIMAL(2,1)))",
+    ),
+    content="FLOAT | FLOAT",
+  )
+  // NULL keeps the other operand's type and value.
+  inspect(
+    divide_mod_run(
+      db, "select mod(2.1::DECIMAL(2,1), NULL), mod(NULL, 2.1::DECIMAL(2,1))",
+    ),
+    content="NULL | NULL",
   )
 }

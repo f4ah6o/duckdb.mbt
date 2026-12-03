@@ -780,3 +780,39 @@ test "columns star arguments expand, and the unexpandable ones are refused by na
     content="parser",
   )
 }
+
+///|
+/// `QUALIFY` is recognised and refused BY NAME rather than reported as trailing input.
+///
+/// Measured on 2.0.1: QUALIFY filters the rows AFTER the window stage, and its predicate may
+/// name window calls and select aliases; this engine computes windows but has no filter above
+/// the window operator, so the clause is a named gap. The shapes DuckDB itself REJECTS keep
+/// their own rejections: an UNNEST inside QUALIFY is the Binder error "UNNEST not supported
+/// here", and `SELECT 1 AS qualify` stays a valid alias (the reserved word is only consulted in
+/// the bare-alias position).
+test "parse: QUALIFY is a named refusal, not trailing input" {
+  let db = Database::new()
+  inspect(
+    named_arg_category(db, "SELECT i FROM range(3) t(i) QUALIFY i = 1"),
+    content="not_supported",
+  )
+  inspect(
+    grammar_refusal(db, "SELECT i FROM range(3) t(i) QUALIFY i = 1").contains(
+      "statement: QUALIFY",
+    ),
+    content="true",
+  )
+  // DuckDB's own rejection of UNNEST in QUALIFY is a Binder error, and so is this engine's.
+  inspect(
+    named_arg_category(
+      db, "select row_number() over () qualify unnest([1,2,3])",
+    ),
+    content="binder",
+  )
+  inspect(
+    grammar_refusal(db, "select row_number() over () qualify unnest([1,2,3])"),
+    content="UNNEST not supported here",
+  )
+  // The reserved word does not break the alias position after AS.
+  inspect(text_of(run(db, "SELECT 1 AS qualify")), content="1")
+}

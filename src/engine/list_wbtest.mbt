@@ -280,3 +280,51 @@ test "list concat and append match DuckDB 2.0.1" {
   )
   inspect(list_run(db, "select array_push_front(NULL, 1)"), content="[1]")
 }
+
+///|
+/// A LIST literal mixing DOUBLE with a DECIMAL coerces to DOUBLE, which is the numeric
+/// promotion `CASE` already uses (`is_case_double_operand`).
+///
+/// Measured on the local CLI (v2.0.0; the corpus's mode_rewrite.test step is judged by the
+/// pinned 2.0.1 recording): `['nan'::DOUBLE, ..., 1.0, 1.0]` is DOUBLE[] and renders
+/// `[nan, nan, nan, 1.0, 1.0]`, the order of the two types does not matter, and `[1::HUGEINT,
+/// 2.5::DOUBLE]` is DOUBLE[] too. A DECIMAL/FLOAT pair WITHOUT a DOUBLE is a different question
+/// (DuckDB answers FLOAT[]) and stays refused by name.
+test "list literal: DOUBLE absorbs a DECIMAL element" {
+  let db = Database::new()
+  inspect(
+    list_run(
+      db, "select typeof(['nan'::DOUBLE, 'nan'::DOUBLE, 'nan'::DOUBLE, 1.0, 1.0])",
+    ),
+    content="DOUBLE[]",
+  )
+  inspect(
+    list_run(
+      db, "select ['nan'::DOUBLE, 'nan'::DOUBLE, 'nan'::DOUBLE, 1.0, 1.0]",
+    ),
+    content="[nan, nan, nan, 1.0, 1.0]",
+  )
+  // Symmetric in the pair, and true for the other numeric widths beside DOUBLE.
+  inspect(
+    list_run(db, "select typeof([1.0, 'nan'::DOUBLE])"),
+    content="DOUBLE[]",
+  )
+  inspect(
+    list_run(db, "select typeof([1::BIGINT, 2.5::DOUBLE])"),
+    content="DOUBLE[]",
+  )
+  inspect(
+    list_run(db, "select typeof([1::HUGEINT, 2.5::DOUBLE])"),
+    content="DOUBLE[]",
+  )
+  // The DECIMAL element is CAST to the common type, so the value is 1.0 as a DOUBLE.
+  inspect(
+    list_run(db, "select [1::DOUBLE, 2.5::DECIMAL(2,1)]"),
+    content="[1.0, 2.5]",
+  )
+  // No DOUBLE in the pair: still refused by name.
+  inspect(
+    list_run(db, "select typeof([1.5::FLOAT, 1.0])"),
+    content="ERROR[not_supported]",
+  )
+}

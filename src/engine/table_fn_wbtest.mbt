@@ -837,3 +837,158 @@ test "duckdb_types(): both execution routes agree" {
     inspect(reference == planned, content="true")
   }
 }
+
+///|
+/// `FROM histogram(tbl, expr [, bin_count := n] [, technique := 'equi-width'])`: DuckDB's
+/// DISPLAYED histogram, the `bin` / `count` / `bar` relation.
+///
+/// Measured on the local CLI (v2.0.0; the corpus's histogram_table_function.test pins the
+/// `bin`/`count` cells against the 2.0.1 recording): `bin` is the range ending at the same
+/// equi-width boundary `histogram_values` reports, `count` is UBIGINT, and `bar` is DuckDB's
+/// `bar()` rendering at width 80 scaled to the largest count -- 80 CHARACTERS padded with
+/// spaces, with one of the eight block characters for a partial cell.
+test "histogram(): ranges, counts, bar, and the declared column types" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE integers(i INT)"))
+  ignore(run(db, "INSERT INTO integers VALUES (42), (84)"))
+  let full = "█".repeat(80)
+  let blank = " ".repeat(80)
+  inspect(
+    table_fn_case(db, "SELECT * FROM histogram(integers, i, bin_count := 2)"),
+    content="x <= 60|1|" +
+      full +
+      " ; 60 < x <= 80|0|" +
+      blank +
+      " ; 80 < x <= 100|1|" +
+      full,
+  )
+  // The declared types are DuckDB's describe: bin VARCHAR, count UBIGINT, bar VARCHAR.
+  inspect(
+    table_fn_case(
+      db, "SELECT typeof(bin), typeof(count), typeof(bar) FROM histogram(integers, i, bin_count := 2) LIMIT 1",
+    ),
+    content="VARCHAR|UBIGINT|VARCHAR",
+  )
+  // The implicit technique rounds the boundaries (10 bins over 42..84 answer 45, 50, ..., 85),
+  // which is the same `nice_rounding = !technique_named` rule histogram_values has.
+  inspect(
+    table_fn_case(db, "SELECT bin, count FROM histogram(integers, i)"),
+    content="x <= 45|1 ; 45 < x <= 50|0 ; 50 < x <= 55|0 ; 55 < x <= 60|0 ; 60 < x <= 65|0 ; 65 < x <= 70|0 ; 70 < x <= 75|0 ; 75 < x <= 80|0 ; 80 < x <= 85|1",
+  )
+  // A bare table alias does not rename the three columns; an explicit list does, positionally.
+  inspect(
+    table_fn_case(
+      db, "SELECT a, b FROM histogram(integers, i, bin_count := 2) t(a, b, c) LIMIT 1",
+    ),
+    content="x <= 60|1",
+  )
+  // An empty table produces no bins, exactly like histogram_values.
+  ignore(run(db, "CREATE TABLE empty(i INT)"))
+  inspect(
+    table_fn_case(db, "SELECT * FROM histogram(empty, i, bin_count := 2)"),
+    content="",
+  )
+}
+
+///|
+/// The corpus's own histogram() cells: 42, 84 and range(127) with an EXPLICIT
+/// `technique := 'equi-width'`, where the boundaries are NOT nice-rounded.
+test "histogram(): the corpus equi-width ranges are exact" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE integers(i INT)"))
+  ignore(run(db, "INSERT INTO integers VALUES (42), (84)"))
+  ignore(run(db, "INSERT INTO integers FROM range(127)"))
+  inspect(
+    table_fn_case(
+      db, "SELECT bin, count FROM histogram(integers, i, bin_count := 10, technique := 'equi-width')",
+    ),
+    content="x <= 12|13 ; 12 < x <= 25|13 ; 25 < x <= 37|12 ; 37 < x <= 50|14 ; 50 < x <= 63|13 ; 63 < x <= 75|12 ; 75 < x <= 88|14 ; 88 < x <= 100|12 ; 100 < x <= 113|13 ; 113 < x <= 126|13",
+  )
+  // The bar column scales to the largest count: the first bin's 13 out of 14 is 74 full
+  // blocks and a half block (13 * 640 / 14 = 594 eighths = 74 * 8 + 2).
+  inspect(
+    table_fn_case(
+      db, "SELECT bar FROM histogram(integers, i, bin_count := 10, technique := 'equi-width') LIMIT 1",
+    ),
+    content="█".repeat(74) + "▎" + " ".repeat(5),
+  )
+}
+
+///|
+/// The `bin` text is DuckDB's value text, so a DECIMAL histogram labels with the decimal's own
+/// scale (measured on the local CLI v2.0.0: DECIMAL(4,1) bins read `x <= 2.0` and so on).
+test "histogram(): the range text follows the boundary value's type" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE dec(x DECIMAL(4,1))"))
+  ignore(run(db, "INSERT INTO dec VALUES (1.0), (2.5), (4.1), (9.9)"))
+  inspect(
+    table_fn_case(
+      db, "SELECT bin, count FROM histogram(dec, x, bin_count := 3)",
+    ),
+    content="x <= 2.0|1 ; 2.0 < x <= 4.0|1 ; 4.0 < x <= 6.0|1 ; 6.0 < x <= 8.0|0 ; 8.0 < x <= 10.0|1",
+  )
+}
+
+///|
+/// The techniques this engine does not port, and the explicit-equi-width rejection over a type
+/// the bin rule cannot take, keep their answers.
+test "histogram(): unimplemented techniques are refused by name" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE integers(i INT)"))
+  ignore(run(db, "INSERT INTO integers VALUES (1), (2)"))
+  inspect(
+    table_fn_case(
+      db, "SELECT * FROM histogram(integers, i::VARCHAR, technique := 'equi-height')",
+    ),
+    content="NOT SUPPORTED table function in FROM: histogram() with technique 'equi-height'",
+  )
+  inspect(
+    table_fn_case(
+      db, "SELECT * FROM histogram(integers, i%2, technique := 'sample')",
+    ),
+    content="NOT SUPPORTED table function in FROM: histogram() with technique 'sample'",
+  )
+  // No technique named: the implicit one resolves per type, which this engine lacks for
+  // VARCHAR, so it refuses by name instead of answering the explicit-technique Binder error.
+  inspect(
+    table_fn_case(db, "SELECT * FROM histogram(integers, (i%2)::VARCHAR)"),
+    content="NOT SUPPORTED table function in FROM: histogram() default technique over VARCHAR",
+  )
+  // Explicit equi-width over VARCHAR IS DuckDB's Binder rejection.
+  inspect(
+    table_fn_case(
+      db, "SELECT * FROM histogram(integers, (i%2)::VARCHAR, technique := 'equi-width')",
+    ),
+    content="ERROR binder",
+  )
+  // The first argument must be a table name, like histogram_values.
+  inspect(
+    table_fn_case(db, "SELECT * FROM histogram(1, 2)"),
+    content="NOT SUPPORTED table function in FROM: histogram()",
+  )
+}
+
+///|
+/// Both execution routes build the same histogram relation.
+test "histogram(): both execution routes agree" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE integers(i INT)"))
+  ignore(run(db, "INSERT INTO integers VALUES (42), (84)"))
+  ignore(run(db, "INSERT INTO integers FROM range(127)"))
+  for
+    sql in [
+      "SELECT bin, count, bar FROM histogram(integers, i, bin_count := 4)", "SELECT bin, count FROM histogram(integers, i, bin_count := 10, technique := 'equi-width')",
+      "SELECT count(*) FROM histogram(integers, i, technique := 'equi-height')",
+    ] {
+    let planned = table_fn_case(db, sql)
+    let reference = match db.execute_reference(sql) {
+      Ok(output) => text_of(output)
+      Err(error) =>
+        match error {
+          NotSupported(feature~, ..) => "NOT SUPPORTED " + feature
+          _ => fail("reference path refused '" + sql + "': " + error.message())
+        }
+    }
+    inspect(reference == planned, content="true")
+  }
+}

@@ -1829,6 +1829,28 @@ fn list_element_type(
         // rows differ only in a NULL field is one STRUCT list on 2.0.1, not a mixed list.
         (Struct(left_fields), Struct(right_fields)) =>
           found = unify_struct_types(left_fields, right_fields)
+        // DOUBLE absorbs every numeric element type through the same measured set the CASE
+        // common-type rule uses (is_case_double_operand): a DECIMAL, a FLOAT, or an integer of
+        // any width -- and a pair that is not numeric stays refused. This is the shape
+        // mode_rewrite.test needs: `['nan'::DOUBLE, ..., 1.0, 1.0]` mixes DOUBLE with the
+        // DECIMAL literal 1.0 and DuckDB 2.0.1 coerces the list to DOUBLE[] (rendered
+        // `[nan, nan, nan, 1.0, 1.0]`). Measured on the local CLI (v2.0.0): the same list is
+        // DOUBLE[], so is `[1.0, 'nan'::DOUBLE]`, `[1::BIGINT, 2.5::DOUBLE]` and
+        // `[1::HUGEINT, 2.5::DOUBLE]`. A DECIMAL/FLOAT pair without a DOUBLE is a different
+        // question (DuckDB answers FLOAT[]) and is not modelled here, so it stays refused.
+        (Double, other) | (other, Double) =>
+          if is_case_double_operand(other) {
+            found = LogicalType::Double
+          } else {
+            raise EngineError::NotSupported(
+              feature="list literal with mixed element types",
+              detail="every element must have the same type; DuckDB coerces " +
+                found.sql_name() +
+                " and " +
+                type_.sql_name() +
+                " to a common type and this engine refuses rather than coerce",
+            )
+          }
         // A DECIMAL beside an INTEGER or another DECIMAL uses DuckDB's decimal-width rule,
         // not the narrower `promote_numeric` one: `[1, 2.5]` is DECIMAL(11,1)[] on 2.0.1.
         (Decimal(_, _), _) | (_, Decimal(_, _)) =>
