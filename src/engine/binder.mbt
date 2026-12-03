@@ -356,14 +356,43 @@ fn bind_higher_order_list(
       message="This lambda function only supports up to two lambda parameters!",
     )
   }
-  // `sum(1)` inside a lambda is an aggregate over the enclosing query's group, which the
-  // aggregate operator computes; a lambda body is evaluated per list element and has no group
-  // to reduce. Refused by name rather than answered from a one-row group.
-  if contains_aggregate(body_expr) {
-    raise EngineError::NotSupported(
-      feature="aggregate function inside a lambda expression",
-      detail="the body is evaluated once per list element, and this engine's aggregates run in the query's aggregate operator, which has no per-element entry point",
-    )
+  // `sum(1)` inside a lambda is an aggregate over the ENCLOSING query's group, exactly like an
+  // aggregate anywhere else in a scalar expression: measured on 2.0.1, `list_transform([10],
+  // lambda x: sum(1) + x)` over a three-row table answers [13] (sum(1) = 3), the result type is
+  // the aggregate's own (HUGEINT[]), and under a GROUP BY it is the group's sum. The aggregate
+  // operator lifts it to a placeholder column (see `lift_aggregates`) and the body reads that
+  // constant per element. What the aggregate may NOT do is read a lambda parameter: DuckDB
+  // answers `list_transform([10], lambda x: sum(x))` with the Binder error "aggregate functions
+  // cannot reference lambda parameters".
+  let body_aggregates : Array[Expr] = []
+  collect_grouped_aggregates(body_expr, body_aggregates)
+  for aggregate in body_aggregates {
+    match aggregate {
+      Aggregate(arg~, extra~, order_by~, filter~, ..) =>
+        for param in params {
+          let in_argument = match arg {
+            Some(inner) => expr_mentions_column(inner, param)
+            None => false
+          }
+          let in_extra = match extra {
+            Some(inner) => expr_mentions_column(inner, param)
+            None => false
+          }
+          let in_filter = match filter {
+            Some(inner) => expr_mentions_column(inner, param)
+            None => false
+          }
+          let in_order_by = order_by.any(fn(key) {
+            expr_mentions_column(key.expr, param)
+          })
+          if in_argument || in_extra || in_filter || in_order_by {
+            raise EngineError::Binder(
+              message="aggregate functions cannot reference lambda parameters",
+            )
+          }
+        }
+      _ => ()
+    }
   }
   // `unnest` in a lambda body is DuckDB's Binder Error ("UNNEST in lambda expressions is not
   // supported"): the body produces one value per element, and a row expansion there would

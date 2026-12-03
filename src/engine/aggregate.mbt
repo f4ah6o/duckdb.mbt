@@ -8,9 +8,10 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
     ScalarSubquery(..) => false
     InSubquery(..) => false
     ArraySubquery(..) => false
-    // A lambda body is not the enclosing query's aggregate: it is evaluated once per list
-    // element, and the binder refuses an aggregate inside one by name.
-    Lambda(..) => false
+    // A lambda body IS part of the enclosing query's scope: DuckDB computes an aggregate inside
+    // one from the enclosing GROUP (measured on 2.0.1: `list_transform([10], lambda x: sum(1) +
+    // x)` over a three-row table answers [13]), so the body is walked like any other expression.
+    Lambda(body~, ..) => contains_aggregate(body)
     Aggregate(..) => true
     ExportState(expr~) => contains_aggregate(expr)
     UnpackStar(..) => false
@@ -2648,9 +2649,11 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
     ArraySubquery(..) => expr
-    // A lambda body is left untouched: lifting an aggregate out of it would hide the
-    // construct the binder refuses by name.
-    Lambda(..) => expr
+    // A lambda body's aggregate belongs to the enclosing group, like one anywhere else in a
+    // scalar expression: its result is lifted to a placeholder column the body then reads as a
+    // constant per element. The binder has already rejected an aggregate that names a lambda
+    // parameter (DuckDB: "aggregate functions cannot reference lambda parameters").
+    Lambda(params~, body~) => Lambda(params~, body=lift_aggregates(body, found))
     Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) => {
       found.push({
         func,

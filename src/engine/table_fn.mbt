@@ -315,22 +315,28 @@ fn cross_with_lateral_unnest(
 }
 
 ///|
-/// The equi-width bins a histogram table function reads: the boundary values' element type, the
-/// boundaries themselves, and how many values fall in each bin.
+/// The bins a histogram table function reads: the boundary values' element type, the boundaries
+/// themselves, and how many values fall in each bin.
 ///
 /// Shared by `histogram_values()` and `histogram()` because DuckDB's two table functions bin the
 /// SAME way -- measured on 2.0.1 against a table holding 42 and 84, `histogram_values(t, i,
 /// bin_count := 2)` answers the boundaries 60, 80, 100 with counts 1, 0, 1, and `histogram(t, i,
-/// bin_count := 2)` prints the ranges ending at exactly those boundaries. The boundaries are
-/// `equi_width_bins(min, max, n, nice_rounding)` -- the function this engine ports from DuckDB's
-/// binning.cpp -- and a value is counted in the first bin whose boundary is >= it, which makes
-/// each bin (previous, boundary]. NULLs are ignored, and a column with no non-NULL value
-/// produces no bins.
+/// bin_count := 2)` prints the ranges ending at exactly those boundaries.
 ///
-/// Only the equi-width technique is implemented. DuckDB's other techniques (equi-height,
-/// sample) and its special bins for BOOLEAN and LIST are refused by name instead of being
-/// answered with equi-width bins.
-fn histogram_equi_width_bins(
+/// Two techniques are ported:
+///
+///   * `equi-width` (the default for a numeric, DATE and TIMESTAMP column) is
+///     `equi_width_bins(min, max, n, nice_rounding)` -- the function this engine ports from
+///     DuckDB's binning.cpp -- and a value is counted in the first bin whose boundary is >= it,
+///     which makes each bin (previous, boundary];
+///   * `equi-height` is DuckDB's nearest-rank quantile split, measured on 2.0.1 and spelled out
+///     in `histogram_equi_height_bins`; it works from the column's ORDER rather than its width,
+///     so an explicit `technique := 'equi-height'` also bins a VARCHAR column.
+///
+/// NULLs are ignored, and a column with no non-NULL value produces no bins. The `sample`
+/// technique, DuckDB's implicit per-type default for a VARCHAR column, and its special bins for
+/// BOOLEAN and LIST are refused by name instead of being answered from another rule.
+fn histogram_bins(
   db : Database,
   args : Array[Expr],
   named : Array[(String, Expr)],
@@ -393,14 +399,17 @@ fn histogram_equi_width_bins(
         )
     }
   }
-  if technique != "equi-width" {
+  // The explicit techniques this engine ports. `sample` is a real DuckDB technique whose
+  // boundaries come from a reservoir sample of the values, so it stays refused by name rather
+  // than answered from a different bin rule.
+  if technique != "equi-width" && technique != "equi-height" {
     raise EngineError::NotSupported(
       feature="table function in FROM: " +
         function_name +
         "() with technique '" +
         technique +
         "'",
-      detail="only equi-width bins are ported; DuckDB's equi-height and sample techniques need their own bin rule",
+      detail="only equi-width and equi-height bins are ported; DuckDB's sample technique draws its boundaries from a reservoir sample, which is not implemented",
     )
   }
   let table = match db.find_table(table_name) {
@@ -413,37 +422,44 @@ fn histogram_equi_width_bins(
   let relation = materialise_source(SourceTable(table), 2147483647)
   let column = eval_expr(relation, args[1])
   let column_type = column.logical_type
-  // The element type follows equi_width_bins: the maximum argument's type. A VARCHAR column is
-  // a BINDER error there too ("Unsupported type \"VARCHAR\" for equi_width_bins"), which is the
-  // rejection DuckDB answers, so it is kept as one.
-  let element = equi_width_bins_element_type(column_type, column_type) catch {
-    error =>
-      match error {
-        // An explicit `equi-width` over a type it cannot bin is DuckDB's own Binder rejection.
-        // The IMPLICIT technique is not the same question: DuckDB resolves it per type, and
-        // this engine has no rule for those types, so it refuses by name instead of answering
-        // the explicit-technique error for a query that does not ask for it.
-        EngineError::Binder(..) =>
-          if technique_named {
-            raise error
-          } else {
+  let element = if technique == "equi-height" {
+    // Equi-height works from the column's ORDER, not its width, so the bin type is the column's
+    // own type: measured on 2.0.1, an INTEGER column answers INTEGER bins, a VARCHAR column
+    // VARCHAR bins, a DATE column DATE bins, and LIST and BOOLEAN columns keep their own type.
+    column_type
+  } else {
+    // The element type follows equi_width_bins: the maximum argument's type. A VARCHAR column is
+    // a BINDER error there too ("Unsupported type \"VARCHAR\" for equi_width_bins"), which is
+    // the rejection DuckDB answers, so it is kept as one.
+    equi_width_bins_element_type(column_type, column_type) catch {
+      error =>
+        match error {
+          // An explicit `equi-width` over a type it cannot bin is DuckDB's own Binder
+          // rejection. The IMPLICIT technique is not the same question: DuckDB resolves it per
+          // type, and this engine has no rule for those types, so it refuses by name instead of
+          // answering the explicit-technique error for a query that does not ask for it.
+          EngineError::Binder(..) =>
+            if technique_named {
+              raise error
+            } else {
+              raise EngineError::NotSupported(
+                feature="table function in FROM: " +
+                  function_name +
+                  "() default technique over " +
+                  column_type.sql_name(),
+                detail="DuckDB resolves the implicit histogram technique per type (a VARCHAR column keeps its values, for example); this engine implements only the equi-width numeric, DATE and TIMESTAMP bins",
+              )
+            }
+          _ =>
             raise EngineError::NotSupported(
               feature="table function in FROM: " +
                 function_name +
-                "() default technique over " +
+                "() over " +
                 column_type.sql_name(),
-              detail="DuckDB resolves the implicit histogram technique per type (a VARCHAR column keeps its values, for example); this engine implements only the equi-width numeric, DATE and TIMESTAMP bins",
+              detail="DuckDB's histogram has a per-type bin rule for this type (booleans keep the value, lists keep the list, ...) that this engine does not implement; only the equi-width numeric, DATE and TIMESTAMP bins are ported",
             )
-          }
-        _ =>
-          raise EngineError::NotSupported(
-            feature="table function in FROM: " +
-              function_name +
-              "() over " +
-              column_type.sql_name(),
-            detail="DuckDB's histogram has a per-type bin rule for this type (booleans keep the value, lists keep the list, ...) that this engine does not implement; only the equi-width numeric, DATE and TIMESTAMP bins are ported",
-          )
-      }
+        }
+    }
   }
   let values : Array[Scalar] = []
   for i = 0; i < column.row_count(); i = i + 1 {
@@ -454,6 +470,10 @@ fn histogram_equi_width_bins(
   }
   if values.length() == 0 {
     return (element, [], [])
+  }
+  if technique == "equi-height" {
+    let (boundaries, counts) = histogram_equi_height_bins(values, bin_count)
+    return (element, boundaries, counts)
   }
   let mut minimum = values[0]
   let mut maximum = values[0]
@@ -503,18 +523,87 @@ fn histogram_equi_width_bins(
 }
 
 ///|
+/// DuckDB's equi-height bins: the nearest-rank quantiles at 1/n, 2/n, ..., 1, with the count of
+/// the values in each (previous, boundary] range.
+///
+/// Measured on 2.0.1, the rule is one sentence: with `N` non-NULL values and `n` requested bins,
+/// boundary `i` is the value at 1-based rank `ceil(i * N / n)` in sorted order, duplicate
+/// boundaries are dropped, and the counts are the upper-inclusive ranges between the kept
+/// boundaries. Every measured row set agrees with that:
+///
+///   * 0..126 plus 42, 84 and 99999999 with the default 10 bins answers exactly the ten
+///     boundaries 12, 25, 38, 50, 63, 76, 88, 101, 114, 99999999, each with 13 values;
+///   * the same values as VARCHAR sort lexicographically and answer 109, 120, 19, 30, 42, 53,
+///     65, 77, 88, 99999999 with counts 13, 13, 13, 13, 14, 12, 13, 13, 13, 13 (the duplicated
+///     '42' and '84' straddle their boundaries, which is the upper-inclusive count rule);
+///   * 1..7 with 3 bins answers 3, 5, 7 with counts 3, 2, 2, and 1..10 with 3 bins answers
+///     4, 7, 10 with counts 4, 3, 3;
+///   * ten copies of 7 with 10 bins collapse to ONE bin (7, 10), because every quantile is the
+///     same value;
+///   * three distinct values with 10 bins answer three bins, one per value.
+///
+/// A `bin_count` below 1 is DuckDB's Invalid Input Error ("there must be > 0 bins"), raised
+/// before the integer rank computation could divide by zero.
+fn histogram_equi_height_bins(
+  values : Array[Scalar],
+  bin_count : Int64,
+) -> (Array[Scalar], Array[Int64]) raise EngineError {
+  if bin_count <= 0L {
+    raise EngineError::InvalidInput(
+      message="Invalid input for bin function - there must be > 0 bins",
+    )
+  }
+  let sorted = values.copy()
+  scalar_sort(sorted)
+  let n = sorted.length().to_int64()
+  let boundaries : Array[Scalar] = []
+  let mut i = 1L
+  while i <= bin_count {
+    // Nearest-rank quantile: the 1-based rank ceil(i * N / bin_count), computed in integers so
+    // no boundary depends on a floating-point round-trip.
+    let rank = (i * n + bin_count - 1L) / bin_count
+    let candidate = sorted[rank.to_int() - 1]
+    let duplicate = match boundaries.length() {
+      0 => false
+      _ => compare_scalars(boundaries[boundaries.length() - 1], candidate) == 0
+    }
+    if !duplicate {
+      boundaries.push(candidate)
+    }
+    i = i + 1L
+  }
+  let counts : Array[Int64] = []
+  let mut previous : Scalar? = None
+  for boundary in boundaries {
+    let mut count = 0L
+    for value in sorted {
+      let above_previous = match previous {
+        Some(lower) => compare_scalars(value, lower) > 0
+        None => true
+      }
+      if above_previous && compare_scalars(value, boundary) <= 0 {
+        count = count + 1
+      }
+    }
+    counts.push(count)
+    previous = Some(boundary)
+  }
+  (boundaries, counts)
+}
+
+///|
 /// `FROM histogram_values(tbl, expr [, bin_count := n] [, technique := 'equi-width'])`: one row
-/// per equi-width bin, holding the bin's upper boundary and the number of values in it.
+/// per bin, holding the bin's upper boundary and the number of values in it.
 ///
 /// Measured on 2.0.1 against a table holding 42 and 84: `histogram_values(t, i, bin_count := 2)`
-/// answers (60, 1), (80, 0), (100, 1). The binning itself is in `histogram_equi_width_bins`.
+/// answers (60, 1), (80, 0), (100, 1). The binning itself is in `histogram_bins`.
 fn histogram_values_relation(
   db : Database,
   args : Array[Expr],
   named : Array[(String, Expr)],
   column_names : Array[String],
 ) -> Relation raise EngineError {
-  let (element, boundaries, counts) = histogram_equi_width_bins(
+  let (element, boundaries, counts) = histogram_bins(
     db, args, named, "histogram_values",
   )
   let names : Array[String] = [
@@ -543,8 +632,8 @@ fn histogram_values_relation(
 
 ///|
 /// `FROM histogram(tbl, expr [, bin_count := n] [, technique := 'equi-width'])`: DuckDB's
-/// DISPLAYED histogram -- one row per equi-width bin holding the bin's range as text, its count,
-/// and a bar chart.
+/// DISPLAYED histogram -- one row per bin holding the bin's range as text, its count, and a bar
+/// chart.
 ///
 /// Measured on 2.0.1, the same table holding 42 and 84 with `bin_count := 2`:
 /// ```
@@ -564,17 +653,16 @@ fn histogram_values_relation(
 /// 66 full + `▋`, 66 full + `▋` and 53 full + `▎`, each padded to 80 CHARACTERS, which is
 /// exactly what `bar(count, 0, max_count, 80)` answers.
 ///
-/// Only the equi-width technique is implemented: `technique := 'equi-height'`, the corpus's
-/// other histogram() step, needs DuckDB's sort-and-split bin rule and is refused by name.
+/// The bin rule is `histogram_bins`, so both the equi-width and the equi-height technique work
+/// here; a VARCHAR equi-height bin's range is the two boundary TEXTS joined (`120 < x <= 19`),
+/// which is what DuckDB prints even though the text order is not the VARCHAR order.
 fn histogram_table_relation(
   db : Database,
   args : Array[Expr],
   named : Array[(String, Expr)],
   column_names : Array[String],
 ) -> Relation raise EngineError {
-  let (_, boundaries, counts) = histogram_equi_width_bins(
-    db, args, named, "histogram",
-  )
+  let (_, boundaries, counts) = histogram_bins(db, args, named, "histogram")
   let names : Array[String] = [
     if column_names.length() >= 1 {
       column_names[0]

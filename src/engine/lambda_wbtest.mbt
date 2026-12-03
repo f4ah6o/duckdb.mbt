@@ -285,16 +285,73 @@ test "lambda arity and argument errors" {
     lam_run(db, "select list_transform('abc', lambda x: x)"),
     content="ERROR[binder]",
   )
-  // An aggregate inside a body has no group to reduce; refused by name, not guessed.
+  // An aggregate inside a body is computed from the ENCLOSING query's group: over the implicit
+  // one-row group sum(1) is 1, so DuckDB answers [1] (measured on 2.0.1).
   inspect(
     lam_run(db, "select list_transform([1], lambda x: sum(1))"),
-    content="ERROR[not_supported]",
+    content="[1]",
+  )
+  // It may not READ a lambda parameter; DuckDB answers its own Binder error for this.
+  inspect(
+    lam_run(db, "select list_transform([1], lambda x: sum(x))"),
+    content="ERROR[binder]",
   )
   // A lambda outside a higher-order call is the pin's own binder rejection.
   inspect(lam_run(db, "select lambda x: x+1"), content="ERROR[binder]")
   // The deprecated arrow spelling: 2.0.1 refuses it and names the replacement.
   inspect(
     lam_run(db, "select list_transform([1,2], x -> x+1)"),
+    content="ERROR[binder]",
+  )
+}
+
+///|
+/// An aggregate inside a lambda body belongs to the enclosing query's group, measured on 2.0.1:
+///
+///   * over the implicit single group, `list_transform([10], lambda x: sum(1) + x)` is
+///     `[13]` over a three-row table (sum(1) = 3) and `[11]` over a FROM-less one-row query;
+///   * the aggregate's own result type decides the lambda's: `sum(1)` is HUGEINT, so the list is
+///     `HUGEINT[]`;
+///   * under GROUP BY the aggregate is the group's value (`sum(i)` per group);
+///   * the aggregate may not read a lambda parameter, and its FILTER may not either.
+test "aggregate inside a lambda body is the enclosing group's aggregate" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE t(i INT)"))
+  ignore(run(db, "INSERT INTO t VALUES (1), (2), (3)"))
+  inspect(
+    lam_run(db, "select list_transform([10], lambda x: sum(1) + x) from t"),
+    content="[13]",
+  )
+  inspect(
+    lam_run(db, "select list_transform([10], lambda x: sum(i) + x) from t"),
+    content="[16]",
+  )
+  inspect(
+    lam_run(
+      db, "select list_transform([10], lambda x: sum(1) + {'title': x}.title)",
+    ),
+    content="[11]",
+  )
+  inspect(
+    lam_run(
+      db, "select typeof(list_transform([10], lambda x: sum(1) + {'title': x}.title))",
+    ),
+    content="HUGEINT[]",
+  )
+  inspect(
+    lam_run(
+      db, "select i, list_transform([10], lambda x: sum(i) + x) from t group by i order by i",
+    ),
+    content="1 | [11] / 2 | [12] / 3 | [13]",
+  )
+  inspect(
+    lam_run(db, "select list_transform([1], lambda x: sum(x))"),
+    content="ERROR[binder]",
+  )
+  inspect(
+    lam_run(
+      db, "select list_transform([1], lambda x: sum(1) filter (where x > 0))",
+    ),
     content="ERROR[binder]",
   )
 }
