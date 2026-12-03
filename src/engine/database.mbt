@@ -86,6 +86,9 @@ pub(all) struct Database {
   /// raises "Max expression depth limit of N exceeded" while parsing, before any later pass
   /// recurses over the expression tree, which is why the limit lives on the parser.
   mut max_expression_depth : Int32
+  /// Statements stored by `PREPARE`, in creation order. One name means one statement: a second
+  /// PREPARE with the same name replaces the first (measured on 2.0.1).
+  mut prepared : Array[PreparedStatement]
 }
 
 ///|
@@ -111,6 +114,7 @@ pub fn Database::new() -> Database {
     error_on_division_by_zero: true,
     default_order_descending: false,
     max_expression_depth: 1000,
+    prepared: [],
   }
 }
 
@@ -138,6 +142,7 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
     error_on_division_by_zero: true,
     default_order_descending: false,
     max_expression_depth: 1000,
+    prepared: [],
   }
 }
 
@@ -160,6 +165,7 @@ pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
     error_on_division_by_zero: self.error_on_division_by_zero,
     default_order_descending: self.default_order_descending,
     max_expression_depth: self.max_expression_depth,
+    prepared: self.prepared,
   }
 }
 
@@ -185,16 +191,39 @@ pub fn Database::execute(
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
   install_session_arithmetic(self)
+  // PREPARE, EXECUTE and DEALLOCATE are statement FORMS whose argument is not an expression this
+  // engine's grammar can hold: a prepared body is kept as TEXT and re-parsed with the EXECUTE
+  // arguments spliced into its parameter positions (see `prepared.mbt` for why, and for the
+  // oracle-measured rules it reproduces). They are therefore dispatched before the ordinary
+  // parser, which cannot see a statement parameter at all.
+  match prepared_command(sql) {
+    Some(command) =>
+      Ok(execute_prepared_command(self, sql, command)) catch {
+        error => Err(error)
+      }
+    None => execute_ordinary_statement(self, sql)
+  }
+}
+
+///|
+/// Execute one ordinary statement: parsed by the SQL grammar and run.
+///
+/// Split out of `execute` so the prepared-statement dispatch stays one arm rather than a nested
+/// match around the whole of the ordinary path.
+fn execute_ordinary_statement(
+  db : Database,
+  sql : String,
+) -> Result[QueryOutput, EngineError] {
   match
     parse_sql_with(
       sql,
-      self.regex_match_operator_full,
-      default_order_descending=self.default_order_descending,
-      max_expression_depth=self.max_expression_depth,
+      db.regex_match_operator_full,
+      default_order_descending=db.default_order_descending,
+      max_expression_depth=db.max_expression_depth,
     ) {
     Err(error) => Err(error)
     Ok(statement) =>
-      Ok(execute_statement(self, statement)) catch {
+      Ok(execute_statement(db, statement)) catch {
         error => Err(error)
       }
   }
@@ -2068,11 +2097,11 @@ fn apply_limit(
   offset : Expr?,
 ) -> Relation raise EngineError {
   let skip = match offset {
-    Some(expr) => const_int(expr, "OFFSET")
+    Some(expr) => const_int(expr, "OFFSET", when_null=0)
     None => 0
   }
   let take = match limit {
-    Some(expr) => const_int(expr, "LIMIT")
+    Some(expr) => const_int(expr, "LIMIT", when_null=rel.row_count)
     None => rel.row_count
   }
   let start = if skip > rel.row_count { rel.row_count } else { skip }
@@ -2090,17 +2119,31 @@ fn apply_limit(
 /// DECIMAL and DECIMAL-to-integer rounds half away from zero. Going through `cast_scalar` means
 /// the LIMIT rule is the CAST rule, so the two cannot drift apart; the previous code refused
 /// every non-INTEGER argument and lost those steps.
-fn const_int(expr : Expr, clause : String) -> Int32 raise EngineError {
+///
+/// A NULL argument is NOT an error. Measured on 2.0.1: `SELECT * FROM range(3) LIMIT NULL`
+/// returns all three rows and `SELECT * FROM range(3) LIMIT NULL OFFSET 1` returns rows 1 and 2,
+/// so NULL means "no restriction" -- `when_null` is what that is for the clause being evaluated
+/// (unlimited for LIMIT, zero rows skipped for OFFSET).
+///
+/// A value above the row budget SATURATES rather than wrapping. `LIMIT 9223372036854775807` is
+/// every row on 2.0.1, and narrowing the BIGINT straight to Int32 wrapped it to -1 and returned
+/// no rows -- a silent wrong answer that a `statement ok` step would not catch.
+fn const_int(
+  expr : Expr,
+  clause : String,
+  when_null~ : Int32,
+) -> Int32 raise EngineError {
   let column = eval_expr(Relation::unit(1), expr)
   match cast_scalar(column.value_at(0), column.logical_type, BigInt) {
     Int(i) =>
       if i < 0L {
         raise EngineError::Binder(message="LIMIT/OFFSET cannot be negative")
+      } else if i > 2147483647L {
+        2147483647
       } else {
         i.to_int()
       }
-    Null =>
-      raise EngineError::InvalidInput(message=clause + " must not be NULL")
+    Null => when_null
     _ => raise EngineError::Binder(message=clause + " must be an integer")
   }
 }

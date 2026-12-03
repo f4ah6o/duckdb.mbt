@@ -687,7 +687,15 @@ fn parse_select(p : Parser) -> SelectStmt {
   } else {
     ([], None)
   }
-  let limit = if p.eat_keyword("limit") { Some(parse_expr(p)) } else { None }
+  let limit = if p.eat_keyword("limit") {
+    // A trailing `%` makes this a PERCENTAGE limit, which this engine does not implement. Checked
+    // before the expression is parsed, because the expression grammar would read the marker as a
+    // modulo operator and then fail on the missing operand.
+    refuse_percent_limit(p)
+    Some(parse_expr(p))
+  } else {
+    None
+  }
   let offset = if p.eat_keyword("offset") { Some(parse_expr(p)) } else { None }
   {
     distinct: body.distinct,
@@ -702,6 +710,75 @@ fn parse_select(p : Parser) -> SelectStmt {
     limit,
     offset,
     set_ops,
+  }
+}
+
+///|
+/// Refuse DuckDB's `LIMIT <expr> %` (a PERCENTAGE limit) BY NAME, before the expression is
+/// parsed.
+///
+/// The marker is the LAST token of the LIMIT clause; a `%` anywhere else in the clause is the
+/// modulo operator (`LIMIT 10 % 3` is 1), so the check is a bounded scan of the clause and not a
+/// change to the expression grammar. Measured on 2.0.1: `SELECT * FROM range(10) LIMIT 20 %`
+/// keeps `floor(10 * 20 / 100)` = 2 rows, `LIMIT 0 %` keeps none, and a percentage above 100 is
+/// "Out of Range Error: Limit percent out of range, should be between 0% and 100%".
+///
+/// A named refusal rather than a parse error: the construct exists in the oracle, and a parse
+/// error on a `statement ok` step that uses it would be scored as a mismatch instead of a named
+/// gap. Refusing it is also what keeps the parameter layer from answering the percent form with
+/// a plain row count.
+fn refuse_percent_limit(p : Parser) -> Unit {
+  if p.failed() {
+    return
+  }
+  let mut index = p.pos.val
+  let mut depth = 0
+  let mut last_is_percent = false
+  while index < p.tokens.length() {
+    let token = p.tokens[index]
+    let mut stop = false
+    match token.kind {
+      Eof | Semicolon => stop = true
+      LParen | LBracket | LBrace => {
+        depth = depth + 1
+        last_is_percent = false
+      }
+      RParen | RBracket | RBrace =>
+        if depth == 0 {
+          stop = true
+        } else {
+          depth = depth - 1
+          last_is_percent = false
+        }
+      Comma => if depth == 0 { stop = true } else { last_is_percent = false }
+      Percent => last_is_percent = depth == 0
+      Ident(word) => {
+        let lower = word.to_lower()
+        let clause_end = lower == "offset" ||
+          lower == "fetch" ||
+          lower == "union" ||
+          lower == "except" ||
+          lower == "intersect"
+        if depth == 0 && clause_end {
+          stop = true
+        } else {
+          last_is_percent = false
+        }
+      }
+      _ => last_is_percent = false
+    }
+    if stop {
+      break
+    }
+    index = index + 1
+  }
+  if last_is_percent {
+    p.fail(
+      EngineError::NotSupported(
+        feature="statement: LIMIT <expr> %",
+        detail="DuckDB reads a trailing % in a LIMIT clause as a percentage limit -- floor(input rows * percent / 100), refused above 100% -- while this engine implements LIMIT as a row count only; the percentage form is refused rather than approximated",
+      ),
+    )
   }
 }
 

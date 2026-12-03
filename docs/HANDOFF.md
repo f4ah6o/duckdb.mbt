@@ -42,6 +42,7 @@ Everything here was verified at the commit named at the bottom; nothing is aspir
 | `AVG(INTERVAL)` (DuckDB's fieldwise division, derived and verified) | pass 179 -> 181, refused 12 -> 10, mismatch 0 throughout; the `AVG over INTERVAL` bucket is gone | `docs/UNSUPPORTED.md` |
 | `EXPORT_STATE` / `finalize` / `combine` / `combine_aggr` / `to_aggregate_state` (the aggregate-state machinery) | pass 7293 -> 7301, refused 529 -> 521, mismatch 0, skip 3035 unchanged, over the 7822 judged steps; `parse: expected )` 24 -> 20, `scalar function` 12 -> 11, and the `aggregate state functions` bucket is gone | `docs/UNSUPPORTED.md` |
 | the same, for what the state is NOT | measured on the pinned 2.0.1 oracle: `typeof(sum(x) EXPORT_STATE)` is `AGGREGATE_STATE`, the value prints as the ACCUMULATOR (bare for a one-field state, `{'count': 3, 'value': 6}` for avg) and is identical on every run, so no serialized bytes are exposed; `combine_aggr(st, 0)` and a NULL state answer the NULL state, a negative multiplicity is an Invalid Input error, and `combine` of two fsum states needs the 2Sum rounding term (a plain field-wise add answers err 0 where the oracle answers -1). States for `list`, `histogram`, `quantile_cont`, `approx_top_k`, `mode`, `any_value`, `arg_*`, `bitstring_agg`, `stddev`, `product`, `geomean`, `first`, `last` and `sum(BIGNUM)` are refused BY NAME: their state is a hash table, a sort buffer or a set whose layout was not measured, and `sum(BIGNUM)` has no state callback in DuckDB either | `src/engine/aggregate_state.mbt` |
+| prepared statement layer (`PREPARE`/`EXECUTE`/`DEALLOCATE`) + the two `LIMIT` bugs it exposed | pass 7659 -> 7736 of judged 8136 -> 8211 (mismatch 0, unsupported 477 -> 475, skip 2726 -> 2651); of the 138 steps skipped behind a PREPARE divergence, 69 are now passes and 6 are refused by a sharper name; the 11 first refusals became 10 passes and one relabelled refusal; fixed corpus 71/71 on all four targets | `docs/UNSUPPORTED.md` |
 
 ### Three rules the refusal reduction measured
 
@@ -1346,3 +1347,102 @@ and `check_engine_isolation.mjs` passes; `scripts/conformance.mjs`, `unsupported
 `support_matrix.sh` and `moon info` regenerated; `check_handoffs.mjs` and
 `DUCKDB_MB_CACHE=/tmp/ddlib ./scripts/test_native_matched.sh` pass. The generated
 `slt_corpus.mbt` formatting churn from `moon fmt` is deliberately not committed.
+
+## Prepared statements: the binding layer (`PREPARE` / `EXECUTE` / `DEALLOCATE`)
+
+The ranking in `docs/UNSUPPORTED.md` said 11 first refusals for `prepared statement parameters`.
+That number was the wrong size for the job: the corpus runner marks a file DIVERGED after a failed
+setup statement, so 138 further steps were hidden behind the same refusal -- 149 unjudged steps in
+ten files. The 149 is an upper bound, not a forecast, because four of those files re-diverge on a
+deliberate refusal immediately after the prepare (`test_all_types()`, `WITH RECURSIVE`, `CREATE
+MACRO`, `<->`). Measured outcome: of the 138 skipped steps, 69 are now passes, 6 are refused by a
+sharper name, and 63 are still skipped behind the next refusal; 10 of the 11 first refusals became
+passes and the eleventh is still refused, now by the name of the operator it depends on.
+
+### What the oracle pinned, and what the code does
+
+* **A parameter is a NUMBER, and the argument binds to it.** `?` takes the next number after the
+  highest seen (`SELECT $1, ?` numbers the `?` 2), `?N` and `$N` write it out, and `$0`/`?0` are
+  Parser Errors ("Parameter numbers must be greater than 0"). `SELECT $2, $1` therefore swaps the
+  first two arguments. Supplying a value for a number the body never uses is `Parameter
+  argument/count mismatch, identifiers of the excess parameters: N`; leaving a used number unset is
+  `Values were not provided for the following parameters: N`.
+* **The parameter TYPE is deferred to EXECUTE.** `PREPARE p AS SELECT typeof(?)` answers INTEGER
+  for `EXECUTE p(1)` and VARCHAR for `EXECUTE p('a')`, and `can_cast_implicitly(?,'one')` answers
+  `false` rather than raising a cast error, so binding happens at EXECUTE, not at PREPARE. That is
+  why the body is stored as TEXT and re-parsed with the argument spliced into each parameter
+  position: the engine binds an AST into a plan and has no way to store a plan and re-bind it, and
+  a substitution is what reproduces the deferred rule. `PREPARE p AS SELECT nosuchcol` is still a
+  Binder Error in the oracle, so this is a KNOWN LIMIT here (the body is not bound at PREPARE; a
+  bind-time error surfaces at EXECUTE) and it is stated in `src/engine/prepared.mbt` rather than
+  hidden.
+* **Where a parameter may sit.** `LIMIT ?` and `OFFSET ?` are allowed (read at EXECUTE, and a NULL
+  there means no-limit / skip-nothing); `ORDER BY ?` and `GROUP BY ?` are a Parameter Not Allowed
+  Error at PREPARE, which is a REJECTION and is reported at PREPARE here as well, because at
+  EXECUTE the value would already be substituted and the statement would answer a question DuckDB
+  never asked.
+* **The command surface.** `EXECUTE name` runs a zero-parameter body; an unknown name is a Binder
+  Error (`Prepared statement "x" does not exist`); names are case-insensitive; re-preparing a name
+  REPLACES it; `DEALLOCATE name` and `DEALLOCATE PREPARE name` are the same statement;
+  `DEALLOCATE` of a name that does not exist is a NO-OP; `DEALLOCATE ALL` is a Parser Error. The
+  no-op and the error are both reproduced exactly, because that is the pair that differs silently.
+* **`?` outside a PREPARE body** is DuckDB's `Invalid Input Error: Values were not provided for the
+  following parameters: N` (measured, not invented), which is what the lexer now reports instead of
+  a named refusal. That alone moved one corpus step from UNSUPPORTED to PASS.
+
+### Refused by name, with the measured reason
+
+* `$name` named parameters -- supplied BY NAME at EXECUTE (`EXECUTE p(x := 1)`); binding a name to
+  a position would answer a different question than DuckDB does.
+* a body that is not a SELECT -- DuckDB prepares INSERT/UPDATE/DELETE as well, which the
+  text-splice model cannot store.
+* a parameterized body whose NULL-substituted form this grammar cannot read (the
+  `limit_parameter.test` body that writes `LIMIT ?::VARCHAR %`).
+* an EXECUTE argument that is not a literal constant the binder can fold -- DuckDB evaluates an
+  arbitrary constant expression ONCE, and a spliced volatile one would be evaluated once per row.
+* `statement: LIMIT <expr> %` (3 steps) -- the percentage limit is a real DuckDB feature
+  (`floor(rows * percent / 100)`, refused above 100%); refusing it by name is what keeps the
+  parameterized `LIMIT ?::VARCHAR %` body from being answered with a plain row count.
+* `prepared statement parameter type inference for a function argument` (2 steps, `EXECUTE
+  q([1,2,3], 1.4)`): the oracle casts the DECIMAL 1.4 to the type it inferred for the parameter,
+  and in a function-argument position that is the function's DECLARED parameter type (`list_resize`'s
+  size is UINT64), which this engine's function registry does not carry. The cast is refused
+  instead of guessed; every other argument of that same prepared statement still runs.
+
+### Two silent wrong answers found by pinning `EXECUTE name(NULL)`
+
+Nailed down while measuring `LIMIT ?`:
+
+* `LIMIT NULL` used to raise `Invalid Input Error: LIMIT must not be NULL`. The oracle returns
+  EVERY row (`SELECT * FROM range(3) LIMIT NULL`), and `LIMIT NULL OFFSET 1` returns rows 1 and 2.
+  `OFFSET NULL` likewise means 0. The clause now takes a `when_null` value (unlimited / 0) at each
+  of its four call sites.
+* `LIMIT 9223372036854775807` used to narrow the BIGINT through Int32, wrap to -1 and return NO
+  rows; the oracle returns every row. The value now saturates at the row budget. `EXECUTE
+  v7(9223372036854775807, NULL)` in `test_limit_parameter.test` is the step that would have caught
+  it as a wrong answer.
+
+Also landed with this round: `array_resize` is `list_resize` under the oracle's other spelling
+(the corpus loops over both names and expects identical answers), which recovered 19 of the 32
+`list_resize.test` steps on its own.
+
+### The one recorded pass drop
+
+`limit_invalid_index_value.test` and `negative_offset.test` each lose one pass into UNSUPPORTED, and
+both are recorded with a named `--allow-pass-drop`. Evidence: the two steps are `statement error`
+steps for `LIMIT 50% OFFSET (...)` and `LIMIT -1%`, and they used to pass through a PARSER error
+(`expected an expression`) on a construct the oracle parses -- the harness scores any rejection as
+the expected one, so a parse error stood in for a real rejection. Before this round they were
+phantom passes; the percentage-limit form is now a named gap instead, and the step's real rejection
+(the OFFSET value's out-of-range error) becomes reachable only when that feature lands.
+
+### Verification for this round
+
+`moon check --deny-warn` clean on js, wasm-gc, wasm and native; `moon test` 759/759 (js), 686/686
+(wasm-gc), 654/654 (wasm), 856/860 (native, the four documented header-mismatch tests); fixed
+corpus 71/71 on all four targets; SQLLogicTest judged 8136 -> 8211, pass 7659 -> 7736, unsupported
+477 -> 475, skip 2726 -> 2651, mismatch 0 throughout; `engine_demo` js release builds and
+`check_engine_isolation.mjs` passes; `scripts/conformance.mjs`, `unsupported_report.mjs`,
+`slt_expectations.mjs --record`, `support_matrix.sh` and `moon info` regenerated;
+`check_handoffs.mjs` and `DUCKDB_MB_CACHE=/tmp/ddlib ./scripts/test_native_matched.sh` pass. The
+generated `slt_corpus.mbt` formatting churn from `moon fmt` is deliberately not committed.

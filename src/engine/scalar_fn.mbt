@@ -1463,8 +1463,10 @@ fn scalar_type_for_call(
         }
       }
     // LIST_RESIZE(list, size[, default]): the list's own type. A NULL list stays the NULL type
-    // (measured: typeof(list_resize(NULL, 1)) is NULL).
-    "list_resize" => {
+    // (measured: typeof(list_resize(NULL, 1)) is NULL). ARRAY_RESIZE is the same function under
+    // its other spelling -- the oracle's own test loops over both names and expects identical
+    // answers -- so it shares this rule instead of getting a second one that could drift.
+    "list_resize" | "array_resize" => {
       if arity != 2 && arity != 3 {
         raise EngineError::Binder(
           message="No function matches the given name and argument types '" +
@@ -3922,7 +3924,7 @@ fn scalar_apply_typed(
     "strpos" => instr_value(args)
     "array_to_string" => array_to_string_value(args)
     "constant_or_null" => constant_or_null_value(args)
-    "list_resize" => list_resize_value(args)
+    "list_resize" | "array_resize" => list_resize_value(args)
     // SLEEP_MS's only value is NULL; the blocking wait is not modelled (see the type rule).
     "sleep_ms" => Scalar::Null
     "url_encode" => url_encode_value(args)

@@ -265,7 +265,7 @@ pub fn Database::stream(
       }
       let limit = match stmt.limit {
         Some(expr) =>
-          const_int(expr, "LIMIT") catch {
+          const_int(expr, "LIMIT", when_null=2147483647) catch {
             error => return Err(error)
           }
         None => 2147483647

@@ -231,6 +231,37 @@ test "limit and offset" {
 }
 
 ///|
+/// LIMIT and OFFSET: a NULL argument means "no restriction", and a value above the row budget
+/// keeps every row.
+///
+/// Both were measured on the pinned 2.0.1 oracle while pinning `EXECUTE name(NULL)` (a prepared
+/// statement is how a NULL reaches the clause without writing it): `SELECT * FROM range(3) LIMIT
+/// NULL` returns all three rows, `LIMIT NULL OFFSET 1` returns rows 1 and 2, and `LIMIT
+/// 9223372036854775807` returns all three. The engine used to raise "LIMIT must not be NULL" and
+/// to narrow the BIGINT through Int32 (wrapping to -1 and returning no rows), which are the two
+/// silent wrong answers this test pins shut.
+test "limit and offset: NULL means no restriction and a huge value does not wrap" {
+  let db = Database::new()
+  let sql = "select x from (values (1), (2), (3)) as t(x)"
+  inspect(text_of(run(db, sql + " limit null")), content="1 ; 2 ; 3")
+  inspect(text_of(run(db, sql + " offset null")), content="1 ; 2 ; 3")
+  inspect(text_of(run(db, sql + " limit null offset 1")), content="2 ; 3")
+  inspect(text_of(run(db, sql + " limit 2 offset null")), content="1 ; 2")
+  inspect(
+    text_of(run(db, sql + " limit 9223372036854775807")),
+    content="1 ; 2 ; 3",
+  )
+  inspect(text_of(run(db, sql + " offset 9223372036854775807")), content="")
+  // A negative argument is still the Binder error DuckDB reports ("cannot be negative").
+  let negative = db.execute(sql + " limit -1")
+  inspect(negative is Err(_), content="true")
+  match negative {
+    Err(error) => inspect(error.category().name(), content="binder")
+    Ok(_) => fail("a negative LIMIT must be rejected")
+  }
+}
+
+///|
 test "errors are classified, not just text" {
   let db = Database::new()
   match db.execute("select nope") {
