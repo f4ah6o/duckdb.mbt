@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 7833,
-    "pass": 7329,
+    "judged": 7850,
+    "pass": 7355,
     "mismatch": 0,
-    "unsupported": 504,
-    "skip": 3024
+    "unsupported": 495,
+    "skip": 3007
   },
   "rootCauses": [
     {
@@ -1313,49 +1313,6 @@
       ]
     },
     {
-      "feature": "FILTER on a non-window aggregate",
-      "casesUnlocked": 8,
-      "files": [
-        "list_contains_variant.test",
-        "struct_to_map_null_cast.test",
-        "test_simple_filter.test"
-      ],
-      "cases": [
-        {
-          "file": "list_contains_variant.test",
-          "sql": "SELECT count(*) FILTER (WHERE list_contains(tags, needle)), count(*) FILTER (WHERE list_contains(tags, 1::DECIMAL(4,1)::VARIANT)) FROM t"
-        },
-        {
-          "file": "struct_to_map_null_cast.test",
-          "sql": "SELECT min(struct_pack(k := k, i := i)) FILTER (WHERE j < 0)::MAP(BIGINT, BIGINT) FROM t GROUP BY i;"
-        },
-        {
-          "file": "test_simple_filter.test",
-          "sql": "SELECT     count(*) as total_rows,     count(*) FILTER (WHERE i <= 5) as lte_five,     count(*) FILTER (WHERE i % 2 = 1) as odds FROM generate_series(1,11) tbl(i)"
-        },
-        {
-          "file": "test_simple_filter.test",
-          "sql": "SELECT     count(*) FILTER (WHERE i % 2 = 1) as odds,     count(*) FILTER (WHERE i <= 5) as lte_five,     count(*) as total_rows FROM generate_series(1,11) tbl(i)"
-        },
-        {
-          "file": "test_simple_filter.test",
-          "sql": "SELECT     count(*) FILTER (WHERE i <= 5) as lte_five,     count(*) FILTER (WHERE i % 2 = 1) as odds,     count(*) as total_rows FROM generate_series(1,11) tbl(i)"
-        },
-        {
-          "file": "test_simple_filter.test",
-          "sql": "SELECT  SUM(pay) FILTER (WHERE gender = 'male'),  SUM(pay) FILTER (WHERE gender = 'female'),  SUM(pay) FROM issue3105;"
-        },
-        {
-          "file": "test_simple_filter.test",
-          "sql": "SELECT  SUM(pay),  SUM(pay) FILTER (WHERE gender = 'male'),  SUM(pay) FILTER (WHERE gender = 'female') FROM issue3105;"
-        },
-        {
-          "file": "test_simple_filter.test",
-          "sql": "SELECT  SUM(pay) FILTER (WHERE gender = 'male'),  SUM(pay),  SUM(pay) FILTER (WHERE gender = 'female') FROM issue3105;"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: trunc over a floating value",
       "casesUnlocked": 8,
       "files": [
@@ -1472,6 +1429,43 @@
       ]
     },
     {
+      "feature": "AVG over TIMESTAMP",
+      "casesUnlocked": 7,
+      "files": [
+        "test_avg_timestamp_infinity.test"
+      ],
+      "cases": [
+        {
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "SELECT avg(ts) FROM (VALUES ('-infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01')) t(ts);"
+        },
+        {
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "SELECT avg(ts) FROM (VALUES ('infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01')) t(ts);"
+        },
+        {
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "SELECT avg(ts) FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01')) t(ts);"
+        },
+        {
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "SELECT avg(ts) FROM (VALUES (TIMESTAMP '2000-01-01'), (TIMESTAMP '2000-01-03'), (NULL)) t(ts);"
+        },
+        {
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "SELECT avg(ts) FROM (VALUES (NULL::TIMESTAMP)) t(ts);"
+        },
+        {
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "SELECT avg('infinity'::TIMESTAMP), avg(TIMESTAMP '2000-01-01') FROM range(3000);"
+        },
+        {
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "SELECT avg(DISTINCT ts), avg(ts ORDER BY ts DESC), avg(DISTINCT ts) FILTER (ts < TIMESTAMP '2001-01-01') FROM (VALUES ('infinity'::TIMESTAMP), ('infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01'), ('-infinity'::TIMESTAMP)) t(ts);"
+        }
+      ]
+    },
+    {
       "feature": "HAVING",
       "casesUnlocked": 7,
       "files": [
@@ -1513,46 +1507,6 @@
       ]
     },
     {
-      "feature": "INTERVAL with an expression amount",
-      "casesUnlocked": 7,
-      "files": [
-        "lttb.test",
-        "test_any_value.test",
-        "test_avg_timestamp_infinity.test",
-        "unnest_types.test"
-      ],
-      "cases": [
-        {
-          "file": "lttb.test",
-          "sql": "SELECT len(lttb(ts, v, 4 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, (i % 7)::DOUBLE AS v FROM range(50) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT len(lttb(ts::TIMESTAMP_S, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_MS, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_NS, v, 3 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, i::DOUBLE AS v FROM range(20) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(ts, v, 3 ORDER BY ts) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) DAY AS ts, (i * i)::DOUBLE AS v FROM range(5) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, ts, 3 ORDER BY x) FROM (SELECT i AS x, TIMESTAMP '2020-01-01' + INTERVAL (i * i) DAY AS ts FROM range(5) t(i))"
-        },
-        {
-          "file": "test_any_value.test",
-          "sql": "CREATE TABLE five_dates AS         SELECT 1 AS i,                NULL::DATE AS d,                NULL::TIMESTAMP AS dt,                NULL::TIME AS t,                NULL::INTERVAL AS s         UNION ALL  SELECT   i::integer AS i,   '2021-08-20'::DATE + i::INTEGER AS d,   '2021-08-20'::TIMESTAMP + INTERVAL (i) HOUR AS dt,   '14:59:37'::TIME + INTERVAL (i) MINUTE AS t,   INTERVAL (i) SECOND AS s  FROM range(1, 6, 1) t1(i)"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "CREATE TABLE many AS SELECT i % 3 AS g, CASE WHEN i = 1 THEN '-infinity'::TIMESTAMP WHEN i IN (399997, 399998) THEN 'infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) SECOND END AS ts FROM range(400000) t(i);"
-        },
-        {
-          "file": "unnest_types.test",
-          "sql": "create table a as select list(interval (i) years) AS l from range(1, 6, 1) t1(i)"
-        }
-      ]
-    },
-    {
       "feature": "parenthesised FROM source",
       "casesUnlocked": 7,
       "files": [
@@ -1588,75 +1542,6 @@
         {
           "file": "test_setops.test",
           "sql": "select x, count(*) as c from ((select * from (values(1),(2),(2),(3),(3),(3),(4),(4),(4),(4)) s(x) except all select * from (values(1),(3),(3)) t(x)) intersect all select * from (values(2),(2),(2),(4),(3),(3)) u(x)) s group by x order by x"
-        }
-      ]
-    },
-    {
-      "feature": "AVG over TIMESTAMP",
-      "casesUnlocked": 6,
-      "files": [
-        "test_avg_timestamp_infinity.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(ts) FROM (VALUES ('-infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01')) t(ts);"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(ts) FROM (VALUES ('infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01')) t(ts);"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(ts) FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01')) t(ts);"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(ts) FROM (VALUES (TIMESTAMP '2000-01-01'), (TIMESTAMP '2000-01-03'), (NULL)) t(ts);"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(ts) FROM (VALUES (NULL::TIMESTAMP)) t(ts);"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg('infinity'::TIMESTAMP), avg(TIMESTAMP '2000-01-01') FROM range(3000);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected WHERE",
-      "casesUnlocked": 6,
-      "files": [
-        "hex_bignum.test",
-        "test_avg_timestamp_infinity.test",
-        "test_order_by_aggregate.test",
-        "test_simple_filter.test"
-      ],
-      "cases": [
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT count(*), count(*) FILTER (to_hex(v) = to_hex(v::HUGEINT) AND to_binary(v) = to_binary(v::HUGEINT)) FROM numbers WHERE v >= 0 AND v < '170141183460469231731687303715884105728'::BIGNUM"
-        },
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT count(*), count(*) FILTER (to_hex(v) = to_hex(v::UHUGEINT) AND to_binary(v) = to_binary(v::UHUGEINT)) FROM numbers WHERE v >= 0 AND v < '340282366920938463463374607431768211456'::BIGNUM"
-        },
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT count(*), count(*) FILTER (to_hex(v) = '-' || to_hex((-v)::HUGEINT) AND to_binary(v) = '-' || to_binary((-v)::HUGEINT)) FROM numbers WHERE v < 0 AND v > -('170141183460469231731687303715884105728'::BIGNUM)"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(DISTINCT ts), avg(ts ORDER BY ts DESC), avg(DISTINCT ts) FILTER (ts < TIMESTAMP '2001-01-01') FROM (VALUES ('infinity'::TIMESTAMP), ('infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01'), ('-infinity'::TIMESTAMP)) t(ts);"
-        },
-        {
-          "file": "test_order_by_aggregate.test",
-          "sql": "SELECT     user_id,     list(DISTINCT cause ORDER BY cause DESC) FILTER(cause IS NOT NULL) AS causes FROM user_causes GROUP BY user_id;"
-        },
-        {
-          "file": "test_simple_filter.test",
-          "sql": "SELECT  SUM(pay) FILTER (gender = 'male'),  SUM(pay),  SUM(pay) FILTER (gender = 'female') FROM issue3105;"
         }
       ]
     },
@@ -1848,6 +1733,31 @@
       ]
     },
     {
+      "feature": "CAST to TIMESTAMP WITH TIME ZONE from this value",
+      "casesUnlocked": 4,
+      "files": [
+        "test_any_value.test"
+      ],
+      "cases": [
+        {
+          "file": "test_any_value.test",
+          "sql": "SELECT ANY_VALUE(dt::TIMESTAMPTZ), ANY_VALUE(t::TIMETZ) FROM five_dates"
+        },
+        {
+          "file": "test_any_value.test",
+          "sql": "SELECT i % 3 AS g, ANY_VALUE(dt::TIMESTAMPTZ), ANY_VALUE(t::TIMETZ) FROM five_dates GROUP BY 1 ORDER BY 1"
+        },
+        {
+          "file": "test_any_value.test",
+          "sql": "SELECT ANY_VALUE(dt::TIMESTAMPTZ ORDER BY 5-i), ANY_VALUE(t::TIMETZ ORDER BY 5-i) FROM five_dates"
+        },
+        {
+          "file": "test_any_value.test",
+          "sql": "SELECT i % 3 AS g, ANY_VALUE(dt::TIMESTAMPTZ ORDER BY 5-i), ANY_VALUE(t::TIMETZ ORDER BY 5-i) FROM five_dates GROUP BY 1 ORDER BY 1"
+        }
+      ]
+    },
+    {
       "feature": "parse: expected )",
       "casesUnlocked": 4,
       "files": [
@@ -1957,6 +1867,34 @@
       ]
     },
     {
+      "feature": "set operation with different column types",
+      "casesUnlocked": 4,
+      "files": [
+        "test_any_value.test",
+        "test_stddev.test",
+        "test_top_n_lists.test",
+        "unnest_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "test_any_value.test",
+          "sql": "CREATE TABLE five_complex AS  SELECT   1 AS i,   NULL::VARCHAR AS s,   NULL::BIGINT[] AS l,   NULL AS r         UNION ALL  SELECT   i::integer AS i,   i::VARCHAR AS s,   [i] AS l,   {'a': i} AS r  FROM range(1, 6, 1) t1(i)"
+        },
+        {
+          "file": "test_stddev.test",
+          "sql": "CREATE TABLE inf_test AS SELECT 1.0/0.0 AS inf_col, 2.0 AS normal_col UNION ALL SELECT 2.0, 3.0;"
+        },
+        {
+          "file": "test_top_n_lists.test",
+          "sql": "CREATE TABLE tbl AS SELECT [i] l FROM range(1000) tbl(i) UNION ALL SELECT [NULL] l FROM range(3)"
+        },
+        {
+          "file": "unnest_table_function.test",
+          "sql": "CREATE TABLE lists AS SELECT [1,2,3] l UNION ALL SELECT [4,5] UNION ALL SELECT [] UNION ALL SELECT [NULL] UNION ALL SELECT [7, 8];"
+        }
+      ]
+    },
+    {
       "feature": "table function in FROM: duckdb_sequences()",
       "casesUnlocked": 4,
       "files": [
@@ -2027,25 +1965,25 @@
       ]
     },
     {
-      "feature": "set operation with different column types",
+      "feature": "range() materialisation",
       "casesUnlocked": 3,
       "files": [
-        "test_stddev.test",
-        "test_top_n_lists.test",
-        "unnest_table_function.test"
+        "approx_top_k.test",
+        "test_avg_timestamp_infinity.test",
+        "test_group_by_skip_lookups.test"
       ],
       "cases": [
         {
-          "file": "test_stddev.test",
-          "sql": "CREATE TABLE inf_test AS SELECT 1.0/0.0 AS inf_col, 2.0 AS normal_col UNION ALL SELECT 2.0, 3.0;"
+          "file": "approx_top_k.test",
+          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
         },
         {
-          "file": "test_top_n_lists.test",
-          "sql": "CREATE TABLE tbl AS SELECT [i] l FROM range(1000) tbl(i) UNION ALL SELECT [NULL] l FROM range(3)"
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "CREATE TABLE many AS SELECT i % 3 AS g, CASE WHEN i = 1 THEN '-infinity'::TIMESTAMP WHEN i IN (399997, 399998) THEN 'infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) SECOND END AS ts FROM range(400000) t(i);"
         },
         {
-          "file": "unnest_table_function.test",
-          "sql": "CREATE TABLE lists AS SELECT [1,2,3] l UNION ALL SELECT [4,5] UNION ALL SELECT [] UNION ALL SELECT [NULL] UNION ALL SELECT [7, 8];"
+          "file": "test_group_by_skip_lookups.test",
+          "sql": "SELECT count(*), sum(group_count) FROM (  SELECT CASE WHEN i < 1100000 THEN i ELSE i - 100000 END::HUGEINT AS group_key, count(*) AS group_count  FROM range(1200000) t(i)  GROUP BY group_key );"
         }
       ]
     },
@@ -2129,6 +2067,23 @@
       ]
     },
     {
+      "feature": "CAST from BIGNUM to HUGEINT",
+      "casesUnlocked": 2,
+      "files": [
+        "hex_bignum.test"
+      ],
+      "cases": [
+        {
+          "file": "hex_bignum.test",
+          "sql": "SELECT count(*), count(*) FILTER (to_hex(v) = to_hex(v::HUGEINT) AND to_binary(v) = to_binary(v::HUGEINT)) FROM numbers WHERE v >= 0 AND v < '170141183460469231731687303715884105728'::BIGNUM"
+        },
+        {
+          "file": "hex_bignum.test",
+          "sql": "SELECT count(*), count(*) FILTER (to_hex(v) = '-' || to_hex((-v)::HUGEINT) AND to_binary(v) = '-' || to_binary((-v)::HUGEINT)) FROM numbers WHERE v < 0 AND v > -('170141183460469231731687303715884105728'::BIGNUM)"
+        }
+      ]
+    },
+    {
       "feature": "dynamic format precision",
       "casesUnlocked": 2,
       "files": [
@@ -2178,24 +2133,6 @@
         {
           "file": "test_last_noninlined.test",
           "sql": "SELECT LAST(i) FROM (VALUES (NULL::INT32)) tbl(i)"
-        }
-      ]
-    },
-    {
-      "feature": "range() materialisation",
-      "casesUnlocked": 2,
-      "files": [
-        "approx_top_k.test",
-        "test_group_by_skip_lookups.test"
-      ],
-      "cases": [
-        {
-          "file": "approx_top_k.test",
-          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
-        },
-        {
-          "file": "test_group_by_skip_lookups.test",
-          "sql": "SELECT count(*), sum(group_count) FROM (  SELECT CASE WHEN i < 1100000 THEN i ELSE i - 100000 END::HUGEINT AS group_key, count(*) AS group_count  FROM range(1200000) t(i)  GROUP BY group_key );"
         }
       ]
     },
@@ -2541,6 +2478,19 @@
       ]
     },
     {
+      "feature": "CAST from BIGNUM to UHUGEINT",
+      "casesUnlocked": 1,
+      "files": [
+        "hex_bignum.test"
+      ],
+      "cases": [
+        {
+          "file": "hex_bignum.test",
+          "sql": "SELECT count(*), count(*) FILTER (to_hex(v) = to_hex(v::UHUGEINT) AND to_binary(v) = to_binary(v::UHUGEINT)) FROM numbers WHERE v >= 0 AND v < '340282366920938463463374607431768211456'::BIGNUM"
+        }
+      ]
+    },
+    {
       "feature": "CAST to or from TUPLE",
       "casesUnlocked": 1,
       "files": [
@@ -2550,6 +2500,19 @@
         {
           "file": "hash_comparison_keys.test",
           "sql": "CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x')),  (2, [1.00::DECIMAL(5,2)::VARIANT, NULL], {'a': 1::BIGINT::VARIANT, 'b': [2.0::DECIMAL(3,1)::VARIANT]}, (1::BIGNUM::VARIANT, 'x')),  (3, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (4, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (5, NULL, NULL, NULL),  (6, NULL, NULL, NULL) ) t(id, l, s, r);"
+        }
+      ]
+    },
+    {
+      "feature": "CAST to TIMESTAMP_S from this value",
+      "casesUnlocked": 1,
+      "files": [
+        "lttb.test"
+      ],
+      "cases": [
+        {
+          "file": "lttb.test",
+          "sql": "SELECT len(lttb(ts::TIMESTAMP_S, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_MS, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_NS, v, 3 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, i::DOUBLE AS v FROM range(20) t(i))"
         }
       ]
     },
@@ -2615,6 +2578,19 @@
         {
           "file": "test_comparison_function_call_types.test",
           "sql": "SELECT \"IS DISTINCT FROM\"([1], 1)"
+        }
+      ]
+    },
+    {
+      "feature": "list(DISTINCT x)",
+      "casesUnlocked": 1,
+      "files": [
+        "test_order_by_aggregate.test"
+      ],
+      "cases": [
+        {
+          "file": "test_order_by_aggregate.test",
+          "sql": "SELECT     user_id,     list(DISTINCT cause ORDER BY cause DESC) FILTER(cause IS NOT NULL) AS causes FROM user_causes GROUP BY user_id;"
         }
       ]
     },

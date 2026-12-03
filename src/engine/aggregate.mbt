@@ -2240,6 +2240,9 @@ priv struct LiftedAggregate {
   extra : Expr?
   distinct : Bool
   order_by : Array[OrderKey]
+  /// The call's FILTER clause, or `None` when it was written without one. It belongs to the
+  /// aggregate, not to the enclosing expression, so it travels with the lifted call.
+  filter : Expr?
   /// Whether the call was written with EXPORT_STATE, in which case the placeholder column holds
   /// the aggregate's STATE rather than its final value.
   exported : Bool
@@ -2255,6 +2258,24 @@ fn aggregate_placeholder(index : Int32) -> String {
 }
 
 ///|
+/// The rows of one group that a FILTER keeps: only those whose predicate is exactly TRUE.
+///
+/// FALSE and NULL both drop the row, which is SQL's WHERE rule and DuckDB's FILTER rule
+/// (measured on 2.0.1: `count(*) FILTER (WHERE NULL)` is 0). Reading through `value_at` keeps
+/// the offset handling in one place; the predicate column has one entry per INPUT row, and the
+/// row indices are the relation's.
+fn filtered_group_rows(keep : Column, rows : Array[Int32]) -> Array[Int32] {
+  let kept : Array[Int32] = []
+  for row in rows {
+    match keep.value_at(row) {
+      Bool(true) => kept.push(row)
+      _ => ()
+    }
+  }
+  kept
+}
+
+///|
 /// Evaluate one aggregate call once per group.
 ///
 /// Extracted from `execute_aggregate` so that an aggregate inside a larger expression is
@@ -2266,6 +2287,8 @@ fn aggregate_values_over_groups(
   extra : Expr?,
   distinct : Bool,
   order_by : Array[OrderKey],
+  /// The call's `FILTER` clause, or `None` when it has none.
+  filter : Expr?,
   groups : Array[GroupState],
   /// Whether the call was written with EXPORT_STATE: each group then produces the aggregate's
   /// STATE instead of its final value.
@@ -2312,8 +2335,35 @@ fn aggregate_values_over_groups(
     }
     Some({ columns, descending, nulls_first, })
   }
+  // The FILTER predicate is one column for the whole relation, evaluated once -- exactly like the
+  // argument and the ORDER BY keys, and for the same reason: it does not depend on the group, so
+  // evaluating it per group would re-run it once per group. A row is kept only when the predicate
+  // is exactly TRUE: FALSE and NULL both drop it, which is SQL's WHERE rule and DuckDB's FILTER
+  // rule (measured on 2.0.1: `count(*) FILTER (WHERE NULL)` is 0). The coercion to BOOLEAN is
+  // the binder's `coerce_to_boolean`, so `FILTER (WHERE 1)` keeps rows exactly as `WHERE 1` does.
+  let filter_column : Column? = match filter {
+    Some(predicate) => {
+      let bound = coerce_to_boolean(
+        bind_expr(
+          { names: rel.names, types: rel.types, origins: None, },
+          predicate,
+        ),
+        "FILTER condition",
+      )
+      Some(eval_bound(rel, bound))
+    }
+    None => None
+  }
   let values : Array[Scalar] = []
   for group in groups {
+    // The rows this aggregate reads: the group's own rows, minus the ones the FILTER drops. The
+    // filtered list is what the DISTINCT deduplication, the aggregate's ORDER BY and the state
+    // export all see, so there is one place where a row can disappear.
+    let rows : Array[Int32] = match filter_column {
+      Some(keep) => filtered_group_rows(keep, group.rows)
+      None => group.rows
+    }
+    let size = if filter_column is Some(_) { rows.length() } else { group.size }
     // FIRST/LAST are order-insensitive to DISTINCT in a way the dedup below is not: the
     // boundary row is chosen from the whole group, and removing a repeated value can only
     // remove a COPY of a row that the boundary rule already ranks equally. Measured on 2.0.1:
@@ -2329,7 +2379,7 @@ fn aggregate_values_over_groups(
       let kept : Array[Int32] = []
       match argument_column {
         Some(column) =>
-          for row in group.rows {
+          for row in rows {
             match column.value_at(row) {
               Null => ()
               value => {
@@ -2363,8 +2413,8 @@ fn aggregate_values_over_groups(
           argument_column,
           key_column,
           func,
-          group.rows,
-          group.size,
+          rows,
+          size,
           order,
           exported~,
         ),
@@ -2495,16 +2545,32 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
     // A lambda body is left untouched: lifting an aggregate out of it would hide the
     // construct the binder refuses by name.
     Lambda(..) => expr
-    Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
-      found.push({ func, arg, extra, distinct, order_by, exported: false, })
+    Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) => {
+      found.push({
+        func,
+        arg,
+        extra,
+        distinct,
+        order_by,
+        filter,
+        exported: false,
+      })
       Column(name=aggregate_placeholder(found.length() - 1), qualifier=None)
     }
     // EXPORT_STATE is consumed here: the marker's MEANING is that the placeholder holds the
     // state, which exported records, so the rewritten expression needs no marker of its own.
     ExportState(expr~) =>
       match expr {
-        Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
-          found.push({ func, arg, extra, distinct, order_by, exported: true, })
+        Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) => {
+          found.push({
+            func,
+            arg,
+            extra,
+            distinct,
+            order_by,
+            filter,
+            exported: true,
+          })
           Column(name=aggregate_placeholder(found.length() - 1), qualifier=None)
         }
         _ => ExportState(expr=lift_aggregates(expr, found))
@@ -2611,9 +2677,9 @@ pub fn execute_aggregate(
           None => default_output_name(expr, position)
         }
         match expr {
-          Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
+          Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) => {
             let values = aggregate_values_over_groups(
-              rel, func, arg, extra, distinct, order_by, groups,
+              rel, func, arg, extra, distinct, order_by, filter, groups,
             )
             // The result type comes from the same rule the binder uses. This match used to be a
             // second copy whose catch-all took the argument's type, so QUANTILE_CONT over a
@@ -2663,7 +2729,7 @@ pub fn execute_aggregate(
           // own type. An EXPORT_STATE over anything but an aggregate call is refused by name.
           ExportState(expr~) =>
             match expr {
-              Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
+              Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) => {
                 let type_ = exported_state_type(rel, func, arg, extra)
                 let values = aggregate_values_over_groups(
                   rel,
@@ -2672,6 +2738,7 @@ pub fn execute_aggregate(
                   extra,
                   distinct,
                   order_by,
+                  filter,
                   groups,
                   exported=true,
                 )
@@ -2739,6 +2806,7 @@ pub fn execute_aggregate(
                     lifted[i].extra,
                     lifted[i].distinct,
                     lifted[i].order_by,
+                    lifted[i].filter,
                     groups,
                     exported=lifted[i].exported,
                   ),
@@ -3128,7 +3196,12 @@ fn counts_without_rows(items : Array[SelectItem]) -> Bool {
   }
   for item in items {
     match item {
-      Item(expr=Aggregate(func=AggFunc::Count, arg=None, ..), ..) => ()
+      // A FILTER clause disqualifies the shortcut even for `count(*)`: the answer is then the
+      // number of rows the predicate KEEPS, which needs the rows and not the table's size. The
+      // predicate could also advance a sequence (`FILTER (nextval('s') > 0)`), so reading no
+      // rows would advance it a different number of times than DuckDB.
+      Item(expr=Aggregate(func=AggFunc::Count, arg=None, filter=None, ..), ..) =>
+        ()
       _ => return false
     }
   }

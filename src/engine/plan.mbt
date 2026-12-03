@@ -233,7 +233,7 @@ fn contains_unnest(expr : Expr) -> Bool {
         contains_unnest(value)
       })
     FieldAccess(expr~, ..) => contains_unnest(expr)
-    Aggregate(arg~, extra~, order_by~, ..) => {
+    Aggregate(arg~, extra~, order_by~, filter~, ..) => {
       let in_arg = match arg {
         Some(inner) => contains_unnest(inner)
         None => false
@@ -242,8 +242,13 @@ fn contains_unnest(expr : Expr) -> Bool {
         Some(inner) => contains_unnest(inner)
         None => false
       }
+      let in_filter = match filter {
+        Some(inner) => contains_unnest(inner)
+        None => false
+      }
       in_arg ||
       in_extra ||
+      in_filter ||
       order_by.iter().any(fn(k) { contains_unnest(k.expr) })
     }
     // A window call is lifted out of the select list before the plan is built, so an `unnest`
@@ -333,12 +338,16 @@ fn collect_unnest_exprs(expr : Expr, found : Array[Expr]) -> Unit {
         collect_unnest_exprs(value, found)
       }
     FieldAccess(expr~, ..) => collect_unnest_exprs(expr, found)
-    Aggregate(arg~, extra~, order_by~, ..) => {
+    Aggregate(arg~, extra~, order_by~, filter~, ..) => {
       match arg {
         Some(value) => collect_unnest_exprs(value, found)
         None => ()
       }
       match extra {
+        Some(value) => collect_unnest_exprs(value, found)
+        None => ()
+      }
+      match filter {
         Some(value) => collect_unnest_exprs(value, found)
         None => ()
       }
@@ -441,7 +450,7 @@ fn substitute_unnest_columns(
         recursive~,
         max_depth~,
       )
-    Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
+    Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) =>
       Aggregate(
         func~,
         arg=match arg {
@@ -453,6 +462,10 @@ fn substitute_unnest_columns(
           None => None
         },
         distinct~,
+        filter=match filter {
+          Some(value) => Some(substitute_unnest_columns(value, bindings))
+          None => None
+        },
         order_by=order_by.map(fn(key) {
           {
             expr: substitute_unnest_columns(key.expr, bindings),
@@ -1982,7 +1995,7 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
       FieldAccess(expr=expr_without_qualifiers(expr), field~)
     Unnest(operand~, recursive~, max_depth~) =>
       Unnest(operand=expr_without_qualifiers(operand), recursive~, max_depth~)
-    Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
+    Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) =>
       Aggregate(
         func~,
         arg=match arg {
@@ -1994,6 +2007,10 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
           None => None
         },
         distinct~,
+        filter=match filter {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
         order_by=order_by.map(fn(key) {
           {
             expr: expr_without_qualifiers(key.expr),
@@ -2105,7 +2122,7 @@ fn expr_mentions_column(expr : Expr, name : String) -> Bool {
       })
     FieldAccess(expr~, ..) => expr_mentions_column(expr, name)
     Unnest(operand~, ..) => expr_mentions_column(operand, name)
-    Aggregate(arg~, extra~, order_by~, ..) => {
+    Aggregate(arg~, extra~, order_by~, filter~, ..) => {
       let in_arg = match arg {
         Some(value) => expr_mentions_column(value, name)
         None => false
@@ -2114,8 +2131,13 @@ fn expr_mentions_column(expr : Expr, name : String) -> Bool {
         Some(value) => expr_mentions_column(value, name)
         None => false
       }
+      let in_filter = match filter {
+        Some(value) => expr_mentions_column(value, name)
+        None => false
+      }
       in_arg ||
       in_extra ||
+      in_filter ||
       order_by.iter().any(fn(key) { expr_mentions_column(key.expr, name) })
     }
     Window(arg~, filter~, partition_by~, order_by~, ..) => {
@@ -2232,7 +2254,7 @@ fn substitute_select_aliases(
         recursive~,
         max_depth~,
       )
-    Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
+    Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) =>
       Aggregate(
         func~,
         arg=match arg {
@@ -2244,6 +2266,10 @@ fn substitute_select_aliases(
           None => None
         },
         distinct~,
+        filter=match filter {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
         order_by=order_by.map(fn(key) {
           {
             expr: substitute_select_aliases(key.expr, aliases),
@@ -2351,10 +2377,30 @@ fn resolve_group_aliases(
   items : Array[SelectItem],
   group_by : Array[Expr],
   source_names : Array[String],
-) -> Array[Expr] {
+) -> Array[Expr] raise EngineError {
   let resolved : Array[Expr] = []
   for group in group_by {
     let replacement = match group {
+      // A bare INTEGER in GROUP BY is a POSITION in the select list, like ORDER BY's. Measured on
+      // 2.0.1: GROUP BY 1 groups by the first item, GROUP BY 0/2/-1 (for a one-item list) is
+      // "GROUP BY term out of range - should be between 1 and 1", and GROUP BY 1.0 is NOT a
+      // position -- it is a constant expression, which then makes an ungrouped column an error.
+      // The sign is part of the position, not of a value, so -1 is the out-of-range position -1.
+      Literal(value=Scalar::Int(position), ..) =>
+        match group_position_item(items, position) {
+          Some(item) => item
+          None => group
+        }
+      Unary(op~, operand=Literal(value=Scalar::Int(position), ..)) =>
+        if op == Negate || op == Plus {
+          let signed = if op == Negate { -position } else { position }
+          match group_position_item(items, signed) {
+            Some(item) => item
+            None => group
+          }
+        } else {
+          group
+        }
       Column(name~, qualifier~) => {
         let target = name.to_lower()
         // A name that also exists in the FROM source is that source column: SQL resolves
@@ -2396,6 +2442,31 @@ fn resolve_group_aliases(
     resolved.push(replacement)
   }
   resolved
+}
+
+///|
+/// The select-list expression a positional GROUP BY term refers to, or `None` for an item that
+/// has no expression of its own.
+///
+/// A position outside the list is DuckDB's rejection, not an empty group: the message names the
+/// valid range, which is what makes a mistyped position actionable. A STAR item keeps the literal
+/// term (returning `None`): the star is refused by name later, and substituting one of its
+/// columns here would answer a different query before that refusal ran.
+fn group_position_item(
+  items : Array[SelectItem],
+  position : Int64,
+) -> Expr? raise EngineError {
+  let count = items.length().to_int64()
+  if position < 1L || position > count {
+    raise EngineError::Binder(
+      message="GROUP BY term out of range - should be between 1 and " +
+        items.length().to_string(),
+    )
+  }
+  match items[(position - 1L).to_int()] {
+    Item(expr~, ..) => Some(expr)
+    Star | StarExpr(..) => None
+  }
 }
 
 ///|

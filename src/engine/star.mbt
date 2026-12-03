@@ -734,7 +734,7 @@ fn expand_unpack_star(
       )
     FieldAccess(expr~, field~) =>
       FieldAccess(expr=expand_unpack_star(names, types, origins, expr), field~)
-    Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
+    Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) =>
       Aggregate(
         func~,
         arg=match arg {
@@ -746,6 +746,10 @@ fn expand_unpack_star(
           None => None
         },
         distinct~,
+        filter=match filter {
+          Some(value) => Some(expand_unpack_star(names, types, origins, value))
+          None => None
+        },
         order_by=order_by.map(key => {
           expr: expand_unpack_star(names, types, origins, key.expr),
           descending: key.descending,
@@ -866,9 +870,10 @@ fn expr_has_unpack_star(expr : Expr) -> Bool {
         expr_has_unpack_star(value)
       })
     FieldAccess(expr~, ..) => expr_has_unpack_star(expr)
-    Aggregate(arg~, extra~, order_by~, ..) =>
+    Aggregate(arg~, extra~, order_by~, filter~, ..) =>
       option_has_unpack_star(arg) ||
       option_has_unpack_star(extra) ||
+      option_has_unpack_star(filter) ||
       order_by.iter().any(fn(key) { expr_has_unpack_star(key.expr) })
     Window(arg~, filter~, partition_by~, order_by~, offset~, default_value~, ..) =>
       option_has_unpack_star(arg) ||

@@ -60,11 +60,25 @@ test "bool_and and bool_or" {
     bool_run(db, "select bool_and(x) from (values (1),(0)) v(x)"),
     content="ERROR[binder]",
   )
-  // FILTER on a non-window aggregate is a separate unimplemented feature, so it is refused.
+  // FILTER removes rows from the aggregate's input. A predicate that keeps no row leaves the
+  // group empty, and an empty BOOLEAN fold is NULL (DuckDB 2.0.1 answers NULL here).
   inspect(
     bool_run(
       db, "select bool_and(x) filter (where false) from (values (true)) v(x)",
     ),
-    content="ERROR[not_supported]",
+    content="NULL",
+  )
+  inspect(
+    bool_run(
+      db, "select bool_and(x) filter (where x), bool_or(x) filter (where x) from (values (true),(false),(null)) v(x)",
+    ),
+    content="true | true",
+  )
+  // The predicate keeps only the rows it keeps; the FALSE row never reaches the fold.
+  inspect(
+    bool_run(
+      db, "select bool_and(x) filter (where x is not null and x) from (values (true),(false)) v(x)",
+    ),
+    content="true",
   )
 }

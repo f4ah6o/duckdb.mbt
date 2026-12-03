@@ -1221,10 +1221,20 @@ test "interval values are stored, rendered and refused where unimplemented" {
     text_of(run(db, "select max(itvl) from intervals")),
     content="30 days",
   )
+  // INTERVAL * INTEGER is fieldwise and is implemented: each field scales on its own, and the
+  // microseconds field does not carry into days (oracle: 1 day 12 hours doubled is 2 days 24
+  // hours, printed exactly like that).
+  inspect(text_of(run(db, "select interval '1 day' * 2")), content="2 days")
+  inspect(
+    text_of(run(db, "select 2 * interval '1 day 12:00:00'")),
+    content="2 days 24:00:00",
+  )
   // The remaining operations still refuse by name, so a missing feature never becomes a
   // plausible value.
   let refused : Array[String] = [
-    "select cast(1 as interval)", "select interval '1 day' * 2", "select sum(itvl) from intervals",
+    // INTERVAL * DOUBLE carries a field's fraction into the next field in DuckDB, which is a
+    // different rule from the integer one; it stays refused rather than approximated.
+    "select cast(1 as interval)", "select interval '1 day' * 2.5", "select sum(itvl) from intervals",
   ]
   for sql in refused {
     match db.execute(sql) {
@@ -1363,11 +1373,16 @@ test "SET accepts threads as a no-op and refuses every other setting by name" {
   ignore(run(db, "set THREADS=8"))
   // The no-op really is a no-op: the next query answers exactly as before.
   inspect(text_of(run(db, "select 1 + 1 as a")), content="2")
+  // RESET is the other half of the same setting: DuckDB accepts RESET threads (measured on
+  // 2.0.1), and refusing the reset of a setting this engine already accepted would leave the
+  // pair inconsistent.
+  inspect(rows_of(run(db, "RESET threads")).length(), content="0")
   // A setting that could change the answer is refused by name, not ignored.
   for
     (sql, name_) in [
       ("SET enable_optimizer = false", "SET enable_optimizer"),
       ("SET threads_really = 4", "SET threads_really"),
+      ("RESET not_a_setting", "RESET not_a_setting"),
     ] {
     match db.execute(sql) {
       Ok(_) => fail(sql + " must not be accepted")

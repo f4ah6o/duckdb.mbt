@@ -208,12 +208,18 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
         else_=resolved_else,
       )
     }
-    Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
+    Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) => {
       let resolved_arg = match arg {
         Some(inner) => Some(resolve_sequence_expr(db, inner))
         None => None
       }
       let resolved_extra = match extra {
+        Some(inner) => Some(resolve_sequence_expr(db, inner))
+        None => None
+      }
+      // A FILTER predicate is evaluated once per input row, so a sequence inside it advances
+      // there exactly as one in the argument does.
+      let resolved_filter = match filter {
         Some(inner) => Some(resolve_sequence_expr(db, inner))
         None => None
       }
@@ -232,6 +238,7 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
         arg=resolved_arg,
         extra=resolved_extra,
         distinct~,
+        filter=resolved_filter,
         order_by=resolved_order,
       )
     }

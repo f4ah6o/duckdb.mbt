@@ -86,6 +86,7 @@ test "binder: aggregate types are decided at bind time" {
     extra=None,
     distinct=false,
     order_by=[],
+    filter=None,
   )
   let bound = bind_expr(binder_schema(), expr) catch {
     _ => fail("bind failed")

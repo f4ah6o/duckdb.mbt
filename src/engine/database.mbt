@@ -585,10 +585,15 @@ fn execute_statement(
         db.order_by_non_integer_literal = false
       } else if name.to_lower() == "scalar_subquery_error_on_multiple_rows" {
         db.scalar_subquery_error_on_multiple_rows = true
+      } else if name.to_lower() == "threads" {
+        // SET threads is accepted as a documented no-op, so resetting it is the same no-op.
+        // DuckDB accepts RESET threads (measured on 2.0.1); refusing the reset of a setting
+        // this engine already accepted would make the pair inconsistent.
+        ()
       } else {
         raise EngineError::NotSupported(
           feature="RESET " + name,
-          detail="only RESET regex_match_operator_semantics, RESET order_by_non_integer_literal and RESET scalar_subquery_error_on_multiple_rows are implemented; resetting a setting this engine does not carry would be a no-op whose value nobody checked",
+          detail="only RESET regex_match_operator_semantics, RESET order_by_non_integer_literal, RESET scalar_subquery_error_on_multiple_rows and RESET threads are implemented; resetting a setting this engine does not carry would be a no-op whose value nobody checked",
         )
       }
       QueryOutput::empty()

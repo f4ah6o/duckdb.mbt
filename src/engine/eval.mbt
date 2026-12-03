@@ -47,11 +47,45 @@ pub fn binary_result_type(
           )
         }
       Add | Subtract => return interval_arithmetic_result_type(op, left, right)
+      Multiply =>
+        // interval * <integer> is fieldwise: the multiplier is cast to INT32 and each field is
+        // scaled independently (measured: INTERVAL '1 day 12:00:00' * 2 is 2 days 48:00:00).
+        // DuckDB also has interval * DOUBLE, which CARRIES the fraction of a field into the
+        // next one; that carrying rule is a different computation, so it stays refused by name
+        // rather than approximated with the integer rule.
+        return match (left, right) {
+          (Interval, other) if other.is_integer() => LogicalType::Interval
+          (other, Interval) if other.is_integer() => LogicalType::Interval
+          (Interval, Null) | (Null, Interval) => LogicalType::Interval
+          _ =>
+            raise EngineError::NotSupported(
+              feature="INTERVAL multiplication by a non-integer",
+              detail="interval * integer multiplies each field independently; DuckDB's interval * DOUBLE carries a field's fraction into the next field, which this engine does not implement",
+            )
+        }
       _ =>
         raise EngineError::NotSupported(
           feature="INTERVAL arithmetic and comparison",
           detail="addition, subtraction and comparison over intervals are implemented; multiplication, division and the remaining operators are not",
         )
+    }
+  }
+  // DATE arithmetic with an INTEGER counts DAYS, and subtracting two DATEs answers the number of
+  // days between them. DuckDB's overloads are exact (measured on 2.0.1): only INTEGER qualifies,
+  // so DATE + 3::BIGINT and DATE + 3.5 are binder errors, and the pair is commutative only for
+  // addition (there is no INTEGER - DATE). A pair outside this set falls through to the ordinary
+  // rule, which reports it as the binder error DuckDB reports for the same pair.
+  if left == LogicalType::Date || right == LogicalType::Date {
+    match (op, left, right) {
+      (Add | Subtract, LogicalType::Date, Integer) => return LogicalType::Date
+      (Add, Integer, LogicalType::Date) => return LogicalType::Date
+      (Subtract, LogicalType::Date, LogicalType::Date) =>
+        return LogicalType::BigInt
+      (Add, LogicalType::Date, Null) | (Add, Null, LogicalType::Date) =>
+        return LogicalType::Date
+      (Subtract, LogicalType::Date, Null)
+      | (Subtract, Null, LogicalType::Date) => return LogicalType::Date
+      _ => ()
     }
   }
   match op {
@@ -875,6 +909,45 @@ fn eval_arith_scalar(
         value=interval_add_to_time(time, value, sign),
         offset~,
       )
+    // interval * integer. The type rule admits only an integer multiplier, and each field is
+    // scaled on its own; interval * DOUBLE is refused there because DuckDB carries the fraction
+    // of a field into the next one, which is a different computation.
+    (Interval(value), other) =>
+      if op == Multiply {
+        return Scalar::Interval(
+          interval_multiply(value, interval_multiplier(other)),
+        )
+      }
+    (other, Interval(value)) =>
+      if op == Multiply {
+        return Scalar::Interval(
+          interval_multiply(value, interval_multiplier(other)),
+        )
+      }
+    // DATE with an INTEGER counts days, and DATE - DATE is the number of days between them
+    // (measured on 2.0.1). The day field is an INT32; a sum that leaves it is DuckDB's
+    // "Date out of range" rejection, never a wrapped date.
+    (Date(a), Date(b)) =>
+      if op == Subtract {
+        return Scalar::Int(a.to_int64() - b.to_int64())
+      }
+    (Date(days), Int(delta)) =>
+      if op == Add || op == Subtract {
+        let signed = if op == Subtract { -delta } else { delta }
+        let result = days.to_int64() + signed
+        if result < -2147483648L || result > 2147483647L {
+          raise EngineError::InvalidInput(message="Date out of range")
+        }
+        return Scalar::Date(result.to_int())
+      }
+    (Int(delta), Date(days)) =>
+      if op == Add {
+        let result = days.to_int64() + delta
+        if result < -2147483648L || result > 2147483647L {
+          raise EngineError::InvalidInput(message="Date out of range")
+        }
+        return Scalar::Date(result.to_int())
+      }
     _ => ()
   }
   if result_type == Double || result_type == Float {
