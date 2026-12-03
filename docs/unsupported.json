@@ -7,15 +7,15 @@
   "corpus": {
     "files": 366,
     "judged": 7718,
-    "pass": 6489,
+    "pass": 6505,
     "mismatch": 0,
-    "unsupported": 1229,
+    "unsupported": 1213,
     "skip": 3139
   },
   "rootCauses": [
     {
       "feature": "scalar function",
-      "casesUnlocked": 478,
+      "casesUnlocked": 479,
       "files": [
         "arg_min_max_nulls_last.test",
         "array_cross_product.test",
@@ -1185,6 +1185,10 @@
           "sql": "SELECT geomean(x::integer) FROM numbers"
         },
         {
+          "file": "test_geomean.test",
+          "sql": "SELECT geomean(i) FROM generate_series(1000, 2000) tbl(i);"
+        },
+        {
           "file": "test_histogram_3529.test",
           "sql": "SELECT c0, histogram(c1) FROM tmp GROUP BY c0 ORDER BY ALL"
         },
@@ -1995,357 +1999,6 @@
       ]
     },
     {
-      "feature": "table function in FROM",
-      "casesUnlocked": 82,
-      "files": [
-        "array_to_string.test",
-        "hex_bignum.test",
-        "histogram_table_function.test",
-        "limit_parameter.test",
-        "negative_offset.test",
-        "test_bignum_boundaries.test",
-        "test_bignum_not_cast.test",
-        "test_bignum_subtract.test",
-        "test_bignum_sum.test",
-        "test_count_all_types.test",
-        "test_geomean.test",
-        "test_split_empty_string.test",
-        "test_sum_fastpath.test",
-        "transitive_filter_bounds.test",
-        "unnest_table_function.test"
-      ],
-      "cases": [
-        {
-          "file": "array_to_string.test",
-          "sql": "SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 5) t(k)"
-        },
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT to_hex(min(bignum)), to_hex(max(bignum)) FROM test_all_types()"
-        },
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT to_binary(min(bignum)), to_binary(max(bignum)) FROM test_all_types()"
-        },
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT * FROM histogram_values(integers, i, bin_count := 2)"
-        },
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT * FROM histogram_values(integers, k)"
-        },
-        {
-          "file": "limit_parameter.test",
-          "sql": "SELECT * FROM generate_series(0, 10000, 1) tbl(i) ORDER BY i DESC LIMIT 5"
-        },
-        {
-          "file": "limit_parameter.test",
-          "sql": "SELECT * FROM generate_series(0, 10000, 1) tbl(i) ORDER BY i DESC LIMIT (SELECT k FROM integers)"
-        },
-        {
-          "file": "limit_parameter.test",
-          "sql": "SELECT * FROM generate_series(0, 10000, 1) tbl(i) ORDER BY i DESC LIMIT (SELECT k FROM strings)"
-        },
-        {
-          "file": "negative_offset.test",
-          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT 3 OFFSET -1;"
-        },
-        {
-          "file": "negative_offset.test",
-          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT -3;"
-        },
-        {
-          "file": "negative_offset.test",
-          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT -1%"
-        },
-        {
-          "file": "negative_offset.test",
-          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT (SELECT k FROM integers);"
-        },
-        {
-          "file": "negative_offset.test",
-          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT 1 OFFSET (SELECT k FROM integers);"
-        },
-        {
-          "file": "test_bignum_boundaries.test",
-          "sql": "select tinyint::varchar::bignum = tinyint::bignum, smallint::varchar::bignum = smallint::bignum, int::varchar::bignum = int::bignum, bigint::varchar::bignum = bigint::bignum, hugeint::varchar::bignum = hugeint::bignum, uhugeint::varchar::bignum = uhugeint::bignum, utinyint::varchar::bignum = utinyint::bignum, usmallint::varchar::bignum = usmallint::bignum, uint::varchar::bignum = uint::bignum, ubigint::varchar::bignum = ubigint::bignum FROM test_all_types() where tinyint is not null;"
-        },
-        {
-          "file": "test_bignum_boundaries.test",
-          "sql": "select tinyint::varchar = tinyint::bignum::varchar , smallint::varchar = smallint::bignum::varchar , int::varchar = int::bignum::varchar , bigint::varchar = bigint::bignum::varchar , hugeint::varchar = hugeint::bignum::varchar , uhugeint::varchar = uhugeint::bignum::varchar , utinyint::varchar = utinyint::bignum::varchar , usmallint::varchar = usmallint::bignum::varchar , uint::varchar = uint::bignum::varchar , ubigint::varchar::bignum = ubigint::bignum::varchar FROM test_all_types() where tinyint is not null;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select bool::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select time::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select timestamp_s::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select timestamp_ms::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select timestamp_ns::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select time_tz::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select timestamp_tz::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select dec_4_1::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select dec_9_4::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select dec_18_6::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select dec38_10::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select uuid::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select interval::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select blob::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select bit::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select int_array::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select double_array::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select date_array::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select timestamp_array::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select timestamptz_array::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select varchar_array::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select nested_int_array::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select struct::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select struct_of_arrays::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select array_of_structs::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select map::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select fixed_int_array::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select fixed_varchar_array::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select fixed_nested_int_array::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select fixed_nested_varchar_array::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select fixed_struct_array::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select struct_of_fixed_array::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select fixed_array_of_int_list::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select list_of_fixed_int_array::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_subtract.test",
-          "sql": "SELECT \"-\"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "select bignum + '-1'::bignum from test_all_types(use_large_bignum = true) limit 1"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "select bignum + '1'::bignum from test_all_types(use_large_bignum = true) limit 1 offset 1"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "create table bignum_underflow as select bignum from test_all_types(use_large_bignum = true) limit 1"
-        },
-        {
-          "file": "test_count_all_types.test",
-          "sql": "SELECT COUNT(n) FROM test_vector_types(NULL::INT, all_flat=false) t(n);"
-        },
-        {
-          "file": "test_count_all_types.test",
-          "sql": "SELECT list_aggr(n, 'count') FROM test_vector_types(NULL::INT[], all_flat=false) t(n);"
-        },
-        {
-          "file": "test_count_all_types.test",
-          "sql": "SELECT COUNT(n) FROM test_vector_types(NULL::VARCHAR, all_flat=false) t(n);"
-        },
-        {
-          "file": "test_count_all_types.test",
-          "sql": "SELECT COUNT(DISTINCT n) FROM test_vector_types(NULL::INT, all_flat=false) t(n);"
-        },
-        {
-          "file": "test_count_all_types.test",
-          "sql": "SELECT COUNT(DISTINCT n) FROM test_vector_types(NULL::VARCHAR, all_flat=false) t(n);"
-        },
-        {
-          "file": "test_count_all_types.test",
-          "sql": "SELECT n, COUNT(n) FROM test_vector_types(NULL::INT, all_flat=false) t(n) GROUP BY n ORDER BY ALL;"
-        },
-        {
-          "file": "test_count_all_types.test",
-          "sql": "SELECT COUNT(n) FROM test_vector_types(NULL::INT, all_flat=true) t(n);"
-        },
-        {
-          "file": "test_count_all_types.test",
-          "sql": "SELECT list_aggr(n, 'count') FROM test_vector_types(NULL::INT[], all_flat=true) t(n);"
-        },
-        {
-          "file": "test_count_all_types.test",
-          "sql": "SELECT COUNT(n) FROM test_vector_types(NULL::VARCHAR, all_flat=true) t(n);"
-        },
-        {
-          "file": "test_count_all_types.test",
-          "sql": "SELECT COUNT(DISTINCT n) FROM test_vector_types(NULL::INT, all_flat=true) t(n);"
-        },
-        {
-          "file": "test_count_all_types.test",
-          "sql": "SELECT COUNT(DISTINCT n) FROM test_vector_types(NULL::VARCHAR, all_flat=true) t(n);"
-        },
-        {
-          "file": "test_count_all_types.test",
-          "sql": "SELECT n, COUNT(n) FROM test_vector_types(NULL::INT, all_flat=true) t(n) GROUP BY n ORDER BY ALL;"
-        },
-        {
-          "file": "test_geomean.test",
-          "sql": "SELECT geomean(i) FROM generate_series(1000, 2000) tbl(i);"
-        },
-        {
-          "file": "test_split_empty_string.test",
-          "sql": "SELECT a, str_split(a, '') AS s, len(str_split(a, '')) AS n, string_split(a, '') FROM UNNEST(['foo', '', NULL]) AS t(a) ORDER BY n NULLS LAST;"
-        },
-        {
-          "file": "test_sum_fastpath.test",
-          "sql": "SELECT sum(i) FROM generate_series(9007199254738944, 9007199254740991) t(i);"
-        },
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_calls';"
-        },
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_reordered_calls';"
-        },
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_join_calls';"
-        },
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_join_bound_calls';"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT * FROM UNNEST(ARRAY[1, 2, 3]);"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT * FROM UNNEST([1, 2, 3]::INT ARRAY);"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT i FROM UNNEST(ARRAY[1, 2, 3]) AS tbl(i);"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT i FROM UNNEST(ARRAY[NULL, 'hello', 'world', 'bleorkbaejkoreijgaiorjgare']) AS tbl(i);"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT i FROM UNNEST([[1, 2], [3, 4], NULL, [4, 5, 6, 7]]) AS tbl(i);"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT i FROM UNNEST([{'a': [1, 2, 3], 'b': [4, 5, 6]}, {'a': [4, 5], 'b': [7, 8, 9, 10]}]) AS tbl(i);"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT COUNT(*) FROM UNNEST((SELECT LIST(range) FROM range(4000))) AS tbl(i);"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT i FROM UNNEST(NULL::INT[]) AS tbl(i);"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT i FROM UNNEST([]::INT[]) AS tbl(i);"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT * FROM UNNEST((SELECT ARRAY[1,2,3] UNION ALL SELECT ARRAY[1,2,3]));"
-        }
-      ]
-    },
-    {
       "feature": "aggregate statistics: regr family",
       "casesUnlocked": 46,
       "files": [
@@ -2535,6 +2188,182 @@
         {
           "file": "test_regression.test",
           "sql": "select regr_intercept(v, v2) from aggr;"
+        }
+      ]
+    },
+    {
+      "feature": "table function in FROM: test_all_types()",
+      "casesUnlocked": 41,
+      "files": [
+        "hex_bignum.test",
+        "test_bignum_boundaries.test",
+        "test_bignum_not_cast.test",
+        "test_bignum_sum.test"
+      ],
+      "cases": [
+        {
+          "file": "hex_bignum.test",
+          "sql": "SELECT to_hex(min(bignum)), to_hex(max(bignum)) FROM test_all_types()"
+        },
+        {
+          "file": "hex_bignum.test",
+          "sql": "SELECT to_binary(min(bignum)), to_binary(max(bignum)) FROM test_all_types()"
+        },
+        {
+          "file": "test_bignum_boundaries.test",
+          "sql": "select tinyint::varchar::bignum = tinyint::bignum, smallint::varchar::bignum = smallint::bignum, int::varchar::bignum = int::bignum, bigint::varchar::bignum = bigint::bignum, hugeint::varchar::bignum = hugeint::bignum, uhugeint::varchar::bignum = uhugeint::bignum, utinyint::varchar::bignum = utinyint::bignum, usmallint::varchar::bignum = usmallint::bignum, uint::varchar::bignum = uint::bignum, ubigint::varchar::bignum = ubigint::bignum FROM test_all_types() where tinyint is not null;"
+        },
+        {
+          "file": "test_bignum_boundaries.test",
+          "sql": "select tinyint::varchar = tinyint::bignum::varchar , smallint::varchar = smallint::bignum::varchar , int::varchar = int::bignum::varchar , bigint::varchar = bigint::bignum::varchar , hugeint::varchar = hugeint::bignum::varchar , uhugeint::varchar = uhugeint::bignum::varchar , utinyint::varchar = utinyint::bignum::varchar , usmallint::varchar = usmallint::bignum::varchar , uint::varchar = uint::bignum::varchar , ubigint::varchar::bignum = ubigint::bignum::varchar FROM test_all_types() where tinyint is not null;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select bool::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select time::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select timestamp_s::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select timestamp_ms::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select timestamp_ns::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select time_tz::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select timestamp_tz::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select dec_4_1::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select dec_9_4::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select dec_18_6::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select dec38_10::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select uuid::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select interval::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select blob::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select bit::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select int_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select double_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select date_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select timestamp_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select timestamptz_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select varchar_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select nested_int_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select struct::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select struct_of_arrays::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select array_of_structs::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select map::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select fixed_int_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select fixed_varchar_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select fixed_nested_int_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select fixed_nested_varchar_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select fixed_struct_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select struct_of_fixed_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select fixed_array_of_int_list::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select list_of_fixed_int_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_sum.test",
+          "sql": "select bignum + '-1'::bignum from test_all_types(use_large_bignum = true) limit 1"
+        },
+        {
+          "file": "test_bignum_sum.test",
+          "sql": "select bignum + '1'::bignum from test_all_types(use_large_bignum = true) limit 1 offset 1"
+        },
+        {
+          "file": "test_bignum_sum.test",
+          "sql": "create table bignum_underflow as select bignum from test_all_types(use_large_bignum = true) limit 1"
         }
       ]
     },
@@ -3945,6 +3774,82 @@
       ]
     },
     {
+      "feature": "scalar subquery",
+      "casesUnlocked": 15,
+      "files": [
+        "limit_invalid_index_value.test",
+        "limit_parameter.test",
+        "negative_offset.test",
+        "test_decimal_ops.test",
+        "test_interval_no_normalize_dedup.test",
+        "test_kahan_combine.test",
+        "test_null_if.test",
+        "unnest_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "limit_invalid_index_value.test",
+          "sql": "SELECT * FROM range(5) LIMIT (SELECT 18446744073709551615);"
+        },
+        {
+          "file": "limit_invalid_index_value.test",
+          "sql": "SELECT * FROM range(5) OFFSET (SELECT 18446744073709551615);"
+        },
+        {
+          "file": "limit_invalid_index_value.test",
+          "sql": "SELECT * FROM range(5) ORDER BY 1 LIMIT 2 OFFSET (SELECT 18446744073709551615);"
+        },
+        {
+          "file": "limit_invalid_index_value.test",
+          "sql": "SELECT * FROM range(5) LIMIT (SELECT 9223372036854775807::UBIGINT + 1);"
+        },
+        {
+          "file": "limit_invalid_index_value.test",
+          "sql": "SELECT * FROM range(5) LIMIT (SELECT 2) OFFSET (SELECT 1);"
+        },
+        {
+          "file": "limit_parameter.test",
+          "sql": "SELECT * FROM generate_series(0, 10000, 1) tbl(i) ORDER BY i DESC LIMIT (SELECT k FROM integers)"
+        },
+        {
+          "file": "limit_parameter.test",
+          "sql": "SELECT * FROM generate_series(0, 10000, 1) tbl(i) ORDER BY i DESC LIMIT (SELECT k FROM strings)"
+        },
+        {
+          "file": "negative_offset.test",
+          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT (SELECT k FROM integers);"
+        },
+        {
+          "file": "negative_offset.test",
+          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT 1 OFFSET (SELECT k FROM integers);"
+        },
+        {
+          "file": "test_decimal_ops.test",
+          "sql": "SELECT (SELECT '1.0'::DECIMAL(2,1));"
+        },
+        {
+          "file": "test_interval_no_normalize_dedup.test",
+          "sql": "SELECT (SELECT d + INTERVAL 1 MONTH FROM t), (SELECT d + INTERVAL 30 DAY FROM t);"
+        },
+        {
+          "file": "test_kahan_combine.test",
+          "sql": "SELECT printf('%.17g', finalize(combine(   (SELECT fsum(x) EXPORT_STATE FROM doubles),   (SELECT fsum(x) EXPORT_STATE FROM doubles WHERE false)))),  printf('%.17g', finalize(combine(   (SELECT favg(x) EXPORT_STATE FROM doubles),   (SELECT favg(x) EXPORT_STATE FROM doubles WHERE false))));"
+        },
+        {
+          "file": "test_null_if.test",
+          "sql": "SELECT NULLIF(NULLIF ((SELECT a FROM test LIMIT 1 offset 1), a), b) FROM test2"
+        },
+        {
+          "file": "unnest_table_function.test",
+          "sql": "SELECT COUNT(*) FROM UNNEST((SELECT LIST(range) FROM range(4000))) AS tbl(i);"
+        },
+        {
+          "file": "unnest_table_function.test",
+          "sql": "SELECT * FROM UNNEST((SELECT ARRAY[1,2,3] UNION ALL SELECT ARRAY[1,2,3]));"
+        }
+      ]
+    },
+    {
       "feature": "parse: expected NULL",
       "casesUnlocked": 14,
       "files": [
@@ -4067,6 +3972,68 @@
         {
           "file": "test_stddev.test",
           "sql": "select var_pop(a) from (values (1.0/0.0), (2.0)) tbl(a)"
+        }
+      ]
+    },
+    {
+      "feature": "table function in FROM: test_vector_types()",
+      "casesUnlocked": 13,
+      "files": [
+        "test_bignum_subtract.test",
+        "test_count_all_types.test"
+      ],
+      "cases": [
+        {
+          "file": "test_bignum_subtract.test",
+          "sql": "SELECT \"-\"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)"
+        },
+        {
+          "file": "test_count_all_types.test",
+          "sql": "SELECT COUNT(n) FROM test_vector_types(NULL::INT, all_flat=false) t(n);"
+        },
+        {
+          "file": "test_count_all_types.test",
+          "sql": "SELECT list_aggr(n, 'count') FROM test_vector_types(NULL::INT[], all_flat=false) t(n);"
+        },
+        {
+          "file": "test_count_all_types.test",
+          "sql": "SELECT COUNT(n) FROM test_vector_types(NULL::VARCHAR, all_flat=false) t(n);"
+        },
+        {
+          "file": "test_count_all_types.test",
+          "sql": "SELECT COUNT(DISTINCT n) FROM test_vector_types(NULL::INT, all_flat=false) t(n);"
+        },
+        {
+          "file": "test_count_all_types.test",
+          "sql": "SELECT COUNT(DISTINCT n) FROM test_vector_types(NULL::VARCHAR, all_flat=false) t(n);"
+        },
+        {
+          "file": "test_count_all_types.test",
+          "sql": "SELECT n, COUNT(n) FROM test_vector_types(NULL::INT, all_flat=false) t(n) GROUP BY n ORDER BY ALL;"
+        },
+        {
+          "file": "test_count_all_types.test",
+          "sql": "SELECT COUNT(n) FROM test_vector_types(NULL::INT, all_flat=true) t(n);"
+        },
+        {
+          "file": "test_count_all_types.test",
+          "sql": "SELECT list_aggr(n, 'count') FROM test_vector_types(NULL::INT[], all_flat=true) t(n);"
+        },
+        {
+          "file": "test_count_all_types.test",
+          "sql": "SELECT COUNT(n) FROM test_vector_types(NULL::VARCHAR, all_flat=true) t(n);"
+        },
+        {
+          "file": "test_count_all_types.test",
+          "sql": "SELECT COUNT(DISTINCT n) FROM test_vector_types(NULL::INT, all_flat=true) t(n);"
+        },
+        {
+          "file": "test_count_all_types.test",
+          "sql": "SELECT COUNT(DISTINCT n) FROM test_vector_types(NULL::VARCHAR, all_flat=true) t(n);"
+        },
+        {
+          "file": "test_count_all_types.test",
+          "sql": "SELECT n, COUNT(n) FROM test_vector_types(NULL::INT, all_flat=true) t(n) GROUP BY n ORDER BY ALL;"
         }
       ]
     },
@@ -4327,55 +4294,6 @@
         {
           "file": "test_limit_parameter.test",
           "sql": "PREPARE v1 AS SELECT 'Test' LIMIT ?"
-        }
-      ]
-    },
-    {
-      "feature": "scalar subquery",
-      "casesUnlocked": 9,
-      "files": [
-        "limit_invalid_index_value.test",
-        "test_decimal_ops.test",
-        "test_interval_no_normalize_dedup.test",
-        "test_kahan_combine.test",
-        "test_null_if.test"
-      ],
-      "cases": [
-        {
-          "file": "limit_invalid_index_value.test",
-          "sql": "SELECT * FROM range(5) LIMIT (SELECT 18446744073709551615);"
-        },
-        {
-          "file": "limit_invalid_index_value.test",
-          "sql": "SELECT * FROM range(5) OFFSET (SELECT 18446744073709551615);"
-        },
-        {
-          "file": "limit_invalid_index_value.test",
-          "sql": "SELECT * FROM range(5) ORDER BY 1 LIMIT 2 OFFSET (SELECT 18446744073709551615);"
-        },
-        {
-          "file": "limit_invalid_index_value.test",
-          "sql": "SELECT * FROM range(5) LIMIT (SELECT 9223372036854775807::UBIGINT + 1);"
-        },
-        {
-          "file": "limit_invalid_index_value.test",
-          "sql": "SELECT * FROM range(5) LIMIT (SELECT 2) OFFSET (SELECT 1);"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT (SELECT '1.0'::DECIMAL(2,1));"
-        },
-        {
-          "file": "test_interval_no_normalize_dedup.test",
-          "sql": "SELECT (SELECT d + INTERVAL 1 MONTH FROM t), (SELECT d + INTERVAL 30 DAY FROM t);"
-        },
-        {
-          "file": "test_kahan_combine.test",
-          "sql": "SELECT printf('%.17g', finalize(combine(   (SELECT fsum(x) EXPORT_STATE FROM doubles),   (SELECT fsum(x) EXPORT_STATE FROM doubles WHERE false)))),  printf('%.17g', finalize(combine(   (SELECT favg(x) EXPORT_STATE FROM doubles),   (SELECT favg(x) EXPORT_STATE FROM doubles WHERE false))));"
-        },
-        {
-          "file": "test_null_if.test",
-          "sql": "SELECT NULLIF(NULLIF ((SELECT a FROM test LIMIT 1 offset 1), a), b) FROM test2"
         }
       ]
     },
@@ -5097,6 +5015,31 @@
         {
           "file": "regex_extract_all_struct.test",
           "sql": "SELECT regexp_extract_all('AbCdEfCg', '([[:lower:]]+)C([[:lower:]]+)', ['g1','g2']) AS res;"
+        }
+      ]
+    },
+    {
+      "feature": "table function in FROM: duckdb_sequences()",
+      "casesUnlocked": 4,
+      "files": [
+        "transitive_filter_bounds.test"
+      ],
+      "cases": [
+        {
+          "file": "transitive_filter_bounds.test",
+          "sql": "SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_calls';"
+        },
+        {
+          "file": "transitive_filter_bounds.test",
+          "sql": "SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_reordered_calls';"
+        },
+        {
+          "file": "transitive_filter_bounds.test",
+          "sql": "SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_join_calls';"
+        },
+        {
+          "file": "transitive_filter_bounds.test",
+          "sql": "SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_join_bound_calls';"
         }
       ]
     },
@@ -5983,6 +5926,19 @@
         {
           "file": "test_lambda_with_struct_aliases.test",
           "sql": "ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));"
+        }
+      ]
+    },
+    {
+      "feature": "table function in FROM: repeat()",
+      "casesUnlocked": 1,
+      "files": [
+        "array_to_string.test"
+      ],
+      "cases": [
+        {
+          "file": "array_to_string.test",
+          "sql": "SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 5) t(k)"
         }
       ]
     },

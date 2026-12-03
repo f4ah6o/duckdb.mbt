@@ -539,6 +539,36 @@ pub(all) enum FromSource {
     as_name~ : String?,
     column_names~ : Array[String],
   )
+  /// A generated `generate_series(start, stop[, step])` source.
+  ///
+  /// Separate from `RangeRef` only in the default column name and in the END rule: `range`
+  /// excludes `stop` while `generate_series` includes it. DuckDB 2.0.1 folds the whole
+  /// inclusive sequence into a row count here, so the source carries `start`, `step` and the
+  /// exact count and streams rows exactly like `range` does (a LIMIT or `count(*)` never
+  /// materialises; a blocking operator still hits the same named bound).
+  GenerateSeriesRef(
+    start~ : Int64,
+    step~ : Int64,
+    count~ : Int32,
+    as_name~ : String?,
+    column_names~ : Array[String],
+  )
+  /// A FROM-clause table function this engine builds as a row producer: `UNNEST(expr)` and
+  /// `histogram_values(tbl, expr [, named arguments])`.
+  ///
+  /// The call is kept as its own node rather than desugared at parse time because the
+  /// planner is where a table function's exact row set is decided: `UNNEST` expands the
+  /// evaluated list, `histogram_values` reads one column of a stored table and runs the
+  /// ported `equi_width_bins`. A function this engine has no exact definition for is refused
+  /// BY NAME in `table_fn_relation` instead of being reported as generic trailing input, so
+  /// the report keeps naming the missing row producer rather than the parser's surprise.
+  TableFnRef(
+    name~ : String,
+    args~ : Array[Expr],
+    named~ : Array[(String, Expr)],
+    as_name~ : String?,
+    column_names~ : Array[String],
+  )
   /// A derived table: `( SELECT ... ) [AS] alias [(column, ...)]`.
   ///
   /// The inner query is planned and executed once, and its relation is exposed to the outer

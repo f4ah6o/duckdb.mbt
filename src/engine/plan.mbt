@@ -1239,9 +1239,37 @@ pub fn build_plan_source(
           step,
           count,
           name: range_column_name(as_name, column_names),
+          base: "range",
         }),
         star_origins_for_width(1, as_name),
       )
+    // `generate_series` is the INCLUSIVE sibling of `range`, and DuckDB folds it into the same
+    // count-and-stream shape: the parser computed the inclusive row count, and the scan
+    // generates only the prefix the consumer asks for. The default column name differs
+    // (`generate_series`), which is why the AST keeps the two nodes apart.
+    Some(GenerateSeriesRef(start~, step~, count~, as_name~, column_names~)) =>
+      (
+        SourceRange({
+          start,
+          step,
+          count,
+          name: table_fn_column_name("generate_series", as_name, column_names),
+          base: "generate_series",
+        }),
+        star_origins_for_width(1, as_name),
+      )
+    // A table function with a row producer. The relation is built here, from the call and the
+    // catalog, so the rest of the plan reads it like any other materialised source; a function
+    // without an exact definition is refused by name inside `table_fn_relation`.
+    Some(TableFnRef(name~, args~, named~, as_name~, column_names~)) => {
+      let relation = table_fn_relation(
+        db, name, args, named, as_name, column_names,
+      )
+      (
+        SourceRelation(relation),
+        star_origins_for_width(relation.names.length(), as_name),
+      )
+    }
     // A derived table is computed once, here, and the rest of the plan reads it like any other
     // materialised relation. It cannot be correlated: the inner query is planned against its own
     // FROM clause only, so an outer column is an unknown column rather than an error discovered
@@ -1422,6 +1450,7 @@ pub fn materialise_source(
         step: source.step,
         count,
         name: source.name,
+        base: source.base,
       })
     }
   }

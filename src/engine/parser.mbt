@@ -1032,18 +1032,16 @@ fn parse_from_item(p : Parser) -> FromSource {
             if p.at_kind(LParen) {
               if name.to_lower() == "range" {
                 parse_range_ref(p)
+              } else if name.to_lower() == "generate_series" {
+                parse_generate_series_ref(p)
               } else {
                 // Every other table function in FROM position. `UNNEST`, `generate_series`,
                 // `test_all_types()` and the rest are real FROM sources with their own row shapes,
                 // not tables, so leaving the parenthesis as trailing input would report one missing
-                // feature as a dozen unrelated syntax errors.
-                p.fail(
-                  EngineError::NotSupported(
-                    feature="table function in FROM",
-                    detail="only range(start, stop[, step]) is a FROM source here; every other table function needs its own row producer",
-                  ),
-                )
-                TableRef(name~, as_name=None)
+                // feature as a dozen unrelated syntax errors. The CALL is parsed here and the
+                // row producer is decided in the planner, where a function this engine cannot
+                // reproduce exactly is refused by name.
+                parse_table_fn_ref(p, name)
               }
             } else {
               let as_name = parse_from_alias(p)
@@ -1271,65 +1269,86 @@ fn parse_insert(p : Parser) -> Statement {
 ///|
 fn parse_type(p : Parser) -> LogicalType {
   let mut logical_type = parse_base_type(p)
-  // DuckDB spells a list type with a suffix: `INTEGER[]`, `DECIMAL(2,1)[]`, `INTEGER[][]`. Only
-  // the suffix form is parsed; the `LIST(...)` alias is a separate spelling that no query in the
-  // corpus uses, and guessing it would add a second grammar for one type.
-  while !p.failed() && p.at_kind(LBracket) {
-    ignore(p.bump())
-    // "[]" is a LIST and "[n]" a FIXED-SIZE ARRAY. The size is a positive integer literal: the
-    // oracle rejects 0 with a Binder error ("ARRAY type size must be at least 1") and a negative
-    // size with a parse error, so 0 keeps the Binder category here and a non-literal stays a
-    // parse error.
-    let size = match p.peek().kind {
-      Number(text) => {
-        ignore(p.bump())
-        let parsed : Int64? = Some(@str.parse_int64(text)) catch { _ => None }
-        match parsed {
-          Some(value) =>
-            if value < 1L {
-              p.fail(
-                EngineError::Binder(
-                  message="ARRAY type size must be at least 1",
-                ),
-              )
-              None
-            } else if value > 2147483647L {
-              p.fail(
-                EngineError::parse_at(
-                  "Array size is too large",
-                  p.peek().offset,
-                ),
-              )
-              None
-            } else {
-              Some(value.to_int())
-            }
-          None => {
-            p.fail(
-              EngineError::parse_at(
-                "expected a numeric array size",
-                p.peek().offset,
-              ),
-            )
-            None
-          }
-        }
-      }
-      RBracket => None
-      _ => {
-        p.fail(
-          EngineError::parse_at("expected an array size or ]", p.peek().offset),
-        )
+  // DuckDB spells a list type with a suffix: `INTEGER[]`, `DECIMAL(2,1)[]`, `INTEGER[][]`, and
+  // the keyword form `INTEGER ARRAY`. The keyword and a bracket size form ONE modifier: measured
+  // on 2.0.1, `INTEGER ARRAY[3]` is INTEGER[3] rather than INTEGER[][3], while
+  // `INTEGER[2] ARRAY[3]` is INTEGER[2][3]. Each modifier therefore wraps the type built so far.
+  // The `LIST(...)` alias is a separate spelling no query in the corpus uses, and guessing it
+  // would add a second grammar for one type.
+  let mut more = true
+  while more && !p.failed() {
+    let size : Int32? = if p.at_kind(LBracket) {
+      parse_array_size(p)
+    } else if p.at_keyword("array") {
+      ignore(p.bump())
+      // A bare `ARRAY` is the LIST form; `ARRAY[n]` is the fixed-size form of the same modifier.
+      if p.at_kind(LBracket) {
+        parse_array_size(p)
+      } else {
         None
       }
+    } else {
+      more = false
+      None
     }
-    p.expect_kind(RBracket, "]")
-    logical_type = match size {
-      Some(count) => LogicalType::Array(logical_type, count)
-      None => LogicalType::List(logical_type)
+    if more {
+      logical_type = match size {
+        Some(count) => LogicalType::Array(logical_type, count)
+        None => LogicalType::List(logical_type)
+      }
     }
   }
   logical_type
+}
+
+///|
+/// Parse one `[...]` array modifier, returning its size (`None` for the LIST spelling `[]`).
+///
+/// The size is a positive integer literal: the oracle rejects 0 with a Binder error ("ARRAY type
+/// size must be at least 1") and a negative size with a parse error, so 0 keeps the Binder
+/// category here and a non-literal stays a parse error.
+fn parse_array_size(p : Parser) -> Int32? {
+  ignore(p.bump())
+  let size = match p.peek().kind {
+    Number(text) => {
+      ignore(p.bump())
+      let parsed : Int64? = Some(@str.parse_int64(text)) catch { _ => None }
+      match parsed {
+        Some(value) =>
+          if value < 1L {
+            p.fail(
+              EngineError::Binder(message="ARRAY type size must be at least 1"),
+            )
+            None
+          } else if value > 2147483647L {
+            p.fail(
+              EngineError::parse_at("Array size is too large", p.peek().offset),
+            )
+            None
+          } else {
+            Some(value.to_int())
+          }
+        None => {
+          p.fail(
+            EngineError::parse_at(
+              "expected a numeric array size",
+              p.peek().offset,
+            ),
+          )
+          None
+        }
+      }
+    }
+    RBracket => None
+    _ => {
+      p.fail(
+        EngineError::parse_at("expected an array size or ]", p.peek().offset),
+      )
+      None
+    }
+  }
+  p.expect_kind(RBracket, "]")
+  size
 }
 
 ///|
@@ -3882,6 +3901,149 @@ fn range_count(start : Int64, stop : Int64, step : Int64) -> @big.BigInt {
   }
   let one = @big.BigInt::from_int64(1L)
   distance.add(stride.sub(one)).div(stride)
+}
+
+///|
+/// Parse a table function call in FROM position: `name(args...) [AS alias] [(column, ...)]`.
+///
+/// Only the CALL is parsed here. Whether this engine has a row producer for the function, and
+/// what exactly it produces, is decided in `table_fn_relation`, so an unimplemented function is
+/// refused BY NAME in the planner instead of being reported as a syntax error at the
+/// parenthesis.
+fn parse_table_fn_ref(p : Parser, name : String) -> FromSource {
+  let (args, named) = parse_table_fn_args(p)
+  let as_name = parse_from_alias(p)
+  let column_names = parse_optional_column_list(p)
+  TableFnRef(name=name.to_lower(), args~, named~, as_name~, column_names~)
+}
+
+///|
+/// Parse the parenthesised argument list of a table function, splitting positional from named
+/// (`bin_count := 2`) arguments.
+///
+/// Named arguments are kept in the AST rather than dropped: a function that does not accept one
+/// must refuse it (DuckDB answers a Binder error), and silently ignoring it would answer a
+/// different question than the one asked.
+fn parse_table_fn_args(p : Parser) -> (Array[Expr], Array[(String, Expr)]) {
+  ignore(p.bump())
+  let args : Array[Expr] = []
+  let named : Array[(String, Expr)] = []
+  while !p.failed() && !p.at_kind(RParen) {
+    // DuckDB keeps `:=` as one token. The other spelling `=>` is not tokenized here, so it
+    // stays a parse error rather than being silently read as a comparison.
+    let mut parsed_named = false
+    match p.peek().kind {
+      Ident(label) =>
+        if p.peek_at(1).kind is ColonEq {
+          ignore(p.bump())
+          ignore(p.bump())
+          let value = parse_expr(p)
+          named.push((label.to_lower(), value))
+          parsed_named = true
+        }
+      _ => ()
+    }
+    if !parsed_named {
+      args.push(parse_expr(p))
+    }
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  (args, named)
+}
+
+///|
+/// Parse `generate_series(stop)`, `(start, stop)` or `(start, stop, step)` with integer
+/// arguments, folded into the same streaming row-count source `range` uses.
+///
+/// The oracle (2.0.1) resolves the integer overloads as `generate_series(stop BIGINT)`,
+/// `(start BIGINT, stop BIGINT)` and `(start BIGINT, stop BIGINT, step BIGINT)`, answers
+/// BIGINT and INCLUDES `stop`. The TIMESTAMP overloads need a calendar increment this engine
+/// does not implement, so they are refused by name rather than guessed at.
+fn parse_generate_series_ref(p : Parser) -> FromSource {
+  let (args, named) = parse_table_fn_args(p)
+  let as_name = parse_from_alias(p)
+  let column_names = parse_optional_column_list(p)
+  if named.length() > 0 {
+    p.fail(
+      EngineError::Binder(message="generate_series() takes no named arguments"),
+    )
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  let ints : Array[Int64] = []
+  for arg in args {
+    match folded_int_literal(arg) {
+      Some(value) => ints.push(value)
+      None =>
+        p.fail(
+          EngineError::NotSupported(
+            feature="table function in FROM: generate_series()",
+            detail="the integer overloads take constant integer arguments; the TIMESTAMP overloads with an INTERVAL step need calendar increment arithmetic this engine does not implement",
+          ),
+        )
+    }
+  }
+  if p.failed() {
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  if ints.length() == 0 || ints.length() > 3 {
+    p.fail(
+      EngineError::parse_at(
+        "generate_series() takes one to three arguments: generate_series(stop), (start, stop) or (start, stop, step)",
+        p.peek().offset,
+      ),
+    )
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  let start = if ints.length() >= 2 { ints[0] } else { 0L }
+  let stop = if ints.length() == 1 { ints[0] } else { ints[1] }
+  let step = if ints.length() >= 3 { ints[2] } else { 1L }
+  if step == 0L {
+    // Measured on 2.0.1: every integer step of zero is a BINDER error, not a missing feature,
+    // so a `statement error` step gets the rejection it asks for.
+    p.fail(EngineError::Binder(message="interval cannot be 0!"))
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  let count = generate_series_count(start, stop, step)
+  if count.compare(@big.BigInt::from_int64(2147483647L)) > 0 {
+    p.fail(
+      EngineError::NotSupported(
+        feature="table function in FROM: generate_series()",
+        detail="a series of more than 2147483647 rows exceeds the engine 32-bit row counter",
+      ),
+    )
+  }
+  GenerateSeriesRef(
+    start~,
+    step~,
+    count=count.to_int(),
+    as_name~,
+    column_names~,
+  )
+}
+
+///|
+/// How many rows `generate_series(start, stop, step)` yields, computed exactly.
+///
+/// Unlike `range`, `stop` is INCLUDED (measured on 2.0.1): the count is
+/// `floor(|stop - start| / |step|) + 1` when the direction matches, and zero when it does not.
+fn generate_series_count(
+  start : Int64,
+  stop : Int64,
+  step : Int64,
+) -> @big.BigInt {
+  let from = @big.BigInt::from_int64(start)
+  let to = @big.BigInt::from_int64(stop)
+  let stride = @big.BigInt::from_int64(step).abs()
+  let distance = if step > 0L { to.sub(from) } else { from.sub(to) }
+  let zero = @big.BigInt::from_int64(0L)
+  if distance.compare(zero) < 0 {
+    return zero
+  }
+  let one = @big.BigInt::from_int64(1L)
+  distance.div(stride).add(one)
 }
 
 ///|

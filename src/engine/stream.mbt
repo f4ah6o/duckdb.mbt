@@ -187,7 +187,14 @@ pub fn Database::stream(
       // scans, and computing the product once through the plan path returns exactly the rows
       // `execute` would return.
       let from_needs_plan = stmt.from is Some(SubqueryRef(..)) ||
-        stmt.from is Some(CrossRef(..))
+        stmt.from is Some(CrossRef(..)) ||
+        // A table function with a row producer is built by the planner: `UNNEST` expands a
+        // list and `histogram_values` reads a whole column, neither of which this pull-based
+        // path can scan. `generate_series` joins them because its rows are generated, not
+        // stored; computing the result once through the plan and emitting it in chunks
+        // returns exactly the rows `execute` would return.
+        stmt.from is Some(TableFnRef(..)) ||
+        stmt.from is Some(GenerateSeriesRef(..))
       // A window is blocking for the same reason ORDER BY is: a frame cannot be decided until
       // the window's ordering is known, which needs every row. Computing it once here and
       // emitting the result in chunks returns exactly the rows `execute` would return.
@@ -214,6 +221,9 @@ pub fn Database::stream(
         Some(TableRef(name~, ..)) => name
         // Never read: a derived table forces `blocking` above, so the result is already computed.
         Some(SubqueryRef(..)) => ""
+        // Never read for the same reason: both force `blocking` above.
+        Some(TableFnRef(..)) => ""
+        Some(GenerateSeriesRef(..)) => ""
         // Never read for the same reason: a cross join is computed through the plan path above.
         Some(CrossRef(..)) => ""
         Some(ValuesRef(..)) =>
