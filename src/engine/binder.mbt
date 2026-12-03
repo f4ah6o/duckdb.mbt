@@ -365,6 +365,15 @@ fn bind_higher_order_list(
       detail="the body is evaluated once per list element, and this engine's aggregates run in the query's aggregate operator, which has no per-element entry point",
     )
   }
+  // `unnest` in a lambda body is DuckDB's Binder Error ("UNNEST in lambda expressions is not
+  // supported"): the body produces one value per element, and a row expansion there would
+  // change the number of elements. Refused by name rather than left to the per-element
+  // evaluator, which has no rows to expand.
+  if contains_unnest(body_expr) {
+    raise EngineError::Binder(
+      message="UNNEST in lambda expressions is not supported",
+    )
+  }
   let initial : BoundExpr? = if is_reduce && args.length() == 3 {
     Some(bind_expr(schema, args[2]))
   } else {
@@ -1141,6 +1150,7 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         BSequenceCurrent(sequence, BigInt)
       }
     Unnest(operand~, recursive~, max_depth~) => {
+      reject_nested_unnest(operand)
       let inner = bind_expr(schema, operand)
       let operand_type = inner.bound_type()
       // A STRUCT operand expands into COLUMNS, not rows: the select-list rewrite
@@ -1611,6 +1621,25 @@ fn list_element_type(
   // (`duckdb_float_string`), so a FLOAT element prints its own round-trip text (`[0.9]`, not
   // `[0.8999999761581421]`) and the refusal this replaced would only hide a working rule.
   found
+}
+
+///|
+/// Refuse one `UNNEST` used as the argument of another, with DuckDB's own message.
+///
+/// DuckDB 2.0.1 raises a Binder Error here: `UNNEST(UNNEST([[1, 2, 3]]))` is "Nested UNNEST
+/// calls are not supported - use UNNEST(x, recursive := true) to unnest multiple levels", and
+/// `UNNEST(reverse(UNNEST(l)))` is refused the same way because the inner call sits anywhere in
+/// the outer operand. This is a rejection, not a missing feature: DuckDB has no query whose
+/// answer is a nested UNNEST, so the recursive form is the supported spelling.
+///
+/// It is checked before the operand is bound, and on the reference route too, so both routes
+/// reject the shape with the same category.
+fn reject_nested_unnest(operand : Expr) -> Unit raise EngineError {
+  if contains_unnest(operand) {
+    raise EngineError::Binder(
+      message="Nested UNNEST calls are not supported - use UNNEST(x, recursive := true) to unnest multiple levels",
+    )
+  }
 }
 
 ///|
@@ -2862,8 +2891,8 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       )
     BUnnest(_, _, _) =>
       raise EngineError::NotSupported(
-        feature="unnest outside a top-level select-list item",
-        detail="unnest changes the NUMBER of result rows, so it is implemented only as a select-list item of its own; DuckDB refuses it anywhere else too, and this engine refuses it rather than expanding rows in a predicate or an expression",
+        feature="unnest outside the select list",
+        detail="unnest changes the NUMBER of result rows, so it is implemented only inside a select-list expression, where the projection expands rows; a predicate or an aggregate argument needs one value per row, and DuckDB rejects `unnest` there too",
       )
   }
 }

@@ -91,17 +91,59 @@ test "unnest: stored list columns expand per row" {
 }
 
 ///|
-/// `unnest` is only legal as a top-level select-list item: it changes the row count, so using it
-/// inside an expression is refused by name on both routes instead of expanding rows in place.
-test "unnest: outside a top-level select item is refused by name" {
+/// `unnest` may sit inside an enclosing select-list expression. DuckDB expands the row-producing
+/// call first and applies the enclosing expression to each expanded row, so every value below is
+/// oracle-checked on 2.0.1 and must agree on both routes.
+test "unnest: inside an enclosing select-list expression" {
+  let db = Database::new()
+  let queries : Array[String] = [
+    "select unnest([1, 2]) + 1", "select trim(unnest([' a ', 'b '])) as tag order by tag",
+    // Every call in the item list joins the same expansion, so two calls in one expression ZIP
+    // exactly as two select-list items do.
+     "select unnest([1, 2]) + unnest([10, 20])", "select unnest([1, 2, 3]) + unnest([10, 20])",
+    "select unnest([1, 2]) as a, trim(unnest(['x'])) as b",
+    // A NULL or an empty list still contributes no row of its own inside an expression.
+     "select trim(unnest(null))", "select trim(unnest([]))",
+    // The enclosing expression may also read an ordinary input column.
+     "select unnest([1, 2]) + i from (select 10 as i) t",
+    // The recursive form is allowed inside the expression too.
+     "select trim(unnest([[' a '], [' b ']], recursive := true))",
+  ]
+  let expected : Array[String] = [
+    "2\n3", "a\nb", "11\n22", "11\n22\nNULL", "1 | x\n2 | NULL", "(no rows)", "(no rows)",
+    "11\n12", "a\nb",
+  ]
+  for i = 0; i < queries.length(); i = i + 1 {
+    let sql = queries[i]
+    inspect(unnest_run(db, sql), content=expected[i])
+    inspect(unnest_reference(db, sql), content=expected[i])
+  }
+}
+
+///|
+/// `UNNEST(UNNEST(...))` is DuckDB's Binder rejection, not a shape to invent an answer for: the
+/// recursive form is the supported spelling. Both routes must reject it, because the SLT corpus
+/// records `statement error` for it.
+test "unnest: nested UNNEST calls are a binder rejection" {
   let db = Database::new()
   for
     sql in [
-      "select unnest([1, 2]) + 1", "select unnest([1, 2]) where unnest([true, false])",
+      "select unnest(unnest([[1, 2, 3]]))", "select unnest(reverse(unnest([[1, 2], [3]])))",
+      "select list_transform([1, 2], lambda x: unnest([x]))",
     ] {
-    inspect(unnest_run(db, sql), content="ERROR[not_supported]")
-    inspect(unnest_reference(db, sql), content="ERROR[not_supported]")
+    inspect(unnest_run(db, sql), content="ERROR[binder]")
+    inspect(unnest_reference(db, sql), content="ERROR[binder]")
   }
+}
+
+///|
+/// A row-changing call outside the select list (a WHERE predicate) is still refused by name on
+/// both routes, because the predicate needs one BOOLEAN per row.
+test "unnest: outside the select list is refused by name" {
+  let db = Database::new()
+  let sql = "select unnest([1, 2]) where unnest([true, false])"
+  inspect(unnest_run(db, sql), content="ERROR[not_supported]")
+  inspect(unnest_reference(db, sql), content="ERROR[not_supported]")
 }
 
 ///|

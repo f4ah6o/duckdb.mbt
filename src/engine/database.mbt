@@ -2596,22 +2596,86 @@ fn project_expanding(
 ) -> Relation raise EngineError {
   let items = expand_star_items(rel.names, rel.types, origins, items)
   let schema : Schema = { names: rel.names, types: rel.types, origins, }
+  // Every row-producing call in the select list, in first-appearance order and deduplicated.
+  // The deduplication is what makes `SELECT unnest(l), unnest(l)` expand ONCE: two columns for
+  // the same call would zip against each other, which is a different (and wrong) row count.
+  let unnests : Array[Expr] = []
+  let expands_item : Array[Bool] = []
+  for item in items {
+    match item {
+      Star | StarExpr(..) => expands_item.push(false)
+      Item(expr~, ..) => {
+        expands_item.push(contains_unnest(expr))
+        collect_unnest_exprs(expr, unnests)
+      }
+    }
+  }
+  if unnests.length() == 0 {
+    // Only reachable when the walker skipped the call (an `unnest` in a lambda body belongs to
+    // the higher-order call). Evaluating the list unchanged lets the binder refuse it by name
+    // instead of this route inventing an empty result.
+    return project(rel, items, origins~)
+  }
+  // Evaluate each call's operand once over the INPUT rows, then index its list per output row.
+  // The calls are replaced by ordinary column references, which is the same rewrite the plan
+  // route applies to its bound expression, so the enclosing expression is evaluated on BOTH
+  // routes by the same machinery.
+  let bindings : Array[(Expr, String)] = []
+  let occurrences : Array[UnnestOccurrence] = []
+  for i = 0; i < unnests.length(); i = i + 1 {
+    match unnests[i] {
+      Unnest(operand~, recursive~, max_depth~) => {
+        reject_nested_unnest(operand)
+        let operand_type = infer_expr_type(rel, operand)
+        // A STRUCT operand expands COLUMNS, which is meaningful only as the root of a select
+        // item; the column rewrite above already handled that shape, so a struct reaching here
+        // is the shape DuckDB rejects with the binder's message. Kept in step with `bind_expr`.
+        if operand_type is Struct(_) {
+          raise EngineError::Binder(
+            message="UNNEST() on a struct column can only be applied as the root element of a SELECT expression",
+          )
+        }
+        let depth = unnest_expansion_depth(operand_type, recursive, max_depth)
+        bindings.push((unnests[i], grouped_internal_name("unnest_expr", i)))
+        occurrences.push({
+          column: eval_expr(rel, operand),
+          depth,
+          element_type: unnest_type_at_depth(operand_type, depth),
+        })
+      }
+      _ => ()
+    }
+  }
+  let map = unnest_row_map(occurrences, rel.row_count)
+  // The expanded relation the item expressions are evaluated against: the gathered input
+  // columns followed by one element column per call.
   let names : Array[String] = []
   let types : Array[LogicalType] = []
   let columns : Array[Column] = []
-  let expands : Array[Bool] = []
-  let depths : Array[Int32] = []
+  for c = 0; c < rel.names.length(); c = c + 1 {
+    names.push(rel.names[c])
+    types.push(rel.types[c])
+    columns.push(rel.columns[c].gather(map.source))
+  }
+  for k = 0; k < occurrences.length(); k = k + 1 {
+    names.push(grouped_internal_name("unnest_expr", k))
+    types.push(occurrences[k].element_type)
+    columns.push(unnest_occurrence_column(map, k, occurrences[k]))
+  }
+  let expanded : Relation = { names, types, columns, row_count: map.row_count, }
+  let out_names : Array[String] = []
+  let out_types : Array[LogicalType] = []
+  let out : Array[Column] = []
   let mut position = 0
   for item in items {
     match item {
       Star =>
         for c = 0; c < rel.names.length(); c = c + 1 {
           if !is_hidden_column(rel.names[c]) {
-            names.push(rel.names[c])
-            types.push(rel.types[c])
-            columns.push(rel.columns[c])
-            expands.push(false)
-            depths.push(1)
+            out_names.push(rel.names[c])
+            out_types.push(rel.types[c])
+            // A plain item repeats on every expanded row.
+            out.push(rel.columns[c].gather(map.source))
           }
         }
       StarExpr(..) =>
@@ -2623,126 +2687,34 @@ fn project_expanding(
           Some(value) => value
           None => default_output_name(expr, position)
         }
-        match expr {
-          Unnest(operand~, recursive~, max_depth~) => {
-            names.push(name)
-            let operand_type = infer_expr_type(rel, operand)
-            let depth = unnest_expansion_depth(
-              operand_type, recursive, max_depth,
-            )
-            types.push(unnest_type_at_depth(operand_type, depth))
-            columns.push(eval_expr(rel, operand))
-            expands.push(true)
-            depths.push(depth)
-          }
-          other => {
-            let column = eval_bound(rel, bind_expr(schema, other))
-            names.push(name)
-            types.push(column.logical_type)
-            columns.push(column)
-            expands.push(false)
-            depths.push(1)
+        let substituted = substitute_unnest_columns(expr, bindings)
+        let column = if expands_item[position] {
+          eval_expr(expanded, substituted)
+        } else {
+          // No call in this item: evaluate it over the INPUT and gather, so a volatile
+          // expression keeps its per-input-row meaning rather than running once per output row.
+          match expr {
+            Unnest(..) =>
+              raise EngineError::Internal(
+                message="an expanding item lost its unnest during collection",
+              )
+            other =>
+              eval_bound(rel, bind_expr(schema, other)).gather(map.source)
           }
         }
+        out_names.push(name)
+        out_types.push(column.logical_type)
+        out.push(column)
       }
     }
     position = position + 1
   }
-  // The output shape is decided in one pass over the input, then every output column is filled
-  // from it. A plain item is a typed gather of the rows it repeats on.
-  let mut deep : Int32 = -1
-  for c = 0; c < expands.length(); c = c + 1 {
-    if expands[c] && depths[c] > 1 {
-      if deep >= 0 {
-        raise EngineError::NotSupported(
-          feature="more than one recursive UNNEST in one select list",
-          detail="two recursive expansions would need a nesting order for their leaf groups; this engine expands one recursive UNNEST per projection",
-        )
-      }
-      deep = c
-    }
+  {
+    names: out_names,
+    types: out_types,
+    columns: out,
+    row_count: map.row_count,
   }
-  let source_of : Array[Int32] = []
-  let offsets : Array[Int32] = []
-  let deep_values : Array[Scalar] = []
-  let mut expanded = 0
-  for r = 0; r < rel.row_count; r = r + 1 {
-    if deep >= 0 {
-      let groups = unnest_leaf_groups(columns[deep].value_at(r), depths[deep])
-      for group in groups {
-        let mut count = group.length()
-        for c = 0; c < expands.length(); c = c + 1 {
-          if expands[c] && c != deep {
-            match columns[c].value_at(r) {
-              List(elements) =>
-                if elements.length() > count {
-                  count = elements.length()
-                }
-              _ => ()
-            }
-          }
-        }
-        for j = 0; j < count; j = j + 1 {
-          source_of.push(r)
-          offsets.push(j)
-          deep_values.push(
-            if j < group.length() {
-              group[j.to_int()]
-            } else {
-              Scalar::Null
-            },
-          )
-        }
-        expanded = expanded + count
-      }
-    } else {
-      let mut count = 0
-      for c = 0; c < expands.length(); c = c + 1 {
-        if expands[c] {
-          match columns[c].value_at(r) {
-            List(elements) =>
-              if elements.length() > count {
-                count = elements.length()
-              }
-            _ => ()
-          }
-        }
-      }
-      for j = 0; j < count; j = j + 1 {
-        source_of.push(r)
-        offsets.push(j)
-        deep_values.push(Scalar::Null)
-      }
-      expanded = expanded + count
-    }
-  }
-  let out : Array[Column] = []
-  for c = 0; c < expands.length(); c = c + 1 {
-    if !expands[c] {
-      out.push(columns[c].gather(source_of))
-    } else if c == deep {
-      out.push(column_from_scalars(types[c], deep_values))
-    } else {
-      let values : Array[Scalar] = []
-      for i = 0; i < expanded; i = i + 1 {
-        // A shorter list is padded with NULL, which is what makes two unnests zip.
-        let value = match columns[c].value_at(source_of[i]) {
-          List(elements) =>
-            if offsets[i] < elements.length() {
-              elements[offsets[i].to_int()]
-            } else {
-              Scalar::Null
-            }
-          // Cannot happen: `unnest_element_type` only accepts a LIST. Answering NULL keeps the
-          // renderer total without inventing a value.
-          _ => Scalar::Null
-        }
-        values.push(value)
-      }
-      out.push(column_from_scalars(types[c], values))
-    }
-  }
-  { names, types, columns: out, row_count: expanded, }
 }
 
 ///|
