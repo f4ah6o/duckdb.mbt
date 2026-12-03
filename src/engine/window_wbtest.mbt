@@ -879,3 +879,147 @@ test "window: approx_top_k validates k like the aggregate form" {
     }
   }
 }
+
+///|
+/// Window forms of four aggregates the engine already implements: any_value, stddev_pop,
+/// product and fsum.
+///
+/// The four queries at the top are the corpus statements, and the values are the corpus's own
+/// 2.0.1-recorded expectations. The extra cases pin the three frame shapes the corpus uses --
+/// whole partition, PARTITION BY, and ORDER BY with a ROWS BETWEEN frame -- with exact
+/// arithmetic (integers and exact squares), so no rounding rule is being guessed at.
+test "window: any_value, stddev_pop, product and fsum over frames" {
+  let db = window_fixture()
+  inspect(
+    window_run(
+      db, "SELECT ANY_VALUE(i) OVER (PARTITION BY i) AS a FROM generate_series(1, 5) t(i) ORDER BY ALL",
+    ),
+    content="1\n2\n3\n4\n5",
+  )
+  inspect(
+    window_run(db, "select stddev_pop(42) over () from range(3)"),
+    content=(
+      #|0
+      #|0
+      #|0
+    ),
+  )
+  inspect(
+    window_run(
+      db, "select product(i) over (partition by i%2) from (values (1), (2), (4), (NULL)) t(i)",
+    ),
+    content=(
+      #|1
+      #|8
+      #|8
+      #|NULL
+    ),
+  )
+  // ORDER BY plus an explicit whole-partition frame: every row reads the same rows, and fsum's
+  // compensation turns (1e16, 1, -1e16) into exactly 1 rather than 0 or 2e16.
+  inspect(
+    window_run(
+      db, "select i, fsum(x) over (order by i rows between unbounded preceding and unbounded following) from (values (0, 1e16), (1, 1.0), (2, -1e16)) t(i, x) order by i",
+    ),
+    content=(
+      #|0 | 1
+      #|1 | 1
+      #|2 | 1
+    ),
+  )
+  // A sliding ROWS frame, clipped at the partition's leading edge.
+  inspect(
+    window_run(
+      db, "select i, product(x) over (order by i rows between 1 preceding and current row) from (values (0, 2.0), (1, 3.0), (2, 4.0)) t(i, x) order by i",
+    ),
+    content=(
+      #|0 | 2
+      #|1 | 6
+      #|2 | 12
+    ),
+  )
+  inspect(
+    window_run(
+      db, "select i, fsum(x) over (order by i rows between 1 preceding and current row) from (values (0, 2.0), (1, 3.0), (2, 4.0)) t(i, x) order by i",
+    ),
+    content=(
+      #|0 | 2
+      #|1 | 5
+      #|2 | 7
+    ),
+  )
+  // An empty frame answers each aggregate's empty-set value: NULL for all four. The bounds
+  // `1 PRECEDING AND 2 PRECEDING` end before they start, which is empty for every row.
+  inspect(
+    window_run(
+      db, "select i, any_value(x) over (order by i rows between 1 preceding and 2 preceding), product(x) over (order by i rows between 1 preceding and 2 preceding), fsum(x) over (order by i rows between 1 preceding and 2 preceding), stddev_pop(x) over (order by i rows between 1 preceding and 2 preceding) from (values (0, 2), (1, 3)) t(i, x) order by i",
+    ),
+    content=(
+      #|0 | NULL | NULL | NULL | NULL
+      #|1 | NULL | NULL | NULL | NULL
+    ),
+  )
+  // PARTITION BY with exactly computable deviations: (10, 20) has mean 15 and population
+  // deviation 5; (5, 5) has deviation 0.
+  inspect(
+    window_run(
+      db, "select g, stddev_pop(x) over (partition by g) from (values (1, 10), (1, 20), (2, 5), (2, 5)) t(g, x) order by g, x",
+    ),
+    content=(
+      #|1 | 5
+      #|1 | 5
+      #|2 | 0
+      #|2 | 0
+    ),
+  )
+  // any_value skips NULLs inside the frame; each of these frames has one non-NULL value, so
+  // the answer cannot depend on the order the frame's rows arrive in.
+  inspect(
+    window_run(
+      db, "select i, any_value(x) over (order by i rows between 2 preceding and current row) from (values (0, NULL), (1, 7)) t(i, x) order by i",
+    ),
+    content="0 | NULL\n1 | 7",
+  )
+  inspect(
+    window_run(
+      db, "select g, any_value(x) over (partition by g) from (values (1, 10), (1, 10), (2, 20)) t(g, x) order by g",
+    ),
+    content="1 | 10\n1 | 10\n2 | 20",
+  )
+  // any_value has an overload for every type, so a VARCHAR argument binds and answers.
+  inspect(
+    window_run(
+      db, "select any_value(x) over () from (values ('hello'), (NULL)) t(x)",
+    ),
+    content="hello\nhello",
+  )
+}
+
+///|
+/// The newly windowed aggregates keep the frame rules the older ones already state, and the
+/// aggregates this engine does not implement stay refused by name.
+test "window: the newly windowed aggregates keep the same frame rules" {
+  let db = window_fixture()
+  let refused : Array[String] = [
+    // ORDER BY without an explicit ROWS frame is DuckDB's peer-group default, not implemented.
+    "select i, fsum(x) over (order by i) from (values (0, 1.0)) t(i, x)",
+    // A frame without ORDER BY counts rows in an arbitrary scan order.
+     "select i, product(x) over (rows between 1 preceding and current row) from (values (0, 1.0)) t(i, x)",
+    // RANGE and EXCLUDE GROUP are peer-group rules.
+     "select i, stddev_pop(x) over (order by i range between unbounded preceding and current row) from (values (0, 1.0)) t(i, x)",
+    "select i, any_value(x) over (order by i rows between 1 preceding and current row exclude group) from (values (0, 1.0)) t(i, x)",
+    // Aggregates this engine does not implement as windows.
+     "select mode(x) over () from (values (1)) t(x)",
+  ]
+  for sql in refused {
+    inspect(window_run(db, sql), content="ERROR[not_supported]")
+  }
+  // The argument type is checked by the aggregate's own overload rule, so a VARCHAR
+  // product/fsum is the Binder error the grouped form reports, not a NULL this engine invented.
+  for
+    sql in [
+      "select product(x) over () from (values ('hello')) t(x)", "select fsum(x) over () from (values ('hello')) t(x)",
+    ] {
+    inspect(window_run(db, sql), content="ERROR[binder]")
+  }
+}
