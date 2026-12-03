@@ -290,6 +290,19 @@ fn split_decimal_text(text : String) -> (Bool, String, String) {
 ///|
 /// A double to exactly three decimal places, half away from zero, matching SQLLogicTest's `R`.
 fn format_three_decimals(value : Double) -> String {
+  // A non-finite value has no three-decimal spelling. DuckDB's own `R` rendering writes `nan`,
+  // `inf` and `-inf` (measured), which is what the corpus cells say, so the value keeps that
+  // spelling instead of being forced through `to_int64` (which answered `0.000` for NaN and made
+  // a correct NaN result a mismatch).
+  if value != value {
+    return "nan"
+  }
+  if value == 1.0 / 0.0 {
+    return "inf"
+  }
+  if value == -1.0 / 0.0 {
+    return "-inf"
+  }
   let negative = value < 0.0
   let magnitude = if negative { -value } else { value }
   let scaled = magnitude * 1000.0 + 0.5

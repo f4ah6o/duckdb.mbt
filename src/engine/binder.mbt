@@ -1080,6 +1080,8 @@ fn aggregate_result_type_from(
     | AggFunc::MaxN(_)
     | AggFunc::ArgMaxN(_)
     | AggFunc::ArgMinN(_)
+    | AggFunc::ArgMaxNullsLastN(_)
+    | AggFunc::ArgMinNullsLastN(_)
     // `list(expr)` keeps the argument's exact type: `list(INTEGER)` is `INTEGER[]`, which is
     // what DuckDB reports, so a group whose answer is NULL still has a declared type.
     | AggFunc::List =>
@@ -1306,12 +1308,22 @@ fn bind_aggregate_order_by(
         feature="ORDER BY inside arg_max/arg_min",
         detail="equal keys keep the first row in scan order, so an input ORDER BY would change which row is returned; that tie rule is not implemented",
       )
+    // The NULLS LAST scalar forms keep the first row among equal keys too, so an input ORDER BY
+    // would change the answer for the same reason as arg_max/arg_min.
+    AggFunc::ArgMaxNullsLast | AggFunc::ArgMinNullsLast =>
+      raise EngineError::NotSupported(
+        feature="ORDER BY inside arg_max/arg_min",
+        detail="equal keys keep the first row in scan order, so an input ORDER BY would change which row is returned; that tie rule is not implemented",
+      )
     // The counted forms select by KEY, and the executor only answers a group whose n selected
     // keys are distinct. With distinct keys the input order cannot change which rows are kept
     // nor the order they are returned in, so the clause is provably a no-op here -- the same
     // reason COUNT/MIN/MAX above accept it. A group with a repeated key is refused at
     // execution, by name.
-    AggFunc::ArgMaxN(_) | AggFunc::ArgMinN(_) => ()
+    AggFunc::ArgMaxN(_)
+    | AggFunc::ArgMinN(_)
+    | AggFunc::ArgMaxNullsLastN(_)
+    | AggFunc::ArgMinNullsLastN(_) => ()
     // Honoured, not ignored: the group is sorted by these keys before it is accumulated, in
     // `eval_aggregate`. See `ordered_group_rows`.
     AggFunc::Sum | AggFunc::Avg => ()

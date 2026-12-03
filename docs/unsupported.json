@@ -7,23 +7,21 @@
   "corpus": {
     "files": 366,
     "judged": 7758,
-    "pass": 6825,
+    "pass": 6931,
     "mismatch": 0,
-    "unsupported": 933,
+    "unsupported": 827,
     "skip": 3099
   },
   "rootCauses": [
     {
       "feature": "scalar function",
-      "casesUnlocked": 112,
+      "casesUnlocked": 59,
       "files": [
-        "arg_min_max_nulls_last.test",
         "array_cross_product.test",
         "can_cast_implicitly.test",
         "cardinality_list.test",
         "dot_function_missing_error.test",
         "generate_series_timestamp.test",
-        "hex_bignum.test",
         "interval_ten_digit_hours.test",
         "list_functions_constant_child.test",
         "list_intersect.test",
@@ -36,78 +34,17 @@
         "null_constant_return_type.test",
         "reference_only_output.test",
         "setseed_pinned_values.test",
-        "test_arithmetic_aliases.test",
         "test_ascii.test",
-        "test_bignum_from_double_rounding.test",
         "test_bitstring_agg_small_types.test",
-        "test_comparison_function_call_types.test",
         "test_complex_expressions.test",
         "test_geomean.test",
         "test_histogram_3529.test",
         "test_hugeint_functions.test",
-        "test_like_many_wildcards.test",
-        "test_repeat.test",
         "test_resolve_types.test",
         "test_split_empty_string.test",
         "test_stddev.test"
       ],
       "cases": [
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "SELECT arg_max_nulls_last(arg, val) FROM tbl"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "SELECT arg_max_nulls_last(arg, val, 1) FROM tbl"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "SELECT arg_max_nulls_last(val, val, 4) FROM tbl"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "SELECT grp, arg_max_nulls_last(arg, val) FROM tbl GROUP BY grp ORDER BY grp"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "SELECT grp, arg_max_nulls_last(arg, val, 2) FROM tbl GROUP BY grp ORDER BY grp"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "SELECT arg_min_nulls_last(arg, val) FROM tbl"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "SELECT arg_min_nulls_last(arg, val, 1) FROM tbl"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "SELECT arg_min_nulls_last(val, val, 4) FROM tbl"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "SELECT grp, arg_min_nulls_last(arg, val) FROM tbl GROUP BY grp ORDER BY grp"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "SELECT grp, arg_min_nulls_last(arg, val, 2) FROM tbl GROUP BY grp ORDER BY grp"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "WITH floating_values(id, val) AS (  VALUES (1, 0::FLOAT), (2, 'NaN'::FLOAT), (3, -1::FLOAT), (4, NULL::FLOAT) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_nulls_last(id, val, 4) FROM floating_values"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "WITH floating_values(id, val) AS (  VALUES (2, 'NaN'::FLOAT), (4, NULL::FLOAT), (3, -1::FLOAT), (1, 0::FLOAT) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_nulls_last(id, val, 4) FROM floating_values"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "WITH floating_values(id, val) AS (  VALUES (1, 0::DOUBLE), (2, 'NaN'::DOUBLE), (3, -1::DOUBLE), (4, NULL::DOUBLE) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_nulls_last(id, val, 4) FROM floating_values"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "WITH floating_values(id, val) AS (  VALUES (2, 'NaN'::DOUBLE), (4, NULL::DOUBLE), (3, -1::DOUBLE), (1, 0::DOUBLE) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_nulls_last(id, val, 4) FROM floating_values"
-        },
         {
           "file": "array_cross_product.test",
           "sql": "SELECT array_cross_product(array_value(1,2,3), array_value(1.0,5.0,7.0)::DOUBLE[3]);"
@@ -159,38 +96,6 @@
         {
           "file": "generate_series_timestamp.test",
           "sql": "SELECT range('-infinity'::TIMESTAMP, '290309-12-22 (BC) 00:00:00'::TIMESTAMP, INTERVAL '1 DAY');"
-        },
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT to_hex(256::BIGNUM), to_hex(-256::BIGNUM), bin(5::BIGNUM), to_hex(4294967296::BIGNUM * 4294967296::BIGNUM)"
-        },
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT v, to_hex(v), to_binary(v) FROM numbers ORDER BY i"
-        },
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT count(*) FROM numbers WHERE hex(v) <> to_hex(v) OR bin(v) <> to_binary(v)"
-        },
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT to_hex(-256::BIGNUM), to_hex(-256::HUGEINT)"
-        },
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT i, hex(v), bin(v) FROM with_nulls ORDER BY i"
-        },
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT to_hex(NULL::BIGNUM), to_binary(NULL::BIGNUM)"
-        },
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT from_hex(to_hex(-1::BIGNUM))"
-        },
-        {
-          "file": "hex_bignum.test",
-          "sql": "SELECT from_binary(to_binary(-1::BIGNUM))"
         },
         {
           "file": "interval_ten_digit_hours.test",
@@ -289,20 +194,12 @@
           "sql": "SELECT id, hex(nfc_normalize(s)) FROM hangul ORDER BY id"
         },
         {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT hex(strip_accents(chr(44032) || chr(4519))),        hex(strip_accents(chr(44032) || chr(769) || chr(4519))),        hex(strip_accents(chr(44032) || chr(4520)))"
-        },
-        {
           "file": "null_constant_return_type.test",
           "sql": "SELECT typeof(struct_extract(NULL::STRUCT(a DATE), 'a'))"
         },
         {
           "file": "null_constant_return_type.test",
           "sql": "SELECT typeof(list_concat(NULL::INT[], [1::BIGINT])), typeof(array_slice(NULL::INT[3], 1, 2)), typeof(map_extract(NULL::MAP(INT, DATE), 1))"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(repeat('z', 2)), typeof(repeat(NULL::VARCHAR || 'z', 2)), typeof(repeat('z'::BLOB, 2)), typeof(repeat(NULL::BLOB || 'z'::BLOB, 2))"
         },
         {
           "file": "reference_only_output.test",
@@ -317,28 +214,8 @@
           "sql": "SELECT setseed(0.42)"
         },
         {
-          "file": "test_arithmetic_aliases.test",
-          "sql": "select add(a,a) from test"
-        },
-        {
-          "file": "test_arithmetic_aliases.test",
-          "sql": "select subtract(a,a) from test"
-        },
-        {
-          "file": "test_arithmetic_aliases.test",
-          "sql": "select multiply(a,a) from test"
-        },
-        {
           "file": "test_ascii.test",
           "sql": "SELECT CHR()"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT hex(255.5::DOUBLE::BIGNUM) = hex(256::BIGNUM), hex((-255.5)::DOUBLE::BIGNUM) = hex((-256)::BIGNUM)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT x::BIGNUM, x::BIGNUM = 0::BIGNUM, hex(x::BIGNUM) = hex(0::BIGNUM), x::FLOAT::BIGNUM = 0::BIGNUM FROM (VALUES (1e-10::DOUBLE), (-1e-10), (-0.3), (-0.5), ('-0.0'::DOUBLE)) t(x)"
         },
         {
           "file": "test_bitstring_agg_small_types.test",
@@ -359,38 +236,6 @@
         {
           "file": "test_bitstring_agg_small_types.test",
           "sql": "SELECT bitstring_agg(v) FROM bb;"
-        },
-        {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT \"=\"([1,2,3], 42)"
-        },
-        {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT \"IS DISTINCT FROM\"([1], 1)"
-        },
-        {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT \"<\"(MAP{1:2}, [1])"
-        },
-        {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT \">=\"(1, 'x')"
-        },
-        {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT \"=\"({a:1,b:2}, 42)"
-        },
-        {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT \"=\"([1,2]::INT[2], [1,2]), \"<\"({a:1,b:2}, {a:1}), \"=\"(['a'], [1]), \"!=\"(['a'], [1])"
-        },
-        {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT \"=\"(1, 1.0), \"<\"(1, 2::BIGINT), \">=\"('b', 'a'), \"<=\"(DATE '2000-01-01', TIMESTAMP '2000-01-01 00:00:01'), \"IS NOT DISTINCT FROM\"(NULL, NULL), \"IS DISTINCT FROM\"(1, NULL)"
-        },
-        {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT count(*) FROM range(10) t(i) WHERE \">\"(i, 4.5)"
         },
         {
           "file": "test_complex_expressions.test",
@@ -417,50 +262,6 @@
           "sql": "select sign(1::HUGEINT), sign('-1329227995784915872903807060280344576'::HUGEINT), sign(0::HUGEINT)"
         },
         {
-          "file": "test_like_many_wildcards.test",
-          "sql": "SELECT like_escape(repeat('a', 30000), repeat('%a', 30000), '');"
-        },
-        {
-          "file": "test_like_many_wildcards.test",
-          "sql": "SELECT like_escape(repeat('a', 29999), repeat('%a', 30000), '');"
-        },
-        {
-          "file": "test_like_many_wildcards.test",
-          "sql": "SELECT ilike_escape(repeat('A', 30000) || 'b', repeat('%a', 30000) || '%c', '');"
-        },
-        {
-          "file": "test_like_many_wildcards.test",
-          "sql": "SELECT like_escape(repeat('ab', 1000), repeat('%a_', 1000) || '%', '\\');"
-        },
-        {
-          "file": "test_like_many_wildcards.test",
-          "sql": "SELECT like_escape('x%y%z', '%\\%%\\%%', '\\');"
-        },
-        {
-          "file": "test_like_many_wildcards.test",
-          "sql": "SELECT like_escape('x%y%z', '%\\%%\\%%\\%%', '\\');"
-        },
-        {
-          "file": "test_repeat.test",
-          "sql": "SELECT repeat(blob '00', 2);"
-        },
-        {
-          "file": "test_repeat.test",
-          "sql": "select REPEAT()"
-        },
-        {
-          "file": "test_repeat.test",
-          "sql": "select REPEAT(1)"
-        },
-        {
-          "file": "test_repeat.test",
-          "sql": "select REPEAT('hello', 'world')"
-        },
-        {
-          "file": "test_repeat.test",
-          "sql": "select REPEAT('hello', 'world', 3)"
-        },
-        {
           "file": "test_resolve_types.test",
           "sql": "SELECT current_schemas('true');"
         },
@@ -479,26 +280,6 @@
         {
           "file": "test_stddev.test",
           "sql": "select round(variance(val), 1) from stddev_test"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select round(stddev(val), 1) from stddev_test_alias"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select stddev(0) from range(10)"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select stddev(a) from (values (1e301), (-1e301)) tbl(a)"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select stddev(a) from (values (1.0/0.0), (2.0)) tbl(a)"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select stddev(a) from (values (-1.0/0.0), (2.0)) tbl(a)"
         }
       ]
     },
@@ -1223,264 +1004,123 @@
       ]
     },
     {
-      "feature": "arithmetic over BIGNUM",
-      "casesUnlocked": 32,
+      "feature": "CAST from a floating value to BIGNUM",
+      "casesUnlocked": 27,
       "files": [
-        "test_bignum_large_varchar.test",
-        "test_bignum_subtract.test",
-        "test_bignum_sum.test"
+        "test_bignum_boundaries.test",
+        "test_bignum_from_double_rounding.test",
+        "test_bignum_from_non_finite.test",
+        "test_bignum_implicit_cast.test",
+        "test_int_bignum_conversion.test"
       ],
       "cases": [
         {
-          "file": "test_bignum_large_varchar.test",
-          "sql": "SELECT CAST(repeat('9', 100000) AS BIGNUM) + 1 = CAST('1' || repeat('0', 100000) AS BIGNUM);"
+          "file": "test_bignum_boundaries.test",
+          "sql": "select 1.7976931348623157E+308::double::bignum = '179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368'::bignum"
         },
         {
-          "file": "test_bignum_subtract.test",
-          "sql": "SELECT 10::bignum - 7::bignum"
+          "file": "test_bignum_boundaries.test",
+          "sql": "select (-1.7976931348623157E+308)::double::bignum = '-179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368'::bignum"
         },
         {
-          "file": "test_bignum_subtract.test",
-          "sql": "SELECT a-b,a,b FROM T"
+          "file": "test_bignum_boundaries.test",
+          "sql": "select 3.4028235E+38::float::bignum = '340282346638528859811704183484516925440'::bignum"
         },
         {
-          "file": "test_bignum_subtract.test",
-          "sql": "SELECT ('99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999'::BIGNUM) - ('1'::BIGNUM)"
+          "file": "test_bignum_boundaries.test",
+          "sql": "select (-3.4028235E+38)::float::bignum = '-340282346638528859811704183484516925440'::bignum"
         },
         {
-          "file": "test_bignum_subtract.test",
-          "sql": "SELECT ('1'::BIGNUM) - (-'9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999'::BIGNUM)"
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT 1.5::DOUBLE::BIGNUM, 2.5::DOUBLE::BIGNUM, (-1.5)::DOUBLE::BIGNUM, 1.5::DOUBLE::BIGINT, 2.5::DOUBLE::BIGINT, 1.5::DOUBLE::HUGEINT"
         },
         {
-          "file": "test_bignum_subtract.test",
-          "sql": "SELECT x - x, x - y FROM (VALUES ('123456789012345678901234567890123456789012345678901234567890'::BIGNUM, '123456789012345678901234567890123456789012345678901234567890'::BIGNUM)) v(x, y)"
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT x, x::BIGINT, x::HUGEINT, x::BIGNUM FROM (VALUES (0.5::DOUBLE), (1.5), (2.5), (3.5), (-0.5), (-1.5), (-2.5), (-3.5), (0.49999999999999994), (2.7), (-2.7),              (4503599627370495.5), (-4503599627370495.5), (255.5), (-255.5), (65535.5)) t(x)"
         },
         {
-          "file": "test_bignum_subtract.test",
-          "sql": "SELECT x - x, x, -x - (-x) FROM (VALUES ('-98765432109876543210987654321098765432109876543210'::BIGNUM)) v(x)"
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT hex(255.5::DOUBLE::BIGNUM) = hex(256::BIGNUM), hex((-255.5)::DOUBLE::BIGNUM) = hex((-256)::BIGNUM)"
         },
         {
-          "file": "test_bignum_subtract.test",
-          "sql": "SELECT count(*) FROM big WHERE b - b <> 0 OR (b - 1::BIGNUM) + 1::BIGNUM <> b"
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT x, x::BIGINT, x::HUGEINT, x::BIGNUM FROM (VALUES (0.5::FLOAT), (1.5), (2.5), (3.5), (-0.5), (-1.5), (-2.5), (-3.5), (2.7), (-2.7), (8388607.5), (-8388607.5)) t(x)"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "select (-1)::BIGNUM +  9223372036854775807::BIGNUM"
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT x::BIGNUM, x::BIGNUM = 0::BIGNUM, hex(x::BIGNUM) = hex(0::BIGNUM), x::FLOAT::BIGNUM = 0::BIGNUM FROM (VALUES (1e-10::DOUBLE), (-1e-10), (-0.3), (-0.5), ('-0.0'::DOUBLE)) t(x)"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "select 9223372036854775808::BIGNUM + 1::BIGNUM"
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT x::BIGNUM FROM (VALUES (1e300::DOUBLE), (-1e300), (1.7976931348623157e308), (-1.7976931348623157e308)) t(x)"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "select (-10)::BIGNUM + (-1)::BIGNUM"
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT x::BIGNUM, x::BIGNUM = x::HUGEINT::BIGNUM, (-x)::BIGNUM, (-x)::BIGNUM = (-x)::HUGEINT::BIGNUM FROM (VALUES (1e30::DOUBLE)) t(x)"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "select (-999999999)::BIGNUM + (-1)::BIGNUM"
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT x::BIGNUM, x::BIGNUM = x::UHUGEINT::BIGNUM, (-x)::BIGNUM FROM (VALUES (3.4028235e38::FLOAT)) t(x)"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "select 9223372036854775808::BIGNUM + (-1)::BIGNUM"
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT 'inf'::DOUBLE::BIGNUM"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "select (-1000)::BIGNUM +  (-1000)::BIGNUM"
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT '-inf'::DOUBLE::BIGNUM"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT a + b FROM bignum_nulls;"
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT 'nan'::DOUBLE::BIGNUM"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT 0::BIGNUM + 0::BIGNUM;"
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT '-inf'::FLOAT::BIGNUM"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT (-0)::BIGNUM + 0::BIGNUM;"
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT TRY_CAST(x AS BIGNUM), TRY_CAST(x AS BIGINT), TRY_CAST(x::FLOAT AS BIGNUM), TRY_CAST(x::FLOAT AS BIGINT) FROM (VALUES ('inf'::DOUBLE), ('-inf'::DOUBLE), ('nan'::DOUBLE), (2.5::DOUBLE), (NULL::DOUBLE)) t(x)"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT 10000000000000000000::BIGNUM + (-5)::BIGNUM;"
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "INSERT INTO b SELECT x FROM d"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT (-5)::BIGNUM + 10000000000000000000::BIGNUM;"
+          "file": "test_bignum_from_non_finite.test",
+          "sql": "SELECT 'nan'::FLOAT::BIGNUM"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT (-10000000000000000000)::BIGNUM + 5::BIGNUM;"
+          "file": "test_bignum_from_non_finite.test",
+          "sql": "SELECT 'inf'::DOUBLE::BIGNUM"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT 18446744073709551615::BIGNUM + 1::BIGNUM;"
+          "file": "test_bignum_from_non_finite.test",
+          "sql": "SELECT TRY(x::BIGNUM), TRY_CAST(x AS BIGNUM) FROM f"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT (-18446744073709551615)::BIGNUM + (-1)::BIGNUM;"
+          "file": "test_bignum_from_non_finite.test",
+          "sql": "SELECT 1.5::DOUBLE::BIGNUM, 2::FLOAT::BIGNUM"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "select (-500)::BIGNUM + 1000::BIGNUM"
+          "file": "test_bignum_implicit_cast.test",
+          "sql": "insert into t values (1), (10), (1000) , (33999999014383402399481480781255147520::DOUBLE), (17976931348623157081452742373170435679807056752584499659891747);"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT ((-500)::BIGNUM + 1000::BIGNUM) + ((-250)::BIGNUM);"
+          "file": "test_int_bignum_conversion.test",
+          "sql": "select distinct i::double::bignum = i::bignum from range(0, 100) t(i);"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT (-500)::BIGNUM + (1000::BIGNUM + ((-250)::BIGNUM));"
+          "file": "test_int_bignum_conversion.test",
+          "sql": "select distinct i::float::bignum = i::bignum from range(0, 100) t(i);"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "select (-1)::BIGNUM +  9223372036854775807::BIGNUM"
+          "file": "test_int_bignum_conversion.test",
+          "sql": "select distinct i::double::bignum = i::bignum from range(-100, 0) t(i);"
         },
         {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT 170141183460469231731687303715884105728::BIGNUM + 1::BIGNUM;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "select (170141183460469231731687::BIGNUM - 170141183460469231731686::BIGNUM) + 1::BIGNUM"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "SELECT 340282366920938463463374607431768211456::BIGNUM + 340282366920938463463374607431768211456::BIGNUM;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "select '-21474836460000000000958214748364600000000009582147483646000000000095821474836460000000000958'::bignum + '1000'::bignum;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "select '-21474836460000000000958214748364600000000009582147483646000000000095821474836459999999999958'::bignum + '-1000'::bignum;"
-        },
-        {
-          "file": "test_bignum_sum.test",
-          "sql": "select '1'::bignum + '-2'::bignum"
-        }
-      ]
-    },
-    {
-      "feature": "round over DECIMAL with a precision",
-      "casesUnlocked": 28,
-      "files": [
-        "round_null_beyond_width.test",
-        "test_decimal_ops.test",
-        "test_resolve_types.test"
-      ],
-      "cases": [
-        {
-          "file": "round_null_beyond_width.test",
-          "sql": "SELECT x, round(x, -20), round_even(x, -20), trunc(x, -20), round(x, -16) FROM dec18 ORDER BY x NULLS FIRST;"
-        },
-        {
-          "file": "round_null_beyond_width.test",
-          "sql": "SELECT count(*), count(round(x, -20)), count(round_even(x, -20)), count(trunc(x, -20)) FROM dec18;"
-        },
-        {
-          "file": "round_null_beyond_width.test",
-          "sql": "SELECT x, round(x, -300), round_even(x, -300), trunc(x, -300), trunc(x, -36) FROM dec38 ORDER BY x NULLS FIRST;"
-        },
-        {
-          "file": "round_null_beyond_width.test",
-          "sql": "SELECT count(*), count(round(x, -300)), count(round_even(x, -300)), count(trunc(x, -300)) FROM dec38;"
-        },
-        {
-          "file": "round_null_beyond_width.test",
-          "sql": "SELECT x, round(x, -5), round_even(x, -5), trunc(x, -5) FROM dec4 ORDER BY x NULLS FIRST;"
-        },
-        {
-          "file": "round_null_beyond_width.test",
-          "sql": "SELECT x, round(x, -10), round_even(x, -10), trunc(x, -10) FROM dec9 ORDER BY x NULLS FIRST;"
-        },
-        {
-          "file": "round_null_beyond_width.test",
-          "sql": "SELECT round(x, -20), round_even(x, -20), trunc(x, -20) FROM (SELECT NULL::DECIMAL(18,3) x UNION ALL SELECT NULL) t;"
-        },
-        {
-          "file": "round_null_beyond_width.test",
-          "sql": "SELECT round(NULL::DECIMAL(38,3), -300), round_even(NULL::DECIMAL(38,3), -300), trunc(NULL::DECIMAL(38,3), -300);"
-        },
-        {
-          "file": "round_null_beyond_width.test",
-          "sql": "SELECT typeof(round(x, -20)) FROM dec18 LIMIT 1;"
-        },
-        {
-          "file": "round_null_beyond_width.test",
-          "sql": "SELECT typeof(round(x, -300)) FROM dec38 LIMIT 1;"
-        },
-        {
-          "file": "round_null_beyond_width.test",
-          "sql": "SELECT x, round(x, -15), round_even(x, -15), trunc(x, -15) FROM dec18 ORDER BY x NULLS FIRST;"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT ROUND('100.3908147521'::DECIMAL(18,10), 0)::VARCHAR,     ROUND('100.3908147521'::DECIMAL(18,10), 1)::VARCHAR,     ROUND('100.3908147521'::DECIMAL(18,10), 2)::VARCHAR,     ROUND('100.3908147521'::DECIMAL(18,10), 3)::VARCHAR,     ROUND('100.3908147521'::DECIMAL(18,10), 4)::VARCHAR,     ROUND('100.3908147521'::DECIMAL(18,10), 5)::VARCHAR,     ROUND('100.3908147521'::DECIMAL(18,10), 6)::VARCHAR,     ROUND('100.3908147521'::DECIMAL(18,10), 7)::VARCHAR,     ROUND('100.3908147521'::DECIMAL(18,10), 8)::VARCHAR,     ROUND('100.3908147521'::DECIMAL(18,10), 9)::VARCHAR,     ROUND('100.3908147521'::DECIMAL(18,10), 10)::VARCHAR,     ROUND('100.3908147521'::DECIMAL(18,10), 100000)::VARCHAR,     ROUND(NULL::DECIMAL, 0)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT ROUND('1049578239572094512.32415'::DECIMAL(30,10), 0)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -1)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -2)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -3)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -4)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -5)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -6)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -7)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -8)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -9)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -10)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -11)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -12)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -13)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -14)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -15)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -16)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -18)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -19)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -20)::VARCHAR,     ROUND('1049578239572094512.32415'::DECIMAL(30,10), -19842)::VARCHAR"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT ROUND('-100.3908147521'::DECIMAL(18,10), 0)::VARCHAR,     ROUND('-100.3908147521'::DECIMAL(18,10), 1)::VARCHAR,     ROUND('-100.3908147521'::DECIMAL(18,10), 2)::VARCHAR,     ROUND('-100.3908147521'::DECIMAL(18,10), 3)::VARCHAR,     ROUND('-100.3908147521'::DECIMAL(18,10), 4)::VARCHAR,     ROUND('-100.3908147521'::DECIMAL(18,10), 5)::VARCHAR,     ROUND('-100.3908147521'::DECIMAL(18,10), 6)::VARCHAR,     ROUND('-100.3908147521'::DECIMAL(18,10), 7)::VARCHAR,     ROUND('-100.3908147521'::DECIMAL(18,10), 8)::VARCHAR,     ROUND('-100.3908147521'::DECIMAL(18,10), 9)::VARCHAR,     ROUND('-100.3908147521'::DECIMAL(18,10), 10)::VARCHAR,     ROUND('-100.3908147521'::DECIMAL(18,10), 100000)::VARCHAR,     ROUND(NULL::DECIMAL, 0)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT ROUND('-1049578239572094512.32415'::DECIMAL(30,10), 0)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -1)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -2)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -3)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -4)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -5)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -6)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -7)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -8)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -9)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -10)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -11)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -12)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -13)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -14)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -15)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -16)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -18)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -19)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -20)::VARCHAR,     ROUND('-1049578239572094512.32415'::DECIMAL(30,10), -19842)::VARCHAR"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT typeof(ROUND(9999::DECIMAL(4,0), -1)),        ROUND(9999::DECIMAL(4,0), -1),        typeof(ROUND(999999999::DECIMAL(9,0), -1)),        ROUND(999999999::DECIMAL(9,0), -1),        typeof(ROUND(999999999999999999::DECIMAL(18,0), -1)),        ROUND(999999999999999999::DECIMAL(18,0), -1),        typeof(ROUND(9999999999999999999999999999999999999::DECIMAL(37,0), -1)),        ROUND(9999999999999999999999999999999999999::DECIMAL(37,0), -1)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT ROUND(4999::DECIMAL(4,0), -4),        ROUND(5000::DECIMAL(4,0), -4),        ROUND(-5000::DECIMAL(4,0), -4),        ROUND(9999::DECIMAL(4,0), -5)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT typeof(ROUND(999.9::DECIMAL(4,1), -3)),        ROUND(999.9::DECIMAL(4,1), -3),        ROUND(499.9::DECIMAL(4,1), -3)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT typeof(ROUND(123::DECIMAL(38,0), -1)),        ROUND(123::DECIMAL(38,0), -1)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT ROUND(99999999999999999999999999999999999999::DECIMAL(38,0), -39)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT ROUND(99999999999999999999999999999999999999::DECIMAL(38,0), -1)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT ROUND(-99999999999999999999999999999999999999::DECIMAL(38,0), -1)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT ROUND(12::DECIMAL(3,0), NULL)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT ROUND('-100.3'::DECIMAL(4,1), 1)::VARCHAR,     ROUND('104.3'::DECIMAL(4,1), 0)::VARCHAR,     ROUND('104.3'::DECIMAL(4,1), -1)::VARCHAR"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT ROUND('-100.3'::DECIMAL(9,1), 1)::VARCHAR,     ROUND('104.3'::DECIMAL(9,1), 0)::VARCHAR,     ROUND('104.3'::DECIMAL(9,1), -1)::VARCHAR"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT ROUND('-100.3'::DECIMAL(18,1), 1)::VARCHAR,     ROUND('104.3'::DECIMAL(18,1), 0)::VARCHAR,     ROUND('104.3'::DECIMAL(18,1), -1)::VARCHAR"
-        },
-        {
-          "file": "test_resolve_types.test",
-          "sql": "SELECT round(95::DECIMAL(2,0), -1), typeof(round(95::DECIMAL(2,0), -1));"
-        },
-        {
-          "file": "test_resolve_types.test",
-          "sql": "SELECT round(99999999999999999999999999999999999999::DECIMAL(38,0), -1);"
+          "file": "test_int_bignum_conversion.test",
+          "sql": "select distinct i::float::bignum = i::bignum from range(-100, 0) t(i);"
         }
       ]
     },
@@ -1595,119 +1235,6 @@
         {
           "file": "list_distance.test",
           "sql": "SELECT list_distance([], []);"
-        }
-      ]
-    },
-    {
-      "feature": "CAST from a floating value to BIGNUM",
-      "casesUnlocked": 25,
-      "files": [
-        "test_bignum_boundaries.test",
-        "test_bignum_from_double_rounding.test",
-        "test_bignum_from_non_finite.test",
-        "test_bignum_implicit_cast.test",
-        "test_int_bignum_conversion.test"
-      ],
-      "cases": [
-        {
-          "file": "test_bignum_boundaries.test",
-          "sql": "select 1.7976931348623157E+308::double::bignum = '179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368'::bignum"
-        },
-        {
-          "file": "test_bignum_boundaries.test",
-          "sql": "select (-1.7976931348623157E+308)::double::bignum = '-179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368'::bignum"
-        },
-        {
-          "file": "test_bignum_boundaries.test",
-          "sql": "select 3.4028235E+38::float::bignum = '340282346638528859811704183484516925440'::bignum"
-        },
-        {
-          "file": "test_bignum_boundaries.test",
-          "sql": "select (-3.4028235E+38)::float::bignum = '-340282346638528859811704183484516925440'::bignum"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT 1.5::DOUBLE::BIGNUM, 2.5::DOUBLE::BIGNUM, (-1.5)::DOUBLE::BIGNUM, 1.5::DOUBLE::BIGINT, 2.5::DOUBLE::BIGINT, 1.5::DOUBLE::HUGEINT"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT x, x::BIGINT, x::HUGEINT, x::BIGNUM FROM (VALUES (0.5::DOUBLE), (1.5), (2.5), (3.5), (-0.5), (-1.5), (-2.5), (-3.5), (0.49999999999999994), (2.7), (-2.7),              (4503599627370495.5), (-4503599627370495.5), (255.5), (-255.5), (65535.5)) t(x)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT x, x::BIGINT, x::HUGEINT, x::BIGNUM FROM (VALUES (0.5::FLOAT), (1.5), (2.5), (3.5), (-0.5), (-1.5), (-2.5), (-3.5), (2.7), (-2.7), (8388607.5), (-8388607.5)) t(x)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT x::BIGNUM FROM (VALUES (1e300::DOUBLE), (-1e300), (1.7976931348623157e308), (-1.7976931348623157e308)) t(x)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT x::BIGNUM, x::BIGNUM = x::HUGEINT::BIGNUM, (-x)::BIGNUM, (-x)::BIGNUM = (-x)::HUGEINT::BIGNUM FROM (VALUES (1e30::DOUBLE)) t(x)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT x::BIGNUM, x::BIGNUM = x::UHUGEINT::BIGNUM, (-x)::BIGNUM FROM (VALUES (3.4028235e38::FLOAT)) t(x)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT 'inf'::DOUBLE::BIGNUM"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT '-inf'::DOUBLE::BIGNUM"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT 'nan'::DOUBLE::BIGNUM"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT '-inf'::FLOAT::BIGNUM"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT TRY_CAST(x AS BIGNUM), TRY_CAST(x AS BIGINT), TRY_CAST(x::FLOAT AS BIGNUM), TRY_CAST(x::FLOAT AS BIGINT) FROM (VALUES ('inf'::DOUBLE), ('-inf'::DOUBLE), ('nan'::DOUBLE), (2.5::DOUBLE), (NULL::DOUBLE)) t(x)"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "INSERT INTO b SELECT x FROM d"
-        },
-        {
-          "file": "test_bignum_from_non_finite.test",
-          "sql": "SELECT 'nan'::FLOAT::BIGNUM"
-        },
-        {
-          "file": "test_bignum_from_non_finite.test",
-          "sql": "SELECT 'inf'::DOUBLE::BIGNUM"
-        },
-        {
-          "file": "test_bignum_from_non_finite.test",
-          "sql": "SELECT TRY(x::BIGNUM), TRY_CAST(x AS BIGNUM) FROM f"
-        },
-        {
-          "file": "test_bignum_from_non_finite.test",
-          "sql": "SELECT 1.5::DOUBLE::BIGNUM, 2::FLOAT::BIGNUM"
-        },
-        {
-          "file": "test_bignum_implicit_cast.test",
-          "sql": "insert into t values (1), (10), (1000) , (33999999014383402399481480781255147520::DOUBLE), (17976931348623157081452742373170435679807056752584499659891747);"
-        },
-        {
-          "file": "test_int_bignum_conversion.test",
-          "sql": "select distinct i::double::bignum = i::bignum from range(0, 100) t(i);"
-        },
-        {
-          "file": "test_int_bignum_conversion.test",
-          "sql": "select distinct i::float::bignum = i::bignum from range(0, 100) t(i);"
-        },
-        {
-          "file": "test_int_bignum_conversion.test",
-          "sql": "select distinct i::double::bignum = i::bignum from range(-100, 0) t(i);"
-        },
-        {
-          "file": "test_int_bignum_conversion.test",
-          "sql": "select distinct i::float::bignum = i::bignum from range(-100, 0) t(i);"
         }
       ]
     },
@@ -3321,6 +2848,43 @@
       ]
     },
     {
+      "feature": "`||` over BLOB",
+      "casesUnlocked": 7,
+      "files": [
+        "null_constant_return_type.test"
+      ],
+      "cases": [
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT typeof(NULL::BLOB || 'z'::BLOB), typeof('z'::BLOB || NULL::BLOB), typeof(NULL::BLOB || NULL::BLOB)"
+        },
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT typeof(NULL::BLOB || 'z'), typeof('z'::BLOB || 'z')"
+        },
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT NULL::VARCHAR || 'z', [1] || NULL::INT[], NULL::BLOB || 'z'::BLOB, list_extract(NULL::INT[], 1)"
+        },
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT typeof(struct_pack(a := NULL::VARCHAR || 'z')), typeof([NULL::VARCHAR || 'z']), typeof(coalesce(NULL::BLOB || 'z'::BLOB, 'q'::BLOB))"
+        },
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT typeof(repeat(NULL::BLOB || 'z'::BLOB, 2)), typeof(length(NULL::VARCHAR || 'z')), typeof(list_extract([NULL::INT[] || [1]], 1))"
+        },
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT typeof(repeat('z', 2)), typeof(repeat(NULL::VARCHAR || 'z', 2)), typeof(repeat('z'::BLOB, 2)), typeof(repeat(NULL::BLOB || 'z'::BLOB, 2))"
+        },
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "CREATE TABLE tbl AS SELECT NULL::VARCHAR || 'z' AS s, NULL::INT[] || [1] AS l, NULL::BLOB || 'z'::BLOB AS b"
+        }
+      ]
+    },
+    {
       "feature": "aggregate statistics: corr",
       "casesUnlocked": 7,
       "files": [
@@ -3471,39 +3035,6 @@
         {
           "file": "generate_series_timestamp.test",
           "sql": "SELECT generate_series(timestamp '2020-01-01', NULL, -interval '3' month);"
-        }
-      ]
-    },
-    {
-      "feature": "`||` over BLOB",
-      "casesUnlocked": 6,
-      "files": [
-        "null_constant_return_type.test"
-      ],
-      "cases": [
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(NULL::BLOB || 'z'::BLOB), typeof('z'::BLOB || NULL::BLOB), typeof(NULL::BLOB || NULL::BLOB)"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(NULL::BLOB || 'z'), typeof('z'::BLOB || 'z')"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT NULL::VARCHAR || 'z', [1] || NULL::INT[], NULL::BLOB || 'z'::BLOB, list_extract(NULL::INT[], 1)"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(struct_pack(a := NULL::VARCHAR || 'z')), typeof([NULL::VARCHAR || 'z']), typeof(coalesce(NULL::BLOB || 'z'::BLOB, 'q'::BLOB))"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(repeat(NULL::BLOB || 'z'::BLOB, 2)), typeof(length(NULL::VARCHAR || 'z')), typeof(list_extract([NULL::INT[] || [1]], 1))"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "CREATE TABLE tbl AS SELECT NULL::VARCHAR || 'z' AS s, NULL::INT[] || [1] AS l, NULL::BLOB || 'z'::BLOB AS b"
         }
       ]
     },
@@ -4505,6 +4036,32 @@
       ]
     },
     {
+      "feature": "comparison function call over different temporal types",
+      "casesUnlocked": 1,
+      "files": [
+        "test_comparison_function_call_types.test"
+      ],
+      "cases": [
+        {
+          "file": "test_comparison_function_call_types.test",
+          "sql": "SELECT \"=\"(1, 1.0), \"<\"(1, 2::BIGINT), \">=\"('b', 'a'), \"<=\"(DATE '2000-01-01', TIMESTAMP '2000-01-01 00:00:01'), \"IS NOT DISTINCT FROM\"(NULL, NULL), \"IS DISTINCT FROM\"(1, NULL)"
+        }
+      ]
+    },
+    {
+      "feature": "comparison function call over STRUCTs of different arity",
+      "casesUnlocked": 1,
+      "files": [
+        "test_comparison_function_call_types.test"
+      ],
+      "cases": [
+        {
+          "file": "test_comparison_function_call_types.test",
+          "sql": "SELECT \"=\"([1,2]::INT[2], [1,2]), \"<\"({a:1,b:2}, {a:1}), \"=\"(['a'], [1]), \"!=\"(['a'], [1])"
+        }
+      ]
+    },
+    {
       "feature": "DECIMAL modulo whose exact result needs more than 38 digits",
       "casesUnlocked": 1,
       "files": [
@@ -4514,6 +4071,19 @@
         {
           "file": "decimal_mod.test",
           "sql": "SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004"
+        }
+      ]
+    },
+    {
+      "feature": "IS DISTINCT FROM between different types",
+      "casesUnlocked": 1,
+      "files": [
+        "test_comparison_function_call_types.test"
+      ],
+      "cases": [
+        {
+          "file": "test_comparison_function_call_types.test",
+          "sql": "SELECT \"IS DISTINCT FROM\"([1], 1)"
         }
       ]
     },
@@ -4839,6 +4409,19 @@
         {
           "file": "array_to_string.test",
           "sql": "SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 5) t(k)"
+        }
+      ]
+    },
+    {
+      "feature": "to_hex over a floating or DECIMAL value",
+      "casesUnlocked": 1,
+      "files": [
+        "hex_bignum.test"
+      ],
+      "cases": [
+        {
+          "file": "hex_bignum.test",
+          "sql": "SELECT to_hex(256::BIGNUM), to_hex(-256::BIGNUM), bin(5::BIGNUM), to_hex(4294967296::BIGNUM * 4294967296::BIGNUM)"
         }
       ]
     },

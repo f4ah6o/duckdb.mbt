@@ -2116,6 +2116,10 @@ fn numeric_value(value : Scalar) -> Double? {
       Some(unscaled.to_double() / pow10_decimal(scale).to_double())
     Float(x) => Some(Float::to_double(x))
     Double(d) => Some(d)
+    // BIGNUM participates in a floating or DECIMAL comparison as the DOUBLE cast DuckDB
+    // performs implicitly (measured: 9007199254740993::BIGNUM = 9007199254740992.0::DOUBLE is
+    // true), and as the DOUBLE operand of `*`, `/`, `//` and `%`.
+    Bignum(v) => Some(v.to_double())
     Bool(b) => Some(if b { 1.0 } else { 0.0 })
     _ => None
   }

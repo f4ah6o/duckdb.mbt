@@ -192,6 +192,60 @@ priv struct ScalarCallArg {
 }
 
 ///|
+/// Whether a two-argument `round`/`round_even`/`trunc` gets the untyped NULL as its precision.
+/// DuckDB types the whole call NULL (`typeof(round(12::DECIMAL(3,0), NULL))` is "NULL").
+fn decimal_precision_is_null(args : Array[ScalarCallArg]) -> Bool {
+  args[1].type_ == Null
+}
+
+///|
+/// The bind-time constant precision of a two-argument `round`/`round_even`/`trunc`.
+///
+/// DuckDB derives the DECIMAL result scale from the precision's VALUE, not only its type, so a
+/// computed precision has no overload (measured: `SELECT ROUND(12::DECIMAL(3,0), i)` is a
+/// Binder Error). A literal -- including a signed one, which the binder folds -- is a constant.
+fn decimal_precision_constant(
+  name : String,
+  args : Array[ScalarCallArg],
+) -> Int64 raise EngineError {
+  match args[1].literal {
+    Some(Int(value)) => value
+    _ =>
+      raise EngineError::Binder(
+        message="No function matches the given name and argument types '" +
+          name +
+          "(x, " +
+          args[1].type_.sql_name() +
+          ")'. You might need to add explicit type casts.",
+      )
+  }
+}
+
+///|
+/// Whether a scalar-call argument is an untyped, non-negative integer literal.
+///
+/// The binder's operator path reads this from the EXPRESSION (integer_literal_is_unsigned); a
+/// call argument only has the evaluated constant, which is the same evidence for the one rule
+/// that needs it: an integer literal beside UHUGEINT binds as UHUGEINT rather than widening the
+/// pair to DOUBLE.
+fn call_arg_is_unsigned_literal(arg : ScalarCallArg) -> Bool {
+  match arg.literal {
+    Some(Int(v)) => v >= 0L
+    Some(UHugeInt(_)) => true
+    _ => false
+  }
+}
+
+///|
+/// Whether a scalar-call argument is an integer literal of any sign.
+fn call_arg_is_integer_literal(arg : ScalarCallArg) -> Bool {
+  match arg.literal {
+    Some(Int(_)) | Some(HugeInt(_)) | Some(UHugeInt(_)) => true
+    _ => false
+  }
+}
+
+///|
 /// Result type of a scalar call from argument TYPES alone, or an explicit refusal.
 ///
 /// This is the entry point for callers that know only the types. It is exactly
@@ -594,14 +648,19 @@ fn scalar_type_for_call(
       match arg_types[0] {
         // Rounding a DECIMAL without a precision is exact and its result scale is 0. With a
         // precision the result *type* depends on the value of the precision argument, which
-        // DuckDB reads at bind time; this registry cannot, so that form is refused by name.
-        Decimal(width, _) =>
+        // DuckDB reads at bind time; the binder passes the literal, so the scale is the
+        // clamped precision and the width follows decimal_round_result_type.
+        Decimal(width, scale) =>
           if arity == 1 {
             Decimal(width, 0)
+          } else if decimal_precision_is_null(args) {
+            LogicalType::Null
           } else {
-            raise EngineError::NotSupported(
-              feature="round over DECIMAL with a precision",
-              detail="the result scale is derived from the constant precision at bind time",
+            decimal_round_result_type(
+              width,
+              scale,
+              decimal_precision_constant(name, args),
+              true,
             )
           }
         // `round(NULL)` resolves to BIGINT, the default integer type, like the oracle.
@@ -623,6 +682,47 @@ fn scalar_type_for_call(
               detail="round takes a numeric argument",
             )
           }
+      }
+    }
+    // `round_even(x, precision)`: DuckDB has no one-argument form, and for DECIMAL the result
+    // type follows the same width/scale rule as `round` (measured: `round_even(9999::DECIMAL(4,0),
+    // -1)` is DECIMAL(5,0)). The other argument families are refused by name below.
+    "round_even" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[1] {
+        TinyInt | SmallInt | Integer | Null => ()
+        _ =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(x, " +
+              arg_types[1].sql_name() +
+              ")'",
+          )
+      }
+      match arg_types[0] {
+        Decimal(width, scale) =>
+          if decimal_precision_is_null(args) {
+            LogicalType::Null
+          } else {
+            decimal_round_result_type(
+              width,
+              scale,
+              decimal_precision_constant(name, args),
+              true,
+            )
+          }
+        _ =>
+          raise EngineError::NotSupported(
+            feature="scalar function",
+            detail="round_even is implemented for DECIMAL arguments; the integer, FLOAT and DOUBLE overloads are not",
+          )
       }
     }
     // Decimal division is the first function here whose result WIDTH and SCALE depend on a
@@ -715,6 +815,167 @@ fn scalar_type_for_call(
       }
       Boolean
     }
+    // `like_escape(string, like_specifier, escape_character)` and `ilike_escape`: the function
+    // spellings of LIKE/ILIKE with an EXPLICIT escape (an empty escape means "no escape"). The
+    // escape argument is required, and there is no implicit cast: measured on 2.0.1,
+    // `like_escape(1, '1', '')` is "No function matches the given name and argument types
+    // 'like_escape(INTEGER_LITERAL, STRING_LITERAL, STRING_LITERAL)'".
+    "like_escape" | "ilike_escape" => {
+      if arity != 3 ||
+        !varchar_argument(arg_types[0]) ||
+        !varchar_argument(arg_types[1]) ||
+        !varchar_argument(arg_types[2]) {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(" +
+            arg_types.map(fn(type_) { type_.sql_name() }).join(", ") +
+            ")'. You might need to add explicit type casts.",
+        )
+      }
+      Boolean
+    }
+    // `add`, `subtract`, `multiply`, `divide`: DuckDB's function spellings of the arithmetic
+    // operators. The result type IS the operator's rule -- including the BIGNUM arm and the
+    // UHUGEINT literal arm -- so the alias cannot drift from the operator.
+    "add" | "subtract" | "multiply" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
+        )
+      }
+      let op = match name.to_lower() {
+        "add" => Add
+        "subtract" => Subtract
+        _ => Multiply
+      }
+      binary_result_type_with_literals(
+        op,
+        arg_types[0],
+        call_arg_is_unsigned_literal(args[0]),
+        call_arg_is_integer_literal(args[0]),
+        arg_types[1],
+        call_arg_is_unsigned_literal(args[1]),
+        call_arg_is_integer_literal(args[1]),
+      )
+    }
+    // Comparison operators called as functions: DuckDB exposes `"="(a, b)`, `"<"(a, b)` and the
+    // rest as quoted function names. They bind through the same comparison rules as the
+    // operators; a pair the operator refuses is a BINDER error here too.
+    "=" | "==" | "!=" | "<>" | "<" | "<=" | ">" | ">=" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
+        )
+      }
+      // The operator's own result-type rule, so a pair the operator refuses is refused here with
+      // the same feature name (a LIST pair of different element types stays a named refusal, not
+      // a binder error that would turn the step into a mismatch).
+      let op = match name.to_lower() {
+        "=" | "==" => BinaryOp::Eq
+        "!=" | "<>" => BinaryOp::NotEq
+        "<" => BinaryOp::Lt
+        "<=" => BinaryOp::LtEq
+        ">" => BinaryOp::Gt
+        _ => BinaryOp::GtEq
+      }
+      // Two pairs the operator path refuses for a real, separately measured reason are kept
+      // REFUSED here rather than turned into a binder error: DuckDB answers a struct comparison
+      // across different arities (the corpus records {'a':1,'b':2} < {'a':1} as true, which is
+      // not the positional rule this engine implements) and a DATE/TIMESTAMP comparison. A
+      // binder error would turn those steps into mismatches instead of named gaps.
+      match (arg_types[0], arg_types[1]) {
+        (Struct(_), Struct(_)) =>
+          if arg_types[0] != arg_types[1] {
+            raise EngineError::NotSupported(
+              feature="comparison function call over STRUCTs of different arity",
+              detail="DuckDB's cross-arity struct order is not the positional rule this engine implements",
+            )
+          }
+        _ => ()
+      }
+      if is_temporal_type(arg_types[0]) &&
+        is_temporal_type(arg_types[1]) &&
+        arg_types[0] != arg_types[1] {
+        raise EngineError::NotSupported(
+          feature="comparison function call over different temporal types",
+          detail="DuckDB casts one temporal type to the other here; this engine has no cross-temporal comparison rule",
+        )
+      }
+      binary_result_type(op, arg_types[0], arg_types[1])
+    }
+    "is distinct from" | "is not distinct from" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
+        )
+      }
+      // Mirrors the operator's binding: two different concrete types have no comparison coercion
+      // in this engine, so the call is refused by the same name instead of inventing one.
+      if arg_types[0] != arg_types[1] &&
+        arg_types[0] != Null &&
+        arg_types[1] != Null {
+        raise EngineError::NotSupported(
+          feature="IS DISTINCT FROM between different types",
+          detail=arg_types[0].sql_name() +
+            " and " +
+            arg_types[1].sql_name() +
+            " have no implemented comparison coercion",
+        )
+      }
+      Boolean
+    }
+    // to_hex/to_binary and their hex/bin aliases. The candidate list is VARCHAR, BLOB, the
+    // integer widths, HUGEINT, UHUGEINT and BIGNUM; FLOAT/DOUBLE/DECIMAL reach DuckDB through
+    // its implicit floating-to-BIGNUM cast, which this engine does not implement, so they are
+    // refused BY NAME (a binder error would turn a recorded step into a mismatch).
+    "to_hex" | "hex" | "to_binary" | "bin" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[0] {
+        Varchar
+        | Blob
+        | TinyInt
+        | SmallInt
+        | Integer
+        | BigInt
+        | UTinyInt
+        | USmallInt
+        | UInteger
+        | UBigInt
+        | HugeInt
+        | UHugeInt
+        | Bignum
+        | Null
+        | Unknown => Varchar
+        _ =>
+          raise EngineError::NotSupported(
+            feature="to_hex over a floating or DECIMAL value",
+            detail="DuckDB casts the value to BIGNUM implicitly; that floating-to-BIGNUM cast is a separately measured gap",
+          )
+      }
+    }
+    "from_hex" | "from_binary" => {
+      if arity != 1 || !varchar_argument(arg_types[0]) {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
+        )
+      }
+      Blob
+    }
     "chr" => {
       if arity != 1 {
         raise EngineError::NotSupported(
@@ -790,25 +1051,30 @@ fn scalar_type_for_call(
       Varchar
     }
     "repeat" => {
-      if arity != 2 {
-        raise EngineError::NotSupported(
-          feature="scalar function",
-          detail="repeat takes exactly two arguments",
+      // DuckDB has exactly two overloads: repeat(VARCHAR, INTEGER) -> VARCHAR and
+      // repeat(BLOB, INTEGER) -> BLOB. Any other call is a BINDER error, which the corpus's four
+      // `statement error` steps require (a NotSupported refusal would not count as a rejection).
+      if arity != 2 || !integer_argument_type(arg_types[1]) {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
         )
       }
-      if !varchar_argument(arg_types[0]) {
-        raise EngineError::NotSupported(
-          feature="scalar function",
-          detail="repeat takes a VARCHAR string",
-        )
+      match arg_types[0] {
+        Varchar | Null | Unknown => Varchar
+        Blob => Blob
+        _ =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(" +
+              arg_types[0].sql_name() +
+              ", " +
+              arg_types[1].sql_name() +
+              ")'. You might need to add explicit type casts.",
+          )
       }
-      if !integer_argument_type(arg_types[1]) {
-        raise EngineError::NotSupported(
-          feature="scalar function",
-          detail="repeat's count must be an integer",
-        )
-      }
-      Varchar
     }
     // The small VARCHAR family. Every measurement behind these rules is on the module doc of
     // string_extra.mbt, next to the value code.
@@ -897,9 +1163,10 @@ fn scalar_type_for_call(
       list_search_result_type(name, arg_types, true)
     "list_position" | "array_position" =>
       list_search_result_type(name, arg_types, false)
-    // TRUNC over the integer types: identity without a precision, truncation toward zero at
-    // 10^-precision with one. The floating and DECIMAL forms are refused by name with the
-    // measured reason on trunc_value.mbt.
+    // TRUNC over the integer and DECIMAL types: identity without a precision (DECIMAL still
+    // drops its fraction, so its scale becomes 0), truncation toward zero at 10^-precision with
+    // one. The FLOAT/DOUBLE forms are refused by name with the measured reason on
+    // trunc_value.mbt; DECIMAL is exact and follows decimal_round_result_type.
     "trunc" => {
       if arity != 1 && arity != 2 {
         raise EngineError::Binder(
@@ -932,6 +1199,19 @@ fn scalar_type_for_call(
         | UInteger
         | UBigInt
         | UHugeInt => arg_types[0]
+        Decimal(width, scale) =>
+          if arity == 1 {
+            Decimal(width, 0)
+          } else if decimal_precision_is_null(args) {
+            LogicalType::Null
+          } else {
+            decimal_round_result_type(
+              width,
+              scale,
+              decimal_precision_constant(name, args),
+              false,
+            )
+          }
         Null | Unknown => BigInt
         _ =>
           raise EngineError::NotSupported(
@@ -2808,15 +3088,33 @@ fn scalar_apply_typed(
           Decimal(unscaled, scale) =>
             match precision {
               None => Scalar::Decimal(round_decimal_unary(unscaled, scale), 0)
-              // The type rule refuses this form, so reaching it means the registry was
-              // bypassed.
-              Some(_) =>
-                raise EngineError::NotSupported(
-                  feature="round over DECIMAL with a precision",
-                  detail="the result scale is derived at bind time",
-                )
+              // The binder decided the result scale from the constant precision; the value is
+              // the exact unscaled rounding at that scale.
+              Some(d) =>
+                decimal_round_precision(unscaled, scale, d, result_type, false)
             }
           _ => Scalar::Null
+        }
+      }
+    // `round_even(x, precision)`: banker's rounding (ties to even), exact for DECIMAL.
+    "round_even" =>
+      if args[0].is_null() || args[1].is_null() {
+        Scalar::Null
+      } else {
+        match args[0] {
+          Decimal(unscaled, scale) =>
+            match args[1] {
+              Int(precision) =>
+                decimal_round_precision(
+                  unscaled, scale, precision, result_type, true,
+                )
+              _ => Scalar::Null
+            }
+          _ =>
+            raise EngineError::NotSupported(
+              feature="scalar function",
+              detail="round_even is implemented for DECIMAL arguments; the integer, FLOAT and DOUBLE overloads are not",
+            )
         }
       }
     // `decimal_division` computes from the BOUND DECIMAL(width, scale): the scale is part of the
@@ -2846,6 +3144,40 @@ fn scalar_apply_typed(
       }
     "like operator" => like_value(args, false)
     "ilike operator" => like_value(args, true)
+    // The function spellings share the operator's matcher, including its lazy trailing-escape
+    // error and the ILIKE lowercase fold of the escape character.
+    "like_escape" => like_value(args, false)
+    "ilike_escape" => like_value(args, true)
+    // The operator aliases share the operator evaluation, so NULL propagation, division by zero
+    // and every exact path are the same code.
+    "add" => eval_binary_scalar(Add, args[0], args[1], result_type)
+    "subtract" => eval_binary_scalar(Subtract, args[0], args[1], result_type)
+    "multiply" => eval_binary_scalar(Multiply, args[0], args[1], result_type)
+    // Comparison functions: the operator evaluator, so NULL propagation and the exact nested
+    // rules are shared with the infix spelling.
+    "=" | "==" => eval_binary_scalar(BinaryOp::Eq, args[0], args[1], Boolean)
+    "!=" | "<>" =>
+      eval_binary_scalar(BinaryOp::NotEq, args[0], args[1], Boolean)
+    "<" => eval_binary_scalar(BinaryOp::Lt, args[0], args[1], Boolean)
+    "<=" => eval_binary_scalar(BinaryOp::LtEq, args[0], args[1], Boolean)
+    ">" => eval_binary_scalar(BinaryOp::Gt, args[0], args[1], Boolean)
+    ">=" => eval_binary_scalar(BinaryOp::GtEq, args[0], args[1], Boolean)
+    // IS [NOT] DISTINCT FROM is NULL-safe: two NULLs are not distinct, exactly one NULL is.
+    "is distinct from" | "is not distinct from" => {
+      let negated = name.to_lower() == "is not distinct from"
+      let a = args[0]
+      let b = args[1]
+      let distinct = match (a, b) {
+        (Null, Null) => false
+        (Null, _) | (_, Null) => true
+        _ => !values_identical(a, b)
+      }
+      Bool(if negated { !distinct } else { distinct })
+    }
+    "to_hex" | "hex" => hex_value(args, 16)
+    "to_binary" | "bin" => hex_value(args, 2)
+    "from_hex" => unhex_value(args, 16)
+    "from_binary" => unhex_value(args, 2)
     "glob operator" => glob_value(args)
     "chr" => chr_value(args)
     "right" => right_value(args)
@@ -2869,13 +3201,37 @@ fn scalar_apply_typed(
     // TRUNC: the one-argument integer form is the identity, the two-argument form truncates
     // toward zero at 10^-precision. Both keep the argument's type.
     "trunc" =>
-      if args.length() == 2 {
-        match integer_argument(args[1]) {
-          Some(precision) => trunc_integer_precision(args[0], precision)
-          None => Scalar::Null
-        }
+      if args[0].is_null() || (args.length() == 2 && args[1].is_null()) {
+        // A NULL value is NULL at every precision. The integer path used to answer 0 for a
+        // precision whose power of ten does not fit (`trunc(NULL::INTEGER, -40)`), because the
+        // power-of-ten check ran before the value was inspected.
+        Scalar::Null
       } else {
-        trunc_integer_identity(args[0])
+        match args[0] {
+          // DECIMAL truncation is exact: scale 0 without a precision, and the binder's scale at
+          // a constant precision.
+          Decimal(unscaled, scale) =>
+            if args.length() == 2 {
+              match integer_argument(args[1]) {
+                Some(precision) =>
+                  decimal_trunc_precision(
+                    unscaled, scale, precision, result_type,
+                  )
+                None => Scalar::Null
+              }
+            } else {
+              decimal_trunc_precision(unscaled, scale, 0L, result_type)
+            }
+          _ =>
+            if args.length() == 2 {
+              match integer_argument(args[1]) {
+                Some(precision) => trunc_integer_precision(args[0], precision)
+                None => Scalar::Null
+              }
+            } else {
+              trunc_integer_identity(args[0])
+            }
+        }
       }
     "pow" | "power" => pow_value(args)
     "signbit" => signbit_value(args)

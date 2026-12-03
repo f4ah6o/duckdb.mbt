@@ -133,6 +133,10 @@ pub(all) enum AggFunc {
   ArgMin
   ArgMaxN(Int32)
   ArgMinN(Int32)
+  ArgMaxNullsLast
+  ArgMinNullsLast
+  ArgMaxNullsLastN(Int32)
+  ArgMinNullsLastN(Int32)
   ApproxTopK
   List
   StddevSamp

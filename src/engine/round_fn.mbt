@@ -214,3 +214,179 @@ fn round_decimal_unary(unscaled : @big.BigInt, scale : Int32) -> @big.BigInt {
   }
   adjusted / power
 }
+
+///|
+/// The DECIMAL result type of `round`/`round_even`/`trunc` at a constant precision.
+///
+/// Measured on DuckDB 2.0.1 over DECIMAL(width, scale):
+///
+/// * a NON-NEGATIVE precision keeps the width and sets the scale to `min(precision, scale)`, so
+///   a precision at or beyond the scale is the identity (`round(1.2345::DECIMAL(8,4), 100)` is
+///   DECIMAL(8,4));
+/// * a NEGATIVE precision sets the scale to 0. Rounding can carry one leading digit, so the
+///   width grows by one only when the input scale is 0 and every digit is an integer digit:
+///   `round(9999::DECIMAL(4,0), -1)` is DECIMAL(5,0), while `round(999.9::DECIMAL(4,1), -3)`
+///   stays DECIMAL(4,0). The width is capped at 38, and a value that then does not fit raises
+///   DuckDB's "Overflow in ROUND of DECIMAL".
+/// * `trunc` never grows a value, so it keeps the width at every precision (`can_grow=false`).
+fn decimal_round_result_type(
+  width : Int32,
+  scale : Int32,
+  precision : Int64,
+  can_grow : Bool,
+) -> LogicalType {
+  if precision < 0L {
+    if can_grow && scale == 0 {
+      let widened = width + 1
+      if widened > 38 {
+        Decimal(38, 0)
+      } else {
+        Decimal(widened, 0)
+      }
+    } else {
+      Decimal(width, 0)
+    }
+  } else {
+    let p = precision.to_int()
+    Decimal(width, if p < scale { p } else { scale })
+  }
+}
+
+///|
+/// 10^magnitude as an exact integer, or None when it is far beyond any DECIMAL's 38 digits.
+///
+/// A magnitude past the cap only ever appears in `round(x, p)` with a large negative p, where
+/// the answer is zero because every 38-digit value is below half the power of ten.
+fn decimal_pow10(magnitude : Int64) -> @big.BigInt? {
+  if magnitude > 60L {
+    return None
+  }
+  Some(fmt_pow10(magnitude.to_int()))
+}
+
+///|
+/// `RoundToNearestAwayFromZero` or `RoundToNearestEven` of `unscaled / power`, exactly.
+///
+/// The quotient is truncated toward zero first, so the tie rule only ever moves it away from
+/// zero by one at a genuine half. `round` uses the away-from-zero rule (`ROUND(10.5)` is 11),
+/// `round_even` the even rule (`round_even(10.5, 0)` is 10 and `round_even(11.5, 0)` is 12).
+fn decimal_round_div(
+  unscaled : @big.BigInt,
+  power : @big.BigInt,
+  ties_to_even : Bool,
+) -> @big.BigInt {
+  let quotient = unscaled / power
+  if !ties_to_even {
+    let half = power / @big.BigInt::from_int(2)
+    if unscaled.compare_int(0) < 0 {
+      return (unscaled - half) / power
+    }
+    return (unscaled + half) / power
+  }
+  let remainder = unscaled % power
+  let magnitude = remainder.abs()
+  let doubled = magnitude * @big.BigInt::from_int(2)
+  let ordering = doubled.compare(power)
+  if ordering < 0 {
+    return quotient
+  }
+  let odd = quotient % @big.BigInt::from_int(2) != @big.BigInt::from_int(0)
+  if ordering > 0 || odd {
+    if unscaled.compare_int(0) < 0 {
+      return quotient - @big.BigInt::from_int(1)
+    }
+    return quotient + @big.BigInt::from_int(1)
+  }
+  quotient
+}
+
+///|
+/// `round(decimal, precision)` / `round_even(decimal, precision)`, exact.
+fn decimal_round_precision(
+  unscaled : @big.BigInt,
+  scale : Int32,
+  precision : Int64,
+  result_type : LogicalType,
+  ties_to_even : Bool,
+) -> Scalar raise EngineError {
+  let (width, result_scale) = match result_type {
+    Decimal(width, scale) => (width, scale)
+    _ =>
+      raise EngineError::Internal(
+        message="a non-DECIMAL result type reached decimal rounding",
+      )
+  }
+  if precision >= 0L {
+    if result_scale == scale {
+      return Scalar::Decimal(unscaled, scale)
+    }
+    let power = match decimal_pow10((scale - result_scale).to_int64()) {
+      Some(value) => value
+      None => return Scalar::Decimal(unscaled, result_scale)
+    }
+    return Scalar::Decimal(
+      decimal_round_div(unscaled, power, ties_to_even),
+      result_scale,
+    )
+  }
+  // A negative precision rounds at 10^-precision and the result has scale 0. The dropped digit
+  // count is scale + |precision|, so a magnitude at or beyond the DECIMAL width is always zero.
+  let magnitude = -precision
+  let dropped = scale.to_int64() + magnitude
+  let quotient = match decimal_pow10(dropped) {
+    Some(power) => decimal_round_div(unscaled, power, ties_to_even)
+    None => @big.BigInt::from_int(0)
+  }
+  let factor = match decimal_pow10(magnitude) {
+    Some(value) => value
+    None => return Scalar::Decimal(@big.BigInt::from_int(0), 0)
+  }
+  let result = quotient * factor
+  let limit = fmt_pow10(width.to_int())
+  // DECIMAL(width, 0) holds -(10^width - 1) .. 10^width - 1, so BOTH endpoints are excluded.
+  if result.compare(limit) >= 0 || result.compare(-limit) <= 0 {
+    raise EngineError::InvalidInput(message="Overflow in ROUND of DECIMAL")
+  }
+  Scalar::Decimal(result, 0)
+}
+
+///|
+/// `trunc(decimal, precision)`: drop digits toward zero, exact.
+///
+/// The result type rule is the same shape as `round`'s except that truncation cannot carry a
+/// leading digit, so a negative precision never widens the type.
+fn decimal_trunc_precision(
+  unscaled : @big.BigInt,
+  scale : Int32,
+  precision : Int64,
+  result_type : LogicalType,
+) -> Scalar raise EngineError {
+  let result_scale = match result_type {
+    Decimal(_, scale) => scale
+    _ =>
+      raise EngineError::Internal(
+        message="a non-DECIMAL result type reached decimal truncation",
+      )
+  }
+  if precision >= 0L {
+    if result_scale == scale {
+      return Scalar::Decimal(unscaled, scale)
+    }
+    let power = match decimal_pow10((scale - result_scale).to_int64()) {
+      Some(value) => value
+      None => return Scalar::Decimal(unscaled, result_scale)
+    }
+    return Scalar::Decimal(unscaled / power, result_scale)
+  }
+  let magnitude = -precision
+  let dropped = scale.to_int64() + magnitude
+  let quotient = match decimal_pow10(dropped) {
+    Some(power) => unscaled / power
+    None => @big.BigInt::from_int(0)
+  }
+  let factor = match decimal_pow10(magnitude) {
+    Some(value) => value
+    None => return Scalar::Decimal(@big.BigInt::from_int(0), 0)
+  }
+  Scalar::Decimal(quotient * factor, 0)
+}

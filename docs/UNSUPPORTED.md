@@ -10,21 +10,19 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=7758 pass=6825 mismatch=0 unsupported=933 skip=3099
+SQLLOGICTEST judged=7758 pass=6931 mismatch=0 unsupported=827 skip=3099
 SLTCORPUS files=366
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `scalar function` | 112 | 33 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
+| `scalar function` | 59 | 26 | `SELECT array_cross_product(array_value(1,2,3), array_value(1.0,5.0,7.0)::DOUBLE[3]);` |
 | `aggregate statistics: regr family` | 46 | 1 | `select regr_avgx(NULL,NULL)` |
 | `scalar function: jaro similarity` | 41 | 1 | `select jaro_winkler_similarity('CRATE', 'TRACE')` |
 | `table function in FROM: test_all_types()` | 41 | 4 | `SELECT to_hex(min(bignum)), to_hex(max(bignum)) FROM test_all_types()` |
 | `parse: expected )` | 39 | 14 | `WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;` |
-| `arithmetic over BIGNUM` | 32 | 3 | `SELECT CAST(repeat('9', 100000) AS BIGNUM) + 1 = CAST('1' \|\| repeat('0', 100000) AS BIGNUM);` |
-| `round over DECIMAL with a precision` | 28 | 3 | `SELECT x, round(x, -20), round_even(x, -20), trunc(x, -20), round(x, -16) FROM dec18 ORDER BY x NULLS FIRST;` |
+| `CAST from a floating value to BIGNUM` | 27 | 5 | `select 1.7976931348623157E+308::double::bignum = '17976931348623157081452742373170435679807056752584499659891747680315726078002853876058955863276687817154045895` |
 | `scalar function: list distance/cosine` | 26 | 2 | `SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);` |
-| `CAST from a floating value to BIGNUM` | 25 | 5 | `select 1.7976931348623157E+308::double::bignum = '17976931348623157081452742373170435679807056752584499659891747680315726078002853876058955863276687817154045895` |
 | `CAST to DECIMAL from this type` | 24 | 1 | `SELECT true::DECIMAL(1, 1)` |
 | `aggregate statistics: kurtosis/skewness` | 21 | 2 | `select kurtosis()` |
 | `named arguments` | 21 | 4 | `SELECT typeof(list_extract(NULL::INT[], 1)), typeof(array_extract(NULL::DATE[3], 1)), typeof(list_aggr(NULL::INT[], 'sum')), typeof(struct_insert(NULL::STRUCT(x` |
@@ -49,11 +47,11 @@ SLTCORPUS files=366
 | `parse: expected (` | 8 | 5 | `WITH t(pattern) AS (     VALUES   (NULL),   ('(a)'),   ('(a)(a)(a)'),   ('()'),   ('(a)(a)'),   (NULL),   ('(a)'),   ('(a)(b)?(a)'),   ('(a)(a)(a)(a)(a)(a)(a)')` |
 | `scalar function: trunc over a floating value` | 8 | 2 | `select trunc('NAN'::DOUBLE), trunc('infinity'::DOUBLE), trunc('-infinity'::DOUBLE);` |
 | `type: BIT` | 8 | 4 | `CREATE TABLE bits(b BIT);` |
+| ``\|\|` over BLOB` | 7 | 1 | `SELECT typeof(NULL::BLOB \|\| 'z'::BLOB), typeof('z'::BLOB \|\| NULL::BLOB), typeof(NULL::BLOB \|\| NULL::BLOB)` |
 | `aggregate statistics: corr` | 7 | 1 | `select corr()` |
 | `HAVING` | 7 | 5 | `SELECT * FROM (SELECT 1) t0(c0) GROUP BY c0 HAVING c0>0` |
 | `parenthesised FROM source` | 7 | 3 | `SELECT column_name FROM (DESCRIBE SELECT * SIMILAR TO 'b' FROM t)` |
 | `parse: malformed interval literal '3'` | 7 | 1 | `SELECT generate_series(timestamp '2020-01-01', timestamp '2020-07-01', interval '3' month);` |
-| ``\|\|` over BLOB` | 6 | 1 | `SELECT typeof(NULL::BLOB \|\| 'z'::BLOB), typeof('z'::BLOB \|\| NULL::BLOB), typeof(NULL::BLOB \|\| NULL::BLOB)` |
 | `AVG over TIMESTAMP` | 6 | 1 | `SELECT avg(ts) FROM (VALUES ('-infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01')) t(ts);` |
 | `parse: expected WHERE` | 6 | 4 | `SELECT count(*), count(*) FILTER (to_hex(v) = to_hex(v::HUGEINT) AND to_binary(v) = to_binary(v::HUGEINT)) FROM numbers WHERE v >= 0 AND v < '170141183460469231` |
 | `aggregate statistics: sem` | 5 | 1 | `select sem()` |
@@ -101,7 +99,10 @@ SLTCORPUS files=366
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
 | `AVG over DATE` | 1 | 1 | `SELECT avg(d) FROM (VALUES ('-infinity'::DATE), (DATE '2000-01-01')) t(d);` |
 | `AVG over TIMESTAMP WITH TIME ZONE` | 1 | 1 | `SELECT avg(ts)::VARCHAR FROM (VALUES ('infinity'::TIMESTAMPTZ), (TIMESTAMPTZ '2000-01-01 00:00:00+00')) t(ts);` |
+| `comparison function call over different temporal types` | 1 | 1 | `SELECT "="(1, 1.0), "<"(1, 2::BIGINT), ">="('b', 'a'), "<="(DATE '2000-01-01', TIMESTAMP '2000-01-01 00:00:01'), "IS NOT DISTINCT FROM"(NULL, NULL), "IS DISTINC` |
+| `comparison function call over STRUCTs of different arity` | 1 | 1 | `SELECT "="([1,2]::INT[2], [1,2]), "<"({a:1,b:2}, {a:1}), "="(['a'], [1]), "!="(['a'], [1])` |
 | `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
+| `IS DISTINCT FROM between different types` | 1 | 1 | `SELECT "IS DISTINCT FROM"([1], 1)` |
 | `method-call syntax (x.f(args))` | 1 | 1 | `SELECT list_aggr([1, 2, 3]::INTEGER[3], 'sum'), list_distinct([1, 1, 2]::INTEGER[3]).list_sort(), list_resize([1, 2]::INTEGER[2], 3);` |
 | `parse: empty subscript '[]' is not allowed` | 1 | 1 | `SELECT INTEGER[] '[1,2,3]';` |
 | `parse: expected :=` | 1 | 1 | `select (struct_pack(key_A=>'42'::double, key_B=>'DuckDB'::string)::VARCHAR)::STRUCT(key_A INT, key_B VARCHAR);` |
@@ -127,6 +128,7 @@ SLTCORPUS files=366
 | `star expression as a function argument` | 1 | 1 | `SELECT COALESCE(*COLUMNS(lambda c: {'title': c}.title IN ('a', 'c'))) FROM (SELECT NULL, 2, 3) t(a, b, c);` |
 | `statement: ALTER TABLE` | 1 | 1 | `ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));` |
 | `table function in FROM: repeat()` | 1 | 1 | `SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 5) t(k)` |
+| `to_hex over a floating or DECIMAL value` | 1 | 1 | `SELECT to_hex(256::BIGNUM), to_hex(-256::BIGNUM), bin(5::BIGNUM), to_hex(4294967296::BIGNUM * 4294967296::BIGNUM)` |
 | `unnest over STRUCT(a INTEGER, b INTEGER)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY unnest({'a': 1, 'b': 2});` |
 | `unnest over STRUCT(a INTEGER[2], b INTEGER[2])` | 1 | 1 | `SELECT id, UNNEST(i) FROM (VALUES (1, {'a': [1,2]::INT[2], 'b': [3, 4]::INT[2]}), (2, {'a': [5, NULL]::INT[2], 'b': [7, 8]::INT[2]}), (3, {'a': NULL::INT[2], 'b` |
 | `unnest over STRUCT(a VARCHAR)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY lower(unnest({'a': 'x'}));` |
@@ -149,7 +151,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=7758, of which 933 were refused. 3099 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=7758, of which 827 were refused. 3099 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

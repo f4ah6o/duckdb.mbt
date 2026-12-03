@@ -2852,7 +2852,9 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "max" => Some(AggFunc::Max)
     "avg" => Some(AggFunc::Avg)
     "list" => Some(AggFunc::List)
-    "stddev_samp" => Some(AggFunc::StddevSamp)
+    // STDDEV is DuckDB's alias of STDDEV_SAMP (measured: `stddev(a)` and `stddev_samp(a)`
+    // agree, including inf/nan).
+    "stddev_samp" | "stddev" => Some(AggFunc::StddevSamp)
     // BIT_AND/BIT_OR/BIT_XOR are ordinary one-argument bitwise aggregates over integers.
     "bit_and" => Some(AggFunc::BitwiseAnd)
     "bit_or" => Some(AggFunc::BitwiseOr)
@@ -2882,6 +2884,11 @@ fn two_argument_aggregate_from_keyword(word : String) -> AggFunc? {
     // count rule.
     "arg_max" | "max_by" => Some(AggFunc::ArgMax)
     "arg_min" | "min_by" => Some(AggFunc::ArgMin)
+    // The NULLS LAST variants of the keyed aggregates. They are separate functions in DuckDB
+    // (there is no `NULLS LAST` modifier on an aggregate argument), and the count form is the
+    // same third argument as arg_max/arg_min's.
+    "arg_max_nulls_last" => Some(AggFunc::ArgMaxNullsLast)
+    "arg_min_nulls_last" => Some(AggFunc::ArgMinNullsLast)
     "covar_pop" => Some(AggFunc::CovarPop)
     "covar_samp" => Some(AggFunc::CovarSamp)
     "regr_count" => Some(AggFunc::RegrCount)
@@ -3637,6 +3644,14 @@ fn parse_two_argument_aggregate(p : Parser, func : AggFunc) -> Expr {
     func = match func {
       AggFunc::ArgMax => AggFunc::ArgMaxN(parse_aggregate_count(p, "arg_max"))
       AggFunc::ArgMin => AggFunc::ArgMinN(parse_aggregate_count(p, "arg_min"))
+      AggFunc::ArgMaxNullsLast =>
+        AggFunc::ArgMaxNullsLastN(
+          parse_aggregate_count(p, "arg_max_nulls_last"),
+        )
+      AggFunc::ArgMinNullsLast =>
+        AggFunc::ArgMinNullsLastN(
+          parse_aggregate_count(p, "arg_min_nulls_last"),
+        )
       // Every other two-argument aggregate takes exactly two arguments. Three is DuckDB's
       // binder error for the call, and reading the third as a count would invent an
       // aggregate that does not exist.
