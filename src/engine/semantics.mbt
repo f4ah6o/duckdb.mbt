@@ -1059,13 +1059,22 @@ pub fn cast_scalar(
       )
     _ => ()
   }
-  // An INTERVAL is not a number with a hidden scale: converting it to anything but itself
-  // needs calendar rules and a field-by-field decision this engine has not implemented, so it
-  // is refused instead of being rendered into some other type by guesswork.
-  if from == Interval && target != Interval {
+  // An INTERVAL converts to VARCHAR by its own display rule (that is what `i::VARCHAR` is, and
+  // what the ten-digit-hour round trip depends on). Every other target would need calendar
+  // rules or a hidden unit decision, so it is refused instead of being guessed.
+  if from == Interval {
+    if target == Interval {
+      return value
+    }
+    if target == Varchar {
+      match value {
+        Interval(iv) => return String(iv.to_text())
+        _ => return value
+      }
+    }
     raise EngineError::NotSupported(
       feature="CAST from INTERVAL",
-      detail="only VARCHAR to INTERVAL is implemented; other conversions need calendar rules",
+      detail="VARCHAR to INTERVAL and INTERVAL to VARCHAR are implemented; other conversions need calendar rules",
     )
   }
   // BIGNUM is exact and unbounded. Casting TO it, and from it to VARCHAR or DOUBLE, is
@@ -1920,6 +1929,10 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
       } else {
         0
       }
+    // INTERVAL order normalises a month to 30 days and folds days plus microseconds into one
+    // key; `compare_intervals` carries the oracle-measured rule (30 days = 1 month, but
+    // `1 day - 1 hour` = `23 hours`).
+    (Interval(a), Interval(b)) => compare_intervals(a, b)
     // UUIDs order by the NATURAL unsigned 128-bit value: measured on 2.0.1, the uuid
     // '80000000-...' sorts after '7fffffff-...', which is the natural order and NOT the order
     // of the stored bits DuckDB flips its top bit for. Comparing the payload exactly also

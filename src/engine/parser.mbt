@@ -1097,6 +1097,13 @@ fn parse_values_body(p : Parser) -> Array[Array[Expr]] {
   let rows : Array[Array[Expr]] = []
   rows.push(parse_value_row(p))
   while !p.failed() && p.eat_kind(Comma) {
+    // DuckDB accepts a trailing comma after the last row of a VALUES list. Without this the
+    // comma asked for another row and the report was `expected (`, which is not what the
+    // statement says.
+    match p.peek().kind {
+      RParen | Semicolon | Eof => break
+      _ => ()
+    }
     rows.push(parse_value_row(p))
   }
   rows
@@ -2357,10 +2364,24 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
   // keeps a column named `interval` working when no literal follows.
   if lower == "interval" && (follows_string || follows_number) {
     let offset = p.peek().offset
+    let mut appended_unit = false
     let text = if follows_string {
-      match p.peek_at(1).kind {
+      let amount = match p.peek_at(1).kind {
         String(t) => t
         _ => ""
+      }
+      match p.peek_at(2).kind {
+        Ident(unit) =>
+          // Only a word that IS an interval unit is consumed: `INTERVAL '1 day' AS x` must not
+          // swallow `AS`. An unknown unit is left to the interval parser's own refusal.
+          match interval_unit_of(unit.to_lower()) {
+            Some(_) => {
+              appended_unit = true
+              amount + " " + unit
+            }
+            None => amount
+          }
+        _ => amount
       }
     } else {
       let number = match p.peek_at(1).kind {
@@ -2375,7 +2396,11 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
     }
     ignore(p.bump())
     ignore(p.bump())
-    if !follows_string {
+    if follows_string {
+      if appended_unit {
+        ignore(p.bump())
+      }
+    } else {
       // The shorthand is exactly one `<number> <unit>` pair; anything else becomes part of
       // the text handed to the parser, which then refuses it explicitly.
       let has_unit = match p.peek().kind {

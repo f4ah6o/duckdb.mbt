@@ -270,6 +270,51 @@ fn scalar_type_for_call(
   let arg_types = args.map(arg => arg.type_)
   let arity = arg_types.length()
   match name.to_lower() {
+    // `to_microseconds(BIGINT)` is DuckDB's interval constructor from a microsecond count. Its
+    // overload takes BIGINT (an integer literal is cast to it); HUGEINT, UHUGEINT and the
+    // non-integer types have no overload, which is DuckDB's binder error (measured on 2.0.1).
+    "to_microseconds" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'to_microseconds(...)': it takes exactly one BIGINT argument",
+        )
+      }
+      match arg_types[0] {
+        TinyInt
+        | UTinyInt
+        | SmallInt
+        | USmallInt
+        | Integer
+        | UInteger
+        | BigInt
+        | Null
+        | Unknown => Interval
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'to_microseconds(" +
+              other.sql_name() +
+              ")'.",
+          )
+      }
+    }
+    // `normalized_interval(INTERVAL)`: the same duration with the microsecond field carried into
+    // days and the day field carried into 30-day months, saturating at the storage limits.
+    "normalized_interval" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'normalized_interval(...)': it takes exactly one INTERVAL argument",
+        )
+      }
+      match arg_types[0] {
+        Interval | Null | Unknown => Interval
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'normalized_interval(" +
+              other.sql_name() +
+              ")'.",
+          )
+      }
+    }
     // `MAP {k: v, ...}`: the argument list alternates key and value expressions. Each side has
     // one type here (DuckDB unifies numerics across a side; this engine refuses a mixed side by
     // name rather than guessing a promotion it has not measured). A NULL key is a runtime
@@ -2981,6 +3026,27 @@ fn scalar_apply_typed(
   arg_types~ : Array[LogicalType] = [],
 ) -> Scalar raise EngineError {
   match name.to_lower() {
+    // `to_microseconds(v)` builds the interval whose microseconds field is v. The binder has
+    // already restricted v to the integer types that implicitly cast to BIGINT.
+    "to_microseconds" =>
+      match args[0] {
+        Null => Scalar::Null
+        Int(v) =>
+          Scalar::Interval({ months: 0, days: 0, micros: v })
+        _ =>
+          raise EngineError::Internal(
+            message="to_microseconds received a value that is not an integer",
+          )
+      }
+    "normalized_interval" =>
+      match args[0] {
+        Null => Scalar::Null
+        Interval(iv) => Scalar::Interval(interval_normalized(iv))
+        _ =>
+          raise EngineError::Internal(
+            message="normalized_interval received a value that is not an interval",
+          )
+      }
     // The regular-expression family: one implementation for every spelling, with the
     // binder-chosen result type passed through for the group-name STRUCT variants.
     "regexp_matches"

@@ -1941,6 +1941,11 @@ fn coerce_pair(
         if comparable(left_inner, right_inner) {
           return (l, BCast(r, lt))
         }
+      // DuckDB casts the VARCHAR side of an INTERVAL comparison to INTERVAL (measured:
+      // `INTERVAL '1 day' = '1 day'` is true). The cast is the ordinary VARCHAR-to-INTERVAL
+      // parse, so an unparseable text is the same conversion error it would be in a CAST.
+      (Interval, Varchar) => return (l, BCast(r, Interval))
+      (Varchar, Interval) => return (BCast(l, Interval), r)
       _ => ()
     }
   }

@@ -1132,12 +1132,35 @@ test "interval values are stored, rendered and refused where unimplemented" {
     text_of(run(db, "select typeof(avg(itvl)) from intervals")),
     content="INTERVAL",
   )
-  // Arithmetic, comparison and casts are not implemented, and each says so instead of returning
-  // a value computed by some invented rule.
+  // Addition, subtraction, comparison and the VARCHAR cast are implemented; each is asserted
+  // as a VALUE (the oracle answers 2 days and true).
+  inspect(
+    text_of(run(db, "select interval '1 day' + interval '1 day'")),
+    content="2 days",
+  )
+  inspect(
+    text_of(run(db, "select interval '30 days' = interval '1 month'")),
+    content="true",
+  )
+  inspect(
+    text_of(run(db, "select cast(interval '1 day' as varchar)")),
+    content="1 day",
+  )
+  // MIN/MAX order through the normalised comparison (oracle: min of 1 day and 2 hours is
+  // 02:00:00), while SUM over INTERVAL is DuckDB's binder error and stays refused here.
+  inspect(
+    text_of(run(db, "select min(itvl) from intervals")),
+    content="02:00:00",
+  )
+  inspect(
+    text_of(run(db, "select max(itvl) from intervals")),
+    content="30 days",
+  )
+  // The remaining operations still refuse by name, so a missing feature never becomes a
+  // plausible value.
   let refused : Array[String] = [
-    "select interval '1 day' + interval '1 day'", "select interval '1 day' = interval '1 day'",
-    "select cast(interval '1 day' as varchar)", "select cast(1 as interval)", "select sum(itvl) from intervals",
-    "select min(itvl) from intervals",
+    "select cast(1 as interval)", "select interval '1 day' * 2",
+    "select sum(itvl) from intervals",
   ]
   for sql in refused {
     match db.execute(sql) {
