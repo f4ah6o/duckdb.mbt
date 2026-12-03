@@ -207,7 +207,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("test_decimal_from_string.test", 1687, 0, 0, 6),
     ("test_decimal_ops.test", 49, 0, 0, 6),
     ("test_decimal_small_precision_behavior.test", 8, 0, 0, 0),
-    ("test_division_by_zero.test", 39, 0, 4, 44),
+    ("test_division_by_zero.test", 43, 0, 0, 44),
     ("test_division_overflow.test", 8, 0, 0, 4),
     ("test_empty_aggregate.test", 5, 0, 0, 0),
     ("test_exponent_in_cast.test", 10, 0, 0, 6),

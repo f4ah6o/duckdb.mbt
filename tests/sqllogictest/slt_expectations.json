@@ -201,7 +201,7 @@
     {"name": "test_decimal_from_string.test", "pass": 1687, "mismatch": 0, "unsupported": 0, "skip": 6},
     {"name": "test_decimal_ops.test", "pass": 49, "mismatch": 0, "unsupported": 0, "skip": 6},
     {"name": "test_decimal_small_precision_behavior.test", "pass": 8, "mismatch": 0, "unsupported": 0, "skip": 0},
-    {"name": "test_division_by_zero.test", "pass": 39, "mismatch": 0, "unsupported": 4, "skip": 44},
+    {"name": "test_division_by_zero.test", "pass": 43, "mismatch": 0, "unsupported": 0, "skip": 44},
     {"name": "test_division_overflow.test", "pass": 8, "mismatch": 0, "unsupported": 0, "skip": 4},
     {"name": "test_empty_aggregate.test", "pass": 5, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "test_exponent_in_cast.test", "pass": 10, "mismatch": 0, "unsupported": 0, "skip": 6},
