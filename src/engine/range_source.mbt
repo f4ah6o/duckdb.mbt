@@ -47,10 +47,18 @@ pub fn range_column_name(
 /// `range()` itself does not materialise, so this is not the old parse-time cap: a LIMIT takes
 /// a prefix and `count(*)` takes only the count, and both stream any size the row counter can
 /// represent. Blocking operators (GROUP BY, ORDER BY, a derived table) still read every row
-/// into columns before they run, and this bound is the honest limit of that executor. It is the
-/// same 100000 the parse-time cap used, deliberately not raised: a generator makes the rows
-/// cheaper, not free, and this project will not trade a wrong refusal for an out-of-memory.
-let max_materialised_range_rows : Int32 = 100000
+/// into columns before they run, and this bound is the honest limit of that executor.
+///
+/// The value is measured, not picked. The range column itself is typed now (one
+/// `ColumnData::Int64` payload, 8 bytes a row), so materialising it is no longer the cost of a
+/// large range; what a blocking operator then does with those rows is. Raising the bound from
+/// 100000 to 400000 costs +75% js and +28% wasm-gc wall time on the conformance run while peak
+/// RSS stays at or below the old baseline (-18% js, +11% wasm-gc). Raising it instead to
+/// 1000000 costs +143% js time (+63% wasm-gc) and +7% js peak RSS, and 1600000 (the largest
+/// range this corpus asks to materialise) costs 4.2x time and 1.48 GB. 400000 is the largest
+/// bound the measurement justifies, so a query beyond it is still refused BY NAME rather than
+/// allowed to exhaust the machine.
+let max_materialised_range_rows : Int32 = 400000
 
 ///|
 /// Materialise a range source, or refuse by name when the consumer needs more rows than the
@@ -73,13 +81,18 @@ pub fn range_relation(source : RangeSource) -> Relation raise EngineError {
   // Every generated value lies between start and stop, so it is representable as Int64 even
   // when `i * step` alone would overflow: modular arithmetic gives the exact value of
   // `start + i*step` whenever that value itself fits, which the row count guarantees.
-  let values : Array[Scalar] = Array::makei(source.count, fn(i) {
-    Scalar::Int(source.start + i.to_int64() * source.step)
+  //
+  // The values go STRAIGHT into the typed storage. Building an `Array[Scalar]` first (one boxed
+  // value per row, then a second pass to unbox it into the column) was the dominant cost of a
+  // materialised range: it doubled the peak and made every row an allocation. A BIGINT column is
+  // 8 bytes a row, so this is the one place the row count is allowed to be large.
+  let values : FixedArray[Int64] = FixedArray::makei(source.count, fn(i) {
+    source.start + i.to_int64() * source.step
   })
   {
     names: [source.name],
     types: [BigInt],
-    columns: [column_from_scalars(BigInt, values)],
+    columns: [Column::from_data(BigInt, ColumnData::Int64(values))],
     row_count: source.count,
   }
 }

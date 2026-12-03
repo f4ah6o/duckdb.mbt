@@ -483,9 +483,10 @@ test "range() yields integers" {
 }
 
 ///|
-/// The generated source removed the parse-time 100000-row cap without raising it. A consumer
-/// that needs a prefix streams; one that needs every row for a blocking operator still gets
-/// the same named bound, now reported as a materialisation limit rather than a range limit.
+/// The generated source removed the parse-time 100000-row cap without raising it for a prefix.
+/// A consumer that needs a prefix streams; one that needs every row for a blocking operator
+/// gets the executor's measured bound, reported as a materialisation limit rather than a range
+/// limit.
 test "range() streams a prefix and refuses a large materialisation by name" {
   let db = Database::new()
   // The defect this fixes: a zero-row range used to lose its schema, because it was a VALUES
@@ -498,8 +499,8 @@ test "range() streams a prefix and refuses a large materialisation by name" {
   inspect(run(db, "select * from range(3)").names.join(","), content="range")
   inspect(run(db, "select * from range(3) r").names.join(","), content="r")
   inspect(run(db, "select * from range(3) r(i)").names.join(","), content="i")
-  // A prefix is generated, not materialised: 1.6M rows would be refused below, and this is
-  // the same range a LIMIT reads only three rows of.
+  // A prefix is generated, not materialised: the whole range would be refused below, and this
+  // is the same range a LIMIT reads only three rows of.
   inspect(
     text_of(run(db, "select i from range(1600000) t(i) limit 3")),
     content="0 ; 1 ; 2",
@@ -509,10 +510,14 @@ test "range() streams a prefix and refuses a large materialisation by name" {
     text_of(run(db, "select count(*) from range(1600000)")),
     content="1600000",
   )
-  // A blocking consumer still materialises, and the bound is the executor's, stated as such.
+  // A blocking consumer still materialises, and the bound is the executor's measured budget,
+  // stated with the exact number so the refusal names what it would take to read the query.
   let refusal = refusal_of(db, "select * from range(1600000)")
   inspect(refusal.contains("range() materialisation"), content="true")
-  inspect(refusal.contains("100000"), content="true")
+  inspect(refusal.contains("400000"), content="true")
+  let just_past = refusal_of(db, "select * from range(400001)")
+  inspect(just_past.contains("400001"), content="true")
+  inspect(just_past.contains("400000"), content="true")
   // A range wider than the 32-bit row counter is refused instead of being truncated to it.
   let too_wide = refusal_of(
     db, "select * from range(-9223372036854775808, 9223372036854775807)",
@@ -537,6 +542,59 @@ test "range() streams a prefix and refuses a large materialisation by name" {
 }
 
 ///|
+/// A materialised range past the old 100000 bound is ONE typed BIGINT payload, not an array of
+/// boxed scalars.
+///
+/// The old bound was the parse-time cap; the new one is a measured budget for the blocking
+/// operator that consumes the rows. Whatever the bound is, the column must have the same
+/// physical storage at 400000 rows as at 3: one `Int64` payload with a validity bitmap, and
+/// every value must be exactly `start + i * step`. Building the same column through an
+/// `Array[Scalar]` first is what made a previous cap raise cost 735 MB.
+test "range() materialises a typed column past the old 100000 cap" {
+  let db = Database::new()
+  // range(0, 1200000, 3) is exactly the 400000-row bound: a step, not just a count, is pinned.
+  let output = run(db, "select i from range(0, 1200000, 3) t(i)")
+  inspect(output.names.join(","), content="i")
+  inspect(output.types[0].sql_name(), content="BIGINT")
+  // 400000 rows leave 196 chunk views: 195 full vectors and a 640-row tail.
+  inspect(output.chunks.length(), content="196")
+  inspect(output.chunks[0].row_count, content="2048")
+  inspect(output.chunks[195].row_count, content="640")
+  let first = output.chunks[0].columns[0]
+  // The payload itself is typed and carries all 400000 values. A boxed `Scalar` per row would
+  // have made this a scalar array, and this match would fail.
+  match first.kind {
+    Flat(ColumnData::Int64(values)) => {
+      inspect(values.length(), content="400000")
+      inspect(values[0].to_string(), content="0")
+      inspect(values[1].to_string(), content="3")
+      // Row 10243 is the third row of the sixth chunk: 10243 * 3.
+      inspect(values[10243].to_string(), content="30729")
+    }
+    _ => fail("a materialised BIGINT range must be stored in one Int64 payload")
+  }
+  // Values across a chunk boundary and at the final row are generated, not truncated.
+  inspect(
+    output.chunks[5].columns[0].value_at(3).to_canonical_string(),
+    content="30729",
+  )
+  inspect(
+    output.chunks[195].columns[0].value_at(639).to_canonical_string(),
+    content="1199997",
+  )
+  // Every row is valid: a generated range never invents a NULL.
+  let mut nulls = 0
+  for chunk in output.chunks {
+    for r = 0; r < chunk.row_count; r = r + 1 {
+      if chunk.columns[0].value_at(r).is_null() {
+        nulls = nulls + 1
+      }
+    }
+  }
+  inspect(nulls, content="0")
+}
+
+///|
 /// `CREATE TABLE ... AS SELECT` derives its schema from the query.
 ///
 /// Upstream's files open with this statement; without it the harness skips every remaining step
@@ -548,6 +606,23 @@ test "create table as select derives schema from the query" {
   // The derived types come from the query too.
   ignore(run(db, "create table r as select i%5 as g from range(10) t(i)"))
   inspect(text_of(run(db, "select count(*) from r")), content="10")
+  // The stored rows are the query's typed columns, not a row-by-row copy: a multi-chunk CTAS
+  // must still hand out the identities the statement assigned, and a later append continues
+  // from them instead of renumbering the stored rows.
+  ignore(
+    run(db, "create table big as select i, i * 2 as d from range(5000) r(i)"),
+  )
+  inspect(
+    text_of(
+      run(db, "select i, d from big where rowid = 0 or rowid = 4999 order by i"),
+    ),
+    content="0|0 ; 4999|9998",
+  )
+  ignore(run(db, "insert into big values (5000, 10000)"))
+  inspect(
+    text_of(run(db, "select i from big where rowid = 5000")),
+    content="5000",
+  )
 }
 
 ///|
