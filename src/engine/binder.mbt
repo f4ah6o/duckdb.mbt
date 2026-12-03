@@ -2189,6 +2189,11 @@ fn aggregate_result_type_from(
         // declared type has to say TIMESTAMP for that reason, not DATE.
         Some(Date) | Some(Timestamp) => Timestamp
         Some(TimestampTz) => TimestampTz
+        // Oracle-checked on 2.0.1: AVG has TIME and TIMETZ overloads that keep the argument's
+        // type. They are integer averages of time-of-day counts, not DOUBLE averages, so the
+        // declared type is the temporal one (see `avg_time_of_day` / `avg_time_with_zone`).
+        Some(Time) => Time
+        Some(TimeTz) => TimeTz
         _ => Double
       }
     // DuckDB's `quantile_cont` over a DECIMAL keeps that DECIMAL type (verified: DECIMAL(4,1) in,

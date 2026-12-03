@@ -425,3 +425,62 @@ test "scalar subquery: streaming returns the same rows" {
   }
   inspect(rows.join(","), content="4|0,4|1,4|2")
 }
+
+///|
+/// A scalar subquery body that names a CTE of the ENCLOSING statement.
+///
+/// The parser substitutes a CTE reference while it parses the body, but the body is stored as
+/// TEXT and re-parsed by the resolver, where the enclosing `WITH` names are out of scope. The
+/// node therefore carries the visible `WITH` list as source text and the resolver pre-registers
+/// it before parsing the body, so the same definition binds again.
+///
+/// Measured against the corpus' lttb.test step, which is the case this exists for: the last
+/// assertion is that step's query verbatim.
+test "scalar subquery: the enclosing WITH list is carried into the body" {
+  let db = Database::new()
+  inspect(
+    text_of(run(db, "with d as (select 1 as a) select (select a from d)")),
+    content="1",
+  )
+  // A later CTE body names an earlier one, so the carried definitions are registered in order.
+  inspect(
+    text_of(
+      run(
+        db, "with a as (select 1 as x), b as (select x + 1 as y from a) select (select y from b)",
+      ),
+    ),
+    content="2",
+  )
+  // Two scalar subqueries over different CTEs in one statement.
+  inspect(
+    text_of(
+      run(
+        db, "with d as (select 5 as a), e as (select 6 as a) select (select a from d) + (select a from e)",
+      ),
+    ),
+    content="11",
+  )
+  // An ARRAY(SELECT ...) over a WITH list is still refused by name (a different node, no scope
+  // carried), rather than re-parsed as a missing table.
+  inspect(
+    list_run(db, "with d as (select 1 as a) select array(select a from d)"),
+    content="ERROR[not_supported]",
+  )
+  // A carried definition that is a WITH RECURSIVE body cannot be re-registered standalone, so
+  // the scalar form keeps its named refusal.
+  inspect(
+    list_run(
+      db, "with recursive r as (select 1 as n union all select n + 1 from r where n < 3) select (select n from r limit 1)",
+    ),
+    content="ERROR[not_supported]",
+  )
+  // lttb.test's step, verbatim.
+  inspect(
+    text_of(
+      run(
+        db, "WITH data AS (SELECT i, (CASE WHEN i = 37 THEN 1000 ELSE i % 7 END)::DOUBLE AS y, make_timestamp_ns(1577836800000000000 + i) AS ts FROM range(100) t(i)), num AS (SELECT UNNEST(lttb(i::DOUBLE, y, 10 ORDER BY i)) AS p FROM data), ns AS (SELECT UNNEST(lttb(ts, y, 10 ORDER BY ts)) AS p FROM data) SELECT (SELECT list(p.x ORDER BY p.x) FROM num) = (SELECT list((epoch_ns(p.x) - 1577836800000000000)::DOUBLE ORDER BY epoch_ns(p.x)) FROM ns)",
+      ),
+    ),
+    content="true",
+  )
+}

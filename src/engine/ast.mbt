@@ -632,13 +632,19 @@ pub(all) enum Expr {
   /// equality. Parsing is pure and total over a text the parser has already accepted once, so the
   /// second parse is exact; it costs one pass over the subquery, once per statement.
   ///
+  /// `ctes` is the enclosing statement's `WITH` list as SOURCE TEXT, in scope order, captured at
+  /// the point the subquery was written. The parser substitutes a CTE reference while it parses
+  /// the body, but the resolver re-parses the TEXT later, where those names are not in scope; it
+  /// pre-registers these definitions so the body is parsed with the same bindings. A definition
+  /// that cannot be re-parsed on its own (a `WITH RECURSIVE` body, which only the recursive scope
+  /// recognises) keeps the named refusal instead.
   /// The rules DuckDB states for it, measured on 2.0.1 and implemented by that resolver: zero
   /// rows answer NULL at the inner query's column type (`typeof((SELECT 1 WHERE false))` is
   /// INTEGER, not NULL); one row answers that row's value; more than one row is an error
   /// ("Invalid Input Error: More than one row returned by a subquery used as an expression")
   /// unless `scalar_subquery_error_on_multiple_rows` is off; and more than one COLUMN is a
   /// binder error ("Subquery returns 2 columns - expected 1").
-  ScalarSubquery(text~ : String)
+  ScalarSubquery(text~ : String, ctes~ : Array[(String, Array[String], String)])
   /// `x IN (SELECT ...)`, `x NOT IN (SELECT ...)`: membership in a subquery's column.
   ///
   /// A separate node from `ScalarSubquery` because the VALUE is not one cell: the subquery
@@ -1068,7 +1074,16 @@ pub(all) enum Statement {
   /// `CREATE [OR REPLACE] [TEMP] TABLE`.
   CreateTable(
     name~ : String,
+    /// The declared columns. A GENERATED column also appears here, with the type its
+    /// expression binds to; `generated` carries the expression for it.
     columns~ : Array[(String, LogicalType)],
+    /// The generated columns: (column index, expression), in written order.
+    ///
+    /// DuckDB computes a generated column's value from the row on every read and refuses to
+    /// accept one from an INSERT, and the expression is therefore kept beside the schema rather
+    /// than materialised at CREATE. An expression that reads another generated column is
+    /// refused by name (see `execute_statement`), which is the measured subset.
+    generated~ : Array[(Int32, Expr)],
     /// Column constraints written in the definition, in written order.
     constraints~ : Array[ColumnConstraint],
     if_not_exists~ : Bool,

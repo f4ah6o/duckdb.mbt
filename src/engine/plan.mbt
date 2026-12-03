@@ -2261,6 +2261,9 @@ pub fn materialise_source(
           column
         }
       })
+      // The generated slots hold their stored placeholder; the value DuckDB would show is the
+      // expression over this row, computed here once per scan.
+      let columns = table.generated_columns(columns)
       // The row's identity travels with it as a real column, at the end. Every operator below
       // moves it along with the row; a projection is the only thing that drops it.
       let rowid = table.rowid_column(0, count)

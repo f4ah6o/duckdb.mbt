@@ -441,9 +441,14 @@ test "temporal: cross-unit and zone casts" {
     list_run(db, "select TIME '15:00:37.123456'::TIME_NS"),
     content="15:00:37.123456",
   )
-  // A cross-FAMILY cast is still refused rather than guessed.
+  // TIMESTAMP -> TIME is the one measured cross-FAMILY cast: the time of day, floor modulo the
+  // day (see the dedicated test below). The other cross-family sources stay refused.
   inspect(
     list_run(db, "select TIMESTAMP '2020-01-01'::TIME"),
+    content="00:00:00",
+  )
+  inspect(
+    list_run(db, "select DATE '2020-01-01'::TIME"),
     content="ERROR[not_supported]",
   )
 }
@@ -530,5 +535,167 @@ test "temporal: the (BC) suffix parses and renders as a finite BC instant" {
       db, "select try_cast('294247-01-10 (BC) 00:00:00' as timestamp) is null",
     ),
     content="true",
+  )
+}
+
+///|
+/// `TIMESTAMP::TIME` is the time of day, FLOOR modulo one day, with the sub-second part kept.
+///
+/// Measured on 2.0.1: a value one microsecond before the epoch is 23:59:59.999999 (a truncating
+/// modulo would answer 00:00:00), a value at 1969-12-31 23:59:59.5 is 23:59:59.5, and the largest
+/// finite TIMESTAMP keeps its .999999. An infinite TIMESTAMP is a Conversion error because TIME
+/// has no infinity at all. DATE and TIMESTAMPTZ sources are DuckDB's own
+/// "Unimplemented type for cast", kept here as the named refusal.
+test "temporal: TIMESTAMP to TIME is floor modulo the day" {
+  let db = Database::new()
+  inspect(
+    list_run(db, "select '2024-11-01 12:34:56.789012'::TIMESTAMP::TIME"),
+    content="12:34:56.789012",
+  )
+  inspect(
+    list_run(db, "select typeof('2024-11-01 12:34:56'::TIMESTAMP::TIME)"),
+    content="TIME",
+  )
+  inspect(
+    list_run(db, "select '1969-12-31 23:59:59.999999'::TIMESTAMP::TIME"),
+    content="23:59:59.999999",
+  )
+  inspect(
+    list_run(db, "select '1969-12-31 23:59:59.5'::TIMESTAMP::TIME"),
+    content="23:59:59.5",
+  )
+  inspect(
+    list_run(db, "select '1969-12-31 00:00:00'::TIMESTAMP::TIME"),
+    content="00:00:00",
+  )
+  inspect(
+    list_run(db, "select '9999-12-31 23:59:59.999999'::TIMESTAMP::TIME"),
+    content="23:59:59.999999",
+  )
+  inspect(
+    list_run(db, "select 'infinity'::TIMESTAMP::TIME"),
+    content="ERROR[conversion]",
+  )
+  inspect(
+    list_run(db, "select '-infinity'::TIMESTAMP::TIME"),
+    content="ERROR[conversion]",
+  )
+  inspect(
+    list_run(db, "select DATE '2024-11-01'::TIME"),
+    content="ERROR[not_supported]",
+  )
+  inspect(
+    list_run(db, "select TIMESTAMPTZ '2024-11-01 12:34:56+05'::TIME"),
+    content="ERROR[not_supported]",
+  )
+}
+
+///|
+/// `AVG(TIME)` and `AVG(TIMETZ)` keep the argument's type and use DuckDB's integer average:
+/// `q = trunc(sum / n)`, `r = sum % n`, `answer = q + (r > n / 2)`.
+///
+/// The TIME values are microseconds of the day, measured on 2.0.1 (sum 2 over 3 rounds up to
+/// 1 us; sum 3 over 2 does not). TIMETZ normalises each written (local time, offset) pair to
+/// UTC before averaging: the corpus' own test_avg case inserts eleven values plus a NULL and
+/// expects `14:44:56.193041+00`, and the answer's offset is the normalised +00.
+test "temporal: AVG keeps TIME and TIMETZ and rounds like DuckDB" {
+  let db = Database::new()
+  inspect(
+    list_run(db, "select typeof(avg(t)) from (values (time '00:00:00')) t(t)"),
+    content="TIME",
+  )
+  inspect(
+    list_run(
+      db, "select avg(t) from (values (time '00:00:00'), (time '00:00:00'), (time '00:00:00.000002')) t(t)",
+    ),
+    content="00:00:00.000001",
+  )
+  inspect(
+    list_run(
+      db, "select avg(t) from (values (time '00:00:00.000001'), (time '00:00:00.000002')) t(t)",
+    ),
+    content="00:00:00.000001",
+  )
+  inspect(
+    list_run(
+      db, "select avg(t) from (values (time '23:59:59.999999'), (time '23:59:59.999999'), (time '00:00:00')) t(t)",
+    ),
+    content="15:59:59.999999",
+  )
+  inspect(
+    list_run(db, "select avg(t) from (values (null::time)) t(t)"),
+    content="NULL",
+  )
+  inspect(
+    list_run(db, "create table timetzs (ttz timetz)"),
+    content="(no rows)",
+  )
+  inspect(
+    list_run(
+      db, "insert into timetzs values (null), ('00:00:00+1559'), ('00:00:00+1558'), ('02:30:00'), ('02:30:00+04'), ('02:30:00+04:30'), ('02:30:00+04:30:45'), ('16:15:03.123456'), ('02:30:00+1200'), ('02:30:00-1200'), ('24:00:00-1558'), ('24:00:00-1559')",
+    ),
+    content="(no rows)",
+  )
+  inspect(
+    list_run(db, "select avg(ttz) from timetzs"),
+    content="14:44:56.193041+00",
+  )
+  inspect(
+    list_run(db, "select typeof(avg(ttz)) from timetzs"),
+    content="TIME WITH TIME ZONE",
+  )
+  // A single normalised value wraps into [00:00, 24:00): 00:00:00+15:59 is 08:01 UTC and
+  // 24:00:00-15:59 is 15:59 UTC.
+  inspect(
+    list_run(
+      db, "select avg(t) from (values ('00:00:00+1559'::timetz), ('24:00:00-1559'::timetz)) t(t)",
+    ),
+    content="12:00:00+00",
+  )
+}
+
+///|
+/// `make_timestamp_ns(BIGINT) -> TIMESTAMP_NS` and `epoch_ns(TIMESTAMP | TIMESTAMP_NS) ->
+/// BIGINT`, measured on 2.0.1 (the lttb corpus step needs both).
+///
+/// The nanosecond round trip is exact, a TIMESTAMP widens by 1000, an infinite value of either
+/// family has no count and answers NULL, and the argument types outside the measured overloads
+/// are the binder error DuckDB raises (HUGEINT) or a named refusal in the wrong unit (DATE).
+test "temporal: make_timestamp_ns and epoch_ns" {
+  let db = Database::new()
+  inspect(
+    list_run(db, "select typeof(make_timestamp_ns(0))"),
+    content="TIMESTAMP_NS",
+  )
+  inspect(
+    list_run(db, "select make_timestamp_ns(1577836800000000123)"),
+    content="2020-01-01 00:00:00.000000123",
+  )
+  inspect(
+    list_run(db, "select epoch_ns(make_timestamp_ns(1577836800000000123))"),
+    content="1577836800000000123",
+  )
+  inspect(
+    list_run(db, "select epoch_ns(TIMESTAMP '2020-01-01')"),
+    content="1577836800000000000",
+  )
+  inspect(
+    list_run(
+      db, "select epoch_ns('infinity'::TIMESTAMP), epoch_ns('infinity'::TIMESTAMP_NS)",
+    ),
+    content="NULL | NULL",
+  )
+  inspect(list_run(db, "select make_timestamp_ns(null)"), content="NULL")
+  inspect(
+    list_run(db, "select make_timestamp_ns(1::HUGEINT)"),
+    content="ERROR[binder]",
+  )
+  inspect(
+    list_run(db, "select epoch_ns(DATE '2020-01-01')"),
+    content="ERROR[not_supported]",
+  )
+  inspect(
+    list_run(db, "select epoch_ns('2020-01-01')"),
+    content="ERROR[binder]",
   )
 }

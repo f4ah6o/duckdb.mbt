@@ -120,7 +120,7 @@ pub fn parse_numeric_literal(String) -> Result[(Scalar, LogicalType), EngineErro
 
 pub fn parse_sql(String) -> Result[Statement, EngineError]
 
-pub fn parse_sql_with(String, Bool, default_order_descending? : Bool, max_expression_depth? : Int32, enum_types? : Array[EnumType], alias_types? : Array[AliasType]) -> Result[Statement, EngineError]
+pub fn parse_sql_with(String, Bool, default_order_descending? : Bool, max_expression_depth? : Int32, enum_types? : Array[EnumType], alias_types? : Array[AliasType], ctes? : Array[(String, Array[String], String)]) -> Result[Statement, EngineError]
 
 pub fn parse_timestamp_literal(String) -> Int64?
 
@@ -448,7 +448,7 @@ pub(all) enum Expr {
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
   Lambda(params~ : Array[String], body~ : Expr)
   UnpackStar(spec~ : StarSpec)
-  ScalarSubquery(text~ : String)
+  ScalarSubquery(text~ : String, ctes~ : Array[(String, Array[String], String)])
   InSubquery(expr~ : Expr, text~ : String, negated~ : Bool)
   ArraySubquery(text~ : String)
 }
@@ -605,7 +605,7 @@ pub(all) struct Parser {
   pos : @ref.Ref[Int32]
   err : @ref.Ref[EngineError?]
   regex_full : Bool
-  ctes : Array[(String, SelectStmt, Array[String])]
+  ctes : Array[(String, SelectStmt, Array[String], String?)]
   mut cte_refs : Int32
   unpack_star_ok : @ref.Ref[Bool]
   chars : Array[Char]
@@ -787,7 +787,7 @@ pub(all) struct StarSpec {
 
 pub(all) enum Statement {
   Select(SelectStmt)
-  CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], constraints~ : Array[ColumnConstraint], if_not_exists~ : Bool, or_replace~ : Bool, temp~ : Bool)
+  CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], generated~ : Array[(Int32, Expr)], constraints~ : Array[ColumnConstraint], if_not_exists~ : Bool, or_replace~ : Bool, temp~ : Bool)
   CreateTableAs(name~ : String, query~ : SelectStmt, or_replace~ : Bool, temp~ : Bool)
   CreateView(name~ : String, columns~ : Array[String], query~ : SelectStmt, or_replace~ : Bool, if_not_exists~ : Bool, temp~ : Bool)
   InsertSelect(table~ : String, columns~ : Array[String], by_name~ : Bool, query~ : SelectStmt)
@@ -817,6 +817,7 @@ pub(all) struct Table {
   temp : Bool
   columns : Array[String]
   types : Array[LogicalType]
+  generated : Array[(Int32, BoundExpr)]
   constraints : Array[ColumnConstraint]
   mut rowids : Array[Int64]
   mut pending : Array[Array[Scalar]]

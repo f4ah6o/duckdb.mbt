@@ -2069,10 +2069,40 @@ fn temporal_scale(
 }
 
 ///|
+/// `TIMESTAMP::TIME`: the time of day of the instant, as microseconds since midnight.
+///
+/// The rule is a FLOOR modulo one day, not a truncation: measured on 2.0.1,
+/// `'1969-12-31 23:59:59.5'::TIMESTAMP::TIME` is `23:59:59.5` (a truncating modulo would answer
+/// 00:00:00 because the value is negative) and `'1969-12-31 00:00:00'` is `00:00:00`. The
+/// sub-second part is carried, not rounded: `'9999-12-31 23:59:59.999999'` answers
+/// `23:59:59.999999`. An infinite TIMESTAMP has no time of day, and DuckDB raises
+/// "Can't get TIME of infinite TIMESTAMP"; there is no infinity sentinel in TIME at all.
+///
+/// Only the TIMESTAMP (microsecond) source is converted. DuckDB leaves DATE -> TIME and
+/// TIMESTAMPTZ -> TIME unimplemented ("Unimplemented type for cast"), so those sources keep the
+/// named refusal below.
+fn timestamp_to_time_of_day(micros : Int64) -> Scalar raise EngineError {
+  if micros == temporal_infinity || micros == temporal_neg_infinity {
+    raise EngineError::Conversion(
+      message="Can't get TIME of infinite TIMESTAMP",
+    )
+  }
+  let micros_per_day = 86400000000L
+  let remainder = micros % micros_per_day
+  let time_of_day = if remainder < 0L {
+    remainder + micros_per_day
+  } else {
+    remainder
+  }
+  Scalar::Temporal(kind=TimeMicros, value=time_of_day, offset=0)
+}
+
+///|
 /// CAST one unit-specific or zone-aware temporal type from a parsed string, the same type, or
 /// another member of the SAME family (an instant stays an instant, a time of day stays a time of
-/// day). A cross-family cast (TIMESTAMP to TIME) is still refused: DuckDB has a rule for it and
-/// this engine has not measured one.
+/// day). The one measured CROSS-family cast is TIMESTAMP -> TIME, which is routed through
+/// `timestamp_to_time_of_day` before this helper is called; every other cross-family cast is
+/// refused by name.
 ///
 /// A TIMETZ keeps its written offset only when the target is TIMETZ itself; a TIME carries no
 /// offset and adopts the session zone (UTC, fixed here), which is the +00 suffix the corpus
@@ -2175,7 +2205,13 @@ fn cast_to_temporal(
       cast_unit_temporal(value, TimestampTzMicros, "TIMESTAMP WITH TIME ZONE")
     TimestampTzNs =>
       cast_unit_temporal(value, TimestampTzNanos, "TIMESTAMPTZ_NS")
-    Time => cast_unit_temporal(value, TimeMicros, "TIME")
+    Time =>
+      // TIMESTAMP -> TIME is DuckDB's time-of-day extraction, measured on 2.0.1. Every other
+      // source keeps the family rule (and the named refusal for a cross-family one).
+      match value {
+        Timestamp(micros) => timestamp_to_time_of_day(micros)
+        _ => cast_unit_temporal(value, TimeMicros, "TIME")
+      }
     TimeNs => cast_unit_temporal(value, TimeNanos, "TIME_NS")
     TimeTz => cast_unit_temporal(value, TimeTzMicros, "TIME WITH TIME ZONE")
     _ => temporal_cast_refused(value, target.sql_name())

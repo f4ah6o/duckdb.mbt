@@ -7,6 +7,19 @@ pub(all) struct Table {
   temp : Bool
   columns : Array[String]
   types : Array[LogicalType]
+  /// Generated columns: (column index, bound expression), in written order.
+  ///
+  /// A generated column's value is not stored; DuckDB computes it from the row on every read
+  /// and refuses to take it from an INSERT. The expression was bound against the table's own
+  /// schema at CREATE, when the column type was decided, and is evaluated over the stored
+  /// columns when the table is scanned. Empty for an ordinary table.
+  ///
+  /// The evaluation is EAGER: every generated column is computed on every scan, while DuckDB
+  /// computes only the ones a query reads (measured on 2.0.1: `SELECT price` over a table whose
+  /// generated expression cannot run succeeds). The difference is reachable only for an
+  /// expression this engine cannot evaluate at all, where the scan fails instead of the read of
+  /// that one column; the values of the columns a query does read are the same.
+  generated : Array[(Int32, BoundExpr)]
   /// Column constraints written in `CREATE TABLE`, enforced on every row this table stores.
   constraints : Array[ColumnConstraint]
   /// Identity of each stored row, in the same order as `typed`: the value `rowid` reports.
@@ -710,6 +723,7 @@ fn execute_statement(
     CreateTable(
       name~,
       columns~,
+      generated~,
       constraints~,
       if_not_exists~,
       or_replace~,
@@ -743,22 +757,52 @@ fn execute_statement(
         }
       }
       if create {
-        // Validate the replacement schema BEFORE the old table is dropped. `CREATE OR REPLACE`
-        // used to forget the table first, so an unsupported column type destroyed the table it
-        // was supposed to replace -- a partial catalog write. DuckDB leaves the old table in
-        // place when the statement fails.
+        // A generated column is bound against the table's OWN schema before the catalog entry
+        // is created: the expression's type IS the column type (measured on 2.0.1:
+        // `b AS (a + 1)` over an INTEGER `a` is INTEGER), and DuckDB binds the expression at
+        // CREATE rather than at the first read.
+        //
+        // The generated slots are typed UNKNOWN while binding, which makes a reference to one
+        // detectable: this engine evaluates generated expressions over the stored columns only,
+        // so an expression that reads another generated column is refused BY NAME instead of
+        // being computed in an order the engine has not verified. DuckDB resolves that
+        // dependency graph (and rejects a circular one); the corpus only reads base columns.
         let names : Array[String] = []
         let types : Array[LogicalType] = []
         for column in columns {
           let (column_name, column_type) = column
+          names.push(column_name)
+          types.push(column_type)
+        }
+        let schema : Schema = { names, types, origins: None, }
+        let bound_generated : Array[(Int32, BoundExpr)] = []
+        for entry in generated {
+          let (index, expression) = entry
+          for other in generated {
+            let (other_index, _) = other
+            let (other_name, _) = columns[other_index]
+            if expr_mentions_column(expression, other_name) {
+              raise EngineError::NotSupported(
+                feature="generated column that reads another generated column",
+                detail="this engine evaluates a generated expression over the stored columns, so the dependency order between generated columns is not implemented; write the expression over base columns instead",
+              )
+            }
+          }
+          let bound = bind_expr(schema, expression)
+          types[index] = bound.bound_type()
+          bound_generated.push((index, bound))
+        }
+        // Validate the replacement schema BEFORE the old table is dropped. `CREATE OR REPLACE`
+        // used to forget the table first, so an unsupported column type destroyed the table it
+        // was supposed to replace -- a partial catalog write. DuckDB leaves the old table in
+        // place when the statement fails.
+        for column_type in types {
           if !logical_type_is_supported(column_type) {
             raise EngineError::NotSupported(
               feature="column type " + column_type.sql_name(),
               detail="this engine has no executable rule for this column type yet",
             )
           }
-          names.push(column_name)
-          types.push(column_type)
         }
         if existing_table is Some(_) {
           ignore(forget_table_layer(db, name, temp))
@@ -768,6 +812,7 @@ fn execute_statement(
           temp,
           columns: names,
           types,
+          generated: bound_generated,
           constraints,
           rowids: [],
           pending: [],
@@ -824,6 +869,7 @@ fn execute_statement(
         temp,
         columns: result.names,
         types: result.types,
+        generated: [],
         constraints: [],
         rowids: if stored {
           rowids
@@ -926,7 +972,17 @@ fn execute_statement(
           }
           seen.push(name)
           match find_name(target.columns, name) {
-            Some(index) => indices.push(index)
+            Some(index) => {
+              // DuckDB's rule for a generated column is that it cannot be written: a BY NAME
+              // insert that names one is the Binder error "Cannot insert into a generated
+              // column", not a silent write to a value that is recomputed on read.
+              if target.is_generated(index) {
+                raise EngineError::Binder(
+                  message="Cannot insert into a generated column",
+                )
+              }
+              indices.push(index)
+            }
             None =>
               raise EngineError::Binder(
                 message="Table \"" +
@@ -951,25 +1007,34 @@ fn execute_statement(
           )
         }
         for index in resolve_insert_columns(table, target.columns, columns) {
+          if target.is_generated(index) {
+            raise EngineError::Binder(
+              message="Cannot insert into a generated column",
+            )
+          }
           indices.push(index)
         }
       } else {
         // DuckDB binds the INSERT before running the query, so a width mismatch is an error even
         // though the query itself would succeed. Storing the shorter rows would pad the missing
         // columns with NULL, which is a partial row masquerading as data.
-        if output.names.length() != target.columns.length() {
+        // A generated column is not part of the positional list: measured on 2.0.1,
+        // `INSERT INTO t VALUES (...)` over (a, b AS (a+1), c) takes two values and writes a
+        // and c, and the generated count is not supplied.
+        let insertable = target.insertable_indices()
+        if output.names.length() != insertable.length() {
           raise EngineError::Binder(
             message="table '" +
               table +
               "' has " +
-              target.columns.length().to_string() +
+              insertable.length().to_string() +
               " columns but " +
               output.names.length().to_string() +
               " values were supplied",
           )
         }
-        for c = 0; c < output.names.length(); c = c + 1 {
-          indices.push(c)
+        for c = 0; c < insertable.length(); c = c + 1 {
+          indices.push(insertable[c])
         }
       }
       // DuckDB casts every source column to the target column type as part of the INSERT, and a
@@ -1061,8 +1126,11 @@ fn execute_statement(
             message="table '" + table + "' does not exist",
           )
       }
+      // Without an explicit list the positional values map onto the INSERTABLE columns only:
+      // measured on 2.0.1, a table (a, b AS (a+1), c) takes two values, not three.
+      let insertable = target.insertable_indices()
       let width = if columns.length() == 0 {
-        target.columns.length()
+        insertable.length()
       } else {
         columns.length()
       }
@@ -1070,9 +1138,17 @@ fn execute_statement(
       // written twice is a property of the statement, and resolving it up front also means a
       // duplicate cannot silently write the last value into the one column it names.
       let target_indices = if columns.length() == 0 {
-        Array::makei(width, fn(i) { i })
+        insertable
       } else {
-        resolve_insert_columns(table, target.columns, columns)
+        let resolved = resolve_insert_columns(table, target.columns, columns)
+        for index in resolved {
+          if target.is_generated(index) {
+            raise EngineError::Binder(
+              message="Cannot insert into a generated column",
+            )
+          }
+        }
+        resolved
       }
       // DuckDB leaves the table unchanged when any row of an INSERT fails, so the statement is
       // staged in a local buffer and appended only after every row has passed its cast. The
@@ -1935,6 +2011,64 @@ fn Table::rowid_column(
 }
 
 ///|
+/// Whether the column at `index` is generated: computed from the row on read, never stored.
+fn Table::is_generated(self : Table, index : Int32) -> Bool {
+  for entry in self.generated {
+    let (generated_index, _) = entry
+    if generated_index == index {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// The column indices an INSERT may write, in table order: every column except the generated
+/// ones.
+///
+/// Measured on 2.0.1: `INSERT INTO t VALUES (...)` over `(a, b AS (a + 1), c)` takes TWO values
+/// and writes a then c, and naming `b` in a column list is "Cannot insert into a generated
+/// column".
+fn Table::insertable_indices(self : Table) -> Array[Int32] {
+  let out : Array[Int32] = []
+  for index = 0; index < self.columns.length(); index = index + 1 {
+    if !self.is_generated(index) {
+      out.push(index)
+    }
+  }
+  out
+}
+
+///|
+/// Compute every generated column from the stored row and answer the full-width column list.
+///
+/// The expression was bound at CREATE against the table's own schema, so its column indices are
+/// positions in this same width. `columns` arrives with the generated slots holding their stored
+/// placeholder (NULL); those slots are replaced here, and a table without generated columns is
+/// returned untouched.
+fn Table::generated_columns(
+  self : Table,
+  columns : Array[Column],
+) -> Array[Column] raise EngineError {
+  if self.generated.length() == 0 {
+    return columns
+  }
+  let out = columns.copy()
+  let count = if out.length() > 0 { out[0].row_count() } else { 0 }
+  let relation : Relation = {
+    names: self.columns,
+    types: self.types,
+    columns: out,
+    row_count: count,
+  }
+  for entry in self.generated {
+    let (index, bound) = entry
+    out[index] = eval_bound(relation, bound)
+  }
+  out
+}
+
+///|
 /// One row as scalars, reading typed storage.
 pub fn Table::row_at(self : Table, row : Int32) -> Array[Scalar] {
   let out : Array[Scalar] = []
@@ -2555,6 +2689,9 @@ fn build_source(
                 Column::nulls(table.types[c], 0)
               })
           }
+          // The generated slots hold their stored placeholder; the value DuckDB would show is
+          // the expression over this row, computed here once per scan.
+          let stored = table.generated_columns(stored)
           // The identity is a real column of the scanned relation, so this route filters,
           // sorts and slices it exactly like the plan path does.
           let rowid = table.rowid_column(0, table.row_count())
