@@ -1665,15 +1665,52 @@ fn scalar_type_for_call(
       }
     // `list_sort(list)` sorts the elements of a LIST and keeps its type: the result is the same
     // LIST type the argument had, so `list_sort([3,1])` is still `INTEGER[]`.
-    "list_sort" => {
-      if arity != 1 {
-        raise EngineError::NotSupported(
-          feature="scalar function",
-          detail="list_sort takes exactly one argument",
+    "list_sort" | "array_sort" => {
+      if arity != 1 && arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
         )
       }
+      if arity == 2 {
+        // The direction is a CONSTANT of DuckDB's OrderType enum; the corpus writes it as a
+        // string literal, and a non-literal is refused by name rather than read at run time.
+        match args[1].literal {
+          Some(Scalar::String(text)) =>
+            match text.to_upper() {
+              "ASC" | "ASCENDING" | "DESC" | "DESCENDING" | "DEFAULT" => ()
+              _ =>
+                raise EngineError::Binder(
+                  message="Enum value: unrecognized value " +
+                    "\"" +
+                    text +
+                    "\"" +
+                    " for enum " +
+                    "\"" +
+                    "OrderType" +
+                    "\"",
+                )
+            }
+          _ =>
+            raise EngineError::NotSupported(
+              feature="scalar function: list_sort direction",
+              detail="the direction must be a constant ASC/DESC string; a computed direction was not measured",
+            )
+        }
+      }
+      let sorted_type = if name.to_lower() == "array_sort" {
+        // ARRAY_SORT accepts an ARRAY and answers a LIST of the same element type (measured:
+        // typeof(array_sort(NULL::INT[3])) is INTEGER[]).
+        match arg_types[0] {
+          Array(inner, _) => LogicalType::List(inner)
+          _ => arg_types[0]
+        }
+      } else {
+        arg_types[0]
+      }
       match arg_types[0] {
-        List(_) => arg_types[0]
+        List(_) | Array(_, _) => sorted_type
         // A NULL argument is NULL, as for every function here; there is no element type to
         // infer, so the declared type names the untyped NULL element DuckDB also reports.
         Null => List(LogicalType::Null)
@@ -1683,6 +1720,37 @@ fn scalar_type_for_call(
             detail="list_sort sorts the elements of a LIST; " +
               other.sql_name() +
               " is not one",
+          )
+      }
+    }
+    // setseed(DOUBLE) answers NULL; see tail_scalar.mbt for the measurement.
+    "setseed" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'setseed'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[0] {
+        Double
+        | Float
+        | TinyInt
+        | SmallInt
+        | Integer
+        | BigInt
+        | HugeInt
+        | UTinyInt
+        | USmallInt
+        | UInteger
+        | UBigInt
+        | UHugeInt
+        | Decimal(_, _)
+        | Null
+        | Unknown => Null
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'setseed(" +
+              other.sql_name() +
+              ")'. You might need to add explicit type casts.",
           )
       }
     }
@@ -2776,6 +2844,230 @@ fn scalar_type_for_call(
     | "regexp_split_to_array"
     | "regex quantifier operator" =>
       re_scalar_result_type(name.to_lower(), args)
+    // The measured tail of the scalar-function bucket. Each rule lives next to its
+    // implementation in tail_scalar.mbt, which carries the 2.0.1 measurement.
+    "can_cast_implicitly" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'can_cast_implicitly'. You might need to add explicit type casts.",
+        )
+      }
+      Boolean
+    }
+    "list_select" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'list_select'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[1] {
+        List(_) | Null | Unknown => ()
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'list_select(LIST, " +
+              other.sql_name() +
+              ")'. You might need to add explicit type casts.",
+          )
+      }
+      match arg_types[0] {
+        List(inner) => List(inner)
+        Array(inner, _) => List(inner)
+        Null | Unknown => Null
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'list_select(" +
+              other.sql_name() +
+              ", ...)'. You might need to add explicit type casts.",
+          )
+      }
+    }
+    // list_grade_up answers the positions that sort the list, so its type is BIGINT[] whatever
+    // the element type is (measured on 2.0.1: typeof(list_grade_up(NULL::INT[])) is BIGINT[]).
+    // An UNTYPED NULL has no element type to sort, and the oracle's answer for it was not
+    // measured, so it is refused by name rather than answered.
+    "list_grade_up" => {
+      if arity != 1 {
+        raise EngineError::NotSupported(
+          feature="scalar function: list_grade_up",
+          detail="only the one-argument form is implemented; the direction and NULL-order arguments were not measured",
+        )
+      }
+      match arg_types[0] {
+        List(_) => List(BigInt)
+        Null | Unknown =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list_grade_up over an untyped NULL",
+            detail="an untyped NULL has no element type and the oracle's answer for it was not measured",
+          )
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'list_grade_up(" +
+              other.sql_name() +
+              ")'. You might need to add explicit type casts.",
+          )
+      }
+    }
+    // list_reverse_sort keeps the argument's LIST type, exactly as list_sort does (measured:
+    // typeof(list_reverse_sort(NULL::INT[])) is INTEGER[]).
+    "list_reverse_sort" => {
+      if arity != 1 {
+        raise EngineError::NotSupported(
+          feature="scalar function: list_reverse_sort",
+          detail="only the one-argument form is implemented",
+        )
+      }
+      match arg_types[0] {
+        List(_) => arg_types[0]
+        Null | Unknown =>
+          raise EngineError::NotSupported(
+            feature="scalar function: list_reverse_sort over an untyped NULL",
+            detail="an untyped NULL has no element type and the oracle's answer for it was not measured",
+          )
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'list_reverse_sort(" +
+              other.sql_name() +
+              ")'. You might need to add explicit type casts.",
+          )
+      }
+    }
+    // range()/generate_series() in SELECT position answer a LIST. The integer overloads give
+    // BIGINT[]; the three-argument form whose step is an INTERVAL is the TIMESTAMP overload and
+    // gives TIMESTAMP[] (measured: typeof(generate_series(timestamp '2020-01-01', timestamp
+    // '2020-03-01', interval '1 day')) is TIMESTAMP[]). A DATE bound, a TIMESTAMP_S bound or a
+    // two-argument timestamp call has an overload in the oracle that was not measured here, so
+    // it is refused by name instead of guessed.
+    "range" | "generate_series" => {
+      if arity < 1 || arity > 3 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)'. You might need to add explicit type casts.",
+        )
+      }
+      // A TIMESTAMP bound selects the timestamp overload, whose step must be an INTERVAL (or
+      // the untyped NULL, which answers NULL).
+      if arity == 3 && (arg_types[0] == Timestamp || arg_types[1] == Timestamp) {
+        match arg_types[2] {
+          Interval | Null | Unknown => ()
+          _ =>
+            raise EngineError::NotSupported(
+              feature="scalar function: range()/generate_series() over a TIMESTAMP bound",
+              detail="a TIMESTAMP series takes an INTERVAL step; the step given is " +
+                arg_types[2].sql_name(),
+            )
+        }
+        for i = 0; i < 2; i = i + 1 {
+          match arg_types[i] {
+            Timestamp | Null | Unknown => ()
+            _ =>
+              raise EngineError::NotSupported(
+                feature="scalar function: range()/generate_series() over a non-TIMESTAMP bound",
+                detail="only the TIMESTAMP bounds were measured; a DATE or unit-specific timestamp overload is not implemented",
+              )
+          }
+        }
+        return List(Timestamp)
+      }
+      let mut all_integer = true
+      for type_ in arg_types {
+        match type_ {
+          Null | Unknown => ()
+          _ => if integer_type_width(type_) is None { all_integer = false }
+        }
+      }
+      if all_integer {
+        return List(BigInt)
+      }
+      raise EngineError::NotSupported(
+        feature="scalar function: range()/generate_series() over a non-integer argument",
+        detail="only the integer overloads and the TIMESTAMP-with-INTERVAL-step overload were measured",
+      )
+    }
+    // SWITCH(value, map, default): the map's value type, unified with the default. Only the MAP
+    // overload was measured.
+    "switch" => {
+      if arity != 3 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'switch'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[1] {
+        Map(_, value) =>
+          match (value, arg_types[2]) {
+            (Null, default) => default
+            (value, Null) | (value, Unknown) => value
+            (value, default) =>
+              if value == default {
+                value
+              } else {
+                raise EngineError::NotSupported(
+                  feature="scalar function: switch",
+                  detail="a default whose type differs from the map's value type was not measured",
+                )
+              }
+          }
+        _ =>
+          raise EngineError::NotSupported(
+            feature="scalar function: switch",
+            detail="SWITCH is implemented for the MAP overload only",
+          )
+      }
+    }
+    // current_schemas(BOOLEAN) answers the session search path. This engine does not model a
+    // search path, so a BOOLEAN argument is refused by name; the argument TYPE check is the
+    // oracle's (measured: current_schemas('true') is the Binder error "current_schemas requires
+    // a boolean input"), which is what the corpus's statement error step asks for.
+    "current_schemas" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'current_schemas'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[0] {
+        Boolean | Null | Unknown =>
+          raise EngineError::NotSupported(
+            feature="current_schemas",
+            detail="the session search path is not modelled; only the argument-type rejection is implemented",
+          )
+        _ =>
+          raise EngineError::Binder(
+            message="current_schemas requires a boolean input",
+          )
+      }
+    }
+    // list_aggr(list, 'sum'): HUGEINT for an integer element type (measured:
+    // typeof(list_aggr(NULL::INT[], 'sum')) is HUGEINT). Other aggregate names and element
+    // types were not measured and are refused at evaluation.
+    "list_aggr" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'list_aggr'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[0] {
+        List(inner) | Array(inner, _) =>
+          match inner {
+            Null | Unknown => HugeInt
+            _ =>
+              if integer_type_width(inner) is Some(_) {
+                HugeInt
+              } else {
+                raise EngineError::NotSupported(
+                  feature="scalar function: list_aggr",
+                  detail="list_aggr(list, 'sum') is implemented for integer elements only",
+                )
+              }
+          }
+        Null | Unknown => Null
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'list_aggr(" +
+              other.sql_name() +
+              ", ...)'. You might need to add explicit type casts.",
+          )
+      }
+    }
     other =>
       raise EngineError::NotSupported(
         feature=missing_scalar_feature(other),
@@ -3613,32 +3905,13 @@ fn scalar_apply_typed(
           }
         _ => Scalar::Null
       }
-    "list_sort" =>
-      match args[0] {
-        Null => Scalar::Null
-        List(values) => {
-          // NULLs go last, as DuckDB sorts them: a NULL element is absent from the ordering,
-          // not the smallest value, so it is partitioned out before the sort and appended after
-          // it. The remaining elements are sorted by `quantile_sort`, the same stable merge sort
-          // the exact quantile uses -- so an element type that has no order (a nested LIST)
-          // raises "comparison over LIST" instead of silently keeping the input order.
-          let non_null : Array[Scalar] = []
-          let nulls : Array[Scalar] = []
-          for value in values {
-            if value.is_null() {
-              nulls.push(value)
-            } else {
-              non_null.push(value)
-            }
-          }
-          scalar_sort(non_null)
-          for value in nulls {
-            non_null.push(value)
-          }
-          Scalar::List(non_null)
-        }
-        _ => Scalar::Null
-      }
+    // NULLs go last, as DuckDB sorts them in BOTH directions: a NULL element is absent from
+    // the ordering, not the smallest value, so it is partitioned out before the sort and
+    // appended after it. The remaining elements are sorted by the same stable merge sort the
+    // exact quantile uses -- so an element type that has no order (a nested LIST) raises
+    // "comparison over LIST" instead of silently keeping the input order.
+    "list_sort" | "array_sort" =>
+      list_sort_call_value(args, list_sort_ascending(args))
     "list_concat" | "array_cat" => list_concat_apply(args, result_type)
     "list_append" | "array_push_back" =>
       list_append_apply(args, result_type, false, 1)
@@ -3865,6 +4138,21 @@ fn scalar_apply_typed(
     "parse_dirname" => parse_dirname_value(args)
     "parse_dirpath" => parse_dirpath_value(args)
     "path_join" => path_join_value(args)
+    // The measured tail of the scalar-function bucket; see tail_scalar.mbt.
+    "can_cast_implicitly" => can_cast_implicitly_value(arg_types)
+    "setseed" => setseed_value(args)
+    "list_select" => list_select_value(args)
+    "list_grade_up" => list_grade_up_value(args)
+    "list_reverse_sort" => list_reverse_sort_value(args)
+    "range" | "generate_series" => {
+      let inclusive = name.to_lower() == "generate_series"
+      match result_type {
+        List(Timestamp) => timestamp_series_value(args, inclusive)
+        _ => integer_series_value(args, inclusive)
+      }
+    }
+    "switch" => switch_value(args)
+    "list_aggr" => list_aggr_value(args)
     other =>
       raise EngineError::NotSupported(
         feature=missing_scalar_feature(other),

@@ -1206,6 +1206,33 @@ fn eval_values(
 }
 
 ///|
+/// The common type of two TUPLE types in one VALUES column.
+///
+/// DuckDB unifies tuples positionally, exactly as it does structs: a row whose tuple fields are
+/// all NULL adopts the concrete row's field types. hash_comparison_keys.test builds a column of
+/// TUPLE(VARIANT, VARCHAR) from rows that include (NULL, NULL), so without this rule the setup
+/// statement is a binder error where the oracle stores a table.
+fn unify_tuple_types(
+  left : Array[LogicalType],
+  right : Array[LogicalType],
+) -> LogicalType raise EngineError {
+  if left.length() != right.length() {
+    raise EngineError::Binder(
+      message="VALUES column mixes TUPLE with " +
+        left.length().to_string() +
+        " fields and TUPLE with " +
+        right.length().to_string() +
+        " fields",
+    )
+  }
+  let fields : Array[LogicalType] = []
+  for i = 0; i < left.length(); i = i + 1 {
+    fields.push(unify_field_types(left[i], right[i]))
+  }
+  LogicalType::Tuple(fields)
+}
+
+///|
 /// Unify a column's per-row literal types, the way DuckDB widens a VALUES column.
 fn unify_types(types : Array[LogicalType]) -> LogicalType raise EngineError {
   let mut unified : LogicalType = LogicalType::Null
@@ -1245,6 +1272,8 @@ fn unify_types(types : Array[LogicalType]) -> LogicalType raise EngineError {
                 t.sql_name(),
             )
           }
+        // A TUPLE (the `(a, b)` literal) unifies positionally, like a struct without names.
+        (Tuple(left), Tuple(right)) => unified = unify_tuple_types(left, right)
         // A MAP unifies side by side the same way. A VALUES column of maps is how the corpus
         // builds a map table (hash_func.test), and the empty map's MAP("NULL", "NULL") type
         // adopts the concrete entry types without converting a value.
@@ -1376,6 +1405,7 @@ fn unify_field_types(
           unify_field_types(left_key, right_key),
           unify_field_types(left_value, right_value),
         )
+      (Tuple(left), Tuple(right)) => unify_tuple_types(left, right)
       _ =>
         raise EngineError::Binder(
           message="VALUES column mixes STRUCT field type " +

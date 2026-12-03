@@ -162,6 +162,8 @@ pub(all) enum AggFunc {
   MinN(Int32)
   MaxN(Int32)
   Avg
+  Geomean
+  Histogram
   QuantileCont(Double)
   ApproxQuantile(Double)
   ApproxQuantileList(Array[Double])

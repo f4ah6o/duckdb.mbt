@@ -902,6 +902,123 @@ fn eval_aggregate(
         Scalar::Null
       }
     }
+    // GEOMEAN: exp(sum(ln(x)) / count) over the group's non-NULL numeric values. Measured on
+    // 2.0.1: geomean over (1, 2) is 1.414213562373095, over generate_series(1000, 2000) it is
+    // 1471.459313166229 (both exactly exp(mean(ln)) in IEEE-754), a NULL or empty group answers
+    // NULL, a zero argument answers 0 (ln(0) is -inf) and a negative argument answers NaN.
+    // The aggregate's own ORDER BY orders its input like every other order-sensitive aggregate.
+    AggFunc::Geomean => {
+      let column = argument.unwrap()
+      let ordered = ordered_group_rows(rows, order)
+      let mut total = 0.0
+      let mut count = 0.0
+      for row in ordered {
+        match numeric_to_double(column.value_at(row)) {
+          Some(input) => {
+            total = total + @math.ln(input)
+            count = count + 1.0
+          }
+          None => ()
+        }
+      }
+      if count == 0.0 {
+        Scalar::Null
+      } else {
+        Scalar::Double(@math.exp(total / count))
+      }
+    }
+    // HISTOGRAM: one entry per distinct non-NULL value, with the keys in ASCENDING order
+    // (measured on 2.0.1: over (5, 1, 3, 1) the answer is {1=2, 3=1, 5=1}, so the answer is not
+    // the insertion order), and NULL for a group with no values. The counts are UBIGINT, the
+    // type DuckDB declares.
+    //
+    // The key search is a linear scan, which is quadratic in the number of DISTINCT values: the
+    // corpus's groups are tiny and the alternative -- a hash over every Scalar variant with its
+    // own equality -- would be a second equality rule to keep in step with compare_scalars.
+    AggFunc::Histogram => {
+      let column = argument.unwrap()
+      let keys : Array[Scalar] = []
+      let counts : Array[Int64] = []
+      for row in rows {
+        let value = column.value_at(row)
+        if value.is_null() {
+          continue
+        }
+        let mut found = false
+        for i = 0; i < keys.length(); i = i + 1 {
+          if !found && compare_scalars(keys[i], value) == 0 {
+            counts[i] = counts[i] + 1L
+            found = true
+          }
+        }
+        if !found {
+          keys.push(value)
+          counts.push(1L)
+        }
+      }
+      // An empty or all-NULL group answers NULL (measured on 2.0.1: a filtered-out histogram is
+      // NULL), which is why this is not an empty map.
+      if keys.length() == 0 {
+        return Scalar::Null
+      }
+      // Stable merge sort of the entry positions by key, so equal keys (which cannot occur)
+      // would keep their order and the ascending rule holds for every type with an order.
+      let n = keys.length()
+      let order_index : Array[Int32] = Array::makei(n, fn(i) { i })
+      if n > 1 {
+        let buffer : Array[Int32] = Array::make(n, 0)
+        let mut width = 1
+        while width < n {
+          let mut start = 0
+          while start < n {
+            let middle = if start + width < n { start + width } else { n }
+            let end = if start + 2 * width < n { start + 2 * width } else { n }
+            let mut left = start
+            let mut right = middle
+            let mut out = start
+            while left < middle && right < end {
+              if compare_scalars(
+                  keys[order_index[left]],
+                  keys[order_index[right]],
+                ) <=
+                0 {
+                buffer[out] = order_index[left]
+                left = left + 1
+              } else {
+                buffer[out] = order_index[right]
+                right = right + 1
+              }
+              out = out + 1
+            }
+            while left < middle {
+              buffer[out] = order_index[left]
+              left = left + 1
+              out = out + 1
+            }
+            while right < end {
+              buffer[out] = order_index[right]
+              right = right + 1
+              out = out + 1
+            }
+            start = start + 2 * width
+          }
+          for i = 0; i < n; i = i + 1 {
+            order_index[i] = buffer[i]
+          }
+          width = width * 2
+        }
+      }
+      let entries : Array[(Scalar, Scalar)] = []
+      for position in order_index {
+        entries.push(
+          (
+            keys[position],
+            Scalar::UHugeInt(@big.BigInt::from_int64(counts[position])),
+          ),
+        )
+      }
+      Scalar::Map(entries)
+    }
     AggFunc::Sum => {
       let column = argument.unwrap()
       if is_temporal_type(column.logical_type) {

@@ -1,4 +1,11 @@
 ///|
+/// The character an E'' numeric escape denotes. An out-of-range value is a parse error rather
+/// than a dropped byte: this is a value the lexer was asked to produce and could not.
+fn escape_string_char(value : Int32) -> Char? {
+  value.to_char()
+}
+
+///|
 /// Token kinds produced by the SQL lexer.
 ///
 /// Keywords are lexed as `Ident` and matched case-insensitively by the parser. That
@@ -147,6 +154,104 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
       if !closed {
         return Err(EngineError::parse_at("unterminated block comment", start))
       }
+    } else if (c == 'E' || c == 'e') && i + 1 < n && chars[i + 1] == '\'' {
+      // DuckDB's escape string literal, E'...'. Measured on 2.0.1: \n \t \r \b \f are the
+      // control characters, \\ \' \" unescape to themselves, an octal escape of up to three
+      // digits (\1 is 0x01, \101 is 'A') and \xHH a byte, a backslash before ANY other
+      // character yields that character (\q is 'q', \/ is '/'), and \u is NOT a unicode
+      // escape (E'\u00e9' is the five characters u00e9).
+      let start = i
+      i = i + 2
+      let sb = StringBuilder()
+      let mut closed = false
+      while i < n && !closed {
+        let ch = chars[i]
+        if ch == '\'' {
+          if i + 1 < n && chars[i + 1] == '\'' {
+            sb.write_char('\'')
+            i = i + 2
+          } else {
+            i = i + 1
+            closed = true
+          }
+        } else if ch == '\\' && i + 1 < n {
+          let next = chars[i + 1]
+          i = i + 2
+          if next == 'n' {
+            sb.write_char('\n')
+          } else if next == 't' {
+            sb.write_char('\t')
+          } else if next == 'r' {
+            sb.write_char('\r')
+          } else if next == 'b' {
+            sb.write_char('\u{08}')
+          } else if next == 'f' {
+            sb.write_char('\u{0C}')
+          } else if next == 'x' || next == 'X' {
+            let mut value = 0
+            let mut digits = 0
+            while digits < 2 &&
+                  i < n &&
+                  (
+                    chars[i].is_ascii_digit() ||
+                    (
+                      chars[i].to_ascii_lowercase() >= 'a' &&
+                      chars[i].to_ascii_lowercase() <= 'f'
+                    )
+                  ) {
+              let digit = if chars[i].is_ascii_digit() {
+                chars[i].to_int() - '0'.to_int()
+              } else {
+                chars[i].to_ascii_lowercase().to_int() - 'a'.to_int() + 10
+              }
+              value = value * 16 + digit
+              digits = digits + 1
+              i = i + 1
+            }
+            if digits == 0 {
+              sb.write_char('x')
+            } else {
+              match escape_string_char(value) {
+                Some(decoded) => sb.write_char(decoded)
+                None =>
+                  return Err(
+                    EngineError::parse_at(
+                      "invalid character escape in an E'' string literal", start,
+                    ),
+                  )
+              }
+            }
+          } else if next >= '0' && next <= '7' {
+            let mut value = next.to_int() - '0'.to_int()
+            let mut digits = 1
+            while digits < 3 && i < n && chars[i] >= '0' && chars[i] <= '7' {
+              value = value * 8 + (chars[i].to_int() - '0'.to_int())
+              digits = digits + 1
+              i = i + 1
+            }
+            match escape_string_char(value) {
+              Some(decoded) => sb.write_char(decoded)
+              None =>
+                return Err(
+                  EngineError::parse_at(
+                    "invalid character escape in an E'' string literal", start,
+                  ),
+                )
+            }
+          } else {
+            // Every other escaped character is the character itself, which is what the oracle
+            // answers for \q, \/ and \%.
+            sb.write_char(next)
+          }
+        } else {
+          sb.write_char(ch)
+          i = i + 1
+        }
+      }
+      if !closed {
+        return Err(EngineError::parse_at("unterminated string literal", start))
+      }
+      tokens.push({ kind: String(sb.to_string()), offset: start, })
     } else if c.is_ascii_alphabetic() || c == '_' {
       let start = i
       while i < n &&

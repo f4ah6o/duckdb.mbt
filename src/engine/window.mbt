@@ -89,6 +89,8 @@ fn aggregate_sql_name(func : AggFunc) -> String {
     AggFunc::Fsum => "fsum"
     AggFunc::Favg => "favg"
     AggFunc::Product => "product"
+    AggFunc::Geomean => "geomean"
+    AggFunc::Histogram => "histogram"
     AggFunc::First => "first"
     AggFunc::Last => "last"
   }
