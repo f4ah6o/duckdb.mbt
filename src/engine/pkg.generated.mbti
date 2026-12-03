@@ -247,6 +247,7 @@ pub(all) enum ColumnData {
   Bignum(Array[@bigint.BigInt])
   Interval(Array[Interval])
   List(Array[Array[Scalar]])
+  Map(Array[Array[(Scalar, Scalar)]])
   Struct(Array[Array[Scalar]])
   Variant(Array[Scalar])
 }
@@ -384,7 +385,9 @@ pub(all) enum LogicalType {
   TimeTz
   Interval
   List(LogicalType)
+  Array(LogicalType, Int32)
   Struct(Array[StructField])
+  Map(LogicalType, LogicalType)
   Tuple(Array[LogicalType])
   Variant
   Null
@@ -493,6 +496,7 @@ pub(all) enum Scalar {
   List(Array[Scalar])
   Bignum(@bigint.BigInt)
   Struct(Array[(String, Scalar)])
+  Map(Array[(Scalar, Scalar)])
   Tuple(Array[Scalar])
   Variant(Scalar)
 }

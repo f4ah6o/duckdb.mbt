@@ -21,7 +21,7 @@ fn is_integer_logical_type(type_ : LogicalType) -> Bool {
 /// rather than being given an invented common type.
 fn is_scalar_varchar_target(type_ : LogicalType) -> Bool {
   match type_ {
-    List(_) | Struct(_) | Tuple(_) | Variant => false
+    List(_) | Array(_, _) | Struct(_) | Tuple(_) | Variant => false
     Null | Unknown => false
     _ => true
   }

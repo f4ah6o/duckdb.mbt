@@ -149,6 +149,25 @@ fn scalar_key(value : @engine.Scalar) -> String {
       })
       .join(";") +
       "]"
+    // A map is an ordered sequence of key/value PAIRS. Its own tag keeps it apart from the LIST
+    // of two-field structs that shares its physical layout; both halves of every entry are
+    // length-prefixed so no separator inside a key or value can collide.
+    @engine.Scalar::Map(entries) =>
+      "E{" +
+      entries
+      .map(fn(entry) {
+        let (key, value) = entry
+        let key_text = scalar_key(key)
+        let value_text = scalar_key(value)
+        key_text.length().to_string() +
+        ":" +
+        key_text +
+        value_text.length().to_string() +
+        ":" +
+        value_text
+      })
+      .join(";") +
+      "}"
     // A struct is a value of NAMED values. Each field is length-prefixed and carries its name,
     // so {'a': 1, 'b': 2} can never compare equal to a struct whose fields are in another
     // order or hold a value containing the separator.

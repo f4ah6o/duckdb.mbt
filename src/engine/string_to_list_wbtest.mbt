@@ -147,11 +147,17 @@ test "varchar to list: try cast per element" {
     list_cast_text(db, "SELECT TRY_CAST('Hello World' AS INT[])"),
     content="NULL",
   )
-  // A refused cast stays refused: TRY_CAST suppresses a conversion failure, not a missing
-  // type. MAP is a DuckDB type this engine does not parse, and the refusal must survive.
+  // A MAP element now casts: the text "1" is not map text, so the ELEMENT is NULL and the list
+  // survives, exactly as the 2.0.1 oracle answers (measured: [NULL]).
   inspect(
     list_cast_text(db, "SELECT TRY_CAST('[1]' AS MAP(VARCHAR, INTEGER)[])"),
-    content="ERR[parser]",
+    content="[NULL]",
+  )
+  // A refused cast stays refused: TRY_CAST suppresses a conversion failure, not a missing type.
+  // JSON is a DuckDB type this engine does not implement, and the refusal must survive.
+  inspect(
+    list_cast_text(db, "SELECT TRY_CAST('[1]' AS JSON[])"),
+    content="ERR[not_supported]",
   )
 }
 

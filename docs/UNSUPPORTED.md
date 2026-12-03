@@ -10,26 +10,24 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=7656 pass=6553 mismatch=0 unsupported=1103 skip=3201
+SQLLOGICTEST judged=7691 pass=6625 mismatch=10 unsupported=1056 skip=3166
 SLTCORPUS files=366
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `scalar function` | 304 | 45 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
-| `parse: unexpected trailing input` | 72 | 30 | `SELECT s COLLATE NOCASE AS s, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1` |
-| `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 49 | 34 | `WITH floating_values(id, val) AS (  VALUES (1, 0::FLOAT), (2, 'NaN'::FLOAT), (3, -1::FLOAT), (4, NULL::FLOAT) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_n` |
-| `parse: expected )` | 47 | 20 | `SELECT cardinality(MAP {'a': 1, 'b': 2})` |
-| `parse: expected ]` | 42 | 15 | `SELECT array_cross_product(l, r) FROM (VALUES  ([-1, -2, 3]::DOUBLE[3], [4, 0, -8]::DOUBLE[3]),  ([1,2,3]::DOUBLE[3], [1,5,7]::DOUBLE[3]),  ([1,2,3]::DOUBLE[3],` |
+| `scalar function` | 328 | 48 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
+| `parse: unexpected trailing input` | 71 | 30 | `SELECT s COLLATE NOCASE AS s, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1` |
+| `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 50 | 35 | `WITH floating_values(id, val) AS (  VALUES (1, 0::FLOAT), (2, 'NaN'::FLOAT), (3, -1::FLOAT), (4, NULL::FLOAT) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_n` |
+| `parse: expected )` | 43 | 17 | `CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x` |
 | `scalar function: jaro similarity` | 41 | 1 | `select jaro_winkler_similarity('CRATE', 'TRACE')` |
-| `parse: unknown type name 'MAP'` | 36 | 3 | `SELECT $${"key\ with\ space" = "value\ with\ space"}$$::MAP(VARCHAR, VARCHAR);` |
 | `arithmetic over BIGNUM` | 32 | 3 | `SELECT CAST(repeat('9', 100000) AS BIGNUM) + 1 = CAST('1' \|\| repeat('0', 100000) AS BIGNUM);` |
 | `round over DECIMAL with a precision` | 28 | 3 | `SELECT x, round(x, -20), round_even(x, -20), trunc(x, -20), round(x, -16) FROM dec18 ORDER BY x NULLS FIRST;` |
 | `CAST from a floating value to BIGNUM` | 25 | 5 | `select 1.7976931348623157E+308::double::bignum = '17976931348623157081452742373170435679807056752584499659891747680315726078002853876058955863276687817154045895` |
+| `scalar function: flatten` | 25 | 2 | `select flatten(['a', 'b', 'c']::varchar[3]);` |
 | `CAST to DECIMAL from this type` | 24 | 1 | `SELECT true::DECIMAL(1, 1)` |
-| `scalar function: flatten` | 23 | 1 | `SELECT flatten([[1, 2, 3, 4]])` |
-| `named arguments` | 20 | 3 | `SELECT UNNEST([[1, 2, 3]], recursive := true)` |
-| `scalar function: STATS over a non-constant expression` | 19 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
+| `named arguments` | 21 | 4 | `SELECT typeof(list_extract(NULL::INT[], 1)), typeof(array_extract(NULL::DATE[3], 1)), typeof(list_aggr(NULL::INT[], 'sum')), typeof(struct_insert(NULL::STRUCT(x` |
+| `scalar function: STATS over a non-constant expression` | 20 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
 | `parse: unexpected character '^'` | 17 | 3 | `SELECT 0.0::float8 ^ -1.0::float8;` |
 | `SUM over non-numeric values` | 17 | 3 | `select sum(a) from t` |
 | `unnest with GROUP BY or an aggregate` | 17 | 1 | `SELECT unnest(['a', 'b']) AS tag, count(*) FROM range(1) GROUP BY tag ORDER BY tag` |
@@ -38,11 +36,11 @@ SLTCORPUS files=366
 | `scalar function: list_cosine_similarity` | 14 | 1 | `SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);` |
 | `first/last without ORDER BY` | 13 | 4 | `SELECT FIRST(NULL::DECIMAL),        FIRST('0.1'::DECIMAL(4,1))::VARCHAR,        FIRST('4938245.1'::DECIMAL(9,1))::VARCHAR,        FIRST('45672564564938245.1'::D` |
 | `COLUMNS star expression` | 11 | 1 | `SELECT COLUMNS(* REPLACE a AS a) FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)` |
+| `list literal with mixed element types` | 11 | 5 | `SELECT [1.33, 10.0]` |
+| `scalar function: hash` | 10 | 2 | `SELECT count(DISTINCT v), count(DISTINCT hash(v)), count(DISTINCT hash(v, label = 'two')) FROM vals` |
 | `prepared statement parameters` | 9 | 8 | `PREPARE implicit_cast_parameter AS SELECT can_cast_implicitly(?, NULL::BIGINT)` |
 | `scalar subquery` | 9 | 5 | `SELECT * FROM range(5) LIMIT (SELECT 18446744073709551615);` |
 | `FILTER on a non-window aggregate` | 8 | 3 | `SELECT count(*) FILTER (WHERE list_contains(tags, needle)), count(*) FILTER (WHERE list_contains(tags, 1::DECIMAL(4,1)::VARIANT)) FROM t` |
-| `list literal with mixed element types` | 8 | 2 | `SELECT [1.33, 10.0]` |
-| `scalar function: hash` | 8 | 2 | `SELECT count(DISTINCT v), count(DISTINCT hash(v)), count(DISTINCT hash(v, label = 'two')) FROM vals` |
 | `scalar function: trunc of a non-finite value` | 8 | 2 | `select trunc('NAN'::DOUBLE), trunc('infinity'::DOUBLE), trunc('-infinity'::DOUBLE);` |
 | `type: BIT` | 8 | 4 | `CREATE TABLE bits(b BIT);` |
 | `parenthesised FROM source` | 7 | 3 | `SELECT column_name FROM (DESCRIBE SELECT * SIMILAR TO 'b' FROM t)` |
@@ -75,6 +73,7 @@ SLTCORPUS files=366
 | `SET default_collation` | 2 | 2 | `SET default_collation='nocase'` |
 | `SET ieee_floating_point_ops` | 2 | 2 | `SET ieee_floating_point_ops=false;` |
 | `set operation with different column types` | 2 | 2 | `CREATE TABLE inf_test AS SELECT 1.0/0.0 AS inf_col, 2.0 AS normal_col UNION ALL SELECT 2.0, 3.0;` |
+| `SET profiling_renderer_settings` | 2 | 2 | `SET profiling_renderer_settings = MAP {'operator_casing': 'upper'};` |
 | `unnest outside a top-level select-list item` | 2 | 2 | `SELECT UNNEST(UNNEST([[1, 2, 3]]))` |
 | `a named window` | 1 | 1 | `SELECT DISTINCT printf('%.17g', fsum(v) OVER w), printf('%.17g', favg(v) OVER w) FROM (  SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999 THEN -1e16::DO` |
 | `a window function in this position` | 1 | 1 | `SELECT count(*) FROM range(3) t(i) GROUP BY unnest([row_number() OVER ()]);` |
@@ -82,7 +81,6 @@ SLTCORPUS files=366
 | `AVG over DATE` | 1 | 1 | `SELECT avg(d) FROM (VALUES ('-infinity'::DATE), (DATE '2000-01-01')) t(d);` |
 | `AVG over TIMESTAMP WITH TIME ZONE` | 1 | 1 | `SELECT avg(ts)::VARCHAR FROM (VALUES ('infinity'::TIMESTAMPTZ), (TIMESTAMPTZ '2000-01-01 00:00:00+00')) t(ts);` |
 | `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
-| `MAP type` | 1 | 1 | `CREATE TABLE maps AS  SELECT * FROM (VALUES   (MAP([1], ['TGTA'])),   (MAP([1, 2], ['CGGT', 'CCTC'])),   (MAP([], [])),   (MAP([1, 2, 3], ['TCTA', NULL, 'CGGT']` |
 | `parse: empty subscript '[]' is not allowed` | 1 | 1 | `SELECT INTEGER[] '[1,2,3]';` |
 | `parse: expected :=` | 1 | 1 | `select (struct_pack(key_A=>'42'::double, key_B=>'DuckDB'::string)::VARCHAR)::STRUCT(key_A INT, key_B VARCHAR);` |
 | `parse: expected BY` | 1 | 1 | `SELECT "dest", mode() WITHIN GROUP (ORDER BY "arr_delay") AS "median_delay" FROM "flights" GROUP BY "dest"` |
@@ -107,6 +105,7 @@ SLTCORPUS files=366
 | `SET scalar_subquery_error_on_multiple_rows` | 1 | 1 | `SET scalar_subquery_error_on_multiple_rows=false` |
 | `star expression as a function argument` | 1 | 1 | `SELECT COALESCE(*COLUMNS(lambda c: {'title': c}.title IN ('a', 'c'))) FROM (SELECT NULL, 2, 3) t(a, b, c);` |
 | `unnest over STRUCT(a INTEGER, b INTEGER)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY unnest({'a': 1, 'b': 2});` |
+| `unnest over STRUCT(a INTEGER[2], b INTEGER[2])` | 1 | 1 | `SELECT id, UNNEST(i) FROM (VALUES (1, {'a': [1,2]::INT[2], 'b': [3, 4]::INT[2]}), (2, {'a': [5, NULL]::INT[2], 'b': [7, 8]::INT[2]}), (3, {'a': NULL::INT[2], 'b` |
 | `unnest over STRUCT(a VARCHAR)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY lower(unnest({'a': 'x'}));` |
 | `window function corr` | 1 | 1 | `select  corr(v, v2) over (partition by k)     from aggr;` |
 | `window function fsum` | 1 | 1 | `SELECT DISTINCT fsum(v) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM (  SELECT i, CASE WHEN i = 999 THEN -1e308::DOUBLE ELSE ` |
@@ -127,7 +126,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=7656, of which 1103 were refused. 3201 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=7691, of which 1056 were refused. 3166 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several
