@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 7819,
-    "pass": 7125,
+    "pass": 7133,
     "mismatch": 0,
-    "unsupported": 694,
+    "unsupported": 686,
     "skip": 3038
   },
   "rootCauses": [
@@ -556,140 +556,6 @@
       ]
     },
     {
-      "feature": "parse: expected )",
-      "casesUnlocked": 29,
-      "files": [
-        "avg_interval_large_count.test",
-        "list_intersect.test",
-        "list_resize.test",
-        "list_sort_typed_null.test",
-        "lttb.test",
-        "setseed_pinned_values.test",
-        "string_to_struct_cast.test",
-        "test_columns_replace_using.test",
-        "test_lambda_with_struct_aliases.test",
-        "test_resolve_types.test"
-      ],
-      "cases": [
-        {
-          "file": "avg_interval_large_count.test",
-          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;"
-        },
-        {
-          "file": "avg_interval_large_count.test",
-          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 100000000)) FROM s;"
-        },
-        {
-          "file": "avg_interval_large_count.test",
-          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL '-1' DAY), (INTERVAL 0 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 100000000)) FROM s;"
-        },
-        {
-          "file": "avg_interval_large_count.test",
-          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 MONTH), (INTERVAL 0 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 100000000)) FROM s;"
-        },
-        {
-          "file": "list_intersect.test",
-          "sql": "select list_intersect(list_filter([1, 2, 3, 4], lambda x: x > 2), list_filter([4, 5, 6, 7], lambda x: x > 2));"
-        },
-        {
-          "file": "list_resize.test",
-          "sql": "select list_resize(list_filter([1, 2, 3, 4, 5, 6], lambda x: x > 1), 4);"
-        },
-        {
-          "file": "list_sort_typed_null.test",
-          "sql": "SELECT list_transform(list_filter(list_sort(NULL::INT[]), lambda x: x > i), lambda x: x + 1) FROM t;"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x) FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT p.x, p.y FROM (SELECT UNNEST(lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x)) AS p       FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i)))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT len(l), l[1], l[len(l)] FROM (SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) AS l       FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(100) t(i)))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 100 ORDER BY x) FROM (SELECT i AS x, i::DOUBLE AS y FROM range(4) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 2 ORDER BY x) FROM (SELECT i AS x, i::DOUBLE AS y FROM range(10) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT len(lttb(x::DOUBLE, y, 5 ORDER BY x)) FROM (SELECT i AS x, CASE WHEN i % 2 = 0 THEN NULL ELSE i::DOUBLE END AS y FROM range(20) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) FROM range(0) t(x), (SELECT 1.0 y) WHERE false"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, NULL::DOUBLE, 5 ORDER BY x) FROM range(10) t(x)"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT g, len(lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x)) AS l FROM (SELECT i % 3 AS g, i AS x, (i * 2)::DOUBLE AS y FROM range(20) t(i)) GROUP BY g ORDER BY g"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT g, len(l), l[1].x, l[len(l)].x FROM (     SELECT g, lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x) AS l     FROM (SELECT CASE WHEN i < 100 THEN 0 WHEN i < 110 THEN 1 ELSE 2 END AS g,                  i AS x, (i * i) AS y FROM range(115) t(i))     GROUP BY g ) ORDER BY g"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT g, len(lttb(x::DOUBLE, y, 4 ORDER BY x)) FROM (SELECT CASE WHEN i < 100 THEN 0 WHEN i < 110 THEN 1 ELSE 2 END AS g,              i AS x, CASE WHEN i % 3 = 0 THEN NULL ELSE (i % 7)::DOUBLE END AS y FROM range(115) t(i)) GROUP BY g ORDER BY g"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT len(lttb(ts, v, 4 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, (i % 7)::DOUBLE AS v FROM range(50) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT len(lttb(ts::TIMESTAMP_S, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_MS, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_NS, v, 3 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, i::DOUBLE AS v FROM range(20) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(ts, v, 3 ORDER BY ts) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) DAY AS ts, (i * i)::DOUBLE AS v FROM range(5) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(ts, y, 3 ORDER BY ts) FROM (     VALUES         (TIMESTAMPTZ '2020-01-01 00:00:00+00', 0::DOUBLE),         (TIMESTAMPTZ '2020-01-01 01:00:00+00', 1::DOUBLE),         (TIMESTAMPTZ '2020-01-01 02:00:00+00', 2::DOUBLE),         (TIMESTAMPTZ '2020-01-01 03:00:00+00', 3::DOUBLE),         (TIMESTAMPTZ '2020-01-01 04:00:00+00', 4::DOUBLE) ) t(ts, y);"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
-        },
-        {
-          "file": "string_to_struct_cast.test",
-          "sql": "INSERT INTO tbl1 (VALUES ('{a:1, b:3}'));"
-        },
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT * EXCLUDE (i1.i, i2.i) FROM integers i1 JOIN integers i2 USING (i)"
-        },
-        {
-          "file": "test_lambda_with_struct_aliases.test",
-          "sql": "SELECT list_transform([10], lambda x: sum(1) + {'title': x}.title)"
-        },
-        {
-          "file": "test_resolve_types.test",
-          "sql": "SELECT list_filter(NULL, lambda x: x > 1), list_transform(NULL, lambda x: x + 1);"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: list distance/cosine",
       "casesUnlocked": 26,
       "files": [
@@ -905,6 +771,115 @@
         {
           "file": "boolean_to_decimal_cast.test",
           "sql": "INSERT INTO dt VALUES (false), (NULL)"
+        }
+      ]
+    },
+    {
+      "feature": "parse: expected )",
+      "casesUnlocked": 24,
+      "files": [
+        "avg_interval_large_count.test",
+        "lttb.test",
+        "setseed_pinned_values.test",
+        "string_to_struct_cast.test",
+        "test_columns_replace_using.test"
+      ],
+      "cases": [
+        {
+          "file": "avg_interval_large_count.test",
+          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;"
+        },
+        {
+          "file": "avg_interval_large_count.test",
+          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 100000000)) FROM s;"
+        },
+        {
+          "file": "avg_interval_large_count.test",
+          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL '-1' DAY), (INTERVAL 0 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 100000000)) FROM s;"
+        },
+        {
+          "file": "avg_interval_large_count.test",
+          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 MONTH), (INTERVAL 0 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 100000000)) FROM s;"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x) FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT p.x, p.y FROM (SELECT UNNEST(lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x)) AS p       FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i)))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT len(l), l[1], l[len(l)] FROM (SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) AS l       FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(100) t(i)))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 100 ORDER BY x) FROM (SELECT i AS x, i::DOUBLE AS y FROM range(4) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 2 ORDER BY x) FROM (SELECT i AS x, i::DOUBLE AS y FROM range(10) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT len(lttb(x::DOUBLE, y, 5 ORDER BY x)) FROM (SELECT i AS x, CASE WHEN i % 2 = 0 THEN NULL ELSE i::DOUBLE END AS y FROM range(20) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) FROM range(0) t(x), (SELECT 1.0 y) WHERE false"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(x::DOUBLE, NULL::DOUBLE, 5 ORDER BY x) FROM range(10) t(x)"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT g, len(lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x)) AS l FROM (SELECT i % 3 AS g, i AS x, (i * 2)::DOUBLE AS y FROM range(20) t(i)) GROUP BY g ORDER BY g"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT g, len(l), l[1].x, l[len(l)].x FROM (     SELECT g, lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x) AS l     FROM (SELECT CASE WHEN i < 100 THEN 0 WHEN i < 110 THEN 1 ELSE 2 END AS g,                  i AS x, (i * i) AS y FROM range(115) t(i))     GROUP BY g ) ORDER BY g"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT g, len(lttb(x::DOUBLE, y, 4 ORDER BY x)) FROM (SELECT CASE WHEN i < 100 THEN 0 WHEN i < 110 THEN 1 ELSE 2 END AS g,              i AS x, CASE WHEN i % 3 = 0 THEN NULL ELSE (i % 7)::DOUBLE END AS y FROM range(115) t(i)) GROUP BY g ORDER BY g"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT len(lttb(ts, v, 4 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, (i % 7)::DOUBLE AS v FROM range(50) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT len(lttb(ts::TIMESTAMP_S, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_MS, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_NS, v, 3 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, i::DOUBLE AS v FROM range(20) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(ts, v, 3 ORDER BY ts) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) DAY AS ts, (i * i)::DOUBLE AS v FROM range(5) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(ts, y, 3 ORDER BY ts) FROM (     VALUES         (TIMESTAMPTZ '2020-01-01 00:00:00+00', 0::DOUBLE),         (TIMESTAMPTZ '2020-01-01 01:00:00+00', 1::DOUBLE),         (TIMESTAMPTZ '2020-01-01 02:00:00+00', 2::DOUBLE),         (TIMESTAMPTZ '2020-01-01 03:00:00+00', 3::DOUBLE),         (TIMESTAMPTZ '2020-01-01 04:00:00+00', 4::DOUBLE) ) t(ts, y);"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
+        },
+        {
+          "file": "string_to_struct_cast.test",
+          "sql": "INSERT INTO tbl1 (VALUES ('{a:1, b:3}'));"
+        },
+        {
+          "file": "test_columns_replace_using.test",
+          "sql": "SELECT * EXCLUDE (i1.i, i2.i) FROM integers i1 JOIN integers i2 USING (i)"
         }
       ]
     },
@@ -1298,93 +1273,6 @@
       ]
     },
     {
-      "feature": "scalar function",
-      "casesUnlocked": 18,
-      "files": [
-        "dot_function_missing_error.test",
-        "list_functions_constant_child.test",
-        "nfc_normalize.test",
-        "reference_only_output.test",
-        "setseed_pinned_values.test",
-        "test_split_empty_string.test",
-        "test_stddev.test"
-      ],
-      "cases": [
-        {
-          "file": "dot_function_missing_error.test",
-          "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cosine_similarity(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cross_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_negative_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cosine_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT hex(nfc_normalize(chr(4352) || chr(4469) || chr(4519))),        hex(nfc_normalize(chr(44592) || chr(4519))),        hex(nfc_normalize(chr(44032) || chr(4519) || chr(4520))),        hex(nfc_normalize(chr(4352) || chr(4449) || chr(4519) || chr(4520)))"
-        },
-        {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT hex(nfc_normalize(chr(44033) || chr(4519))),        hex(nfc_normalize(chr(44032) || chr(4519) || chr(4519))),        hex(nfc_normalize(chr(55176) || chr(4519))),        hex(nfc_normalize(chr(51424) || chr(4519)))"
-        },
-        {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT hex(nfc_normalize(chr(4519))),        hex(nfc_normalize('a' || chr(4519))),        hex(nfc_normalize(chr(233) || chr(4519))),        hex(nfc_normalize('e' || chr(769) || chr(4519)))"
-        },
-        {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT hex(nfc_normalize(chr(4352) || chr(4449))),        hex(nfc_normalize(chr(44032) || chr(4520))),        hex(nfc_normalize(chr(44032) || chr(4546))),        hex(nfc_normalize(chr(55176) || chr(4546))),        hex(nfc_normalize(chr(44032) || chr(4547))),        hex(nfc_normalize(chr(44032) || chr(4518)))"
-        },
-        {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT id, hex(nfc_normalize(s)) FROM hangul ORDER BY id"
-        },
-        {
-          "file": "reference_only_output.test",
-          "sql": "WITH p AS MATERIALIZED (     SELECT s, r, i AS j, l, i AS duplicate FROM projection_input WHERE i % 2 = 1 ) SELECT count(*), sum(j), count(s), bool_and(j = duplicate),        bool_and(l[1] = j AND l[2] IS NULL AND l[3] = j + 1),        bool_and(r.x = j AND r.y = j::VARCHAR AND (s IS NOT DISTINCT FROM            CASE WHEN j % 7 = 0 THEN NULL ELSE 'long value carried through a projection ' || j::VARCHAR END)) FROM p"
-        },
-        {
-          "file": "reference_only_output.test",
-          "sql": "WITH p AS MATERIALIZED (     SELECT s, r, i AS j, l, i AS duplicate FROM projection_input     WHERE i < 2 OR md5(i::VARCHAR) = '' ) SELECT count(*), sum(j) FROM p"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT random()"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT uuid()"
-        },
-        {
-          "file": "test_split_empty_string.test",
-          "sql": "SELECT count(*) FROM (SELECT regexp_split_to_table('', ''));"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select round(variance(val), 1) from stddev_test"
-        }
-      ]
-    },
-    {
       "feature": "parse: unexpected character '^'",
       "casesUnlocked": 17,
       "files": [
@@ -1750,6 +1638,77 @@
         {
           "file": "test_boolean_test.test",
           "sql": "select 42 is not unknown"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function",
+      "casesUnlocked": 14,
+      "files": [
+        "dot_function_missing_error.test",
+        "lambda_constant_null.test",
+        "list_functions_constant_child.test",
+        "reference_only_output.test",
+        "setseed_pinned_values.test",
+        "test_split_empty_string.test",
+        "test_stddev.test"
+      ],
+      "cases": [
+        {
+          "file": "dot_function_missing_error.test",
+          "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
+        },
+        {
+          "file": "lambda_constant_null.test",
+          "sql": "SELECT quantile(NULL, filter(NULL, (lambda c103: 'babea54a-2261-4b0c-b14b-1d0e9b794e1a')));"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cosine_similarity(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cross_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_negative_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cosine_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "reference_only_output.test",
+          "sql": "WITH p AS MATERIALIZED (     SELECT s, r, i AS j, l, i AS duplicate FROM projection_input WHERE i % 2 = 1 ) SELECT count(*), sum(j), count(s), bool_and(j = duplicate),        bool_and(l[1] = j AND l[2] IS NULL AND l[3] = j + 1),        bool_and(r.x = j AND r.y = j::VARCHAR AND (s IS NOT DISTINCT FROM            CASE WHEN j % 7 = 0 THEN NULL ELSE 'long value carried through a projection ' || j::VARCHAR END)) FROM p"
+        },
+        {
+          "file": "reference_only_output.test",
+          "sql": "WITH p AS MATERIALIZED (     SELECT s, r, i AS j, l, i AS duplicate FROM projection_input     WHERE i < 2 OR md5(i::VARCHAR) = '' ) SELECT count(*), sum(j) FROM p"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT random()"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT uuid()"
+        },
+        {
+          "file": "test_split_empty_string.test",
+          "sql": "SELECT count(*) FROM (SELECT regexp_split_to_table('', ''));"
+        },
+        {
+          "file": "test_stddev.test",
+          "sql": "select round(variance(val), 1) from stddev_test"
         }
       ]
     },
@@ -3397,6 +3356,19 @@
         {
           "file": "unnest_group_by.test",
           "sql": "SELECT count(*) FROM range(3) t(i) GROUP BY unnest([row_number() OVER ()]);"
+        }
+      ]
+    },
+    {
+      "feature": "aggregate function inside a lambda expression",
+      "casesUnlocked": 1,
+      "files": [
+        "test_lambda_with_struct_aliases.test"
+      ],
+      "cases": [
+        {
+          "file": "test_lambda_with_struct_aliases.test",
+          "sql": "SELECT list_transform([10], lambda x: sum(1) + {'title': x}.title)"
         }
       ]
     },

@@ -481,6 +481,19 @@ pub(all) enum Expr {
   /// The catalog entry is carried, not its value: a sequence advances once per evaluated row and
   /// the next statement must see that advance, so a copy would be a different sequence.
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
+  /// `lambda x, i: body` -- DuckDB's lambda expression.
+  ///
+  /// A node of its own rather than a desugaring because its meaning depends on the CALL it is
+  /// an argument of: the parameter names are bound to the ELEMENT and INDEX of the list the
+  /// higher-order function supplies, so the body's schema is decided by that function and not
+  /// by the enclosing query. Outside such a call it is `Binder Error: invalid lambda expression`
+  /// (measured on 2.0.1), which is what the binder raises for a Lambda it reaches directly.
+  ///
+  /// `params` is written order and holds one or two names: `x` for the element and `i` for the
+  /// 1-based position, both of which DuckDB accepts. The 2.0.1 pin REFUSES the older arrow
+  /// spelling `x -> body` with a deprecation error, so the parser emits that error rather than a
+  /// working lambda; the corpus's own lambda steps all use this keyword form.
+  Lambda(params~ : Array[String], body~ : Expr)
 }
 
 ///|

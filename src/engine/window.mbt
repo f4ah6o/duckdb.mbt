@@ -100,6 +100,7 @@ fn aggregate_sql_name(func : AggFunc) -> String {
 /// Whether an expression contains a window call.
 fn contains_window(expr : Expr) -> Bool {
   match expr {
+    Lambda(body~, ..) => contains_window(body)
     Window(..) => true
     Unary(operand~, ..) => contains_window(operand)
     Binary(left~, right~, ..) => contains_window(left) || contains_window(right)
@@ -187,6 +188,8 @@ fn lift_windows(
 /// Rewrite one expression: every window call in it becomes a placeholder column.
 fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
   match expr {
+    // A lambda body is left untouched so a window inside it keeps its named refusal.
+    Lambda(..) => expr
     Window(
       func~,
       arg~,
@@ -1732,6 +1735,9 @@ fn with_window_columns(
 /// DuckDB answers it over the implicit single group, and this engine must too.
 fn expr_contains_aggregate_everywhere(expr : Expr) -> Bool {
   match expr {
+    // A lambda body is not the enclosing query's aggregate; an aggregate inside one is
+    // refused by name in the binder.
+    Lambda(..) => false
     Aggregate(..) => true
     Window(arg~, filter~, partition_by~, order_by~, offset~, default_value~, ..) =>
       option_has_aggregate(arg) ||
@@ -1803,6 +1809,8 @@ fn option_has_aggregate(value : Expr?) -> Bool {
 /// own clauses (or its argument, when that is not an aggregate) does.
 fn expr_has_column_outside_aggregate(expr : Expr) -> Bool {
   match expr {
+    // A lambda body's captures are columns of the enclosing scope, so a mention there counts.
+    Lambda(body~, ..) => expr_has_column_outside_aggregate(body)
     Column(..) => true
     // An aggregate's arguments are read before grouping, so they are not bound columns.
     Aggregate(..) => false
@@ -1978,6 +1986,8 @@ fn grouped_internal_name(kind : String, index : Int32) -> String {
 /// still collected (and then refused by the aggregate executor) rather than silently dropped.
 fn collect_grouped_aggregates(expr : Expr, found : Array[Expr]) -> Unit {
   match expr {
+    // A lambda is not part of the grouping: an aggregate inside one is refused by name.
+    Lambda(..) => ()
     Aggregate(arg~, extra~, order_by~, ..) => {
       if !found
         .iter()
@@ -2129,6 +2139,8 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
     }
   }
   match expr {
+    // A lambda body is rebuilt by the binder, not by the grouped rewrite.
+    Lambda(..) => expr
     Aggregate(..) => {
       for j = 0; j < stage.aggregates.length(); j = j + 1 {
         if select_exprs_equivalent(expr, stage.aggregates[j]) {

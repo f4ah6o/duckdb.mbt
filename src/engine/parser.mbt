@@ -2352,6 +2352,130 @@ fn literal_temporal_scalar(target : LogicalType, text : String) -> Scalar? {
 }
 
 ///|
+
+///|
+/// Whether the tokens at the cursor start a `lambda` expression: `lambda x: ...` or
+/// `lambda x, i: ...`.
+///
+/// The lookahead is what keeps a column literally named `lambda` readable: without a following
+/// parameter name and `:` the name stays an ordinary column reference.
+fn lambda_here(p : Parser) -> Bool {
+  if !p.at_keyword("lambda") {
+    return false
+  }
+  // Parameter names, comma separated, then `:`. Any NUMBER of names is accepted here so an
+  // over-arity lambda reaches the binder and gets the pin's own arity error instead of a
+  // confusing parse error at the second parameter.
+  let mut index = 1
+  match p.peek_at(index).kind {
+    Ident(_) => index = index + 1
+    _ => return false
+  }
+  while true {
+    match p.peek_at(index).kind {
+      Colon => return true
+      Comma =>
+        match p.peek_at(index + 1).kind {
+          Ident(_) => index = index + 2
+          _ => return false
+        }
+      _ => return false
+    }
+  }
+  false
+}
+
+///|
+/// `lambda x[, i]: body`. The body is a full expression, so `lambda x: x + 1` extends to the
+/// end of the enclosing expression or argument, which is where DuckDB's grammar stops too.
+///
+/// The parameters are kept in written order: the first is the list ELEMENT and the second, when
+/// written, its 1-based INDEX. DuckDB rejects a third parameter ("This lambda function only
+/// supports up to two lambda parameters!"), which the binder enforces per function.
+fn parse_lambda_expression(p : Parser) -> Expr {
+  ignore(p.bump())
+  let params : Array[String] = []
+  match p.peek().kind {
+    Ident(name) => {
+      ignore(p.bump())
+      params.push(name)
+    }
+    _ =>
+      p.fail(
+        EngineError::parse_at(
+          "expected a lambda parameter name",
+          p.peek().offset,
+        ),
+      )
+  }
+  while !p.failed() && p.eat_kind(Comma) {
+    match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        params.push(name)
+      }
+      _ =>
+        p.fail(
+          EngineError::parse_at(
+            "expected a lambda parameter name",
+            p.peek().offset,
+          ),
+        )
+    }
+  }
+  p.expect_kind(Colon, ":")
+  let body = parse_expr(p)
+  Lambda(params~, body~)
+}
+
+///|
+/// Whether `name` is a higher-order list function whose SECOND argument is a lambda.
+///
+/// DuckDB registers three spellings each: `list_transform`/`array_transform`/`apply`
+/// (`list_apply` is an alias too), `list_filter`/`array_filter`/`filter`, and
+/// `list_reduce`/`array_reduce`/`reduce`. Only these take a lambda, so only these get the
+/// arrow-spelling check below.
+fn at_lambda_argument(name : String) -> Bool {
+  match name {
+    "list_transform"
+    | "array_transform"
+    | "list_apply"
+    | "apply"
+    | "list_filter"
+    | "array_filter"
+    | "filter"
+    | "list_reduce"
+    | "array_reduce"
+    | "reduce" => true
+    _ => false
+  }
+}
+
+///|
+/// Whether the tokens at the cursor are a lambda written in the DEPRECATED arrow spelling:
+/// `x -> ...`, `(x) -> ...`, or `(x, y) -> ...`.
+///
+/// The pin (2.0.1) does not execute this spelling; it raises a Binder error telling the writer
+/// to move to `lambda x: ...`. Recognising the shape lets the parser raise the same rejection
+/// instead of letting the `->` fall through to JSON extraction, which is a different question.
+fn arrow_lambda_here(p : Parser) -> Bool {
+  match p.peek().kind {
+    Ident(_) => p.peek_at(1).kind == Arrow
+    LParen =>
+      match (p.peek_at(1).kind, p.peek_at(2).kind) {
+        (Ident(_), RParen) => p.peek_at(3).kind == Arrow
+        (Ident(_), Comma) =>
+          match (p.peek_at(3).kind, p.peek_at(4).kind) {
+            (Ident(_), RParen) => p.peek_at(5).kind == Arrow
+            _ => false
+          }
+        _ => false
+      }
+    _ => false
+  }
+}
+
+///|
 fn parse_primary(p : Parser) -> Expr {
   match p.peek().kind {
     Number(text) => {
@@ -2484,6 +2608,11 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
     _ => ""
   }
   let lower = word.to_lower()
+  // `lambda x: body` -- DuckDB's lambda expression. Parsed here so it is available anywhere an
+  // expression is, and bound only as a higher-order function's argument (see bind_expr).
+  if lambda_here(p) {
+    return parse_lambda_expression(p)
+  }
   // `DATE 'YYYY-MM-DD'` and `TIMESTAMP '...'` literals. The lookahead is what keeps a column
   // named `date` working: the keyword is only consumed when a string literal follows it.
   let follows_string = match p.peek_at(1).kind {
@@ -2827,6 +2956,20 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
           // `f(name := value)` is DuckDB's named-argument syntax. The name is an identifier and
           // the value is a full expression; both are kept, because whether the name is a
           // parameter or data (struct_insert) is decided by the binder.
+          // A higher-order list function's lambda argument written in the DEPRECATED arrow
+          // spelling: 2.0.1 refuses it with a Binder error naming the replacement syntax, so the
+          // parser raises that rejection here rather than letting `->` become JSON extraction,
+          // which would answer a different question than the one written.
+          if args.length() == 1 &&
+            at_lambda_argument(name.to_lower()) &&
+            arrow_lambda_here(p) {
+            p.fail(
+              EngineError::Binder(
+                message="Deprecated lambda arrow (->) detected. Please transition to the new lambda syntax, i.e.., lambda x, i: x + i, before DuckDB's next release.",
+              ),
+            )
+            break
+          }
           let named_name = match (p.peek().kind, p.peek_at(1).kind) {
             (Ident(text), ColonEq) => Some(text)
             _ => None

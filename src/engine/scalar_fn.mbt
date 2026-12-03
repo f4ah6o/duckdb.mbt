@@ -2698,6 +2698,26 @@ fn scalar_type_for_call(
       }
       Timestamp
     }
+    // NFC_NORMALIZE is VARCHAR -> VARCHAR and binds only for a VARCHAR argument, like
+    // strip_accents: 2.0.1 raises a binder error for an INTEGER rather than casting it.
+    "nfc_normalize" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'nfc_normalize(...)': nfc_normalize takes exactly one VARCHAR argument",
+        )
+      }
+      match arg_types[0] {
+        Varchar | Null | Unknown => Varchar
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'nfc_normalize(" +
+              other.sql_name() +
+              ") : " +
+              other.sql_name() +
+              " is not implicitly cast to VARCHAR",
+          )
+      }
+    }
     // STRIP_ACCENTS is VARCHAR -> VARCHAR and binds only for a VARCHAR argument (2.0.1 raises a
     // binder error for an INTEGER, not an implicit cast).
     "strip_accents" => {
@@ -4125,6 +4145,7 @@ fn scalar_apply_typed(
     "make_timestamp" => make_timestamp_value(args)
     "try_strptime" => try_strptime_value(args)
     "strip_accents" => strip_accents_value(args)
+    "nfc_normalize" => nfc_normalize_value(args)
     "nextval" | "currval" =>
       // Unreachable through the engine, which resolves these calls before evaluation; kept so a
       // direct caller of this registry gets a refusal instead of a value with no state behind it.

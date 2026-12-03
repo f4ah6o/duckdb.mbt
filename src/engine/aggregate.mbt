@@ -2,6 +2,9 @@
 /// Whether an expression contains an aggregate call.
 pub fn contains_aggregate(expr : Expr) -> Bool {
   match expr {
+    // A lambda body is not the enclosing query's aggregate: it is evaluated once per list
+    // element, and the binder refuses an aggregate inside one by name.
+    Lambda(..) => false
     Aggregate(..) => true
     Call(args~, named~, ..) =>
       args.iter().any(fn(a) { contains_aggregate(a) }) ||
@@ -2049,6 +2052,9 @@ fn aggregate_argument_type(
 /// enclosing expression keeps running through `eval_expr`; only the interface between them is new.
 fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
   match expr {
+    // A lambda body is left untouched: lifting an aggregate out of it would hide the
+    // construct the binder refuses by name.
+    Lambda(..) => expr
     Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
       found.push({ func, arg, extra, distinct, order_by, })
       Column(name=aggregate_placeholder(found.length() - 1), qualifier=None)
