@@ -57,6 +57,11 @@ fn pad(value : Int32, width : Int32) -> String {
 
 ///|
 /// `YYYY-MM-DD` for a day count.
+///
+/// A year at or below zero renders as a BC year: measured on 2.0.1, DATE '0000-01-01' (the
+/// astronomical year zero) prints `0001-01-01 (BC)`, and the astronomical year -1 prints
+/// `0002-01-01 (BC)`, so the BC year is `1 - astronomical_year`. The BC year is zero-padded to
+/// four digits like an AD year and is never given a sign.
 pub fn date_string(days : Int64) -> String {
   // DuckDB's date_t sentinels are the INT32 extremes and render as the words, not as dates.
   if days == date_infinity_days.to_int64() {
@@ -66,7 +71,11 @@ pub fn date_string(days : Int64) -> String {
     return "-infinity"
   }
   let (year, month, day) = civil_from_days(days)
-  pad(year, 4) + "-" + pad(month, 2) + "-" + pad(day, 2)
+  if year <= 0 {
+    pad(1 - year, 4) + "-" + pad(month, 2) + "-" + pad(day, 2) + " (BC)"
+  } else {
+    pad(year, 4) + "-" + pad(month, 2) + "-" + pad(day, 2)
+  }
 }
 
 ///|
@@ -139,7 +148,8 @@ pub fn parse_date_literal(text : String) -> Int32? {
   if lower == "-infinity" || lower == "-inf" {
     return Some(date_neg_infinity_days)
   }
-  match parse_date_part(trimmed) {
+  let (date_text, bc) = split_bc_suffix(trimmed)
+  match parse_date_part(date_text, bc) {
     Some(days) => Some(days.to_int())
     None => None
   }

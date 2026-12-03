@@ -874,7 +874,10 @@ test "sqllogictest: ingested files are classified" {
   //    index has DuckDB's variant-specific errors (0 is a binder error, a negative index an
   //    invalid-input error) rather than the plain LIST rule. The bucket census moves with them:
   //    `type: VARIANT` 13 -> 0, `STATS over a non-constant` 6 -> 13, and a new one-case
-  //    `list index over VARIANT`.
+  //    `list index over VARIANT`. (That one-case bucket no longer exists: a later round
+  //    implemented `variant[index]` with the measured variant_extract(VARIANT, UINTEGER) rule,
+  //    so `stats((l::VARIANT)[1])` now refuses as `STATS over a non-constant` and the census
+  //    moves one case there with no net change in the unsupported total.)
   //  - NO PASS BECAME UNSUPPORTED OR SKIP: unsupported fell by exactly the five new passes, and
   //    skip (970) and mismatch (0) did not move. The recorder accepted the per-file row without
   //    an --allow-pass-drop.
