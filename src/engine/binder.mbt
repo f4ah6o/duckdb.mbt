@@ -479,6 +479,12 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         feature="unresolved scalar subquery",
         detail="a scalar subquery must be folded into a literal before binding; reaching this layer with one means that pass did not run on this route",
       )
+    // The same rule for `x IN (SELECT ...)`: the resolver folds it into a membership test.
+    InSubquery(..) =>
+      raise EngineError::NotSupported(
+        feature="unresolved IN subquery",
+        detail="x IN (SELECT ...) must be folded into a membership test before binding; reaching this layer with one means that pass did not run on this route",
+      )
     // `*COLUMNS(<star>)` is expanded into its CALL's argument list before binding (`expand_star_items`).
     // Reaching here means it was written where no expansion runs, which is the root-level refusal
     // DuckDB reports for the same spelling.
@@ -1102,11 +1108,39 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         // non-constant `k`, and it fails before any row is read.
         ignore(approx_top_k_count(approx_top_k_literal(bound_extra)))
       }
+      // lttb resolves by overload PAIR: x is an axis (FLOAT, DOUBLE or any TIMESTAMP) and y
+      // is a measurement (FLOAT or DOUBLE). DuckDB answers "No function matches the given name
+      // and argument types" for every other pair -- `lttb('a', 'b', 5)` and `lttb(x, ts, 3)`
+      // are both that binder error -- and the pair is the unit of resolution, so no
+      // single-argument rule can decide it.
+      let is_lttb = match func {
+        AggFunc::Lttb(_) => true
+        _ => false
+      }
+      if is_lttb {
+        let x_type = match bound_arg {
+          Some(inner) => inner.bound_type()
+          None => LogicalType::Null
+        }
+        let y_type = match bound_extra {
+          Some(inner) => inner.bound_type()
+          None => LogicalType::Null
+        }
+        if !lttb_axis_type_valid(x_type) || !lttb_measure_type_valid(y_type) {
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'lttb(" +
+              x_type.sql_name() +
+              ", " +
+              y_type.sql_name() +
+              ")'. You might need to add explicit type casts.",
+          )
+        }
+      }
       match bound_arg {
         Some(inner) => check_aggregate_argument_type(func, inner.bound_type())
         None => ()
       }
-      let result_type = aggregate_result_type(func, bound_arg)
+      let result_type = aggregate_result_type(func, bound_arg, bound_extra)
       BAggregate(
         func, bound_arg, bound_extra, distinct, bound_order, result_type,
       )
@@ -1487,10 +1521,18 @@ fn schema_with_origins(
 
 ///|
 /// The type an aggregate call produces, decided at bind time.
-fn aggregate_result_type(func : AggFunc, arg : BoundExpr?) -> LogicalType {
+fn aggregate_result_type(
+  func : AggFunc,
+  arg : BoundExpr?,
+  extra : BoundExpr?,
+) -> LogicalType {
   aggregate_result_type_from(
     func,
     match arg {
+      Some(inner) => Some(inner.bound_type())
+      None => None
+    },
+    extra_type=match extra {
       Some(inner) => Some(inner.bound_type())
       None => None
     },
@@ -1510,6 +1552,7 @@ fn aggregate_result_type(func : AggFunc, arg : BoundExpr?) -> LogicalType {
 fn aggregate_result_type_from(
   func : AggFunc,
   arg_type : LogicalType?,
+  extra_type~ : LogicalType? = None,
 ) -> LogicalType {
   match func {
     AggFunc::Count => BigInt
@@ -1592,6 +1635,24 @@ fn aggregate_result_type_from(
         Some(type_) => List(type_)
         None => List(LogicalType::Null)
       }
+    // `lttb(x, y, n)` answers a LIST of the buffered points, so its element type is
+    // STRUCT(x <argument type>, y <second argument type>): measured on 2.0.1,
+    // typeof(lttb(x::FLOAT, y::DOUBLE, 4 ORDER BY x)) is `STRUCT(x FLOAT, y DOUBLE)[]`. The y
+    // type is the SECOND argument's, which is why callers that can see it pass it; the DOUBLE
+    // fallback is only for a path that has no access to the second expression.
+    AggFunc::Lttb(_) => {
+      let x_type = match arg_type {
+        Some(type_) => type_
+        None => LogicalType::Null
+      }
+      let y_type = match extra_type {
+        Some(type_) => type_
+        None => Double
+      }
+      List(
+        Struct([{ name: "x", type_: x_type, }, { name: "y", type_: y_type, }]),
+      )
+    }
     // DuckDB's sample standard deviation is declared DOUBLE, whatever the argument was:
     // `typeof(stddev_samp(INTEGER))` is DOUBLE, checked against 2.0.1.
     AggFunc::StddevSamp => Double
@@ -1733,6 +1794,34 @@ fn aggregate_argument_type_valid(
       }
     _ => true
   }
+}
+
+///|
+/// Whether an lttb X axis has an overload: FLOAT, DOUBLE, and the TIMESTAMP family.
+///
+/// DuckDB 2.0.1's `AddLTTBFunctions` adds one x type at a time (FLOAT, DOUBLE, TIMESTAMP,
+/// TIMESTAMP_S, TIMESTAMP_MS, TIMESTAMP_NS, TIMESTAMPTZ, TIMESTAMPTZ_NS) and each with the two
+/// measurement overloads for y. Nothing else is an axis: a VARCHAR or an INTEGER x is "No
+/// function matches".
+fn lttb_axis_type_valid(type_ : LogicalType) -> Bool {
+  match type_ {
+    Float
+    | Double
+    | Timestamp
+    | TimestampS
+    | TimestampMs
+    | TimestampNs
+    | TimestampTz
+    | TimestampTzNs => true
+    _ => false
+  }
+}
+
+///|
+/// Whether an lttb Y axis has an overload. The y axis is a measurement, so DuckDB defines only
+/// the FLOAT and DOUBLE overloads -- a TIMESTAMP y is the binder error the corpus records.
+fn lttb_measure_type_valid(type_ : LogicalType) -> Bool {
+  type_ == Float || type_ == Double
 }
 
 ///|
@@ -1912,6 +2001,10 @@ fn bind_aggregate_order_by(
     // `list(x ORDER BY x)` changes the ELEMENT order, which is part of the answer, so the clause
     // is honoured exactly like SUM's: the group's rows are sorted before they are collected.
     AggFunc::List => ()
+    // lttb's answer IS a function of the point order: the buckets are taken in the clause's
+    // order, and DuckDB's own documentation writes the call as `lttb(x, y, n ORDER BY x)`. The
+    // clause is honoured by sorting the group's rows before the points are buffered.
+    AggFunc::Lttb(_) => ()
     // Welford's recurrence is not associative in floating point, so an ordered STDDEV_SAMP
     // accumulates in the clause's order exactly as SUM does. Without the clause the input's
     // order is used, which is the order DuckDB's own single-threaded aggregate sees.

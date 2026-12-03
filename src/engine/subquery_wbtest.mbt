@@ -175,16 +175,42 @@ test "scalar subquery: both routes refuse a correlated body" {
 }
 
 ///|
-/// `IN (SELECT ...)` stays refused by name: the correlated form needs the subquery tested per
-/// outer row, which is the same limit as above, and answering the uncorrelated form from a
-/// different rule would be two meanings for one spelling.
-test "IN (subquery): refused by name" {
+/// `IN (SELECT ...)`: the UNCORRELATED form is answered by folding the inner column into a
+/// membership test, which is SQL's `= ANY`; the CORRELATED form stays refused by name, because
+/// it would have to be tested once per outer row and this engine resolves a subquery once.
+test "IN (subquery): uncorrelated answered, correlated refused by name" {
   let db = Database::new()
-  match db.execute("select 1 in (select 1)") {
-    Ok(_) => fail("IN (subquery) must be refused by name")
+  // A match, a miss, and the empty/NULL rules. Measured on 2.0.1: `NULL IN (empty)` is FALSE
+  // (an empty ANY is false, not unknown) and a NULL in the set makes a miss NULL.
+  inspect(text_of(run(db, "select 1 in (select 1)")), content="true")
+  inspect(text_of(run(db, "select 2 in (select 1)")), content="false")
+  inspect(
+    text_of(run(db, "select 1 in (select 1 where false)")),
+    content="false",
+  )
+  inspect(
+    text_of(run(db, "select null in (select 1 where false)")),
+    content="false",
+  )
+  inspect(
+    text_of(run(db, "select null not in (select 1 where false)")),
+    content="true",
+  )
+  inspect(
+    text_of(run(db, "select 9 in (select null::integer)")),
+    content="NULL",
+  )
+  inspect(text_of(run(db, "select 1 not in (select 1)")), content="false")
+  // The correlated form still has no per-row evaluation, so it is refused BY NAME. The outer
+  // FROM is what makes the inner unknown column read as correlation rather than a typo.
+  match db.execute("select 1 in (select k) from (values (1)) t(k)") {
+    Ok(_) => fail("a correlated IN (subquery) must be refused by name")
     Err(error) => {
       inspect(error.category().name(), content="not_supported")
-      inspect(error.message().contains("IN (subquery)"), content="true")
+      inspect(
+        error.message().contains("correlated IN (subquery)"),
+        content="true",
+      )
     }
   }
 }

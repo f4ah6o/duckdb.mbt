@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=7822 pass=7301 mismatch=0 unsupported=521 skip=3035
+SQLLOGICTEST judged=7833 pass=7329 mismatch=0 unsupported=504 skip=3024
 SLTCORPUS files=366
 ```
 
@@ -21,7 +21,6 @@ SLTCORPUS files=366
 | `table function in FROM: test_all_types()` | 41 | 4 | `SELECT to_hex(min(bignum)), to_hex(max(bignum)) FROM test_all_types()` |
 | `scalar function: list distance/cosine` | 26 | 2 | `SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);` |
 | `aggregate statistics: kurtosis/skewness` | 21 | 2 | `select kurtosis()` |
-| `parse: expected )` | 20 | 4 | `SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i))` |
 | `scalar function: STATS over a non-constant expression` | 20 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
 | `aggregate statistics: var_pop/var_samp` | 13 | 1 | `SELECT var_samp(1)` |
 | `table function in FROM: test_vector_types()` | 13 | 2 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
@@ -36,9 +35,9 @@ SLTCORPUS files=366
 | ``\|\|` over BLOB` | 7 | 1 | `SELECT typeof(NULL::BLOB \|\| 'z'::BLOB), typeof('z'::BLOB \|\| NULL::BLOB), typeof(NULL::BLOB \|\| NULL::BLOB)` |
 | `aggregate statistics: corr` | 7 | 1 | `select corr()` |
 | `HAVING` | 7 | 5 | `SELECT * FROM (SELECT 1) t0(c0) GROUP BY c0 HAVING c0>0` |
+| `INTERVAL with an expression amount` | 7 | 4 | `SELECT len(lttb(ts, v, 4 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, (i % 7)::DOUBLE AS v FROM range(50) t(i))` |
 | `parenthesised FROM source` | 7 | 3 | `SELECT column_name FROM (DESCRIBE SELECT * SIMILAR TO 'b' FROM t)` |
 | `AVG over TIMESTAMP` | 6 | 1 | `SELECT avg(ts) FROM (VALUES ('-infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01')) t(ts);` |
-| `parse: expected (` | 6 | 3 | `SELECT position('h' in s) FROM strings` |
 | `parse: expected WHERE` | 6 | 4 | `SELECT count(*), count(*) FILTER (to_hex(v) = to_hex(v::HUGEINT) AND to_binary(v) = to_binary(v::HUGEINT)) FROM numbers WHERE v >= 0 AND v < '170141183460469231` |
 | `statement: UPDATE` | 6 | 5 | `UPDATE w SET c2 = list_select(list_distinct(c2), [1, 1]);` |
 | `aggregate statistics: sem` | 5 | 1 | `select sem()` |
@@ -46,20 +45,19 @@ SLTCORPUS files=366
 | `operator: list distance (<-> and <=>)` | 5 | 1 | `SELECT [1.0, 2.0] <-> [2.0, 4.0];` |
 | `parse: unknown type name 'UNION'` | 5 | 2 | `SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))` |
 | `scalar function: nextafter over two integers` | 5 | 1 | `select nextafter(99, 1)` |
+| `parse: expected )` | 4 | 3 | `SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)` |
 | `parse: expected TABLE` | 4 | 4 | `CREATE VIEW test_view AS SELECT a FROM test LIMIT 20 %` |
 | `parse: expected VALUES` | 4 | 4 | `INSERT INTO integers FROM range(127)` |
 | `regex POSIX character class` | 4 | 2 | `select regexp_extract_all('AbCdE', '([[:lower:]]+)C([[:lower:]]+)', 1);` |
 | `table function in FROM: duckdb_sequences()` | 4 | 1 | `SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_calls';` |
 | `CASE branches of different types` | 3 | 3 | `CREATE TABLE big AS SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999999 THEN -1e16::DOUBLE ELSE 1.0 END AS v FROM range(1000000) r(i);` |
 | `date and timestamp literals` | 3 | 2 | `select date::bignum FROM test_all_types() limit 1;` |
-| `INTERVAL with an expression amount` | 3 | 3 | `CREATE TABLE five_dates AS         SELECT 1 AS i,                NULL::DATE AS d,                NULL::TIMESTAMP AS dt,                NULL::TIME AS t,         ` |
 | `set operation with different column types` | 3 | 3 | `CREATE TABLE inf_test AS SELECT 1.0/0.0 AS inf_col, 2.0 AS normal_col UNION ALL SELECT 2.0, 3.0;` |
 | `statement: COPY` | 3 | 3 | `COPY (SELECT [1,2,3]) TO '{TEST_DIR}/int_list.csv';` |
 | `unnest over STRUCT(b STRUCT(c INTEGER, d INTEGER), c STRUCT(e INTEGER, f INTEGER))` | 3 | 1 | `select unnest(a, recursive:=true) from nested_struct limit 1` |
 | `array_length of a list dimension other than 1` | 2 | 1 | `SELECT array_length(ARRAY[1, 2, 3], 2)` |
 | `CAST between STRUCT types` | 2 | 2 | `INSERT INTO structs VALUES ({'a': 100000, 'b': 1});` |
 | `dynamic format precision` | 2 | 1 | `SELECT length(format('{:.{}f}', 1.5, 200000000))` |
-| `IN (subquery)` | 2 | 2 | `SELECT count(*) FROM t WHERE list_contains(tags, needle) = (needle IN (SELECT unnest(tags)))` |
 | `multiple statements in one command` | 2 | 2 | `CREATE TABLE hugeints2(h HUGEINT); INSERT INTO hugeints2 VALUES (42::HUGEINT);` |
 | `parse: unknown type name 'INT32'` | 2 | 2 | `SELECT ANY_VALUE(i) FROM (VALUES (NULL::INT32)) tbl(i)` |
 | `range() materialisation` | 2 | 2 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
@@ -87,6 +85,7 @@ SLTCORPUS files=366
 | `CAST to or from TUPLE` | 1 | 1 | `CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x` |
 | `comparison function call over different temporal types` | 1 | 1 | `SELECT "="(1, 1.0), "<"(1, 2::BIGINT), ">="('b', 'a'), "<="(DATE '2000-01-01', TIMESTAMP '2000-01-01 00:00:01'), "IS NOT DISTINCT FROM"(NULL, NULL), "IS DISTINC` |
 | `comparison function call over STRUCTs of different arity` | 1 | 1 | `SELECT "="([1,2]::INT[2], [1,2]), "<"({a:1,b:2}, {a:1}), "="(['a'], [1]), "!="(['a'], [1])` |
+| `correlated IN (subquery)` | 1 | 1 | `SELECT count(*) FROM t WHERE list_contains(tags, needle) = (needle IN (SELECT unnest(tags)))` |
 | `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
 | `IS DISTINCT FROM between different types` | 1 | 1 | `SELECT "IS DISTINCT FROM"([1], 1)` |
 | `method-call syntax (x.f(args))` | 1 | 1 | `SELECT list_aggr([1, 2, 3]::INTEGER[3], 'sum'), list_distinct([1, 1, 2]::INTEGER[3]).list_sort(), list_resize([1, 2]::INTEGER[2], 3);` |
@@ -99,11 +98,13 @@ SLTCORPUS files=366
 | `scalar function: divide/mod over a non-integer` | 1 | 1 | `select mod(a, 40) from modme` |
 | `scalar function: list index over VARIANT` | 1 | 1 | `SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((l::VARIANT)[1]) s FROM obj LIMIT 1);` |
 | `scalar function: STATS over a non-ASCII string` | 1 | 1 | `SELECT s.min, s.max, s.has_null, s.has_no_null, s.has_unicode, s.max_string_length FROM (SELECT STATS('1234567ü') s);` |
+| `scalar subquery over a WITH clause` | 1 | 1 | `WITH data AS (     SELECT i,            (CASE WHEN i = 37 THEN 1000 ELSE i % 7 END)::DOUBLE AS y,            make_timestamp_ns(1577836800000000000 + i) AS ts   ` |
 | `SET debug_disable_optimizer` | 1 | 1 | `SET debug_disable_optimizer=true;` |
 | `SET disabled_optimizers` | 1 | 1 | `SET disabled_optimizers='statistics_propagation';` |
 | `SET error_on_division_by_zero` | 1 | 1 | `SET error_on_division_by_zero=false;` |
 | `SET integer_division` | 1 | 1 | `SET integer_division=true;` |
 | `SET max_expression_depth` | 1 | 1 | `SET max_expression_depth=250` |
+| `SET memory_limit` | 1 | 1 | `SET memory_limit = '500MB'` |
 | `statement: ALTER TABLE` | 1 | 1 | `ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));` |
 | `table function in FROM: repeat()` | 1 | 1 | `SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 5) t(k)` |
 | `unnest over STRUCT(a INTEGER, b INTEGER)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY unnest({'a': 1, 'b': 2});` |
@@ -128,7 +129,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=7822, of which 521 were refused. 3035 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=7833, of which 504 were refused. 3024 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

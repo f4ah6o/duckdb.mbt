@@ -6,6 +6,7 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
+    InSubquery(..) => false
     // A lambda body is not the enclosing query's aggregate: it is evaluated once per list
     // element, and the binder refuses an aggregate inside one by name.
     Lambda(..) => false
@@ -95,6 +96,213 @@ fn ordered_group_rows(rows : Array[Int32], order : GroupOrder?) -> Array[Int32] 
       copy
     }
   }
+}
+
+///|
+/// DuckDB 2.0.1's LTTB bucket index: `static_cast<idx_t>(std::floor(multiplier * width)) + 1`.
+///
+/// Kept as its own function so the floating-point operation order is visible: the width is a
+/// DOUBLE, the product is floored, and the `+ 1` skips the fixed first point. DuckDB's
+/// `LTTBFinalize` computes exactly this, and the bucket boundaries decide which points are
+/// even considered, so the arithmetic is part of the answer rather than an implementation
+/// detail.
+fn lttb_bucket_index(multiplier : Double, width : Double) -> Int32 {
+  (multiplier * width).floor().to_int() + 1
+}
+
+///|
+/// One buffered lttb point as its (x, y) values.
+///
+/// The buffered element type is STRUCT(x, y) at the column's own types, and a state imported
+/// through a cast carries the same field order (the cast requires the list's type to BE the
+/// state's element type), so the position is the name.
+fn lttb_point_axes(point : Scalar) -> (Scalar, Scalar) raise EngineError {
+  match point {
+    Struct(fields) =>
+      if fields.length() >= 2 {
+        let (_, x) = fields[0]
+        let (_, y) = fields[1]
+        (x, y)
+      } else {
+        raise EngineError::Internal(
+          message="an lttb point was not a two-field STRUCT",
+        )
+      }
+    _ => raise EngineError::Internal(message="an lttb point was not a STRUCT")
+  }
+}
+
+///|
+/// The exact int64 difference of two axis payloads, as a DOUBLE.
+///
+/// DuckDB's `LTTBAxis<int64_t>` subtracts an ORIGIN taken from the first point before casting
+/// to DOUBLE, because absolute epoch nanoseconds do not fit a DOUBLE's 53-bit mantissa.
+/// The subtraction itself is done in 128 bits for the same reason DuckDB does it in HUGEINT:
+/// infinity timestamps are INT64_MIN/INT64_MAX, and their difference overflows int64_t.
+fn lttb_axis_difference(value : Int64, origin : Int64) -> Double {
+  @big.BigInt::from_int64(value)
+  .sub(@big.BigInt::from_int64(origin))
+  .to_double()
+}
+
+///|
+/// An lttb X value as the DOUBLE the triangle arithmetic uses.
+///
+/// FLOAT and DOUBLE are their own values (DuckDB's `LTTBAxis<T>` is
+/// `static_cast<double>(value)`). Every TIMESTAMP unit subtracts `origin` -- the first
+/// buffered point's own x value, which `lttb_select` passes -- so the bucket geometry is
+/// translation invariant, exactly as the oracle's `setseed`-free translation test records.
+fn lttb_x_double(value : Scalar, origin : Scalar) -> Double raise EngineError {
+  match value {
+    Double(v) => v
+    Float(v) => v.to_double()
+    Timestamp(v) =>
+      match origin {
+        Timestamp(o) => lttb_axis_difference(v, o)
+        _ =>
+          raise EngineError::Internal(
+            message="an lttb timestamp axis mixed two value kinds",
+          )
+      }
+    Temporal(kind=value_kind, value=v, ..) =>
+      match origin {
+        Temporal(kind=origin_kind, value=o, ..) =>
+          if value_kind == origin_kind {
+            lttb_axis_difference(v, o)
+          } else {
+            raise EngineError::Internal(
+              message="an lttb timestamp axis mixed two units",
+            )
+          }
+        _ =>
+          raise EngineError::Internal(
+            message="an lttb timestamp axis mixed two value kinds",
+          )
+      }
+    _ =>
+      raise EngineError::NotSupported(
+        feature="lttb over this x type",
+        detail="the x axis is FLOAT, DOUBLE or a TIMESTAMP type; the binder refuses every other type, so this is an internal inconsistency",
+      )
+  }
+}
+
+///|
+/// An lttb Y value as a DOUBLE. Only FLOAT and DOUBLE overloads exist: y is a measurement.
+fn lttb_y_double(value : Scalar) -> Double raise EngineError {
+  match value {
+    Double(v) => v
+    Float(v) => v.to_double()
+    _ =>
+      raise EngineError::NotSupported(
+        feature="lttb over this y type",
+        detail="the y axis is a measurement: only FLOAT and DOUBLE overloads exist, and the binder refuses every other type",
+      )
+  }
+}
+
+///|
+/// DuckDB 2.0.1's LTTB selection, transcribed from `LTTBFinalize` in
+/// `extension/core_functions/aggregate/holistic/lttb.cpp`.
+///
+/// The oracle's rules, in the order the C++ applies them:
+///
+/// * a group with no buffered point (or whose points all had a NULL axis) answers NULL;
+/// * `v <= n` keeps EVERY point, in buffer order -- the target count is an upper bound, not a
+///   request to pad;
+/// * `n == 2` keeps only the first and the last point;
+/// * otherwise the first and last points are fixed, `width = (v - 2) / (n - 2)` is the bucket
+///   width in points, and the `n - 2` middle buckets each keep the point forming the largest
+///   triangle with (A) the previously selected point and (B) the NEXT bucket's average point;
+/// * each bucket spans `[floor(i * width) + 1, min(floor((i + 1) * width) + 1, v))`, so the
+///   first and last buckets are single fixed points and the middle ones cover the rest;
+/// * ties keep the first candidate (`area > max_area` is strict) and the initial best is the
+///   bucket's first point with `max_area = -1`;
+/// * the output is `n` points in buffer order (the bucket indices are non-decreasing).
+///
+/// A NULL point -- an imported state may carry one even though the update path drops them --
+/// is dropped before any axis is read, which is the oracle's `LTTBDropNullPoints` rule.
+fn lttb_select(points : Array[Scalar], n : Int64) -> Scalar raise EngineError {
+  // The update path already drops NULL points, but an imported state can contain one, and
+  // DuckDB compacts them out at finalize time rather than reading an axis through NULL.
+  let valid : Array[Scalar] = []
+  for point in points {
+    if point.is_null() {
+      continue
+    }
+    let (x, y) = lttb_point_axes(point)
+    if x.is_null() || y.is_null() {
+      continue
+    }
+    valid.push(point)
+  }
+  let v = valid.length()
+  if v == 0 {
+    return Scalar::Null
+  }
+  if v.to_int64() <= n {
+    // Too few points to downsample: every point is kept, unchanged and in buffer order.
+    return Scalar::List(valid)
+  }
+  if n < 3L {
+    // n == 2: only the endpoints survive (n < 2 is refused by the parser).
+    return Scalar::List([valid[0], valid[v - 1]])
+  }
+  // v > n >= 3 here, so n fits the point index and the bucket arithmetic has width > 1.
+  let count = n.to_int()
+  let width = (v - 2).to_double() / (count - 2).to_double()
+  let selected : Array[Int32] = Array::make(count, 0)
+  selected[0] = 0
+  selected[count - 1] = v - 1
+  let (first_x, _) = lttb_point_axes(valid[0])
+  // The origin for a timestamp axis is the first buffered point's payload, exactly as
+  // LTTBAxis<int64_t> takes it from vx[0].
+  let origin = first_x
+  let mut prev_idx = 0
+  for i = 1; i < count - 1; i = i + 1 {
+    let next_beg = lttb_bucket_index(i.to_double(), width)
+    let next_end_raw = lttb_bucket_index((i + 1).to_double(), width)
+    let next_end = if next_end_raw < v { next_end_raw } else { v }
+    let curr_beg = lttb_bucket_index((i - 1).to_double(), width)
+    let curr_end_raw = lttb_bucket_index(i.to_double(), width)
+    let curr_end = if curr_end_raw < v { curr_end_raw } else { v }
+    // The average point in the NEXT bucket. The accumulation order (ascending, from 0.0) is
+    // DuckDB's, so the DOUBLE rounding matches.
+    let next_len = (next_end - next_beg).to_double()
+    let mut avg_x = 0.0
+    let mut avg_y = 0.0
+    for j = next_beg; j < next_end; j = j + 1 {
+      let (x, y) = lttb_point_axes(valid[j])
+      avg_x = avg_x + lttb_x_double(x, origin)
+      avg_y = avg_y + lttb_y_double(y)
+    }
+    avg_x = avg_x / next_len
+    avg_y = avg_y / next_len
+    // A is the previously selected point, B the next bucket's average, C the candidate.
+    let (prev_x, prev_y) = lttb_point_axes(valid[prev_idx])
+    let ax = lttb_x_double(prev_x, origin)
+    let ay = lttb_y_double(prev_y)
+    let mut max_area = -1.0
+    let mut best_idx = curr_beg
+    for curr_idx = curr_beg; curr_idx < curr_end; curr_idx = curr_idx + 1 {
+      let (x, y) = lttb_point_axes(valid[curr_idx])
+      let cx = lttb_x_double(x, origin)
+      let cy = lttb_y_double(y)
+      let area = ((ax - avg_x) * (cy - ay) - (ax - cx) * (avg_y - ay)).abs() *
+        0.5
+      if area > max_area {
+        max_area = area
+        best_idx = curr_idx
+      }
+    }
+    selected[i] = best_idx
+    prev_idx = best_idx
+  }
+  let out : Array[Scalar] = []
+  for i = 0; i < count; i = i + 1 {
+    out.push(valid[selected[i]])
+  }
+  Scalar::List(out)
 }
 
 ///|
@@ -477,6 +685,36 @@ fn eval_aggregate(
       } else {
         Scalar::List(values)
       }
+    }
+    // `lttb(x, y, n ORDER BY x)`: buffer every point whose two axes are non-NULL, in the
+    // aggregate's own ORDER BY order, and select `n` of them. The point buffer is the state;
+    // the selection is `lttb_select`, shared with finalize so an exported state and a direct
+    // call cannot disagree.
+    AggFunc::Lttb(n) => {
+      let x_column = match argument {
+        Some(column) => column
+        None => raise EngineError::Binder(message="lttb requires an x argument")
+      }
+      let y_column = match key {
+        Some(column) => column
+        None =>
+          raise EngineError::Internal(
+            message="lttb reached the aggregate path without its y column",
+          )
+      }
+      let ordered = ordered_group_rows(rows, order)
+      let points : Array[Scalar] = []
+      for row in ordered {
+        let x = x_column.value_at(row)
+        let y = y_column.value_at(row)
+        // The update path drops a point whose x or y is NULL before it is buffered, so a NULL
+        // never reaches an axis. Measured: an all-NULL y group answers NULL, and interspersed
+        // NULLs are skipped without changing the buffer's other points.
+        if !x.is_null() && !y.is_null() {
+          points.push(Scalar::Struct([("x", x), ("y", y)]))
+        }
+      }
+      lttb_select(points, n)
     }
     // DuckDB 2.0.1's STDDEV_SAMP, transcribed from its `STDDevSampOperation`: Welford's
     // recurrence over the non-NULL DOUBLE values, `sqrt(dsquared / (n - 1))`, and NULL for
@@ -2142,6 +2380,7 @@ fn exported_state_type(
   rel : Relation,
   func : AggFunc,
   arg : Expr?,
+  extra : Expr?,
 ) -> LogicalType raise EngineError {
   let arg_type = match aggregate_argument_type(rel, arg) {
     Some(type_) => type_
@@ -2159,7 +2398,11 @@ fn exported_state_type(
   aggregate_state_type(
     kind,
     arg_type,
-    aggregate_result_type_from(func, Some(arg_type)),
+    aggregate_result_type_from(
+      func,
+      Some(arg_type),
+      extra_type=aggregate_argument_type(rel, extra),
+    ),
   )
 }
 
@@ -2178,7 +2421,7 @@ fn group_aggregate_value(
   exported~ : Bool,
 ) -> Scalar raise EngineError {
   if exported {
-    aggregate_state_of_group(func, argument, rows, size, order)
+    aggregate_state_of_group(func, argument, key, rows, size, order)
   } else {
     eval_aggregate(argument, key, func, rows, size, order)
   }
@@ -2248,6 +2491,7 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
+    InSubquery(..) => expr
     // A lambda body is left untouched: lifting an aggregate out of it would hide the
     // construct the binder refuses by name.
     Lambda(..) => expr
@@ -2378,6 +2622,7 @@ pub fn execute_aggregate(
             let type_ = aggregate_result_type_from(
               func,
               aggregate_argument_type(rel, arg),
+              extra_type=aggregate_argument_type(rel, extra),
             )
             names.push(name)
             types.push(type_)
@@ -2419,7 +2664,7 @@ pub fn execute_aggregate(
           ExportState(expr~) =>
             match expr {
               Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
-                let type_ = exported_state_type(rel, func, arg)
+                let type_ = exported_state_type(rel, func, arg, extra)
                 let values = aggregate_values_over_groups(
                   rel,
                   func,
@@ -2472,11 +2717,17 @@ pub fn execute_aggregate(
                 lifted_names.push(aggregate_placeholder(i))
                 lifted_types.push(
                   if lifted[i].exported {
-                    exported_state_type(rel, lifted[i].func, lifted[i].arg)
+                    exported_state_type(
+                      rel,
+                      lifted[i].func,
+                      lifted[i].arg,
+                      lifted[i].extra,
+                    )
                   } else {
                     aggregate_result_type_from(
                       lifted[i].func,
                       aggregate_argument_type(rel, lifted[i].arg),
+                      extra_type=aggregate_argument_type(rel, lifted[i].extra),
                     )
                   },
                 )

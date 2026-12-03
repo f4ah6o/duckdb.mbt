@@ -160,6 +160,24 @@ pub(all) enum AggFunc {
   /// hash table's order (`list(DISTINCT x)` over (1),(1),(2) is `[2, 1]`, not `[1, 2]`), and
   /// that is an artifact of its internal table, not a defined ordering to reproduce.
   List
+  /// `lttb(x, y, n ORDER BY x)`: Largest-Triangle-Three-Buckets downsampling.
+  ///
+  /// The points are buffered in the aggregate's own `ORDER BY` order (the clause is part of
+  /// the question, not decoration) and `n` of them are selected at finalize time: the first
+  /// point, the last point, and one point per bucket chosen by the largest triangle area
+  /// between the previously selected point, the next bucket's average point, and the
+  /// candidate. Transcribed from DuckDB 2.0.1's
+  /// `extension/core_functions/aggregate/holistic/lttb.cpp`; see `lttb_select` for the exact
+  /// arithmetic.
+  ///
+  /// `n` lives in the function, like `arg_max`'s count, because DuckDB requires it to be a
+  /// constant. The `x` axis is the argument and the `y` axis is `extra`, so the two columns
+  /// keep one expression slot each.
+  ///
+  /// The result is `LIST(STRUCT(x <x type>, y <y type>))`, or NULL for a group with no
+  /// non-NULL point. `x` may be FLOAT, DOUBLE or any of the TIMESTAMP types; `y` is a
+  /// measurement and only FLOAT/DOUBLE overloads exist.
+  Lttb(Int64)
   /// `bitstring_agg(arg [, min, max])`: a BIT whose left-most bit is `min` and right-most bit is
   /// `max`, with a set bit for every argument value. The default range is the observed min/max
   /// of the group (DuckDB reads it from scan statistics).
@@ -558,6 +576,23 @@ pub(all) enum Expr {
   /// unless `scalar_subquery_error_on_multiple_rows` is off; and more than one COLUMN is a
   /// binder error ("Subquery returns 2 columns - expected 1").
   ScalarSubquery(text~ : String)
+  /// `x IN (SELECT ...)`, `x NOT IN (SELECT ...)`: membership in a subquery's column.
+  ///
+  /// A separate node from `ScalarSubquery` because the VALUE is not one cell: the subquery
+  /// returns a COLUMN of values and the test is membership in that set. It is resolved before
+  /// binding, like the scalar form: the resolver runs the inner query once and folds the
+  /// result into `x = v1 OR x = v2 OR ...`, which reproduces SQL's three-valued rule without
+  /// special cases (`x = NULL` is NULL, and OR follows the three-valued table). An empty
+  /// subquery is FALSE (and NOT IN of one is TRUE), which is SQL's rule for an empty set.
+  ///
+  /// The body is the subquery's own source text for the same type-level reason as
+  /// `ScalarSubquery`: `Expr` derives `Eq` and `Debug` while `SelectStmt` holds `Expr`.
+  ///
+  /// MEASURED LIMIT, refused by name: a CORRELATED body (one that reads the outer row) cannot
+  /// be folded, because the resolver runs the inner query once. DuckDB evaluates it per outer
+  /// row, which needs a semi-join operator this engine does not have, so the correlated form is
+  /// refused rather than answered from one arbitrary row.
+  InSubquery(expr~ : Expr, text~ : String, negated~ : Bool)
 }
 
 ///|

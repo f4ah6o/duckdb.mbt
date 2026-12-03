@@ -29,6 +29,12 @@ pub(all) enum AggregateKind {
   Max
   Fsum
   Favg
+  /// `lttb(x, y, n)`: the buffered points, in the aggregate's ORDER BY order.
+  ///
+  /// `n` is the target point count, which DuckDB stores as a CONSTANT PARAMETER of the state
+  /// type. It lives in the kind here for the same reason: finalize needs it, and a state
+  /// imported into a column of this type must be able to recover it.
+  Lttb(Int64)
 }
 
 ///|
@@ -43,6 +49,7 @@ pub fn AggregateKind::name(self : AggregateKind) -> String {
     Max => "max"
     Fsum => "fsum"
     Favg => "favg"
+    Lttb(_) => "lttb"
   }
 }
 
@@ -76,6 +83,9 @@ pub fn aggregate_kind_of_func(func : AggFunc) -> AggregateKind? {
     AggFunc::Max => Some(AggregateKind::Max)
     AggFunc::Fsum => Some(AggregateKind::Fsum)
     AggFunc::Favg => Some(AggregateKind::Favg)
+    // lttb's state is the buffered point list, and n is the constant parameter DuckDB keeps
+    // in the state TYPE, so it is carried in the kind.
+    AggFunc::Lttb(n) => Some(AggregateKind::Lttb(n))
     _ => None
   }
 }
@@ -104,6 +114,9 @@ pub fn AggregateKind::field_names(self : AggregateKind) -> Array[String] {
     Min | Max => ["value"]
     Fsum => ["value", "err"]
     Favg => ["count", "value", "err"]
+    // One field, so the state renders as its value (the oracle renders lttb's state as a
+    // bare list) and a single-field state IS the buffered list.
+    Lttb(_) => ["points"]
   }
 }
 
@@ -280,6 +293,7 @@ fn accumulate_interval_sum(
 fn aggregate_state_of_group(
   func : AggFunc,
   argument : Column?,
+  key : Column?,
   rows : Array[Int32],
   size : Int32,
   order : GroupOrder?,
@@ -430,6 +444,42 @@ fn aggregate_state_of_group(
           ("value", Scalar::Double(sum)),
           ("err", Scalar::Double(err)),
         ])
+      }
+    }
+    // The state IS the buffered point list: the update path appends one STRUCT(x, y) per
+    // non-NULL point, and finalize applies the same selection the direct call uses. DuckDB's
+    // exporter keeps this list, so a state can be stored and finalized later.
+    Lttb(n) => {
+      let _ = n
+      let x_column = match argument {
+        Some(column) => column
+        None =>
+          raise EngineError::Internal(
+            message="lttb exported a state without its x column",
+          )
+      }
+      let y_column = match key {
+        Some(column) => column
+        None =>
+          raise EngineError::Internal(
+            message="lttb exported a state without its y column",
+          )
+      }
+      let ordered = ordered_group_rows(rows, order)
+      let points : Array[Scalar] = []
+      for row in ordered {
+        let x = x_column.value_at(row)
+        let y = y_column.value_at(row)
+        if !x.is_null() && !y.is_null() {
+          points.push(Scalar::Struct([("x", x), ("y", y)]))
+        }
+      }
+      if points.is_empty() {
+        // An empty group's state is NULL, like list()'s: the oracle's export of a group with
+        // no point prints NULL and finalizing it stays NULL.
+        Scalar::Null
+      } else {
+        aggregate_state_value(kind, [("points", Scalar::List(points))])
       }
     }
   }
@@ -615,6 +665,19 @@ fn finalize_aggregate_state(
         let total = if value.is_inf() { value } else { value - err }
         Scalar::Double(total / count.to_double())
       }
+    }
+    // finalize applies exactly the selection a direct call applies, so an exported state and
+    // the plain aggregate cannot disagree (the corpus's own round-trip step pins that).
+    Lttb(n) => {
+      let points = match aggregate_field(fields, 0) {
+        List(values) => values
+        Null => return Scalar::Null
+        _ =>
+          raise EngineError::Internal(
+            message="an lttb state did not hold a point list",
+          )
+      }
+      lttb_select(points, n)
     }
   }
 }
@@ -909,6 +972,27 @@ fn combine_aggregate_state(
       merged.push(("value", Scalar::Double(value)))
       merged.push(("err", Scalar::Double(err)))
     }
+    // An lttb state is a point BUFFER, and DuckDB's list state combines by concatenating: the
+    // left buffer's points keep their order and the right buffer's follow. finalize then runs
+    // the same selection over the merged buffer, which is what makes combine(state, state)
+    // agree with running the aggregate over both row sets in that order.
+    Lttb(_) => {
+      let points : Array[Scalar] = []
+      for side in [lf, rf] {
+        match aggregate_field(side, 0) {
+          List(values) =>
+            for point in values {
+              points.push(point)
+            }
+          Null => ()
+          _ =>
+            raise EngineError::Internal(
+              message="an lttb combine received a state without a point list",
+            )
+        }
+      }
+      merged.push(("points", Scalar::List(points)))
+    }
   }
   aggregate_state_value(left_kind, merged)
 }
@@ -1026,6 +1110,15 @@ fn scale_aggregate_state(
         ),
       )
     }
+    // A multiplicity is DuckDB's way of saying "this group's rows happened m times". For a
+    // buffered point list that would mean duplicating points, which changes which points the
+    // selection ranks equally; the oracle's own combine path is not measured here, so the
+    // form is refused by name rather than invented.
+    Lttb(_) =>
+      raise EngineError::NotSupported(
+        feature="combine_aggr over lttb",
+        detail="an lttb state is the buffered point list; a multiplicity would have to duplicate points, and that changes the triangle areas rather than scaling an accumulator",
+      )
   }
   aggregate_state_value(kind, scaled)
 }
@@ -1149,6 +1242,14 @@ fn aggregate_state_from_data(
         ("err", data_field_as(data, data_type, 2, LogicalType::Double)),
       )
     }
+    // DuckDB itself cannot re-bind lttb's exported state: the constant point count lives in
+    // the state type, and `to_aggregate_state(..., 'lttb', [...])` reports "Could not re-bind
+    // exported aggregate lttb". There is no data-to-state conversion to model here.
+    Lttb(_) =>
+      raise EngineError::NotSupported(
+        feature="to_aggregate_state for lttb",
+        detail="DuckDB cannot re-bind an exported lttb state from a signature alone, because the constant point count is part of the state type",
+      )
   }
   aggregate_state_value(kind, fields)
 }
@@ -1165,6 +1266,7 @@ fn aggregate_func_of_kind(kind : AggregateKind) -> AggFunc {
     Max => AggFunc::Max
     Fsum => AggFunc::Fsum
     Favg => AggFunc::Favg
+    Lttb(n) => AggFunc::Lttb(n)
   }
 }
 
@@ -1236,6 +1338,19 @@ fn check_state_argument(
               ")",
             detail="the compensated sum converts its input to DOUBLE; this argument type has no conversion here",
           )
+      }
+    // lttb's state is the buffered point list, which is a value for every x type the call has
+    // an overload for. The binder has already refused every other pair before this point.
+    Lttb(_) =>
+      match arg_type {
+        Null | Unknown => ()
+        _ =>
+          if !lttb_axis_type_valid(arg_type) {
+            raise EngineError::NotSupported(
+              feature="EXPORT_STATE over lttb(" + arg_type.sql_name() + ")",
+              detail="the point buffer is modelled for the x types lttb has overloads for: FLOAT, DOUBLE and the TIMESTAMP family",
+            )
+          }
       }
   }
 }

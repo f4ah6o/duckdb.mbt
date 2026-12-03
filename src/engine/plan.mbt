@@ -196,6 +196,7 @@ fn contains_unnest(expr : Expr) -> Bool {
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
+    InSubquery(..) => false
     UnpackStar(..) => false
     Lambda(body~, ..) => contains_unnest(body)
     Unnest(_) => true
@@ -278,6 +279,7 @@ fn collect_unnest_exprs(expr : Expr, found : Array[Expr]) -> Unit {
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => ()
+    InSubquery(..) => ()
     UnpackStar(..) => ()
     // An unnest inside a lambda body belongs to that lambda's own higher-order call, never to
     // the enclosing query's expansion.
@@ -370,6 +372,7 @@ fn substitute_unnest_columns(
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
+    InSubquery(..) => expr
     UnpackStar(..) => expr
     Lambda(params~, body~) =>
       Lambda(params~, body=substitute_unnest_columns(body, bindings))
@@ -1106,24 +1109,57 @@ fn plan_grouped_unnest(
   // so it expands after the aggregate and is not part of the aggregate's item list.
   let agg_items : Array[SelectItem] = []
   let agg_slot : Array[Int32] = []
+  // `UNNEST(<aggregate>)` needs its aggregate computed by the aggregate node and its list
+  // expanded afterwards: the aggregate collapses the input to ONE row, so binding the unnest
+  // against the input would read a per-row column that no longer exists there.
+  // `unnest_agg` holds, per select item, the placeholder column that carries the aggregate's
+  // value into the expansion.
+  let unnest_agg : Array[String] = []
   let mut position = 0
   for item in items {
     match item {
-      Star | StarExpr(..) => agg_slot.push(-1)
+      Star | StarExpr(..) => {
+        agg_slot.push(-1)
+        unnest_agg.push("")
+      }
       Item(expr~, as_name~) => {
         let rewritten = substitute_unnest_columns(expr, bindings)
-        if contains_unnest(rewritten) {
-          agg_slot.push(-1)
-        } else {
-          // The output name is pinned as an ALIAS because the item list the aggregate sees is
-          // a subsequence: without it the positional placeholder would be numbered by a
-          // position that no longer matches the query.
-          let name = match as_name {
-            Some(value) => value
-            None => default_output_name(expr, position)
+        let mut lifted : Bool = false
+        match rewritten {
+          Unnest(operand~, ..) =>
+            match operand {
+              Aggregate(..) => {
+                let name = grouped_internal_name("unnest_agg", position)
+                agg_items.push(Item(expr=operand, as_name=Some(name)))
+                unnest_agg.push(name)
+                agg_slot.push(-1)
+                lifted = true
+              }
+              _ =>
+                if contains_aggregate(operand) {
+                  raise EngineError::NotSupported(
+                    feature="unnest of an expression over an aggregate",
+                    detail="unnest expands a whole value; the value must be a bare aggregate call, because the aggregate is computed once and any expression above it would see that one row rather than the input rows",
+                  )
+                }
+            }
+          _ => ()
+        }
+        if !lifted {
+          unnest_agg.push("")
+          if contains_unnest(rewritten) {
+            agg_slot.push(-1)
+          } else {
+            // The output name is pinned as an ALIAS because the item list the aggregate sees is
+            // a subsequence: without it the positional placeholder would be numbered by a
+            // position that no longer matches the query.
+            let name = match as_name {
+              Some(value) => value
+              None => default_output_name(expr, position)
+            }
+            agg_slot.push(agg_items.length())
+            agg_items.push(Item(expr=rewritten, as_name=Some(name)))
           }
-          agg_slot.push(agg_items.length())
-          agg_items.push(Item(expr=rewritten, as_name=Some(name)))
         }
       }
     }
@@ -1160,13 +1196,26 @@ fn plan_grouped_unnest(
             Some(value) => value
             None => default_output_name(expr, position)
           }
-          final_items.push({
-            bound: bind_expr(
-              agg_schema,
-              substitute_unnest_columns(expr, bindings),
-            ),
-            name,
-          })
+          // A lifted `UNNEST(<aggregate>)` expands the placeholder column the aggregate node
+          // produced; every other unnest is the written expression, rewritten against the
+          // group-key bindings.
+          let base = if unnest_agg[position].length() > 0 {
+            match expr {
+              Unnest(recursive~, max_depth~, ..) =>
+                Unnest(
+                  operand=Column(name=unnest_agg[position], qualifier=None),
+                  recursive~,
+                  max_depth~,
+                )
+              _ =>
+                raise EngineError::Internal(
+                  message="a lifted unnest item did not carry an unnest expression",
+                )
+            }
+          } else {
+            substitute_unnest_columns(expr, bindings)
+          }
+          final_items.push({ bound: bind_expr(agg_schema, base), name, })
         }
       }
     }
@@ -1874,6 +1923,7 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
+    InSubquery(..) => expr
     UnpackStar(..) => expr
     Lambda(params~, body~) =>
       Lambda(params~, body=expr_without_qualifiers(body))
@@ -2014,6 +2064,7 @@ fn expr_mentions_column(expr : Expr, name : String) -> Bool {
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
+    InSubquery(..) => false
     UnpackStar(..) => false
     // A lambda body can capture an outer column, so a mention there is a mention here.
     Lambda(body~, ..) => expr_mentions_column(body, name)
@@ -2100,6 +2151,7 @@ fn substitute_select_aliases(
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
+    InSubquery(..) => expr
     UnpackStar(..) => expr
     ExportState(expr~) =>
       ExportState(expr=substitute_select_aliases(expr, aliases))

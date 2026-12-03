@@ -95,6 +95,7 @@ fn aggregate_sql_name(func : AggFunc) -> String {
     AggFunc::Histogram => "histogram"
     AggFunc::First => "first"
     AggFunc::Last => "last"
+    AggFunc::Lttb(_) => "lttb"
     AggFunc::CombineAggr => "combine_aggr"
   }
 }
@@ -107,6 +108,7 @@ fn contains_window(expr : Expr) -> Bool {
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
+    InSubquery(..) => false
     UnpackStar(..) => false
     Lambda(body~, ..) => contains_window(body)
     ExportState(expr~) => contains_window(expr)
@@ -201,6 +203,7 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
+    InSubquery(..) => expr
     UnpackStar(..) => expr
     // A lambda body is left untouched so a window inside it keeps its named refusal.
     Lambda(..) => expr
@@ -508,6 +511,19 @@ fn bind_window(
       }
     }
     WindowFunc::FrameAggregate(func) => {
+      // lttb's frame aggregate would need its SECOND argument per frame, and the window
+      // executor evaluates a frame with one argument column only; refusing by name keeps the
+      // missing axis from becoming a wrong selection.
+      let is_lttb = match func {
+        AggFunc::Lttb(_) => true
+        _ => false
+      }
+      if is_lttb {
+        raise EngineError::NotSupported(
+          feature="lttb in a window",
+          detail="lttb downsamples the points of a whole group and needs both axes of each point; the window frame executor carries one argument column per frame, so the second axis has no value here",
+        )
+      }
       // A window aggregate with an ORDER BY must name its frame. DuckDB's default is
       // RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, whose END is the current row's PEER
       // GROUP -- rows equal on the window's ORDER BY. Peer groups are exactly what this engine
@@ -1755,6 +1771,7 @@ fn expr_contains_aggregate_everywhere(expr : Expr) -> Bool {
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
+    InSubquery(..) => false
     UnpackStar(..) => false
     // A lambda body is not the enclosing query's aggregate; an aggregate inside one is
     // refused by name in the binder.
@@ -1835,6 +1852,7 @@ fn expr_has_column_outside_aggregate(expr : Expr) -> Bool {
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
+    InSubquery(..) => false
     UnpackStar(..) => false
     // A lambda body's captures are columns of the enclosing scope, so a mention there counts.
     Lambda(body~, ..) => expr_has_column_outside_aggregate(body)
@@ -2028,6 +2046,7 @@ fn collect_grouped_aggregates(expr : Expr, found : Array[Expr]) -> Unit {
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => ()
+    InSubquery(..) => ()
     UnpackStar(..) => ()
     // A lambda is not part of the grouping: an aggregate inside one is refused by name.
     Lambda(..) => ()
@@ -2195,6 +2214,7 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
     // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
+    InSubquery(..) => expr
     UnpackStar(..) => expr
     // A lambda body is rebuilt by the binder, not by the grouped rewrite.
     Lambda(..) => expr
