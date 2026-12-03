@@ -379,9 +379,9 @@ fn collect_unnest_exprs(expr : Expr, found : Array[Expr]) -> Unit {
 ///|
 /// Replace each collected `unnest` call with the column the pre-aggregate expansion put it in.
 ///
-/// The rewrite happens before binding because the binder refuses an `unnest` anywhere but a
-/// bare select-list item: `trim(unnest(l))` is a valid DuckDB group key, and the only way to
-/// make it bindable is to resolve the expansion first and leave an ordinary column reference.
+/// The rewrite happens before binding because a group key's `unnest` must expand BEFORE the
+/// aggregate: `trim(unnest(l))` is a valid DuckDB group key, and resolving the call to a column
+/// first is what lets the key be computed from the expanded rows rather than from the input.
 fn substitute_unnest_columns(
   expr : Expr,
   bindings : Array[(Expr, String)],
@@ -1200,9 +1200,9 @@ fn plan_grouped_unnest(
   groups : Array[Expr],
 ) -> LogicalPlan raise EngineError {
   // The same rejections the non-unnest grouped path makes, in the same order. BINDING the keys
-  // is deliberately not done here: a key such as `trim(unnest(l))` contains an unnest the
-  // binder refuses anywhere but a bare select-list item, and the rewrite below is what makes
-  // it bindable at all.
+  // is deliberately not done here: a key such as `trim(unnest(l))` must have its unnest
+  // expanded before the aggregate, and the rewrite below is what makes the key refer to that
+  // expansion's column.
   for group in groups {
     if contains_aggregate(group) {
       raise EngineError::Binder(

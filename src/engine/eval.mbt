@@ -1533,8 +1533,8 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
     // row: evaluating it here would have to answer one value for one row and drop the rest.
     Unnest(..) =>
       raise EngineError::NotSupported(
-        feature="unnest outside a top-level select-list item",
-        detail="unnest changes the NUMBER of result rows, so it is implemented only as a select-list item of its own; DuckDB refuses it anywhere else too",
+        feature="unnest outside the select list",
+        detail="unnest changes the NUMBER of result rows, so it is implemented only inside a select-list expression, where the projection expands rows; a predicate or an aggregate argument needs one value per row, and DuckDB rejects `unnest` there too",
       )
   }
 }
