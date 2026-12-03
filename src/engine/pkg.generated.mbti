@@ -150,6 +150,8 @@ pub fn timestamp_string(Int64) -> String
 
 pub fn tokenize(String) -> Result[Array[Token], EngineError]
 
+pub fn tokenize_with_parameters(String) -> Result[Array[Token], EngineError]
+
 // Errors
 pub suberror EngineError {
   Parse(message~ : String, offset~ : Int32)
@@ -363,6 +365,7 @@ pub(all) struct Database {
   mut error_on_division_by_zero : Bool
   mut default_order_descending : Bool
   mut max_expression_depth : Int32
+  mut prepared : Array[PreparedStatement]
 }
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
@@ -545,6 +548,12 @@ pub(all) struct OrderKey {
   nulls_first : Bool?
 }
 
+pub(all) struct ParameterSpan {
+  start : Int32
+  end : Int32
+  number : Int32
+}
+
 pub(all) struct Parser {
   tokens : Array[Token]
   pos : @ref.Ref[Int32]
@@ -592,6 +601,11 @@ pub(all) enum PlanSource {
 pub fn PlanSource::names(Self) -> Array[String]
 pub fn PlanSource::row_count(Self) -> Int32
 pub fn PlanSource::types(Self) -> Array[LogicalType]
+
+pub(all) enum PreparedStatement {
+  Stored(name~ : String, body~ : String, params~ : Array[ParameterSpan], arity~ : Int32, used~ : Array[Int32])
+  Refused(name~ : String, feature~ : String, detail~ : String)
+}
 
 pub(all) struct QueryOutput {
   names : Array[String]
@@ -822,6 +836,7 @@ pub(all) enum TokenKind {
   Colon
   ColonEq
   Semicolon
+  Parameter(Int32)
   Eof
 }
 

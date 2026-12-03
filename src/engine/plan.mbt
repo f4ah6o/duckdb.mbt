@@ -817,11 +817,11 @@ fn plan_resolved_select(
     }
   }
   let limit = match stmt.limit {
-    Some(expr) => const_int(expr, "LIMIT")
+    Some(expr) => const_int(expr, "LIMIT", when_null=2147483647)
     None => 2147483647
   }
   let offset = match stmt.offset {
-    Some(expr) => const_int(expr, "OFFSET")
+    Some(expr) => const_int(expr, "OFFSET", when_null=0)
     None => 0
   }
   PLimit(sorted, limit, offset)

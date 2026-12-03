@@ -116,6 +116,13 @@ pub(all) enum TokenKind {
   ColonEq
   /// `;`
   Semicolon
+  /// A statement parameter: `?`, `?N` or `$N`.
+  ///
+  /// The index is the parameter's 1-based NUMBER, which is what `EXECUTE name(...)` binds to and
+  /// what DuckDB's own error messages name. A bare `?` takes the next number after the highest
+  /// one seen so far (`SELECT $1, ?` makes `?` number 2), which is why the lexer carries the
+  /// counter rather than the parser.
+  Parameter(Int32)
   /// End of input.
   Eof
 }
@@ -130,6 +137,28 @@ pub(all) struct Token {
 ///|
 /// Lex `input` into tokens. Returns a positioned error message on malformed input.
 pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
+  tokenize_inner(input, false)
+}
+
+///|
+/// Lex `input` into tokens, accepting statement parameters as tokens.
+///
+/// Only `PREPARE` uses this entry point: the prepared body is kept as TEXT and the EXECUTE
+/// arguments are substituted into it, so the body's parameters never reach the parser or the
+/// binder. Every other statement goes through `tokenize`, which reports DuckDB's own
+/// "Values were not provided" error instead of a token stream, because a parameter in a
+/// statement that has no value for it is exactly that error.
+pub fn tokenize_with_parameters(
+  input : String,
+) -> Result[Array[Token], EngineError] {
+  tokenize_inner(input, true)
+}
+
+///|
+fn tokenize_inner(
+  input : String,
+  allow_parameters : Bool,
+) -> Result[Array[Token], EngineError] {
   let chars : Array[Char] = []
   for c in input {
     chars.push(c)
@@ -137,6 +166,9 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
   let tokens : Array[Token] = []
   let n = chars.length()
   let mut i = 0
+  // The highest parameter number seen so far. A bare `?` takes the next one, so `SELECT $1, ?`
+  // numbers the `?` 2 (measured on 2.0.1).
+  let mut parameter_count = 0
   while i < n {
     let c = chars[i]
     if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
@@ -381,23 +413,45 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
         if j < n && chars[j] == '$' {
           tag_end = j
         } else {
-          // $name with no closing $ is a named statement parameter, not a string. Naming it
-          // keeps a PREPARE body from being reported as a lexer failure on a construct DuckDB
-          // supports, which would let a later statement-error step pass for the wrong reason.
+          // `$name` with no closing `$` is a NAMED statement parameter, not a string. Inside a
+          // PREPARE body it names a parameter that EXECUTE supplies BY NAME (`EXECUTE p(x := 1)`,
+          // measured on 2.0.1, and a positional `EXECUTE p(1)` refuses it); this engine binds the
+          // numbered forms only, so the spelling is refused by name here rather than bound to a
+          // position that DuckDB would not use. Outside a PREPARE body the name is a parameter
+          // with no value, which is DuckDB's Invalid Input error.
+          if allow_parameters {
+            return Err(
+              EngineError::NotSupported(
+                feature="named prepared statement parameters",
+                detail="a $name parameter is supplied by name (`EXECUTE p(x := 1)`); this engine binds the numbered ?N/$N parameters, and binding a name to a position would answer a different question than DuckDB does",
+              ),
+            )
+          }
           return Err(
-            EngineError::NotSupported(
-              feature="prepared statement parameters",
-              detail="$name and $N parameters need a binding layer this engine does not have",
+            EngineError::InvalidInput(
+              message="Values were not provided for the following parameters: " +
+                slice_chars(chars, tag_end, j),
             ),
           )
         }
       } else if tag_end < n && chars[tag_end].is_ascii_digit() {
-        return Err(
-          EngineError::NotSupported(
-            feature="prepared statement parameters",
-            detail="$name and $N parameters need a binding layer this engine does not have",
-          ),
-        )
+        // `$N` is an explicitly numbered statement parameter. The number is kept, not a
+        // position: `SELECT $2, $1` binds EXECUTE's first value to the SECOND output.
+        let mut j = tag_end
+        while j < n && chars[j].is_ascii_digit() {
+          j = j + 1
+        }
+        let number = match
+          parameter_number_of(slice_chars(chars, tag_end, j), start) {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
+        if number > parameter_count {
+          parameter_count = number
+        }
+        tokens.push({ kind: Parameter(number), offset: start, })
+        i = j
+        continue
       } else {
         return Err(EngineError::parse_at("unexpected character '$'", start))
       }
@@ -650,17 +704,29 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
             i = i + 1
             Colon
           }
-        '?' =>
-          // A bare question mark is DuckDB's positional statement parameter. The engine has no
-          // binding layer, so it is refused BY NAME here rather than as an unexpected character:
-          // a lexer failure would read as "DuckDB rejects this too" and let a later
-          // statement-error step pass for the wrong reason.
-          return Err(
-            EngineError::NotSupported(
-              feature="prepared statement parameters",
-              detail="? parameters need a binding layer this engine does not have",
-            ),
-          )
+        // DuckDB's positional statement parameter. A bare `?` takes the next number (`?` after
+        // `$1` is number 2); `?N` writes the number out, which measured on 2.0.1 is the same
+        // parameter `$N` names (`PREPARE c AS SELECT ?1, ?2; EXECUTE c(7, 8)` is 7, 8).
+        '?' => {
+          let mut j = i + 1
+          while j < n && chars[j].is_ascii_digit() {
+            j = j + 1
+          }
+          let number = if j > i + 1 {
+            match parameter_number_of(slice_chars(chars, i + 1, j), start) {
+              Ok(value) => value
+              Err(error) => return Err(error)
+            }
+          } else {
+            parameter_count + 1
+          }
+          if number > parameter_count {
+            parameter_count = number
+          }
+          tokens.push({ kind: Parameter(number), offset: start, })
+          i = j
+          continue
+        }
         _ =>
           return Err(
             EngineError::parse_at(
@@ -672,8 +738,62 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
       tokens.push({ kind, offset: start, })
     }
   }
+  // A statement that is not a PREPARE body has no values for its parameters, and DuckDB reports
+  // exactly that at execution: "Invalid Input Error: Values were not provided for the following
+  // parameters: 1, 2". Reporting it here (the only place the parameter numbers are known) keeps
+  // the category DuckDB uses, so a `statement error` step that expects it stays a real rejection
+  // instead of becoming a named refusal -- and no statement is ever run with a parameter left
+  // unbound.
+  if !allow_parameters {
+    let missing : Array[String] = []
+    for token in tokens {
+      match token.kind {
+        Parameter(number) =>
+          if !missing.contains(number.to_string()) {
+            missing.push(number.to_string())
+          }
+        _ => ()
+      }
+    }
+    if missing.length() > 0 {
+      return Err(
+        EngineError::InvalidInput(
+          message="Values were not provided for the following parameters: " +
+            missing.join(", "),
+        ),
+      )
+    }
+  }
   tokens.push({ kind: Eof, offset: n, })
   Ok(tokens)
+}
+
+///|
+/// Read the number written after `?` or `$`, which must be positive.
+///
+/// Measured on 2.0.1: `SELECT $0` and `SELECT ?0` are Parser Error "Parameter numbers must be
+/// greater than 0". The bound above it is this engine's own: a number past `Int32` cannot index a
+/// parameter list, so a statement that names one is refused rather than wrapped around.
+fn parameter_number_of(
+  text : String,
+  offset : Int32,
+) -> Result[Int32, EngineError] {
+  let parsed : Int64? = Some(@str.parse_int64(text)) catch { _ => None }
+  match parsed {
+    Some(value) =>
+      if value <= 0L {
+        Err(
+          EngineError::parse_at(
+            "Parameter numbers must be greater than 0", offset,
+          ),
+        )
+      } else if value > 2147483647L {
+        Err(EngineError::parse_at("parameter number is too large", offset))
+      } else {
+        Ok(value.to_int())
+      }
+    None => Err(EngineError::parse_at("parameter number is too large", offset))
+  }
 }
 
 ///|
