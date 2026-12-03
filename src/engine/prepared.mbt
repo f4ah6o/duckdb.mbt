@@ -254,6 +254,7 @@ fn parse_with_null_parameters(
     default_order_descending=db.default_order_descending,
     max_expression_depth=db.max_expression_depth,
     enum_types=db.enums,
+    alias_types=db.alias_types,
   )
 }
 
@@ -704,6 +705,7 @@ fn validate_execute_argument(
       default_order_descending=db.default_order_descending,
       max_expression_depth=db.max_expression_depth,
       enum_types=db.enums,
+      alias_types=db.alias_types,
     ) {
     Ok(statement) => statement
     Err(error) => raise error
@@ -787,6 +789,7 @@ fn execute_stored(
       default_order_descending=db.default_order_descending,
       max_expression_depth=db.max_expression_depth,
       enum_types=db.enums,
+      alias_types=db.alias_types,
     ) {
     Ok(statement) => statement
     Err(error) => raise error

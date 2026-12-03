@@ -439,6 +439,7 @@ fn parse_subquery_body(
       default_order_descending=db.default_order_descending,
       max_expression_depth=db.max_expression_depth,
       enum_types=db.enums,
+      alias_types=db.alias_types,
     ) {
     Ok(Select(query)) => query
     Ok(_) =>

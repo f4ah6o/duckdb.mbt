@@ -82,6 +82,10 @@ pub(all) struct Parser {
   /// A type name is resolved while the type is PARSED, before the executor runs, so the catalogue
   /// has to be visible here. The list is the session's, in creation order.
   enum_types : Array[EnumType]
+  /// ALIAS types (`CREATE TYPE <name> AS <non-ENUM type>`) visible to this parse. Resolved the
+  /// same way and at the same time as `enum_types`: a cast to an alias is its base type's cast,
+  /// so the parser substitutes the base type and no alias type reaches the binder or executor.
+  alias_types : Array[AliasType]
 }
 
 ///|
@@ -92,6 +96,7 @@ fn Parser::new(
   default_order_descending~ : Bool = false,
   max_expression_depth~ : Int32 = 1000,
   enum_types~ : Array[EnumType] = [],
+  alias_types~ : Array[AliasType] = [],
 ) -> Parser {
   {
     tokens,
@@ -109,6 +114,7 @@ fn Parser::new(
     recursive_refs: 0,
     window_refs: 0,
     enum_types,
+    alias_types,
   }
 }
 
@@ -294,6 +300,7 @@ pub fn parse_sql_with(
   default_order_descending~ : Bool = false,
   max_expression_depth~ : Int32 = 1000,
   enum_types~ : Array[EnumType] = [],
+  alias_types~ : Array[AliasType] = [],
 ) -> Result[Statement, EngineError] {
   let tokens = match tokenize(sql) {
     Ok(t) => t
@@ -310,6 +317,7 @@ pub fn parse_sql_with(
     default_order_descending~,
     max_expression_depth~,
     enum_types~,
+    alias_types~,
   )
   let statement = parse_statement(parser)
   // Tolerate one trailing semicolon, then demand end of input.
@@ -458,7 +466,6 @@ fn unimplemented_statement_form(word : String) -> String? {
     "attach" | "detach" => Some("statement: ATTACH/DETACH")
     "explain" => Some("statement: EXPLAIN")
     "checkpoint" => Some("statement: CHECKPOINT")
-    "alter" => Some("statement: ALTER TABLE")
     "describe" | "summarize" => Some("statement: DESCRIBE")
     "show" => Some("statement: SHOW")
     "vacuum" => Some("statement: VACUUM")
@@ -750,6 +757,8 @@ fn parse_statement(p : Parser) -> Statement {
     parse_update(p)
   } else if p.at_keyword("delete") {
     parse_delete(p)
+  } else if p.at_keyword("alter") {
+    parse_alter_table(p)
   } else if p.at_keyword("from") {
     // A FROM-first query. The form is a SELECT with its source written first, so it produces the
     // same AST; refusing it used to hide four corpus steps behind a statement-form refusal.
@@ -1938,12 +1947,14 @@ fn Parser::skip_create_modifiers(self : Parser) -> Int32? {
 }
 
 ///|
-/// `CREATE [OR REPLACE] TYPE <name> AS ENUM (...)`, and the by-name refusal of every other
-/// user-defined type form.
+/// `CREATE [OR REPLACE] TYPE <name> AS ENUM (...)` and `CREATE [OR REPLACE] TYPE <name> AS
+/// <non-ENUM type>` (DuckDB's ALIAS type), plus the by-name refusal of `CREATE DOMAIN`.
 ///
-/// `CREATE TYPE ... AS INTEGER` is DuckDB's alias/DISTINCT type (its casts have their own
-/// rules) and `CREATE DOMAIN` adds constraints; neither is modelled, so both are refused by
-/// name rather than creating a type whose casts would be guessed.
+/// An alias is its base type: the oracle reports the base type from `typeof` and casts to the
+/// alias with the base type's rules, so the base is resolved here and the executor records the
+/// name for name resolution. `CREATE DOMAIN` adds constraints and its own cast rules, which are
+/// not modelled, so it stays refused rather than created as an alias that would answer
+/// differently.
 fn parse_create_type(p : Parser, is_domain : Bool) -> Statement {
   p.expect_keyword("create")
   let mut or_replace = false
@@ -1980,13 +1991,11 @@ fn parse_create_type(p : Parser, is_domain : Bool) -> Statement {
     return CreateEnum(name~, labels=[], or_replace~)
   }
   if !p.at_keyword("enum") {
-    p.fail(
-      EngineError::NotSupported(
-        feature="CREATE TYPE ... AS <non-ENUM> (user-defined alias types)",
-        detail="DuckDB's non-ENUM CREATE TYPE builds an alias/DISTINCT type with its own cast rules; this engine implements ENUM only, so the statement is refused rather than creating a type it cannot cast to",
-      ),
-    )
-    return CreateEnum(name~, labels=[], or_replace~)
+    // The base type is parsed with the ordinary type grammar, so an alias of a list, a struct or
+    // another alias resolves exactly as a column declaration would. Whether the NAME is free is a
+    // catalog question and is judged by the executor.
+    let base = parse_type(p)
+    return CreateTypeAlias(name~, base~, or_replace~)
   }
   p.expect_keyword("enum")
   let labels = parse_enum_labels(p)
@@ -2771,6 +2780,125 @@ fn parse_drop_object(p : Parser) -> Statement {
 }
 
 ///|
+/// `ALTER TABLE <table> ALTER [COLUMN] <column> [SET DATA] TYPE <type> USING (<expr>)`.
+///
+/// Only the USING spelling is implemented. The plain `ALTER COLUMN ... TYPE` rewrite converts
+/// every stored value with the cast the engine would choose, and that choice has not been
+/// measured against the oracle's ALTER path, so it is refused BY NAME instead of guessed: a wrong
+/// rewrite silently changes stored data, which is worse than a refusal. The other ALTER TABLE
+/// forms (ADD/DROP/RENAME column, constraints, `IF EXISTS`) are refused the same way.
+///
+/// The USING expression is kept as written: the executor evaluates it against each row's OLD
+/// values, including the column's old type, and casts the result to the declared new type, which
+/// is what DuckDB does (measured on 2.0.1 for `lambda` over the old column).
+fn parse_alter_table(p : Parser) -> Statement {
+  p.expect_keyword("alter")
+  p.expect_keyword("table")
+  if p.at_keyword("if") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="statement: ALTER TABLE IF EXISTS",
+        detail="ALTER TABLE is implemented only as ALTER COLUMN <column> TYPE <type> USING (<expr>); the IF EXISTS modifier is not measured",
+      ),
+    )
+    return refused_alter_placeholder()
+  }
+  let table = match p.peek().kind {
+    Ident(n) => {
+      ignore(p.bump())
+      n
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected a table name", p.peek().offset))
+      ""
+    }
+  }
+  // Everything the implemented form does not start with is a different ALTER: ADD, DROP, RENAME,
+  // SET, or another object kind. Each is refused by its own name so the backlog keeps its shape.
+  if !p.at_keyword("alter") {
+    let word = match p.peek().kind {
+      Ident(text) => text.to_upper()
+      _ => ""
+    }
+    let feature = if word == "" {
+      "statement: ALTER TABLE"
+    } else {
+      "statement: ALTER TABLE " + word
+    }
+    p.fail(
+      EngineError::NotSupported(
+        feature~,
+        detail="ALTER TABLE is implemented only as ALTER COLUMN <column> TYPE <type> USING (<expr>); this form changes the catalog or the stored rows by rules this engine has not measured",
+      ),
+    )
+    return refused_alter_placeholder()
+  }
+  p.expect_keyword("alter")
+  // COLUMN is optional in DuckDB (`ALTER TABLE t ALTER a TYPE ...`), and SET DATA TYPE is the
+  // standard spelling of TYPE.
+  ignore(p.eat_keyword("column"))
+  let column = match p.peek().kind {
+    Ident(n) => {
+      ignore(p.bump())
+      n
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected a column name", p.peek().offset))
+      ""
+    }
+  }
+  ignore(p.eat_keyword("set"))
+  ignore(p.eat_keyword("data"))
+  if !p.at_keyword("type") {
+    let word = match p.peek().kind {
+      Ident(text) => text.to_upper()
+      _ => ""
+    }
+    let feature = if word == "" {
+      "statement: ALTER TABLE ALTER COLUMN"
+    } else {
+      "statement: ALTER TABLE ALTER COLUMN " + word
+    }
+    p.fail(
+      EngineError::NotSupported(
+        feature~,
+        detail="the ALTER COLUMN action implemented here is TYPE <type> USING (<expr>); every other action is refused rather than approximated",
+      ),
+    )
+    return refused_alter_placeholder()
+  }
+  p.expect_keyword("type")
+  let type_ = parse_type(p)
+  if !p.eat_keyword("using") {
+    // The plain TYPE rewrite is a different statement from the USING form: it converts each
+    // stored value by the engine's own cast choice, and which casts the oracle's ALTER admits has
+    // not been measured here.
+    p.fail(
+      EngineError::NotSupported(
+        feature="ALTER TABLE ALTER COLUMN TYPE without USING",
+        detail="the plain TYPE rewrite converts every stored value with a cast whose rule set was not measured against the oracle; only the USING form, which names the conversion, is implemented",
+      ),
+    )
+    return refused_alter_placeholder()
+  }
+  let using_ = parse_expr(p)
+  AlterColumnTypeUsing(table~, column~, type_~, using_~)
+}
+
+///|
+/// A statement value returned beside a parser failure, so a caller that ignores the error still
+/// gets a well-formed AST. Nothing reads it: `parse_statement` returns a Result that carries the
+/// recorded failure.
+fn refused_alter_placeholder() -> Statement {
+  AlterColumnTypeUsing(
+    table="",
+    column="",
+    type_=Unknown,
+    using_=Literal(value=Scalar::Null, logical_type=LogicalType::Null),
+  )
+}
+
+///|
 /// `INSERT [OR REPLACE] INTO <table> [BY NAME | BY POSITION] [(<columns>)]
 /// [OVERRIDING {SYSTEM|USER} VALUE] <body>`.
 ///
@@ -3289,33 +3417,52 @@ fn parse_base_type(p : Parser) -> LogicalType {
             // the executor that will run the statement has not seen it yet.
             Some(labels) => parse_time_zone_modifier(p, Enum(labels~))
             None =>
-              match unimplemented_duckdb_type_name(word) {
-                // A type DuckDB has and this engine does not. Refused by name, not as a syntax
-                // error: the SQL is valid DuckDB, so a `statement error` step that used it must not
-                // be scored as a correct rejection. A word that is NOT a DuckDB type -- including
-                // POINTER, HASH and ANY, which the oracle rejects itself -- still fails below.
-                Some(name) => {
-                  p.fail(
-                    EngineError::NotSupported(
-                      feature="type: " + name,
-                      detail="'" +
-                        word +
-                        "' names DuckDB's " +
-                        name +
-                        " type, which this engine does not implement",
-                    ),
-                  )
-                  Unknown
+              match p.alias_base(word) {
+                // An ALIAS type is its base type: `typeof(1::no_modifiers)` is INTEGER in the
+                // oracle, and every cast to or from the alias is the base type's cast. The base
+                // type carries no parameters, so an argument list after the name is DuckDB's
+                // Binder error rather than something to parse.
+                Some(base) => {
+                  if p.at_kind(LParen) {
+                    p.fail(
+                      EngineError::Binder(
+                        message="Type \"" +
+                          word +
+                          "\" does not take any type parameters",
+                      ),
+                    )
+                  }
+                  base
                 }
-                None => {
-                  p.fail(
-                    EngineError::parse_at(
-                      "unknown type name '" + word + "'",
-                      p.peek().offset,
-                    ),
-                  )
-                  Unknown
-                }
+                None =>
+                  match unimplemented_duckdb_type_name(word) {
+                    // A type DuckDB has and this engine does not. Refused by name, not as a syntax
+                    // error: the SQL is valid DuckDB, so a `statement error` step that used it must not
+                    // be scored as a correct rejection. A word that is NOT a DuckDB type -- including
+                    // POINTER, HASH and ANY, which the oracle rejects itself -- still fails below.
+                    Some(name) => {
+                      p.fail(
+                        EngineError::NotSupported(
+                          feature="type: " + name,
+                          detail="'" +
+                            word +
+                            "' names DuckDB's " +
+                            name +
+                            " type, which this engine does not implement",
+                        ),
+                      )
+                      Unknown
+                    }
+                    None => {
+                      p.fail(
+                        EngineError::parse_at(
+                          "unknown type name '" + word + "'",
+                          p.peek().offset,
+                        ),
+                      )
+                      Unknown
+                    }
+                  }
               }
           }
       }
@@ -3335,6 +3482,23 @@ fn Parser::enum_labels(self : Parser, name : String) -> Array[String]? {
     let enum_type = self.enum_types[i]
     if enum_type.name.to_lower() == target {
       return Some(enum_type.labels)
+    }
+  }
+  None
+}
+
+///|
+/// The base type of a session ALIAS type named `name`, or None when no such type exists.
+///
+/// The alias has no separate logical type: it IS its base type, which is the representation the
+/// oracle's own `typeof` reports, so resolving the name here keeps the alias out of every later
+/// rule instead of duplicating cast, compare and render decisions per alias.
+fn Parser::alias_base(self : Parser, name : String) -> LogicalType? {
+  let target = name.to_lower()
+  for i = 0; i < self.alias_types.length(); i = i + 1 {
+    let alias_type = self.alias_types[i]
+    if alias_type.name.to_lower() == target {
+      return Some(alias_type.base)
     }
   }
   None

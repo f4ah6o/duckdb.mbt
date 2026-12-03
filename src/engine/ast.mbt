@@ -1131,6 +1131,25 @@ pub(all) enum Statement {
   /// The labels are kept in DECLARATION order because that order is the value's comparison order,
   /// not a display detail.
   CreateEnum(name~ : String, labels~ : Array[String], or_replace~ : Bool)
+  /// `CREATE [OR REPLACE] TYPE <name> AS <non-ENUM type>`: DuckDB's ALIAS type.
+  ///
+  /// The BASE type is resolved while the statement is parsed, and it is the only thing a value of
+  /// the alias ever is: `typeof(1::no_modifiers)` is INTEGER in the oracle and a cast to the alias
+  /// is the base type's cast. Keeping the base rather than the alias name in the AST is what makes
+  /// that identity hold everywhere instead of only in the paths that remember to look it up.
+  CreateTypeAlias(name~ : String, base~ : LogicalType, or_replace~ : Bool)
+  /// `ALTER TABLE <table> ALTER [COLUMN] <column> TYPE <type> USING (<expr>)`.
+  ///
+  /// This is the USING spelling only, and it is a distinct AST node so the executor cannot
+  /// silently treat it as the plain `TYPE` rewrite, whose conversion rule set this engine has not
+  /// measured. The expression is evaluated against each row's OLD values -- including the old
+  /// type of the column being altered -- and its result is cast to the declared new type.
+  AlterColumnTypeUsing(
+    table~ : String,
+    column~ : String,
+    type_~ : LogicalType,
+    using_~ : Expr,
+  )
   /// `SET <name> = <value>`.
   ///
   /// The name and value are kept rather than acted on here: which settings this engine

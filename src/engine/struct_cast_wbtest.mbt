@@ -89,3 +89,19 @@ test "struct cast: by-name pairing and conversions" {
     content="ERROR[binder]",
   )
 }
+
+///|
+/// An untyped NULL in a VALUES row casts to a TUPLE column as SQL NULL, the same rule the LIST, MAP
+/// and STRUCT targets already follow.
+///
+/// Measured on 2.0.1: a VALUES list holding `(1, 'x')` in one row and a bare NULL in another
+/// unifies the column to TUPLE(INTEGER, VARCHAR), and the bare row stores NULL of that type.
+test "cast: an untyped NULL into a TUPLE column stores NULL" {
+  let db = Database::new()
+  inspect(
+    struct_cast_run(
+      db, "SELECT r IS NULL, typeof(r) FROM (VALUES (1, (1, 'x')), (2, NULL)) t(id, r)",
+    ),
+    content="false | TUPLE(INTEGER, VARCHAR)\ntrue | TUPLE(INTEGER, VARCHAR)",
+  )
+}

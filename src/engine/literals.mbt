@@ -97,6 +97,41 @@ fn unimplemented_duckdb_type_name(word : String) -> String? {
 }
 
 ///|
+/// Whether `word` names a type DuckDB already has, so `CREATE TYPE <word> ...` is DuckDB's
+/// Catalog error "Type with name <word> already exists".
+///
+/// The list must cover every spelling the TYPE grammar resolves BEFORE a user type name: the
+/// keyword table above, the multi-word/composite forms (`DECIMAL`, `STRUCT`, `LIST`, ...), and
+/// the types this engine refuses by name. An alias created under one of them would be recorded in
+/// the catalog and then never resolvable, because the built-in spelling wins on every later parse
+/// -- a silent inconsistency rather than an error.
+fn is_duckdb_builtin_type_name(word : String) -> Bool {
+  if logical_type_from_keyword(word) is Some(_) {
+    return true
+  }
+  if unimplemented_duckdb_type_name(word) is Some(_) {
+    return true
+  }
+  match word.to_lower() {
+    "varchar"
+    | "char"
+    | "character"
+    | "national"
+    | "timestamp"
+    | "decimal"
+    | "numeric"
+    | "struct"
+    | "row"
+    | "map"
+    | "enum"
+    | "list"
+    | "array"
+    | "union" => true
+    _ => false
+  }
+}
+
+///|
 /// The largest magnitude a signed 128-bit integer can hold, per sign. HUGEINT is
 /// -2^127 .. 2^127-1, so the negative side has one more value than the positive side.
 let hugeint_max_magnitude : String = "170141183460469231731687303715884105727"

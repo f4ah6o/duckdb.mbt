@@ -35,7 +35,7 @@ test "statement forms this engine does not implement are refused by name" {
       ("ATTACH 'x.duckdb' AS other", "statement: ATTACH/DETACH"),
       ("EXPLAIN SELECT 1", "statement: EXPLAIN"),
       ("CHECKPOINT", "statement: CHECKPOINT"),
-      ("ALTER TABLE t ADD COLUMN c INTEGER", "statement: ALTER TABLE"),
+      ("ALTER TABLE t ADD COLUMN c INTEGER", "statement: ALTER TABLE ADD"),
       ("DESCRIBE SELECT 1", "statement: DESCRIBE"),
       ("USE other", "statement: USE"),
     ] {
