@@ -275,7 +275,9 @@ fn scalar_type_for_call(
         )
       }
       match arg_types[0] {
-        Varchar | Blob | List(_) | Array(_, _) => BigInt
+        // A bare NULL is a legal argument: measured on 2.0.1, `len(NULL)` is NULL typed
+        // BIGINT. Leaving Null out of this list refused a call the oracle answers.
+        Varchar | Blob | List(_) | Array(_, _) | Null | Unknown => BigInt
         _ =>
           raise EngineError::NotSupported(
             feature="scalar function",
@@ -305,6 +307,11 @@ fn scalar_type_for_call(
           )
       }
     }
+    // ARRAY_LENGTH(x[, dim]): the size of a LIST or a fixed-size ARRAY along the 1-based
+    // dimension `dim`. The measured rules -- what each dimension answers, what dimension 0, a
+    // dimension beyond the nesting, a NULL dimension, a NULL `x`, an empty list and a ragged
+    // list do, and why a LIST has no second dimension -- are on `array_length_call_type`.
+    "array_length" => array_length_call_type(args)
     "array_extract" | "list_extract" => {
       if arity != 2 {
         raise EngineError::NotSupported(
@@ -1874,6 +1881,233 @@ fn scalar_type_for_call(
 }
 
 ///|
+/// `array_length(x)` and `array_length(x, dim)`: the size of `x` along the 1-based dimension
+/// `dim`, as BIGINT.
+///
+/// Every rule below was measured on the pinned 2.0.1 oracle:
+///
+///   * `dim` is optional and defaults to 1 (`array_length([1,2,3])` is 3).
+///   * A LIST answers its element count for dimension 1 and nothing else. Every other dimension
+///     -- 0, a negative one, 2 -- is DuckDB's own "array_length for lists with dimensions other
+///     than 1 not implemented" error, so a ragged list has no first-inner-length rule to copy:
+///     `array_length([[1,2],[3]], 2)` is an error in the oracle, not 2.
+///   * A fixed-size ARRAY answers the size its TYPE declares along that dimension:
+///     INTEGER[2][3] is 3 for dimension 1 and 2 for dimension 2. A dimension outside 1..(the
+///     number of nested ARRAY sizes) is an out-of-range error naming the bound; a LIST nested
+///     inside an ARRAY (INTEGER[][2]) contributes no dimension, so dimension 2 is out of range
+///     there.
+///   * A NULL `dim` answers NULL.
+///   * A NULL `x` answers NULL before the dimension is looked at, so
+///     `array_length(NULL::INTEGER[3], 2)` is NULL rather than an out-of-range error.
+///   * The dimension parameter is BIGINT: TINYINT, SMALLINT, INTEGER, BIGINT, UTINYINT,
+///     USMALLINT and UINTEGER bind; UBIGINT, HUGEINT, DECIMAL, DOUBLE and BOOLEAN are Binder
+///     errors. A VARCHAR binds only as a string LITERAL (DuckDB's implicit cast), whose text
+///     must parse as an integer, so `array_length([1,2], 'x')` is the oracle's conversion error;
+///     a VARCHAR expression has no implicit cast and is a Binder error. DuckDB's constant
+///     folder answers NULL when the LIST argument is a constant NULL and never evaluates the
+///     string cast, so only an UNTYPED NULL list -- which can only be NULL -- skips the parse
+///     here; a TYPED constant NULL list with an unparsable dimension is refused where the
+///     oracle folds, because this engine folds nothing at bind time and answering NULL for
+///     `array_length(null_array_column, 'x')` -- which the oracle rejects -- would be a
+///     plausible wrong value.
+///   * A non-list argument is a Binder error. A VARIANT argument is refused by name: the oracle
+///     answers NULL for a constant NULL variant (its binder folds the whole call) but
+///     "array_length can only be used on arrays or lists" for any variant VALUE, and answering
+///     NULL for a variant column would be a plausible wrong value. This engine cannot tell a
+///     constant NULL variant from a variant column, so it refuses both.
+fn array_length_call_type(
+  args : Array[ScalarCallArg],
+) -> LogicalType raise EngineError {
+  let arity = args.length()
+  if arity != 1 && arity != 2 {
+    raise EngineError::Binder(message=array_length_no_match(args))
+  }
+  match args[0].type_ {
+    List(_) | Array(_, _) | Null | Unknown => ()
+    Variant =>
+      raise EngineError::Binder(
+        message="array_length can only be used on arrays or lists",
+      )
+    _ => raise EngineError::Binder(message=array_length_no_match(args))
+  }
+  if arity == 2 {
+    match args[1].type_ {
+      TinyInt
+      | SmallInt
+      | Integer
+      | BigInt
+      | UTinyInt
+      | USmallInt
+      | UInteger
+      | Null
+      | Unknown => ()
+      Varchar =>
+        match args[1].literal {
+          Some(String(text)) =>
+            // An untyped NULL list is NULL whatever the dimension says, and DuckDB's constant
+            // folder never evaluates the cast for it (`array_length(NULL, 'x')` is NULL). The
+            // dimension's TYPE is still checked: `array_length(NULL, 1.5)` is a Binder error.
+            if args[0].type_ != Null && args[0].type_ != Unknown {
+              match array_length_dim_from_text(text) {
+                Some(_) => ()
+                None =>
+                  raise EngineError::Conversion(
+                    message="Could not convert string '" + text + "' to INT64",
+                  )
+              }
+            }
+          _ => raise EngineError::Binder(message=array_length_no_match(args))
+        }
+      _ => raise EngineError::Binder(message=array_length_no_match(args))
+    }
+  }
+  BigInt
+}
+
+///|
+/// The oracle's binder wording for an `array_length` call it has no overload for.
+fn array_length_no_match(args : Array[ScalarCallArg]) -> String {
+  let names = args.map(fn(arg) { arg.type_.sql_name() })
+  "No function matches the given name and argument types 'array_length(" +
+  names.join(", ") +
+  ")'. You might need to add explicit type casts."
+}
+
+///|
+/// Parse an `array_length` dimension written as a string literal.
+///
+/// DuckDB's implicit VARCHAR-to-BIGINT cast trims surrounding whitespace and accepts a leading
+/// sign; measured on 2.0.1, `array_length([1,2], ' 1')` and `array_length([1,2], '+1')` are both
+/// 2, while `'x'` is the conversion error quoted above.
+fn array_length_dim_from_text(text : String) -> Int64? {
+  let trimmed = text.trim().to_owned()
+  let body = if trimmed.has_prefix("+") {
+    trimmed[1:].to_owned()
+  } else {
+    trimmed
+  }
+  Some(@str.parse_int64(body)) catch {
+    _ => None
+  }
+}
+
+///|
+/// The optional dimension argument of `array_length`, or None when it is NULL.
+///
+/// A VARCHAR dimension is reachable only as a string literal, which the binder has already
+/// parsed; parsing again here keeps a direct `scalar_apply` caller from bypassing the rule.
+fn array_length_dimension(args : Array[Scalar]) -> Int64? raise EngineError {
+  if args.length() == 1 {
+    return Some(1L)
+  }
+  match args[1] {
+    Null => None
+    Int(value) => Some(value)
+    String(text) =>
+      match array_length_dim_from_text(text) {
+        Some(value) => Some(value)
+        None =>
+          raise EngineError::Conversion(
+            message="Could not convert string '" + text + "' to INT64",
+          )
+      }
+    _ =>
+      raise EngineError::Internal(
+        message="array_length was evaluated with a non-integer dimension",
+      )
+  }
+}
+
+///|
+/// The sizes an ARRAY type declares, outermost first: INTEGER[2][3] answers [3, 2].
+fn array_dimension_sizes(type_ : LogicalType) -> Array[Int32] {
+  let sizes : Array[Int32] = []
+  array_dimension_sizes_into(type_, sizes)
+  sizes
+}
+
+///|
+fn array_dimension_sizes_into(
+  type_ : LogicalType,
+  sizes : Array[Int32],
+) -> Unit {
+  match type_ {
+    Array(inner, size) => {
+      sizes.push(size)
+      array_dimension_sizes_into(inner, sizes)
+    }
+    _ => ()
+  }
+}
+
+///|
+/// One dimension of a fixed-size ARRAY, read from its TYPE.
+fn array_length_of_array(
+  type_ : LogicalType,
+  dim : Int64,
+) -> Scalar raise EngineError {
+  let sizes = array_dimension_sizes(type_)
+  if dim < 1L || dim > sizes.length().to_int64() {
+    raise EngineError::InvalidInput(
+      message="array_length dimension '" +
+        dim.to_string() +
+        "' out of range (min: '1', max: '" +
+        sizes.length().to_string() +
+        "')",
+    )
+  }
+  Scalar::Int(sizes[(dim - 1L).to_int()].to_int64())
+}
+
+///|
+/// `array_length` at evaluation.
+///
+/// `arg_types` carries the bound argument types because an ARRAY's sizes live in its TYPE, not
+/// in its value: `[1,2,3]::INTEGER[3]` and `[1,2,3]` are the same value at runtime, and only the
+/// ARRAY type knows the declared extent that dimension 1..n answers.
+fn array_length_apply(
+  args : Array[Scalar],
+  arg_types : Array[LogicalType],
+) -> Scalar raise EngineError {
+  // A NULL list or array answers NULL before the dimension is looked at (measured:
+  // array_length(NULL::INTEGER[3], 2) is NULL, not an out-of-range error).
+  match args[0] {
+    Null => return Scalar::Null
+    List(values) =>
+      match array_length_dimension(args) {
+        None => Scalar::Null
+        Some(dim) => {
+          let bound = if arg_types.length() > 0 {
+            arg_types[0]
+          } else {
+            LogicalType::List(LogicalType::Unknown)
+          }
+          match bound {
+            Array(_, _) => array_length_of_array(bound, dim)
+            _ =>
+              // A LIST has one dimension to measure. DuckDB itself raises "array_length for
+              // lists with dimensions other than 1 not implemented" for every other dimension,
+              // including 0, a negative one and a ragged list's second dimension, so there is
+              // no inner-length value to answer with.
+              if dim == 1L {
+                Scalar::Int(values.length().to_int64())
+              } else {
+                raise EngineError::NotSupported(
+                  feature="array_length of a list dimension other than 1",
+                  detail="DuckDB 2.0.1 raises its own not-implemented error here, on a rectangular and a ragged list alike; only dimension 1 has a value to return",
+                )
+              }
+          }
+        }
+      }
+    _ =>
+      raise EngineError::Internal(
+        message="array_length was evaluated on a value that is not a list",
+      )
+  }
+}
+
+///|
 /// Apply a scalar function to one row's already-evaluated arguments.
 pub fn scalar_apply(
   name : String,
@@ -2001,6 +2235,9 @@ fn scalar_apply_typed(
         Map(entries) => Scalar::Int(entries.length().to_int64())
         _ => Scalar::Null
       }
+    // ARRAY_LENGTH(x[, dim]): the measured rules, and the reason an ARRAY reads its sizes from
+    // the bound type, are on `array_length_apply`.
+    "array_length" => array_length_apply(args, arg_types)
     // `MAP {k: v, ...}`: pair the already-evaluated arguments and validate the keys, which is
     // where a NULL or duplicate key becomes DuckDB's Invalid Input error.
     "map literal" => {

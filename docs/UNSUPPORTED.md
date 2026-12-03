@@ -10,13 +10,13 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=7718 pass=6481 mismatch=0 unsupported=1237 skip=3139
+SQLLOGICTEST judged=7718 pass=6489 mismatch=0 unsupported=1229 skip=3139
 SLTCORPUS files=366
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `scalar function` | 488 | 63 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
+| `scalar function` | 478 | 61 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
 | `table function in FROM` | 82 | 15 | `SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 5) t(k)` |
 | `aggregate statistics: regr family` | 46 | 1 | `select regr_avgx(NULL,NULL)` |
 | `parse: expected )` | 38 | 13 | `WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;` |
@@ -67,6 +67,7 @@ SLTCORPUS files=366
 | `INTERVAL with an expression amount` | 3 | 3 | `CREATE TABLE five_dates AS         SELECT 1 AS i,                NULL::DATE AS d,                NULL::TIMESTAMP AS dt,                NULL::TIME AS t,         ` |
 | `statement: COPY` | 3 | 3 | `COPY (SELECT [1,2,3]) TO '{TEST_DIR}/int_list.csv';` |
 | ``\|\|` over BLOB` | 2 | 1 | `SELECT typeof(NULL::BLOB \|\| 'z'::BLOB), typeof('z'::BLOB \|\| NULL::BLOB), typeof(NULL::BLOB \|\| NULL::BLOB)` |
+| `array_length of a list dimension other than 1` | 2 | 1 | `SELECT array_length(ARRAY[1, 2, 3], 2)` |
 | `CAST between STRUCT types` | 2 | 2 | `INSERT INTO structs VALUES ({'a': 100000, 'b': 1});` |
 | `dynamic format precision` | 2 | 1 | `SELECT length(format('{:.{}f}', 1.5, 200000000))` |
 | `IN (subquery)` | 2 | 2 | `SELECT count(*) FROM t WHERE list_contains(tags, needle) = (needle IN (SELECT unnest(tags)))` |
@@ -140,7 +141,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=7718, of which 1237 were refused. 3139 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=7718, of which 1229 were refused. 3139 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several
