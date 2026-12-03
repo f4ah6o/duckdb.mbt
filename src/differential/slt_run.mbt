@@ -139,6 +139,14 @@ fn normalise_float_text(cell : String) -> String {
   if cell == "NULL" {
     return cell
   }
+  // Only a NUMBER is rewritten. An R column can still hold a BOOLEAN ("True") or an infinity
+  // spelling ("inf"), and appending ".000" to those turned a correct answer into a mismatch:
+  // the expected cell became "True.000" while the actual boolean renders "true". The guard is
+  // symmetric (the actual side runs through the same function), so numeric cells behave exactly
+  // as before.
+  if !is_float_text(cell) {
+    return cell
+  }
   let dot = cell.find(".")
   let (whole, fraction) = match dot {
     Some(index) => (cell[:index].to_owned(), cell[index + 1:].to_owned())
@@ -154,6 +162,29 @@ fn normalise_float_text(cell : String) -> String {
     padded_fraction
   }
   whole + "." + padded
+}
+
+///|
+/// Whether a cell is written as a floating-point number, so that padding it to three decimals
+/// is meaningful. "inf", "NaN", "True" and "(empty)" are not.
+fn is_float_text(cell : String) -> Bool {
+  let chars = cell.to_array()
+  if chars.length() == 0 {
+    return false
+  }
+  let mut seen_digit = false
+  for ch in chars {
+    let code = ch.to_int()
+    let digit = code >= 48 && code <= 57
+    if digit {
+      seen_digit = true
+    } else if ch == '.' || ch == '-' || ch == '+' || ch == 'e' || ch == 'E' {
+      ()
+    } else {
+      return false
+    }
+  }
+  seen_digit
 }
 
 ///|

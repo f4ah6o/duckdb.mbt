@@ -62,6 +62,14 @@ fn missing_scalar_feature(name : String) -> String {
     // segmentation is measured from the oracle, so its row is gone rather than left claiming a
     // capability the engine does not have.
     "stats" => "scalar function: STATS (VARIANT)"
+    // Both families are refusals with a MEASUREMENT, not missing implementations: their corpus
+    // cells are ROUNDED text (six decimals) while the pinned 2.0.1 oracle renders full
+    // precision, and the steps are typed I/T, so a correct value would be scored as a mismatch.
+    // No value is shipped and the text is never bent to match.
+    "jaro_similarity" | "jaro_winkler_similarity" =>
+      "scalar function: jaro similarity"
+    "list_cosine_similarity" | "list_cosine_distance" | "list_distance" =>
+      "scalar function: list distance/cosine"
     // These aggregate names are refused BY NAME with a measurement, not for lack of an
     // implementation: their corpus expectations are rounded text that the pinned 2.0.1 oracle
     // does not produce, and the SQLLogicTest steps that read them are typed I (exact text)
@@ -162,6 +170,10 @@ fn missing_scalar_detail(name : String) -> String {
       "the corpus writes six-decimal DOUBLE text in `query III`/`query I` steps (-1.961428, -1.445120, -3.316625, -0.163444, 0.365401), while DuckDB 2.0.1 renders full precision (e.g. -1.961428091... for the same table); exact-text comparison would score a correct value as a mismatch, so kurtosis/kurtosis_pop/skewness are refused by name"
     "sem" =>
       "the corpus's `query III` step writes 3.697550 and 5.663398, while its own window step in the same file writes 3.6975498644372604 for the same value, which shows the six-decimal text is rounded; exact-text comparison would score the oracle's full-precision result as a mismatch, so sem is refused by name"
+    "jaro_similarity" | "jaro_winkler_similarity" =>
+      "the corpus writes these DOUBLE cells as six-decimal `query T` text (0.733333, 0.9969, 0.9938, 0.97948, 0.95333, 0.85234) while DuckDB 2.0.1 renders 0.7333333333333334 for 'CRATE'/'TRACE' and 0.8500000000000001 for '0'/'00'; exact-text comparison would score a correct value as a mismatch, so the family is refused by name"
+    "list_cosine_similarity" | "list_cosine_distance" | "list_distance" =>
+      "the corpus writes these DOUBLE cells as `query I` text with six decimals (list_distance 10.392304 and 7.483315; list_cosine_similarity 0.9746318 and 0.95941186) while DuckDB 2.0.1 renders 10.392304845413264, 7.483314773547883, 0.9746318461970762 and 0.9594119455666703; exact-text comparison would score a correct value as a mismatch, so the family is refused by name (the FLOAT spelling's cells match the oracle's text but the function cannot be shipped half-refused)"
     _ => name + " is not implemented"
   }
 }
@@ -797,6 +809,398 @@ fn scalar_type_for_call(
         )
       }
       Varchar
+    }
+    // The small VARCHAR family. Every measurement behind these rules is on the module doc of
+    // string_extra.mbt, next to the value code.
+    "ascii" | "unicode" => {
+      if arity != 1 || !varchar_argument(arg_types[0]) {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(VARCHAR)'",
+        )
+      }
+      Integer
+    }
+    "bit_length" => {
+      if arity != 1 || !varchar_argument(arg_types[0]) {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(VARCHAR)'",
+        )
+      }
+      BigInt
+    }
+    "reverse" => {
+      if arity != 1 || !varchar_argument(arg_types[0]) {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(VARCHAR)'",
+        )
+      }
+      Varchar
+    }
+    // LEFT is RIGHT's mirror: the same code-point count rule, the same NULL rule.
+    "left" => {
+      if arity != 2 ||
+        !varchar_argument(arg_types[0]) ||
+        !integer_argument_type(arg_types[1]) {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(VARCHAR, BIGINT)'",
+        )
+      }
+      Varchar
+    }
+    // STARTS_WITH and CONTAINS over VARCHAR: one template, NULL when either side is NULL.
+    // CONTAINS(NULL, NULL) is the exception: DuckDB has several CONTAINS overloads and cannot
+    // choose between them when both arguments are untyped, so it is a Binder Error.
+    "starts_with" => {
+      if arity != 2 ||
+        !varchar_argument(arg_types[0]) ||
+        !varchar_argument(arg_types[1]) {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(VARCHAR, VARCHAR)'",
+        )
+      }
+      Boolean
+    }
+    "contains" =>
+      match arg_types[0] {
+        List(_) => list_search_result_type(name, arg_types, true)
+        Varchar | Null | Unknown =>
+          if arg_types.length() == 2 &&
+            varchar_argument(arg_types[1]) &&
+            (arg_types[0] != Null || arg_types[1] != Null) &&
+            (arg_types[0] != Unknown || arg_types[1] != Unknown) {
+            Boolean
+          } else {
+            raise EngineError::Binder(
+              message="Could not choose a best candidate function for 'contains'. You might need to add explicit type casts.",
+            )
+          }
+        _ =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "'. You might need to add explicit type casts.",
+          )
+      }
+    // The list-membership family: (T[], T) -> BOOLEAN for its contains spelling and INTEGER
+    // for its position spelling. list_search_result_type holds the needle/element rules.
+    "list_contains" | "array_contains" | "list_has" | "array_has" =>
+      list_search_result_type(name, arg_types, true)
+    "list_position" | "array_position" =>
+      list_search_result_type(name, arg_types, false)
+    // TRUNC over the integer types: identity without a precision, truncation toward zero at
+    // 10^-precision with one. The floating and DECIMAL forms are refused by name with the
+    // measured reason on trunc_value.mbt.
+    "trunc" => {
+      if arity != 1 && arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
+        )
+      }
+      if arity == 2 {
+        match arg_types[1] {
+          TinyInt | SmallInt | Integer | Null | Unknown => ()
+          _ =>
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(x, " +
+                arg_types[1].sql_name() +
+                ")'",
+            )
+        }
+      }
+      match arg_types[0] {
+        TinyInt
+        | SmallInt
+        | Integer
+        | BigInt
+        | HugeInt
+        | UTinyInt
+        | USmallInt
+        | UInteger
+        | UBigInt
+        | UHugeInt => arg_types[0]
+        Null | Unknown => BigInt
+        _ =>
+          raise EngineError::NotSupported(
+            feature="scalar function: trunc over a floating value",
+            detail="the corpus writes NAN/infinity for these cells while the pinned 2.0.1 oracle renders nan/inf (measured with CAST(... AS VARCHAR)); the integer forms are implemented",
+          )
+      }
+    }
+    // POW/POWER: one DOUBLE template over every numeric pair (measured: typeof(pow(2,3)) is
+    // DOUBLE, and an untyped NULL is accepted).
+    "pow" | "power" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          TinyInt
+          | SmallInt
+          | Integer
+          | BigInt
+          | HugeInt
+          | UTinyInt
+          | USmallInt
+          | UInteger
+          | UBigInt
+          | UHugeInt
+          | Float
+          | Double
+          | Decimal(_, _)
+          | Null
+          | Unknown => ()
+          _ =>
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(" +
+                ty.sql_name() +
+                ")': no cast to DOUBLE",
+            )
+        }
+      }
+      Double
+    }
+    // SIGNBIT and ISNAN: FLOAT or DOUBLE in, BOOLEAN out.
+    "signbit" | "isnan" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[0] {
+        Float | Double | Null | Unknown => Boolean
+        ty =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(" +
+              ty.sql_name() +
+              ")': no implicit cast to FLOAT",
+          )
+      }
+    }
+    "array_to_string" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[0] {
+        List(_) | Array(_, _) | Null | Unknown =>
+          if varchar_argument(arg_types[1]) {
+            Varchar
+          } else {
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(LIST, " +
+                arg_types[1].sql_name() +
+                ")'",
+            )
+          }
+        ty =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(" +
+              ty.sql_name() +
+              ", VARCHAR)'",
+          )
+      }
+    }
+    // CONSTANT_OR_NULL(x, y, ...): x when every other argument is non-NULL, NULL otherwise,
+    // typed as x (measured: typeof(constant_or_null(true, 1)) is BOOLEAN and
+    // typeof(constant_or_null({'a': 'x'}, NULL::INT)) is STRUCT(a VARCHAR)).
+    "constant_or_null" =>
+      if arity < 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'constant_or_null'",
+        )
+      } else {
+        // An UNTYPED NULL anywhere in the argument list makes the folded result untyped:
+        // measured on 2.0.1, typeof(constant_or_null(true, NULL)) is NULL while
+        // typeof(constant_or_null(true, NULL::INT)) is BOOLEAN.
+        let mut untyped = arg_types[0] == LogicalType::Null
+        for i = 1; i < arity; i = i + 1 {
+          if arg_types[i] == LogicalType::Null {
+            untyped = true
+          }
+        }
+        if untyped {
+          LogicalType::Null
+        } else {
+          arg_types[0]
+        }
+      }
+    // LIST_RESIZE(list, size[, default]): the list's own type. A NULL list stays the NULL type
+    // (measured: typeof(list_resize(NULL, 1)) is NULL).
+    "list_resize" => {
+      if arity != 2 && arity != 3 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[0] {
+        List(_) | Array(_, _) => {
+          if !integer_argument_type(arg_types[1]) {
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(LIST, " +
+                arg_types[1].sql_name() +
+                ")'",
+            )
+          }
+          arg_types[0]
+        }
+        Null | Unknown => Null
+        ty =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(" +
+              ty.sql_name() +
+              ")'",
+          )
+      }
+    }
+    // SLEEP_MS(ms): returns NULL, of the NULL type. The engine has no portable blocking sleep
+    // (native, js and wasm lanes share one implementation), so the wait is not modelled; the
+    // corpus's timing steps sit behind a `require json` gate.
+    "sleep_ms" =>
+      if arity != 1 || !integer_argument_type(arg_types[0]) {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'sleep_ms'",
+        )
+      } else {
+        Null
+      }
+    // CEIL/FLOOR: DECIMAL keeps its precision at scale 0; FLOAT keeps FLOAT and DOUBLE stays
+    // DOUBLE; every integer argument (measured: ceil(1::INTEGER), ceil(1::HUGEINT)) converts to
+    // DOUBLE. The HUGEINT cell in the corpus disagrees with the oracle -- see the refusal below.
+    "ceil" | "floor" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[0] {
+        Decimal(width, _) => Decimal(width, 0)
+        Float => Float
+        Double | Null | Unknown => Double
+        TinyInt
+        | SmallInt
+        | Integer
+        | BigInt
+        | UTinyInt
+        | USmallInt
+        | UInteger
+        | UBigInt => Double
+        HugeInt | UHugeInt =>
+          raise EngineError::NotSupported(
+            feature="scalar function: ceil/floor over a 128-bit integer",
+            detail="the corpus's test_hugeint_functions cells are exact integers (" +
+              "-1329227995784915872903807060280344576" +
+              ") while the pinned 2.0.1 oracle converts the argument to DOUBLE and answers " +
+              "-1.329227995784916e+36, so a correct value here would be a mismatch; the DECIMAL forms are implemented",
+          )
+        ty =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(" +
+              ty.sql_name() +
+              ")'",
+          )
+      }
+    }
+    "url_encode" | "url_decode" => {
+      if arity != 1 || !varchar_argument(arg_types[0]) {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(VARCHAR)'",
+        )
+      }
+      Varchar
+    }
+    // NEXTAFTER(x, y): the next representable value in y's direction. A FLOAT argument pair
+    // stays FLOAT; every other accepted pair converts to DOUBLE.
+    "nextafter" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'nextafter'",
+        )
+      }
+      for ty in arg_types {
+        match ty {
+          TinyInt
+          | SmallInt
+          | Integer
+          | BigInt
+          | HugeInt
+          | UTinyInt
+          | USmallInt
+          | UInteger
+          | UBigInt
+          | Float
+          | Double
+          | Decimal(_, _)
+          | Null
+          | Unknown => ()
+          ty =>
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types 'nextafter(" +
+                ty.sql_name() +
+                ")'",
+            )
+        }
+      }
+      match (arg_types[0], arg_types[1]) {
+        (Float, Float) => Float
+        (Float, Null | Unknown) | (Null | Unknown, Float) => Float
+        // Two INTEGER arguments are a corpus/oracle divergence: the corpus step
+        // `select nextafter(99, 1)` expects 99, while the pinned 2.0.1 oracle converts both to
+        // DOUBLE and answers 98.99999999999999 (measured with CAST(... AS VARCHAR)). A correct
+        // value would be recorded as a mismatch, so the pair is refused by name; a NULL beside
+        // an integer still binds and answers NULL.
+        _ =>
+          match (arg_types[0], arg_types[1]) {
+            (Null | Unknown, _) | (_, Null | Unknown) => Double
+            _ =>
+              raise EngineError::NotSupported(
+                feature="scalar function: nextafter over two integers",
+                detail="the corpus expects nextafter(99, 1) to be 99 while the pinned 2.0.1 oracle converts the pair to DOUBLE and answers 98.99999999999999, so a correct value would be a mismatch; the FLOAT and DOUBLE forms are implemented",
+              )
+          }
+      }
     }
     "typeof" => Varchar
     // ROW(...) is DuckDB's TUPLE constructor: an anonymous, positional value whose type names the
@@ -1537,7 +1941,7 @@ fn scalar_type_for_call(
     }
     // INSTR is BIGINT-valued and binds only for VARCHAR arguments, exactly like levenshtein: an
     // INTEGER argument is a binder error in 2.0.1, not an implicit cast.
-    "instr" => {
+    "instr" | "strpos" => {
       if arity != 2 {
         raise EngineError::Binder(
           message="No function matches the given name and argument types 'instr(...)': instr takes exactly two VARCHAR arguments",
@@ -2334,11 +2738,6 @@ fn scalar_apply_typed(
         Some(v) => Scalar::Double(@math.cos(v))
         None => Scalar::Null
       }
-    "ceil" =>
-      match numeric_to_double(args[0]) {
-        Some(v) => Scalar::Double(@math.ceil(v))
-        None => Scalar::Null
-      }
     // `round(x)` and `round(x, precision)`. The one-argument form is a no-op for integers, a
     // half-away-from-zero rounding for FLOAT/DOUBLE (NULL when the value is not finite), and
     // an exact scale-0 rounding for DECIMAL.
@@ -2423,11 +2822,6 @@ fn scalar_apply_typed(
     // `decimal_division` computes from the BOUND DECIMAL(width, scale): the scale is part of the
     // result type the binder decided, so execution never re-derives it.
     "decimal_division" => decimal_division_apply(args, result_type)
-    "floor" =>
-      match numeric_to_double(args[0]) {
-        Some(v) => Scalar::Double(@math.floor(v))
-        None => Scalar::Null
-      }
     "concat" =>
       // The LIST overload concatenates the arguments' elements, exactly as `list_concat` does;
       // the binder decided the result type, so the value follows it.
@@ -2455,6 +2849,72 @@ fn scalar_apply_typed(
     "glob operator" => glob_value(args)
     "chr" => chr_value(args)
     "right" => right_value(args)
+    "left" => left_value(args)
+    "ascii" => ascii_value(args)
+    "unicode" => unicode_value(args)
+    "bit_length" => bit_length_value(args)
+    "reverse" => reverse_value(args)
+    "starts_with" => starts_with_value(args)
+    // CONTAINS is overloaded: a LIST first argument is the membership spelling, a VARCHAR one
+    // is the substring spelling. The binder chose which, so the runtime value decides here.
+    "contains" =>
+      match args[0] {
+        List(_) => list_search_apply(true, args, arg_types)
+        _ => string_contains_value(args)
+      }
+    "list_contains" | "array_contains" | "list_has" | "array_has" =>
+      list_search_apply(true, args, arg_types)
+    "list_position" | "array_position" =>
+      list_search_apply(false, args, arg_types)
+    // TRUNC: the one-argument integer form is the identity, the two-argument form truncates
+    // toward zero at 10^-precision. Both keep the argument's type.
+    "trunc" =>
+      if args.length() == 2 {
+        match integer_argument(args[1]) {
+          Some(precision) => trunc_integer_precision(args[0], precision)
+          None => Scalar::Null
+        }
+      } else {
+        trunc_integer_identity(args[0])
+      }
+    "pow" | "power" => pow_value(args)
+    "signbit" => signbit_value(args)
+    "isnan" => isnan_value(args)
+    "strpos" => instr_value(args)
+    "array_to_string" => array_to_string_value(args)
+    "constant_or_null" => constant_or_null_value(args)
+    "list_resize" => list_resize_value(args)
+    // SLEEP_MS's only value is NULL; the blocking wait is not modelled (see the type rule).
+    "sleep_ms" => Scalar::Null
+    "url_encode" => url_encode_value(args)
+    "url_decode" => url_decode_value(args)
+    "nextafter" => nextafter_value(args, result_type)
+    // CEIL/FLOOR: a DECIMAL argument keeps its precision truncated at scale 0; every other
+    // bound type is DOUBLE (or FLOAT, which the FLOAT arm preserves).
+    "ceil" =>
+      match args[0] {
+        Decimal(_, _) => ceil_floor_decimal(args[0], true)
+        Float(value) =>
+          Scalar::Float(Float::from_double(@math.ceil(Float::to_double(value))))
+        _ =>
+          match numeric_to_double(args[0]) {
+            Some(v) => Scalar::Double(@math.ceil(v))
+            None => Scalar::Null
+          }
+      }
+    "floor" =>
+      match args[0] {
+        Decimal(_, _) => ceil_floor_decimal(args[0], false)
+        Float(value) =>
+          Scalar::Float(
+            Float::from_double(@math.floor(Float::to_double(value))),
+          )
+        _ =>
+          match numeric_to_double(args[0]) {
+            Some(v) => Scalar::Double(@math.floor(v))
+            None => Scalar::Null
+          }
+      }
     "length_grapheme" => length_grapheme_value(args)
     "substring_grapheme" => substring_grapheme_value(args)
     "left_grapheme" => left_grapheme_value(args)
@@ -3461,14 +3921,40 @@ fn list_concat_element_type(
   match (left, right) {
     (Float, Double) | (Double, Float) => Double
     (List(a), List(b)) => List(list_concat_element_type(a, b))
+    // Every integer width up to 64 bits is stored as the same exact Int64 scalar, so promoting
+    // the ELEMENT TYPE changes no value: INT[] concatenated with BIGINT[] is BIGINT[] and the
+    // elements are already exact. Measured need: the corpus step
+    // typeof(list_concat(NULL::INT[], [1::BIGINT])) is BIGINT[]. DECIMAL, HUGEINT and UHUGEINT
+    // have their own scalar representations, so they are still refused rather than retyped.
     _ =>
-      raise EngineError::Binder(
-        message="Cannot concatenate lists of types " +
-          LogicalType::List(left).sql_name() +
-          " and " +
-          LogicalType::List(right).sql_name() +
-          " - an explicit cast is required",
-      )
+      if list_concat_plain_integer(left) && list_concat_plain_integer(right) {
+        promote_numeric(left, right)
+      } else {
+        raise EngineError::Binder(
+          message="Cannot concatenate lists of types " +
+            LogicalType::List(left).sql_name() +
+            " and " +
+            LogicalType::List(right).sql_name() +
+            " - an explicit cast is required",
+        )
+      }
+  }
+}
+
+///|
+/// Whether a LIST element type is one of the integer widths this engine stores as an exact
+/// Int64 scalar, so that a promoted element type needs no per-element conversion.
+fn list_concat_plain_integer(ty : LogicalType) -> Bool {
+  match ty {
+    TinyInt
+    | SmallInt
+    | Integer
+    | BigInt
+    | UTinyInt
+    | USmallInt
+    | UInteger
+    | UBigInt => true
+    _ => false
   }
 }
 
