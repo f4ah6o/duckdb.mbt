@@ -643,3 +643,197 @@ test "query(): the hugeint corpus line answers BIGNUM and true" {
     content="BIGNUM|BIGNUM|BIGNUM|true",
   )
 }
+
+///|
+/// `duckdb_types()` as the corpus uses it: the three DISTINCT queries from
+/// `type_constructors.test` answer DuckDB's own constructor signatures. `parameters` and
+/// `parameter_types` are `VARCHAR[]` columns, which is why an empty list renders `[]` and a
+/// two-element one renders `[width, scale]`.
+test "duckdb_types(): the corpus's three constructor queries" {
+  let db = Database::new()
+  inspect(
+    table_fn_case(
+      db, "SELECT DISTINCT parameters, parameter_types, varargs FROM duckdb_types() WHERE type_name = 'decimal' ORDER BY 1;",
+    ),
+    content="[]|[]|NULL ; [width, scale]|[UTINYINT, UTINYINT]|NULL",
+  )
+  inspect(
+    table_fn_case(
+      db, "SELECT DISTINCT parameters, parameter_types, varargs FROM duckdb_types() WHERE type_name = 'struct';",
+    ),
+    content="[]|[]|TYPE",
+  )
+  inspect(
+    table_fn_case(
+      db, "SELECT DISTINCT parameters, parameter_types, varargs FROM duckdb_types() WHERE type_name = 'integer';",
+    ),
+    content="[]|[]|NULL",
+  )
+}
+
+///|
+/// The view's shape: DuckDB's 17 columns in DuckDB's order, with DuckDB's own SQL types. The
+/// nested types are the part a query can see without reading a row (`typeof(tags)` is
+/// `MAP(VARCHAR, VARCHAR)`, `labels`/`parameters`/`parameter_types` are `VARCHAR[]`).
+test "duckdb_types(): DuckDB's 17 columns and their types" {
+  let db = Database::new()
+  inspect(
+    run(db, "SELECT * FROM duckdb_types() LIMIT 1").names.join(","),
+    content="database_name,database_oid,schema_name,schema_oid,type_oid,type_name,type_size,logical_type,type_category,comment,tags,internal,extension_name,labels,parameters,parameter_types,varargs",
+  )
+  inspect(
+    table_fn_case(
+      db, "SELECT typeof(database_name), typeof(database_oid), typeof(schema_name), typeof(schema_oid), typeof(type_oid), typeof(type_name), typeof(type_size), typeof(logical_type), typeof(type_category), typeof(comment), typeof(tags), typeof(internal), typeof(extension_name), typeof(labels), typeof(parameters), typeof(parameter_types), typeof(varargs) FROM duckdb_types() LIMIT 1",
+    ),
+    content="VARCHAR|BIGINT|VARCHAR|BIGINT|BIGINT|VARCHAR|BIGINT|VARCHAR|VARCHAR|VARCHAR|MAP(VARCHAR, VARCHAR)|BOOLEAN|VARCHAR|VARCHAR[]|VARCHAR[]|VARCHAR[]|VARCHAR",
+  )
+}
+
+///|
+/// The pinned row set: one row per type NAME and constructor SIGNATURE of the engine's
+/// `LogicalType` set, in the order this implementation emits it (alphabetical, so a `SELECT *`
+/// without `ORDER BY` is stable). Measured on the pinned 2.0.1 oracle's `memory` catalogue; the
+/// engine has one in-memory catalogue, so the oracle's `system`/`temp` duplicates are not rows
+/// here.
+test "duckdb_types(): the pinned row set" {
+  let db = Database::new()
+  inspect(
+    table_fn_case(db, "SELECT count(*) FROM duckdb_types()"),
+    content="45",
+  )
+  inspect(
+    table_fn_case(
+      db, "SELECT type_name, parameters, parameter_types, varargs FROM duckdb_types() ORDER BY type_name, parameters",
+    ),
+    content="array|[child, size]|[TYPE, BIGINT]|NULL ; bigint|[]|[]|NULL ; bignum|[]|[]|NULL ; bit|[]|[]|NULL ; bit|[length]|[BIGINT]|NULL ; blob|[]|[]|NULL ; boolean|[]|[]|NULL ; date|[]|[]|NULL ; decimal|[]|[]|NULL ; decimal|[width, scale]|[UTINYINT, UTINYINT]|NULL ; double|[]|[]|NULL ; enum|[]|[]|VARCHAR ; float|[]|[]|NULL ; float|[precision]|[BIGINT]|NULL ; hugeint|[]|[]|NULL ; integer|[]|[]|NULL ; interval|[]|[]|NULL ; interval|[precision]|[UTINYINT]|NULL ; list|[child]|[TYPE]|NULL ; map|[key, value]|[TYPE, TYPE]|NULL ; null|[]|[]|NULL ; smallint|[]|[]|NULL ; struct|[]|[]|TYPE ; time|[]|[]|NULL ; time with time zone|[]|[]|NULL ; time_ns|[]|[]|NULL ; timestamp|[]|[]|NULL ; timestamp|[precision]|[UTINYINT]|NULL ; timestamp with time zone|[]|[]|NULL ; timestamp_ms|[]|[]|NULL ; timestamp_ns|[]|[]|NULL ; timestamp_s|[]|[]|NULL ; timestamptz_ns|[]|[]|NULL ; tinyint|[]|[]|NULL ; tuple|[]|[]|TYPE ; ubigint|[]|[]|NULL ; uhugeint|[]|[]|NULL ; uinteger|[]|[]|NULL ; usmallint|[]|[]|NULL ; utinyint|[]|[]|NULL ; uuid|[]|[]|NULL ; varchar|[]|[]|NULL ; varchar|[collation]|[VARCHAR]|NULL ; varchar|[length]|[BIGINT]|NULL ; variant|[]|[]|NULL",
+  )
+}
+
+///|
+/// What the catalogue deliberately does NOT contain. Alias spellings name the same engine type
+/// and are left out rather than claiming DuckDB's alias catalogue; the types the engine does
+/// not model are left out rather than claiming a type it cannot name in a cast. The corpus asks
+/// about none of them, and the omission is reported instead of approximated with a row.
+test "duckdb_types(): alias spellings and unmodelled types are absent" {
+  let db = Database::new()
+  for
+    name in [
+      "int", "int4", "text", "dec", "numeric", "geometry", "json", "union", "type",
+    ] {
+    inspect(
+      table_fn_case(
+        db,
+        "SELECT count(*) FROM duckdb_types() WHERE type_name = '" + name + "'",
+      ),
+      content="0",
+    )
+  }
+  // The three names the corpus asks about are present, so the filter above is not vacuous.
+  inspect(
+    table_fn_case(
+      db, "SELECT count(*) FROM duckdb_types() WHERE type_name IN ('decimal', 'struct', 'integer')",
+    ),
+    content="4",
+  )
+}
+
+///|
+/// The catalogue-identity columns, stated as a limit: this engine's catalogue hands out no
+/// allocation ids, so the three oid columns are NULL rather than the oracle's numbers (which
+/// move between 2.0.0 and 2.0.1). The engine's single in-memory catalogue is `memory`/`main`.
+test "duckdb_types(): catalog identity columns are NULL, names are memory/main" {
+  let db = Database::new()
+  inspect(
+    table_fn_case(
+      db, "SELECT DISTINCT database_name, database_oid, schema_name, schema_oid, type_oid FROM duckdb_types()",
+    ),
+    content="memory|NULL|main|NULL|NULL",
+  )
+  // Every built-in row is internal, has no comment, no labels, no extension and empty tags.
+  inspect(
+    table_fn_case(
+      db, "SELECT DISTINCT comment, tags, internal, extension_name, labels FROM duckdb_types()",
+    ),
+    content="NULL|{}|true|NULL|NULL",
+  )
+}
+
+///|
+/// A column alias list renames a table function's output POSITIONALLY, and may be shorter or
+/// longer than the output width (measured on 2.0.1); a bare table alias does not rename a
+/// multi-column output at all.
+test "duckdb_types(): the multi-column naming rules" {
+  let db = Database::new()
+  let base = run(db, "SELECT * FROM duckdb_types() LIMIT 1").names
+  inspect(
+    run(db, "SELECT * FROM duckdb_types() t LIMIT 1").names == base,
+    content="true",
+  )
+  inspect(
+    run(db, "SELECT * FROM duckdb_types() t(a) LIMIT 1").names[0],
+    content="a",
+  )
+  // The SECOND name is still DuckDB's own: a short list renames a prefix, not the whole width.
+  inspect(
+    run(db, "SELECT * FROM duckdb_types() t(a) LIMIT 1").names[1],
+    content="database_oid",
+  )
+  inspect(
+    run(db, "SELECT * FROM duckdb_types() t(x, y) LIMIT 1").names[1],
+    content="y",
+  )
+  // A longer list is accepted and its extra names are ignored.
+  inspect(
+    run(
+      db, "SELECT * FROM duckdb_types() t(a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q,r) LIMIT 1",
+    ).names[16],
+    content="q",
+  )
+}
+
+///|
+/// `duckdb_types()` takes no arguments. A positional one is DuckDB's no-overload Binder error,
+/// naming the literal's parse-time kind, and a named one is its "does not accept any named
+/// parameters" Binder error (both measured on 2.0.1).
+test "duckdb_types(): arguments are Binder rejections" {
+  let db = Database::new()
+  inspect(
+    table_fn_case(db, "SELECT * FROM duckdb_types(1)"),
+    content="ERROR binder",
+  )
+  inspect(
+    table_fn_case(db, "SELECT * FROM duckdb_types('x')"),
+    content="ERROR binder",
+  )
+  inspect(
+    table_fn_case(db, "SELECT * FROM duckdb_types(x := 1)"),
+    content="ERROR binder",
+  )
+  inspect(
+    table_fn_case(
+      db, "SELECT * FROM duckdb_types(1, 'x') WHERE type_name = 'integer'",
+    ),
+    content="ERROR binder",
+  )
+}
+
+///|
+/// Both execution routes build the same relation: the plan path and the AST-walking reference
+/// path each construct the catalogue independently, so the rows must not depend on the route.
+test "duckdb_types(): both execution routes agree" {
+  let db = Database::new()
+  for
+    sql in [
+      "SELECT DISTINCT parameters, parameter_types, varargs FROM duckdb_types() WHERE type_name = 'decimal' ORDER BY 1",
+      "SELECT type_name, type_size, logical_type, type_category, parameters, parameter_types, varargs FROM duckdb_types() ORDER BY type_name, parameters",
+      "SELECT database_name, schema_name, internal, tags FROM duckdb_types() WHERE type_name = 'struct'",
+    ] {
+    let planned = table_fn_case(db, sql)
+    let reference = match db.execute_reference(sql) {
+      Ok(output) => text_of(output)
+      Err(error) =>
+        fail("reference path refused '" + sql + "': " + error.message())
+    }
+    inspect(reference == planned, content="true")
+  }
+}

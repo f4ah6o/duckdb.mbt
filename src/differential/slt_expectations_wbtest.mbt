@@ -359,7 +359,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("transitive_filter_bounds.test", 29, 0, 6, 2),
     ("try_cast_blob_to_bit.test", 7, 0, 0, 2),
     ("try_cast_union_impossible.test", 2, 0, 4, 4),
-    ("type_constructors.test", 12, 0, 4, 18),
+    ("type_constructors.test", 15, 0, 1, 18),
     ("type_literal.test", 11, 0, 0, 2),
     ("uhugeint_literal.test", 4, 0, 0, 0),
     ("uhugeint_multiply.test", 31, 0, 0, 34),
