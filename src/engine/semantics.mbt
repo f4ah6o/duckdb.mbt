@@ -576,6 +576,12 @@ fn cast_to_varchar(value : Scalar) -> Scalar raise EngineError {
     // CAST to VARCHAR produces for a nested value: {'a': 1, 'b': x}. A TUPLE renders
     // positionally the same way ((1, 2)), including the one-field trailing comma.
     Struct(_) | Tuple(_) => String(value.to_duckdb_string())
+    // A LIST becomes exactly the text a list column displays: [1, 2, 3], with the element
+    // quoting rules of the renderer. DuckDB's ListToVarcharCast renders the child vector with
+    // the CHILD type's own VARCHAR rule and puts ", " between the elements, which is what the
+    // renderer does; a nested child is written bare, which the recursion also does because each
+    // level writes its own brackets. Measured: [[1, 2], [3]]::VARCHAR is [[1, 2], [3]].
+    List(_) => String(value.to_duckdb_string())
     // DATE, TIMESTAMP and every unit-specific or zone-aware temporal value render through their
     // own display rule, which is exactly what CAST(value AS VARCHAR) means in DuckDB.
     Date(_) | Timestamp(_) | Temporal(..) => String(value.to_duckdb_string())
@@ -648,10 +654,81 @@ pub fn cast_scalar(
             )
         }
       }
+    // A VARCHAR holds DuckDB's list TEXT: '[12, 13, 14]', nested, with quotes and backslash
+    // escapes. The split rules are DuckDB's own (string_to_list.mbt); each element then goes
+    // through the SAME scalar cast, so an element conversion this engine refuses -- VARCHAR to
+    // STRUCT, say -- stays refused instead of being approximated. A text that is not a list is
+    // DuckDB's Conversion error, never a refusal.
+    (Varchar, List(to_inner)) =>
+      match value {
+        String(text) =>
+          match split_list_text(text) {
+            None => raise string_to_list_conversion_error(text, target)
+            Some(parts) => {
+              let out : Array[Scalar] = []
+              for part in parts {
+                match part {
+                  ListTextNull => out.push(Scalar::Null)
+                  ListTextText(element) =>
+                    out.push(
+                      cast_scalar(Scalar::String(element), Varchar, to_inner),
+                    )
+                }
+              }
+              return Scalar::List(out)
+            }
+          }
+        // A NULL VARCHAR casts to a NULL list: there is no text to split.
+        Null => return value
+        _ =>
+          raise EngineError::Internal(
+            message="a VARCHAR to LIST cast received a non-VARCHAR value",
+          )
+      }
+    // A VARCHAR holds DuckDB's struct TEXT: {name: value, ...}, with quoted and escaped
+    // names and nested values. The split rules are DuckDB's own (string_to_struct.mbt): a key
+    // is matched against the DECLARED field names, an omitted field is NULL, and an unknown
+    // key or a malformed text is the oracle's Conversion error. Every field then goes through
+    // the same scalar cast, so a field conversion this engine refuses stays refused.
+    (Varchar, Struct(fields)) =>
+      match value {
+        String(text) =>
+          match split_struct_text(text, fields.map(fn(field) { field.name })) {
+            None => raise string_to_struct_conversion_error(text, target)
+            Some(parts) =>
+              return Scalar::Struct(
+                Array::makei(fields.length(), fn(i) raise EngineError {
+                  let field = fields[i]
+                  match parts[i] {
+                    StructTextFieldNull => (field.name, Scalar::Null)
+                    StructTextFieldText(field_text) =>
+                      (
+                        field.name,
+                        cast_scalar(
+                          Scalar::String(field_text),
+                          Varchar,
+                          field.type_,
+                        ),
+                      )
+                  }
+                }),
+              )
+          }
+        // A NULL VARCHAR casts to a NULL struct: there is no text to split.
+        Null => return value
+        _ =>
+          raise EngineError::Internal(
+            message="a VARCHAR to STRUCT cast received a non-VARCHAR value",
+          )
+      }
+    // A LIST to VARCHAR is the display conversion, and the renderer's rules for it are pinned
+    // (cast_to_varchar), so it falls through to the target dispatch below instead of being
+    // refused.
+    (List(_), Varchar) => ()
     (List(_), _) | (_, List(_)) =>
       raise EngineError::NotSupported(
         feature="CAST to or from LIST",
-        detail="only the identity cast is implemented",
+        detail="only the identity cast, LIST to LIST, VARCHAR to LIST, and LIST to VARCHAR are implemented",
       )
     // A STRUCT keeps its own field values; the identity cast is exact, and anything else would
     // have to align fields by name or convert every field, which this engine does not implement.
@@ -937,6 +1014,143 @@ pub fn cast_scalar(
   } else {
     reject_temporal(target)
   }
+}
+
+///|
+/// TRY_CAST's rule for one value: a CONVERSION failure becomes NULL at the level where it
+/// happened.
+///
+/// For a LIST that level is the ELEMENT, not the list: DuckDB answers
+/// TRY_CAST('[1,2,X,2]' AS INT[]) with [1, 2, NULL, 2] and
+/// TRY_CAST('[[1,2],[3,X],Y]' AS INT[][]) with [[1, 2], [3, NULL], NULL] (measured on 2.0.1).
+/// A list text that cannot be SPLIT at all nulls the value it belongs to, which is why
+/// TRY_CAST('Hello World' AS INT[]) is NULL. Catching the error around the whole cast would
+/// answer NULL for both and silently disagree with the oracle.
+///
+/// A construct the engine does not implement is still refused: TRY_CAST suppresses a conversion
+/// failure, never a missing feature, so a refusal cannot be dressed as a value.
+fn try_cast_scalar(
+  value : Scalar,
+  from : LogicalType,
+  target : LogicalType,
+) -> Scalar raise EngineError {
+  match (from, target) {
+    (Varchar, List(to_inner)) =>
+      match value {
+        String(text) =>
+          match split_list_text(text) {
+            // The text is not a list at all, so this value is the one that fails.
+            None => Scalar::Null
+            Some(parts) => {
+              let out : Array[Scalar] = []
+              for part in parts {
+                match part {
+                  ListTextNull => out.push(Scalar::Null)
+                  ListTextText(element) =>
+                    out.push(
+                      try_cast_scalar(
+                        Scalar::String(element),
+                        Varchar,
+                        to_inner,
+                      ),
+                    )
+                }
+              }
+              Scalar::List(out)
+            }
+          }
+        Null => Scalar::Null
+        _ =>
+          raise EngineError::Internal(
+            message="a VARCHAR to LIST try-cast received a non-VARCHAR value",
+          )
+      }
+    (List(from_inner), List(to_inner)) =>
+      match value {
+        List(elements) => {
+          let out : Array[Scalar] = []
+          for element in elements {
+            out.push(try_cast_scalar(element, from_inner, to_inner))
+          }
+          Scalar::List(out)
+        }
+        Null => Scalar::Null
+        _ =>
+          raise EngineError::Internal(
+            message="a LIST try-cast received a non-LIST value",
+          )
+      }
+    // A struct try-cast nulls the FIELD that failed, not the struct: measured on 2.0.1,
+    // TRY_CAST('{a: X}' AS STRUCT(a INTEGER)) is {'a': NULL}, and a text that cannot be split
+    // at all is NULL.
+    (Varchar, Struct(fields)) =>
+      match value {
+        String(text) =>
+          match split_struct_text(text, fields.map(fn(field) { field.name })) {
+            None => Scalar::Null
+            Some(parts) =>
+              Scalar::Struct(
+                Array::makei(fields.length(), fn(i) raise EngineError {
+                  let field = fields[i]
+                  match parts[i] {
+                    StructTextFieldNull => (field.name, Scalar::Null)
+                    StructTextFieldText(field_text) =>
+                      (
+                        field.name,
+                        try_cast_scalar(
+                          Scalar::String(field_text),
+                          Varchar,
+                          field.type_,
+                        ),
+                      )
+                  }
+                }),
+              )
+          }
+        Null => Scalar::Null
+        _ =>
+          raise EngineError::Internal(
+            message="a VARCHAR to STRUCT try-cast received a non-VARCHAR value",
+          )
+      }
+    _ =>
+      cast_scalar(value, from, target) catch {
+        EngineError::Conversion(_) => Scalar::Null
+        error => raise error
+      }
+  }
+}
+
+///|
+/// The Conversion error DuckDB raises when a VARCHAR is not a well-formed struct of the target.
+fn string_to_struct_conversion_error(
+  text : String,
+  target : LogicalType,
+) -> EngineError {
+  EngineError::Conversion(
+    message="Type VARCHAR with value '" +
+      text +
+      "' can't be cast to the destination type " +
+      target.sql_name(),
+  )
+}
+
+///|
+/// The Conversion error DuckDB raises when a VARCHAR is not a well-formed list of the target.
+///
+/// The message is DuckDB's own wording, which the harness does not compare (errors are compared
+/// by category, never by text); it is spelled out because the human reading a failure is the one
+/// who needs to know which value and which type disagreed.
+fn string_to_list_conversion_error(
+  text : String,
+  target : LogicalType,
+) -> EngineError {
+  EngineError::Conversion(
+    message="Type VARCHAR with value '" +
+      text +
+      "' can't be cast to the destination type " +
+      target.sql_name(),
+  )
 }
 
 ///|

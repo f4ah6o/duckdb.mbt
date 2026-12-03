@@ -851,15 +851,9 @@ fn list_element_type(
       }
     }
   }
-  // A list of FLOAT would need DuckDB's shortest-FLOAT rendering, which is not the same as the
-  // DOUBLE renderer used for list elements. No corpus step needs it, so it is refused instead of
-  // being rendered with the wrong precision.
-  if found == Float {
-    raise EngineError::NotSupported(
-      feature="list of FLOAT",
-      detail="FLOAT elements need their own shortest-round-trip renderer",
-    )
-  }
+  // A list of FLOAT is no longer refused: the renderer now has DuckDB's shortest-FLOAT rule
+  // (`duckdb_float_string`), so a FLOAT element prints its own round-trip text (`[0.9]`, not
+  // `[0.8999999761581421]`) and the refusal this replaced would only hide a working rule.
   found
 }
 
@@ -1454,16 +1448,9 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
         // Only a CONVERSION failure becomes NULL. A construct the engine does not implement is
         // still refused: DuckDB's TRY_CAST suppresses a cast failure, never a binder error, and
         // answering NULL for an unimplemented cast would dress a missing feature as a value.
-        let converted : Scalar? = Some(
-          cast_scalar(column.value_at(i), inner_type, target),
-        ) catch {
-          EngineError::Conversion(_) => None
-          error => raise error
-        }
-        match converted {
-          Some(value) => values.push(value)
-          None => values.push(Scalar::Null)
-        }
+        // The per-VALUE rule lives in try_cast_scalar because for a LIST the failure is confined
+        // to the element: TRY_CAST('[1,2,X,2]' AS INT[]) is [1, 2, NULL, 2], not NULL.
+        values.push(try_cast_scalar(column.value_at(i), inner_type, target))
       }
       column_from_scalars(target, values)
     }
