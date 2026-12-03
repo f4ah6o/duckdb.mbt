@@ -6,24 +6,20 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 7691,
-    "pass": 6625,
-    "mismatch": 10,
-    "unsupported": 1056,
-    "skip": 3166
+    "judged": 7736,
+    "pass": 6834,
+    "mismatch": 7,
+    "unsupported": 895,
+    "skip": 3121
   },
   "rootCauses": [
     {
       "feature": "scalar function",
-      "casesUnlocked": 328,
+      "casesUnlocked": 105,
       "files": [
         "arg_min_max_nulls_last.test",
-        "array_cross_product.test",
-        "array_inner_product.test",
         "array_length.test",
-        "decimal_average.test",
         "dot_function_missing_error.test",
-        "first_last_alloc_reuse.test",
         "generate_series_timestamp.test",
         "hex_bignum.test",
         "interval_ten_digit_hours.test",
@@ -33,36 +29,20 @@
         "list_resize.test",
         "list_select_empty_child.test",
         "list_sort_typed_null.test",
-        "list_zip.test",
         "nfc_normalize.test",
         "null_constant_return_type.test",
         "setseed_pinned_values.test",
-        "test_any_value.test",
-        "test_any_value_noninlined.test",
         "test_ascii.test",
         "test_bignum_from_double_rounding.test",
-        "test_bit_and.test",
-        "test_bit_or.test",
-        "test_bit_xor.test",
         "test_bitstring_agg_small_types.test",
         "test_complex_expressions.test",
-        "test_corr.test",
-        "test_covar.test",
         "test_geomean.test",
         "test_group_by_null_length.test",
         "test_histogram_3529.test",
-        "test_kahan_avg.test",
-        "test_kahan_combine.test",
         "test_kahan_precision.test",
-        "test_kahan_sum.test",
-        "test_kurtosis.test",
         "test_nextafter.test",
-        "test_product.test",
-        "test_regression.test",
         "test_repeat.test",
         "test_resolve_types.test",
-        "test_sem.test",
-        "test_skewness.test",
         "test_split_empty_string.test",
         "test_stddev.test"
       ],
@@ -108,156 +88,12 @@
           "sql": "SELECT grp, arg_min_nulls_last(arg, val, 2) FROM tbl GROUP BY grp ORDER BY grp"
         },
         {
-          "file": "array_cross_product.test",
-          "sql": "SELECT array_cross_product(l, r) FROM (VALUES  ([-1, -2, 3]::DOUBLE[3], [4, 0, -8]::DOUBLE[3]),  ([1,2,3]::DOUBLE[3], [1,5,7]::DOUBLE[3]),  ([1,2,3]::DOUBLE[3], NULL::DOUBLE[3]),  (NULL::DOUBLE[3], [1,5,7]::DOUBLE[3]),  (NULL::DOUBLE[3], NULL::DOUBLE[3]) ) as t(l,r);"
-        },
-        {
-          "file": "array_cross_product.test",
-          "sql": "SELECT array_cross_product([1,2,3]::DOUBLE[3], [1,5,7]::DOUBLE[3]);"
-        },
-        {
-          "file": "array_cross_product.test",
-          "sql": "SELECT array_cross_product([1,2,3]::DOUBLE[3], NULL::DOUBLE[3]);"
-        },
-        {
-          "file": "array_cross_product.test",
-          "sql": "SELECT array_cross_product([1,NULL,3]::DOUBLE[3], [1,5,7]::DOUBLE[3]);"
-        },
-        {
-          "file": "array_cross_product.test",
-          "sql": "SELECT array_cross_product([1,5,7]::DOUBLE[3], [1,NULL,3]::DOUBLE[3]);"
-        },
-        {
-          "file": "array_cross_product.test",
-          "sql": "SELECT array_cross_product(array_value(1,2,3), array_value(1.0,5.0,7.0)::DOUBLE[3]);"
-        },
-        {
-          "file": "array_cross_product.test",
-          "sql": "SELECT array_cross_product(l, r) FROM (VALUES  ([-1, -2, 3]::FLOAT[3], [4, 0, -8]::FLOAT[3]),  ([1,2,3]::FLOAT[3], [1,5,7]::FLOAT[3]),  ([1,2,3]::FLOAT[3], NULL::FLOAT[3]),  (NULL::FLOAT[3], [1,5,7]::FLOAT[3]),  (NULL::FLOAT[3], NULL::FLOAT[3]) ) as t(l,r);"
-        },
-        {
-          "file": "array_cross_product.test",
-          "sql": "SELECT array_cross_product([1,2,3]::FLOAT[3], [1,5,7]::FLOAT[3]);"
-        },
-        {
-          "file": "array_cross_product.test",
-          "sql": "SELECT array_cross_product([1,2,3]::FLOAT[3], NULL::FLOAT[3]);"
-        },
-        {
-          "file": "array_cross_product.test",
-          "sql": "SELECT array_cross_product([1,NULL,3]::FLOAT[3], [1,5,7]::FLOAT[3]);"
-        },
-        {
-          "file": "array_cross_product.test",
-          "sql": "SELECT array_cross_product([1,5,7]::FLOAT[3], [1,NULL,3]::FLOAT[3]);"
-        },
-        {
-          "file": "array_cross_product.test",
-          "sql": "SELECT array_cross_product(array_value(1,2,3), array_value(1.0,5.0,7.0)::FLOAT[3]);"
-        },
-        {
-          "file": "array_inner_product.test",
-          "sql": "SELECT array_distance(['a','b']::VARCHAR[2],['foo','bar']::VARCHAR[2]);"
-        },
-        {
           "file": "array_length.test",
           "sql": "SELECT len(NULL)"
         },
         {
-          "file": "decimal_average.test",
-          "sql": "SELECT decimal_average(v) FROM prices;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT typeof(decimal_average(v)) FROM prices;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT decimal_average(v) FROM prices_with_null;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT decimal_average(v) FROM all_null;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT decimal_average(v) FROM prices WHERE v > 1000.00;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT decimal_average(v) FROM mixed;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT decimal_average(v) FROM zero_avg;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT decimal_average(v) FROM odd_avg;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT decimal_average(v) FROM even_avg;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT typeof(decimal_average(v)) FROM int16_dec;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT typeof(decimal_average(v)) FROM int32_dec;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT typeof(decimal_average(v)) FROM int128_dec;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT typeof(decimal_average(v)) FROM high_scale_int64;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT decimal_average(v) FROM high_scale_int64;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT typeof(decimal_average(v)) FROM high_scale_int128;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT decimal_average(v) FROM high_scale_int128;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT decimal_average(v) FROM overflow_big;"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "SELECT decimal_average(x) FROM (  VALUES   (-85070591730234615865843651857942052864::DECIMAL(38,0)),   (-85070591730234615865843651857942052864::DECIMAL(38,0)) ) t(x);"
-        },
-        {
           "file": "dot_function_missing_error.test",
           "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
-        },
-        {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT first(s), last(s), any_value(s) FROM (VALUES ('abc'), ('de')) t(s);"
-        },
-        {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT first(s), last(s), any_value(s) FROM (VALUES (NULL), ('a')) t(s);"
-        },
-        {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT length(mode(s)) FROM (SELECT repeat('q', CASE WHEN i < 20 THEN 50000 ELSE 10 END) AS s FROM range(30) t(i));"
-        },
-        {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT mode(s) FROM (VALUES ('a'), ('b'), ('b')) t(s);"
-        },
-        {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT mode(i) FROM (VALUES (1), (2), (2)) t(i);"
         },
         {
           "file": "generate_series_timestamp.test",
@@ -412,86 +248,6 @@
           "sql": "CREATE TABLE t2 AS SELECT list_sort(NULL::INT[]) l, list_grade_up(NULL::INT[]) g;"
         },
         {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1,2,3])"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1,2,3], [2,3,4], [3,4,5], []);"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1,2,3], [1,2,3])"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1,2,3], [1,2])"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1, 2, 3]::int[3], [1, 2]::int[2], true)"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1, 2, 3]::int[3], [1, 2, 3]::int[3])"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1,2], [1,2,3])"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1,2,3], NULL)"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1,2,3], [])"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1,2,3], NULL, true)"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1,2,3], [], true)"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1,2,3], [2,3,4], [3,4,5], [], true);"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip(a.i, b.i) as zipped_list FROM integers AS a, integers as b order by all;"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip(a.i, b.i, b.i) FROM integers AS a, integers AS b order by all"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1,2,3], true)"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1,2,3], [1,2,3], true)"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1,2,3], [1,2], true)"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip([1,2], [1,2,3], true)"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT list_zip(i, j, b) FROM integers, integers2, bools order by all desc"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "select g, list_zip(l, b) l from lists, bools"
-        },
-        {
           "file": "nfc_normalize.test",
           "sql": "SELECT hex(nfc_normalize(chr(4352) || chr(4469) || chr(4519))),        hex(nfc_normalize(chr(44592) || chr(4519))),        hex(nfc_normalize(chr(44032) || chr(4519) || chr(4520))),        hex(nfc_normalize(chr(4352) || chr(4449) || chr(4519) || chr(4520)))"
         },
@@ -528,38 +284,6 @@
           "sql": "SELECT uuid()"
         },
         {
-          "file": "test_any_value.test",
-          "sql": "SELECT ANY_VALUE(i) AS a FROM tbl"
-        },
-        {
-          "file": "test_any_value_noninlined.test",
-          "sql": "SELECT ANY_VALUE(b) FROM tbl"
-        },
-        {
-          "file": "test_any_value_noninlined.test",
-          "sql": "SELECT ANY_VALUE(b) FROM tbl WHERE a=2"
-        },
-        {
-          "file": "test_any_value_noninlined.test",
-          "sql": "SELECT ANY_VALUE(b) FROM tbl WHERE a=1"
-        },
-        {
-          "file": "test_any_value_noninlined.test",
-          "sql": "SELECT ANY_VALUE(b) FROM tbl WHERE a=1 GROUP BY a"
-        },
-        {
-          "file": "test_any_value_noninlined.test",
-          "sql": "SELECT ANY_VALUE(b) FROM tbl WHERE a=0"
-        },
-        {
-          "file": "test_any_value_noninlined.test",
-          "sql": "SELECT ANY_VALUE(b) FROM tbl WHERE a=0 GROUP BY b"
-        },
-        {
-          "file": "test_any_value_noninlined.test",
-          "sql": "SELECT a, ANY_VALUE(b) FROM tbl GROUP BY a ORDER BY a"
-        },
-        {
           "file": "test_ascii.test",
           "sql": "SELECT CHR()"
         },
@@ -570,90 +294,6 @@
         {
           "file": "test_bignum_from_double_rounding.test",
           "sql": "SELECT x::BIGNUM, x::BIGNUM = 0::BIGNUM, hex(x::BIGNUM) = hex(0::BIGNUM), x::FLOAT::BIGNUM = 0::BIGNUM FROM (VALUES (1e-10::DOUBLE), (-1e-10), (-0.3), (-0.5), ('-0.0'::DOUBLE)) t(x)"
-        },
-        {
-          "file": "test_bit_and.test",
-          "sql": "SELECT BIT_AND(3), BIT_AND(NULL)"
-        },
-        {
-          "file": "test_bit_and.test",
-          "sql": "SELECT BIT_AND(nextval('seq'))"
-        },
-        {
-          "file": "test_bit_and.test",
-          "sql": "SELECT BIT_AND(nextval('seq'))"
-        },
-        {
-          "file": "test_bit_and.test",
-          "sql": "SELECT BIT_AND(i) FROM integers WHERE i > 100"
-        },
-        {
-          "file": "test_bit_and.test",
-          "sql": "SELECT BIT_AND()"
-        },
-        {
-          "file": "test_bit_and.test",
-          "sql": "SELECT BIT_AND(1, 2, 3)"
-        },
-        {
-          "file": "test_bit_and.test",
-          "sql": "SELECT BIT_AND(BIT_AND(1))"
-        },
-        {
-          "file": "test_bit_or.test",
-          "sql": "SELECT BIT_OR(3), BIT_OR(NULL)"
-        },
-        {
-          "file": "test_bit_or.test",
-          "sql": "SELECT BIT_OR(nextval('seq'))"
-        },
-        {
-          "file": "test_bit_or.test",
-          "sql": "SELECT BIT_OR(nextval('seq'))"
-        },
-        {
-          "file": "test_bit_or.test",
-          "sql": "SELECT BIT_OR(i) FROM integers WHERE i > 100"
-        },
-        {
-          "file": "test_bit_or.test",
-          "sql": "SELECT BIT_OR()"
-        },
-        {
-          "file": "test_bit_or.test",
-          "sql": "SELECT BIT_OR(1, 2, 3)"
-        },
-        {
-          "file": "test_bit_or.test",
-          "sql": "SELECT BIT_OR(BIT_AND(1))"
-        },
-        {
-          "file": "test_bit_xor.test",
-          "sql": "SELECT BIT_XOR(3), BIT_XOR(NULL)"
-        },
-        {
-          "file": "test_bit_xor.test",
-          "sql": "SELECT BIT_XOR(nextval('seq'))"
-        },
-        {
-          "file": "test_bit_xor.test",
-          "sql": "SELECT BIT_XOR(nextval('seq'))"
-        },
-        {
-          "file": "test_bit_xor.test",
-          "sql": "SELECT BIT_XOR(i) FROM integers WHERE i > 100"
-        },
-        {
-          "file": "test_bit_xor.test",
-          "sql": "SELECT BIT_XOR()"
-        },
-        {
-          "file": "test_bit_xor.test",
-          "sql": "SELECT BIT_XOR(1, 2, 3)"
-        },
-        {
-          "file": "test_bit_xor.test",
-          "sql": "SELECT BIT_XOR(BIT_XOR(1))"
         },
         {
           "file": "test_bitstring_agg_small_types.test",
@@ -678,90 +318,6 @@
         {
           "file": "test_complex_expressions.test",
           "sql": "SELECT ABS(1), ABS(-1), ABS(NULL)"
-        },
-        {
-          "file": "test_corr.test",
-          "sql": "select corr()"
-        },
-        {
-          "file": "test_corr.test",
-          "sql": "select corr(NULL,NULL)"
-        },
-        {
-          "file": "test_corr.test",
-          "sql": "select corr(1,1)"
-        },
-        {
-          "file": "test_corr.test",
-          "sql": "select k, corr(v, v2) from aggr group by k ORDER BY ALL;"
-        },
-        {
-          "file": "test_corr.test",
-          "sql": "select  corr(v, v2) from aggr"
-        },
-        {
-          "file": "test_corr.test",
-          "sql": "SELECT corr(a,b) FROM (values (1e301, 0), (-1e301, 0)) tbl(a,b);"
-        },
-        {
-          "file": "test_corr.test",
-          "sql": "SELECT corr(b,a) FROM (values (1e301, 0), (-1e301, 0)) tbl(a,b);"
-        },
-        {
-          "file": "test_covar.test",
-          "sql": "SELECT COVAR_POP()"
-        },
-        {
-          "file": "test_covar.test",
-          "sql": "SELECT COVAR_POP(1, 2, 3)"
-        },
-        {
-          "file": "test_covar.test",
-          "sql": "SELECT COVAR_POP(COVAR_POP(1))"
-        },
-        {
-          "file": "test_covar.test",
-          "sql": "SELECT COVAR_SAMP()"
-        },
-        {
-          "file": "test_covar.test",
-          "sql": "SELECT COVAR_SAMP(1, 2, 3)"
-        },
-        {
-          "file": "test_covar.test",
-          "sql": "SELECT COVAR_SAMP(COVAR_SAMP(1))"
-        },
-        {
-          "file": "test_covar.test",
-          "sql": "SELECT COVAR_POP(3,3), COVAR_POP(NULL,3), COVAR_POP(3,NULL), COVAR_POP(NULL,NULL)"
-        },
-        {
-          "file": "test_covar.test",
-          "sql": "SELECT COVAR_SAMP(3,3), COVAR_SAMP(NULL,3), COVAR_SAMP(3,NULL), COVAR_SAMP(NULL,NULL)"
-        },
-        {
-          "file": "test_covar.test",
-          "sql": "SELECT COVAR_POP(nextval('seqx'),nextval('seqy'))"
-        },
-        {
-          "file": "test_covar.test",
-          "sql": "SELECT COVAR_POP(nextval('seqx'),nextval('seqy'))"
-        },
-        {
-          "file": "test_covar.test",
-          "sql": "SELECT COVAR_POP(x,y), COVAR_POP(x,1), COVAR_POP(1,y), COVAR_POP(x,NULL), COVAR_POP(NULL,y) FROM integers"
-        },
-        {
-          "file": "test_covar.test",
-          "sql": "SELECT COVAR_SAMP(x,y), COVAR_SAMP(x,1), COVAR_SAMP(1,y), COVAR_SAMP(x,NULL), COVAR_SAMP(NULL,y) FROM integers"
-        },
-        {
-          "file": "test_covar.test",
-          "sql": "SELECT COVAR_POP(x,y), COVAR_SAMP(x,y) FROM integers WHERE x > 100"
-        },
-        {
-          "file": "test_covar.test",
-          "sql": "SELECT COVAR_POP(NULL, NULL), COVAR_SAMP(NULL, NULL) FROM integers"
         },
         {
           "file": "test_geomean.test",
@@ -796,120 +352,12 @@
           "sql": "SELECT c0, histogram(c1) FROM tmp GROUP BY c0 ORDER BY ALL"
         },
         {
-          "file": "test_kahan_avg.test",
-          "sql": "SELECT FAVG(n) - '2251799813685248.5'::DOUBLE FROM doubles;"
-        },
-        {
-          "file": "test_kahan_combine.test",
-          "sql": "SELECT printf('%.17g', fsum(x)),  printf('%.17g', kahan_sum(x)),  printf('%.17g', sumkahan(x)),  printf('%.17g', sum(x)),  printf('%.17g', favg(x)),  printf('%.17g', avg(x)) FROM doubles;"
-        },
-        {
-          "file": "test_kahan_combine.test",
-          "sql": "SELECT printf('%.17g', fsum(-x)), printf('%.17g', favg(-x)) FROM doubles;"
-        },
-        {
-          "file": "test_kahan_combine.test",
-          "sql": "SELECT printf('%.17g', fsum(x)), printf('%.17g', favg(x)) FROM (SELECT x FROM doubles UNION ALL SELECT 1.0::DOUBLE);"
-        },
-        {
-          "file": "test_kahan_combine.test",
-          "sql": "SELECT g, printf('%.17g', fsum(x)), printf('%.17g', favg(x)) FROM (SELECT g, x * (CASE WHEN g = 1 THEN 1 ELSE -1 END) AS x FROM doubles, range(1, 3) r(g)) GROUP BY g ORDER BY g;"
-        },
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "SELECT printf('%.17g', fsum(v)), printf('%.17g', favg(v)) FROM (VALUES (1e16::DOUBLE), (1.0), (-1e16)) t(v);"
-        },
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "SELECT printf('%.17g', fsum(v)) FROM (VALUES (1.0::DOUBLE), (1e100), (1.0), (-1e100)) t(v);"
-        },
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "SELECT printf('%.17g', fsum(v)) FROM (  SELECT 3.6686354453820154e17::DOUBLE AS v  UNION ALL SELECT 37.0::DOUBLE FROM range(14)  UNION ALL SELECT -3.6686354453820154e17::DOUBLE );"
-        },
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "SELECT printf('%.17g', favg(v)), printf('%.17g', fsum(v)) FROM (VALUES (0.1::DOUBLE), (0.3)) t(v);"
-        },
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "SELECT fsum(v), favg(v) FROM (VALUES (1e308::DOUBLE), (1e308), (-1e308)) t(v);"
-        },
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "SELECT fsum(v), favg(v) FROM (VALUES (-1e308::DOUBLE), (-1e308), (1e308)) t(v);"
-        },
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "SELECT fsum(v), favg(v) FROM (VALUES (1.0::DOUBLE), ('inf'::DOUBLE), (2.0)) t(v);"
-        },
-        {
           "file": "test_kahan_precision.test",
           "sql": "SELECT isnan(fsum(v)), isnan(favg(v)) FROM (VALUES ('inf'::DOUBLE), ('-inf'::DOUBLE)) t(v);"
         },
         {
           "file": "test_kahan_precision.test",
           "sql": "SELECT isnan(fsum(v)), isnan(favg(v)) FROM (VALUES (1.0::DOUBLE), ('nan'::DOUBLE)) t(v);"
-        },
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "SELECT fsum(v), favg(v) FROM (VALUES (NULL::DOUBLE)) t(v);"
-        },
-        {
-          "file": "test_kahan_sum.test",
-          "sql": "SELECT FSUM(n)::BIGINT FROM doubles;"
-        },
-        {
-          "file": "test_kahan_sum.test",
-          "sql": "SELECT sumKahan(n)::BIGINT FROM doubles;"
-        },
-        {
-          "file": "test_kahan_sum.test",
-          "sql": "SELECT kahan_sum(n)::BIGINT FROM doubles;"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis()"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(NULL)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(1)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(i) from (values (0), (0), (0), (0), (0), (0)) tbl(i)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(i) from (values (2e304), (2e305), (2e306), (2e307)) tbl(i)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(10) from range (5)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(10) from range (5) where 1 == 0"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(k), kurtosis(v), kurtosis(v2) from aggr;"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis_pop(k), kurtosis_pop(v), kurtosis_pop(v2) from aggr;"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select  kurtosis(v2) from aggr group by v ORDER BY ALL;"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "SELECT kurtosis(x), kurtosis_pop(x) FROM (VALUES (1000000.0), (1000000.0), (1000000.0), (1000000.001)) t(x)"
         },
         {
           "file": "test_nextafter.test",
@@ -968,242 +416,6 @@
           "sql": "select nextafter(a, b) from test_twoc"
         },
         {
-          "file": "test_product.test",
-          "sql": "select product()"
-        },
-        {
-          "file": "test_product.test",
-          "sql": "select product(NULL)"
-        },
-        {
-          "file": "test_product.test",
-          "sql": "select product(1)"
-        },
-        {
-          "file": "test_product.test",
-          "sql": "SELECT product(i)  FROM integers"
-        },
-        {
-          "file": "test_product.test",
-          "sql": "SELECT PRODUCT(2) FROM range(100);"
-        },
-        {
-          "file": "test_product.test",
-          "sql": "SELECT PRODUCT(2) FROM range(100) tbl(i) WHERE i % 2 != 0;"
-        },
-        {
-          "file": "test_product.test",
-          "sql": "select product(i) from integers group by i%2 order by all"
-        },
-        {
-          "file": "test_product.test",
-          "sql": "SELECT PRODUCT(i) FROM range(100) tbl(i) WHERE 1=0;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_avgx(NULL,NULL)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_avgx(1,1)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_avgx()"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_avgy()"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_avgy(NULL,NULL)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_avgy(1,1)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_count()"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_count(NULL,NULL)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_count(1,1)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_slope()"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_slope(NULL,NULL)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_slope(1,1)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_r2()"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_r2(NULL,NULL)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_r2(1,1)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_r2(0, 1e230*i) from range(5) tbl(i);"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_r2(1e230*i, i) from range(5) tbl(i);"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_r2(1e230*i, 0) from range(5) tbl(i);"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_r2(0, i) from range(5) tbl(i);"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_sxx()"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_sxx(0, 2e230*i) from range(5) tbl(i)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_sxx(2e230*i, 0) from range(5) tbl(i)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_sxx(NULL,NULL)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_sxx(1,1)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_syy()"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_syy(NULL,NULL)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_syy(1,1)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_sxy()"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_sxy(NULL,NULL)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_sxy(1,1)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_intercept()"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_intercept(NULL,NULL)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_intercept(1,1)"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select k, regr_avgx(v, v2) from aggr group by k ORDER BY ALL;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select k, regr_avgy(v, v2) from aggr group by k ORDER BY ALL;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select k, count(*), regr_count(v, v2) from aggr group by k ORDER BY ALL;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select k, regr_slope(v, v2) from aggr group by k ORDER BY ALL;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select k, regr_r2(v, v2) from aggr group by k ORDER BY ALL;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select k, regr_sxx(v, v2) from aggr group by k ORDER BY ALL;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select k, regr_syy(v, v2) from aggr group by k ORDER BY ALL;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select k, regr_sxy(v, v2) from aggr group by k ORDER BY ALL;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select k, regr_intercept(v, v2) from aggr group by k ORDER BY ALL;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_avgx(v, v2) from aggr ;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select  regr_avgy(v, v2) from aggr ;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select  regr_count(v, v2) from aggr ;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_slope(v, v2) from aggr ;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_r2(v, v2) from aggr ;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select  regr_sxx(v, v2) from aggr ;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_syy(v, v2) from aggr ;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_sxy(v, v2) from aggr;"
-        },
-        {
-          "file": "test_regression.test",
-          "sql": "select regr_intercept(v, v2) from aggr;"
-        },
-        {
           "file": "test_repeat.test",
           "sql": "SELECT repeat(blob '00', 2);"
         },
@@ -1228,120 +440,12 @@
           "sql": "SELECT SWITCH(2, MAP {1: 'a', 2: 'b'}, 'c');"
         },
         {
-          "file": "test_sem.test",
-          "sql": "select sem()"
-        },
-        {
-          "file": "test_sem.test",
-          "sql": "select sem(NULL)"
-        },
-        {
-          "file": "test_sem.test",
-          "sql": "select sem(1)"
-        },
-        {
-          "file": "test_sem.test",
-          "sql": "select k, sem(v),sem(v2)  from aggr group by k ORDER BY ALL;"
-        },
-        {
-          "file": "test_sem.test",
-          "sql": "select  sem(v),sem(v2) from aggr"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness()"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(NULL)"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(1)"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness (10) from range (5)"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness (10) from range (5) where 1 == 0"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(i) from (values (-2e307), (0), (2e307)) tbl(i)"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(k), skewness(v), skewness(v2) from aggr"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(v2) from aggr group by v ORDER BY ALL"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "SELECT skewness(x) FROM (VALUES (1000000.0), (1000000.0), (1000000.001)) t(x)"
-        },
-        {
           "file": "test_split_empty_string.test",
           "sql": "SELECT count(*) FROM (SELECT regexp_split_to_table('', ''));"
         },
         {
           "file": "test_stddev.test",
-          "sql": "SELECT var_samp(1)"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select round(stddev_pop(val), 1) from stddev_test"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select round(stddev_pop(val), 1) from stddev_test  where val is not null"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select grp, sum(val), round(stddev_pop(val), 1), min(val) from stddev_test group by grp order by grp"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select grp, sum(val), round(stddev_pop(val), 1), min(val) from stddev_test where val is not null group by grp order by grp"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select round(var_samp(val), 1) from stddev_test"
-        },
-        {
-          "file": "test_stddev.test",
           "sql": "select round(variance(val), 1) from stddev_test"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select round(var_samp(val), 1) from stddev_test  where val is not null"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select grp, sum(val), round(var_samp(val), 1), min(val) from stddev_test group by grp order by grp"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select grp, sum(val), round(var_samp(val), 1), min(val) from stddev_test where val is not null group by grp order by grp"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select round(var_pop(val), 1) from stddev_test"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select round(var_pop(val), 1) from stddev_test  where val is not null"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select grp, sum(val), round(var_pop(val), 2), min(val) from stddev_test group by grp order by grp"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select grp, sum(val), round(var_pop(val), 2), min(val) from stddev_test where val is not null group by grp order by grp"
         },
         {
           "file": "test_stddev.test",
@@ -1357,23 +461,7 @@
         },
         {
           "file": "test_stddev.test",
-          "sql": "select var_samp(a) from (values (1e301), (-1e301)) tbl(a)"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select var_pop(a) from (values (1e301), (-1e301)) tbl(a)"
-        },
-        {
-          "file": "test_stddev.test",
           "sql": "select stddev(a) from (values (1.0/0.0), (2.0)) tbl(a)"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select var_samp(a) from (values (1.0/0.0), (2.0)) tbl(a)"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select var_pop(a) from (values (1.0/0.0), (2.0)) tbl(a)"
         },
         {
           "file": "test_stddev.test",
@@ -1947,199 +1035,195 @@
       ]
     },
     {
-      "feature": "parse: expected )",
-      "casesUnlocked": 43,
+      "feature": "aggregate statistics: regr family",
+      "casesUnlocked": 46,
       "files": [
-        "hash_comparison_keys.test",
-        "limit_full_outer_join.test",
-        "list_sort_typed_null.test",
-        "lttb.test",
-        "regex_replace.test",
-        "setseed_pinned_values.test",
-        "string_to_struct_cast.test",
-        "test_columns_replace_using.test",
-        "test_comparison_function_call_types.test",
-        "test_decimal_aggregate_named_argument.test",
-        "test_first_last_any_ordered.test",
-        "test_lambda_with_struct_aliases.test",
-        "test_resolve_types.test",
-        "type_constructors.test",
-        "type_literal.test",
-        "unnest_expand.test",
-        "unnest_types.test"
+        "test_regression.test"
       ],
       "cases": [
         {
-          "file": "hash_comparison_keys.test",
-          "sql": "CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x')),  (2, [1.00::DECIMAL(5,2)::VARIANT, NULL], {'a': 1::BIGINT::VARIANT, 'b': [2.0::DECIMAL(3,1)::VARIANT]}, (1::BIGNUM::VARIANT, 'x')),  (3, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (4, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (5, NULL, NULL, NULL),  (6, NULL, NULL, NULL) ) t(id, l, s, r);"
+          "file": "test_regression.test",
+          "sql": "select regr_avgx(NULL,NULL)"
         },
         {
-          "file": "limit_full_outer_join.test",
-          "sql": "SELECT COUNT(*) FROM (SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k LIMIT 2) tbl"
+          "file": "test_regression.test",
+          "sql": "select regr_avgx(1,1)"
         },
         {
-          "file": "list_sort_typed_null.test",
-          "sql": "SELECT list_transform(list_filter(list_sort(NULL::INT[]), lambda x: x > i), lambda x: x + 1) FROM t;"
+          "file": "test_regression.test",
+          "sql": "select regr_avgx()"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i))"
+          "file": "test_regression.test",
+          "sql": "select regr_avgy()"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x) FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i))"
+          "file": "test_regression.test",
+          "sql": "select regr_avgy(NULL,NULL)"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT p.x, p.y FROM (SELECT UNNEST(lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x)) AS p       FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i)))"
+          "file": "test_regression.test",
+          "sql": "select regr_avgy(1,1)"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT len(l), l[1], l[len(l)] FROM (SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) AS l       FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(100) t(i)))"
+          "file": "test_regression.test",
+          "sql": "select regr_slope()"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 100 ORDER BY x) FROM (SELECT i AS x, i::DOUBLE AS y FROM range(4) t(i))"
+          "file": "test_regression.test",
+          "sql": "select regr_slope(NULL,NULL)"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 2 ORDER BY x) FROM (SELECT i AS x, i::DOUBLE AS y FROM range(10) t(i))"
+          "file": "test_regression.test",
+          "sql": "select regr_slope(1,1)"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT len(lttb(x::DOUBLE, y, 5 ORDER BY x)) FROM (SELECT i AS x, CASE WHEN i % 2 = 0 THEN NULL ELSE i::DOUBLE END AS y FROM range(20) t(i))"
+          "file": "test_regression.test",
+          "sql": "select regr_r2()"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) FROM range(0) t(x), (SELECT 1.0 y) WHERE false"
+          "file": "test_regression.test",
+          "sql": "select regr_r2(NULL,NULL)"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, NULL::DOUBLE, 5 ORDER BY x) FROM range(10) t(x)"
+          "file": "test_regression.test",
+          "sql": "select regr_r2(1,1)"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT g, len(lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x)) AS l FROM (SELECT i % 3 AS g, i AS x, (i * 2)::DOUBLE AS y FROM range(20) t(i)) GROUP BY g ORDER BY g"
+          "file": "test_regression.test",
+          "sql": "select regr_r2(0, 1e230*i) from range(5) tbl(i);"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT g, len(l), l[1].x, l[len(l)].x FROM (     SELECT g, lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x) AS l     FROM (SELECT CASE WHEN i < 100 THEN 0 WHEN i < 110 THEN 1 ELSE 2 END AS g,                  i AS x, (i * i) AS y FROM range(115) t(i))     GROUP BY g ) ORDER BY g"
+          "file": "test_regression.test",
+          "sql": "select regr_r2(1e230*i, i) from range(5) tbl(i);"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT g, len(lttb(x::DOUBLE, y, 4 ORDER BY x)) FROM (SELECT CASE WHEN i < 100 THEN 0 WHEN i < 110 THEN 1 ELSE 2 END AS g,              i AS x, CASE WHEN i % 3 = 0 THEN NULL ELSE (i % 7)::DOUBLE END AS y FROM range(115) t(i)) GROUP BY g ORDER BY g"
+          "file": "test_regression.test",
+          "sql": "select regr_r2(1e230*i, 0) from range(5) tbl(i);"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT len(lttb(ts, v, 4 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, (i % 7)::DOUBLE AS v FROM range(50) t(i))"
+          "file": "test_regression.test",
+          "sql": "select regr_r2(0, i) from range(5) tbl(i);"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT len(lttb(ts::TIMESTAMP_S, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_MS, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_NS, v, 3 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, i::DOUBLE AS v FROM range(20) t(i))"
+          "file": "test_regression.test",
+          "sql": "select regr_sxx()"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(ts, v, 3 ORDER BY ts) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) DAY AS ts, (i * i)::DOUBLE AS v FROM range(5) t(i))"
+          "file": "test_regression.test",
+          "sql": "select regr_sxx(0, 2e230*i) from range(5) tbl(i)"
         },
         {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(ts, y, 3 ORDER BY ts) FROM (     VALUES         (TIMESTAMPTZ '2020-01-01 00:00:00+00', 0::DOUBLE),         (TIMESTAMPTZ '2020-01-01 01:00:00+00', 1::DOUBLE),         (TIMESTAMPTZ '2020-01-01 02:00:00+00', 2::DOUBLE),         (TIMESTAMPTZ '2020-01-01 03:00:00+00', 3::DOUBLE),         (TIMESTAMPTZ '2020-01-01 04:00:00+00', 4::DOUBLE) ) t(ts, y);"
+          "file": "test_regression.test",
+          "sql": "select regr_sxx(2e230*i, 0) from range(5) tbl(i)"
         },
         {
-          "file": "regex_replace.test",
-          "sql": "SELECT COUNT(*) FROM (SELECT E'https://www.example.com/path\\nsecond-line') t1(a)   JOIN (SELECT regexp_replace(E'https://www.example.com/path\\nsecond-line',                               '^https?://(?:www\\.)?([^/]+)/.*$', '\\1')) t2(a) USING (a);"
+          "file": "test_regression.test",
+          "sql": "select regr_sxx(NULL,NULL)"
         },
         {
-          "file": "regex_replace.test",
-          "sql": "SELECT regexp_replace(E'https://www.example.com/path\\nsecond-line',                       '^https?://(?:www\\.)?([^/]+)/.*$', '\\1', 's');"
+          "file": "test_regression.test",
+          "sql": "select regr_sxx(1,1)"
         },
         {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
+          "file": "test_regression.test",
+          "sql": "select regr_syy()"
         },
         {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
+          "file": "test_regression.test",
+          "sql": "select regr_syy(NULL,NULL)"
         },
         {
-          "file": "string_to_struct_cast.test",
-          "sql": "INSERT INTO tbl1 (VALUES ('{a:1, b:3}'));"
+          "file": "test_regression.test",
+          "sql": "select regr_syy(1,1)"
         },
         {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT * EXCLUDE (i1.i, i2.i) FROM integers i1 JOIN integers i2 USING (i)"
+          "file": "test_regression.test",
+          "sql": "select regr_sxy()"
         },
         {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT \"=\"('a' COLLATE nocase, 'A'), \"=\"(x, 'b') FROM (SELECT 'b'::ENUM('a','b') x)"
+          "file": "test_regression.test",
+          "sql": "select regr_sxy(NULL,NULL)"
         },
         {
-          "file": "test_decimal_aggregate_named_argument.test",
-          "sql": "SELECT avg(x := 1), avg(x := i), sum(arg := 1) FROM range(3) t(i)"
+          "file": "test_regression.test",
+          "sql": "select regr_sxy(1,1)"
         },
         {
-          "file": "test_decimal_aggregate_named_argument.test",
-          "sql": "SELECT avg(x := 1::TINYINT), avg(x := 1::UBIGINT), sum(arg := i::HUGEINT) FROM range(3) t(i)"
+          "file": "test_regression.test",
+          "sql": "select regr_intercept()"
         },
         {
-          "file": "test_decimal_aggregate_named_argument.test",
-          "sql": "SELECT avg(x := 1.5::DECIMAL(4,1)), sum(arg := 2.5), avg(i), sum(i) FROM range(3) t(i)"
+          "file": "test_regression.test",
+          "sql": "select regr_intercept(NULL,NULL)"
         },
         {
-          "file": "test_first_last_any_ordered.test",
-          "sql": "SELECT ANY_VALUE(i ORDER BY grp NULLS FIRST) FROM integers"
+          "file": "test_regression.test",
+          "sql": "select regr_intercept(1,1)"
         },
         {
-          "file": "test_first_last_any_ordered.test",
-          "sql": "SELECT ANY_VALUE(i ORDER BY grp NULLS LAST) FROM integers"
+          "file": "test_regression.test",
+          "sql": "select k, regr_avgx(v, v2) from aggr group by k ORDER BY ALL;"
         },
         {
-          "file": "test_first_last_any_ordered.test",
-          "sql": "SELECT ANY_VALUE(i ORDER BY grp DESC NULLS FIRST) FROM integers"
+          "file": "test_regression.test",
+          "sql": "select k, regr_avgy(v, v2) from aggr group by k ORDER BY ALL;"
         },
         {
-          "file": "test_first_last_any_ordered.test",
-          "sql": "SELECT ANY_VALUE(i ORDER BY grp DESC NULLS LAST) FROM integers"
+          "file": "test_regression.test",
+          "sql": "select k, regr_slope(v, v2) from aggr group by k ORDER BY ALL;"
         },
         {
-          "file": "test_lambda_with_struct_aliases.test",
-          "sql": "SELECT list_transform([10], lambda x: sum(1) + {'title': x}.title)"
+          "file": "test_regression.test",
+          "sql": "select k, regr_r2(v, v2) from aggr group by k ORDER BY ALL;"
         },
         {
-          "file": "test_resolve_types.test",
-          "sql": "SELECT list_filter(NULL, lambda x: x > 1), list_transform(NULL, lambda x: x + 1);"
+          "file": "test_regression.test",
+          "sql": "select k, regr_sxx(v, v2) from aggr group by k ORDER BY ALL;"
         },
         {
-          "file": "type_constructors.test",
-          "sql": "SELECT typeof(NULL::VARCHAR), typeof(NULL::VARCHAR(10));"
+          "file": "test_regression.test",
+          "sql": "select k, regr_syy(v, v2) from aggr group by k ORDER BY ALL;"
         },
         {
-          "file": "type_literal.test",
-          "sql": "SELECT typeof(DECIMAL(4,2) '1.23'), DECIMAL(4,2) '1.23', typeof(STRUCT(a INTEGER) '{\"a\": 42}');"
+          "file": "test_regression.test",
+          "sql": "select k, regr_sxy(v, v2) from aggr group by k ORDER BY ALL;"
         },
         {
-          "file": "type_literal.test",
-          "sql": "SELECT typeof(CHARACTER VARYING 'text');"
+          "file": "test_regression.test",
+          "sql": "select k, regr_intercept(v, v2) from aggr group by k ORDER BY ALL;"
         },
         {
-          "file": "type_literal.test",
-          "sql": "SELECT typeof(NATIONAL CHARACTER 'x');"
+          "file": "test_regression.test",
+          "sql": "select regr_avgx(v, v2) from aggr ;"
         },
         {
-          "file": "type_literal.test",
-          "sql": "SELECT typeof(NUMERIC(10, 2) '5.5');"
+          "file": "test_regression.test",
+          "sql": "select  regr_avgy(v, v2) from aggr ;"
         },
         {
-          "file": "type_literal.test",
-          "sql": "SELECT typeof(VARCHAR(5) '12345');"
+          "file": "test_regression.test",
+          "sql": "select regr_slope(v, v2) from aggr ;"
         },
         {
-          "file": "unnest_expand.test",
-          "sql": "INSERT INTO tbl2 VALUES (('a', ['sunny', 'vibrant', 'day']));"
+          "file": "test_regression.test",
+          "sql": "select regr_r2(v, v2) from aggr ;"
         },
         {
-          "file": "unnest_types.test",
-          "sql": "create table a as select list(interval (i) years) AS l from range(1, 6, 1) t1(i)"
+          "file": "test_regression.test",
+          "sql": "select  regr_sxx(v, v2) from aggr ;"
+        },
+        {
+          "file": "test_regression.test",
+          "sql": "select regr_syy(v, v2) from aggr ;"
+        },
+        {
+          "file": "test_regression.test",
+          "sql": "select regr_sxy(v, v2) from aggr;"
+        },
+        {
+          "file": "test_regression.test",
+          "sql": "select regr_intercept(v, v2) from aggr;"
         }
       ]
     },
@@ -2313,6 +1397,186 @@
         {
           "file": "test_jaro_winkler.test",
           "sql": "SELECT jaro_similarity(NULL, other) FROM (VALUES ('duck'), ('db')) strings(other);"
+        }
+      ]
+    },
+    {
+      "feature": "parse: expected )",
+      "casesUnlocked": 39,
+      "files": [
+        "hash_comparison_keys.test",
+        "limit_full_outer_join.test",
+        "list_sort_typed_null.test",
+        "lttb.test",
+        "regex_replace.test",
+        "setseed_pinned_values.test",
+        "string_to_struct_cast.test",
+        "test_columns_replace_using.test",
+        "test_comparison_function_call_types.test",
+        "test_decimal_aggregate_named_argument.test",
+        "test_lambda_with_struct_aliases.test",
+        "test_resolve_types.test",
+        "type_constructors.test",
+        "type_literal.test",
+        "unnest_expand.test",
+        "unnest_types.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x')),  (2, [1.00::DECIMAL(5,2)::VARIANT, NULL], {'a': 1::BIGINT::VARIANT, 'b': [2.0::DECIMAL(3,1)::VARIANT]}, (1::BIGNUM::VARIANT, 'x')),  (3, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (4, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (5, NULL, NULL, NULL),  (6, NULL, NULL, NULL) ) t(id, l, s, r);"
+        },
+        {
+          "file": "limit_full_outer_join.test",
+          "sql": "SELECT COUNT(*) FROM (SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k LIMIT 2) tbl"
+        },
+        {
+          "file": "list_sort_typed_null.test",
+          "sql": "SELECT list_transform(list_filter(list_sort(NULL::INT[]), lambda x: x > i), lambda x: x + 1) FROM t;"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x) FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT p.x, p.y FROM (SELECT UNNEST(lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x)) AS p       FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i)))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT len(l), l[1], l[len(l)] FROM (SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) AS l       FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(100) t(i)))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 100 ORDER BY x) FROM (SELECT i AS x, i::DOUBLE AS y FROM range(4) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 2 ORDER BY x) FROM (SELECT i AS x, i::DOUBLE AS y FROM range(10) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT len(lttb(x::DOUBLE, y, 5 ORDER BY x)) FROM (SELECT i AS x, CASE WHEN i % 2 = 0 THEN NULL ELSE i::DOUBLE END AS y FROM range(20) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) FROM range(0) t(x), (SELECT 1.0 y) WHERE false"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(x::DOUBLE, NULL::DOUBLE, 5 ORDER BY x) FROM range(10) t(x)"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT g, len(lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x)) AS l FROM (SELECT i % 3 AS g, i AS x, (i * 2)::DOUBLE AS y FROM range(20) t(i)) GROUP BY g ORDER BY g"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT g, len(l), l[1].x, l[len(l)].x FROM (     SELECT g, lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x) AS l     FROM (SELECT CASE WHEN i < 100 THEN 0 WHEN i < 110 THEN 1 ELSE 2 END AS g,                  i AS x, (i * i) AS y FROM range(115) t(i))     GROUP BY g ) ORDER BY g"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT g, len(lttb(x::DOUBLE, y, 4 ORDER BY x)) FROM (SELECT CASE WHEN i < 100 THEN 0 WHEN i < 110 THEN 1 ELSE 2 END AS g,              i AS x, CASE WHEN i % 3 = 0 THEN NULL ELSE (i % 7)::DOUBLE END AS y FROM range(115) t(i)) GROUP BY g ORDER BY g"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT len(lttb(ts, v, 4 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, (i % 7)::DOUBLE AS v FROM range(50) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT len(lttb(ts::TIMESTAMP_S, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_MS, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_NS, v, 3 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, i::DOUBLE AS v FROM range(20) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(ts, v, 3 ORDER BY ts) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) DAY AS ts, (i * i)::DOUBLE AS v FROM range(5) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(ts, y, 3 ORDER BY ts) FROM (     VALUES         (TIMESTAMPTZ '2020-01-01 00:00:00+00', 0::DOUBLE),         (TIMESTAMPTZ '2020-01-01 01:00:00+00', 1::DOUBLE),         (TIMESTAMPTZ '2020-01-01 02:00:00+00', 2::DOUBLE),         (TIMESTAMPTZ '2020-01-01 03:00:00+00', 3::DOUBLE),         (TIMESTAMPTZ '2020-01-01 04:00:00+00', 4::DOUBLE) ) t(ts, y);"
+        },
+        {
+          "file": "regex_replace.test",
+          "sql": "SELECT COUNT(*) FROM (SELECT E'https://www.example.com/path\\nsecond-line') t1(a)   JOIN (SELECT regexp_replace(E'https://www.example.com/path\\nsecond-line',                               '^https?://(?:www\\.)?([^/]+)/.*$', '\\1')) t2(a) USING (a);"
+        },
+        {
+          "file": "regex_replace.test",
+          "sql": "SELECT regexp_replace(E'https://www.example.com/path\\nsecond-line',                       '^https?://(?:www\\.)?([^/]+)/.*$', '\\1', 's');"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
+        },
+        {
+          "file": "string_to_struct_cast.test",
+          "sql": "INSERT INTO tbl1 (VALUES ('{a:1, b:3}'));"
+        },
+        {
+          "file": "test_columns_replace_using.test",
+          "sql": "SELECT * EXCLUDE (i1.i, i2.i) FROM integers i1 JOIN integers i2 USING (i)"
+        },
+        {
+          "file": "test_comparison_function_call_types.test",
+          "sql": "SELECT \"=\"('a' COLLATE nocase, 'A'), \"=\"(x, 'b') FROM (SELECT 'b'::ENUM('a','b') x)"
+        },
+        {
+          "file": "test_decimal_aggregate_named_argument.test",
+          "sql": "SELECT avg(x := 1), avg(x := i), sum(arg := 1) FROM range(3) t(i)"
+        },
+        {
+          "file": "test_decimal_aggregate_named_argument.test",
+          "sql": "SELECT avg(x := 1::TINYINT), avg(x := 1::UBIGINT), sum(arg := i::HUGEINT) FROM range(3) t(i)"
+        },
+        {
+          "file": "test_decimal_aggregate_named_argument.test",
+          "sql": "SELECT avg(x := 1.5::DECIMAL(4,1)), sum(arg := 2.5), avg(i), sum(i) FROM range(3) t(i)"
+        },
+        {
+          "file": "test_lambda_with_struct_aliases.test",
+          "sql": "SELECT list_transform([10], lambda x: sum(1) + {'title': x}.title)"
+        },
+        {
+          "file": "test_resolve_types.test",
+          "sql": "SELECT list_filter(NULL, lambda x: x > 1), list_transform(NULL, lambda x: x + 1);"
+        },
+        {
+          "file": "type_constructors.test",
+          "sql": "SELECT typeof(NULL::VARCHAR), typeof(NULL::VARCHAR(10));"
+        },
+        {
+          "file": "type_literal.test",
+          "sql": "SELECT typeof(DECIMAL(4,2) '1.23'), DECIMAL(4,2) '1.23', typeof(STRUCT(a INTEGER) '{\"a\": 42}');"
+        },
+        {
+          "file": "type_literal.test",
+          "sql": "SELECT typeof(CHARACTER VARYING 'text');"
+        },
+        {
+          "file": "type_literal.test",
+          "sql": "SELECT typeof(NATIONAL CHARACTER 'x');"
+        },
+        {
+          "file": "type_literal.test",
+          "sql": "SELECT typeof(NUMERIC(10, 2) '5.5');"
+        },
+        {
+          "file": "type_literal.test",
+          "sql": "SELECT typeof(VARCHAR(5) '12345');"
+        },
+        {
+          "file": "unnest_expand.test",
+          "sql": "INSERT INTO tbl2 VALUES (('a', ['sunny', 'vibrant', 'day']));"
+        },
+        {
+          "file": "unnest_types.test",
+          "sql": "create table a as select list(interval (i) years) AS l from range(1, 6, 1) t1(i)"
         }
       ]
     },
@@ -2692,116 +1956,6 @@
       ]
     },
     {
-      "feature": "scalar function: flatten",
-      "casesUnlocked": 25,
-      "files": [
-        "array_flatten.test",
-        "flatten.test"
-      ],
-      "cases": [
-        {
-          "file": "array_flatten.test",
-          "sql": "select flatten(['a', 'b', 'c']::varchar[3]);"
-        },
-        {
-          "file": "array_flatten.test",
-          "sql": "select flatten([['a'], ['b'], ['c']]::varchar[1][3]);"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten([[1, 2, 3, 4]])"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten([[1, 2], [3, 4]])"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten(1)"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten([[], []])"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten([[1, 2], [], [3, 4]])"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten([[1, 2], []])"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten([[], [1, 2]])"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten(NULL)"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten([NULL])"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten([[NULL]])"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten([NULL, [1], [2, 3], NULL, [4, NULL], [NULL, NULL]])"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten([[[1, 2], [3, 4]], [[5,6], [7, 8]]])"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten(flatten(flatten([[[[1], [2]], [[3], [4]]], [[[5], [6]], [[7], [8]]]])))"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten([[[1, 2], [3, 4]], [], [[5, 6], [7, 8]]]);"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten([[[1, 2], [3, 4]], [[]], [[5, 6], [7, 8]]]);"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten([[[]], [[]]])"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT flatten(flatten([[[]], [[]]]))"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT i, flatten(j) FROM nested_lists"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT i, flatten(j) FROM nested_lists WHERE i % 2 != 0"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "SELECT i, flatten([[1, 2], [3, 4]]) FROM nested_lists"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "select flatten(42);"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "select flatten([1, 2]);"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "select flatten(NULL);"
-        }
-      ]
-    },
-    {
       "feature": "CAST to DECIMAL from this type",
       "casesUnlocked": 24,
       "files": [
@@ -2999,6 +2153,96 @@
         {
           "file": "try_cast_union_impossible.test",
           "sql": "SELECT CAST(union_value(a:=1) AS UNION(b INT));"
+        }
+      ]
+    },
+    {
+      "feature": "aggregate statistics: kurtosis/skewness",
+      "casesUnlocked": 20,
+      "files": [
+        "test_kurtosis.test",
+        "test_skewness.test"
+      ],
+      "cases": [
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis()"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(NULL)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(1)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(i) from (values (0), (0), (0), (0), (0), (0)) tbl(i)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(i) from (values (2e304), (2e305), (2e306), (2e307)) tbl(i)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(10) from range (5)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(10) from range (5) where 1 == 0"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(k), kurtosis(v), kurtosis(v2) from aggr;"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis_pop(k), kurtosis_pop(v), kurtosis_pop(v2) from aggr;"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select  kurtosis(v2) from aggr group by v ORDER BY ALL;"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "SELECT kurtosis(x), kurtosis_pop(x) FROM (VALUES (1000000.0), (1000000.0), (1000000.0), (1000000.001)) t(x)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness()"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(NULL)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(1)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness (10) from range (5)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness (10) from range (5) where 1 == 0"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(i) from (values (-2e307), (0), (2e307)) tbl(i)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(k), skewness(v), skewness(v2) from aggr"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(v2) from aggr group by v ORDER BY ALL"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "SELECT skewness(x) FROM (VALUES (1000000.0), (1000000.0), (1000000.001)) t(x)"
         }
       ]
     },
@@ -3329,6 +2573,78 @@
       ]
     },
     {
+      "feature": "first/last without ORDER BY",
+      "casesUnlocked": 15,
+      "files": [
+        "decimal_aggregates.test",
+        "first_last_alloc_reuse.test",
+        "test_hugeint_aggregates.test",
+        "test_last_noninlined.test"
+      ],
+      "cases": [
+        {
+          "file": "decimal_aggregates.test",
+          "sql": "SELECT FIRST(NULL::DECIMAL),        FIRST('0.1'::DECIMAL(4,1))::VARCHAR,        FIRST('4938245.1'::DECIMAL(9,1))::VARCHAR,        FIRST('45672564564938245.1'::DECIMAL(18,1))::VARCHAR,        FIRST('4567645908450368043562342564564938245.1'::DECIMAL(38,1))::VARCHAR"
+        },
+        {
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT length(last(s)) FROM t;"
+        },
+        {
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT length(first(s)) FROM t;"
+        },
+        {
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT length(last(s)) FROM (SELECT repeat('y', CASE WHEN i % 2 = 0 THEN 50000 ELSE 10 END) AS s FROM range(41) t(i));"
+        },
+        {
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT length(last(s)) FROM (SELECT repeat('y', CASE WHEN i % 2 = 0 THEN 50000 ELSE 10 END) AS s FROM range(40) t(i));"
+        },
+        {
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT g, length(first(s)), length(last(s)) FROM (SELECT i % 3 AS g, repeat('z', 1000 + i) AS s FROM range(30) t(i)) GROUP BY g ORDER BY g;"
+        },
+        {
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT first(s), last(s), any_value(s) FROM (VALUES ('abc'), ('de')) t(s);"
+        },
+        {
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT last(b)::VARCHAR FROM (VALUES ('\\xAA\\xBB'::BLOB)) t(b);"
+        },
+        {
+          "file": "first_last_alloc_reuse.test",
+          "sql": "SELECT first(s), last(s), any_value(s) FROM (VALUES (NULL), ('a')) t(s);"
+        },
+        {
+          "file": "test_hugeint_aggregates.test",
+          "sql": "SELECT MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints;"
+        },
+        {
+          "file": "test_hugeint_aggregates.test",
+          "sql": "SELECT g, MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints GROUP BY g ORDER BY 1;"
+        },
+        {
+          "file": "test_last_noninlined.test",
+          "sql": "SELECT LAST(b) FROM tbl WHERE a=2"
+        },
+        {
+          "file": "test_last_noninlined.test",
+          "sql": "SELECT LAST(b) FROM tbl WHERE a=1"
+        },
+        {
+          "file": "test_last_noninlined.test",
+          "sql": "SELECT LAST(b) FROM tbl WHERE a=1 GROUP BY a"
+        },
+        {
+          "file": "test_last_noninlined.test",
+          "sql": "SELECT a, LAST(b) FROM tbl GROUP BY a ORDER BY a"
+        }
+      ]
+    },
+    {
       "feature": "INTERVAL arithmetic and comparison",
       "casesUnlocked": 15,
       "files": [
@@ -3530,66 +2846,63 @@
       ]
     },
     {
-      "feature": "first/last without ORDER BY",
+      "feature": "aggregate statistics: var_pop/var_samp",
       "casesUnlocked": 13,
       "files": [
-        "decimal_aggregates.test",
-        "first_last_alloc_reuse.test",
-        "test_hugeint_aggregates.test",
-        "test_last_noninlined.test"
+        "test_stddev.test"
       ],
       "cases": [
         {
-          "file": "decimal_aggregates.test",
-          "sql": "SELECT FIRST(NULL::DECIMAL),        FIRST('0.1'::DECIMAL(4,1))::VARCHAR,        FIRST('4938245.1'::DECIMAL(9,1))::VARCHAR,        FIRST('45672564564938245.1'::DECIMAL(18,1))::VARCHAR,        FIRST('4567645908450368043562342564564938245.1'::DECIMAL(38,1))::VARCHAR"
+          "file": "test_stddev.test",
+          "sql": "SELECT var_samp(1)"
         },
         {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT length(last(s)) FROM t;"
+          "file": "test_stddev.test",
+          "sql": "select round(var_samp(val), 1) from stddev_test"
         },
         {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT length(first(s)) FROM t;"
+          "file": "test_stddev.test",
+          "sql": "select round(var_samp(val), 1) from stddev_test  where val is not null"
         },
         {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT length(last(s)) FROM (SELECT repeat('y', CASE WHEN i % 2 = 0 THEN 50000 ELSE 10 END) AS s FROM range(41) t(i));"
+          "file": "test_stddev.test",
+          "sql": "select grp, sum(val), round(var_samp(val), 1), min(val) from stddev_test group by grp order by grp"
         },
         {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT length(last(s)) FROM (SELECT repeat('y', CASE WHEN i % 2 = 0 THEN 50000 ELSE 10 END) AS s FROM range(40) t(i));"
+          "file": "test_stddev.test",
+          "sql": "select grp, sum(val), round(var_samp(val), 1), min(val) from stddev_test where val is not null group by grp order by grp"
         },
         {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT g, length(first(s)), length(last(s)) FROM (SELECT i % 3 AS g, repeat('z', 1000 + i) AS s FROM range(30) t(i)) GROUP BY g ORDER BY g;"
+          "file": "test_stddev.test",
+          "sql": "select round(var_pop(val), 1) from stddev_test"
         },
         {
-          "file": "first_last_alloc_reuse.test",
-          "sql": "SELECT last(b)::VARCHAR FROM (VALUES ('\\xAA\\xBB'::BLOB)) t(b);"
+          "file": "test_stddev.test",
+          "sql": "select round(var_pop(val), 1) from stddev_test  where val is not null"
         },
         {
-          "file": "test_hugeint_aggregates.test",
-          "sql": "SELECT MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints;"
+          "file": "test_stddev.test",
+          "sql": "select grp, sum(val), round(var_pop(val), 2), min(val) from stddev_test group by grp order by grp"
         },
         {
-          "file": "test_hugeint_aggregates.test",
-          "sql": "SELECT g, MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints GROUP BY g ORDER BY 1;"
+          "file": "test_stddev.test",
+          "sql": "select grp, sum(val), round(var_pop(val), 2), min(val) from stddev_test where val is not null group by grp order by grp"
         },
         {
-          "file": "test_last_noninlined.test",
-          "sql": "SELECT LAST(b) FROM tbl WHERE a=2"
+          "file": "test_stddev.test",
+          "sql": "select var_samp(a) from (values (1e301), (-1e301)) tbl(a)"
         },
         {
-          "file": "test_last_noninlined.test",
-          "sql": "SELECT LAST(b) FROM tbl WHERE a=1"
+          "file": "test_stddev.test",
+          "sql": "select var_pop(a) from (values (1e301), (-1e301)) tbl(a)"
         },
         {
-          "file": "test_last_noninlined.test",
-          "sql": "SELECT LAST(b) FROM tbl WHERE a=1 GROUP BY a"
+          "file": "test_stddev.test",
+          "sql": "select var_samp(a) from (values (1.0/0.0), (2.0)) tbl(a)"
         },
         {
-          "file": "test_last_noninlined.test",
-          "sql": "SELECT a, LAST(b) FROM tbl GROUP BY a ORDER BY a"
+          "file": "test_stddev.test",
+          "sql": "select var_pop(a) from (values (1.0/0.0), (2.0)) tbl(a)"
         }
       ]
     },
@@ -3984,6 +3297,43 @@
       ]
     },
     {
+      "feature": "aggregate statistics: corr",
+      "casesUnlocked": 7,
+      "files": [
+        "test_corr.test"
+      ],
+      "cases": [
+        {
+          "file": "test_corr.test",
+          "sql": "select corr()"
+        },
+        {
+          "file": "test_corr.test",
+          "sql": "select corr(NULL,NULL)"
+        },
+        {
+          "file": "test_corr.test",
+          "sql": "select corr(1,1)"
+        },
+        {
+          "file": "test_corr.test",
+          "sql": "select k, corr(v, v2) from aggr group by k ORDER BY ALL;"
+        },
+        {
+          "file": "test_corr.test",
+          "sql": "select  corr(v, v2) from aggr"
+        },
+        {
+          "file": "test_corr.test",
+          "sql": "SELECT corr(a,b) FROM (values (1e301, 0), (-1e301, 0)) tbl(a,b);"
+        },
+        {
+          "file": "test_corr.test",
+          "sql": "SELECT corr(b,a) FROM (values (1e301, 0), (-1e301, 0)) tbl(a,b);"
+        }
+      ]
+    },
+    {
       "feature": "parenthesised FROM source",
       "casesUnlocked": 7,
       "files": [
@@ -4239,6 +3589,68 @@
       ]
     },
     {
+      "feature": "aggregate statistics: sem",
+      "casesUnlocked": 5,
+      "files": [
+        "test_sem.test"
+      ],
+      "cases": [
+        {
+          "file": "test_sem.test",
+          "sql": "select sem()"
+        },
+        {
+          "file": "test_sem.test",
+          "sql": "select sem(NULL)"
+        },
+        {
+          "file": "test_sem.test",
+          "sql": "select sem(1)"
+        },
+        {
+          "file": "test_sem.test",
+          "sql": "select k, sem(v),sem(v2)  from aggr group by k ORDER BY ALL;"
+        },
+        {
+          "file": "test_sem.test",
+          "sql": "select  sem(v),sem(v2) from aggr"
+        }
+      ]
+    },
+    {
+      "feature": "CREATE TYPE (ENUM and other user-defined types)",
+      "casesUnlocked": 5,
+      "files": [
+        "cast_error_logical_types.test",
+        "list_unique.test",
+        "list_where.test",
+        "list_zip.test",
+        "type_constructors.test"
+      ],
+      "cases": [
+        {
+          "file": "cast_error_logical_types.test",
+          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy');"
+        },
+        {
+          "file": "list_unique.test",
+          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
+        },
+        {
+          "file": "list_zip.test",
+          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
+        },
+        {
+          "file": "type_constructors.test",
+          "sql": "CREATE TYPE no_modifiers AS INTEGER;"
+        }
+      ]
+    },
+    {
       "feature": "operator: list distance (<-> and <=>)",
       "casesUnlocked": 5,
       "files": [
@@ -4294,34 +3706,6 @@
         {
           "file": "test_interval_comparison.test",
           "sql": "SELECT INTERVAL '1' YEAR = INTERVAL '12' MONTH"
-        }
-      ]
-    },
-    {
-      "feature": "CREATE TYPE (ENUM and other user-defined types)",
-      "casesUnlocked": 4,
-      "files": [
-        "cast_error_logical_types.test",
-        "list_unique.test",
-        "list_where.test",
-        "type_constructors.test"
-      ],
-      "cases": [
-        {
-          "file": "cast_error_logical_types.test",
-          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy');"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
-        },
-        {
-          "file": "type_constructors.test",
-          "sql": "CREATE TYPE no_modifiers AS INTEGER;"
         }
       ]
     },
@@ -4526,29 +3910,6 @@
         {
           "file": "test_skewness.test",
           "sql": "CREATE TABLE skew_groups AS SELECT n % 8 AS g,        (CASE WHEN n % 8 < 4 THEN 123456.78 ELSE 123456.78 + ((n * 7919) % 13) * ((n * 7919) % 13) END)::DOUBLE AS x FROM range(200000) r(n);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected keyword 'DISTINCT' where an expression was expected",
-      "casesUnlocked": 3,
-      "files": [
-        "test_bit_and.test",
-        "test_bit_or.test",
-        "test_bit_xor.test"
-      ],
-      "cases": [
-        {
-          "file": "test_bit_and.test",
-          "sql": "SELECT BIT_AND(i), BIT_AND(1), BIT_AND(DISTINCT i), BIT_AND(NULL) FROM integers"
-        },
-        {
-          "file": "test_bit_or.test",
-          "sql": "SELECT BIT_OR(i), BIT_OR(1), BIT_OR(DISTINCT i), BIT_OR(NULL) FROM integers"
-        },
-        {
-          "file": "test_bit_xor.test",
-          "sql": "SELECT BIT_XOR(i), BIT_XOR(1), BIT_XOR(DISTINCT i), BIT_XOR(NULL) FROM integers"
         }
       ]
     },
@@ -4799,6 +4160,19 @@
       ]
     },
     {
+      "feature": "a two-argument aggregate as a window function",
+      "casesUnlocked": 1,
+      "files": [
+        "test_regression.test"
+      ],
+      "cases": [
+        {
+          "file": "test_regression.test",
+          "sql": "select  regr_count(v, v2) over (partition by k)     from aggr;"
+        }
+      ]
+    },
+    {
       "feature": "a window function in this position",
       "casesUnlocked": 1,
       "files": [
@@ -4890,7 +4264,7 @@
       ]
     },
     {
-      "feature": "parse: expected BY",
+      "feature": "parse: expected an expression",
       "casesUnlocked": 1,
       "files": [
         "test_ordered_aggregates.test"
@@ -5276,19 +4650,6 @@
         {
           "file": "test_regression.test",
           "sql": "select  regr_avgy(v, v2) over (partition by k)     from aggr;"
-        }
-      ]
-    },
-    {
-      "feature": "window function regr_count",
-      "casesUnlocked": 1,
-      "files": [
-        "test_regression.test"
-      ],
-      "cases": [
-        {
-          "file": "test_regression.test",
-          "sql": "select  regr_count(v, v2) over (partition by k)     from aggr;"
         }
       ]
     },
