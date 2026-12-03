@@ -2470,6 +2470,17 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "avg" => Some(AggFunc::Avg)
     "list" => Some(AggFunc::List)
     "stddev_samp" => Some(AggFunc::StddevSamp)
+    // BIT_AND/BIT_OR/BIT_XOR are ordinary one-argument bitwise aggregates over integers.
+    "bit_and" => Some(AggFunc::BitwiseAnd)
+    "bit_or" => Some(AggFunc::BitwiseOr)
+    "bit_xor" => Some(AggFunc::BitwiseXor)
+    "stddev_pop" => Some(AggFunc::StddevPop)
+    "decimal_average" => Some(AggFunc::DecimalAverage)
+    "any_value" => Some(AggFunc::AnyValue)
+    "mode" => Some(AggFunc::Mode)
+    "fsum" | "kahan_sum" | "sumkahan" => Some(AggFunc::Fsum)
+    "favg" => Some(AggFunc::Favg)
+    "product" => Some(AggFunc::Product)
     // FIRST/LAST are DuckDB's order-sensitive aggregates. They parse here and the binder
     // requires (and honours) the aggregate's own ORDER BY; see AggFunc::First.
     "first" => Some(AggFunc::First)
@@ -2488,6 +2499,9 @@ fn two_argument_aggregate_from_keyword(word : String) -> AggFunc? {
     // count rule.
     "arg_max" | "max_by" => Some(AggFunc::ArgMax)
     "arg_min" | "min_by" => Some(AggFunc::ArgMin)
+    "covar_pop" => Some(AggFunc::CovarPop)
+    "covar_samp" => Some(AggFunc::CovarSamp)
+    "regr_count" => Some(AggFunc::RegrCount)
     _ => None
   }
 }
@@ -3225,7 +3239,7 @@ fn parse_two_argument_aggregate(p : Parser, func : AggFunc) -> Expr {
   if distinct {
     p.fail(
       EngineError::NotSupported(
-        feature="DISTINCT with arg_max/arg_min",
+        feature="DISTINCT with a two-argument aggregate",
         detail="the two-argument form has no defined DISTINCT semantics here",
       ),
     )
@@ -3239,7 +3253,20 @@ fn parse_two_argument_aggregate(p : Parser, func : AggFunc) -> Expr {
   if p.at_kind(Comma) {
     func = match func {
       AggFunc::ArgMax => AggFunc::ArgMaxN(parse_aggregate_count(p, "arg_max"))
-      _ => AggFunc::ArgMinN(parse_aggregate_count(p, "arg_min"))
+      AggFunc::ArgMin => AggFunc::ArgMinN(parse_aggregate_count(p, "arg_min"))
+      // Every other two-argument aggregate takes exactly two arguments. Three is DuckDB's
+      // binder error for the call, and reading the third as a count would invent an
+      // aggregate that does not exist.
+      other => {
+        p.fail(
+          EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              aggregate_sql_name(other) +
+              "'. You might need to add explicit type casts.",
+          ),
+        )
+        other
+      }
     }
   }
   let order_by = parse_aggregate_order_by(p)

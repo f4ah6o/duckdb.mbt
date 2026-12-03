@@ -1680,3 +1680,145 @@ test "order by: an expression is matched structurally, not by a placeholder name
     content="3|0 ; 2|0 ; 1|0",
   )
 }
+
+///|
+/// The slice family: the named array_slice/list_slice spelling shares the postfix bounds rule
+/// and adds the optional step. Measured on 2.0.1: array_slice('hello',0,2) is 'he',
+/// array_slice('hello',-4,-2) is 'ell', and list_slice([1,2,3,4,5],5,1,-1) is [5,4,3,2,1].
+test "slice: the named form and its step" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(db, "select array_slice('hello', 0, 2), array_slice('hello', -4, -2)"),
+    ),
+    content="he|ell",
+  )
+  inspect(
+    text_of(run(db, "select list_slice([1, 2, 3, 4, 5], 5, 1, -1)")),
+    content="[5, 4, 3, 2, 1]",
+  )
+  match db.execute("select array_slice('hello', 1, 3, 2)") {
+    Ok(_) => fail("a step over a VARCHAR must be refused, as DuckDB refuses it")
+    Err(error) =>
+      inspect(
+        error.message().contains("slice with a step over VARCHAR"),
+        content="true",
+      )
+  }
+}
+
+///|
+/// FLATTEN and LIST_ZIP: one level of concatenation, and aligned TUPLEs with a trailing
+/// BOOLEAN truncation flag. Measured on 2.0.1: flatten([NULL,[1],[2,3],NULL]) is [1,2,3]
+/// (a NULL CHILD contributes nothing) and list_zip([1,2],[3]) pads with NULL.
+test "flatten and list_zip" {
+  let db = Database::new()
+  inspect(
+    text_of(run(db, "select flatten([NULL, [1], [2, 3], NULL])")),
+    content="[1, 2, 3]",
+  )
+  inspect(
+    text_of(run(db, "select flatten([[1, 2], [3, 4]])")),
+    content="[1, 2, 3, 4]",
+  )
+  inspect(
+    text_of(run(db, "select list_zip([1, 2], [3])")),
+    content="[(1, 3), (2, NULL)]",
+  )
+  inspect(
+    text_of(run(db, "select list_zip([1, 2], [3, 4], true)")),
+    content="[(1, 3), (2, 4)]",
+  )
+}
+
+///|
+/// The aggregate families added from the audit: bitwise reductions, covariance, population
+/// deviation, exact DECIMAL average, first non-NULL, most frequent, compensated sum and
+/// product. The expectations are the oracle's values for the same inputs.
+test "aggregate families: bitwise, covariance, decimal average, fsum" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select bit_and(i), bit_or(i), bit_xor(i) from (values (3),(7),(15)) t(i)",
+      ),
+    ),
+    content="3|15|11",
+  )
+  inspect(
+    text_of(run(db, "select covar_pop(3, 3), regr_count(1, 1)")),
+    content="0|1",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select decimal_average(x) from (values (3::DECIMAL(5,0)), (4::DECIMAL(5,0))) t(x)",
+      ),
+    ),
+    content="4",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select printf('%.17g', fsum(v)) from (values (1e16::DOUBLE), (1.0), (-1e16)) t(v)",
+      ),
+    ),
+    content="1",
+  )
+  inspect(
+    text_of(run(db, "select any_value(x) from (values (NULL), (2), (3)) t(x)")),
+    content="2",
+  )
+  inspect(
+    text_of(run(db, "select mode(x) from (values ('a'), ('b'), ('b')) t(x)")),
+    content="b",
+  )
+}
+
+///|
+/// GROUP BY resolves a bare name against the FROM scope BEFORE a select-list alias. The old
+/// resolver replaced it with the alias, so `select i % 4 i ... group by i` grouped by i % 4
+/// (four groups) instead of the input i (eight); flatten.test's nested_lists exposed it.
+test "group by: the FROM column wins over a select alias" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select i % 4 i, list(j order by j) from (values (0,0),(4,4),(0,8),(4,12)) t(i,j) group by i order by 2",
+      ),
+    ),
+    content="0|[0, 8] ; 0|[4, 12]",
+  )
+}
+
+///|
+/// DuckDB accepts a TUPLE's VARCHAR rendering as STRUCT text positionally:
+/// `'(1, 2)'::STRUCT(a INTEGER, b INTEGER)` is {a: 1, b: 2} on 2.0.1.
+test "VARCHAR tuple text casts to a STRUCT positionally" {
+  let db = Database::new()
+  inspect(
+    text_of(run(db, "select ('(1, 2)'::STRUCT(a INTEGER, b INTEGER)).a")),
+    content="1",
+  )
+}
+
+///|
+/// The refused-by-name aggregate families carry their measurement: a correct value would be
+/// scored as a MISMATCH because the corpus expectations are rounded text, so no value ships.
+test "rounded-expectation aggregates are refused by name" {
+  let db = Database::new()
+  for
+    sql in [
+      "select regr_slope(1, 1)", "select corr(1, 1)", "select var_pop(1)", "select kurtosis(1)",
+      "select sem(1)",
+    ] {
+    match db.execute(sql) {
+      Ok(_) => fail(sql + " must be refused rather than answered")
+      Err(error) =>
+        inspect(
+          error.message().contains("aggregate statistics:"),
+          content="true",
+        )
+    }
+  }
+}

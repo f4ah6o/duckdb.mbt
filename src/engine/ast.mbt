@@ -145,6 +145,59 @@ pub(all) enum AggFunc {
   /// group with fewer than two non-NULL rows answers NULL (one row's sample deviation is
   /// undefined, not zero). Verified against libduckdb 2.0.1 rather than derived from the name.
   StddevSamp
+  /// `bit_and(expr)`: the bitwise AND of every non-NULL integer value in the group.
+  ///
+  /// The result keeps the argument's integer type (measured: typeof(bit_and(INTEGER)) is
+  /// INTEGER), NULL rows are skipped, and an empty or all-NULL group answers NULL. Every
+  /// integer width through UHUGEINT binds; a wider value (HUGEINT/UHUGEINT) is refused at
+  /// execution by name rather than truncated, because 128-bit bitwise arithmetic is not
+  /// implemented here.
+  BitwiseAnd
+  /// `bit_or(expr)`: the bitwise OR of every non-NULL integer value in the group. Same type,
+  /// NULL and empty-group rules as `BitwiseAnd`.
+  BitwiseOr
+  /// `bit_xor(expr)`: the bitwise XOR of every non-NULL integer value in the group. Same type,
+  /// NULL and empty-group rules as `BitwiseAnd`.
+  BitwiseXor
+  /// `stddev_pop(expr)`: the population standard deviation, Welford's online recurrence over
+  /// the non-NULL DOUBLE values divided by n. DOUBLE; a group with no non-NULL row is NULL and
+  /// a one-row group is 0, because a population deviation needs only one observation.
+  StddevPop
+  /// `covar_pop(x, y)` / `covar_samp(x, y)`: the population/sample covariance of the pairs whose
+  /// BOTH sides are non-NULL. DOUBLE. Population divides the co-moment by n, sample by n-1 and
+  /// is NULL for fewer than two pairs.
+  CovarPop
+  CovarSamp
+  /// `regr_count(x, y)`: the number of rows where both arguments are non-NULL. DuckDB declares
+  /// it UINTEGER (measured: typeof(regr_count(1,2)) is UINTEGER), unlike count's BIGINT.
+  RegrCount
+  /// `decimal_average(expr)`: the exact DECIMAL mean, keeping the argument's own DECIMAL(p,s)
+  /// type. The unscaled integers are summed exactly in 128 bits (an intermediate sum outside
+  /// HUGEINT's range is DuckDB's overflow error) and the quotient is rounded HALF TO EVEN at
+  /// the argument's scale (measured: DECIMAL(5,0) over 2 and 3 answers 2, over 3 and 4 answers
+  /// 4). NULL rows are skipped; an empty or all-NULL group answers NULL.
+  DecimalAverage
+  /// `any_value(expr)`: the FIRST non-NULL value in the group's row order (an ORDER BY on the
+  /// aggregate orders that input). Keeps the argument's type; an all-NULL group is NULL.
+  AnyValue
+  /// `mode(expr)`: the most frequent non-NULL value, keeping the argument's type. DuckDB breaks
+  /// a tie by its hash table's order, which is an artifact rather than a rule (measured: over
+  /// ('a'),('b') it answers 'b', and over ('b'),('a') also 'b'), so a tied group is REFUSED by
+  /// name here instead of picking one.
+  Mode
+  /// `fsum(expr)` (aliases `kahan_sum`, `sumkahan`) and `favg(expr)`: a Kahan-Babuska-Neumaier
+  /// compensated sum, which returns the correctly rounded sum of the group's DOUBLE values
+  /// rather than the plain left-to-right sum. The compensation is added once at the end; an
+  /// infinite running sum returns that infinity instead of infinity-compensation (NaN)
+  /// because DuckDB's own contract says an overflowing sum is infinity.
+  Fsum
+  /// `favg(expr)`: `fsum(expr) / count(expr)` as one compensated pass. DOUBLE.
+  Favg
+  /// `product(expr)`: the product of the group's non-NULL numeric values. DuckDB declares it
+  /// DOUBLE for every numeric argument (measured: typeof(product(INTEGER)) is DOUBLE), skips
+  /// NULLs, and answers NULL for an empty or all-NULL group. An overflow yields infinity, as
+  /// the DOUBLE arithmetic itself does.
+  Product
   /// `first(expr)`: the value of the row that comes first in the aggregate's own `ORDER BY`.
   ///
   /// This is an ORDER-SENSITIVE aggregate, and DuckDB's answer without the clause depends on
