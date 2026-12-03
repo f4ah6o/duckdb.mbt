@@ -366,12 +366,34 @@ pub fn column_from_scalars(
           }
         }),
       )
+    // An ARRAY shares the LIST payload: the declared type carries the fixed size, and the value
+    // is the same ordered sequence.
+    Array(_, _) =>
+      ColumnData::List(
+        Array::makei(n, fn(i) {
+          match values[i] {
+            List(elements) => elements
+            _ => []
+          }
+        }),
+      )
     // A struct row is stored positional; the field names already live in the column's type, so
     // repeating them per row would be a second copy of the schema that could drift.
     // A TUPLE row is positional too, so it shares the STRUCT payload and stores the same
     // field-value arrays; the declared type is what says the fields have no names.
     Struct(_) | Tuple(_) =>
       ColumnData::Struct(Array::makei(n, fn(i) { values[i].struct_values() }))
+    // A map row keeps its entry list in insertion order. A value whose variant is not a MAP is
+    // stored as the empty map rather than relabelled, the same contract every other arm keeps.
+    Map(_, _) =>
+      ColumnData::Map(
+        Array::makei(n, fn(i) {
+          match values[i] {
+            Map(entries) => entries
+            _ => []
+          }
+        }),
+      )
     // A VARIANT keeps each row's boxed value: its run-time type is part of the value, so there
     // is no per-column storage class to normalise it into.
     Variant => ColumnData::Variant(values)

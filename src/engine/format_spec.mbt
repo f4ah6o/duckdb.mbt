@@ -1179,6 +1179,14 @@ fn fmt_coerce(value : Scalar) -> FmtArg raise EngineError {
         feature="formatting a BIGNUM value",
         detail="BIGNUM is stored and printed exactly; printf and format over it are not implemented",
       )
+    // The printf argument kind for a MAP is not pinned here: DuckDB formats a nested value by
+    // its display text, but the specifier rules for each nested type are a separate table that
+    // this engine has not measured. Refused by name rather than guessed.
+    Map(_) =>
+      raise EngineError::NotSupported(
+        feature="formatting a MAP value",
+        detail="printf/format over a MAP are not implemented",
+      )
     Float(f) => FmtArgDouble(Float::to_double(f))
     Double(d) => FmtArgDouble(d)
     Decimal(_, _) =>

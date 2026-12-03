@@ -119,6 +119,14 @@ pub(all) enum LogicalType {
   /// The element type is carried by the type, never inferred from a value, so an empty list
   /// still has a declared type. Nested lists are lists of lists and need no separate variant.
   List(LogicalType)
+  /// SQL ARRAY: a FIXED-SIZE sequence of size elements, all of type inner.
+  ///
+  /// DuckDB spells it as a suffix -- INTEGER[3], and INTEGER[2][3] for a three-element array of
+  /// two-element arrays -- and typeof prints exactly that. The SIZE is part of the type, not of
+  /// the value: a cast between arrays of different sizes is a Conversion error, and an ARRAY
+  /// column rejects a row of the wrong length. The VALUE is stored as Scalar::List, because the
+  /// physical layout and display are a list's; only the type carries the size.
+  Array(LogicalType, Int32)
   /// SQL STRUCT: an ordered sequence of named fields, each with its own type.
   ///
   /// Nested structs and lists are spelled by nesting this variant, so there is no separate
@@ -126,6 +134,15 @@ pub(all) enum LogicalType {
   /// positional -- field values in field order -- while the names live here in the type, which
   /// is what keeps one chunk from repeating every field name for every row.
   Struct(Array[StructField])
+  /// SQL MAP: DuckDB's ordered sequence of key/value entries, with a declared key type and
+  /// value type.
+  ///
+  /// A map is NOT a list of two-field structs in this engine: `typeof` prints `MAP(K, V)`, the
+  /// display form is `{k=v, ...}` (not `[{k: v}]`), a lookup by key is `m[k]` (not an index), and
+  /// the key type participates in casts. The entries are stored in INSERTION order because
+  /// DuckDB preserves it (measured: `MAP {'b': 2, 'a': 1}` renders `{b=2, a=1}`), and the value
+  /// is NULL-able per entry while the key never is.
+  Map(LogicalType, LogicalType)
   /// SQL TUPLE: an anonymous, positional sequence of types. It is DuckDB's `ROW(...)` VALUE
   /// type and is NOT a STRUCT: its fields have no names, it spells as TUPLE(INTEGER, INTEGER),
   /// it renders as (1, 2), and a cast to STRUCT(a ..., b ...) is positional. Field extraction by
@@ -195,6 +212,16 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
       } else {
         inner.sql_name() + "[]"
       }
+    // DuckDB spells a map by naming both of its type arguments: MAP(VARCHAR, INTEGER). A NULL
+    // type argument is quoted like every other nested type, which is why each side goes through
+    // nested_name rather than sql_name (oracle: typeof(MAP {1: NULL}) is MAP(INTEGER, "NULL")).
+    Map(key, value) =>
+      "MAP(" + key.nested_name() + ", " + value.nested_name() + ")"
+    // DuckDB spells an array with the size as a suffix: INTEGER[3], and INTEGER[2][3] for an
+    // array of arrays. The size lives in the type, so it is printed here rather than kept beside
+    // the value. Oracle-checked on 2.0.1: typeof(NULL::INT[2][3]) is INTEGER[2][3] and
+    // typeof(NULL::INT[][3]) is INTEGER[][3].
+    Array(inner, size) => inner.sql_name() + "[" + size.to_string() + "]"
     // DuckDB spells a struct's type by naming every field and its type, in declaration order:
     // STRUCT(i INTEGER, s VARCHAR). A NULL field type is quoted, like a NULL list element,
     // which is why the field type goes through nested_name rather than sql_name.

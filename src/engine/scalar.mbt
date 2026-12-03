@@ -96,6 +96,13 @@ pub(all) enum Scalar {
   /// disagrees with its declared type shows up as a visibly mis-ordered struct instead of
   /// being masked by the value's own names.
   Struct(Array[(String, Scalar)])
+  /// SQL MAP: the key/value entries in insertion order, with both sides unboxed as `Scalar`.
+  ///
+  /// The ORDER is the value: DuckDB's map preserves insertion order and its equality is
+  /// order-sensitive (measured: `MAP {'a': 1, 'b': 2} = MAP {'b': 2, 'a': 1}` is false), so a
+  /// sorted payload would silently answer a different question. A key is never NULL in a valid
+  /// map -- DuckDB rejects a NULL key at construction -- while a value may be.
+  Map(Array[(Scalar, Scalar)])
   /// SQL TUPLE: the field values in order, with no names. `ROW(1, 2)` produces one; DuckDB
   /// displays it as `(1, 2)` and treats it as a distinct type from a STRUCT with the same
   /// fields, though the two cast to each other positionally.
@@ -152,6 +159,9 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
     Bignum(v) => v.to_string()
     List(values) =>
       "[" + values.map(fn(v) { list_element_string(v) }).join(", ") + "]"
+    // A map is rendered the way DuckDB prints one: `{key=value, ...}` in insertion order, with
+    // the map's own quoting rule for each key and value (map_display_string).
+    Map(entries) => map_display_string(entries)
     // A struct is rendered the way DuckDB prints one: field names in single quotes, in
     // declaration order, with the nested value rules of list_element_string. The canonical
     // form and the display form are the same text here because neither DOUBLE inside a
@@ -210,6 +220,9 @@ fn list_element_string(value : Scalar) -> String {
     Bignum(v) => v.to_string()
     List(values) =>
       "[" + values.map(fn(v) { list_element_string(v) }).join(", ") + "]"
+    // A map element renders with the map display form, unquoted: measured on 2.0.1,
+    // `[MAP {'a': 1}]::VARCHAR` is `[{a=1}]`, not `['{a=1}']`.
+    Map(entries) => map_display_string(entries)
     Struct(fields) =>
       "{" +
       fields
@@ -248,6 +261,99 @@ fn struct_key_text(name : String) -> String {
   }
   sb.write_char('\'')
   sb.to_string()
+}
+
+///|
+/// Render a MAP the way DuckDB displays one: `{key=value, ...}` in insertion order.
+///
+/// The rules are DuckDB's `MapToVarcharCast`: each key and value is first converted to VARCHAR
+/// by its own type's cast, then a NON-nested text is single-quoted when it would be misread --
+/// empty, leading or trailing whitespace, case-insensitive `null`, or any character in
+/// `"'(),:=[]{}` -- and inside the quotes a backslash and an apostrophe are backslash-escaped.
+/// A nested value (LIST/STRUCT/TUPLE/MAP) is written bare, at every depth. Measured against
+/// 2.0.1: `{a=b}` for plain text, `{'a,b'='c,d'}` for commas, `{'NULL'='NULL'}` for the text
+/// NULL, `{1=NULL}` for a NULL value, and `[{a=1}]` for a list of maps.
+fn map_display_string(entries : Array[(Scalar, Scalar)]) -> String {
+  let parts : Array[String] = []
+  for entry in entries {
+    let (key, value) = entry
+    parts.push(map_value_text(key) + "=" + map_value_text(value))
+  }
+  "{" + parts.join(", ") + "}"
+}
+
+///|
+/// One map key or value as the map display writes it.
+fn map_value_text(value : Scalar) -> String {
+  match value {
+    Null => "NULL"
+    // A nested value already IS its display text; DuckDB writes it bare, never quoted.
+    List(_) | Struct(_) | Tuple(_) | Map(_) => value.to_duckdb_string()
+    // Everything else goes through the VARCHAR cast and then the map quoting rule. A DATE, an
+    // INTERVAL and a TIMESTAMP are scalars here, so their text is quoted when it needs it --
+    // measured: `{a='2020-01-01 00:00:00'}` for a TIMESTAMP value (the colon quotes it).
+    other => map_quote_text(other.to_duckdb_string())
+  }
+}
+
+///|
+/// DuckDB's map-text quoting rule for one non-nested key or value.
+fn map_quote_text(text : String) -> String {
+  if !map_text_needs_quotes(text) {
+    return text
+  }
+  let sb = StringBuilder()
+  sb.write_char('\'')
+  for ch in text {
+    if ch == '\'' || ch == '\\' {
+      sb.write_char('\\')
+    }
+    sb.write_char(ch)
+  }
+  sb.write_char('\'')
+  sb.to_string()
+}
+
+///|
+/// Whether a map key/value text must be quoted: empty, leading or trailing space, the word
+/// `null` in any case, or any byte in DuckDB's `NestedToVarcharCast::LOOKUP_TABLE`.
+fn map_text_needs_quotes(text : String) -> Bool {
+  let chars = text.to_array()
+  if chars.length() == 0 {
+    return true
+  }
+  if map_char_is_space(chars[0]) || map_char_is_space(chars[chars.length() - 1]) {
+    return true
+  }
+  if chars.length() == 4 && text.to_lower() == "null" {
+    return true
+  }
+  for ch in chars {
+    if map_char_needs_quotes(ch) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// DuckDB's byte table for the characters a map key/value cannot contain unquoted:
+/// `" ' ( ) , : = [ \ ] { }`.
+fn map_char_needs_quotes(ch : Char) -> Bool {
+  match ch {
+    '"' | '\'' | '(' | ')' | ',' | ':' | '=' | '[' | '\\' | ']' | '{' | '}' =>
+      true
+    _ => false
+  }
+}
+
+///|
+/// DuckDB's `CharacterIsSpace`: the ASCII whitespace set.
+fn map_char_is_space(ch : Char) -> Bool {
+  match ch {
+    ' ' | '\t' | '\n' | '\u{B}' | '\u{C}' | '\r' => true
+    _ => false
+  }
 }
 
 ///|

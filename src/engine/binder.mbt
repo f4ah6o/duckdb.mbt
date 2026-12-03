@@ -839,6 +839,23 @@ fn list_element_type(
               detail="DuckDB refuses a cast between tuples of different arity (Cannot cast STRUCTs of different size)",
             )
           }
+        // Two ARRAYs unify to an ARRAY of the SAME SIZE with a unified element type. A size
+        // mismatch is the oracle's Conversion error, not a refusal: a list literal cannot hold
+        // arrays of two lengths in one element type.
+        (Array(left_inner, left_size), Array(right_inner, right_size)) =>
+          if left_size != right_size {
+            raise EngineError::Conversion(
+              message="Cannot cast array of size " +
+                left_size.to_string() +
+                " to array of size " +
+                right_size.to_string(),
+            )
+          } else {
+            found = LogicalType::Array(
+              list_element_type([left_inner, right_inner]),
+              left_size,
+            )
+          }
         _ =>
           raise EngineError::NotSupported(
             feature="list literal with mixed element types",
@@ -869,6 +886,8 @@ fn list_element_type(
 fn unnest_element_type(operand : LogicalType) -> LogicalType raise EngineError {
   match operand {
     List(inner) => inner
+    // UNNEST over a fixed-size ARRAY yields its element type, one row per element.
+    Array(inner, _) => inner
     Null => LogicalType::Null
     other =>
       raise EngineError::NotSupported(
@@ -1615,6 +1634,20 @@ fn coerce_pair(
     }
     if rt == LogicalType::Variant {
       return (BCast(l, LogicalType::Variant), r)
+    }
+    // DuckDB compares an ARRAY with a LIST after casting the ARRAY to the LIST type (measured:
+    // [1,2]::INT[2] = [1,2] is true). The cast drops only the size, and the element rule decides
+    // whether the pair is comparable at all.
+    match (lt, rt) {
+      (Array(left_inner, _), List(right_inner)) =>
+        if comparable(left_inner, right_inner) {
+          return (BCast(l, rt), r)
+        }
+      (List(left_inner), Array(right_inner, _)) =>
+        if comparable(left_inner, right_inner) {
+          return (l, BCast(r, lt))
+        }
+      _ => ()
     }
   }
   // Two structs that differ only in a NULL field type compare after the narrower one adopts the

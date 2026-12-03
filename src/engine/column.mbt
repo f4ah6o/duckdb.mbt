@@ -46,6 +46,10 @@ pub(all) enum ColumnData {
   /// LIST, one element array per row. The element type lives in the column's logical type, so an
   /// empty list still has a declared element type and a nested list is just a list of lists.
   List(Array[Array[Scalar]])
+  /// MAP, one entry list per row. Each entry is a (key, value) pair; the key/value types live in
+  /// the column's `LogicalType::Map`, so an empty map still has a declared type and a map is not
+  /// confused with a list of two-field structs.
+  Map(Array[Array[(Scalar, Scalar)]])
   /// STRUCT, one positional field-value array per row.
   ///
   /// Why positional rows rather than DuckDB's own struct-of-children layout: every operator in
@@ -131,6 +135,9 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
       ColumnData::Bignum(Array::make(length, @big.BigInt::from_int64(0L)))
     Interval => ColumnData::Interval(Array::make(length, Interval::zero()))
     List(_) => ColumnData::List(Array::make(length, []))
+    // An ARRAY's values are stored exactly like a LIST's; the SIZE lives in the logical type.
+    Array(_, _) => ColumnData::List(Array::make(length, []))
+    Map(_, _) => ColumnData::Map(Array::make(length, []))
     Struct(_) | Tuple(_) => ColumnData::Struct(Array::make(length, []))
     Variant => ColumnData::Variant(Array::make(length, Scalar::Null))
     Null => ColumnData::Bool(FixedArray::make(length, false))
@@ -165,6 +172,7 @@ pub fn Column::from_data(
     Bignum(a) => a.length()
     Interval(a) => a.length()
     List(a) => a.length()
+    Map(a) => a.length()
     Struct(a) => a.length()
     Variant(a) => a.length()
   }
@@ -212,6 +220,7 @@ pub fn ColumnKind::row_count(self : ColumnKind) -> Int32 {
         Bignum(a) => a.length()
         Interval(a) => a.length()
         List(a) => a.length()
+        Map(a) => a.length()
         Struct(a) => a.length()
         Variant(a) => a.length()
       }
@@ -312,6 +321,7 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
         Blob(a) => Scalar::Blob(a[self.offset + row])
         Interval(a) => Scalar::Interval(a[self.offset + row])
         List(a) => Scalar::List(a[self.offset + row])
+        Map(a) => Scalar::Map(a[self.offset + row])
         // The field names come from the column's type, not from the stored row: a value that
         // disagreed with its declared schema must not be able to rename itself to agree.
         Struct(a) =>
@@ -420,6 +430,10 @@ pub fn Column::gather(self : Column, indices : Array[Int32]) -> Column {
               )
             List(a) =>
               ColumnData::List(
+                Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
+              )
+            Map(a) =>
+              ColumnData::Map(
                 Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
             Struct(a) =>
@@ -667,6 +681,19 @@ fn append_growable(
           } else {
             match values[i - old] {
               List(elements) => elements
+              _ => []
+            }
+          }
+        }),
+      )
+    Map(a) =>
+      ColumnData::Map(
+        Array::makei(total, fn(i) {
+          if i < old {
+            a[self.offset + i]
+          } else {
+            match values[i - old] {
+              Map(entries) => entries
               _ => []
             }
           }
