@@ -365,6 +365,7 @@ pub(all) struct Database {
   mut ieee_floating_point_ops : Bool
   mut error_on_division_by_zero : Bool
   mut default_order_descending : Bool
+  mut default_collation : String
   mut max_expression_depth : Int32
   mut prepared : Array[PreparedStatement]
   mut recursive_frames : Array[(String, Relation)]

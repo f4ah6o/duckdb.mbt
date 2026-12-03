@@ -115,6 +115,18 @@ pub(all) struct Database {
   /// Carried here and read by the parser, which records the direction on each key; an explicit
   /// ASC or DESC still wins, and `RESET default_order` restores ascending.
   mut default_order_descending : Bool
+  /// `default_collation = 'nocase'`: the collation every VARCHAR comparison, GROUP BY key,
+  /// ORDER BY key and DISTINCT value uses when the expression names no explicit `COLLATE`.
+  ///
+  /// The empty string is DuckDB's binary default (`RESET default_collation` restores it, and
+  /// so does the value `'BINARY'`). The value is the normalised collation name, validated when
+  /// the statement runs: a name the pinned oracle does not have is DuckDB's Catalog error.
+  ///
+  /// It is a SESSION value, not a stored one: changing it changes what the next statement
+  /// means, never the rows already stored. (This engine's catalog stores a type, not a
+  /// collation -- a column definition's `COLLATE` is refused by name in the parser -- so there
+  /// is no stored collation for a later SET to rewrite.)
+  mut default_collation : String
   /// `max_expression_depth`: the parser's expression depth limit, 1000 by default. DuckDB
   /// raises "Max expression depth limit of N exceeded" while parsing, before any later pass
   /// recurses over the expression tree, which is why the limit lives on the parser.
@@ -168,6 +180,7 @@ pub fn Database::new() -> Database {
     ieee_floating_point_ops: true,
     error_on_division_by_zero: true,
     default_order_descending: false,
+    default_collation: "",
     max_expression_depth: 1000,
     prepared: [],
     recursive_frames: [],
@@ -201,6 +214,7 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
     ieee_floating_point_ops: true,
     error_on_division_by_zero: true,
     default_order_descending: false,
+    default_collation: "",
     max_expression_depth: 1000,
     prepared: [],
     recursive_frames: [],
@@ -229,6 +243,7 @@ pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
     ieee_floating_point_ops: self.ieee_floating_point_ops,
     error_on_division_by_zero: self.error_on_division_by_zero,
     default_order_descending: self.default_order_descending,
+    default_collation: self.default_collation,
     max_expression_depth: self.max_expression_depth,
     prepared: self.prepared,
     recursive_frames: self.recursive_frames,
@@ -450,6 +465,7 @@ pub fn Database::execute(
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
   install_session_arithmetic(self)
+  install_session_collation(self)
   // The list is scanned WHOLE before any of it runs: an unterminated literal or comment rejects
   // the command instead of leaving the statements before it applied, which is DuckDB's rule
   // (measured: `CREATE TABLE x ...; SELECT 'unterminated` creates nothing).
@@ -526,6 +542,7 @@ pub fn Database::execute_reference(
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
   install_session_arithmetic(self)
+  install_session_collation(self)
   let sql = expand_macro_calls(self, sql) catch { error => return Err(error) }
   match
     parse_sql_with(
@@ -1247,13 +1264,26 @@ fn execute_statement(
         db.default_order_descending = default_order_descending_from(Some(value))
         return QueryOutput::empty()
       }
+      if name.to_lower() == "default_collation" {
+        // `SET default_collation = 'nocase'` (and the bare spelling `= nocase`) makes every
+        // plain VARCHAR comparison, GROUP BY key, ORDER BY key and DISTINCT value use that
+        // collation unless the expression names an explicit COLLATE. The name is validated
+        // HERE, which is where DuckDB reports an unknown one: `SET default_collation =
+        // 'idontexist'` is the Catalog error "Collation with name idontexist does not exist!".
+        db.default_collation = default_collation_name_from(value)
+        // Install immediately as well as at statement entry: a batch such as
+        // `SET default_collation='nocase'; SELECT 'a' = 'A'` runs both statements inside one
+        // `execute` call, whose only install happens before the SET.
+        install_session_collation(db)
+        return QueryOutput::empty()
+      }
       // Every setting left is judged by ONE criterion: can it change a single value this engine
       // computes? A setting that only selects an execution strategy, a verification pass, a
       // resource limit or a diagnostic output channel cannot, and is accepted as an explicit,
       // documented no-op (see `session_noop_setting`). Anything else is REFUSED BY NAME:
-      // `default_collation` and `timezone` both change what a query means or returns, and
-      // silently ignoring one would answer a question the user did not ask while reporting
-      // success. Naming the setting is what makes the refusal actionable.
+      // `timezone` changes what a query means or returns, and silently ignoring it would answer
+      // a question the user did not ask while reporting success. Naming the setting is what
+      // makes the refusal actionable.
       if name.to_lower() == "timezone" || name.to_lower() == "time_zone" {
         raise EngineError::NotSupported(
           feature="SET " + name,
@@ -1263,7 +1293,7 @@ fn execute_statement(
       if !session_noop_setting(name) {
         raise EngineError::NotSupported(
           feature="SET " + name,
-          detail="this setting could change a value or an error this engine returns, so it is refused rather than ignored; the accepted no-ops are the execution-strategy, resource-limit, verification and profiling-output settings (see session_noop_setting), and the carried settings are regex_match_operator_semantics, order_by_non_integer_literal, scalar_subquery_error_on_multiple_rows, integer_division, ieee_floating_point_ops, error_on_division_by_zero, default_order and max_expression_depth",
+          detail="this setting could change a value or an error this engine returns, so it is refused rather than ignored; the accepted no-ops are the execution-strategy, resource-limit, verification and profiling-output settings (see session_noop_setting), and the carried settings are regex_match_operator_semantics, order_by_non_integer_literal, scalar_subquery_error_on_multiple_rows, integer_division, ieee_floating_point_ops, error_on_division_by_zero, default_order, default_collation and max_expression_depth",
         )
       }
       QueryOutput::empty()
@@ -1272,14 +1302,29 @@ fn execute_statement(
       // A PRAGMA is DuckDB's older spelling of the same toggle. It is judged by the same
       // criterion as SET: a PRAGMA that selects an execution strategy, a verification pass, a
       // resource limit or a diagnostic output channel cannot change a value this engine
-      // computes, so it is accepted as a documented no-op. `default_collation` and the rest
-      // change what a query means and stay refused by name.
+      // computes, so it is accepted as a documented no-op. A setting this engine carries has
+      // its PRAGMA form accepted too, because it changes the same session value.
       //
       // `default_order` is one of the settings this engine CARRIES, so its PRAGMA form is the same
       // statement as the SET form and changes the same session value. DuckDB accepts both
       // spellings and its own test file uses the PRAGMA one.
       if name.to_lower() == "default_order" {
         db.default_order_descending = default_order_descending_from(value)
+        return QueryOutput::empty()
+      }
+      // `PRAGMA default_collation='nocase'` is DuckDB's deprecated spelling of the same session
+      // value (measured on 2.0.1: it prints a deprecation warning and changes the default).
+      // This engine emits no warnings, so the pair is accepted as the same setting.
+      if name.to_lower() == "default_collation" {
+        let given = match value {
+          Some(inner) => default_collation_name_from(inner)
+          None =>
+            raise EngineError::InvalidInput(
+              message="PRAGMA default_collation requires a value",
+            )
+        }
+        db.default_collation = given
+        install_session_collation(db)
         return QueryOutput::empty()
       }
       // A bare PRAGMA means TRUE in DuckDB, so no value is required. The value is not evaluated:
@@ -1310,6 +1355,8 @@ fn execute_statement(
         db.max_expression_depth = 1000
       } else if name.to_lower() == "default_order" {
         db.default_order_descending = false
+      } else if name.to_lower() == "default_collation" {
+        db.default_collation = ""
       } else if session_noop_setting(name) {
         // A setting accepted as a documented no-op is reset to the same nothing. DuckDB accepts
         // RESET threads (measured on 2.0.1); refusing the reset of a setting this engine already
@@ -1321,6 +1368,9 @@ fn execute_statement(
           detail="only RESET of a setting this engine carries or accepts as a documented no-op is implemented; resetting a setting it refuses would be a no-op whose value nobody checked",
         )
       }
+      // The same immediate install the SET arm does, for `RESET default_collation` inside a
+      // batch: the statement entry point already installed the value this reset is replacing.
+      install_session_collation(db)
       QueryOutput::empty()
     }
   }
@@ -1393,14 +1443,78 @@ fn default_order_descending_from(value : Expr?) -> Bool raise EngineError {
 }
 
 ///|
+/// The normalised collation name `SET default_collation` was given, or an error.
+///
+/// Measured on 2.0.1 for the value forms:
+/// * a string literal (`'nocase'`), a bare identifier (`nocase`) and a dotted bare name
+///   (`nocase.nfc`) all set the value;
+/// * the empty string and the name `BINARY` both select the binary default (they answer
+///   `current_setting('default_collation')` empty and compare exactly);
+/// * any other name is DuckDB's Catalog error, raised when the SET runs rather than when the
+///   next query compares: `SET default_collation='idontexist'` fails with "Collation with name
+///   idontexist does not exist!".
+///
+/// `BINARY` is special-cased as a WHOLE name: measured, `SET default_collation='BINARY'` is
+/// accepted while `SET default_collation='binary.nocase'` is the Catalog error, so BINARY is
+/// not a segment a chain may start with.
+fn default_collation_name_from(value : Expr) -> String raise EngineError {
+  let text = match default_collation_value_text(value) {
+    Some(text) => text
+    None =>
+      raise EngineError::InvalidInput(
+        message="SET default_collation requires a collation name",
+      )
+  }
+  let lowered = text.to_lower()
+  if lowered == "" || lowered == "binary" {
+    ""
+  } else {
+    // Validates every segment (`NOCASE.NFC` passes, `idontexist` is the Catalog error).
+    ignore(collation_steps(lowered))
+    lowered
+  }
+}
+
+///|
+/// The text of a value written after `SET default_collation =`: a string literal, or a bare
+/// (possibly dotted) identifier expression.
+fn default_collation_value_text(value : Expr) -> String? {
+  match value {
+    Literal(value=Scalar::String(text), ..) => Some(text)
+    _ => default_collation_identifier_text(value)
+  }
+}
+
+///|
+/// A bare dotted name (`nocase`, `nocase.nfc`) as text, or `None` when the expression is not one.
+fn default_collation_identifier_text(value : Expr) -> String? {
+  match value {
+    // `a.b` parses as a QUALIFIED column reference, not a field access, so the dotted bare
+    // spelling `SET default_collation = nocase.nfc` arrives here with a qualifier.
+    Column(name~, qualifier~) =>
+      match qualifier {
+        Some(prefix) => Some(prefix + "." + name)
+        None => Some(name)
+      }
+    FieldAccess(expr~, field~) =>
+      match default_collation_identifier_text(expr) {
+        Some(base) => Some(base + "." + field)
+        None => None
+      }
+    _ => None
+  }
+}
+
+///|
 /// Whether a session setting may be accepted as a DOCUMENTED NO-OP.
 ///
 /// The test is not "is it convenient" but "could accepting it change a single value or a single
 /// error this engine returns". A setting that only chooses HOW a query is executed, whether an
 /// internal self-check runs, how much memory it may use, or where a diagnostic is written cannot
-/// change a value, so it is accepted; a setting that changes what a query MEANS
-/// (`default_collation`) does not, and stays refused by name. The settings this engine actually
-/// implements are carried by `Database` instead, and are never routed through this predicate.
+/// change a value, so it is accepted; a setting that changes what a query MEANS (`timezone`)
+/// does not, and stays refused by name. The settings this engine actually implements
+/// (`default_collation` included) are carried by `Database` instead, and are never routed
+/// through this predicate.
 ///
 /// Each accepted family and why it is inert here:
 /// * `threads` -- every plan runs on one thread; there is no parallel operator to configure.
@@ -1932,9 +2046,10 @@ fn execute_reference_relation(
     let groups = if stmt.group_by_all {
       group_by_all_keys(aliased_items, stmt.having)
     } else {
-      collation_group_keys(
-        resolve_group_aliases(items, stmt.group_by, source_schema.names),
-      )
+      // The group keys stay as WRITTEN: the aggregate operator normalises each one for the
+      // hash (an explicit COLLATE, or the session default_collation) and keeps the written
+      // expression for the projection, which answers the first input row's value.
+      resolve_group_aliases(items, stmt.group_by, source_schema.names)
     }
     validate_group_keys(source_schema, groups)
     match stmt.having {
@@ -2049,6 +2164,9 @@ fn execute_reference_relation(
     dedupe_relation(projected)
   } else {
     projected
+  }
+  if order_by.length() > 0 {
+    reject_collated_order_by_items(items)
   }
   let ordered = apply_order_by(deduplicated, order_by)
   apply_limit(ordered, stmt.limit, stmt.offset, percent=stmt.limit_percent)
@@ -3024,6 +3142,30 @@ fn apply_order_by(
   // route while the plan route rejected it, and an error was never the query's answer.
   let bounds : Array[BoundExpr] = []
   for key in keys {
+    // An explicit `COLLATE` on the key sorts by its normalised value, exactly as the plan path
+    // does; the projected rows keep the original string.
+    match collation_name_of(key.expr) {
+      Some(_) => {
+        // The plan path refuses this combination (its rewrite loses the marker the session
+        // default checks for); refusing it here too keeps the two routes in agreement.
+        match session_default_collation() {
+          Some(_) =>
+            raise EngineError::NotSupported(
+              feature="explicit COLLATE in an ORDER BY key under SET default_collation",
+              detail="the explicit collation and the session default would both apply to one sort key; this engine will not silently apply one or combine both",
+            )
+          None => ()
+        }
+        bounds.push(
+          default_collation_bound(
+            Some(key.expr),
+            bind_expr(sort_schema, collation_key_expr(key.expr)),
+          ),
+        )
+        continue
+      }
+      None => ()
+    }
     // A bare integer in ORDER BY is a POSITION in the output, as in DuckDB and in the plan
     // path's binder. Reading it as a constant would make `ORDER BY 1` a no-op sort, which is a
     // different answer from the one the query asks for.
@@ -3039,7 +3181,10 @@ fn apply_order_by(
       // sort starts, not during the comparison that first touches it.
       other => bind_expr(sort_schema, other)
     }
-    bounds.push(bound)
+    // The session's default collation makes the sort compare the normalised text, exactly as a
+    // written `COLLATE` on the key does (measured on 2.0.1: with `default_collation='nocase'`,
+    // ('A'),('a'),('b'),('B') sorts as A, a, b, B).
+    bounds.push(default_collation_bound(Some(key.expr), bound))
   }
   if rel.row_count <= 1 {
     return rel

@@ -47,7 +47,7 @@ test "statement forms this engine does not implement are refused by name" {
 ///|
 /// PRAGMA is a statement form this engine implements, so the refusal is about the NAME: a
 /// pragma whose setting this engine CARRIES changes the same session value its SET spelling
-/// does, and one it carries no rule for (`default_collation`) is still refused by name.
+/// does, and one it carries no rule for (`timezone`) is still refused by name.
 test "a PRAGMA is carried or refused by NAME, not by its form" {
   let db = Database::new()
   // Both spellings are accepted, and `default_order` changes the default sort direction,
@@ -71,8 +71,8 @@ test "a PRAGMA is carried or refused by NAME, not by its form" {
   // A pragma this engine carries NO rule for changes what a query means, so it stays
   // refused by name rather than accepted as a no-op.
   inspect(
-    statement_refusal_feature(db, "PRAGMA default_collation='nocase'"),
-    content="PRAGMA default_collation",
+    statement_refusal_feature(db, "PRAGMA timezone='Europe/Paris'"),
+    content="PRAGMA timezone",
   )
   // The accepted pragmas are the inert execution/verification/profiling toggles.
   for
@@ -370,7 +370,7 @@ test "every new refusal is NotSupported rather than a parse error" {
   let db = Database::new()
   for
     sql in [
-      "PRAGMA default_collation='nocase'", "SHOW TABLES", "VACUUM", "BEGIN",
+      "PRAGMA timezone='Europe/Paris'", "SHOW TABLES", "VACUUM", "BEGIN",
       // The recursion itself is implemented now; a recursive body with no UNION shape is the
       // same position with a fixpoint rule this executor still does not have, so the property
       // this test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.

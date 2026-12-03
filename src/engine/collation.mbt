@@ -190,28 +190,70 @@ fn collation_comparison_call(name : String) -> Bool {
 }
 
 ///|
-/// Rewrite two comparison operands so both are normalised through the one collation they name.
+/// The collation two comparison operands must be normalised through, or `None` when the
+/// comparison stays binary.
 ///
-/// Two DIFFERENT collations are DuckDB's Binder Error (`Cannot combine types with different
-/// collation!`), not a silent choice of one side.
+/// An explicit `COLLATE` on either operand decides, and two DIFFERENT collations are DuckDB's
+/// Binder Error (`Cannot combine types with different collation!`), not a silent choice of one
+/// side. When neither operand names one, the SESSION's default collation decides instead --
+/// but only for a pair of plain VARCHARs, which is the type the default is a property of
+/// (measured on 2.0.1: `SET default_collation='nocase'` makes `'a' = 'A'`, `'a' IN ('A')` and
+/// `"="('a','A')` true, while `1 = 1` is untouched).
+///
+/// A nested VARCHAR (a VARCHAR inside a LIST/STRUCT/MAP/TUPLE/ARRAY) is refused by name: its
+/// comparison would have to fold every nested element, and the nested rules here are binary.
 fn collation_operands(
+  schema : Schema,
   left : Expr,
   right : Expr,
-) -> (Expr, Expr) raise EngineError {
+) -> (Expr, Expr)? raise EngineError {
   let left_name = collation_name_of(left)
   let right_name = collation_name_of(right)
   match (left_name, right_name) {
-    (None, None) => (left, right)
+    (None, None) =>
+      match session_default_collation() {
+        None => None
+        Some(name) => {
+          // The operand types decide whether the default applies at all. Binding them (rather
+          // than inferring from a schema-only relation) keeps a QUALIFIED column resolvable:
+          // `infer_expr_type` drops the scope's origins, so `a.s` beside `b.s` would look
+          // ambiguous there.
+          let left_type = bind_expr(schema, left).bound_type()
+          let right_type = bind_expr(schema, right).bound_type()
+          if left_type == Varchar && right_type == Varchar {
+            if expr_contains_collation(left) || expr_contains_collation(right) {
+              // An explicit COLLATE deeper inside an operand is not visible as a top-level
+              // collation, but it decides that operand's value; folding the session default on
+              // top of it would combine two collations silently. The composition is refused.
+              raise EngineError::NotSupported(
+                feature="COLLATE nested inside a VARCHAR comparison under SET default_collation",
+                detail="the explicit collation applies to a subexpression and the session default would also apply to the comparison; this engine will not silently combine two collations",
+              )
+            }
+            Some((apply_collation(left, name), apply_collation(right, name)))
+          } else if (left_type != Varchar && type_contains_varchar(left_type)) ||
+            (right_type != Varchar && type_contains_varchar(right_type)) {
+            // A nested VARCHAR on EITHER side would compare through the binary nested rule;
+            // a plain VARCHAR beside a non-VARCHAR is ordinary coercion (`'1' = 1`), which the
+            // collation does not decide.
+            raise nested_varchar_refusal("a comparison")
+          } else {
+            None
+          }
+        }
+      }
     (Some(a), Some(b)) =>
       if a.to_lower() != b.to_lower() {
         raise EngineError::Binder(
           message="Cannot combine types with different collation!",
         )
       } else {
-        (apply_collation(left, a), apply_collation(right, a))
+        Some((apply_collation(left, a), apply_collation(right, a)))
       }
-    (Some(a), None) => (apply_collation(left, a), apply_collation(right, a))
-    (None, Some(b)) => (apply_collation(left, b), apply_collation(right, b))
+    (Some(a), None) =>
+      Some((apply_collation(left, a), apply_collation(right, a)))
+    (None, Some(b)) =>
+      Some((apply_collation(left, b), apply_collation(right, b)))
   }
 }
 
@@ -220,59 +262,46 @@ fn collation_operands(
 ///
 /// This runs before the binder's ordinary cases: after it, no `COLLATE` remains on the operands
 /// and the existing comparison rules (coercion, three-valued logic, LIKE) run unchanged on the
-/// normalised operands.
-fn rewrite_collated_comparison(expr : Expr) -> Expr? raise EngineError {
+/// normalised operands. The SESSION's `default_collation` is the other source of the one
+/// collation a comparison propagates, so a session that sets it rewrites the same way.
+fn rewrite_collated_comparison(
+  schema : Schema,
+  expr : Expr,
+) -> Expr? raise EngineError {
   match expr {
     Binary(op~, left~, right~) =>
       if collation_comparison_op(op) {
-        match (collation_name_of(left), collation_name_of(right)) {
-          (None, None) => None
-          _ => {
-            let (new_left, new_right) = collation_operands(left, right)
+        match collation_operands(schema, left, right) {
+          Some((new_left, new_right)) =>
             Some(Binary(op~, left=new_left, right=new_right))
-          }
+          None => None
         }
       } else {
         None
       }
     IsDistinct(expr~, other~, negated~) =>
-      match (collation_name_of(expr), collation_name_of(other)) {
-        (None, None) => None
-        _ => {
-          let (new_expr, new_other) = collation_operands(expr, other)
+      match collation_operands(schema, expr, other) {
+        Some((new_expr, new_other)) =>
           Some(IsDistinct(expr=new_expr, other=new_other, negated~))
-        }
+        None => None
       }
     Call(name~, args~, named~) =>
       if collation_comparison_call(name) && args.length() >= 2 {
-        match (collation_name_of(args[0]), collation_name_of(args[1])) {
-          (None, None) => None
-          _ => {
-            let (new_left, new_right) = collation_operands(args[0], args[1])
+        match collation_operands(schema, args[0], args[1]) {
+          Some((new_left, new_right)) => {
             let new_args : Array[Expr] = [new_left, new_right]
             for i = 2; i < args.length(); i = i + 1 {
               new_args.push(args[i])
             }
             Some(Call(name~, args=new_args, named~))
           }
+          None => None
         }
       } else {
         None
       }
     _ => None
   }
-}
-
-///|
-/// Normalise a written GROUP BY list: every key that carries a collation groups by its
-/// normalised value, which is what makes `GROUP BY s COLLATE NOCASE` put 'a' and 'A' in one
-/// group while the projected value stays the first row's 'a'.
-fn collation_group_keys(groups : Array[Expr]) -> Array[Expr] raise EngineError {
-  let keys : Array[Expr] = []
-  for group in groups {
-    keys.push(collation_key_expr(group))
-  }
-  keys
 }
 
 ///|
@@ -297,5 +326,37 @@ fn reject_collated_distinct(
         }
       Star | StarExpr(..) => ()
     }
+  }
+}
+
+///|
+/// Refuse an ORDER BY over a select list whose item names an explicit `COLLATE`, under a
+/// session default collation.
+///
+/// The explicit collation is part of the projected VALUE's type in DuckDB, so its own collation
+/// -- not the session default -- decides how that column sorts. This engine's type model has no
+/// collation, so a positional or named key over such a column would silently take the session
+/// default and sort differently. Only the combination is refused: an explicit collation with no
+/// session default works, and so does a session default over an uncollated select list.
+fn reject_collated_order_by_items(
+  items : Array[SelectItem],
+) -> Unit raise EngineError {
+  match session_default_collation() {
+    None => ()
+    Some(_) =>
+      for item in items {
+        match item {
+          Item(expr~, ..) =>
+            match collation_name_of(expr) {
+              Some(_) =>
+                raise EngineError::NotSupported(
+                  feature="ORDER BY over a collated select item under SET default_collation",
+                  detail="the projected value carries its own explicit collation in DuckDB, so that collation -- not the session default -- decides how the column sorts; this engine has no collation in its type model and will not silently apply the wrong one",
+                )
+              None => ()
+            }
+          Star | StarExpr(..) => ()
+        }
+      }
   }
 }

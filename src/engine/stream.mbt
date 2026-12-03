@@ -165,6 +165,7 @@ pub fn Database::stream(
   sql : String,
 ) -> Result[ChunkStream, EngineError] {
   install_session_arithmetic(self)
+  install_session_collation(self)
   // A macro call stands in an expression or in FROM, neither of which the grammar knows about,
   // so the text is expanded before it is parsed -- the same rewrite the ordinary path applies.
   let sql = expand_macro_calls(self, sql) catch { error => return Err(error) }

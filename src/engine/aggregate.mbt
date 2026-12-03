@@ -2223,20 +2223,46 @@ fn build_groups(rel : Relation, keys : Array[Column]) -> Array[GroupState] {
 
 ///|
 /// Resolve GROUP BY expressions. P2 restricts them to plain column references.
+///
+/// The KEY a group is hashed and compared by is the expression's value under the collation that
+/// governs it: an explicit `COLLATE` on the key, or -- when the key names none -- the session's
+/// `default_collation`. Measured on 2.0.1: with `SET default_collation='nocase'`, GROUP BY over
+/// ('a'),('A'),('b') answers one 'a' group with 2 rows. The second returned value says whether
+/// the key was normalised, so the projection can answer the FIRST INPUT ROW's value rather than
+/// the folded key (which is what the oracle does: `SELECT s, count(*) ... GROUP BY s` over
+/// ('A'),('a') answers 'A', the first row's value).
 fn group_key_columns(
   rel : Relation,
   group_by : Array[Expr],
-) -> Array[Column] raise EngineError {
+) -> (Array[Column], Array[Bool]) raise EngineError {
   let keys : Array[Column] = []
+  let folded : Array[Bool] = []
   let schema : Schema = { names: rel.names, types: rel.types, origins: None, }
   for expr in group_by {
-    match expr {
-      // Bound once, so an unknown grouping column is a binder error here rather than during
-      // the hash build, and the name is not resolved again for every evaluation.
-      _ => keys.push(eval_bound(rel, bind_expr(schema, expr)))
+    let (key_expr, was_folded) = match collation_name_of(expr) {
+      // An explicit COLLATE on the key decides; the session default does not apply on top of it.
+      Some(name) => (apply_collation(expr, name), false)
+      None =>
+        match session_default_collation() {
+          Some(name) => {
+            let type_ = bind_expr(schema, expr).bound_type()
+            if type_ == Varchar {
+              (apply_collation(expr, name), true)
+            } else if type_contains_varchar(type_) {
+              raise nested_varchar_refusal("a GROUP BY key")
+            } else {
+              (expr, false)
+            }
+          }
+          None => (expr, false)
+        }
     }
+    // Bound once, so an unknown grouping column is a binder error here rather than during the
+    // hash build, and the name is not resolved again for every evaluation.
+    keys.push(eval_bound(rel, bind_expr(schema, key_expr)))
+    folded.push(was_folded)
   }
-  keys
+  (keys, folded)
 }
 
 ///|
@@ -2325,15 +2351,31 @@ fn aggregate_values_over_groups(
     let descending : Array[Bool] = []
     let nulls_first : Array[Bool] = []
     for key in order_by {
-      columns.push(
-        eval_bound(
-          rel,
-          bind_expr(
-            { names: rel.names, types: rel.types, origins: None, },
-            key.expr,
-          ),
-        ),
-      )
+      let schema : Schema = {
+        names: rel.names,
+        types: rel.types,
+        origins: None,
+      }
+      // An explicit COLLATE on the key decides the sort value; otherwise the session's
+      // default_collation normalises a plain VARCHAR key, exactly as the query-level ORDER BY
+      // does (measured on 2.0.1: `list(s ORDER BY s)` over ('a'),('A'),('b') under
+      // `default_collation='nocase'` answers [a, A, b], not the binary [A, a, b]).
+      let explicitly_collated = match collation_name_of(key.expr) {
+        Some(_) => true
+        None => false
+      }
+      let key_expr = if explicitly_collated {
+        collation_key_expr(key.expr)
+      } else {
+        key.expr
+      }
+      let bound = bind_expr(schema, key_expr)
+      let bound = if explicitly_collated {
+        bound
+      } else {
+        default_collation_bound(Some(key_expr), bound)
+      }
+      columns.push(eval_bound(rel, bound))
       descending.push(key.descending)
       // DuckDB's default, oracle-checked: NULLS LAST in both directions.
       nulls_first.push(
@@ -2655,7 +2697,7 @@ pub fn execute_aggregate(
   items : Array[SelectItem],
   group_by : Array[Expr],
 ) -> Relation raise EngineError {
-  let keys = group_key_columns(rel, group_by)
+  let (keys, folded_keys) = group_key_columns(rel, group_by)
   let groups = if keys.length() == 0 {
     // `count(*)` needs the size, not the indices: listing 100 000 of them only to take the
     // length was the last remaining O(n) in the plan.
@@ -2706,27 +2748,49 @@ pub fn execute_aggregate(
             data.push(values)
           }
           Column(name=column_name, ..) => {
-            let mut matched : Column? = None
+            let mut matched : Int32? = None
             for i = 0; i < group_by.length(); i = i + 1 {
               match group_by[i] {
                 Column(name=key_name, ..) =>
                   if key_name.to_lower() == column_name.to_lower() {
-                    matched = Some(keys[i])
+                    matched = Some(i)
                   }
                 _ => ()
               }
             }
             match matched {
-              Some(column) => {
+              Some(index) => {
+                let i = index.to_int()
+                // Under a session default collation the key column holds the NORMALISED value,
+                // while the oracle projects the FIRST INPUT ROW's original value (measured:
+                // `SELECT s, count(*) ... GROUP BY s` over ('A'),('a') answers 'A'). Evaluating
+                // the written key expression over the input rows gives that original value.
                 let values : Array[Scalar] = []
-                for group in groups {
-                  values.push(column.value_at(group.first_row))
+                if folded_keys[i] {
+                  let original = eval_bound(
+                    rel,
+                    bind_expr(
+                      { names: rel.names, types: rel.types, origins: None, },
+                      group_by[i],
+                    ),
+                  )
+                  for group in groups {
+                    values.push(original.value_at(group.first_row))
+                  }
+                  names.push(name)
+                  types.push(original.logical_type)
+                  data.push(values)
+                } else {
+                  let column = keys[i]
+                  for group in groups {
+                    values.push(column.value_at(group.first_row))
+                  }
+                  // The item's OWN name: an alias must survive grouping, and an internal name
+                  // (the grouped stage of a window query) is what the window clause refers to.
+                  names.push(name)
+                  types.push(column.logical_type)
+                  data.push(values)
                 }
-                // The item's OWN name: an alias must survive grouping, and an internal name
-                // (the grouped stage of a window query) is what the window clause refers to.
-                names.push(name)
-                types.push(column.logical_type)
-                data.push(values)
               }
               None =>
                 raise EngineError::Binder(
@@ -2779,7 +2843,9 @@ pub fn execute_aggregate(
             let key_expr = apply_collation(inner, collation)
             let mut is_key = false
             for group in group_by {
-              if select_exprs_equivalent(key_expr, group) {
+              // The written group entry may still be the `COLLATE` node (this pass, not a
+              // caller, is what normalises group keys), so compare against its normalised form.
+              if select_exprs_equivalent(key_expr, collation_key_expr(group)) {
                 is_key = true
               }
             }
@@ -2896,7 +2962,23 @@ pub fn execute_aggregate(
                 let first = column.value_at(group.first_row)
                 let first_text = first.to_canonical_string()
                 for row in group.rows {
-                  if column.value_at(row).to_canonical_string() != first_text {
+                  let candidate = column.value_at(row)
+                  // A plain VARCHAR select expression under a session default collation is
+                  // constant when its NORMALISED text is: the group's rows differ only in a
+                  // way the collation calls equal, and DuckDB projects the first row's original
+                  // value (measured: `s || 'x'` over ('a'),('A') grouped under nocase answers
+                  // 'ax' with count 2).
+                  let same = match (first, candidate) {
+                    (Scalar::String(a_text), Scalar::String(b_text)) =>
+                      if column.logical_type == Varchar &&
+                        session_default_collation() is Some(_) {
+                        session_fold_text(a_text) == session_fold_text(b_text)
+                      } else {
+                        candidate.to_canonical_string() == first_text
+                      }
+                    _ => candidate.to_canonical_string() == first_text
+                  }
+                  if !same {
                     // A distinct message from the old blanket refusal, so a measurement can
                     // tell "still refused" from "accepted but not constant".
                     raise EngineError::Binder(
