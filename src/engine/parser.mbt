@@ -45,6 +45,20 @@ pub(all) struct Parser {
   /// string: the lexer works in characters, so a slice by token offset is exact even when the
   /// statement contains multi-byte text.
   chars : Array[Char]
+  /// The session's `default_order` setting: the direction an ORDER BY key takes when it writes
+  /// none. An explicit ASC or DESC still wins, which is why the direction cannot be defaulted
+  /// later: after parsing, a key that wrote nothing and a key that wrote ASC are the same value.
+  default_order_descending : Bool
+  /// The session's `max_expression_depth`: the deepest expression tree whose parse is accepted.
+  ///
+  /// DuckDB enforces it in the parser, BEFORE any later pass walks the tree recursively, which
+  /// is why it lives here: the corpus's 2000-deep `abs(abs(...))` statements must be rejected
+  /// instead of overflowing the binder's stack.
+  max_expression_depth : Int32
+  /// How many `parse_expr` frames are open. A scalar subquery's body is parsed inside the
+  /// enclosing expression, so this counts SUBQUERY nesting too -- which the finished expression
+  /// tree cannot, because a subquery is carried as its own source text.
+  expr_nesting : Ref[Int32]
 }
 
 ///|
@@ -52,12 +66,17 @@ fn Parser::new(
   tokens : Array[Token],
   chars : Array[Char],
   regex_full~ : Bool = false,
+  default_order_descending~ : Bool = false,
+  max_expression_depth~ : Int32 = 1000,
 ) -> Parser {
   {
     tokens,
     pos: Ref(0),
     err: Ref(None),
     regex_full,
+    default_order_descending,
+    max_expression_depth,
+    expr_nesting: Ref(0),
     ctes: [],
     cte_refs: 0,
     unpack_star_ok: Ref(false),
@@ -227,6 +246,8 @@ pub fn parse_sql(sql : String) -> Result[Statement, EngineError] {
 pub fn parse_sql_with(
   sql : String,
   regex_full : Bool,
+  default_order_descending~ : Bool = false,
+  max_expression_depth~ : Int32 = 1000,
 ) -> Result[Statement, EngineError] {
   let tokens = match tokenize(sql) {
     Ok(t) => t
@@ -236,7 +257,13 @@ pub fn parse_sql_with(
   for c in sql {
     chars.push(c)
   }
-  let parser = Parser::new(tokens, chars, regex_full~)
+  let parser = Parser::new(
+    tokens,
+    chars,
+    regex_full~,
+    default_order_descending~,
+    max_expression_depth~,
+  )
   let statement = parse_statement(parser)
   // Tolerate one trailing semicolon, then demand end of input.
   let semicolon = parser.eat_kind(Semicolon)
@@ -1824,8 +1851,160 @@ fn typed_literal_here(p : Parser, lower : String) -> Bool {
 }
 
 ///|
+/// The `Max expression depth limit` error DuckDB raises, with the limit that was exceeded.
+fn expression_depth_error(p : Parser) -> EngineError {
+  EngineError::parse_at(
+    "Max expression depth limit of " +
+    p.max_expression_depth.to_string() +
+    " exceeded.",
+    p.peek().offset,
+  )
+}
+
+///|
+/// Parse one expression, enforcing the session's `max_expression_depth`.
+///
+/// Two measurements are needed, because one cannot see everything the other can:
+/// * the open `parse_expr` frame count, which is the DEPTH of the nesting being parsed. A
+///   scalar subquery is parsed inside the enclosing expression and carried as source TEXT, so it
+///   contributes to this count but leaves nothing in the finished tree;
+/// * the finished tree's own depth, which is the only thing that sees a LEFT-DEEP chain
+///   (`x + x + ... + x` is parsed by a loop, so the frame count stays at one while the tree
+///   grows by one level per term).
+///
+/// Both are checked only at the outermost frame for the tree walk, so an expression of depth d
+/// costs one walk, not d.
 fn parse_expr(p : Parser) -> Expr {
-  parse_or(p)
+  p.expr_nesting.val = p.expr_nesting.val + 1
+  if p.expr_nesting.val > p.max_expression_depth {
+    p.fail(expression_depth_error(p))
+    p.expr_nesting.val = p.expr_nesting.val - 1
+    return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+  }
+  let expr = parse_or(p)
+  p.expr_nesting.val = p.expr_nesting.val - 1
+  if p.expr_nesting.val == 0 &&
+    !p.failed() &&
+    expression_tree_depth(expr) > p.max_expression_depth {
+    p.fail(expression_depth_error(p))
+  }
+  expr
+}
+
+///|
+/// The depth of an expression tree, where a leaf is 1 and every parent is one deeper than its
+/// deepest child.
+///
+/// Iterative on purpose: the guard has to MEASURE a tree that is already deeper than the limit,
+/// and a recursive walk would exhaust the stack on exactly the input it is meant to reject (
+/// `x + x + ...` is parsed by a loop, so a 100 000-term chain builds a 100 000-level tree
+/// without the parser ever recursing). The worklist below is heap-allocated, so measuring it is
+/// bounded by memory rather than by the call stack.
+fn expression_tree_depth(root : Expr) -> Int32 {
+  let mut deepest = 0
+  let pending : Array[(Expr, Int32)] = [(root, 1)]
+  while pending.length() > 0 {
+    let entry = pending.pop().unwrap()
+    let (expr, depth) = entry
+    if depth > deepest {
+      deepest = depth
+    }
+    for child in expression_children(expr) {
+      pending.push((child, depth + 1))
+    }
+  }
+  deepest
+}
+
+///|
+/// The direct sub-expressions of one expression node.
+fn expression_children(expr : Expr) -> Array[Expr] {
+  match expr {
+    Literal(..)
+    | Column(..)
+    | SequenceCall(..)
+    | ScalarSubquery(..)
+    | UnpackStar(..) => []
+    Unary(operand~, ..) => [operand]
+    Binary(left~, right~, ..) => [left, right]
+    Cast(expr~, ..) | TryCast(expr~, ..) => [expr]
+    IsNull(expr~, ..) => [expr]
+    IsDistinct(expr~, other~, ..) => [expr, other]
+    Call(args~, named~, ..) => {
+      let all = args.copy()
+      for entry in named {
+        let (_, value) = entry
+        all.push(value)
+      }
+      all
+    }
+    Unnest(operand~, ..) => [operand]
+    Case(conditions~, results~, else_~) => {
+      let all = conditions.copy()
+      all.append(results)
+      match else_ {
+        Some(value) => all.push(value)
+        None => ()
+      }
+      all
+    }
+    ListLiteral(elements~) => elements
+    StructLiteral(fields~) => {
+      let all : Array[Expr] = []
+      for entry in fields {
+        let (_, value) = entry
+        all.push(value)
+      }
+      all
+    }
+    FieldAccess(expr~, ..) => [expr]
+    Aggregate(arg~, extra~, order_by~, filter~, ..) => {
+      let all : Array[Expr] = []
+      match arg {
+        Some(value) => all.push(value)
+        None => ()
+      }
+      match extra {
+        Some(value) => all.push(value)
+        None => ()
+      }
+      match filter {
+        Some(value) => all.push(value)
+        None => ()
+      }
+      for key in order_by {
+        all.push(key.expr)
+      }
+      all
+    }
+    ExportState(expr~) => [expr]
+    Window(arg~, filter~, partition_by~, order_by~, offset~, default_value~, ..) => {
+      let all : Array[Expr] = []
+      match arg {
+        Some(value) => all.push(value)
+        None => ()
+      }
+      match filter {
+        Some(value) => all.push(value)
+        None => ()
+      }
+      match offset {
+        Some(value) => all.push(value)
+        None => ()
+      }
+      match default_value {
+        Some(value) => all.push(value)
+        None => ()
+      }
+      all.append(partition_by)
+      for key in order_by {
+        all.push(key.expr)
+      }
+      all
+    }
+    Lambda(body~, ..) => [body]
+    InSubquery(expr~, ..) => [expr]
+  }
 }
 
 ///|
@@ -3614,9 +3793,10 @@ fn parse_select_order_by(p : Parser) -> (Array[OrderKey], OrderAll?) {
   ignore(p.bump())
   let descending = if p.eat_keyword("desc") {
     true
-  } else {
-    ignore(p.eat_keyword("asc"))
+  } else if p.eat_keyword("asc") {
     false
+  } else {
+    p.default_order_descending
   }
   let nulls_first = parse_nulls_placement(p)
   ([], Some({ descending, nulls_first, }))
@@ -3626,11 +3806,14 @@ fn parse_select_order_by(p : Parser) -> (Array[OrderKey], OrderAll?) {
 /// Parse one ORDER BY key.
 fn parse_order_key(p : Parser) -> OrderKey {
   let expr = parse_expr(p)
+  // No written direction means the session's default_order. An explicit ASC stays ascending even
+  // when the default is DESCENDING, so this is the only place that can tell them apart.
   let descending = if p.eat_keyword("desc") {
     true
-  } else {
-    ignore(p.eat_keyword("asc"))
+  } else if p.eat_keyword("asc") {
     false
+  } else {
+    p.default_order_descending
   }
   let nulls_first = parse_nulls_placement(p)
   { expr, descending, nulls_first, }

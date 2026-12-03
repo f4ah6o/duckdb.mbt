@@ -1363,11 +1363,13 @@ test "create or replace table replaces, and its CTAS reads the old table" {
 ///
 /// This engine executes every plan on one thread, so `threads` cannot change a value it
 /// computes; the same argument covers the execution-strategy, verification, resource-limit and
-/// profiling-output settings (see `session_noop_setting`). A setting such as
-/// `ieee_floating_point_ops` changes what a query computes, so accepting and dropping it would
-/// report success for a different answer; those stay refused BY NAME.
-/// `order_by_non_integer_literal` is implemented in both states instead (see the test below),
-/// so it is not in this list.
+/// profiling-output settings (see `session_noop_setting`). The settings that DO change what a
+/// query returns are implemented in both states and carried by `Database` instead
+/// (`integer_division`, `ieee_floating_point_ops`, `error_on_division_by_zero`, `default_order`,
+/// `max_expression_depth`, plus `order_by_non_integer_literal` and
+/// `scalar_subquery_error_on_multiple_rows`); see `session_settings_wbtest.mbt`. A setting this
+/// engine carries no rule for -- `default_collation` -- is still refused BY NAME, because
+/// accepting and dropping it would report success for a different answer.
 test "SET accepts the inert settings as a no-op and refuses the rest by name" {
   let db = Database::new()
   // Both spellings DuckDB accepts, and the name is case-insensitive.
@@ -1394,9 +1396,7 @@ test "SET accepts the inert settings as a no-op and refuses the rest by name" {
   // A setting that could change the answer is refused by name, not ignored.
   for
     (sql, name_) in [
-      ("SET ieee_floating_point_ops = false", "SET ieee_floating_point_ops"),
       ("SET default_collation = 'nocase'", "SET default_collation"),
-      ("SET max_expression_depth = 250", "SET max_expression_depth"),
       ("SET threads_really = 4", "SET threads_really"),
       ("RESET not_a_setting", "RESET not_a_setting"),
     ] {

@@ -8,10 +8,44 @@
 ///|
 /// `pow(x, y)` / `power(x, y)`: DOUBLE for every numeric argument pair, NULL when either
 /// argument is NULL. Measured: typeof(pow(2, 3)) is DOUBLE and pow(2, 10) is 1024.0.
-fn pow_value(args : Array[Scalar]) -> Scalar {
+fn pow_value(args : Array[Scalar]) -> Scalar raise EngineError {
   match (numeric_to_double(args[0]), numeric_to_double(args[1])) {
-    (Some(base), Some(exponent)) => Scalar::Double(@math.pow(base, exponent))
+    (Some(base), Some(exponent)) => {
+      // With IEEE behaviour OFF, DuckDB refuses zero raised to a negative power instead of
+      // answering infinity (measured on 2.0.1: "Out of Range Error: zero raised to a negative
+      // power is undefined"). `pow(0.0, 0.0)` is 1.0 in both states.
+      if !ieee_floating_point_ops_enabled() && base == 0.0 && exponent < 0.0 {
+        raise EngineError::Conversion(
+          message="Out of Range Error: zero raised to a negative power is undefined",
+        )
+      }
+      Scalar::Double(@math.pow(base, exponent))
+    }
     (_, _) => Scalar::Null
+  }
+}
+
+///|
+/// Refuse a logarithm's argument outside its domain, with IEEE behaviour OFF.
+///
+/// Measured on DuckDB 2.0.1: with `ieee_floating_point_ops=false`, `ln(0)`, `log(0)`, `log2(0)`
+/// and `log10(0)` are "cannot take logarithm of zero" and a negative argument is "cannot take
+/// logarithm of a negative number", while with it on they answer `-inf` and `nan`. This is the
+/// same family `Sqrt`/`Asin`/`Acos` belong to in DuckDB; those functions are not implemented
+/// here at all, so they are refused by name rather than guarded.
+fn check_logarithm_domain(value : Double) -> Unit raise EngineError {
+  if ieee_floating_point_ops_enabled() {
+    return
+  }
+  if value == 0.0 {
+    raise EngineError::Conversion(
+      message="Out of Range Error: cannot take logarithm of zero",
+    )
+  }
+  if value < 0.0 {
+    raise EngineError::Conversion(
+      message="Out of Range Error: cannot take logarithm of a negative number",
+    )
   }
 }
 

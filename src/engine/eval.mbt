@@ -247,11 +247,21 @@ pub fn binary_result_type(
       // instead of being given a plausible type this engine cannot justify.
       if left == Null || right == Null {
         if left == Null && right == Null {
-          return if op == Divide { Double } else { BigInt }
+          // Measured on 2.0.1: typeof(NULL/NULL) is BIGINT under `integer_division` and
+          // DOUBLE without it, because `/` became the integer division operator.
+          return if op == Divide && !integer_division_enabled() {
+            Double
+          } else {
+            BigInt
+          }
         }
         let other = if left == Null { right } else { left }
         if other.is_integer() {
-          return if op == Divide { Double } else { other }
+          return if op == Divide && !integer_division_enabled() {
+            Double
+          } else {
+            other
+          }
         }
         raise EngineError::NotSupported(
           feature="arithmetic with an untyped NULL",
@@ -274,10 +284,18 @@ pub fn binary_result_type(
             _ => ()
           }
         }
-        // DuckDB's `/` always produces a floating result; the integer-preserving
-        // division operator is a separate feature scheduled for P2.
+        // `/` is floating point division by default. With `integer_division` on, DuckDB makes
+        // it the INTEGER division operator for two integer operands only: measured on 2.0.1,
+        // `7/2` is 3 INTEGER while `7/2.0`, `7.0/2` and `DECIMAL/INTEGER` stay DOUBLE and 3.5.
+        // The type is what tells the evaluator which of the two it is, so it is decided here.
         if op == Divide {
-          Double
+          if integer_division_enabled() &&
+            left.is_integer() &&
+            right.is_integer() {
+            promote_numeric(left, right)
+          } else {
+            Double
+          }
         } else if op == IntDivide {
           // `//` is DuckDB's integer division. It is defined only where both operands are
           // integer types: the result is the promoted integer type, truncated toward zero.
@@ -787,6 +805,42 @@ fn eval_unary_scalar(op : UnaryOp, value : Scalar) -> Scalar raise EngineError {
 }
 
 ///|
+/// What a division or modulo whose divisor is zero produces.
+///
+/// DuckDB 2.0.1's rule, measured: the integer forms (`//`, `%`, `divide()`, `mod()`) raise
+/// unless `error_on_division_by_zero` is off, in which case they answer NULL. A floating point
+/// form that IEEE 754 already answers with an infinity or a NaN -- `7.5/0`, `7.5%0` with
+/// `ieee_floating_point_ops` on -- is NOT an error, so it never reaches here; the caller decides
+/// that before calling this.
+fn zero_divisor_scalar() -> Scalar raise EngineError {
+  if division_by_zero_raises() {
+    raise EngineError::InvalidInput(message="division by zero")
+  }
+  Null
+}
+
+///|
+/// Whether a floating point division or modulo by zero must answer instead of raising.
+///
+/// Two settings decide it, and they are not the same question: `ieee_floating_point_ops=false`
+/// turns the operation into an error, and `error_on_division_by_zero=false` decides whether that
+/// error is an error at all or a NULL. `integer_division` also forces the error, because DuckDB
+/// implements `/` with the integer division operator in that state and that operator checks its
+/// divisor for every type (measured: `7.5::DOUBLE/0` raises there while `7.5::DOUBLE%0` stays
+/// NaN).
+fn floating_zero_divisor_is_ieee(op : BinaryOp) -> Bool {
+  match op {
+    Divide => !integer_division_enabled() && ieee_floating_point_ops_enabled()
+    // `//` is the integer division operator even when it resolves to DOUBLE (the two integer
+    // operands had no common integer type, or a BIGNUM is involved): measured on 2.0.1,
+    // `7.5::DOUBLE // 0` raises with IEEE behaviour ON.
+    IntDivide => false
+    Modulo => ieee_floating_point_ops_enabled()
+    _ => true
+  }
+}
+
+///|
 /// Apply a binary operator to two scalars, given the operator's result type.
 ///
 /// NULL propagates for every operator except AND/OR, whose three-valued tables are
@@ -974,6 +1028,13 @@ fn eval_arith_scalar(
       None =>
         raise EngineError::Binder(message="arithmetic on a non-numeric value")
     }
+    // A zero divisor is the only arithmetic case whose ANSWER depends on the session, so it is
+    // decided before the value is computed instead of inside each arm.
+    if b == 0.0 &&
+      (op == Divide || op == IntDivide || op == Modulo) &&
+      !floating_zero_divisor_is_ieee(op) {
+      return zero_divisor_scalar()
+    }
     let value = match op {
       Add => a + b
       Subtract => a - b
@@ -986,26 +1047,23 @@ fn eval_arith_scalar(
       // (HUGEINT beside UHUGEINT) and for every BIGNUM pair; DuckDB then performs ordinary
       // division, so `10::BIGNUM // 3::BIGNUM` is 3.3333333333333335 (measured on 2.0.1).
       IntDivide => a / b
-      Modulo =>
-        if b == 0.0 {
-          raise EngineError::InvalidInput(message="division by zero")
-        } else {
-          // DuckDB's `%` over DOUBLE is IEEE `fmod`, and fmod keeps the DIVIDEND's sign when
-          // the remainder is zero: `(-1.0) % 1.0` is `-0.0`, not `0.0` (measured on 2.0.1, where
-          // the text is "-0.0" and the value still compares equal to zero). Computing
-          // `a - trunc(a/b) * b` loses that sign because the subtraction of two equal values is
-          // +0.0 in round-to-nearest, so the zero case is restored from the dividend.
-          let remainder = a - (a / b).trunc() * b
-          if remainder == 0.0 {
-            if a < 0.0 || (a == 0.0 && 1.0 / a < 0.0) {
-              -0.0
-            } else {
-              0.0
-            }
+      Modulo => {
+        // DuckDB's `%` over DOUBLE is IEEE `fmod`, and fmod keeps the DIVIDEND's sign when
+        // the remainder is zero: `(-1.0) % 1.0` is `-0.0`, not `0.0` (measured on 2.0.1, where
+        // the text is "-0.0" and the value still compares equal to zero). Computing
+        // `a - trunc(a/b) * b` loses that sign because the subtraction of two equal values is
+        // +0.0 in round-to-nearest, so the zero case is restored from the dividend.
+        let remainder = a - (a / b).trunc() * b
+        if remainder == 0.0 {
+          if a < 0.0 || (a == 0.0 && 1.0 / a < 0.0) {
+            -0.0
           } else {
-            remainder
+            0.0
           }
+        } else {
+          remainder
         }
+      }
       _ =>
         raise EngineError::Internal(message="unreachable arithmetic operator")
     }
@@ -1078,31 +1136,30 @@ fn eval_arith_scalar(
           detail="only 64-bit integer arithmetic is implemented; this operand is an exact 128-bit or fixed-point value and is never routed through DOUBLE",
         )
     }
+    // `Divide` reaches this branch only under `integer_division`, where the type rule made it
+    // the integer division operator; the zero-divisor answer is then the same one `//` gives.
+    if b == 0L && (op == Divide || op == IntDivide || op == Modulo) {
+      return zero_divisor_scalar()
+    }
     let value = match op {
       Add => checked_add(a, b)
       Subtract => checked_sub(a, b)
       Multiply => checked_mul(a, b)
-      Divide =>
-        if b == 0L {
-          raise EngineError::InvalidInput(message="division by zero")
-        } else {
-          a / b
-        }
-      IntDivide =>
+      // `/` reaches this branch only under `integer_division`, where it IS the integer division
+      // operator; it therefore shares `//`'s overflow rule (measured on 2.0.1: both are
+      // "Overflow in division of -9223372036854775808 / -1"). The zero-divisor answer is decided
+      // above, for both operators at once.
+      Divide | IntDivide =>
         // Integer division truncates toward zero, which is what MoonBit's Int64 `/` does.
         // BIGINT's minimum over -1 overflows and would wrap silently, so it is refused the way
         // DuckDB refuses it instead of returning a plausible wrong value.
-        if b == 0L {
-          raise EngineError::InvalidInput(message="division by zero")
-        } else if a == -9223372036854775808L && b == -1L {
+        if a == -9223372036854775808L && b == -1L {
           raise EngineError::InvalidInput(message="BIGINT out of range")
         } else {
           a / b
         }
       Modulo =>
-        if b == 0L {
-          raise EngineError::InvalidInput(message="division by zero")
-        } else if a == -9223372036854775808L && b == -1L {
+        if a == -9223372036854775808L && b == -1L {
           // INT64_MIN % -1 is 0 in DuckDB, but computing it with the % operator is not
           // portable: on x86-64 the machine idiv raises SIGFPE (the quotient overflows a
           // signed 64-bit register), while arm64 returns the wrapped 0. The corpus runs this
@@ -1501,6 +1558,9 @@ fn eval_arith_uhugeint(
   let a = uhugeint_operand(left)
   let b = uhugeint_operand(right)
   let zero = @big.BigInt::from_int64(0L)
+  if (op == Divide || op == IntDivide || op == Modulo) && b.compare(zero) == 0 {
+    return zero_divisor_scalar()
+  }
   match op {
     Add => UHugeInt(uhugeint_arithmetic_checked(a.add(b)))
     Subtract =>
@@ -1512,18 +1572,8 @@ fn eval_arith_uhugeint(
         UHugeInt(a.sub(b))
       }
     Multiply => UHugeInt(uhugeint_arithmetic_checked(a.mul(b)))
-    IntDivide =>
-      if b.compare(zero) == 0 {
-        raise EngineError::InvalidInput(message="division by zero")
-      } else {
-        UHugeInt(a.div(b))
-      }
-    Modulo =>
-      if b.compare(zero) == 0 {
-        raise EngineError::InvalidInput(message="division by zero")
-      } else {
-        UHugeInt(a.mod(b))
-      }
+    Divide | IntDivide => UHugeInt(a.div(b))
+    Modulo => UHugeInt(a.mod(b))
     _ =>
       raise EngineError::Internal(
         message="unreachable unsigned arithmetic operator",
@@ -1573,22 +1623,15 @@ fn eval_arith_hugeint(
   let a = hugeint_operand(left)
   let b = hugeint_operand(right)
   let zero = @big.BigInt::from_int64(0L)
+  if (op == Divide || op == IntDivide || op == Modulo) && b.compare(zero) == 0 {
+    return zero_divisor_scalar()
+  }
   let value = match op {
     Add => a.add(b)
     Subtract => a.sub(b)
     Multiply => a.mul(b)
-    IntDivide =>
-      if b.compare(zero) == 0 {
-        raise EngineError::InvalidInput(message="division by zero")
-      } else {
-        a.div(b)
-      }
-    Modulo =>
-      if b.compare(zero) == 0 {
-        raise EngineError::InvalidInput(message="division by zero")
-      } else {
-        a.mod(b)
-      }
+    Divide | IntDivide => a.div(b)
+    Modulo => a.mod(b)
     _ =>
       raise EngineError::Internal(
         message="unreachable signed 128-bit arithmetic operator",
@@ -1664,22 +1707,15 @@ fn eval_arith_unsigned_narrow(
         message="arithmetic on a non-integer value in an unsigned expression",
       )
   }
+  if b == 0L && (op == Divide || op == IntDivide || op == Modulo) {
+    return zero_divisor_scalar()
+  }
   let value = match op {
     Add => checked_add(a, b)
     Subtract => checked_sub(a, b)
     Multiply => checked_mul(a, b)
-    IntDivide =>
-      if b == 0L {
-        raise EngineError::InvalidInput(message="division by zero")
-      } else {
-        a / b
-      }
-    Modulo =>
-      if b == 0L {
-        raise EngineError::InvalidInput(message="division by zero")
-      } else {
-        a % b
-      }
+    Divide | IntDivide => a / b
+    Modulo => a % b
     _ =>
       raise EngineError::Internal(
         message="unreachable unsigned arithmetic operator",
@@ -1714,6 +1750,9 @@ fn eval_arith_ubigint(
   let a = ubigint_operand(left)
   let b = ubigint_operand(right)
   let zero = @big.BigInt::from_int64(0L)
+  if (op == Divide || op == IntDivide || op == Modulo) && b.compare(zero) == 0 {
+    return zero_divisor_scalar()
+  }
   let value = match op {
     Add => a.add(b)
     Subtract =>
@@ -1725,18 +1764,8 @@ fn eval_arith_ubigint(
         a.sub(b)
       }
     Multiply => a.mul(b)
-    IntDivide =>
-      if b.compare(zero) == 0 {
-        raise EngineError::InvalidInput(message="division by zero")
-      } else {
-        a.div(b)
-      }
-    Modulo =>
-      if b.compare(zero) == 0 {
-        raise EngineError::InvalidInput(message="division by zero")
-      } else {
-        a.mod(b)
-      }
+    Divide | IntDivide => a.div(b)
+    Modulo => a.mod(b)
     _ =>
       raise EngineError::Internal(
         message="unreachable unsigned arithmetic operator",
@@ -1941,7 +1970,7 @@ fn eval_arith_decimal(
       let x = decimal_rescale_operand(a, a_scale, scale, width)
       let y = decimal_rescale_operand(b, b_scale, scale, width)
       if y.is_zero() {
-        raise EngineError::InvalidInput(message="division by zero")
+        return zero_divisor_scalar()
       } else {
         // A non-zero remainder is smaller than the divisor, so it always fits the width.
         Decimal(x.mod(y), scale)

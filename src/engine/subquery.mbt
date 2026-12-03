@@ -411,7 +411,13 @@ fn parse_subquery_body(
   db : Database,
   text : String,
 ) -> SelectStmt raise EngineError {
-  match parse_sql_with(text, db.regex_match_operator_full) {
+  match
+    parse_sql_with(
+      text,
+      db.regex_match_operator_full,
+      default_order_descending=db.default_order_descending,
+      max_expression_depth=db.max_expression_depth,
+    ) {
     Ok(Select(query)) => query
     Ok(_) =>
       raise EngineError::Internal(

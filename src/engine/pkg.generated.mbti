@@ -120,7 +120,7 @@ pub fn parse_numeric_literal(String) -> Result[(Scalar, LogicalType), EngineErro
 
 pub fn parse_sql(String) -> Result[Statement, EngineError]
 
-pub fn parse_sql_with(String, Bool) -> Result[Statement, EngineError]
+pub fn parse_sql_with(String, Bool, default_order_descending? : Bool, max_expression_depth? : Int32) -> Result[Statement, EngineError]
 
 pub fn parse_timestamp_literal(String) -> Int64?
 
@@ -358,6 +358,11 @@ pub(all) struct Database {
   mut regex_match_operator_full : Bool
   mut order_by_non_integer_literal : Bool
   mut scalar_subquery_error_on_multiple_rows : Bool
+  mut integer_division : Bool
+  mut ieee_floating_point_ops : Bool
+  mut error_on_division_by_zero : Bool
+  mut default_order_descending : Bool
+  mut max_expression_depth : Int32
 }
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
@@ -549,6 +554,9 @@ pub(all) struct Parser {
   mut cte_refs : Int32
   unpack_star_ok : @ref.Ref[Bool]
   chars : Array[Char]
+  default_order_descending : Bool
+  max_expression_depth : Int32
+  expr_nesting : @ref.Ref[Int32]
 }
 
 pub(all) enum PhysicalPlan {

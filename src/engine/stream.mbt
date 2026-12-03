@@ -164,7 +164,14 @@ pub fn Database::stream(
   self : Database,
   sql : String,
 ) -> Result[ChunkStream, EngineError] {
-  let statement = match parse_sql_with(sql, self.regex_match_operator_full) {
+  install_session_arithmetic(self)
+  let statement = match
+    parse_sql_with(
+      sql,
+      self.regex_match_operator_full,
+      default_order_descending=self.default_order_descending,
+      max_expression_depth=self.max_expression_depth,
+    ) {
     Ok(parsed) => parsed
     Err(error) => return Err(error)
   }
