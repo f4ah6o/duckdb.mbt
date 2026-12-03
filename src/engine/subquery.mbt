@@ -84,6 +84,12 @@ fn resolve_subqueries_in_select(
     from,
     where_,
     having,
+    // A scalar subquery in QUALIFY is folded exactly like one in WHERE or the select list: the
+    // predicate is part of this statement's scope.
+    qualify: match stmt.qualify {
+      Some(expr) => Some(resolve_subquery_expr(db, expr, run, outer))
+      None => None
+    },
     order_by,
     order_by_all: stmt.order_by_all,
     group_by,

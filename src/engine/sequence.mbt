@@ -402,6 +402,12 @@ fn resolve_sequences_in_select(
     from,
     where_,
     having,
+    // A `nextval` in QUALIFY is resolved exactly like one in the select list: the predicate is
+    // part of this statement's scope, not a separate one.
+    qualify: match stmt.qualify {
+      Some(expr) => Some(resolve_sequence_expr(db, expr))
+      None => None
+    },
     order_by,
     order_by_all: stmt.order_by_all,
     group_by,

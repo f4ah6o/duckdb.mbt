@@ -429,13 +429,35 @@ test "scalar functions: parse, type and evaluate" {
 }
 
 ///|
-/// An unknown function is an explicit refusal that names what is supported.
-test "scalar functions: unknown name is refused, not guessed" {
+/// A name DuckDB does not have is DuckDB's own Catalog error; a real DuckDB function this
+/// engine has not implemented keeps a NAMED refusal. Both measured on 2.0.1:
+/// `SELECT not_a_function(1)` is `Catalog Error: Scalar Function with name not_a_function does
+/// not exist!`, while `SELECT uuid()` answers a UUID there. Reporting the second as a Catalog
+/// error would claim DuckDB has no `uuid`, and reporting the first as a refusal would leave
+/// nothing to implement.
+test "scalar functions: unknown name is a Catalog error, unimplemented name stays a refusal" {
   let db = Database::new()
   match db.execute("select not_a_function(1)") {
     Ok(_) => fail("an unknown function must not execute")
-    Err(error) =>
-      inspect(error.message().contains("not implemented"), content="true")
+    Err(error) => {
+      inspect(error.category().name(), content="catalog")
+      inspect(
+        error
+        .message()
+        .contains("Scalar Function with name not_a_function does not exist"),
+        content="true",
+      )
+    }
+  }
+  match db.execute("select uuid()") {
+    Ok(_) => fail("uuid() is not implemented and must not execute")
+    Err(error) => {
+      inspect(error.category().name(), content="not_supported")
+      inspect(
+        error.message().contains("uuid is not implemented"),
+        content="true",
+      )
+    }
   }
 }
 

@@ -982,6 +982,21 @@ fn plan_select_body(
   let items = expand_struct_unnest_items(items, fn(operand) raise EngineError {
     bind_expr(source_schema, operand).bound_type()
   })
+  // QUALIFY filters the WINDOW output, so it is resolved against the POST-LIFT items: a window
+  // call written in the predicate joins the window stage, and an alias stands for the expression
+  // (or placeholder) the projection already has.
+  let qualify = match stmt.qualify {
+    Some(predicate) =>
+      Some(
+        resolve_qualify_predicate(
+          predicate,
+          items,
+          source_schema.names,
+          window_calls,
+        ),
+      )
+    None => None
+  }
   if stmt.distinct {
     reject_collated_distinct(items)
   }
@@ -998,6 +1013,27 @@ fn plan_select_body(
   // the expansion has TWO possible positions, and the GROUP BY decides which one an `unnest`
   // takes: a key's unnest expands BEFORE the aggregate, every other one expands AFTER it.
   let expanding = items_have_unnest(items)
+  // QUALIFY's two shape rules, in DuckDB's order (both measured on 2.0.1):
+  //   * the clause needs a window function in the SAME select list or in the clause itself:
+  //     `SELECT 1 QUALIFY true` is the Binder error "at least one window function must appear in
+  //     the SELECT column or QUALIFY clause";
+  //   * this engine implements the filter only over an ungrouped, non-expanding body. A grouped
+  //     QUALIFY would need the grouped expressions substituted into the predicate, and an
+  //     UNNEST changes the row set the filter sees; both are refused BY NAME rather than
+  //     answered by a filter placed on the wrong side of those stages.
+  if qualify is Some(_) {
+    if window_calls.length() == 0 {
+      raise EngineError::Binder(
+        message="at least one window function must appear in the SELECT column or QUALIFY clause",
+      )
+    }
+    if aggregated || expanding {
+      raise EngineError::NotSupported(
+        feature="statement: QUALIFY",
+        detail="QUALIFY filters the rows after the window stage, which this engine implements only for an ungrouped select list; a grouped or unnest-expanding query needs the QUALIFY predicate rewritten against that stage's own scope",
+      )
+    }
+  }
   match stmt.having {
     Some(_) =>
       if expanding {
@@ -1166,9 +1202,12 @@ fn plan_select_body(
     } else {
       filtered
     }
-    sortable = windowed
     // The projection binds against the window operator output, which is the input columns
-    // followed by one placeholder per window call.
+    // followed by one placeholder per window call. The QUALIFY predicate binds against the SAME
+    // relation: it is the filter ABOVE the window operator and BELOW the projection, which is
+    // the position DuckDB gives the clause (measured on 2.0.1: WHERE runs before the windows,
+    // QUALIFY after them and before DISTINCT/ORDER BY/LIMIT, and its predicate sees both the
+    // input columns and the window results).
     let item_schema : Schema = if window_specs.length() > 0 {
       {
         names: source_schema.names + window_names(window_specs),
@@ -1178,6 +1217,18 @@ fn plan_select_body(
     } else {
       source_schema
     }
+    let windowed : LogicalPlan = match qualify {
+      Some(predicate) =>
+        PFilter(
+          windowed,
+          coerce_to_boolean(
+            bind_expr(item_schema, predicate),
+            "QUALIFY condition",
+          ),
+        )
+      None => windowed
+    }
+    sortable = windowed
     let plan_items : Array[PlanItem] = []
     let mut position = 0
     for item in items {

@@ -304,7 +304,7 @@ fn execute_alter_column_type_using(
   // (measured on 2.0.1, a Binder error raised before any row is read). A NOT NULL constraint is
   // allowed and is checked against the rewritten rows below.
   for constraint in target.constraints {
-    if constraint.kind == Unique &&
+    if (constraint.kind == Unique || constraint.kind == PrimaryKey) &&
       constraint.column.to_lower() == column.to_lower() {
       raise EngineError::Binder(
         message="Cannot change the type of a column that has a UNIQUE or PRIMARY KEY constraint specified",

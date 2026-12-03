@@ -361,6 +361,9 @@ fn outer_select(
     from: Some(from),
     where_: None,
     having: None,
+    // The two queries a correlated subquery builds are plain SELECTs; a QUALIFY belongs to
+    // neither shape.
+    qualify: None,
     order_by: [],
     order_by_all: None,
     group_by: [],

@@ -280,10 +280,12 @@ test "array_length: len is length's alias and list_length does not exist" {
     content="NULL | NULL | NULL",
   )
   inspect(array_test_run(db, "SELECT typeof(len(NULL))"), content="BIGINT")
-  // list_length is not a DuckDB 2.0.1 function (a Catalog error there); this engine refuses an
-  // unknown scalar name by name rather than answering a value under it.
+  // list_length is not a DuckDB 2.0.1 function: measured there, `SELECT
+  // list_length([1, 2, 3])` is the Catalog error "Scalar Function with name list_length does
+  // not exist". The engine reports the same category instead of refusing a capability it would
+  // never implement.
   inspect(
     array_test_run(db, "SELECT list_length([1, 2, 3])"),
-    content="ERROR[not_supported]",
+    content="ERROR[catalog]",
   )
 }

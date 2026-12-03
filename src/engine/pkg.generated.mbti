@@ -98,6 +98,8 @@ pub fn interval_normalized(Interval) -> Interval
 
 pub fn interval_subtract(Interval, Interval) -> Interval raise EngineError
 
+pub fn is_known_duckdb_function_name(String) -> Bool
+
 pub fn join_relations(JoinType, Bool, Array[String], Expr?, Relation, Array[String], Relation, Array[String]) -> (Relation, Array[String]) raise EngineError
 
 pub fn logical_type_from_keyword(String) -> LogicalType?
@@ -347,6 +349,7 @@ pub(all) struct ColumnConstraint {
 pub(all) enum ColumnConstraintKind {
   NotNull
   Unique
+  PrimaryKey
 }
 
 pub(all) enum ColumnData {
@@ -739,6 +742,7 @@ pub(all) struct SelectStmt {
   from : FromSource?
   where_ : Expr?
   having : Expr?
+  qualify : Expr?
   order_by : Array[OrderKey]
   order_by_all : OrderAll?
   group_by : Array[Expr]
