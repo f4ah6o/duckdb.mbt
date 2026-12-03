@@ -136,6 +136,19 @@ pub(all) enum AggFunc {
   ApproxTopK
   List
   StddevSamp
+  BitwiseAnd
+  BitwiseOr
+  BitwiseXor
+  StddevPop
+  CovarPop
+  CovarSamp
+  RegrCount
+  DecimalAverage
+  AnyValue
+  Mode
+  Fsum
+  Favg
+  Product
   First
   Last
 }

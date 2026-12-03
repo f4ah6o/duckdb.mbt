@@ -10,28 +10,31 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=7673 pass=6265 mismatch=0 unsupported=1408 skip=3184
+SQLLOGICTEST judged=7718 pass=6522 mismatch=0 unsupported=1196 skip=3139
 SLTCORPUS files=366
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `scalar function` | 781 | 85 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
+| `scalar function` | 482 | 62 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
 | `parse: unexpected trailing input` | 71 | 30 | `SELECT s COLLATE NOCASE AS s, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1` |
 | `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 50 | 35 | `WITH floating_values(id, val) AS (  VALUES (1, 0::FLOAT), (2, 'NaN'::FLOAT), (3, -1::FLOAT), (4, NULL::FLOAT) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_n` |
-| `parse: expected )` | 41 | 16 | `CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x` |
+| `aggregate statistics: regr family` | 46 | 1 | `select regr_avgx(NULL,NULL)` |
+| `parse: expected )` | 37 | 15 | `CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x` |
 | `arithmetic over BIGNUM` | 32 | 3 | `SELECT CAST(repeat('9', 100000) AS BIGNUM) + 1 = CAST('1' \|\| repeat('0', 100000) AS BIGNUM);` |
 | `round over DECIMAL with a precision` | 28 | 3 | `SELECT x, round(x, -20), round_even(x, -20), trunc(x, -20), round(x, -16) FROM dec18 ORDER BY x NULLS FIRST;` |
 | `CAST from a floating value to BIGNUM` | 25 | 5 | `select 1.7976931348623157E+308::double::bignum = '17976931348623157081452742373170435679807056752584499659891747680315726078002853876058955863276687817154045895` |
 | `CAST to DECIMAL from this type` | 24 | 1 | `SELECT true::DECIMAL(1, 1)` |
 | `named arguments` | 21 | 4 | `SELECT typeof(list_extract(NULL::INT[], 1)), typeof(array_extract(NULL::DATE[3], 1)), typeof(list_aggr(NULL::INT[], 'sum')), typeof(struct_insert(NULL::STRUCT(x` |
+| `aggregate statistics: kurtosis/skewness` | 20 | 2 | `select kurtosis()` |
 | `scalar function: STATS over a non-constant expression` | 20 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
 | `parse: unexpected character '^'` | 17 | 3 | `SELECT 0.0::float8 ^ -1.0::float8;` |
 | `SUM over non-numeric values` | 17 | 3 | `select sum(a) from t` |
 | `unnest with GROUP BY or an aggregate` | 17 | 1 | `SELECT unnest(['a', 'b']) AS tag, count(*) FROM range(1) GROUP BY tag ORDER BY tag` |
+| `first/last without ORDER BY` | 15 | 4 | `SELECT FIRST(NULL::DECIMAL),        FIRST('0.1'::DECIMAL(4,1))::VARCHAR,        FIRST('4938245.1'::DECIMAL(9,1))::VARCHAR,        FIRST('45672564564938245.1'::D` |
 | `INTERVAL arithmetic and comparison` | 15 | 3 | `select interval '28 days 432000 seconds' = interval '1 month 3 days';` |
 | `parse: expected NULL` | 14 | 1 | `select true is true` |
-| `first/last without ORDER BY` | 13 | 4 | `SELECT FIRST(NULL::DECIMAL),        FIRST('0.1'::DECIMAL(4,1))::VARCHAR,        FIRST('4938245.1'::DECIMAL(9,1))::VARCHAR,        FIRST('45672564564938245.1'::D` |
+| `aggregate statistics: var_pop/var_samp` | 13 | 1 | `SELECT var_samp(1)` |
 | `COLUMNS star expression` | 11 | 1 | `SELECT COLUMNS(* REPLACE a AS a) FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)` |
 | `list literal with mixed element types` | 11 | 5 | `SELECT [1.33, 10.0]` |
 | `scalar function: hash` | 10 | 2 | `SELECT count(DISTINCT v), count(DISTINCT hash(v)), count(DISTINCT hash(v, label = 'two')) FROM vals` |
@@ -39,14 +42,16 @@ SLTCORPUS files=366
 | `scalar subquery` | 9 | 5 | `SELECT * FROM range(5) LIMIT (SELECT 18446744073709551615);` |
 | `FILTER on a non-window aggregate` | 8 | 3 | `SELECT count(*) FILTER (WHERE list_contains(tags, needle)), count(*) FILTER (WHERE list_contains(tags, 1::DECIMAL(4,1)::VARIANT)) FROM t` |
 | `type: BIT` | 8 | 4 | `CREATE TABLE bits(b BIT);` |
+| `aggregate statistics: corr` | 7 | 1 | `select corr()` |
 | `parenthesised FROM source` | 7 | 3 | `SELECT column_name FROM (DESCRIBE SELECT * SIMILAR TO 'b' FROM t)` |
 | `parse: expected (` | 7 | 4 | `SELECT position('h' in s) FROM strings` |
 | `parse: malformed interval literal '3'` | 7 | 1 | `SELECT generate_series(timestamp '2020-01-01', timestamp '2020-07-01', interval '3' month);` |
 | `AVG over TIMESTAMP` | 6 | 1 | `SELECT avg(ts) FROM (VALUES ('-infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01')) t(ts);` |
 | `parse: expected WHERE` | 6 | 4 | `SELECT count(*), count(*) FILTER (to_hex(v) = to_hex(v::HUGEINT) AND to_binary(v) = to_binary(v::HUGEINT)) FROM numbers WHERE v >= 0 AND v < '170141183460469231` |
+| `aggregate statistics: sem` | 5 | 1 | `select sem()` |
+| `CREATE TYPE (ENUM and other user-defined types)` | 5 | 5 | `CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy');` |
 | `operator: list distance (<-> and <=>)` | 5 | 1 | `SELECT [1.0, 2.0] <-> [2.0, 4.0];` |
 | `parse: malformed interval literal '1'` | 5 | 2 | `SELECT generate_series(timestamp '2020-01-01', timestamp '2020-01-01', interval '1' day);` |
-| `CREATE TYPE (ENUM and other user-defined types)` | 4 | 4 | `CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy');` |
 | `date and timestamp literals` | 4 | 3 | `select date::bignum FROM test_all_types() limit 1;` |
 | `parse: expected TABLE` | 4 | 4 | `CREATE VIEW test_view AS SELECT a FROM test LIMIT 20 %` |
 | `parse: expected VALUES` | 4 | 4 | `INSERT INTO integers FROM range(127)` |
@@ -55,7 +60,6 @@ SLTCORPUS files=366
 | `regex POSIX character class` | 4 | 2 | `select regexp_extract_all('AbCdE', '([[:lower:]]+)C([[:lower:]]+)', 1);` |
 | `aggregate state functions` | 3 | 1 | `SELECT finalize(to_aggregate_state(100000000000000000000000000000000000000, 'sum', ['DECIMAL(38,2)']))::DOUBLE;` |
 | `CASE branches of different types` | 3 | 3 | `CREATE TABLE big AS SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999999 THEN -1e16::DOUBLE ELSE 1.0 END AS v FROM range(1000000) r(i);` |
-| `parse: unexpected keyword 'DISTINCT' where an expression was expected` | 3 | 3 | `SELECT BIT_AND(i), BIT_AND(1), BIT_AND(DISTINCT i), BIT_AND(NULL) FROM integers` |
 | ``\|\|` over BLOB` | 2 | 1 | `SELECT typeof(NULL::BLOB \|\| 'z'::BLOB), typeof('z'::BLOB \|\| NULL::BLOB), typeof(NULL::BLOB \|\| NULL::BLOB)` |
 | `CAST between STRUCT types` | 2 | 2 | `INSERT INTO structs VALUES ({'a': 100000, 'b': 1});` |
 | `dynamic format precision` | 2 | 1 | `SELECT length(format('{:.{}f}', 1.5, 200000000))` |
@@ -71,6 +75,7 @@ SLTCORPUS files=366
 | `SET profiling_renderer_settings` | 2 | 2 | `SET profiling_renderer_settings = MAP {'operator_casing': 'upper'};` |
 | `unnest outside a top-level select-list item` | 2 | 2 | `SELECT UNNEST(UNNEST([[1, 2, 3]]))` |
 | `a named window` | 1 | 1 | `SELECT DISTINCT printf('%.17g', fsum(v) OVER w), printf('%.17g', favg(v) OVER w) FROM (  SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999 THEN -1e16::DO` |
+| `a two-argument aggregate as a window function` | 1 | 1 | `select  regr_count(v, v2) over (partition by k)     from aggr;` |
 | `a window function in this position` | 1 | 1 | `SELECT count(*) FROM range(3) t(i) GROUP BY unnest([row_number() OVER ()]);` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
 | `AVG over DATE` | 1 | 1 | `SELECT avg(d) FROM (VALUES ('-infinity'::DATE), (DATE '2000-01-01')) t(d);` |
@@ -78,7 +83,7 @@ SLTCORPUS files=366
 | `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
 | `parse: empty subscript '[]' is not allowed` | 1 | 1 | `SELECT INTEGER[] '[1,2,3]';` |
 | `parse: expected :=` | 1 | 1 | `select (struct_pack(key_A=>'42'::double, key_B=>'DuckDB'::string)::VARCHAR)::STRUCT(key_A INT, key_B VARCHAR);` |
-| `parse: expected BY` | 1 | 1 | `SELECT "dest", mode() WITHIN GROUP (ORDER BY "arr_delay") AS "median_delay" FROM "flights" GROUP BY "dest"` |
+| `parse: expected an expression` | 1 | 1 | `SELECT "dest", mode() WITHIN GROUP (ORDER BY "arr_delay") AS "median_delay" FROM "flights" GROUP BY "dest"` |
 | `parse: expected END` | 1 | 1 | `CREATE TABLE many AS SELECT i % 3 AS g, CASE WHEN i = 1 THEN '-infinity'::TIMESTAMP WHEN i IN (399997, 399998) THEN 'infinity'::TIMESTAMP ELSE TIMESTAMP '2000-0` |
 | `parse: malformed interval literal '-9223372036854775807 microseconds -1 microseconds -00:00:00'` | 1 | 1 | `SELECT INTERVAL '-9223372036854775807 microseconds -1 microseconds -00:00:00';` |
 | `parse: malformed interval literal '0 months 30 days 00:00:00.000000'` | 1 | 1 | `SELECT d + INTERVAL 30 DAY AS a, d + INTERVAL '0 months 30 days 00:00:00.000000' AS b FROM t;` |
@@ -108,7 +113,6 @@ SLTCORPUS files=366
 | `window function product` | 1 | 1 | `select product(i) over (partition by i%2)     from integers;` |
 | `window function regr_avgx` | 1 | 1 | `select  regr_avgx(v, v2) over (partition by k)     from aggr;` |
 | `window function regr_avgy` | 1 | 1 | `select  regr_avgy(v, v2) over (partition by k)     from aggr;` |
-| `window function regr_count` | 1 | 1 | `select  regr_count(v, v2) over (partition by k)     from aggr;` |
 | `window function regr_intercept` | 1 | 1 | `select  regr_intercept(v, v2) over (partition by k)     from aggr;` |
 | `window function regr_r2` | 1 | 1 | `select  regr_r2(v, v2) over (partition by k)     from aggr;` |
 | `window function regr_slope` | 1 | 1 | `select  regr_slope(v, v2) over (partition by k)     from aggr;` |
@@ -121,7 +125,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=7673, of which 1408 were refused. 3184 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=7718, of which 1196 were refused. 3139 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

@@ -1090,6 +1090,14 @@ fn aggregate_result_type_from(
     // DuckDB's sample standard deviation is declared DOUBLE, whatever the argument was:
     // `typeof(stddev_samp(INTEGER))` is DOUBLE, checked against 2.0.1.
     AggFunc::StddevSamp => Double
+    // The population deviation and both covariances are DOUBLE; regr_count is UINTEGER
+    // (measured on 2.0.1, and deliberately not count's BIGINT).
+    AggFunc::StddevPop | AggFunc::CovarPop | AggFunc::CovarSamp => Double
+    AggFunc::RegrCount => UInteger
+    // The compensated sum and its average are DOUBLE, like DuckDB's.
+    AggFunc::Fsum | AggFunc::Favg => Double
+    // DuckDB declares product DOUBLE for every numeric argument, not the argument's width.
+    AggFunc::Product => Double
     _ =>
       match arg_type {
         Some(type_) => type_
@@ -1121,6 +1129,50 @@ fn aggregate_argument_type_valid(
           is_temporal_type(arg_type) ||
           arg_type.is_numeric()
       }
+    // BIT_AND/BIT_OR/BIT_XOR have integer overloads in DuckDB (and a BIT one this engine's
+    // type system does not have). A floating, DECIMAL or text argument is a binder error; the
+    // 128-bit widths bind and are refused at execution, where the value's width is visible.
+    AggFunc::BitwiseAnd | AggFunc::BitwiseOr | AggFunc::BitwiseXor =>
+      match arg_type {
+        Null
+        | Unknown
+        | TinyInt
+        | UTinyInt
+        | SmallInt
+        | USmallInt
+        | Integer
+        | UInteger
+        | BigInt
+        | UBigInt
+        | HugeInt
+        | UHugeInt => true
+        _ => false
+      }
+    // COVAR_POP/COVAR_SAMP are declared DOUBLE and take the numeric types DuckDB casts to
+    // DOUBLE; a VARCHAR pair is a binder error, as it is for AVG.
+    AggFunc::CovarPop | AggFunc::CovarSamp =>
+      match arg_type {
+        Null | Unknown => true
+        _ => arg_type.is_numeric()
+      }
+    // DECIMAL_AVERAGE has a DECIMAL overload only: the result keeps the argument's exact
+    // DECIMAL(p,s) type, so an INTEGER, floating or text argument is not this function.
+    AggFunc::DecimalAverage =>
+      match arg_type {
+        Null | Unknown | Decimal(_, _) => true
+        _ => false
+      }
+    // FSUM/FAVG take the numeric types DuckDB converts to DOUBLE; a VARCHAR is a binder error.
+    AggFunc::Fsum | AggFunc::Favg =>
+      match arg_type {
+        Null | Unknown => true
+        _ => arg_type.is_numeric()
+      }
+    AggFunc::Product =>
+      match arg_type {
+        Null | Unknown => true
+        _ => arg_type.is_numeric()
+      }
     _ => true
   }
 }
@@ -1132,6 +1184,15 @@ fn check_aggregate_argument_type(
   arg_type : LogicalType,
 ) -> Unit raise EngineError {
   if !aggregate_argument_type_valid(func, arg_type) {
+    // DuckDB reports a non-DECIMAL decimal_average argument as Invalid Input, not a binder
+    // candidate miss; its own message suggests the explicit cast.
+    if func == AggFunc::DecimalAverage {
+      raise EngineError::InvalidInput(
+        message="decimal_average requires a DECIMAL argument, got " +
+          arg_type.sql_name() +
+          " -- cast the input explicitly, e.g. col::DECIMAL(18,2)",
+      )
+    }
     raise EngineError::Binder(
       message="No function matches the given name and argument types '" +
         aggregate_sql_name(func) +
@@ -1254,6 +1315,24 @@ fn bind_aggregate_order_by(
     // Honoured, not ignored: the group is sorted by these keys before it is accumulated, in
     // `eval_aggregate`. See `ordered_group_rows`.
     AggFunc::Sum | AggFunc::Avg => ()
+    // The recurrence forms accumulate in the clause's order, exactly like STDDEV_SAMP, and
+    // ANY_VALUE's answer IS the first row in that order; MODE's counts do not depend on it.
+    AggFunc::StddevPop
+    | AggFunc::CovarPop
+    | AggFunc::CovarSamp
+    | AggFunc::AnyValue
+    | AggFunc::Mode => ()
+    // Floating-point addition is not associative, so the compensated sum accumulates in the
+    // clause's order exactly as SUM does.
+    AggFunc::Fsum | AggFunc::Favg => ()
+    // Multiplication is not associative in floating point either, so the clause is honoured.
+    AggFunc::Product => ()
+    // These select no row and accumulate exactly, so an input ORDER BY cannot change the
+    // answer: regr_count counts qualifying rows, decimal_average sums exact integers.
+    AggFunc::RegrCount | AggFunc::DecimalAverage => ()
+    // A bitwise reduction is commutative and associative, so the clause cannot change the
+    // answer; it is accepted as the no-op it is.
+    AggFunc::BitwiseAnd | AggFunc::BitwiseOr | AggFunc::BitwiseXor => ()
     // `list(x ORDER BY x)` changes the ELEMENT order, which is part of the answer, so the clause
     // is honoured exactly like SUM's: the group's rows are sorted before they are collected.
     AggFunc::List => ()

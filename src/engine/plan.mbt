@@ -670,7 +670,7 @@ fn plan_select_body(
     let groups = if stmt.group_by_all {
       group_by_all_keys(aliased_items)
     } else {
-      resolve_group_aliases(items, stmt.group_by)
+      resolve_group_aliases(items, stmt.group_by, source_schema.names)
     }
     // The group keys are validated BEFORE a starred select list is refused: `SELECT * FROM t
     // GROUP BY DEFAULT` and `... GROUP BY SUM(41)` are the GROUP BY rejection the corpus
@@ -1817,26 +1817,40 @@ fn resolve_select_aliases(
 fn resolve_group_aliases(
   items : Array[SelectItem],
   group_by : Array[Expr],
+  source_names : Array[String],
 ) -> Array[Expr] {
   let resolved : Array[Expr] = []
   for group in group_by {
     let replacement = match group {
       Column(name~, qualifier~) => {
         let target = name.to_lower()
+        // A name that also exists in the FROM source is that source column: SQL resolves
+        // GROUP BY against the input scope first, and only an unmatched name may fall back to
+        // a select-list alias. Without this check `SELECT i % 4 i ... GROUP BY i` grouped by
+        // the ALIAS (i % 4), while DuckDB groups by the input i; the difference is visible in
+        // flatten.test's nested_lists table.
+        let mut from_source = false
+        for source_name in source_names {
+          if source_name.to_lower() == target {
+            from_source = true
+          }
+        }
         let mut found : Expr? = None
-        for item in items {
-          match item {
-            Item(expr~, as_name~) =>
-              match as_name {
-                Some(output_name) =>
-                  if found is None &&
-                    output_name.to_lower() == target &&
-                    qualifier is None {
-                    found = Some(expr)
-                  }
-                None => ()
-              }
-            Star | StarExpr(..) => ()
+        if !from_source {
+          for item in items {
+            match item {
+              Item(expr~, as_name~) =>
+                match as_name {
+                  Some(output_name) =>
+                    if found is None &&
+                      output_name.to_lower() == target &&
+                      qualifier is None {
+                      found = Some(expr)
+                    }
+                  None => ()
+                }
+              Star | StarExpr(..) => ()
+            }
           }
         }
         match found {
