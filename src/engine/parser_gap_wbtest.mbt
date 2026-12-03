@@ -287,6 +287,29 @@ test "concat operator: strings, scalars, NULL, and lists" {
     text_of(run(db, "SELECT [1,2] || [3], typeof([1,2] || [3]), [1] || NULL")),
     content="[1, 2, 3]|INTEGER[]|NULL",
   )
+  // An UNTYPED NULL beside any operand makes the result untyped. Measured on 2.0.1:
+  // typeof(NULL || 'z'), typeof([1] || NULL) and typeof(NULL || NULL) are all the NULL type,
+  // while a TYPED null keeps the other side's type.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT typeof(NULL || 'z') = 'NULL', typeof([1] || NULL) = 'NULL', typeof(NULL || NULL) = 'NULL'",
+      ),
+    ),
+    content="true|true|true",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT typeof(NULL::VARCHAR || 'z'), typeof([1] || NULL::INT[]), typeof('z'::BLOB || NULL) = 'NULL'",
+      ),
+    ),
+    content="VARCHAR|INTEGER[]|true",
+  )
+  inspect(
+    text_of(run(db, "SELECT NULL || 'z', 1 || NULL, [1] || NULL")),
+    content="NULL|NULL|NULL",
+  )
   // A LIST against a non-LIST is refused by name rather than coerced.
   inspect(
     grammar_refusal(db, "SELECT 'x' || [1]").contains(

@@ -953,20 +953,46 @@ pub(all) struct SelectStmt {
 pub(all) enum Statement {
   /// SELECT.
   Select(SelectStmt)
-  /// CREATE TABLE.
+  /// `CREATE [OR REPLACE] [TEMP] TABLE`.
   CreateTable(
     name~ : String,
     columns~ : Array[(String, LogicalType)],
     if_not_exists~ : Bool,
     /// `OR REPLACE`: drop an existing table of the same name before creating this one.
     or_replace~ : Bool,
+    /// `TEMP`/`TEMPORARY`: the session's own schema. A temp table shadows the persistent table
+    /// of the same name (measured on 2.0.1), so the flag is carried to the catalog.
+    temp~ : Bool,
   )
-  /// CREATE TABLE ... AS SELECT.
-  CreateTableAs(name~ : String, query~ : SelectStmt, or_replace~ : Bool)
+  /// `CREATE [OR REPLACE] [TEMP] TABLE ... AS SELECT`.
+  CreateTableAs(
+    name~ : String,
+    query~ : SelectStmt,
+    or_replace~ : Bool,
+    temp~ : Bool,
+  )
+  /// `CREATE [OR REPLACE] [TEMP] VIEW <name>[(<columns>)] AS <query>`.
+  ///
+  /// The query is kept as PARSED, not materialised: DuckDB re-binds a view on every reference
+  /// (measured on 2.0.1 -- dropping the base table turns the reference into a Catalog error, and
+  /// a column added to the base appears in the view's `SELECT *`), so `FROM <view>` executes the
+  /// stored query at the point the view is named.
+  CreateView(
+    name~ : String,
+    /// The CREATE's column alias list, applied positionally to the query's output. Empty when
+    /// the statement named no columns; DuckDB allows FEWER aliases than columns.
+    columns~ : Array[String],
+    query~ : SelectStmt,
+    or_replace~ : Bool,
+    if_not_exists~ : Bool,
+    temp~ : Bool,
+  )
   /// INSERT INTO ... SELECT ....
   InsertSelect(table~ : String, columns~ : Array[String], query~ : SelectStmt)
   /// DROP TABLE.
   DropTable(name~ : String, if_exists~ : Bool)
+  /// DROP VIEW.
+  DropView(name~ : String, if_exists~ : Bool)
   /// INSERT INTO ... VALUES ....
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
   /// CREATE SEQUENCE.

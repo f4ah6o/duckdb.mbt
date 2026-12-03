@@ -1790,9 +1790,25 @@ pub fn build_plan_source(
         Some(table) =>
           (SourceTable(table), star_origins_for_table(table, as_name, name))
         None =>
-          raise EngineError::Catalog(
-            message="table '" + name + "' does not exist",
-          )
+          match db.find_view(name) {
+            // A view is not a stored table. DuckDB re-binds it on every reference (measured on
+            // 2.0.1), so the stored query is executed here, at the point the view is named.
+            Some(view) => {
+              let relation = view_relation(db, view)
+              let qualifier = match as_name {
+                Some(alias_name) => alias_name
+                None => name
+              }
+              (
+                SourceRelation(relation),
+                star_origins_for_width(relation.names.length(), Some(qualifier)),
+              )
+            }
+            None =>
+              raise EngineError::Catalog(
+                message="table '" + name + "' does not exist",
+              )
+          }
       }
     Some(ValuesRef(rows~, column_names~, as_name~)) => {
       let relation = eval_values(rows, column_names)
@@ -2017,6 +2033,88 @@ fn derived_relation(
     types: inner.types,
     columns: inner.columns,
     row_count: inner.row_count,
+  }
+}
+
+///|
+/// The identity of a view expansion, for the self-reference check.
+fn view_expansion_key(view : View) -> String {
+  // The schema layer is part of the key: a main view and a TEMP view may share a name, and only
+  // expanding the SAME object again is a cycle.
+  (if view.temp { "temp:" } else { "main:" }) + view.name.to_lower()
+}
+
+///|
+/// Mark a view as being expanded, refusing a view that (transitively) names itself.
+///
+/// Measured on 2.0.1: CREATE OR REPLACE VIEW v AS SELECT ... FROM v is ACCEPTED (the body binds
+/// against the previous definition) and the next reference raises a Binder error, "infinite
+/// recursion detected: attempting to recursively bind view". A view is expanded inline here, so
+/// without this check that reference would exhaust the stack with no error at all.
+fn begin_view_expansion(db : Database, view : View) -> Unit raise EngineError {
+  let key = view_expansion_key(view)
+  if db.expanding_views.contains(key) {
+    raise EngineError::Binder(
+      message="infinite recursion detected: attempting to recursively bind view '" +
+        view.name +
+        "'",
+    )
+  }
+  db.expanding_views.push(key)
+}
+
+///|
+/// Drop the innermost expansion. Called on both the success and the failure path, so one refused
+/// statement cannot leave the catalog looking like it is still inside that view.
+fn end_view_expansion(db : Database) -> Unit {
+  ignore(db.expanding_views.pop())
+}
+
+///|
+/// Execute a view's stored query and apply the column aliases its CREATE wrote.
+///
+/// Nothing is cached. DuckDB re-binds a view on every reference: measured on 2.0.1, dropping the
+/// base table turns the reference into a Catalog error and re-creating it with an extra column
+/// makes that column appear in the view's SELECT *. Executing the stored query here is that rule,
+/// not a shortcut.
+fn view_relation(db : Database, view : View) -> Relation raise EngineError {
+  begin_view_expansion(db, view)
+  // The expansion must be popped on the failure path too, or one refused statement would leave
+  // the catalog looking like it is still inside this view.
+  errdefer end_view_expansion(db)
+  let relation = execute_plan(plan_select(db, view.query))
+  end_view_expansion(db)
+  apply_view_column_names(relation, view.columns)
+}
+
+///|
+/// Apply a view's CREATE column aliases to a materialised reference.
+///
+/// DuckDB allows FEWER aliases than the query has columns (measured on 2.0.1,
+/// CREATE VIEW vc2(x) AS SELECT a, b FROM ct reports columns x and b) and refuses more
+/// (Binder error "More VIEW aliases than columns in query result"). The rule is therefore a
+/// positional prefix, not the derived table's exact-width rename.
+fn apply_view_column_names(
+  relation : Relation,
+  columns : Array[String],
+) -> Relation raise EngineError {
+  if columns.length() > relation.names.length() {
+    raise EngineError::Binder(
+      message="More VIEW aliases than columns in query result",
+    )
+  }
+  if columns.length() == 0 {
+    return relation
+  }
+  let names = relation.names.copy()
+  for i = 0; i < columns.length(); i = i + 1 {
+    names[i] = columns[i]
+  }
+  {
+    names,
+    types: relation.types,
+    columns: relation.columns,
+    row_count: relation.row_count,
   }
 }
 

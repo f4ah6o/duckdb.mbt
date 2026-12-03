@@ -937,6 +937,59 @@ test "sqllogictest: ingested files are classified" {
   // NO PASS BECAME UNSUPPORTED OR SKIP: unsupported fell by exactly the six new passes and
   // one step that left `state diverged`, so skip 946 -> 945; mismatch stayed 0 on all four
   // targets.
+  // THE MOVE TO 7814/8287 (pass 7814, mismatch 0, unsupported 473, skip 2575, total 10862) IS
+  // CREATE VIEW / CREATE TEMP TABLE, on the base measured at abf5983 (pass 7752, mismatch 0,
+  // unsupported 469, skip 2641, judged 8221). 66 skipped steps became judged: 62 passing and 4
+  // refused, and the four `parse: expected TABLE` refusals that hid them are gone.
+  //
+  // The blocker was structural: CREATE VIEW reached `parse_create_table`, which reported
+  // `expected TABLE` at the word VIEW, so once that setup refused the harness marked the rest of
+  // the file `state diverged` and every later step in it was SKIP. The four files and what they
+  // now measure:
+  //  - list_distinct.test 8/0/1/48 -> 53/0/4/0: five `CREATE VIEW ... AS SELECT * FROM
+  //    (VALUES ...) tbl(l, r)` setups and the DISTINCT-FROM queries over them. The four
+  //    remaining refusals are a real, separately named gap ("IS DISTINCT FROM between different
+  //    types": `[] IS DISTINCT FROM [1, 2]`), not parse noise.
+  //  - null_constant_return_type.test 24/0/3/16 -> 36/0/4/3: the view setup at the end hid 13
+  //    judged steps. 12 pass; the 13th is `duckdb_columns()` and stays refused BY NAME (its row
+  //    set carries database_oid/schema_oid/table_oid and per-type storage metadata this
+  //    engine's catalog does not have -- the same reason duckdb_sequences() is refused). The 3
+  //    remaining SKIPs are the file's own `----`/`Cannot` directives, unchanged.
+  //  - limit_percent_view.test 2/0/1/3 -> 4/0/2/0: both CREATE VIEWs pass (the percentage LIMIT
+  //    inside a view is the same clause the engine already evaluates); the two queries are
+  //    `FROM test_view`, and the FROM-first query form is a separate named refusal.
+  //  - order_by_negative_zero.test 5/0/1/3 -> 8/0/0/1: `CREATE TEMP TABLE` (the TEMP modifier
+  //    alone) plus the INSERT and the MATERIALIZED-CTE query that followed it.
+  //
+  // The semantics are the oracle's, measured through @duckdb/node-api 2.0.1 rather than
+  // assumed: CREATE binds the body (a missing table is a Catalog error, a missing column a
+  // Binder error) while every reference re-binds it (dropping the base makes the view fail, and
+  // re-creating it with an extra column makes that column appear in `SELECT *`); OR REPLACE
+  // switches the definition and a plain CREATE of an existing view is a Catalog error; replacing
+  // across object kinds (table <-> view) is a Catalog error that leaves the old object; the
+  // column alias list renames a PREFIX of the output and refuses more names than columns; DROP
+  // TABLE on a view (and the reverse) is a kind-mismatch Catalog error even with IF EXISTS; and
+  // a TEMP object shadows the persistent one of the same name, with DROP removing the shadow
+  // first. src/engine/view_wbtest.mbt pins every one of those rules.
+  //
+  // Two wrong answers the unlocks EXPOSED were fixed rather than recorded, so mismatch stayed 0:
+  //  - `||` borrowed the other operand's type from an UNTYPED NULL: typeof(NULL || 'z') and
+  //    typeof([1] || NULL) answered VARCHAR / INTEGER[] where 2.0.1 answers NULL (the NULL
+  //    type), and typeof('z'::BLOB || NULL) answered BLOB. The untyped-NULL rule now comes
+  //    before every other arm; a TYPED null still keeps the other side's type.
+  //  - the comparator rendered a VARCHAR value whose text is NULL as `NULL`, which is also how
+  //    a SQL NULL is written, so DuckDB's `"NULL"` spelling for the string was a guaranteed
+  //    mismatch. The result writer now quotes it, exactly as DuckDB's expected files do.
+  //
+  // `CREATE TABLE ... AS SELECT` already existed; it now also accepts TEMP, and its conflicts
+  // are checked per schema layer. Column types still come from the query (measured: 1.5 is
+  // DECIMAL(2,1), 'x' VARCHAR, NULL the NULL type), and an OR REPLACE table over a view is the
+  // same Catalog kind mismatch as the reverse.
+  //
+  // NO PASS BECAME UNSUPPORTED OR SKIP: all 66 steps that moved came out of `state diverged`
+  // skips, skip fell 2641 -> 2575, and the recorder accepted the pin without an
+  // --allow-pass-drop. `parse: expected TABLE` no longer appears in the corpus at all (0
+  // refusals); the other CREATE/DROP forms are refused by name, e.g. DROP INDEX/SCHEMA/MACRO.
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

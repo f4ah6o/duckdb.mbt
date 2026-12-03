@@ -2,6 +2,9 @@
 /// A stored table: declared column names and types plus materialized rows.
 pub(all) struct Table {
   name : String
+  /// `TEMP`/`TEMPORARY`: the table lives in the session's own schema. A temp table shadows the
+  /// persistent table of the same name, which is the resolution order DuckDB uses.
+  temp : Bool
   columns : Array[String]
   types : Array[LogicalType]
   /// Identity of each stored row, in the same order as `typed`: the value `rowid` reports.
@@ -30,12 +33,31 @@ pub(all) struct Table {
 }
 
 ///|
+/// A stored view: the parsed query plus the column aliases the CREATE wrote.
+///
+/// The rows are NOT stored. DuckDB keeps the view and re-binds it on every reference (measured
+/// on 2.0.1: dropping the base table turns `SELECT * FROM v` into a Catalog error, and a column
+/// added to the base appears in the view's `SELECT *`), so a reference executes `query` where the
+/// view is named instead of reading a snapshot taken at CREATE.
+pub(all) struct View {
+  name : String
+  /// Column aliases from `CREATE VIEW <name>(<columns>)`, applied positionally. Empty when the
+  /// statement named none.
+  columns : Array[String]
+  query : SelectStmt
+  temp : Bool
+}
+
+///|
 /// An in-memory catalog plus the statement executor.
 ///
 /// P1 keeps everything in memory and has no transactions; `Unsupported` is returned for
 /// anything the engine cannot honour rather than silently ignoring it.
 pub(all) struct Database {
   tables : Array[Table]
+  /// Stored views. They share the name space with tables: one name means one object per schema
+  /// layer (measured on 2.0.1: `CREATE VIEW v` when a table `v` exists is a Catalog error).
+  views : Array[View]
   /// Stored sequences. They share the name space with tables: one name means one object.
   sequences : Array[Sequence]
   /// Rows per emitted chunk. Results must not depend on it; the chunk-size independence
@@ -99,6 +121,14 @@ pub(all) struct Database {
   /// plain CREATE of the same name is a Catalog Error, and `OR REPLACE` replaces it (measured
   /// on 2.0.1).
   mut macros : Array[Macro]
+  /// The views whose bodies are being expanded right now, as "main:<name>" / "temp:<name>".
+  ///
+  /// `CREATE OR REPLACE VIEW v AS SELECT ... FROM v` is ACCEPTED by DuckDB -- the body binds
+  /// against the previous definition -- and the recursion only appears at the next reference,
+  /// where 2.0.1 raises a Binder error ("infinite recursion detected: attempting to recursively
+  /// bind view"). A view is expanded inline here, so the same statement would otherwise recurse
+  /// until the stack dies; this stack is what turns it into that Binder error.
+  mut expanding_views : Array[String]
 }
 
 ///|
@@ -113,6 +143,7 @@ pub(all) struct QueryOutput {
 pub fn Database::new() -> Database {
   {
     tables: [],
+    views: [],
     sequences: [],
     vector_size: engine_default_vector_size,
     optimize: true,
@@ -127,6 +158,7 @@ pub fn Database::new() -> Database {
     prepared: [],
     recursive_frames: [],
     macros: [],
+    expanding_views: [],
   }
 }
 
@@ -143,6 +175,7 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
   }
   {
     tables: [],
+    views: [],
     sequences: [],
     vector_size: size,
     optimize: true,
@@ -157,6 +190,7 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
     prepared: [],
     recursive_frames: [],
     macros: [],
+    expanding_views: [],
   }
 }
 
@@ -168,6 +202,7 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
 pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
   {
     tables: self.tables,
+    views: self.views,
     sequences: self.sequences,
     vector_size: self.vector_size,
     optimize: enabled,
@@ -182,6 +217,7 @@ pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
     prepared: self.prepared,
     recursive_frames: self.recursive_frames,
     macros: self.macros,
+    expanding_views: self.expanding_views,
   }
 }
 
@@ -338,9 +374,43 @@ let recursive_row_bound : Int32 = 1000000
 /// Case-insensitive table lookup.
 pub fn Database::find_table(self : Database, name : String) -> Table? {
   let target = name.to_lower()
-  for i = 0; i < self.tables.length(); i = i + 1 {
-    if self.tables[i].name.to_lower() == target {
-      return Some(self.tables[i])
+  // A TEMP table lives in the session's own schema and SHADOWS the persistent table of the same
+  // name (measured on 2.0.1: `SELECT * FROM t` reads the temp rows, and `DROP TABLE t` removes
+  // the temp table first), so resolution is two passes and not one filter.
+  match find_table_layer(self, target, true) {
+    Some(table) => Some(table)
+    None => find_table_layer(self, target, false)
+  }
+}
+
+///|
+/// The table of one schema layer, by case-insensitive name.
+fn find_table_layer(db : Database, name : String, temp : Bool) -> Table? {
+  let target = name.to_lower()
+  for i = 0; i < db.tables.length(); i = i + 1 {
+    if db.tables[i].temp == temp && db.tables[i].name.to_lower() == target {
+      return Some(db.tables[i])
+    }
+  }
+  None
+}
+
+///|
+/// Case-insensitive view lookup, with the same TEMP shadowing rule as `find_table`.
+pub fn Database::find_view(self : Database, name : String) -> View? {
+  match find_view_layer(self, name, true) {
+    Some(view) => Some(view)
+    None => find_view_layer(self, name, false)
+  }
+}
+
+///|
+/// The view of one schema layer, by case-insensitive name.
+fn find_view_layer(db : Database, name : String, temp : Bool) -> View? {
+  let target = name.to_lower()
+  for i = 0; i < db.views.length(); i = i + 1 {
+    if db.views[i].temp == temp && db.views[i].name.to_lower() == target {
+      return Some(db.views[i])
     }
   }
   None
@@ -439,11 +509,11 @@ pub fn Database::execute_reference(
 ///
 /// The catalog is an array, so removal keeps the order of the other tables. One helper is used
 /// by DROP and by CREATE OR REPLACE so the two cannot disagree about which table disappears.
-fn forget_table(db : Database, name : String) -> Bool {
+fn forget_table_layer(db : Database, name : String, temp : Bool) -> Bool {
   let mut found = false
   let kept : Array[Table] = []
   for table in db.tables {
-    if table.name.to_lower() == name.to_lower() {
+    if !found && table.temp == temp && table.name.to_lower() == name.to_lower() {
       found = true
     } else {
       kept.push(table)
@@ -457,21 +527,60 @@ fn forget_table(db : Database, name : String) -> Bool {
 }
 
 ///|
+/// Remove the view of one schema layer by name, returning whether one was found.
+fn forget_view_layer(db : Database, name : String, temp : Bool) -> Bool {
+  let mut found = false
+  let kept : Array[View] = []
+  for view in db.views {
+    if !found && view.temp == temp && view.name.to_lower() == name.to_lower() {
+      found = true
+    } else {
+      kept.push(view)
+    }
+  }
+  db.views.clear()
+  for view in kept {
+    db.views.push(view)
+  }
+  found
+}
+
+///|
 fn execute_statement(
   db : Database,
   statement : Statement,
 ) -> QueryOutput raise EngineError {
   match statement {
     Select(stmt) => execute_select(db, stmt)
-    CreateTable(name~, columns~, if_not_exists~, or_replace~) => {
-      let existing = db.find_table(name) is Some(_)
-      if existing && !or_replace {
-        if !if_not_exists {
+    CreateTable(name~, columns~, if_not_exists~, or_replace~, temp~) => {
+      let existing_table = find_table_layer(db, name, temp)
+      let existing_view = find_view_layer(db, name, temp)
+      let mut create = true
+      if existing_table is Some(_) || existing_view is Some(_) {
+        if or_replace {
+          // The object kinds are not interchangeable: measured on 2.0.1, replacing a view with
+          // a table (or the reverse) is a Catalog error rather than a drop-and-create.
+          match existing_view {
+            Some(_) =>
+              raise EngineError::Catalog(
+                message="Existing object '" +
+                  name +
+                  "' is of type View, trying to replace with type Table",
+              )
+            None => ()
+          }
+        } else if if_not_exists {
+          create = false
+        } else {
           raise EngineError::Catalog(
-            message="table '" + name + "' already exists",
+            message=match existing_table {
+              Some(_) => "table '" + name + "' already exists"
+              None => "view '" + name + "' already exists"
+            },
           )
         }
-      } else {
+      }
+      if create {
         // Validate the replacement schema BEFORE the old table is dropped. `CREATE OR REPLACE`
         // used to forget the table first, so an unsupported column type destroyed the table it
         // was supposed to replace -- a partial catalog write. DuckDB leaves the old table in
@@ -489,11 +598,12 @@ fn execute_statement(
           names.push(column_name)
           types.push(column_type)
         }
-        if existing {
-          ignore(forget_table(db, name))
+        if existing_table is Some(_) {
+          ignore(forget_table_layer(db, name, temp))
         }
         db.tables.push({
           name,
+          temp,
           columns: names,
           types,
           rowids: [],
@@ -506,10 +616,22 @@ fn execute_statement(
       }
       QueryOutput::empty()
     }
-    CreateTableAs(name~, query~, or_replace~) => {
-      if db.find_table(name) is Some(_) && !or_replace {
+    CreateTableAs(name~, query~, or_replace~, temp~) => {
+      let existing_table = find_table_layer(db, name, temp)
+      let existing_view = find_view_layer(db, name, temp)
+      if existing_view is Some(_) && or_replace {
         raise EngineError::Catalog(
-          message="table '" + name + "' already exists",
+          message="Existing object '" +
+            name +
+            "' is of type View, trying to replace with type Table",
+        )
+      }
+      if (existing_table is Some(_) || existing_view is Some(_)) && !or_replace {
+        raise EngineError::Catalog(
+          message=match existing_table {
+            Some(_) => "table '" + name + "' already exists"
+            None => "view '" + name + "' already exists"
+          },
         )
       }
       let output = execute_select(db, query)
@@ -527,9 +649,12 @@ fn execute_statement(
       // DuckDB evaluates the query against the OLD table and replaces it afterwards, so
       // `CREATE OR REPLACE TABLE t AS SELECT ... FROM t` sees the rows it is replacing. The
       // drop therefore happens after the query has been read, not before it.
-      ignore(forget_table(db, name))
+      if existing_table is Some(_) {
+        ignore(forget_table_layer(db, name, temp))
+      }
       db.tables.push({
         name,
+        temp,
         columns: output.names,
         types: output.types,
         rowids: [],
@@ -540,6 +665,56 @@ fn execute_statement(
         typed_dirty: true,
         next_rowid: rows.length().to_int64(),
       })
+      QueryOutput::empty()
+    }
+    CreateView(name~, columns~, query~, or_replace~, if_not_exists~, temp~) => {
+      let existing_table = find_table_layer(db, name, temp)
+      let existing_view = find_view_layer(db, name, temp)
+      let mut create = true
+      if existing_table is Some(_) || existing_view is Some(_) {
+        if or_replace {
+          // The kinds are not interchangeable; measured on 2.0.1, replacing a table with a view
+          // is a Catalog error and leaves the table in place.
+          match existing_table {
+            Some(_) =>
+              raise EngineError::Catalog(
+                message="Existing object '" +
+                  name +
+                  "' is of type Table, trying to replace with type View",
+              )
+            None => ()
+          }
+        } else if if_not_exists {
+          create = false
+        } else {
+          raise EngineError::Catalog(
+            message=match existing_table {
+              Some(_) => "table '" + name + "' already exists"
+              None => "view '" + name + "' already exists"
+            },
+          )
+        }
+      }
+      if create {
+        // DuckDB BINDS the body at CREATE: measured on 2.0.1, a view naming a missing table is a
+        // Catalog error and one naming a missing column is a Binder error, both raised by the
+        // CREATE itself. The plan is built here and discarded -- the catalog keeps the query, and
+        // each reference re-binds it, which is the late-binding rule measured separately.
+        let plan = plan_select(db, query)
+        let names = plan_output_names(plan)
+        // DuckDB allows FEWER aliases than the query's columns and refuses more (measured).
+        if columns.length() > names.length() {
+          raise EngineError::Binder(
+            message="More VIEW aliases than columns in query result",
+          )
+        }
+        // OR REPLACE runs against the OLD view when the body names itself, so the bind above
+        // happens before the old definition is forgotten.
+        if existing_view is Some(_) {
+          ignore(forget_view_layer(db, name, temp))
+        }
+        db.views.push({ name, columns, query, temp, })
+      }
       QueryOutput::empty()
     }
     InsertSelect(table~, columns~, query~) => {
@@ -608,11 +783,49 @@ fn execute_statement(
       QueryOutput::empty()
     }
     DropTable(name~, if_exists~) => {
-      let found = forget_table(db, name)
-      if !found && !if_exists {
-        raise EngineError::Catalog(
-          message="table '" + name + "' does not exist",
-        )
+      // A TEMP table shadows the persistent one and is removed first (measured on 2.0.1). A VIEW
+      // of that name is a different object kind: DROP TABLE names a table, and DuckDB reports the
+      // kind mismatch even with IF EXISTS.
+      let mut found = forget_table_layer(db, name, true)
+      if !found {
+        found = forget_table_layer(db, name, false)
+      }
+      if !found {
+        if find_view_layer(db, name, true) is Some(_) ||
+          find_view_layer(db, name, false) is Some(_) {
+          raise EngineError::Catalog(
+            message="Existing object '" +
+              name +
+              "' is of type View, trying to drop type Table",
+          )
+        }
+        if !if_exists {
+          raise EngineError::Catalog(
+            message="table '" + name + "' does not exist",
+          )
+        }
+      }
+      QueryOutput::empty()
+    }
+    DropView(name~, if_exists~) => {
+      let mut found = forget_view_layer(db, name, true)
+      if !found {
+        found = forget_view_layer(db, name, false)
+      }
+      if !found {
+        if find_table_layer(db, name, true) is Some(_) ||
+          find_table_layer(db, name, false) is Some(_) {
+          raise EngineError::Catalog(
+            message="Existing object '" +
+              name +
+              "' is of type Table, trying to drop type View",
+          )
+        }
+        if !if_exists {
+          raise EngineError::Catalog(
+            message="view '" + name + "' does not exist",
+          )
+        }
       }
       QueryOutput::empty()
     }
@@ -1631,6 +1844,26 @@ fn check_distinct_order_by(
 }
 
 ///|
+/// Run a view's stored query on the AST-walking reference path, then apply its column aliases.
+///
+/// A view is not a stored table, so a view reference runs its stored query through this route's
+/// own executor first. Nothing is cached: DuckDB re-binds a view on every reference, measured on
+/// 2.0.1 by dropping and re-creating the base table under a live view.
+fn view_reference_relation(
+  db : Database,
+  view : View,
+) -> Relation raise EngineError {
+  begin_view_expansion(db, view)
+  errdefer end_view_expansion(db)
+  let relation = execute_reference_relation(
+    db,
+    resolve_sequences_in_select(db, view.query),
+  )
+  end_view_expansion(db)
+  apply_view_column_names(relation, view.columns)
+}
+
+///|
 /// Materialize the FROM clause, with the per-column source qualifier the star expansion needs.
 ///
 /// The qualifier list is returned beside the relation because only the FROM clause knows it, and
@@ -1673,9 +1906,25 @@ fn build_source(
           )
         }
         None =>
-          raise EngineError::Catalog(
-            message="table '" + name + "' does not exist",
-          )
+          match db.find_view(name) {
+            // A view is executed where it is named, through THIS route's own executor, so the
+            // reference path stays an independent witness for the view's rows as well.
+            Some(view) => {
+              let relation = view_reference_relation(db, view)
+              let qualifier = match as_name {
+                Some(alias_name) => alias_name
+                None => name
+              }
+              (
+                relation,
+                star_origins_for_width(relation.names.length(), Some(qualifier)),
+              )
+            }
+            None =>
+              raise EngineError::Catalog(
+                message="table '" + name + "' does not exist",
+              )
+          }
       }
     Some(ValuesRef(rows~, column_names~, as_name~)) => {
       let relation = eval_values(rows, column_names)

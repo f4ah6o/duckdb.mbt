@@ -237,3 +237,32 @@ test "try_strptime: matching, NULLs and format rules" {
   )
   inspect(error_name(db, "select try_strptime('2024')"), content="binder")
 }
+
+///|
+/// `constant_or_null(x, y, ...)` answers x when every other argument is non-NULL and NULL
+/// otherwise. Its TYPE is x's own type, except that an UNTYPED NULL anywhere in the argument
+/// list makes the folded result untyped: measured on 2.0.1, typeof(constant_or_null(true, NULL))
+/// is NULL while typeof(constant_or_null(true, NULL::INT)) is BOOLEAN.
+test "constant_or_null: untyped NULL argument makes the result untyped" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select typeof(constant_or_null(true, 1)), typeof(constant_or_null(true, NULL::INT))",
+      ),
+    ),
+    content="BOOLEAN|BOOLEAN",
+  )
+  inspect(
+    text_of(run(db, "select typeof(constant_or_null(true, NULL)) = 'NULL'")),
+    content="true",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select constant_or_null(true, NULL), constant_or_null(1::BIGINT, 2, NULL::VARCHAR)",
+      ),
+    ),
+    content="NULL|NULL",
+  )
+}

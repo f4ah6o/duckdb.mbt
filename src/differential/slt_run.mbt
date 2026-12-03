@@ -116,6 +116,17 @@ pub fn SltReport::judged(self : SltReport) -> Int32 {
 fn slt_render_typed(value : @engine.Scalar, type_char : String) -> String {
   match value {
     @engine.Scalar::Null => "NULL"
+    // DuckDB's SQLLogicTest result writer prints a VARCHAR cell whose text is NULL as "NULL"
+    // (quoted) so it stays distinguishable from a SQL NULL cell, which is printed as NULL.
+    // DuckDB's own expected files use that spelling: null_constant_return_type.test expects a
+    // quoted NULL from typeof() of an untyped NULL, so a correct string NULL must render the
+    // same way here, or the convention would turn a right answer into a mismatch.
+    @engine.Scalar::String(text) =>
+      if text == "NULL" {
+        "\"NULL\""
+      } else {
+        text
+      }
     @engine.Scalar::Double(d) =>
       if type_char == "R" {
         format_three_decimals(d)
