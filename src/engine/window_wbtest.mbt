@@ -431,21 +431,20 @@ test "window: row order is the input order, not the window ordering" {
 test "window: the unimplemented surface is refused by name" {
   let db = window_fixture()
   let refused : Array[String] = [
-    // RANGE and GROUPS are frame MODES this engine does not implement: both need peer groups.
-    "select i, count(*) over (order by i range between unbounded preceding and current row) from range(3) t(i)",
+    // GROUPS is a frame MODE this engine does not implement, and RANGE is implemented only for
+    // the interval that ends at the current row's peer group (see the test below); a RANGE
+    // bound that adds or subtracts a VALUE is still refused by name.
+    "select i, count(*) over (order by i range between 1 preceding and current row) from range(3) t(i)",
     "select i, count(*) over (order by i groups between 1 preceding and current row) from range(3) t(i)",
     // EXCLUDE GROUP and EXCLUDE TIES also need peer groups.
      "select i, count(*) over (order by i rows between 1 preceding and current row exclude group) from range(3) t(i)",
     "select i, count(*) over (order by i rows between 1 preceding and current row exclude ties) from range(3) t(i)",
-    // The default frame is RANGE UNBOUNDED PRECEDING .. CURRENT ROW, i.e. a peer-group rule.
-     "select i, count(*) over (order by i) from range(3) t(i)",
     // A frame without an ORDER BY would count rows in an arbitrary scan order.
      "select i, sum(i) over (rows between 1 preceding and current row) from range(3) t(i)",
     // Functions that step through the window order need it.
      "select row_number() over () from t1", "select i, lag(i) over () from range(3) t(i)",
     // Functions that are not implemented as windows.
-     "select list(arg) over (order by arg rows between 1 preceding and current row) from t1",
-    "select arg_max(arg, arg) over (order by arg rows between 1 preceding and current row) from t1",
+     "select arg_max(arg, arg) over (order by arg rows between 1 preceding and current row) from t1",
     // Forms of a window aggregate this engine will not guess at.
      "select count(distinct arg) over (order by arg rows between 1 preceding and current row) from t1",
     "select sum(arg order by arg) over (order by arg rows between 1 preceding and current row) from t1",
@@ -996,15 +995,17 @@ test "window: any_value, stddev_pop, product and fsum over frames" {
 ///|
 /// The newly windowed aggregates keep the frame rules the older ones already state, and the
 /// aggregates this engine does not implement stay refused by name.
+///
+/// The DEFAULT frame (ORDER BY with no written frame) is one of those shared rules: it is
+/// RANGE UNBOUNDED PRECEDING .. the current row's peer group, implemented once for every frame
+/// aggregate, so the same query with different aggregate names reads the same rows.
 test "window: the newly windowed aggregates keep the same frame rules" {
   let db = window_fixture()
   let refused : Array[String] = [
-    // ORDER BY without an explicit ROWS frame is DuckDB's peer-group default, not implemented.
-    "select i, fsum(x) over (order by i) from (values (0, 1.0)) t(i, x)",
     // A frame without ORDER BY counts rows in an arbitrary scan order.
-     "select i, product(x) over (rows between 1 preceding and current row) from (values (0, 1.0)) t(i, x)",
-    // RANGE and EXCLUDE GROUP are peer-group rules.
-     "select i, stddev_pop(x) over (order by i range between unbounded preceding and current row) from (values (0, 1.0)) t(i, x)",
+    "select i, product(x) over (rows between 1 preceding and current row) from (values (0, 1.0)) t(i, x)",
+    // A RANGE bound that offsets by a VALUE is not implemented; EXCLUDE GROUP needs peer groups.
+     "select i, stddev_pop(x) over (order by i range between 1 preceding and current row) from (values (0, 1.0)) t(i, x)",
     "select i, any_value(x) over (order by i rows between 1 preceding and current row exclude group) from (values (0, 1.0)) t(i, x)",
     // Aggregates this engine does not implement as windows.
      "select mode(x) over () from (values (1)) t(x)",
@@ -1012,6 +1013,14 @@ test "window: the newly windowed aggregates keep the same frame rules" {
   for sql in refused {
     inspect(window_run(db, sql), content="ERROR[not_supported]")
   }
+  // ORDER BY without a written frame is the peer-group default, and every frame aggregate
+  // answers it (measured on 2.0.0: both rows of the single peer group read the whole group).
+  inspect(
+    window_run(
+      db, "select i, fsum(x) over (order by i), product(x) over (order by i) from (values (0, 1.0), (0, 2.0)) t(i, x) order by i",
+    ),
+    content="0 | 3 | 2\n0 | 3 | 2",
+  )
   // The argument type is checked by the aggregate's own overload rule, so a VARCHAR
   // product/fsum is the Binder error the grouped form reports, not a NULL this engine invented.
   for
@@ -1020,6 +1029,130 @@ test "window: the newly windowed aggregates keep the same frame rules" {
     ] {
     inspect(window_run(db, sql), content="ERROR[binder]")
   }
+}
+
+///|
+/// A window aggregate written with ORDER BY and no frame gets DuckDB's DEFAULT frame:
+/// `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`, whose END is the current row's PEER
+/// GROUP -- every row tied with it on the window's ORDER BY keys.
+///
+/// Every expectation was measured on libduckdb 2.0.0 and matches the 2.0.1-recorded corpus
+/// answer for the flatten case below. The explicit ROWS frame is pinned beside the default,
+/// because the two differ exactly at a tie and that difference is the whole peer-group rule.
+test "window: the default frame ends at the current row's peer group" {
+  let db = Database::new()
+  // Ties: rows 2 and 2 are one peer group, so the default frame already holds both of them at
+  // the first of the two; the ROWS frame holds one.
+  inspect(
+    window_run(
+      db, "select x, array_agg(x) over (order by x) from (values (1), (2), (2), (3)) t(x) order by x",
+    ),
+    content=(
+      #|1 | [1]
+      #|2 | [1, 2, 2]
+      #|2 | [1, 2, 2]
+      #|3 | [1, 2, 2, 3]
+    ),
+  )
+  inspect(
+    window_run(
+      db, "select x, array_agg(x) over (order by x rows between unbounded preceding and current row) from (values (1), (2), (2), (3)) t(x) order by x",
+    ),
+    content=(
+      #|1 | [1]
+      #|2 | [1, 2]
+      #|2 | [1, 2, 2]
+      #|3 | [1, 2, 2, 3]
+    ),
+  )
+  // The peer rule is a rule over the frame's POSITIONS, not a property of list: sum reads the
+  // same peer groups (1 = 1, 5 = 1+2+2, 8 = 1+2+2+3).
+  inspect(
+    window_run(
+      db, "select x, sum(x) over (order by x) from (values (1), (2), (2), (3)) t(x) order by x",
+    ),
+    content="1 | 1\n2 | 5\n2 | 5\n3 | 8",
+  )
+  // DESC reverses the window order; the peers are still the rows equal on the key.
+  inspect(
+    window_run(
+      db, "select x, array_agg(x) over (order by x desc) from (values (1), (2), (2), (3)) t(x) order by x",
+    ),
+    content=(
+      #|1 | [3, 2, 2, 1]
+      #|2 | [3, 2, 2]
+      #|2 | [3, 2, 2]
+      #|3 | [3]
+    ),
+  )
+  // NULLs are peers of each other, and their sort position (last by default, first under
+  // NULLS FIRST) decides where the group lands.
+  inspect(
+    window_run(
+      db, "select x, array_agg(x) over (order by x) from (values (1), (null), (2)) t(x) order by x",
+    ),
+    content="1 | [1]\n2 | [1, 2]\nNULL | [1, 2, NULL]",
+  )
+  inspect(
+    window_run(
+      db, "select x, array_agg(x) over (order by x nulls first) from (values (1), (null), (2)) t(x) order by x",
+    ),
+    content="1 | [NULL, 1]\n2 | [NULL, 1, 2]\nNULL | [NULL]",
+  )
+  // Every ORDER BY key must be EQUAL for two rows to be peers.
+  inspect(
+    window_run(
+      db, "select x, array_agg(x) over (order by x, x) from (values (1), (2), (2)) t(x) order by x",
+    ),
+    content="1 | [1]\n2 | [1, 2, 2]\n2 | [1, 2, 2]",
+  )
+  // The written RANGE prefix is the same interval as the default, so it answers the same rows.
+  inspect(
+    window_run(
+      db, "select x, array_agg(x) over (order by x range between unbounded preceding and current row) from (values (1), (2), (2), (3)) t(x) order by x",
+    ),
+    content=(
+      #|1 | [1]
+      #|2 | [1, 2, 2]
+      #|2 | [1, 2, 2]
+      #|3 | [1, 2, 2, 3]
+    ),
+  )
+  // EXCLUDE CURRENT ROW removes exactly the row being computed, leaving its peers in the frame;
+  // at x = 1 the frame becomes empty, and an empty list group is NULL.
+  inspect(
+    window_run(
+      db, "select x, array_agg(x) over (order by x range between unbounded preceding and current row exclude current row) from (values (1), (2), (2), (3)) t(x) order by x",
+    ),
+    content="1 | NULL\n2 | [1, 2]\n2 | [1, 2]\n3 | [1, 2, 2]",
+  )
+  // No ORDER BY: every row is a peer, so the default frame is the WHOLE partition.
+  inspect(
+    window_run(
+      db, "select x, array_agg(x) over () from (values (1), (2)) t(x) order by x",
+    ),
+    content="1 | [1, 2]\n2 | [1, 2]",
+  )
+}
+
+///|
+/// The corpus step that motivated the window form: `array_agg` over a partitioned, ordered
+/// window whose elements are themselves LISTs, so the answer is a LIST of LISTs.
+///
+/// This is the `flatten.test` statement verbatim, and the rows are its 2.0.1-recorded
+/// expectations (the statement is `rowsort`, so the expected rows are a multiset).
+test "window: array_agg over a window of LISTs (the flatten corpus case)" {
+  let db = Database::new()
+  inspect(
+    window_run(
+      db, "with v_data (col, list) as ( select * FROM (VALUES ('a', [1,2,3]), ('b', [4,5]), ('a', [2,6])) ), v_list_of_lists ( col, list, list_of_lists ) as ( select v.*, array_agg(v.list) over (partition by v.col order by v.list) from v_data v ) select v.*, flatten(v.list_of_lists) from v_list_of_lists v order by v.col, v.list",
+    ),
+    content=(
+      #|a | [1, 2, 3] | [[1, 2, 3]] | [1, 2, 3]
+      #|a | [2, 6] | [[1, 2, 3], [2, 6]] | [1, 2, 3, 2, 6]
+      #|b | [4, 5] | [[4, 5]] | [4, 5]
+    ),
+  )
 }
 
 ///|

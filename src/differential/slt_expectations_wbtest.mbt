@@ -51,7 +51,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("duckdb_fuzzer_4313.test", 1, 0, 0, 0),
     ("expression_tree_depth.test", 27, 0, 2, 47),
     ("first_last_alloc_reuse.test", 15, 0, 0, 0),
-    ("flatten.test", 27, 0, 2, 8),
+    ("flatten.test", 28, 0, 1, 8),
     ("float_integer_cast.test", 84, 0, 0, 34),
     ("format_large_precision.test", 3, 0, 0, 4),
     ("generate_series_timestamp.test", 17, 0, 0, 5),
