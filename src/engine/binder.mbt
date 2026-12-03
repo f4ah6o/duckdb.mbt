@@ -1143,6 +1143,16 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
     Unnest(operand~, recursive~, max_depth~) => {
       let inner = bind_expr(schema, operand)
       let operand_type = inner.bound_type()
+      // A STRUCT operand expands into COLUMNS, not rows: the select-list rewrite
+      // (`expand_struct_unnest_items`) turns it into one field read per leaf before binding, so
+      // reaching the binder with one means it sits somewhere that expansion cannot serve.
+      // DuckDB refuses exactly that shape by name; the alternative would be a `BUnnest` whose
+      // result is one column of structs, which is a different (and wrong) answer.
+      if operand_type is Struct(_) {
+        raise EngineError::Binder(
+          message="UNNEST() on a struct column can only be applied as the root element of a SELECT expression",
+        )
+      }
       let depth = unnest_expansion_depth(operand_type, recursive, max_depth)
       BUnnest(inner, depth, unnest_type_at_depth(operand_type, depth))
     }
@@ -1610,8 +1620,11 @@ fn list_element_type(
 /// the same type), because two copies of this rule would be two answers to one question.
 ///
 /// `unnest(NULL)` is accepted and produces no rows, which is what DuckDB 2.0.1 answers for it.
-/// DuckDB also accepts a STRUCT here; this engine has no STRUCT type, so the refusal names the
-/// absence instead of pretending the argument is not a LIST.
+/// A STRUCT operand is a COLUMN expansion rather than a row expansion, so it never reaches this
+/// helper from a select-list item: `expand_struct_unnest_items` rewrites it into one field read
+/// per leaf first. A struct that reaches here sits somewhere that rewrite cannot serve, and the
+/// binder refuses it before calling this, so the `other` arm below keeps the refusal it had for
+/// every non-LIST operand.
 fn unnest_element_type(operand : LogicalType) -> LogicalType raise EngineError {
   match operand {
     List(inner) => inner
@@ -1621,7 +1634,7 @@ fn unnest_element_type(operand : LogicalType) -> LogicalType raise EngineError {
     other =>
       raise EngineError::NotSupported(
         feature="unnest over " + other.sql_name(),
-        detail="UNNEST() can only be applied to a LIST; DuckDB also accepts STRUCTs, which this engine does not have",
+        detail="UNNEST() expands rows only over a LIST or an ARRAY; over a STRUCT it expands COLUMNS, which this engine implements as a top-level select-list item",
       )
   }
 }

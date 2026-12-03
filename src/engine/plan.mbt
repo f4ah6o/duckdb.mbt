@@ -936,6 +936,14 @@ fn plan_select_body(
   // the expression is still an expression rather than a placeholder column.
   let aliased_items = resolve_select_aliases(expanded_items)
   let items = lift_windows(aliased_items, window_calls)
+  // `UNNEST(<struct>)` expands COLUMNS, not rows, so it becomes one ordinary field-read item
+  // per leaf before any later stage looks at the list. Every consumer below then sees only the
+  // row-expanding `unnest` operator, and the expanded columns repeat on the rows another unnest
+  // produces -- which is what DuckDB answers (`SELECT unnest([1,2]), unnest({'a':10,'b':20})`
+  // is two rows with the struct's fields repeated).
+  let items = expand_struct_unnest_items(items, fn(operand) raise EngineError {
+    bind_expr(source_schema, operand).bound_type()
+  })
   if stmt.distinct {
     reject_collated_distinct(items)
   }
@@ -1210,6 +1218,10 @@ fn plan_grouped_unnest(
       )
     }
   }
+  // A struct unnest in a key is DuckDB's query error, and must be rejected before the
+  // pre-aggregate expansion below: that expansion treats every collected unnest as a ROW
+  // expansion, which is not what a struct operand means.
+  reject_struct_unnest_group_keys(source_schema, groups)
   for item in items {
     match item {
       Star | StarExpr(..) =>
