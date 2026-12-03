@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8537,
-    "pass": 8144,
+    "judged": 8557,
+    "pass": 8167,
     "mismatch": 0,
-    "unsupported": 393,
-    "skip": 2325
+    "unsupported": 390,
+    "skip": 2305
   },
   "rootCauses": [
     {
@@ -675,6 +675,116 @@
       ]
     },
     {
+      "feature": "aggregate statistics: kurtosis/skewness",
+      "casesUnlocked": 25,
+      "files": [
+        "test_kurtosis.test",
+        "test_skewness.test"
+      ],
+      "cases": [
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis()"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(NULL)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(1)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(i) from (values (0), (0), (0), (0), (0), (0)) tbl(i)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(i) from (values (2e304), (2e305), (2e306), (2e307)) tbl(i)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(10) from range (5)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(10) from range (5) where 1 == 0"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(k), kurtosis(v), kurtosis(v2) from aggr;"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis_pop(k), kurtosis_pop(v), kurtosis_pop(v2) from aggr;"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "with onetwo as (select range::float as v from range(1,3)) select kurtosis_pop(v) from onetwo;"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select  kurtosis(v2) from aggr group by v ORDER BY ALL;"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "SELECT kurtosis(x), kurtosis_pop(x) FROM (VALUES (1000000.0), (1000000.0), (1000000.0), (1000000.001)) t(x)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "SELECT g, kurtosis(x), kurtosis_pop(x) FROM kurt_groups GROUP BY g ORDER BY g"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "SELECT g, kurtosis(x), kurtosis_pop(x) FROM kurt_groups GROUP BY g ORDER BY g"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness()"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(NULL)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(1)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness (10) from range (5)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness (10) from range (5) where 1 == 0"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(i) from (values (-2e307), (0), (2e307)) tbl(i)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(k), skewness(v), skewness(v2) from aggr"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(v2) from aggr group by v ORDER BY ALL"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "SELECT skewness(x) FROM (VALUES (1000000.0), (1000000.0), (1000000.001)) t(x)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "SELECT g, skewness(x) FROM skew_groups GROUP BY g ORDER BY g"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "SELECT g, skewness(x) FROM skew_groups GROUP BY g ORDER BY g"
+        }
+      ]
+    },
+    {
       "feature": "scalar function: STATS over a non-constant expression",
       "casesUnlocked": 22,
       "files": [
@@ -774,102 +884,8 @@
       ]
     },
     {
-      "feature": "aggregate statistics: kurtosis/skewness",
-      "casesUnlocked": 21,
-      "files": [
-        "test_kurtosis.test",
-        "test_skewness.test"
-      ],
-      "cases": [
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis()"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(NULL)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(1)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(i) from (values (0), (0), (0), (0), (0), (0)) tbl(i)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(i) from (values (2e304), (2e305), (2e306), (2e307)) tbl(i)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(10) from range (5)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(10) from range (5) where 1 == 0"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(k), kurtosis(v), kurtosis(v2) from aggr;"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis_pop(k), kurtosis_pop(v), kurtosis_pop(v2) from aggr;"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "with onetwo as (select range::float as v from range(1,3)) select kurtosis_pop(v) from onetwo;"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select  kurtosis(v2) from aggr group by v ORDER BY ALL;"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "SELECT kurtosis(x), kurtosis_pop(x) FROM (VALUES (1000000.0), (1000000.0), (1000000.0), (1000000.001)) t(x)"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness()"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(NULL)"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(1)"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness (10) from range (5)"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness (10) from range (5) where 1 == 0"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(i) from (values (-2e307), (0), (2e307)) tbl(i)"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(k), skewness(v), skewness(v2) from aggr"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(v2) from aggr group by v ORDER BY ALL"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "SELECT skewness(x) FROM (VALUES (1000000.0), (1000000.0), (1000000.001)) t(x)"
-        }
-      ]
-    },
-    {
       "feature": "scalar function",
-      "casesUnlocked": 18,
+      "casesUnlocked": 19,
       "files": [
         "dot_function_missing_error.test",
         "lambda_constant_null.test",
@@ -877,6 +893,7 @@
         "list_zip.test",
         "mode_rewrite.test",
         "setseed_pinned_values.test",
+        "test_avg_timestamp_infinity.test",
         "test_lambda_with_struct_aliases.test",
         "test_stddev.test",
         "top_n_issue_21623.test"
@@ -941,6 +958,10 @@
         {
           "file": "setseed_pinned_values.test",
           "sql": "SELECT uuid()"
+        },
+        {
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "SELECT CASE WHEN a IS NULL THEN 'NULL' WHEN isfinite(a) THEN 'finite' ELSE a::VARCHAR END AS kind, count(*), min(i), max(i) FROM (  SELECT i, avg(ts) OVER (ORDER BY i ROWS BETWEEN 80 PRECEDING AND CURRENT ROW) AS a  FROM (SELECT i, CASE WHEN i = 50 THEN 'infinity'::TIMESTAMP WHEN i = 120 THEN '-infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) HOUR END AS ts FROM range(200) t(i)) ) GROUP BY kind ORDER BY min(i);"
         },
         {
           "file": "test_lambda_with_struct_aliases.test",
@@ -1234,44 +1255,6 @@
       ]
     },
     {
-      "feature": "range() materialisation",
-      "casesUnlocked": 6,
-      "files": [
-        "approx_top_k.test",
-        "test_avg_timestamp_infinity.test",
-        "test_group_by_skip_lookups.test",
-        "test_kahan_precision.test",
-        "test_kurtosis.test",
-        "test_skewness.test"
-      ],
-      "cases": [
-        {
-          "file": "approx_top_k.test",
-          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "CREATE TABLE many AS SELECT i % 3 AS g, CASE WHEN i = 1 THEN '-infinity'::TIMESTAMP WHEN i IN (399997, 399998) THEN 'infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) SECOND END AS ts FROM range(400000) t(i);"
-        },
-        {
-          "file": "test_group_by_skip_lookups.test",
-          "sql": "SELECT count(*), sum(group_count) FROM (  SELECT CASE WHEN i < 1100000 THEN i ELSE i - 100000 END::HUGEINT AS group_key, count(*) AS group_count  FROM range(1200000) t(i)  GROUP BY group_key );"
-        },
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "CREATE TABLE big AS SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999999 THEN -1e16::DOUBLE ELSE 1.0 END AS v FROM range(1000000) r(i);"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "CREATE TABLE kurt_groups AS SELECT n % 8 AS g,        (CASE WHEN n % 8 < 4 THEN 123456.78 ELSE 123456.78 + ((n * 7919) % 13) * ((n * 7919) % 13) END)::DOUBLE AS x FROM range(200000) r(n);"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "CREATE TABLE skew_groups AS SELECT n % 8 AS g,        (CASE WHEN n % 8 < 4 THEN 123456.78 ELSE 123456.78 + ((n * 7919) % 13) * ((n * 7919) % 13) END)::DOUBLE AS x FROM range(200000) r(n);"
-        }
-      ]
-    },
-    {
       "feature": "aggregate statistics: sem",
       "casesUnlocked": 5,
       "files": [
@@ -1472,23 +1455,25 @@
       ]
     },
     {
-      "feature": "unnest() over a column of another FROM item (the LATERAL form)",
+      "feature": "range() materialisation",
       "casesUnlocked": 3,
       "files": [
-        "unnest_table_function.test"
+        "approx_top_k.test",
+        "test_group_by_skip_lookups.test",
+        "test_kahan_precision.test"
       ],
       "cases": [
         {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT u FROM lists, UNNEST(l) AS unnest(u) ORDER BY l, u;"
+          "file": "approx_top_k.test",
+          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
         },
         {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT unnest FROM (SELECT ARRAY[1,2,3] AS x), UNNEST(x);"
+          "file": "test_group_by_skip_lookups.test",
+          "sql": "SELECT count(*), sum(group_count) FROM (  SELECT CASE WHEN i < 1100000 THEN i ELSE i - 100000 END::HUGEINT AS group_key, count(*) AS group_count  FROM range(1200000) t(i)  GROUP BY group_key );"
         },
         {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT b FROM (SELECT ARRAY[1,2,3] AS x), UNNEST(x) t(b);"
+          "file": "test_kahan_precision.test",
+          "sql": "CREATE TABLE big AS SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999999 THEN -1e16::DOUBLE ELSE 1.0 END AS v FROM range(1000000) r(i);"
         }
       ]
     },
@@ -1635,24 +1620,6 @@
       ]
     },
     {
-      "feature": "SET default_collation",
-      "casesUnlocked": 2,
-      "files": [
-        "group_by_all_collation.test",
-        "test_comparison_function_call_types.test"
-      ],
-      "cases": [
-        {
-          "file": "group_by_all_collation.test",
-          "sql": "SET default_collation='nocase'"
-        },
-        {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SET default_collation=nocase"
-        }
-      ]
-    },
-    {
       "feature": "statement: ATTACH/DETACH",
       "casesUnlocked": 2,
       "files": [
@@ -1737,19 +1704,6 @@
         {
           "file": "histogram_table_function.test",
           "sql": "SELECT COUNT(bin), AVG(count) FROM histogram(integers, i::VARCHAR, technique := 'equi-height')"
-        }
-      ]
-    },
-    {
-      "feature": "a named window",
-      "casesUnlocked": 1,
-      "files": [
-        "test_kahan_precision.test"
-      ],
-      "cases": [
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "SELECT DISTINCT printf('%.17g', fsum(v) OVER w), printf('%.17g', favg(v) OVER w) FROM (  SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999 THEN -1e16::DOUBLE ELSE 1.0 END AS v  FROM range(1000) r(i) ) WINDOW w AS (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING);"
         }
       ]
     },
@@ -1845,32 +1799,6 @@
       ]
     },
     {
-      "feature": "comparison function call over different temporal types",
-      "casesUnlocked": 1,
-      "files": [
-        "test_comparison_function_call_types.test"
-      ],
-      "cases": [
-        {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT \"=\"(1, 1.0), \"<\"(1, 2::BIGINT), \">=\"('b', 'a'), \"<=\"(DATE '2000-01-01', TIMESTAMP '2000-01-01 00:00:01'), \"IS NOT DISTINCT FROM\"(NULL, NULL), \"IS DISTINCT FROM\"(1, NULL)"
-        }
-      ]
-    },
-    {
-      "feature": "comparison function call over STRUCTs of different arity",
-      "casesUnlocked": 1,
-      "files": [
-        "test_comparison_function_call_types.test"
-      ],
-      "cases": [
-        {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT \"=\"([1,2]::INT[2], [1,2]), \"<\"({a:1,b:2}, {a:1}), \"=\"(['a'], [1]), \"!=\"(['a'], [1])"
-        }
-      ]
-    },
-    {
       "feature": "correlated IN (subquery)",
       "casesUnlocked": 1,
       "files": [
@@ -1932,6 +1860,19 @@
         {
           "file": "decimal_mod.test",
           "sql": "SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004"
+        }
+      ]
+    },
+    {
+      "feature": "DISTINCT inside a window aggregate",
+      "casesUnlocked": 1,
+      "files": [
+        "test_avg_timestamp_infinity.test"
+      ],
+      "cases": [
+        {
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "SELECT i, avg(ts) OVER (PARTITION BY i % 2), avg(DISTINCT ts) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM (VALUES (1, TIMESTAMP '2000-01-01'), (2, '-infinity'::TIMESTAMP), (3, TIMESTAMP '2000-01-03'), (4, TIMESTAMP '2000-01-05')) t(i, ts) ORDER BY i;"
         }
       ]
     },
@@ -2040,6 +1981,19 @@
       ]
     },
     {
+      "feature": "parse: unexpected trailing input",
+      "casesUnlocked": 1,
+      "files": [
+        "test_avg_timestamp_infinity.test"
+      ],
+      "cases": [
+        {
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "SELECT i, avg(ts) OVER (ORDER BY i ROWS BETWEEN 80 PRECEDING AND CURRENT ROW) AS a FROM (SELECT i, CASE WHEN i = 50 THEN 'infinity'::TIMESTAMP WHEN i = 120 THEN '-infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) HOUR END AS ts FROM range(200) t(i)) QUALIFY i = 49;"
+        }
+      ]
+    },
+    {
       "feature": "parse: unknown type name 'main'",
       "casesUnlocked": 1,
       "files": [
@@ -2127,6 +2081,19 @@
         {
           "file": "lttb.test",
           "sql": "WITH data AS (     SELECT i,            (CASE WHEN i = 37 THEN 1000 ELSE i % 7 END)::DOUBLE AS y,            make_timestamp_ns(1577836800000000000 + i) AS ts     FROM range(100) t(i) ), num AS (     SELECT UNNEST(lttb(i::DOUBLE, y, 10 ORDER BY i)) AS p     FROM data ), ns AS (     SELECT UNNEST(lttb(ts, y, 10 ORDER BY ts)) AS p     FROM data ) SELECT (SELECT list(p.x ORDER BY p.x) FROM num)        = (SELECT list((epoch_ns(p.x) - 1577836800000000000)::DOUBLE ORDER BY epoch_ns(p.x)) FROM ns)"
+        }
+      ]
+    },
+    {
+      "feature": "SET debug_verify_aggregate_state_export",
+      "casesUnlocked": 1,
+      "files": [
+        "test_avg_timestamp_infinity.test"
+      ],
+      "cases": [
+        {
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "SET debug_verify_aggregate_state_export=true"
         }
       ]
     },

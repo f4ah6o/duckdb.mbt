@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=8537 pass=8144 mismatch=0 unsupported=393 skip=2325
+SQLLOGICTEST judged=8557 pass=8167 mismatch=0 unsupported=390 skip=2305
 SLTCORPUS files=366
 ```
 
@@ -20,16 +20,15 @@ SLTCORPUS files=366
 | `table function in FROM: test_all_types()` | 42 | 5 | `SELECT to_hex(min(bignum)), to_hex(max(bignum)) FROM test_all_types()` |
 | `scalar function: jaro similarity` | 41 | 1 | `select jaro_winkler_similarity('CRATE', 'TRACE')` |
 | `scalar function: list distance/cosine` | 26 | 2 | `SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);` |
+| `aggregate statistics: kurtosis/skewness` | 25 | 2 | `select kurtosis()` |
 | `scalar function: STATS over a non-constant expression` | 22 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
-| `aggregate statistics: kurtosis/skewness` | 21 | 2 | `select kurtosis()` |
-| `scalar function` | 18 | 9 | `select filename.replacezxcv('a', 'b') from (values ('xxxx')) t("filename");` |
+| `scalar function` | 19 | 10 | `select filename.replacezxcv('a', 'b') from (values ('xxxx')) t("filename");` |
 | `aggregate statistics: var_pop/var_samp` | 13 | 1 | `SELECT var_samp(1)` |
 | `table function in FROM: test_vector_types()` | 13 | 2 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
 | `scalar function: trunc over a floating value` | 8 | 2 | `select trunc('NAN'::DOUBLE), trunc('infinity'::DOUBLE), trunc('-infinity'::DOUBLE);` |
 | `aggregate statistics: corr` | 7 | 1 | `select corr()` |
 | `statement: EXPLAIN` | 7 | 6 | `EXPLAIN SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(a` |
 | `operator: list distance (<-> and <=>)` | 6 | 1 | `SELECT [1.0, 2.0] <-> [2.0, 4.0];` |
-| `range() materialisation` | 6 | 6 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `aggregate statistics: sem` | 5 | 1 | `select sem()` |
 | `mode with tied counts` | 5 | 1 | `SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;` |
 | `parse: expected )` | 5 | 4 | `select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)` |
@@ -37,7 +36,7 @@ SLTCORPUS files=366
 | `statement: COPY` | 5 | 5 | `COPY (SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs` |
 | `table function in FROM: duckdb_sequences()` | 4 | 1 | `SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_calls';` |
 | `date and timestamp literals` | 3 | 2 | `select date::bignum FROM test_all_types() limit 1;` |
-| `unnest() over a column of another FROM item (the LATERAL form)` | 3 | 1 | `SELECT u FROM lists, UNNEST(l) AS unnest(u) ORDER BY l, u;` |
+| `range() materialisation` | 3 | 3 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `window function mode` | 3 | 1 | `WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v) OVER ()::VARCHAR, round(entropy(v) OVER (), 6)::VARCHAR ` |
 | ``\|\|` between a LIST and a non-LIST` | 2 | 1 | `SELECT typeof([1] \|\| NULL::BIGINT[]), typeof(NULL::INT[3] \|\| [2])` |
 | `dynamic format precision` | 2 | 1 | `SELECT length(format('{:.{}f}', 1.5, 200000000))` |
@@ -46,13 +45,11 @@ SLTCORPUS files=366
 | `parse: unknown type name 'INT32'` | 2 | 2 | `SELECT ANY_VALUE(i) FROM (VALUES (NULL::INT32)) tbl(i)` |
 | `prepared statement parameter type inference for a function argument` | 2 | 1 | `execute q1([1, 2, 3], 1.4);` |
 | `scalar function: ceil/floor over a 128-bit integer` | 2 | 1 | `select floor(1::HUGEINT), floor('-1329227995784915872903807060280344576'::HUGEINT), floor(0::HUGEINT)` |
-| `SET default_collation` | 2 | 2 | `SET default_collation='nocase'` |
 | `statement: ATTACH/DETACH` | 2 | 2 | `ATTACH '{TEST_DIR}/array_fold_validity.duckdb' AS array_fold_db (ROW_GROUP_SIZE 2048)` |
 | `statement: BEGIN/COMMIT/ROLLBACK` | 2 | 2 | `BEGIN TRANSACTION` |
 | `statement: CHECKPOINT` | 2 | 2 | `CHECKPOINT` |
 | `table function in FROM: histogram_values() with technique 'equi-height'` | 2 | 1 | `SELECT COUNT(*), AVG(count) FROM histogram_values(integers, i, technique := 'equi-height')` |
 | `table function in FROM: histogram()` | 2 | 1 | `SELECT bin, count FROM histogram(integers, i, bin_count := 10, technique := 'equi-width')` |
-| `a named window` | 1 | 1 | `SELECT DISTINCT printf('%.17g', fsum(v) OVER w), printf('%.17g', favg(v) OVER w) FROM (  SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999 THEN -1e16::DO` |
 | `a two-argument aggregate as a window function` | 1 | 1 | `select  regr_count(v, v2) over (partition by k)     from aggr;` |
 | `a window function in this position` | 1 | 1 | `SELECT count(*) FROM range(3) t(i) GROUP BY unnest([row_number() OVER ()]);` |
 | `aggregate function inside a lambda expression` | 1 | 1 | `SELECT list_transform([10], lambda x: sum(1) + {'title': x}.title)` |
@@ -60,13 +57,12 @@ SLTCORPUS files=366
 | `CAST to DATE from this value` | 1 | 1 | `insert into dates select date '2020-01-01' + interval (r*7) day from range(20) t(r)` |
 | `CAST to or from LIST` | 1 | 1 | `INSERT INTO lttb_states VALUES ([{'x':0.0,'y':0.0}, NULL, NULL, {'x':3.0,'y':3.0}, {'x':4.0,'y':4.0},                                  {'x':5.0,'y':5.0}, {'x':6` |
 | `CAST to or from TUPLE` | 1 | 1 | `CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x` |
-| `comparison function call over different temporal types` | 1 | 1 | `SELECT "="(1, 1.0), "<"(1, 2::BIGINT), ">="('b', 'a'), "<="(DATE '2000-01-01', TIMESTAMP '2000-01-01 00:00:01'), "IS NOT DISTINCT FROM"(NULL, NULL), "IS DISTINC` |
-| `comparison function call over STRUCTs of different arity` | 1 | 1 | `SELECT "="([1,2]::INT[2], [1,2]), "<"({a:1,b:2}, {a:1}), "="(['a'], [1]), "!="(['a'], [1])` |
 | `correlated IN (subquery)` | 1 | 1 | `SELECT count(*) FROM t WHERE list_contains(tags, needle) = (needle IN (SELECT unnest(tags)))` |
 | `CREATE SEQUENCE options` | 1 | 1 | `CREATE SEQUENCE mode_rewrite_seq START 1;` |
 | `CREATE TYPE ... AS <non-ENUM> (user-defined alias types)` | 1 | 1 | `CREATE TYPE no_modifiers AS INTEGER;` |
 | `cross join row count` | 1 | 1 | `SELECT n, skewness(x) FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n) GROUP BY n HAVING n IN (3, 18, 19, 20, ` |
 | `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
+| `DISTINCT inside a window aggregate` | 1 | 1 | `SELECT i, avg(ts) OVER (PARTITION BY i % 2), avg(DISTINCT ts) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM (VALUES (1, TIMESTAMP '2000-01-01'` |
 | `DISTINCT with an aggregate ORDER BY` | 1 | 1 | `SELECT mode(DISTINCT v ORDER BY v), mode(DISTINCT v ORDER BY v DESC) FROM mode_rewrite WHERE g = 1;` |
 | `generated column in CREATE TABLE` | 1 | 1 | `CREATE TABLE tbl (  price INTEGER,  total_price AS ((price)::DATE) );` |
 | `list literal with a decimal cast that drops digits` | 1 | 1 | `SELECT [99999999999999999999999999999999999.9, 9.99999999999999999999999999999999999]` |
@@ -75,6 +71,7 @@ SLTCORPUS files=366
 | `parse: unexpected character '🦆'` | 1 | 1 | `SELECT '{🦆: Quack, 🦤: ....}'::STRUCT(🦆 VARCHAR, 🦤 VARCHAR);` |
 | `parse: unexpected keyword 'DISTINCT' where an expression was expected` | 1 | 1 | `SELECT mode(v), round(entropy(v), 6), round(entropy(DISTINCT v), 6) FROM mode_rewrite WHERE g = 1;` |
 | `parse: unexpected keyword 'values' where an expression was expected` | 1 | 1 | `SELECT list_mode(values)::VARCHAR, round(list_entropy(values), 6)::VARCHAR FROM (VALUES (['nan'::DOUBLE, 'nan'::DOUBLE, 'nan'::DOUBLE, 1.0, 1.0])) t(values);` |
+| `parse: unexpected trailing input` | 1 | 1 | `SELECT i, avg(ts) OVER (ORDER BY i ROWS BETWEEN 80 PRECEDING AND CURRENT ROW) AS a FROM (SELECT i, CASE WHEN i = 50 THEN 'infinity'::TIMESTAMP WHEN i = 120 THEN` |
 | `parse: unknown type name 'main'` | 1 | 1 | `select 'abc'::main.text;` |
 | `range()` | 1 | 1 | `CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)` |
 | `scalar function: divide/mod over a non-integer` | 1 | 1 | `select mod(b, 2.1) from modme` |
@@ -82,6 +79,7 @@ SLTCORPUS files=366
 | `scalar function: nextafter over two integers` | 1 | 1 | `select nextafter(99, 1)` |
 | `scalar function: STATS over a non-ASCII string` | 1 | 1 | `SELECT s.min, s.max, s.has_null, s.has_no_null, s.has_unicode, s.max_string_length FROM (SELECT STATS('1234567ü') s);` |
 | `scalar subquery over a WITH clause` | 1 | 1 | `WITH data AS (     SELECT i,            (CASE WHEN i = 37 THEN 1000 ELSE i % 7 END)::DOUBLE AS y,            make_timestamp_ns(1577836800000000000 + i) AS ts   ` |
+| `SET debug_verify_aggregate_state_export` | 1 | 1 | `SET debug_verify_aggregate_state_export=true` |
 | `statement: ALTER TABLE` | 1 | 1 | `ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));` |
 | `statement: DESCRIBE` | 1 | 1 | `SUMMARIZE inf_test;` |
 | `SUMMARIZE` | 1 | 1 | `SELECT column_name, avg FROM (SUMMARIZE (SELECT * FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP)) t(ts)));` |
@@ -108,7 +106,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=8537, of which 393 were refused. 2325 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=8557, of which 390 were refused. 2305 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several
