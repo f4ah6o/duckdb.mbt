@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 7638,
-    "pass": 6033,
+    "pass": 6194,
     "mismatch": 0,
-    "unsupported": 1605,
+    "unsupported": 1444,
     "skip": 3219
   },
   "rootCauses": [
@@ -3084,464 +3084,6 @@
       ]
     },
     {
-      "feature": "parse: unexpected character '$'",
-      "casesUnlocked": 111,
-      "files": [
-        "list_distance.test",
-        "reference_only_output.test",
-        "string_to_list_cast.test",
-        "string_to_list_escapes.test",
-        "string_to_map_escapes.test",
-        "string_to_struct_escapes.test"
-      ],
-      "cases": [
-        {
-          "file": "list_distance.test",
-          "sql": "PREPARE list_distance_operator AS SELECT $1::DOUBLE[] <-> $2::DOUBLE[];"
-        },
-        {
-          "file": "reference_only_output.test",
-          "sql": "PREPARE reference_output AS WITH p AS MATERIALIZED (SELECT s, l, i, r FROM projection_input WHERE i < $1) SELECT count(*), coalesce(sum(i), 0), count(s) FROM p"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST($$['hello','world', '!']$$ AS VARCHAR[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST($$[\\'hello\\',\\'world\\', \\'!\\']$$ AS VARCHAR[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST($$[[ ['🦆, 🦆, 🦆']], [[duck, db, '🦆'] ]]$$ AS VARCHAR[][][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST($$[can\\'t, you\\'re, i\\'m]$$ AS VARCHAR[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST($$[\"]\", \"hello\", \"world\"]$$ AS VARCHAR[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST($$[']', \"hello\", \"world\"]$$ AS VARCHAR[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST($$[\"   hello\",\"          \\\"'  world\", \"!         \"]$$ AS VARCHAR[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST($$[    [ \"   hello\"]  ,[\"            world\"        ],[ \"!        \"           ]      ]$$ AS VARCHAR[][]);"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[hello, world]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"hello\\ world\", world]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[hello\\ world, world]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[hello\\,world, test]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"hello\\,world\", test]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"hello\\,\", test]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[hello\\,, test]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$['']$$::VARCHAR[] a, a::VARCHAR::VARCHAR[] b, a == b;"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[hello\\\"quoted\\\"text, more]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[escaped\\\\backslash, test]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"escaped\\\\backslash\", test]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[nested[brackets], test]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[nested\"[\"bracket, test]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[quote\\'in\\'string, test]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[mix\\ of\\ special\\,chars]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"mix\\ of\\ special\\,chars\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"mix\\ of\\ special\\,\"chars]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"ends with space \", \"trailing space \"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"ends with comma,\", \"another,\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"quote at end\\\"\", \"\\\"\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"ends with bracket]\", \"[bracket\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"backslash at end\\\\\", \"\\\\\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\" space at start\", \" leading space\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\",comma at start\", \",leading comma\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"\\\"quote at start\", \"\\\"leading quote\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"[bracket at start\", \"[leading bracket\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"\\\\backslash at start\", \"\\\\leading backslash\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\" space at start and end \", \" leading and trailing space \"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\",comma at start and end,\", \",leading and trailing comma,\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"\\\"quote at start and end\\\"\", \"\\\"leading and trailing quote\\\"\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"[bracket at start and end]\", \"[leading and trailing bracket]\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"\\\\backslash at start and end\\\\\", \"\\\\leading and trailing backslash\\\\\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\" mix, of special\\ characters \" , \"[various] \\\"combinations\\\" \"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\", starts and ends with ,\", \"[brackets] and ,commas,\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"\\\"quotes\\\" and \\ spaces \", \"\\ leading and trailing \\ \"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"[complex\\ combination, of\\\" special]\", \"\\\\all cases covered\\\\\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"hello, world\"]$$::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[]$$::VARCHAR[];  -- Empty list"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"\"]$$::VARCHAR[]; -- List with empty string"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\" \"]$$::VARCHAR[]; -- List with whitespace string"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"\\\\\"]$$::VARCHAR[]; -- List with only a backslash"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"\\\"\"]$$::VARCHAR[]; -- List with only a quote"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\\,]$$::VARCHAR[]; -- List with only a comma (not quoted)"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\"\\,\"]$$::VARCHAR[]; -- List with only a comma"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "SELECT $$[\",\"]$$::VARCHAR[]; -- List with only a comma"
-        },
-        {
-          "file": "string_to_list_escapes.test",
-          "sql": "select $$[NULL, 'null', 'nUlL', NuLl, \"NULLz\", \"NULL\"]$$::VARCHAR[] a, a::VARCHAR::VARCHAR[] b, a IS NOT DISTINCT FROM b"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${\"key\\ with\\ space\" = \"value\\ with\\ space\"}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${\\\"key\\\" = \\\"value\\\"}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${\"key\\ with\\ backslash\" = \"value\\ with\\ backslash\"}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${\"key\\ with\\, comma\" = \"value\\ with\\, comma\"}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${\"key\\ with\\ colon\\:\" = \"value\\ with\\ colon\\:\"}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${key with space = value with space}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${key\"with\"quote = value}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${key = value\"with\"quote}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${key,with,comma = value}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${key{with}bracket = value}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${key = value{with}bracket}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${\"key\\with\\backslash\" = value}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${key = \"value\\with\\backslash\"}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${key=with=equals = value}$$::MAP(VARCHAR, VARCHAR) a, a['key'];"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${\"key\\=with\" = equals = value}$$::MAP(VARCHAR, VARCHAR) a, a['key=with'];"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${\"key\\=with\\=equals\" = value}$$::MAP(VARCHAR, VARCHAR) a, a['key=with=equals'];"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${=}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${\"\\{escaped\\brace\\}\" = \"\\}escaped\\brace\\\\\"}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${key=}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT $${=value}$$::MAP(VARCHAR, VARCHAR);"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "select $${'NULL'=true}$$::MAP(VARCHAR, VARCHAR) a, a::VARCHAR::MAP(VARCHAR, VARCHAR) b, a == b"
-        },
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "select $${'a'='NULL'}$$::MAP(VARCHAR, VARCHAR) a, a::VARCHAR::MAP(VARCHAR, VARCHAR) b, a == b"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${name: value, age: 30}$$::STRUCT(name VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${name: John, city: \"New York\"}$$::STRUCT(name VARCHAR, city VARCHAR);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${quote_at_start: \"\\\"test\\\"\", age: 30}$$::STRUCT(quote_at_start VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${user_name: Alice, status: active}$$::STRUCT(user_name VARCHAR, status VARCHAR);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${special_characters: \"comma, backslash\\\\\", age: 30}$$::STRUCT(special_characters VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${a: 10, b: \"hello world\"}$$::STRUCT(a INT, b VARCHAR);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${first_name: \"John\", last_name: \"Doe\", age: 28}$$::STRUCT(first_name VARCHAR, last_name VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${first name: John, age: 30}$$::STRUCT(\"first name\" VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${user,name: Alice, age: 30}$$::STRUCT(\"user,name\" VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${backslash\\name: value}$$::STRUCT(\"backslash\\name\" VARCHAR) a, a::VARCHAR::STRUCT(\"backslash\\name\" VARCHAR) b, a == b;"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${\"name\\:\": test, value: 30}$$::STRUCT(\"name:\" VARCHAR, value INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${{name}: John, age: 3}$$::STRUCT(\"{name}\" VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${{\\\"name\\\"}: John, age: 3}$$::STRUCT(\"{\"\"name\"\"}\" VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${{\\'name\\'}: John, age: 3}$$::STRUCT(\"{'name'}\" VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${}$$::STRUCT(name VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${name : John, age : 30}$$::STRUCT(name VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${path: \"C:\\\\Users\\\\John\"}$$::STRUCT(path VARCHAR);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${description: \"Special characters: \\\\, \\\", \\', (, )\"}$$::STRUCT(description VARCHAR);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${\"first\\ name\": \"John\", age: 30}$$::STRUCT(\"first name\" VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${\\\"quote at start\\\": \"value\", age: 30}$$::STRUCT(\"\"\"quote at start\"\"\" VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${\"backslash\\\\name\": \"John Doe\", age: 30}$$::STRUCT(\"backslash\\name\" VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${\"user\\,name\": \"Alice\", age: 25}$$::STRUCT(\"user,name\" VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${\"user,name\": \"Alice\", age: 25}$$::STRUCT(\"user,name\" VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${\"user\\(name\\)\": \"Alice\", status: \"active\"}$$::STRUCT(\"user(name)\" VARCHAR, status VARCHAR);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${user(name): \"Alice\", status: \"active\"}$$::STRUCT(\"user(name)\" VARCHAR, status VARCHAR);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${\"user\\ name\\ \": \"Alice\", \"age \": 25}$$::STRUCT(\"user name \" VARCHAR, \"age \" INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${backslash\\name: \"John\", age: 30}$$::STRUCT(\"backslash\\name\" VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${user(name: \"Alice\", age: 25}$$::STRUCT(\"user(name\" VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${\\\": \"value\", age: 30}$$::STRUCT(\"\"\"\" VARCHAR, age INTEGER)"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${\"\\\\\": \"escaped\", age: 30}$$::STRUCT(\"\\\" VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "SELECT $${@: \"value\", age: 30}$$::STRUCT(\"@\" VARCHAR, age INT);"
-        },
-        {
-          "file": "string_to_struct_escapes.test",
-          "sql": "select $$[{'a': test}, {'a': NULL}, {'a': 'null'}, {'a': 'nUlL'}, {'a': NULL}, {'a': NULLz}, {'a': 'NULL'}]$$::STRUCT(a VARCHAR)[] a, a::VARCHAR::STRUCT(a VARCHAR)[] b, a IS NOT DISTINCT FROM b"
-        }
-      ]
-    },
-    {
       "feature": "parse: unexpected trailing input",
       "casesUnlocked": 72,
       "files": [
@@ -3864,251 +3406,6 @@
         {
           "file": "unnest_table_function.test",
           "sql": "SELECT i FROM UNNEST([]::INT[]) AS tbl(i);"
-        }
-      ]
-    },
-    {
-      "feature": "CAST to or from LIST",
-      "casesUnlocked": 59,
-      "files": [
-        "string_to_list_cast.test"
-      ],
-      "cases": [
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT '[12,13,14]'::INT[];"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT '[\"hello\", \"world\", \"!\"]'::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[Hello World!]' AS VARCHAR[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[[Hello World!], hello, universe]' AS VARCHAR[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT '[Cast like this]':: VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "select UNNEST('[NULL, , NULL]'::varchar[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "select UNNEST('[NULL,, NULL]'::varchar[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "select UNNEST('[NULL,   , NULL]'::varchar[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT UNNEST('[NULL, NULL , ]'::varchar[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT UNNEST('[NULL, NULL ,]'::varchar[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT UNNEST('[NULL, NULL,]'::varchar[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[ [12,13,14], [8, 9], [4], [2, 1, 0] ]' AS INT[][]) a, a::VARCHAR::INT[][] b, a == b;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[ [[12,13,14], [8, 9]], [[4]], [[2, 1, 0], [99]] ]' AS INT[][][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[ [12,13,14], [8, 9], [4], [2,  1,  0] ]' AS VARCHAR[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[[ [🦆, 🦆, 🦆]], [[duck, db, 🦆], [🦆]], [[🦆, duck, db]]]' AS VARCHAR[][][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT col1::VARCHAR[] FROM stringList;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT col1::VARCHAR[][] FROM nestedStrings;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT col1::VARCHAR[][][][][] FROM superNestedStrings;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT col1::INT[] FROM tbl;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT col1::INT[][] FROM doubleNested;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT col1::INT[][][] FROM tripleNested;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT col1::INT[][][][][][] FROM crazyNested;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[ [12,     13,14], [8, 9         ], [ 4    ], [    2, 1,     0] ]  ' AS INT[][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[          [ [12,     13,14], [8, 9         ]  ],[[ 4    ]   ],        [[    2, 1,     0 ]         ] ]  ' AS INT[][][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[   hello     ,   world      , !         ]' AS VARCHAR[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT '[]'::VARCHAR[];"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT '[]'::INT[];"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT '[]'::INT[][][][];"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT '[[1, 2, 3], [], [ ], [  ]]'::INT[][];"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT '[[1, 2, 3], [], NULL, [NULL], [4, NULL]]'::INT[][];"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT col1::INT[] FROM null_tbl;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[NULL]' AS INT[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[NULL]' AS INT[][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[[12,13,14], [8, 9], NULL, [2, 1]]' AS INT[][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[[12,13,14], [8, 9], [2, NULL, 1]]' AS INT[][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[ [[12,13,14], NULL], [[4]], NULL, [[2, NULL, 1, 0], [99]] ]' AS INT[][][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT TRY_CAST('Hello World' AS INT[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT TRY_CAST(col1 AS INT[]) FROM try_cast_tbl;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('{[3]}' AS INT[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('Hello World' AS INT[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[3]]' AS INT[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[3],[[]' AS INT[][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[3], [[1]]' AS INT[][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[[3 1]]' AS INT[][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[[3,, 1]]' AS INT[][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[[3], [[5], [4]]' AS INT[][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('][3]' AS INT[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[[[[[]][3][[]][][[[][]]]]]' AS INT[][][][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT * FROM tbl WHERE cast(col1 as int[]) = [1, 2, 2];"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT col1 FROM tbl WHERE LEN(cast(col1 as int[])) < 4;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT cast(col1 as int[]) FROM tbl WHERE LEN(cast(col1 as int[])) < 4;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT col::STRUCT(a VARCHAR)[] FROM struct_tbl1;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[ [{a:[12,13,14], b:\"🦆\"}], [{a:[12,13,14], b:\"🦆\", c:100}] ]' AS STRUCT(a INT[], b VARCHAR, c FLOAT)[][]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST('[{a:[12,13,14], b:\"🦆\", c:{a:[[a], [b, c]], b:[123]}}]' AS STRUCT(a INT[], b VARCHAR, c STRUCT(a VARCHAR[][], b INT[]))[]);"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT '[{a: hii}, {a: \"{\" }]'::STRUCT(a VARCHAR)[] FROM struct_tbl1;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT '[{''name'':''a}b''}]'::STRUCT(name VARCHAR)[];"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT '[{\"name\":\"a}b\"}]'::STRUCT(name VARCHAR)[];"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT CAST(list_value(struct_pack(name := 'a}b')) AS VARCHAR)::STRUCT(name VARCHAR)[];"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "SELECT col::STRUCT(a INT, b VARCHAR)[] FROM struct_tbl2;"
         }
       ]
     },
@@ -4741,6 +4038,161 @@
         {
           "file": "unnest_complex_types.test",
           "sql": "SELECT id, UNNEST(i) FROM (VALUES (1, {'a': [1,2]::INT[2], 'b': [3, 4]::INT[2]}), (2, {'a': [5, NULL]::INT[2], 'b': [7, 8]::INT[2]}), (3, {'a': NULL::INT[2], 'b': [9, 10]::INT[2]}), (4, {'a': [11, 12]::INT[2], 'b': NULL::INT[2]}), (5, {'a': NULL, 'b': [13, 14]::INT[2]})) tbl(id, i);"
+        }
+      ]
+    },
+    {
+      "feature": "parse: unknown type name 'MAP'",
+      "casesUnlocked": 36,
+      "files": [
+        "string_to_map_escapes.test",
+        "string_to_map_invalid_entries.test",
+        "struct_to_map_null_cast.test"
+      ],
+      "cases": [
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${\"key\\ with\\ space\" = \"value\\ with\\ space\"}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${\\\"key\\\" = \\\"value\\\"}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${\"key\\ with\\ backslash\" = \"value\\ with\\ backslash\"}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${\"key\\ with\\, comma\" = \"value\\ with\\, comma\"}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${\"key\\ with\\ colon\\:\" = \"value\\ with\\ colon\\:\"}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${key with space = value with space}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${key\"with\"quote = value}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${key = value\"with\"quote}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${key,with,comma = value}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${key{with}bracket = value}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${key = value{with}bracket}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${\"key\\with\\backslash\" = value}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${key = \"value\\with\\backslash\"}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${key=with=equals = value}$$::MAP(VARCHAR, VARCHAR) a, a['key'];"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${\"key\\=with\" = equals = value}$$::MAP(VARCHAR, VARCHAR) a, a['key=with'];"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${\"key\\=with\\=equals\" = value}$$::MAP(VARCHAR, VARCHAR) a, a['key=with=equals'];"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${=}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${\"\\{escaped\\brace\\}\" = \"\\}escaped\\brace\\\\\"}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${key=}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT $${=value}$$::MAP(VARCHAR, VARCHAR);"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "select $${'NULL'=true}$$::MAP(VARCHAR, VARCHAR) a, a::VARCHAR::MAP(VARCHAR, VARCHAR) b, a == b"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "select $${'a'='NULL'}$$::MAP(VARCHAR, VARCHAR) a, a::VARCHAR::MAP(VARCHAR, VARCHAR) b, a == b"
+        },
+        {
+          "file": "string_to_map_escapes.test",
+          "sql": "SELECT  TRY_CAST('{x=1}' AS MAP(INTEGER, INTEGER)),  TRY_CAST('{1=x}' AS MAP(INTEGER, INTEGER));"
+        },
+        {
+          "file": "string_to_map_invalid_entries.test",
+          "sql": "SELECT TRY_CAST('{null=1,k=2}' AS MAP(VARCHAR, INTEGER));"
+        },
+        {
+          "file": "string_to_map_invalid_entries.test",
+          "sql": "SELECT TRY_CAST('{a=1,null=2,c=3}' AS MAP(VARCHAR, INTEGER));"
+        },
+        {
+          "file": "string_to_map_invalid_entries.test",
+          "sql": "SELECT TRY_CAST('{a=' AS MAP(VARCHAR, INTEGER));"
+        },
+        {
+          "file": "string_to_map_invalid_entries.test",
+          "sql": "SELECT TRY_CAST('{a=1,b=' AS MAP(VARCHAR, INTEGER));"
+        },
+        {
+          "file": "string_to_map_invalid_entries.test",
+          "sql": "SELECT TRY_CAST(s AS MAP(VARCHAR, INTEGER)) FROM (VALUES ('{a=1}'), ('{null=1,k=2}'), ('{a=1,b='), ('{x=5, y=6}')) t(s);"
+        },
+        {
+          "file": "string_to_map_invalid_entries.test",
+          "sql": "SELECT TRY_CAST('{a=1,a=2}' AS MAP(VARCHAR, INTEGER));"
+        },
+        {
+          "file": "string_to_map_invalid_entries.test",
+          "sql": "SELECT TRY_CAST('{1=a,01=b}' AS MAP(INTEGER, VARCHAR));"
+        },
+        {
+          "file": "string_to_map_invalid_entries.test",
+          "sql": "SELECT TRY_CAST(s AS MAP(VARCHAR, INTEGER)) FROM (VALUES ('{a=1,a=2}'), ('{b=1}'), (NULL), ('{x=1,y=2,x=3}'), ('{x=1,y=2}')) t(s);"
+        },
+        {
+          "file": "struct_to_map_null_cast.test",
+          "sql": "SELECT NULL::STRUCT(k VARCHAR, i BIGINT)::MAP(BIGINT, BIGINT);"
+        },
+        {
+          "file": "struct_to_map_null_cast.test",
+          "sql": "SELECT list_extract([struct_pack(k := k, i := 1)], 5)::MAP(BIGINT, BIGINT) FROM (VALUES ('a'),('b')) t(k);"
+        },
+        {
+          "file": "struct_to_map_null_cast.test",
+          "sql": "SELECT (CASE WHEN i % 2 = 0 THEN NULL ELSE {'1': i, '2': i * 10} END)::MAP(INT, INT) FROM range(1, 5) t(i) ORDER BY i;"
+        },
+        {
+          "file": "struct_to_map_null_cast.test",
+          "sql": "SELECT list_extract([struct_pack(k := k, i := 1)], 5)::MAP(VARCHAR, BIGINT) FROM (VALUES ('a'),('b')) t(k);"
         }
       ]
     },
@@ -5638,80 +5090,6 @@
       ]
     },
     {
-      "feature": "CAST to or from STRUCT",
-      "casesUnlocked": 16,
-      "files": [
-        "string_to_struct_cast.test",
-        "string_to_struct_variant_child.test"
-      ],
-      "cases": [
-        {
-          "file": "string_to_struct_cast.test",
-          "sql": "SELECT '{key_A:0}'::STRUCT(key_A INT);"
-        },
-        {
-          "file": "string_to_struct_cast.test",
-          "sql": "SELECT '{key_A: 2, key_B: 46, key_C: -3000}'::STRUCT(key_A INT, key_B INT, key_C INT);"
-        },
-        {
-          "file": "string_to_struct_cast.test",
-          "sql": "SELECT '{key_A: 2, key_B: 3, key_C: 8}'::STRUCT(key_A INT, key_B DOUBLE, key_C FLOAT);"
-        },
-        {
-          "file": "string_to_struct_cast.test",
-          "sql": "SELECT '{\"key_A\": 2, \"key_B\": hello world}'::STRUCT(key_A INT, key_B VARCHAR);"
-        },
-        {
-          "file": "string_to_struct_cast.test",
-          "sql": "SELECT '{a:{c:1}, b:900}'::STRUCT(a STRUCT(c INT), b INT);"
-        },
-        {
-          "file": "string_to_struct_cast.test",
-          "sql": "SELECT '{a:{b:DuckDB, c:12}, b:900, c:{a:\"DuckParty\"}}'::STRUCT(a STRUCT(b VARCHAR, c INT), b INT, c STRUCT(a VARCHAR));"
-        },
-        {
-          "file": "string_to_struct_cast.test",
-          "sql": "SELECT '{a:{b:DuckDB, c:{a:{a:0.9, b:{a:\"DuckieDuck\"}, c:{a:9000}, d:{a:5881580-07-10}}, b:\"🦆\"}}, b:900, c:{a:\"DuckParty\"}}'::STRUCT(a STRUCT(b VARCHAR, c STRUCT(a STRUCT(a FLOAT, b STRUCT(a VARCHAR), c STRUCT(a INT), d STRUCT(a DATE)), b VARCHAR)), b INT, c STRUCT(a VARCHAR));"
-        },
-        {
-          "file": "string_to_struct_cast.test",
-          "sql": "SELECT CAST('{a:{b:{c:{d:{e:{f:\"Hello World\"}}}}}}' AS STRUCT(a STRUCT(b STRUCT(c STRUCT(d STRUCT(e STRUCT(f VARCHAR)))))));"
-        },
-        {
-          "file": "string_to_struct_variant_child.test",
-          "sql": "SELECT '{\"v\":\"hello\"}'::STRUCT(v VARIANT);"
-        },
-        {
-          "file": "string_to_struct_variant_child.test",
-          "sql": "SELECT '{\"v\":42}'::STRUCT(v VARIANT);"
-        },
-        {
-          "file": "string_to_struct_variant_child.test",
-          "sql": "SELECT '{\"a\":\"x\",\"b\":\"y\"}'::STRUCT(a VARIANT, b VARIANT);"
-        },
-        {
-          "file": "string_to_struct_variant_child.test",
-          "sql": "SELECT '{\"v\":null}'::STRUCT(v VARIANT);"
-        },
-        {
-          "file": "string_to_struct_variant_child.test",
-          "sql": "SELECT NULL::VARCHAR::STRUCT(v VARIANT);"
-        },
-        {
-          "file": "string_to_struct_variant_child.test",
-          "sql": "SELECT '{\"s\":{\"v\":\"deep\"}}'::STRUCT(s STRUCT(v VARIANT));"
-        },
-        {
-          "file": "string_to_struct_variant_child.test",
-          "sql": "SELECT x::STRUCT(v VARIANT) FROM s;"
-        },
-        {
-          "file": "string_to_struct_variant_child.test",
-          "sql": "SELECT '{\"v\":\"a\",\"n\":\"1\"}'::STRUCT(v VARIANT, n INTEGER);"
-        }
-      ]
-    },
-    {
       "feature": "INTERVAL arithmetic and comparison",
       "casesUnlocked": 15,
       "files": [
@@ -5912,69 +5290,6 @@
       ]
     },
     {
-      "feature": "parse: unknown type name 'MAP'",
-      "casesUnlocked": 13,
-      "files": [
-        "string_to_map_escapes.test",
-        "string_to_map_invalid_entries.test",
-        "struct_to_map_null_cast.test"
-      ],
-      "cases": [
-        {
-          "file": "string_to_map_escapes.test",
-          "sql": "SELECT  TRY_CAST('{x=1}' AS MAP(INTEGER, INTEGER)),  TRY_CAST('{1=x}' AS MAP(INTEGER, INTEGER));"
-        },
-        {
-          "file": "string_to_map_invalid_entries.test",
-          "sql": "SELECT TRY_CAST('{null=1,k=2}' AS MAP(VARCHAR, INTEGER));"
-        },
-        {
-          "file": "string_to_map_invalid_entries.test",
-          "sql": "SELECT TRY_CAST('{a=1,null=2,c=3}' AS MAP(VARCHAR, INTEGER));"
-        },
-        {
-          "file": "string_to_map_invalid_entries.test",
-          "sql": "SELECT TRY_CAST('{a=' AS MAP(VARCHAR, INTEGER));"
-        },
-        {
-          "file": "string_to_map_invalid_entries.test",
-          "sql": "SELECT TRY_CAST('{a=1,b=' AS MAP(VARCHAR, INTEGER));"
-        },
-        {
-          "file": "string_to_map_invalid_entries.test",
-          "sql": "SELECT TRY_CAST(s AS MAP(VARCHAR, INTEGER)) FROM (VALUES ('{a=1}'), ('{null=1,k=2}'), ('{a=1,b='), ('{x=5, y=6}')) t(s);"
-        },
-        {
-          "file": "string_to_map_invalid_entries.test",
-          "sql": "SELECT TRY_CAST('{a=1,a=2}' AS MAP(VARCHAR, INTEGER));"
-        },
-        {
-          "file": "string_to_map_invalid_entries.test",
-          "sql": "SELECT TRY_CAST('{1=a,01=b}' AS MAP(INTEGER, VARCHAR));"
-        },
-        {
-          "file": "string_to_map_invalid_entries.test",
-          "sql": "SELECT TRY_CAST(s AS MAP(VARCHAR, INTEGER)) FROM (VALUES ('{a=1,a=2}'), ('{b=1}'), (NULL), ('{x=1,y=2,x=3}'), ('{x=1,y=2}')) t(s);"
-        },
-        {
-          "file": "struct_to_map_null_cast.test",
-          "sql": "SELECT NULL::STRUCT(k VARCHAR, i BIGINT)::MAP(BIGINT, BIGINT);"
-        },
-        {
-          "file": "struct_to_map_null_cast.test",
-          "sql": "SELECT list_extract([struct_pack(k := k, i := 1)], 5)::MAP(BIGINT, BIGINT) FROM (VALUES ('a'),('b')) t(k);"
-        },
-        {
-          "file": "struct_to_map_null_cast.test",
-          "sql": "SELECT (CASE WHEN i % 2 = 0 THEN NULL ELSE {'1': i, '2': i * 10} END)::MAP(INT, INT) FROM range(1, 5) t(i) ORDER BY i;"
-        },
-        {
-          "file": "struct_to_map_null_cast.test",
-          "sql": "SELECT list_extract([struct_pack(k := k, i := 1)], 5)::MAP(VARCHAR, BIGINT) FROM (VALUES ('a'),('b')) t(k);"
-        }
-      ]
-    },
-    {
       "feature": "COLUMNS star expression",
       "casesUnlocked": 11,
       "files": [
@@ -6024,6 +5339,58 @@
         {
           "file": "test_columns_replace_using.test",
           "sql": "SELECT COLUMNS(* REPLACE (concat(a::VARCHAR, '_joined') AS a)) FROM test_t1 NATURAL JOIN test_t2"
+        }
+      ]
+    },
+    {
+      "feature": "prepared statement parameters",
+      "casesUnlocked": 9,
+      "files": [
+        "can_cast_implicitly.test",
+        "decimal_average.test",
+        "limit_parameter.test",
+        "list_distance.test",
+        "reference_only_output.test",
+        "test_ilike_constant_pattern.test",
+        "test_ilike_escape_constant_pattern.test",
+        "test_limit_parameter.test"
+      ],
+      "cases": [
+        {
+          "file": "can_cast_implicitly.test",
+          "sql": "PREPARE implicit_cast_parameter AS SELECT can_cast_implicitly(?, NULL::BIGINT)"
+        },
+        {
+          "file": "decimal_average.test",
+          "sql": "PREPARE p AS SELECT decimal_average(?);"
+        },
+        {
+          "file": "limit_parameter.test",
+          "sql": "PREPARE v1 AS SELECT * FROM generate_series(0, 10000, 1) tbl(i) ORDER BY i DESC LIMIT ?::VARCHAR"
+        },
+        {
+          "file": "list_distance.test",
+          "sql": "PREPARE list_distance_operator AS SELECT $1::DOUBLE[] <-> $2::DOUBLE[];"
+        },
+        {
+          "file": "reference_only_output.test",
+          "sql": "PREPARE reference_output AS WITH p AS MATERIALIZED (SELECT s, l, i, r FROM projection_input WHERE i < $1) SELECT count(*), coalesce(sum(i), 0), count(s) FROM p"
+        },
+        {
+          "file": "test_ilike_constant_pattern.test",
+          "sql": "PREPARE p AS SELECT id FROM t WHERE s ILIKE '%' || ? || '%' ORDER BY id"
+        },
+        {
+          "file": "test_ilike_escape_constant_pattern.test",
+          "sql": "PREPARE p AS SELECT id FROM t WHERE s ILIKE '%' || ? || '%' ESCAPE '\\' ORDER BY id"
+        },
+        {
+          "file": "test_limit_parameter.test",
+          "sql": "SELECT 'Test' LIMIT ?"
+        },
+        {
+          "file": "test_limit_parameter.test",
+          "sql": "PREPARE v1 AS SELECT 'Test' LIMIT ?"
         }
       ]
     },
@@ -6429,44 +5796,6 @@
         {
           "file": "test_simple_filter.test",
           "sql": "SELECT  SUM(pay) FILTER (gender = 'male'),  SUM(pay),  SUM(pay) FILTER (gender = 'female') FROM issue3105;"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected character '?'",
-      "casesUnlocked": 6,
-      "files": [
-        "can_cast_implicitly.test",
-        "decimal_average.test",
-        "limit_parameter.test",
-        "test_ilike_constant_pattern.test",
-        "test_ilike_escape_constant_pattern.test",
-        "test_limit_parameter.test"
-      ],
-      "cases": [
-        {
-          "file": "can_cast_implicitly.test",
-          "sql": "PREPARE implicit_cast_parameter AS SELECT can_cast_implicitly(?, NULL::BIGINT)"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "PREPARE p AS SELECT decimal_average(?);"
-        },
-        {
-          "file": "limit_parameter.test",
-          "sql": "PREPARE v1 AS SELECT * FROM generate_series(0, 10000, 1) tbl(i) ORDER BY i DESC LIMIT ?::VARCHAR"
-        },
-        {
-          "file": "test_ilike_constant_pattern.test",
-          "sql": "PREPARE p AS SELECT id FROM t WHERE s ILIKE '%' || ? || '%' ORDER BY id"
-        },
-        {
-          "file": "test_ilike_escape_constant_pattern.test",
-          "sql": "PREPARE p AS SELECT id FROM t WHERE s ILIKE '%' || ? || '%' ESCAPE '\\' ORDER BY id"
-        },
-        {
-          "file": "test_limit_parameter.test",
-          "sql": "PREPARE v1 AS SELECT 'Test' LIMIT ?"
         }
       ]
     },
@@ -7091,19 +6420,6 @@
         {
           "file": "decimal_mod.test",
           "sql": "SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004"
-        }
-      ]
-    },
-    {
-      "feature": "list of FLOAT",
-      "casesUnlocked": 1,
-      "files": [
-        "list_unique.test"
-      ],
-      "cases": [
-        {
-          "file": "list_unique.test",
-          "sql": "SELECT list_unique([1::float, 'nan'::float, 'nan'::float]);"
         }
       ]
     },
