@@ -193,8 +193,13 @@ fn int32_binary(
           )
         Modulo =>
           if b[right.offset + i] == 0 {
-            // Oracle-checked: integer modulo by zero is an error in DuckDB 2.x, not NULL.
-            raise EngineError::InvalidInput(message="division by zero")
+            // Oracle-checked: integer modulo by zero is an error in DuckDB 2.x by default, and
+            // NULL when the session sets `error_on_division_by_zero=false`.
+            if division_by_zero_raises() {
+              raise EngineError::InvalidInput(message="division by zero")
+            }
+            validity.set(i, false)
+            0L
           } else if a[left.offset + i].to_int64() == -2147483648L &&
             b[right.offset + i].to_int64() == -1L {
             // INT32_MIN % -1 is 0, but the remainder would use a 32-bit idiv on x86-64 and
@@ -257,7 +262,11 @@ fn int64_binary(
         Multiply => checked_mul(a[left.offset + i], b[right.offset + i])
         Modulo =>
           if b[right.offset + i] == 0L {
-            raise EngineError::InvalidInput(message="division by zero")
+            if division_by_zero_raises() {
+              raise EngineError::InvalidInput(message="division by zero")
+            }
+            validity.set(i, false)
+            0L
           } else if a[left.offset + i] == -9223372036854775808L &&
             b[right.offset + i] == -1L {
             // INT64_MIN % -1 is 0 in DuckDB, but the remainder raises SIGFPE on x86-64. The
@@ -316,8 +325,21 @@ fn double_binary(
         Add => a[left.offset + i] + b[right.offset + i]
         Subtract => a[left.offset + i] - b[right.offset + i]
         Multiply => a[left.offset + i] * b[right.offset + i]
-        // Oracle-checked: floating point division by zero yields infinity, not an error.
-        Divide => a[left.offset + i] / b[right.offset + i]
+        // Oracle-checked: floating point division by zero yields infinity under IEEE 754. With
+        // `ieee_floating_point_ops=false` it raises instead, and with `integer_division=true`
+        // DuckDB routes `/` through the integer division operator, which checks the divisor for
+        // every type; either way a session that turned division by zero into NULL answers NULL.
+        Divide =>
+          if b[right.offset + i] == 0.0 &&
+            !floating_zero_divisor_is_ieee(Divide) {
+            if division_by_zero_raises() {
+              raise EngineError::InvalidInput(message="division by zero")
+            }
+            validity.set(i, false)
+            0.0
+          } else {
+            a[left.offset + i] / b[right.offset + i]
+          }
         _ =>
           raise EngineError::NotSupported(
             feature="columnar binary operator",

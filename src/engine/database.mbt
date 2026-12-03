@@ -62,6 +62,30 @@ pub(all) struct Database {
   /// guess that a later scan could silently change. The setting exists because the two states
   /// answer differently, so ignoring it would answer a question the user did not ask.
   mut scalar_subquery_error_on_multiple_rows : Bool
+  /// `integer_division = true`: `/` between two integers truncates toward zero and keeps an
+  /// integer type instead of producing a DOUBLE, so `7/2` is `3` and not `3.5`. DuckDB 2.0.1
+  /// applies it to integer operands only (measured: `7/2.0`, `7.0/2` and `DECIMAL/INTEGER` are
+  /// still floating point division), and a zero divisor raises even for a floating point
+  /// operand, which is why the setting is carried rather than mapped onto `//`.
+  mut integer_division : Bool
+  /// `ieee_floating_point_ops = false`: the floating point operations that DuckDB guards raise
+  /// instead of answering infinity or NaN. Measured on 2.0.1 for the operations this engine
+  /// implements: `x/0`, `x%0` and `power(0.0, negative)` are errors, while `1e308*1e308` still
+  /// answers `inf` -- the setting is not a blanket finite-result check.
+  mut ieee_floating_point_ops : Bool
+  /// `error_on_division_by_zero = false`: a division or modulo by a zero divisor answers NULL
+  /// instead of raising. Measured on 2.0.1: it turns `//`, `%`, `divide()`, `mod()` and a
+  /// floating point operation already denied by `ieee_floating_point_ops=false` into NULL, and
+  /// leaves IEEE 754 division answering infinity.
+  mut error_on_division_by_zero : Bool
+  /// `default_order = 'DESCENDING'`: the direction an ORDER BY key takes when it names none.
+  /// Carried here and read by the parser, which records the direction on each key; an explicit
+  /// ASC or DESC still wins, and `RESET default_order` restores ascending.
+  mut default_order_descending : Bool
+  /// `max_expression_depth`: the parser's expression depth limit, 1000 by default. DuckDB
+  /// raises "Max expression depth limit of N exceeded" while parsing, before any later pass
+  /// recurses over the expression tree, which is why the limit lives on the parser.
+  mut max_expression_depth : Int32
 }
 
 ///|
@@ -82,6 +106,11 @@ pub fn Database::new() -> Database {
     regex_match_operator_full: false,
     order_by_non_integer_literal: false,
     scalar_subquery_error_on_multiple_rows: true,
+    integer_division: false,
+    ieee_floating_point_ops: true,
+    error_on_division_by_zero: true,
+    default_order_descending: false,
+    max_expression_depth: 1000,
   }
 }
 
@@ -104,6 +133,11 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
     regex_match_operator_full: false,
     order_by_non_integer_literal: false,
     scalar_subquery_error_on_multiple_rows: true,
+    integer_division: false,
+    ieee_floating_point_ops: true,
+    error_on_division_by_zero: true,
+    default_order_descending: false,
+    max_expression_depth: 1000,
   }
 }
 
@@ -121,6 +155,11 @@ pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
     regex_match_operator_full: self.regex_match_operator_full,
     order_by_non_integer_literal: self.order_by_non_integer_literal,
     scalar_subquery_error_on_multiple_rows: self.scalar_subquery_error_on_multiple_rows,
+    integer_division: self.integer_division,
+    ieee_floating_point_ops: self.ieee_floating_point_ops,
+    error_on_division_by_zero: self.error_on_division_by_zero,
+    default_order_descending: self.default_order_descending,
+    max_expression_depth: self.max_expression_depth,
   }
 }
 
@@ -145,7 +184,14 @@ pub fn Database::execute(
   self : Database,
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
-  match parse_sql_with(sql, self.regex_match_operator_full) {
+  install_session_arithmetic(self)
+  match
+    parse_sql_with(
+      sql,
+      self.regex_match_operator_full,
+      default_order_descending=self.default_order_descending,
+      max_expression_depth=self.max_expression_depth,
+    ) {
     Err(error) => Err(error)
     Ok(statement) =>
       Ok(execute_statement(self, statement)) catch {
@@ -163,7 +209,14 @@ pub fn Database::execute_reference(
   self : Database,
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
-  match parse_sql_with(sql, self.regex_match_operator_full) {
+  install_session_arithmetic(self)
+  match
+    parse_sql_with(
+      sql,
+      self.regex_match_operator_full,
+      default_order_descending=self.default_order_descending,
+      max_expression_depth=self.max_expression_depth,
+    ) {
     Err(error) => Err(error)
     Ok(statement) =>
       match statement {
@@ -555,15 +608,57 @@ fn execute_statement(
         }
         return QueryOutput::empty()
       }
+      // The four remaining settings this engine CARRIES change what a statement returns, and all
+      // of them are implemented in both states. Each one is measured on the pinned 2.0.1 lane:
+      // the value forms are the boolean literal, 1/0 and the strings 'true'/'false', the same
+      // ones the settings above accept.
+      if name.to_lower() == "integer_division" {
+        db.integer_division = session_bool_value(name, value)
+        return QueryOutput::empty()
+      }
+      if name.to_lower() == "ieee_floating_point_ops" {
+        db.ieee_floating_point_ops = session_bool_value(name, value)
+        return QueryOutput::empty()
+      }
+      if name.to_lower() == "error_on_division_by_zero" {
+        db.error_on_division_by_zero = session_bool_value(name, value)
+        return QueryOutput::empty()
+      }
+      if name.to_lower() == "max_expression_depth" {
+        // DuckDB takes an integer here and uses it as the parser's expression depth limit. A
+        // value that is not a positive integer would make every expression pass or every
+        // expression fail, so it is refused rather than clamped to something plausible.
+        let limit = match value {
+          Literal(value=Int(number), ..) =>
+            if number > 0L && number <= 2147483647L {
+              Some(number.to_int())
+            } else {
+              None
+            }
+          _ => None
+        }
+        match limit {
+          Some(number) => db.max_expression_depth = number
+          None =>
+            raise EngineError::InvalidInput(
+              message="SET max_expression_depth requires a positive integer value",
+            )
+        }
+        return QueryOutput::empty()
+      }
+      if name.to_lower() == "default_order" {
+        // Both spellings reach here: `SET default_order = 'DESC'` and the PRAGMA form DuckDB's
+        // own test uses. An unrecognised value is an invalid-input error, not a silent default.
+        db.default_order_descending = default_order_descending_from(Some(value))
+        return QueryOutput::empty()
+      }
       // Every setting left is judged by ONE criterion: can it change a single value this engine
       // computes? A setting that only selects an execution strategy, a verification pass, a
       // resource limit or a diagnostic output channel cannot, and is accepted as an explicit,
       // documented no-op (see `session_noop_setting`). Anything else is REFUSED BY NAME:
-      // `default_order`, `default_collation`, `ieee_floating_point_ops`, `integer_division`,
-      // `error_on_division_by_zero`, `max_expression_depth` and `timezone` all change what a
-      // query means or returns, and silently ignoring one would answer a question the user did
-      // not ask while reporting success. Naming the setting is what makes the refusal
-      // actionable.
+      // `default_collation` and `timezone` both change what a query means or returns, and
+      // silently ignoring one would answer a question the user did not ask while reporting
+      // success. Naming the setting is what makes the refusal actionable.
       if name.to_lower() == "timezone" || name.to_lower() == "time_zone" {
         raise EngineError::NotSupported(
           feature="SET " + name,
@@ -573,18 +668,25 @@ fn execute_statement(
       if !session_noop_setting(name) {
         raise EngineError::NotSupported(
           feature="SET " + name,
-          detail="this setting could change a value or an error this engine returns, so it is refused rather than ignored; the accepted no-ops are the execution-strategy, resource-limit, verification and profiling-output settings (see session_noop_setting), plus regex_match_operator_semantics, order_by_non_integer_literal and scalar_subquery_error_on_multiple_rows",
+          detail="this setting could change a value or an error this engine returns, so it is refused rather than ignored; the accepted no-ops are the execution-strategy, resource-limit, verification and profiling-output settings (see session_noop_setting), and the carried settings are regex_match_operator_semantics, order_by_non_integer_literal, scalar_subquery_error_on_multiple_rows, integer_division, ieee_floating_point_ops, error_on_division_by_zero, default_order and max_expression_depth",
         )
       }
       QueryOutput::empty()
     }
-    Pragma(name~, ..) => {
+    Pragma(name~, value~) => {
       // A PRAGMA is DuckDB's older spelling of the same toggle. It is judged by the same
       // criterion as SET: a PRAGMA that selects an execution strategy, a verification pass, a
       // resource limit or a diagnostic output channel cannot change a value this engine
-      // computes, so it is accepted as a documented no-op. `default_order`, `default_collation`
-      // and the rest change what a query means and stay refused by name.
+      // computes, so it is accepted as a documented no-op. `default_collation` and the rest
+      // change what a query means and stay refused by name.
       //
+      // `default_order` is one of the settings this engine CARRIES, so its PRAGMA form is the same
+      // statement as the SET form and changes the same session value. DuckDB accepts both
+      // spellings and its own test file uses the PRAGMA one.
+      if name.to_lower() == "default_order" {
+        db.default_order_descending = default_order_descending_from(value)
+        return QueryOutput::empty()
+      }
       // A bare PRAGMA means TRUE in DuckDB, so no value is required. The value is not evaluated:
       // it is a no-op either way, and evaluating an expression for a setting this engine does
       // not carry would invent a rule the oracle has not been checked against here.
@@ -603,6 +705,16 @@ fn execute_statement(
         db.order_by_non_integer_literal = false
       } else if name.to_lower() == "scalar_subquery_error_on_multiple_rows" {
         db.scalar_subquery_error_on_multiple_rows = true
+      } else if name.to_lower() == "integer_division" {
+        db.integer_division = false
+      } else if name.to_lower() == "ieee_floating_point_ops" {
+        db.ieee_floating_point_ops = true
+      } else if name.to_lower() == "error_on_division_by_zero" {
+        db.error_on_division_by_zero = true
+      } else if name.to_lower() == "max_expression_depth" {
+        db.max_expression_depth = 1000
+      } else if name.to_lower() == "default_order" {
+        db.default_order_descending = false
       } else if session_noop_setting(name) {
         // A setting accepted as a documented no-op is reset to the same nothing. DuckDB accepts
         // RESET threads (measured on 2.0.1); refusing the reset of a setting this engine already
@@ -620,14 +732,80 @@ fn execute_statement(
 }
 
 ///|
+/// The boolean a session setting was given, or an invalid-input error.
+///
+/// The forms are the ones DuckDB 2.0.1 accepts for every boolean setting this engine carries
+/// (measured): the boolean literal, 1/0, and the strings 'true'/'false' case-insensitively.
+fn session_bool_value(name : String, value : Expr) -> Bool raise EngineError {
+  let enabled = match value {
+    Literal(value=Bool(flag), ..) => Some(flag)
+    Literal(value=Int(number), ..) =>
+      if number == 1L {
+        Some(true)
+      } else if number == 0L {
+        Some(false)
+      } else {
+        None
+      }
+    Literal(value=String(text), ..) =>
+      match text.to_lower() {
+        "true" => Some(true)
+        "false" => Some(false)
+        _ => None
+      }
+    _ => None
+  }
+  match enabled {
+    Some(flag) => flag
+    None =>
+      raise EngineError::InvalidInput(
+        message="SET " + name + " requires a boolean value",
+      )
+  }
+}
+
+///|
+/// The direction `default_order` was given, or an invalid-input error.
+///
+/// Measured on 2.0.1: 'ASC', 'ASCENDING', 'DESC' and 'DESCENDING' are accepted
+/// case-insensitively (`PRAGMA default_order='descending'` succeeds), and any other value is an
+/// invalid-input error naming the option and the value -- including a boolean or a number,
+/// which DuckDB reports as `Unrecognized parameter for option DEFAULT_ORDER "true"`. The
+/// setting names the DEFAULT for a key that writes no direction; an explicit ASC or DESC still
+/// wins.
+fn default_order_descending_from(value : Expr?) -> Bool raise EngineError {
+  let text = match value {
+    Some(Literal(value=String(text), ..)) => text.to_lower()
+    Some(Literal(value=Bool(flag), ..)) => if flag { "true" } else { "false" }
+    Some(Literal(value=Int(number), ..)) => number.to_string()
+    Some(_) =>
+      raise EngineError::InvalidInput(
+        message="default_order requires a string value",
+      )
+    None =>
+      raise EngineError::InvalidInput(message="default_order requires a value")
+  }
+  match text {
+    "asc" | "ascending" => false
+    "desc" | "descending" => true
+    _ =>
+      raise EngineError::InvalidInput(
+        message="Unrecognized parameter for option DEFAULT_ORDER \"" +
+          text +
+          "\".",
+      )
+  }
+}
+
+///|
 /// Whether a session setting may be accepted as a DOCUMENTED NO-OP.
 ///
 /// The test is not "is it convenient" but "could accepting it change a single value or a single
 /// error this engine returns". A setting that only chooses HOW a query is executed, whether an
 /// internal self-check runs, how much memory it may use, or where a diagnostic is written cannot
-/// change a value, so it is accepted; a setting that changes what a query MEANS (`default_order`,
-/// `default_collation`, `ieee_floating_point_ops`, `integer_division`,
-/// `error_on_division_by_zero`, `max_expression_depth`) does not, and stays refused by name.
+/// change a value, so it is accepted; a setting that changes what a query MEANS
+/// (`default_collation`) does not, and stays refused by name. The settings this engine actually
+/// implements are carried by `Database` instead, and are never routed through this predicate.
 ///
 /// Each accepted family and why it is inert here:
 /// * `threads` -- every plan runs on one thread; there is no parallel operator to configure.

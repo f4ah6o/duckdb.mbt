@@ -43,18 +43,34 @@ test "statement forms this engine does not implement are refused by name" {
 }
 
 ///|
-/// PRAGMA is a statement form this engine now implements, so its row left the list above. The
-/// refusal moved from the FORM to the NAME, which is what still has to be refused by name: a
-/// pragma that changes what a query means (`default_order`) must not be accepted as a no-op.
-test "a semantics-changing PRAGMA is refused by name, not by form" {
+/// PRAGMA is a statement form this engine implements, so the refusal is about the NAME: a
+/// pragma whose setting this engine CARRIES changes the same session value its SET spelling
+/// does, and one it carries no rule for (`default_collation`) is still refused by name.
+test "a PRAGMA is carried or refused by NAME, not by its form" {
   let db = Database::new()
+  // Both spellings are accepted, and `default_order` changes the default sort direction,
+  // exactly as the SET form does.
+  for
+    sql in [
+      "PRAGMA default_order='DESCENDING'", "pragma default_order='ASC'", "SET default_order='ASCENDING'",
+    ] {
+    inspect(text_of(run(db, sql)), content="")
+  }
+  ignore(run(db, "PRAGMA default_order='DESCENDING'"))
   inspect(
-    statement_refusal_feature(db, "PRAGMA default_order='DESCENDING'"),
-    content="PRAGMA default_order",
+    text_of(run(db, "select a from (values (12), (13), (11)) t(a) order by a")),
+    content="13 ; 12 ; 11",
   )
+  ignore(run(db, "RESET default_order"))
   inspect(
-    statement_refusal_feature(db, "pragma default_order='ASC'"),
-    content="PRAGMA default_order",
+    text_of(run(db, "select a from (values (12), (13), (11)) t(a) order by a")),
+    content="11 ; 12 ; 13",
+  )
+  // A pragma this engine carries NO rule for changes what a query means, so it stays
+  // refused by name rather than accepted as a no-op.
+  inspect(
+    statement_refusal_feature(db, "PRAGMA default_collation='nocase'"),
+    content="PRAGMA default_collation",
   )
   // The accepted pragmas are the inert execution/verification/profiling toggles.
   for
@@ -69,6 +85,11 @@ test "a semantics-changing PRAGMA is refused by name, not by form" {
   match db.execute("PRAGMA default_order())") {
     Ok(_) => fail("a malformed pragma must not be accepted")
     Err(error) => inspect(error.category().name(), content="parser")
+  }
+  // An unrecognised value is an invalid-input error, not a silently accepted default.
+  match db.execute("PRAGMA default_order='UNKNOWN'") {
+    Ok(_) => fail("an unrecognised default_order value must not be accepted")
+    Err(error) => inspect(error.category().name(), content="invalid_input")
   }
 }
 
@@ -328,7 +349,7 @@ test "every new refusal is NotSupported rather than a parse error" {
   let db = Database::new()
   for
     sql in [
-      "PRAGMA default_order='DESCENDING'", "UPDATE t SET a = 1", "DELETE FROM t",
+      "PRAGMA default_collation='nocase'", "UPDATE t SET a = 1", "DELETE FROM t",
       "BEGIN", "SELECT 1; SELECT 2", "WITH RECURSIVE t AS (SELECT 1) SELECT * FROM t",
       "SELECT 'a' COLLATE NOCASE", "SELECT 1 GROUP BY ALL HAVING 1 > 0", "SELECT * FROM test_all_types()",
       // The JOIN refusal this used to pin is retired: INNER joins are implemented. SEMI is the

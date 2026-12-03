@@ -3652,17 +3652,26 @@ fn scalar_apply_typed(
       }
     "ln" =>
       match numeric_to_double(args[0]) {
-        Some(v) => Scalar::Double(@math.ln(v))
+        Some(v) => {
+          check_logarithm_domain(v)
+          Scalar::Double(@math.ln(v))
+        }
         None => Scalar::Null
       }
     "log" | "log10" =>
       match numeric_to_double(args[0]) {
-        Some(v) => Scalar::Double(@math.log10(v))
+        Some(v) => {
+          check_logarithm_domain(v)
+          Scalar::Double(@math.log10(v))
+        }
         None => Scalar::Null
       }
     "log2" =>
       match numeric_to_double(args[0]) {
-        Some(v) => Scalar::Double(@math.log2(v))
+        Some(v) => {
+          check_logarithm_domain(v)
+          Scalar::Double(@math.log2(v))
+        }
         None => Scalar::Null
       }
     "exp" =>
@@ -5343,10 +5352,14 @@ fn divide_mod_apply(
       )
   }
   if right.compare_int(0) == 0 {
-    raise EngineError::InvalidInput(
-      message="Division by zero in expression " +
-        (if modulo { "mod" } else { "divide" }),
-    )
+    // DuckDB 2.0.1: an error by default, NULL when `error_on_division_by_zero` is off.
+    if division_by_zero_raises() {
+      raise EngineError::InvalidInput(
+        message="Division by zero in expression " +
+          (if modulo { "mod" } else { "divide" }),
+      )
+    }
+    return Scalar::Null
   }
   let result = if modulo { left.mod(right) } else { left.div(right) }
   match result_type {
