@@ -6,234 +6,13 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 7792,
-    "pass": 7064,
+    "judged": 7819,
+    "pass": 7125,
     "mismatch": 0,
-    "unsupported": 728,
-    "skip": 3065
+    "unsupported": 694,
+    "skip": 3038
   },
   "rootCauses": [
-    {
-      "feature": "scalar function",
-      "casesUnlocked": 49,
-      "files": [
-        "can_cast_implicitly.test",
-        "dot_function_missing_error.test",
-        "generate_series_timestamp.test",
-        "list_functions_constant_child.test",
-        "list_intersect.test",
-        "list_resize.test",
-        "list_select_empty_child.test",
-        "list_sort_typed_null.test",
-        "nfc_normalize.test",
-        "null_constant_return_type.test",
-        "reference_only_output.test",
-        "setseed_pinned_values.test",
-        "test_geomean.test",
-        "test_histogram_3529.test",
-        "test_resolve_types.test",
-        "test_split_empty_string.test",
-        "test_stddev.test"
-      ],
-      "cases": [
-        {
-          "file": "can_cast_implicitly.test",
-          "sql": "SELECT can_cast_implicitly(i, NULL::BIGINT) FROM tbl LIMIT 1"
-        },
-        {
-          "file": "can_cast_implicitly.test",
-          "sql": "SELECT can_cast_implicitly(i, NULL::HUGEINT) FROM tbl LIMIT 1"
-        },
-        {
-          "file": "can_cast_implicitly.test",
-          "sql": "SELECT can_cast_implicitly(i, NULL::INTEGER) FROM tbl LIMIT 1"
-        },
-        {
-          "file": "can_cast_implicitly.test",
-          "sql": "SELECT can_cast_implicitly(i, NULL::VARCHAR) FROM tbl LIMIT 1"
-        },
-        {
-          "file": "dot_function_missing_error.test",
-          "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(timestamp '2020-01-01', timestamp '2020-07-01', interval '3' month);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT range(timestamp '2020-01-01', timestamp '2020-07-01', interval '3' month);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(timestamp '2020-06-01', timestamp '2020-01-01', -interval '3' month);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(timestamp '2020-01-01', timestamp '2020-01-01', interval '1' day);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT range(timestamp '2020-01-01', timestamp '2020-01-01', interval '1' day);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(timestamp '2020-06-01', timestamp '2020-01-01', interval '3' month);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(timestamp '2020-01-01', timestamp '2020-06-01', -interval '3' month);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(NULL, timestamp '2020-06-01', -interval '3' month);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(timestamp '2020-01-01', NULL, -interval '3' month);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(timestamp '2020-01-01', timestamp '2020-06-01', NULL);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(timestamp '2020-01-01', timestamp '2020-06-01', interval '3' month - interval '3' day);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series('294247-01-10'::TIMESTAMP, 'infinity'::TIMESTAMP, INTERVAL '1 DAY');"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT range('294247-01-10'::TIMESTAMP, 'infinity'::TIMESTAMP, INTERVAL '1 DAY');"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series('-infinity'::TIMESTAMP, '290309-12-22 (BC) 00:00:00'::TIMESTAMP, INTERVAL '1 DAY');"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT range('-infinity'::TIMESTAMP, '290309-12-22 (BC) 00:00:00'::TIMESTAMP, INTERVAL '1 DAY');"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT list_select(TRY_CAST(l AS UUID[]), [2, 1]), list_where(TRY_CAST(l AS UUID[]), [true, false]) FROM (SELECT [1, 2, 3] l)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cosine_similarity(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cross_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_negative_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cosine_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_intersect.test",
-          "sql": "insert into large_lists values (range(1, 3000), range(2000, 3000));"
-        },
-        {
-          "file": "list_resize.test",
-          "sql": "SELECT list_resize(range(10000), 4000);"
-        },
-        {
-          "file": "list_select_empty_child.test",
-          "sql": "SELECT list_select(x, [1]) FROM (VALUES ([]::INTEGER[])) t(x);"
-        },
-        {
-          "file": "list_sort_typed_null.test",
-          "sql": "SELECT typeof(list_sort(NULL::INT[])), typeof(list_reverse_sort(NULL::INT[])), typeof(array_sort(NULL::INT[3])),  typeof(list_grade_up(NULL::INT[])), typeof(list_sort(NULL::VARCHAR[], 'DESC'));"
-        },
-        {
-          "file": "list_sort_typed_null.test",
-          "sql": "CREATE TABLE t2 AS SELECT list_sort(NULL::INT[]) l, list_grade_up(NULL::INT[]) g;"
-        },
-        {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT hex(nfc_normalize(chr(4352) || chr(4469) || chr(4519))),        hex(nfc_normalize(chr(44592) || chr(4519))),        hex(nfc_normalize(chr(44032) || chr(4519) || chr(4520))),        hex(nfc_normalize(chr(4352) || chr(4449) || chr(4519) || chr(4520)))"
-        },
-        {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT hex(nfc_normalize(chr(44033) || chr(4519))),        hex(nfc_normalize(chr(44032) || chr(4519) || chr(4519))),        hex(nfc_normalize(chr(55176) || chr(4519))),        hex(nfc_normalize(chr(51424) || chr(4519)))"
-        },
-        {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT hex(nfc_normalize(chr(4519))),        hex(nfc_normalize('a' || chr(4519))),        hex(nfc_normalize(chr(233) || chr(4519))),        hex(nfc_normalize('e' || chr(769) || chr(4519)))"
-        },
-        {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT hex(nfc_normalize(chr(4352) || chr(4449))),        hex(nfc_normalize(chr(44032) || chr(4520))),        hex(nfc_normalize(chr(44032) || chr(4546))),        hex(nfc_normalize(chr(55176) || chr(4546))),        hex(nfc_normalize(chr(44032) || chr(4547))),        hex(nfc_normalize(chr(44032) || chr(4518)))"
-        },
-        {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT id, hex(nfc_normalize(s)) FROM hangul ORDER BY id"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(list_extract(NULL::INT[], 1)), typeof(array_extract(NULL::DATE[3], 1)), typeof(list_aggr(NULL::INT[], 'sum')), typeof(struct_insert(NULL::STRUCT(x INT), a := 'a'))"
-        },
-        {
-          "file": "reference_only_output.test",
-          "sql": "WITH p AS MATERIALIZED (     SELECT s, r, i AS j, l, i AS duplicate FROM projection_input WHERE i % 2 = 1 ) SELECT count(*), sum(j), count(s), bool_and(j = duplicate),        bool_and(l[1] = j AND l[2] IS NULL AND l[3] = j + 1),        bool_and(r.x = j AND r.y = j::VARCHAR AND (s IS NOT DISTINCT FROM            CASE WHEN j % 7 = 0 THEN NULL ELSE 'long value carried through a projection ' || j::VARCHAR END)) FROM p"
-        },
-        {
-          "file": "reference_only_output.test",
-          "sql": "WITH p AS MATERIALIZED (     SELECT s, r, i AS j, l, i AS duplicate FROM projection_input     WHERE i < 2 OR md5(i::VARCHAR) = '' ) SELECT count(*), sum(j) FROM p"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT setseed(0.42)"
-        },
-        {
-          "file": "test_geomean.test",
-          "sql": "SELECT geomean(x) FROM numbers"
-        },
-        {
-          "file": "test_geomean.test",
-          "sql": "SELECT geomean(x::integer) FROM numbers"
-        },
-        {
-          "file": "test_geomean.test",
-          "sql": "SELECT geomean(i) FROM generate_series(1000, 2000) tbl(i);"
-        },
-        {
-          "file": "test_histogram_3529.test",
-          "sql": "SELECT c0, histogram(c1) FROM tmp GROUP BY c0 ORDER BY ALL"
-        },
-        {
-          "file": "test_resolve_types.test",
-          "sql": "SELECT current_schemas('true');"
-        },
-        {
-          "file": "test_resolve_types.test",
-          "sql": "SELECT SWITCH(2, MAP {1: 'a', 2: 'b'}, 'c');"
-        },
-        {
-          "file": "test_split_empty_string.test",
-          "sql": "SELECT count(*) FROM (SELECT regexp_split_to_table('', ''));"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select round(variance(val), 1) from stddev_test"
-        }
-      ]
-    },
     {
       "feature": "aggregate statistics: regr family",
       "casesUnlocked": 46,
@@ -778,21 +557,18 @@
     },
     {
       "feature": "parse: expected )",
-      "casesUnlocked": 36,
+      "casesUnlocked": 29,
       "files": [
         "avg_interval_large_count.test",
-        "hash_comparison_keys.test",
+        "list_intersect.test",
         "list_resize.test",
         "list_sort_typed_null.test",
         "lttb.test",
-        "regex_replace.test",
+        "setseed_pinned_values.test",
         "string_to_struct_cast.test",
         "test_columns_replace_using.test",
         "test_lambda_with_struct_aliases.test",
-        "test_resolve_types.test",
-        "type_constructors.test",
-        "type_literal.test",
-        "unnest_expand.test"
+        "test_resolve_types.test"
       ],
       "cases": [
         {
@@ -812,8 +588,8 @@
           "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 MONTH), (INTERVAL 0 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 100000000)) FROM s;"
         },
         {
-          "file": "hash_comparison_keys.test",
-          "sql": "CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x')),  (2, [1.00::DECIMAL(5,2)::VARIANT, NULL], {'a': 1::BIGINT::VARIANT, 'b': [2.0::DECIMAL(3,1)::VARIANT]}, (1::BIGNUM::VARIANT, 'x')),  (3, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (4, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (5, NULL, NULL, NULL),  (6, NULL, NULL, NULL) ) t(id, l, s, r);"
+          "file": "list_intersect.test",
+          "sql": "select list_intersect(list_filter([1, 2, 3, 4], lambda x: x > 2), list_filter([4, 5, 6, 7], lambda x: x > 2));"
         },
         {
           "file": "list_resize.test",
@@ -888,12 +664,12 @@
           "sql": "SELECT lttb(ts, y, 3 ORDER BY ts) FROM (     VALUES         (TIMESTAMPTZ '2020-01-01 00:00:00+00', 0::DOUBLE),         (TIMESTAMPTZ '2020-01-01 01:00:00+00', 1::DOUBLE),         (TIMESTAMPTZ '2020-01-01 02:00:00+00', 2::DOUBLE),         (TIMESTAMPTZ '2020-01-01 03:00:00+00', 3::DOUBLE),         (TIMESTAMPTZ '2020-01-01 04:00:00+00', 4::DOUBLE) ) t(ts, y);"
         },
         {
-          "file": "regex_replace.test",
-          "sql": "SELECT COUNT(*) FROM (SELECT E'https://www.example.com/path\\nsecond-line') t1(a)   JOIN (SELECT regexp_replace(E'https://www.example.com/path\\nsecond-line',                               '^https?://(?:www\\.)?([^/]+)/.*$', '\\1')) t2(a) USING (a);"
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
         },
         {
-          "file": "regex_replace.test",
-          "sql": "SELECT regexp_replace(E'https://www.example.com/path\\nsecond-line',                       '^https?://(?:www\\.)?([^/]+)/.*$', '\\1', 's');"
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
         },
         {
           "file": "string_to_struct_cast.test",
@@ -910,34 +686,6 @@
         {
           "file": "test_resolve_types.test",
           "sql": "SELECT list_filter(NULL, lambda x: x > 1), list_transform(NULL, lambda x: x + 1);"
-        },
-        {
-          "file": "type_constructors.test",
-          "sql": "SELECT typeof(NULL::VARCHAR), typeof(NULL::VARCHAR(10));"
-        },
-        {
-          "file": "type_literal.test",
-          "sql": "SELECT typeof(DECIMAL(4,2) '1.23'), DECIMAL(4,2) '1.23', typeof(STRUCT(a INTEGER) '{\"a\": 42}');"
-        },
-        {
-          "file": "type_literal.test",
-          "sql": "SELECT typeof(CHARACTER VARYING 'text');"
-        },
-        {
-          "file": "type_literal.test",
-          "sql": "SELECT typeof(NATIONAL CHARACTER 'x');"
-        },
-        {
-          "file": "type_literal.test",
-          "sql": "SELECT typeof(NUMERIC(10, 2) '5.5');"
-        },
-        {
-          "file": "type_literal.test",
-          "sql": "SELECT typeof(VARCHAR(5) '12345');"
-        },
-        {
-          "file": "unnest_expand.test",
-          "sql": "INSERT INTO tbl2 VALUES (('a', ['sunny', 'vibrant', 'day']));"
         }
       ]
     },
@@ -1162,7 +910,7 @@
     },
     {
       "feature": "JOIN",
-      "casesUnlocked": 22,
+      "casesUnlocked": 23,
       "files": [
         "hash_comparison_keys.test",
         "limit_full_outer_join.test",
@@ -1209,6 +957,10 @@
         {
           "file": "regex_replace.test",
           "sql": "SELECT COUNT(*) FROM (SELECT 'x x') t1(a) JOIN (SELECT regexp_replace('hello world', '.*', 'x', 'ng')) t2(a) USING (a)"
+        },
+        {
+          "file": "regex_replace.test",
+          "sql": "SELECT COUNT(*) FROM (SELECT E'https://www.example.com/path\\nsecond-line') t1(a)   JOIN (SELECT regexp_replace(E'https://www.example.com/path\\nsecond-line',                               '^https?://(?:www\\.)?([^/]+)/.*$', '\\1')) t2(a) USING (a);"
         },
         {
           "file": "table_overflow.test",
@@ -1542,6 +1294,93 @@
         {
           "file": "test_uhugeint_aggregates.test",
           "sql": "SELECT g, MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints GROUP BY g ORDER BY 1;"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function",
+      "casesUnlocked": 18,
+      "files": [
+        "dot_function_missing_error.test",
+        "list_functions_constant_child.test",
+        "nfc_normalize.test",
+        "reference_only_output.test",
+        "setseed_pinned_values.test",
+        "test_split_empty_string.test",
+        "test_stddev.test"
+      ],
+      "cases": [
+        {
+          "file": "dot_function_missing_error.test",
+          "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cosine_similarity(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cross_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_negative_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cosine_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "nfc_normalize.test",
+          "sql": "SELECT hex(nfc_normalize(chr(4352) || chr(4469) || chr(4519))),        hex(nfc_normalize(chr(44592) || chr(4519))),        hex(nfc_normalize(chr(44032) || chr(4519) || chr(4520))),        hex(nfc_normalize(chr(4352) || chr(4449) || chr(4519) || chr(4520)))"
+        },
+        {
+          "file": "nfc_normalize.test",
+          "sql": "SELECT hex(nfc_normalize(chr(44033) || chr(4519))),        hex(nfc_normalize(chr(44032) || chr(4519) || chr(4519))),        hex(nfc_normalize(chr(55176) || chr(4519))),        hex(nfc_normalize(chr(51424) || chr(4519)))"
+        },
+        {
+          "file": "nfc_normalize.test",
+          "sql": "SELECT hex(nfc_normalize(chr(4519))),        hex(nfc_normalize('a' || chr(4519))),        hex(nfc_normalize(chr(233) || chr(4519))),        hex(nfc_normalize('e' || chr(769) || chr(4519)))"
+        },
+        {
+          "file": "nfc_normalize.test",
+          "sql": "SELECT hex(nfc_normalize(chr(4352) || chr(4449))),        hex(nfc_normalize(chr(44032) || chr(4520))),        hex(nfc_normalize(chr(44032) || chr(4546))),        hex(nfc_normalize(chr(55176) || chr(4546))),        hex(nfc_normalize(chr(44032) || chr(4547))),        hex(nfc_normalize(chr(44032) || chr(4518)))"
+        },
+        {
+          "file": "nfc_normalize.test",
+          "sql": "SELECT id, hex(nfc_normalize(s)) FROM hangul ORDER BY id"
+        },
+        {
+          "file": "reference_only_output.test",
+          "sql": "WITH p AS MATERIALIZED (     SELECT s, r, i AS j, l, i AS duplicate FROM projection_input WHERE i % 2 = 1 ) SELECT count(*), sum(j), count(s), bool_and(j = duplicate),        bool_and(l[1] = j AND l[2] IS NULL AND l[3] = j + 1),        bool_and(r.x = j AND r.y = j::VARCHAR AND (s IS NOT DISTINCT FROM            CASE WHEN j % 7 = 0 THEN NULL ELSE 'long value carried through a projection ' || j::VARCHAR END)) FROM p"
+        },
+        {
+          "file": "reference_only_output.test",
+          "sql": "WITH p AS MATERIALIZED (     SELECT s, r, i AS j, l, i AS duplicate FROM projection_input     WHERE i < 2 OR md5(i::VARCHAR) = '' ) SELECT count(*), sum(j) FROM p"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT random()"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT uuid()"
+        },
+        {
+          "file": "test_split_empty_string.test",
+          "sql": "SELECT count(*) FROM (SELECT regexp_split_to_table('', ''));"
+        },
+        {
+          "file": "test_stddev.test",
+          "sql": "select round(variance(val), 1) from stddev_test"
         }
       ]
     },
@@ -2148,6 +1987,68 @@
       ]
     },
     {
+      "feature": "prepared statement parameters",
+      "casesUnlocked": 11,
+      "files": [
+        "can_cast_implicitly.test",
+        "decimal_average.test",
+        "limit_parameter.test",
+        "list_distance.test",
+        "list_intersect.test",
+        "list_resize.test",
+        "reference_only_output.test",
+        "test_ilike_constant_pattern.test",
+        "test_ilike_escape_constant_pattern.test",
+        "test_limit_parameter.test"
+      ],
+      "cases": [
+        {
+          "file": "can_cast_implicitly.test",
+          "sql": "PREPARE implicit_cast_parameter AS SELECT can_cast_implicitly(?, NULL::BIGINT)"
+        },
+        {
+          "file": "decimal_average.test",
+          "sql": "PREPARE p AS SELECT decimal_average(?);"
+        },
+        {
+          "file": "limit_parameter.test",
+          "sql": "PREPARE v1 AS SELECT * FROM generate_series(0, 10000, 1) tbl(i) ORDER BY i DESC LIMIT ?::VARCHAR"
+        },
+        {
+          "file": "list_distance.test",
+          "sql": "PREPARE list_distance_operator AS SELECT $1::DOUBLE[] <-> $2::DOUBLE[];"
+        },
+        {
+          "file": "list_intersect.test",
+          "sql": "prepare q1 as select list_intersect(?, ?);"
+        },
+        {
+          "file": "list_resize.test",
+          "sql": "prepare q1 as select list_resize(?, ?);"
+        },
+        {
+          "file": "reference_only_output.test",
+          "sql": "PREPARE reference_output AS WITH p AS MATERIALIZED (SELECT s, l, i, r FROM projection_input WHERE i < $1) SELECT count(*), coalesce(sum(i), 0), count(s) FROM p"
+        },
+        {
+          "file": "test_ilike_constant_pattern.test",
+          "sql": "PREPARE p AS SELECT id FROM t WHERE s ILIKE '%' || ? || '%' ORDER BY id"
+        },
+        {
+          "file": "test_ilike_escape_constant_pattern.test",
+          "sql": "PREPARE p AS SELECT id FROM t WHERE s ILIKE '%' || ? || '%' ESCAPE '\\' ORDER BY id"
+        },
+        {
+          "file": "test_limit_parameter.test",
+          "sql": "SELECT 'Test' LIMIT ?"
+        },
+        {
+          "file": "test_limit_parameter.test",
+          "sql": "PREPARE v1 AS SELECT 'Test' LIMIT ?"
+        }
+      ]
+    },
+    {
       "feature": "scalar function: hash",
       "casesUnlocked": 10,
       "files": [
@@ -2242,58 +2143,6 @@
         {
           "file": "test_like.test",
           "sql": "SELECT 'hello' LIKE 'hê?llo' COLLATE idontexist;"
-        }
-      ]
-    },
-    {
-      "feature": "prepared statement parameters",
-      "casesUnlocked": 9,
-      "files": [
-        "can_cast_implicitly.test",
-        "decimal_average.test",
-        "limit_parameter.test",
-        "list_distance.test",
-        "reference_only_output.test",
-        "test_ilike_constant_pattern.test",
-        "test_ilike_escape_constant_pattern.test",
-        "test_limit_parameter.test"
-      ],
-      "cases": [
-        {
-          "file": "can_cast_implicitly.test",
-          "sql": "PREPARE implicit_cast_parameter AS SELECT can_cast_implicitly(?, NULL::BIGINT)"
-        },
-        {
-          "file": "decimal_average.test",
-          "sql": "PREPARE p AS SELECT decimal_average(?);"
-        },
-        {
-          "file": "limit_parameter.test",
-          "sql": "PREPARE v1 AS SELECT * FROM generate_series(0, 10000, 1) tbl(i) ORDER BY i DESC LIMIT ?::VARCHAR"
-        },
-        {
-          "file": "list_distance.test",
-          "sql": "PREPARE list_distance_operator AS SELECT $1::DOUBLE[] <-> $2::DOUBLE[];"
-        },
-        {
-          "file": "reference_only_output.test",
-          "sql": "PREPARE reference_output AS WITH p AS MATERIALIZED (SELECT s, l, i, r FROM projection_input WHERE i < $1) SELECT count(*), coalesce(sum(i), 0), count(s) FROM p"
-        },
-        {
-          "file": "test_ilike_constant_pattern.test",
-          "sql": "PREPARE p AS SELECT id FROM t WHERE s ILIKE '%' || ? || '%' ORDER BY id"
-        },
-        {
-          "file": "test_ilike_escape_constant_pattern.test",
-          "sql": "PREPARE p AS SELECT id FROM t WHERE s ILIKE '%' || ? || '%' ESCAPE '\\' ORDER BY id"
-        },
-        {
-          "file": "test_limit_parameter.test",
-          "sql": "SELECT 'Test' LIMIT ?"
-        },
-        {
-          "file": "test_limit_parameter.test",
-          "sql": "PREPARE v1 AS SELECT 'Test' LIMIT ?"
         }
       ]
     },
@@ -2881,33 +2730,6 @@
       ]
     },
     {
-      "feature": "date and timestamp literals",
-      "casesUnlocked": 4,
-      "files": [
-        "test_bignum_not_cast.test",
-        "test_order_by_aggregate.test",
-        "type_literal.test"
-      ],
-      "cases": [
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select date::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select timestamp::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_order_by_aggregate.test",
-          "sql": "SELECT     user_id,     list(DISTINCT cause ORDER BY \"date\" DESC) FILTER(cause IS NOT NULL) AS causes FROM user_causes GROUP BY user_id;"
-        },
-        {
-          "file": "type_literal.test",
-          "sql": "SELECT typeof(TIMESTAMP(3) '2024-01-01 00:00:00');"
-        }
-      ]
-    },
-    {
       "feature": "parse: expected TABLE",
       "casesUnlocked": 4,
       "files": [
@@ -3055,6 +2877,28 @@
         {
           "file": "test_skewness.test",
           "sql": "CREATE TABLE skew_groups AS SELECT n % 8 AS g,        (CASE WHEN n % 8 < 4 THEN 123456.78 ELSE 123456.78 + ((n * 7919) % 13) * ((n * 7919) % 13) END)::DOUBLE AS x FROM range(200000) r(n);"
+        }
+      ]
+    },
+    {
+      "feature": "date and timestamp literals",
+      "casesUnlocked": 3,
+      "files": [
+        "test_bignum_not_cast.test",
+        "test_order_by_aggregate.test"
+      ],
+      "cases": [
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select date::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select timestamp::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_order_by_aggregate.test",
+          "sql": "SELECT     user_id,     list(DISTINCT cause ORDER BY \"date\" DESC) FILTER(cause IS NOT NULL) AS causes FROM user_causes GROUP BY user_id;"
         }
       ]
     },
@@ -3501,6 +3345,23 @@
       ]
     },
     {
+      "feature": "unnest over STRUCT(str VARCHAR, str_list VARCHAR[])",
+      "casesUnlocked": 2,
+      "files": [
+        "unnest_expand.test"
+      ],
+      "cases": [
+        {
+          "file": "unnest_expand.test",
+          "sql": "SELECT UNNEST(data) FROM tbl2;"
+        },
+        {
+          "file": "unnest_expand.test",
+          "sql": "SELECT UNNEST(data) FROM tbl2 INTERSECT SELECT * FROM tbl1;"
+        }
+      ]
+    },
+    {
       "feature": "a named window",
       "casesUnlocked": 1,
       "files": [
@@ -3579,6 +3440,19 @@
       ]
     },
     {
+      "feature": "CAST to or from TUPLE",
+      "casesUnlocked": 1,
+      "files": [
+        "hash_comparison_keys.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x')),  (2, [1.00::DECIMAL(5,2)::VARIANT, NULL], {'a': 1::BIGINT::VARIANT, 'b': [2.0::DECIMAL(3,1)::VARIANT]}, (1::BIGNUM::VARIANT, 'x')),  (3, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (4, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (5, NULL, NULL, NULL),  (6, NULL, NULL, NULL) ) t(id, l, s, r);"
+        }
+      ]
+    },
+    {
       "feature": "comparison function call over different temporal types",
       "casesUnlocked": 1,
       "files": [
@@ -3640,19 +3514,6 @@
         {
           "file": "test_resolve_types.test",
           "sql": "SELECT list_aggr([1, 2, 3]::INTEGER[3], 'sum'), list_distinct([1, 1, 2]::INTEGER[3]).list_sort(), list_resize([1, 2]::INTEGER[2], 3);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: empty subscript '[]' is not allowed",
-      "casesUnlocked": 1,
-      "files": [
-        "type_literal.test"
-      ],
-      "cases": [
-        {
-          "file": "type_literal.test",
-          "sql": "SELECT INTEGER[] '[1,2,3]';"
         }
       ]
     },

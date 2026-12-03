@@ -86,6 +86,14 @@ pub(all) enum AggFunc {
   MaxN(Int32)
   /// `AVG(expr)`.
   Avg
+  /// `geomean(expr)`: the geometric mean, `exp(sum(ln(x)) / count)` over the non-NULL
+  /// numeric values. Declared DOUBLE by DuckDB whatever the argument type is (measured on
+  /// 2.0.1: typeof(geomean(INTEGER)) is DOUBLE).
+  Geomean
+  /// `histogram(expr)`: a MAP from each distinct non-NULL value to how many rows held it,
+  /// with the keys in ascending order. DuckDB declares it MAP(T, UBIGINT) for an argument type T
+  /// (measured: typeof(histogram(INTEGER)) is MAP(INTEGER, UBIGINT)).
+  Histogram
   /// `quantile_cont(expr, p)`, exact: sort the group and interpolate at `p`.
   QuantileCont(Double)
   /// `approx_quantile(expr, p)`.

@@ -1278,6 +1278,15 @@ fn aggregate_result_type_from(
     AggFunc::Fsum | AggFunc::Favg => Double
     // DuckDB declares product DOUBLE for every numeric argument, not the argument's width.
     AggFunc::Product => Double
+    // GEOMEAN is DOUBLE for every numeric argument (measured: typeof(geomean(INTEGER)) is
+    // DOUBLE), and HISTOGRAM is MAP(argument type, UBIGINT) -- the count is the 64-bit unsigned
+    // width, not count's BIGINT (measured: typeof(histogram(INTEGER)) is MAP(INTEGER, UBIGINT)).
+    AggFunc::Geomean => Double
+    AggFunc::Histogram =>
+      match arg_type {
+        Some(type_) => Map(type_, UBigInt)
+        None => Map(Unknown, UBigInt)
+      }
     _ =>
       match arg_type {
         Some(type_) => type_
@@ -1362,6 +1371,19 @@ fn aggregate_argument_type_valid(
       match arg_type {
         Null | Unknown => true
         _ => arg_type.is_numeric()
+      }
+    // GEOMEAN takes the numeric types, like PRODUCT. HISTOGRAM was measured over INTEGER,
+    // DOUBLE, DECIMAL and VARCHAR keys; every other type is refused at bind time rather than
+    // sorted by an order this engine has not established.
+    AggFunc::Geomean =>
+      match arg_type {
+        Null | Unknown => true
+        _ => arg_type.is_numeric()
+      }
+    AggFunc::Histogram =>
+      match arg_type {
+        Null | Unknown | Varchar | Float | Double | Decimal(_, _) => true
+        _ => arg_type.is_integer() || arg_type == HugeInt
       }
     _ => true
   }
@@ -1528,6 +1550,10 @@ fn bind_aggregate_order_by(
     AggFunc::Fsum | AggFunc::Favg => ()
     // Multiplication is not associative in floating point either, so the clause is honoured.
     AggFunc::Product => ()
+    // GEOMEAN sums logarithms, so the clause is honoured like SUM's. HISTOGRAM's answer is the
+    // sorted key/count map, which the multiset decides, so the clause is provably a no-op.
+    AggFunc::Geomean => ()
+    AggFunc::Histogram => ()
     // These select no row and accumulate exactly, so an input ORDER BY cannot change the
     // answer: regr_count counts qualifying rows, decimal_average sums exact integers.
     AggFunc::RegrCount | AggFunc::DecimalAverage => ()

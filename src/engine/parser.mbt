@@ -1364,6 +1364,66 @@ fn parse_base_type(p : Parser) -> LogicalType {
     Ident(word) => {
       ignore(p.bump())
       let lower = word.to_lower()
+      // VARCHAR(n) and CHAR(n): the length is advisory and the TYPE is plain VARCHAR (measured
+      // on 2.0.1: typeof(VARCHAR(5) '12345') is VARCHAR and typeof(CHAR(5) 'ab') is VARCHAR).
+      if lower == "varchar" || lower == "char" {
+        if p.at_kind(LParen) {
+          ignore(p.bump())
+          ignore(parse_type_modifier(p, "VARCHAR length"))
+          p.expect_kind(RParen, ")")
+        }
+        return Varchar
+      }
+      // CHARACTER VARYING and NATIONAL CHARACTER are the standard spellings of VARCHAR; the
+      // oracle reports VARCHAR for both (measured: typeof(CHARACTER VARYING 'text') and
+      // typeof(NATIONAL CHARACTER 'x') are VARCHAR).
+      if lower == "character" {
+        ignore(p.eat_keyword("varying"))
+        if p.at_kind(LParen) {
+          ignore(p.bump())
+          ignore(parse_type_modifier(p, "CHARACTER length"))
+          p.expect_kind(RParen, ")")
+        }
+        return Varchar
+      }
+      if lower == "national" {
+        if p.at_keyword("character") || p.at_keyword("char") {
+          ignore(p.bump())
+        } else {
+          p.fail(
+            EngineError::parse_at(
+              "expected CHARACTER after NATIONAL",
+              p.peek().offset,
+            ),
+          )
+          return Unknown
+        }
+        ignore(p.eat_keyword("varying"))
+        if p.at_kind(LParen) {
+          ignore(p.bump())
+          ignore(parse_type_modifier(p, "NATIONAL CHARACTER length"))
+          p.expect_kind(RParen, ")")
+        }
+        return Varchar
+      }
+      // TIMESTAMP(p) names a timestamp at p fractional digits, which DuckDB maps onto the
+      // unit-specific types (measured: TIMESTAMP(0) is TIMESTAMP_S, (3) TIMESTAMP_MS, (6)
+      // TIMESTAMP, (9) TIMESTAMP_NS and an in-between precision rounds up to the next unit).
+      if lower == "timestamp" && p.at_kind(LParen) {
+        ignore(p.bump())
+        let precision = parse_type_modifier(p, "TIMESTAMP precision")
+        p.expect_kind(RParen, ")")
+        let unit = if precision <= 0 {
+          TimestampS
+        } else if precision <= 3 {
+          TimestampMs
+        } else if precision <= 6 {
+          Timestamp
+        } else {
+          TimestampNs
+        }
+        return parse_time_zone_modifier(p, unit)
+      }
       // DECIMAL and NUMERIC take an optional (width, scale); DuckDB's default is DECIMAL(18,3).
       if lower == "decimal" || lower == "numeric" {
         return parse_decimal_type(p)
@@ -1457,6 +1517,79 @@ fn parse_time_zone_modifier(p : Parser, base : LogicalType) -> LogicalType {
     return base
   }
   base
+}
+
+///|
+/// Whether a type name may begin DuckDB's typed-literal spelling `<type> '<text>'`.
+///
+/// The list is deliberately explicit: a speculative parse runs for these names only, so a
+/// column called `double` or `varchar` is still read as a column.
+fn typed_literal_type_name(lower : String, p : Parser) -> Bool {
+  match lower {
+    "decimal"
+    | "numeric"
+    | "varchar"
+    | "char"
+    | "character"
+    | "national"
+    | "integer"
+    | "int"
+    | "int4"
+    | "bigint"
+    | "int8"
+    | "smallint"
+    | "int2"
+    | "tinyint"
+    | "hugeint"
+    | "uhugeint"
+    | "utinyint"
+    | "usmallint"
+    | "uinteger"
+    | "ubigint"
+    | "boolean"
+    | "bool"
+    | "double"
+    | "float"
+    | "real"
+    | "uuid"
+    | "blob"
+    | "bit"
+    | "bignum"
+    | "varint"
+    | "struct"
+    | "row"
+    | "map"
+    | "timestamp_s"
+    | "timestamp_ms"
+    | "timestamp_ns" => true
+    // TIMESTAMP is only a typed literal here when a precision follows: the plain
+    // `TIMESTAMP '<text>'` spelling is handled by the temporal-literal path above, which
+    // validates the text through the same parser the CAST path uses.
+    "timestamp" => p.peek_at(1).kind == LParen
+    _ => false
+  }
+}
+
+///|
+/// Whether a typed literal starts here, WITHOUT moving the parser.
+///
+/// A speculative `parse_type` runs and is rolled back either way, so a type name that is not
+/// followed by a string literal costs nothing and leaves no error behind.
+fn typed_literal_here(p : Parser, lower : String) -> Bool {
+  if !typed_literal_type_name(lower, p) {
+    return false
+  }
+  let saved_pos = p.pos.val
+  let saved_err = p.err.val
+  ignore(parse_type(p))
+  let followed_by_string = !p.failed() &&
+    (match p.peek().kind {
+      String(_) => true
+      _ => false
+    })
+  p.pos.val = saved_pos
+  p.err.val = saved_err
+  followed_by_string
 }
 
 ///|
@@ -2250,6 +2383,19 @@ fn parse_primary(p : Parser) -> Expr {
         return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
       }
       let inner = parse_expr(p)
+      // `(a, b)` is DuckDB's TUPLE literal, the same value ROW(a, b) builds: the fields are
+      // positional and unnamed, its type is TUPLE(T1, T2), and it casts positionally to a
+      // STRUCT. It is desugared onto the same call so one rule covers both spellings (measured
+      // on 2.0.1: typeof(('a', 1)) is TUPLE(VARCHAR, INTEGER) and INSERT INTO a struct column
+      // accepts ('a', ['sunny'])).
+      if p.at_kind(Comma) {
+        let elements : Array[Expr] = [inner]
+        while p.eat_kind(Comma) {
+          elements.push(parse_expr(p))
+        }
+        p.expect_kind(RParen, ")")
+        return Call(name="row", args=elements, named=[])
+      }
       p.expect_kind(RParen, ")")
       inner
     }
@@ -2471,6 +2617,26 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       ),
     )
     return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+  }
+  // `<type> '<text>'` is DuckDB's typed literal, and its rule is CAST(<text> AS <type>): the
+  // cast machinery owns the value rule for every type this engine has, and typeof sees the
+  // cast's declared type. Handling it generically is what makes DECIMAL(4,2) '1.23',
+  // NUMERIC(10,2) '5.5', VARCHAR(5) '12345', CHARACTER VARYING 'text', NATIONAL CHARACTER 'x',
+  // INTEGER[] '[1,2,3]' and STRUCT(a INTEGER) '{"a": 42}' all work with one rule.
+  if typed_literal_here(p, lower) {
+    let target = parse_type(p)
+    let text = match p.peek().kind {
+      String(t) => t
+      _ => ""
+    }
+    ignore(p.bump())
+    return Cast(
+      expr=Literal(
+        value=Scalar::String(text),
+        logical_type=LogicalType::Varchar,
+      ),
+      target~,
+    )
   }
   // `OVERLAY(string PLACING replacement FROM start [FOR count])` and
   // `SUBSTRING(string FROM start [FOR count])` are spelled with keywords, not commas. The
@@ -2965,6 +3131,10 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "min" => Some(AggFunc::Min)
     "max" => Some(AggFunc::Max)
     "avg" => Some(AggFunc::Avg)
+    // GEOMEAN and HISTOGRAM are ordinary one-argument aggregates; their measurements are in
+    // aggregate.mbt next to the implementation.
+    "geomean" => Some(AggFunc::Geomean)
+    "histogram" => Some(AggFunc::Histogram)
     "list" => Some(AggFunc::List)
     // STDDEV is DuckDB's alias of STDDEV_SAMP (measured: `stddev(a)` and `stddev_samp(a)`
     // agree, including inf/nan).
@@ -3775,11 +3945,13 @@ fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
             )
           }
         None =>
+          // This aggregate's DuckDB parameters have no names in this engine's table (histogram's
+          // bin_count is one: the bucketed form is not implemented), so a named argument is
+          // refused BY NAME rather than bound to a guessed position.
           p.fail(
-            EngineError::Binder(
-              message="No function matches the given name and argument types '" +
-                name +
-                "(...)'.",
+            EngineError::NotSupported(
+              feature="named arguments for " + name,
+              detail="f(name := value) names a function parameter; this engine's functions have no parameter names to bind it to",
             ),
           )
       }
@@ -3821,6 +3993,19 @@ fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
       AggFunc::Min => func = AggFunc::MinN(parse_aggregate_count(p, "min"))
       AggFunc::Max => func = AggFunc::MaxN(parse_aggregate_count(p, "max"))
       _ => {
+        // A NAMED second argument, as in histogram(1, bin_count := 2), names a DuckDB parameter
+        // this engine's aggregate table does not bind -- histogram's bucketed form is not
+        // implemented -- so it is refused by name rather than reported as an arity error for a
+        // call DuckDB accepts.
+        if p.peek_at(2).kind is ColonEq {
+          p.fail(
+            EngineError::NotSupported(
+              feature="named arguments for " + name,
+              detail="f(name := value) names a function parameter; this engine's functions have no parameter names to bind it to",
+            ),
+          )
+          return Aggregate(func~, arg=Some(arg), extra=None, distinct~, order_by=[])
+        }
         // The aggregate itself exists but the extra argument does not: DuckDB has no overload
         // for this call and answers a BINDER error ("No function matches the given name and
         // argument types 'avg(INTEGER_LITERAL, ...)'", measured on 2.0.1). The argument types
