@@ -10,9 +10,10 @@
 /// rather than the MoonBit call stack, so a long text cannot exhaust it.
 ///
 /// The engine deliberately refuses constructs it does not implement (Unicode property
-/// classes, inline flags, `\\Q...\\E`, named-group syntax beyond `(?P<name>...)`, and
-/// case-insensitive matching that would need Unicode case folding). A refusal is never a
-/// plausible wrong match.
+/// classes, `\\Q...\\E`, named-group syntax beyond `(?P<name>...)`, and case-insensitive
+/// matching that would need Unicode case folding). Inline flag groups `(?imsU)` and
+/// `(?imsU:...)` are implemented; the `^`/`$` anchors and `.` follow the flags in effect where
+/// they appear. A refusal is never a plausible wrong match.
 
 ///|
 /// One code-point range set, optionally negated.
@@ -25,11 +26,14 @@ priv struct ReRuneClass {
 }
 
 ///|
-/// Zero-width assertions. `^`/`$` are one-line (text start/end) because DuckDB sets no
-/// multiline flag: the `m`, `n` and `p` options in DuckDB only clear `dot_nl`.
+/// Zero-width assertions. `^`/`$` are text boundaries unless an inline `(?m)` group turned
+/// multiline mode on: DuckDB's `m`, `n` and `p` OPTIONS only clear `dot_nl`, so only the
+/// inline flag selects line boundaries.
 priv enum ReAssert {
   AStart
   AEnd
+  ALineStart
+  ALineEnd
   AWord
   ANotWord
 }
@@ -113,8 +117,16 @@ priv struct RePatternParser {
   chars : Array[Char]
   mut pos : Int32
   mut ngroups : Int32
-  case_insensitive : Bool
-  dot_nl : Bool
+  mut case_insensitive : Bool
+  mut dot_nl : Bool
+  mut multiline : Bool
+  mut ungreedy : Bool
+  /// Whether any atom was parsed under case-insensitive mode. This (rather than the option
+  /// alone) is what makes the program case-insensitive, so an inline `(?i)` is accounted for.
+  mut saw_insensitive : Bool
+  /// Whether the atom just parsed was a flag-setting group `(?flags)` with no body. A
+  /// repetition operator may not follow one, exactly as in RE2.
+  mut last_atom_flag_only : Bool
   mut has_non_ascii : Bool
   mut fold_ascii : Bool
 }
@@ -244,11 +256,14 @@ fn re_fail(message : String) -> Unit raise EngineError {
 ///|
 /// Record one produced rune for the case-folding/Unicode checks.
 fn RePatternParser::note_code_point(self : RePatternParser, c : Int32) -> Unit {
-  if c > 127 {
-    self.has_non_ascii = true
-  }
-  if self.case_insensitive && re_is_ascii_letter(c) {
-    self.fold_ascii = true
+  if self.case_insensitive {
+    self.saw_insensitive = true
+    if c > 127 {
+      self.has_non_ascii = true
+    }
+    if re_is_ascii_letter(c) {
+      self.fold_ascii = true
+    }
   }
 }
 
@@ -279,11 +294,14 @@ fn RePatternParser::class_from_ranges(
   self : RePatternParser,
   ranges : Array[(Int32, Int32)],
 ) -> ReRuneClass {
-  if re_range_has_non_ascii(ranges) {
-    self.has_non_ascii = true
-  }
-  if self.case_insensitive && re_range_has_ascii_letter(ranges) {
-    self.fold_ascii = true
+  if self.case_insensitive {
+    self.saw_insensitive = true
+    if re_range_has_non_ascii(ranges) {
+      self.has_non_ascii = true
+    }
+    if re_range_has_ascii_letter(ranges) {
+      self.fold_ascii = true
+    }
   }
   let final_ranges = if self.case_insensitive {
     re_fold_ranges(ranges)
@@ -344,24 +362,28 @@ fn RePatternParser::parse_repeat(
   let mut spec : (Int32, Int32, Bool)? = None
   if c == '*' {
     self.pos = self.pos + 1
-    let lazy_ = !self.at_end() && self.chars[self.pos] == '?'
-    if lazy_ {
+    let explicit_lazy = !self.at_end() && self.chars[self.pos] == '?'
+    if explicit_lazy {
       self.pos = self.pos + 1
     }
+    // RE2's `U` flag swaps the meaning of every quantifier's greedy and lazy form.
+    let lazy_ = explicit_lazy != self.ungreedy
     spec = Some((0, -1, lazy_))
   } else if c == '+' {
     self.pos = self.pos + 1
-    let lazy_ = !self.at_end() && self.chars[self.pos] == '?'
-    if lazy_ {
+    let explicit_lazy = !self.at_end() && self.chars[self.pos] == '?'
+    if explicit_lazy {
       self.pos = self.pos + 1
     }
+    let lazy_ = explicit_lazy != self.ungreedy
     spec = Some((1, -1, lazy_))
   } else if c == '?' {
     self.pos = self.pos + 1
-    let lazy_ = !self.at_end() && self.chars[self.pos] == '?'
-    if lazy_ {
+    let explicit_lazy = !self.at_end() && self.chars[self.pos] == '?'
+    if explicit_lazy {
       self.pos = self.pos + 1
     }
+    let lazy_ = explicit_lazy != self.ungreedy
     spec = Some((0, 1, lazy_))
   } else if c == '{' {
     let saved = self.pos
@@ -403,16 +425,24 @@ fn RePatternParser::parse_repeat(
           "invalid repetition size: " + self.source[saved:self.pos].to_owned(),
         )
       }
-      let lazy_ = !self.at_end() && self.chars[self.pos] == '?'
-      if lazy_ {
+      let explicit_lazy = !self.at_end() && self.chars[self.pos] == '?'
+      if explicit_lazy {
         self.pos = self.pos + 1
       }
+      let lazy_ = explicit_lazy != self.ungreedy
       spec = Some((min, max, lazy_))
     }
   }
   match spec {
     None => atom
     Some((min, max, lazy_)) => {
+      // A flag-setting group `(?flags)` has no body, so RE2 rejects a quantifier after it
+      // instead of treating it as an empty expression.
+      if self.last_atom_flag_only {
+        raise EngineError::InvalidInput(
+          message="no argument for repetition operator: " + c.to_string(),
+        )
+      }
       if !self.at_end() {
         let next = self.chars[self.pos]
         if next == '*' || next == '+' || next == '?' || next == '{' {
@@ -425,6 +455,79 @@ fn RePatternParser::parse_repeat(
 }
 
 ///|
+/// Parse an inline flag group after `(?`, leaving `self.pos` on the closing `)` or on the `:`
+/// of a scoped group. Returns true for `(?flags)`, which applies the flags to the rest of the
+/// enclosing group; false for `(?flags:...)`, whose flags the caller restores after the body.
+///
+/// The accepted alphabet is RE2's `i`, `m`, `s` and `U`, with a single `-` clearing the letters
+/// that follow it. Everything else is an invalid Perl operator, including a `-` with no flag
+/// after it and a second `-`.
+fn RePatternParser::parse_inline_flags(
+  self : RePatternParser,
+) -> Bool raise EngineError {
+  let begin = self.pos - 2
+  let mut clearing = false
+  let mut cleared_flag = false
+  // The first index after the last valid character, or -1 while the group is still valid.
+  // Building the error position instead of raising inside the loop keeps every exit below a
+  // single `raise`, whose message is the consumed prefix DuckDB reports.
+  let mut bad = -1
+  while !self.at_end() && bad < 0 {
+    let c = self.chars[self.pos]
+    if c == ')' || c == ':' {
+      if clearing && !cleared_flag {
+        bad = self.pos + 1
+      }
+      break
+    }
+    if c == '-' {
+      if clearing {
+        bad = self.pos + 1
+      } else {
+        clearing = true
+        cleared_flag = false
+        self.pos = self.pos + 1
+      }
+      continue
+    }
+    let target = match c {
+      'i' => Some(0)
+      'm' => Some(1)
+      's' => Some(2)
+      'U' => Some(3)
+      _ => None
+    }
+    match target {
+      None => bad = self.pos + 1
+      Some(which) => {
+        if clearing {
+          cleared_flag = true
+        }
+        if which == 0 {
+          self.case_insensitive = !clearing
+        } else if which == 1 {
+          self.multiline = !clearing
+        } else if which == 2 {
+          self.dot_nl = !clearing
+        } else {
+          self.ungreedy = !clearing
+        }
+        self.pos = self.pos + 1
+      }
+    }
+  }
+  if bad < 0 && self.at_end() {
+    bad = self.pos
+  }
+  if bad >= 0 {
+    raise EngineError::InvalidInput(
+      message="invalid perl operator: " + self.source[begin:bad].to_owned(),
+    )
+  }
+  self.chars[self.pos] == ')'
+}
+
+///|
 /// Parse one atom.
 fn RePatternParser::parse_atom(
   self : RePatternParser,
@@ -433,19 +536,31 @@ fn RePatternParser::parse_atom(
     re_fail("unexpected end of pattern")
   }
   let c = self.chars[self.pos]
+  self.last_atom_flag_only = false
   if c == '(' {
     self.pos = self.pos + 1
+    // Inline flags set inside a group apply to the rest of THAT group. Restoring the state
+    // when the group closes is what keeps `((?i)a)b` case-sensitive in the `b`.
+    let saved = (
+      self.case_insensitive,
+      self.dot_nl,
+      self.multiline,
+      self.ungreedy,
+    )
     let mut capture = true
     if !self.at_end() && self.chars[self.pos] == '?' {
       self.pos = self.pos + 1
       if self.at_end() {
-        re_fail("invalid or unsupported Perl syntax: (?")
+        raise EngineError::InvalidInput(
+          message="invalid perl operator: " +
+            self.source[self.pos - 2:self.pos].to_owned(),
+        )
       }
-      let flag = self.chars[self.pos]
-      if flag == ':' {
+      let kind = self.chars[self.pos]
+      if kind == ':' {
         self.pos = self.pos + 1
         capture = false
-      } else if flag == 'P' {
+      } else if kind == 'P' {
         self.pos = self.pos + 1
         if self.at_end() || self.chars[self.pos] != '<' {
           re_fail("invalid named capture group")
@@ -460,10 +575,17 @@ fn RePatternParser::parse_atom(
         }
         self.pos = self.pos + 1
       } else {
-        raise EngineError::NotSupported(
-          feature="regex inline flags or group syntax",
-          detail="this engine implements capturing groups, (?:...) and (?P<name>...); other (?...) forms are refused rather than guessed",
-        )
+        let flag_only = self.parse_inline_flags()
+        if flag_only {
+          // `(?flags)` is not a group: the flags stay in effect for the enclosing group, so
+          // return before the restore below.
+          self.pos = self.pos + 1
+          self.last_atom_flag_only = true
+          return NEmpty
+        }
+        // `(?flags:...)`: the flags apply only inside this group.
+        self.pos = self.pos + 1
+        capture = false
       }
     }
     let mut index = -1
@@ -476,6 +598,14 @@ fn RePatternParser::parse_atom(
       re_fail("missing ): " + self.source)
     }
     self.pos = self.pos + 1
+    let (ci, dot_nl, multiline, ungreedy) = saved
+    self.case_insensitive = ci
+    self.dot_nl = dot_nl
+    self.multiline = multiline
+    self.ungreedy = ungreedy
+    // A flag-only group parsed inside this group must not make the closing group itself
+    // unquantifiable: `((?i))*` is a valid empty group repeated.
+    self.last_atom_flag_only = false
     if capture {
       NGroup(index, inner)
     } else {
@@ -493,10 +623,10 @@ fn RePatternParser::parse_atom(
     NRune(class_)
   } else if c == '^' {
     self.pos = self.pos + 1
-    NAssert(AStart)
+    NAssert(if self.multiline { ALineStart } else { AStart })
   } else if c == '$' {
     self.pos = self.pos + 1
-    NAssert(AEnd)
+    NAssert(if self.multiline { ALineEnd } else { AEnd })
   } else if c == '\\' {
     self.parse_escape()
   } else if c == '*' || c == '+' || c == '?' {
@@ -586,11 +716,14 @@ fn RePatternParser::parse_class(
         for entry in items {
           ranges.push(entry)
         }
-        if re_range_has_non_ascii(items) {
-          self.has_non_ascii = true
-        }
-        if self.case_insensitive && re_range_has_ascii_letter(items) {
-          self.fold_ascii = true
+        if self.case_insensitive {
+          self.saw_insensitive = true
+          if re_range_has_non_ascii(items) {
+            self.has_non_ascii = true
+          }
+          if re_range_has_ascii_letter(items) {
+            self.fold_ascii = true
+          }
         }
       }
     }
@@ -846,6 +979,10 @@ fn re_compile(
     ngroups: 0,
     case_insensitive,
     dot_nl,
+    multiline: false,
+    ungreedy: false,
+    saw_insensitive: false,
+    last_atom_flag_only: false,
     has_non_ascii: false,
     fold_ascii: false,
   }
@@ -866,7 +1003,7 @@ fn re_compile(
     }
     node
   }
-  if case_insensitive && parser.has_non_ascii {
+  if parser.has_non_ascii {
     raise EngineError::NotSupported(
       feature="regex case-insensitive matching over non-ASCII characters",
       detail="this engine folds ASCII case only; a pattern containing a non-ASCII character under the i option needs Unicode case folding, and answering it with an ASCII fold could be a wrong match",
@@ -880,7 +1017,7 @@ fn re_compile(
   {
     insts,
     ngroups: parser.ngroups,
-    case_insensitive,
+    case_insensitive: parser.saw_insensitive,
     fold_ascii: parser.fold_ascii,
   }
 }
@@ -1111,6 +1248,8 @@ fn re_assert_holds(kind : ReAssert, bytes : Array[Int32], pos : Int32) -> Bool {
   match kind {
     AStart => pos == 0
     AEnd => pos == bytes.length()
+    ALineStart => pos == 0 || bytes[pos - 1] == 10
+    ALineEnd => pos == bytes.length() || bytes[pos] == 10
     AWord => {
       let before = match re_decode_rune_before(bytes, pos) {
         Some(cp) => re_is_word_code_point(cp)
