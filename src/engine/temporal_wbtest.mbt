@@ -217,9 +217,11 @@ test "temporal: TRY_CAST nulls, out-of-range refusals and multi-word types" {
     list_run(db, "select '2021-08-20 00:00:00'::TIMESTAMP::DATE"),
     content="ERROR[not_supported]",
   )
+  // S -> MS is a unit conversion inside the instant family, so it answers the instant rather
+  // than refusing; only a cross-FAMILY cast (an instant to a time of day, or to DATE) refuses.
   inspect(
     list_run(db, "select '2021-08-20'::TIMESTAMP_S::TIMESTAMP_MS"),
-    content="ERROR[not_supported]",
+    content="2021-08-20 00:00:00",
   )
   inspect(
     list_run(db, "select '2021-08-20'::DATE::INTEGER"),
@@ -324,6 +326,94 @@ test "temporal: aggregates either return the typed value or refuse by name" {
   // A unit whose AVG is not implemented still says so instead of guessing a unit.
   inspect(
     list_run(db, "select avg(t) from (values (timestamp_s '2021-01-01')) t(t)"),
+    content="ERROR[not_supported]",
+  )
+}
+
+///|
+/// Cross-unit and zone casts between temporal VALUES (not text), measured on 2.0.1 with the
+/// session zone fixed to UTC.
+///
+/// The unit rule is round-half-away-from-zero in BOTH directions, which the pre-epoch values
+/// pin: -0.5 s becomes -1 second while -0.499999 s becomes 0. TIMESTAMPTZ is stored as UTC
+/// micros, so in this engine's fixed UTC session its cast to TIMESTAMP is the identity.
+test "temporal: cross-unit and zone casts" {
+  let db = Database::new()
+  // TIMESTAMP -> TIMESTAMP_S rounds half away from zero, positive and negative.
+  inspect(
+    list_run(db, "select TIMESTAMP '2020-01-01 00:00:00.5'::TIMESTAMP_S"),
+    content="2020-01-01 00:00:01",
+  )
+  inspect(
+    list_run(db, "select TIMESTAMP '2020-01-01 00:00:00.499999'::TIMESTAMP_S"),
+    content="2020-01-01 00:00:00",
+  )
+  inspect(
+    list_run(db, "select TIMESTAMP '1969-12-31 23:59:59.5'::TIMESTAMP_S"),
+    content="1969-12-31 23:59:59",
+  )
+  inspect(
+    list_run(db, "select TIMESTAMP '1969-12-31 23:59:59.500001'::TIMESTAMP_S"),
+    content="1970-01-01 00:00:00",
+  )
+  // The same rule at the millisecond boundary.
+  inspect(
+    list_run(db, "select TIMESTAMP '2020-01-01 00:00:00.0005'::TIMESTAMP_MS"),
+    content="2020-01-01 00:00:00.001",
+  )
+  inspect(
+    list_run(db, "select TIMESTAMP '2020-01-01 00:00:00.000499'::TIMESTAMP_MS"),
+    content="2020-01-01 00:00:00",
+  )
+  // TIMESTAMP -> TIMESTAMP_NS scales exactly, and TIMESTAMP_NS -> TIMESTAMP rounds at micros.
+  inspect(
+    list_run(db, "select TIMESTAMP '2020-01-01'::TIMESTAMP_NS"),
+    content="2020-01-01 00:00:00",
+  )
+  inspect(
+    list_run(
+      db, "select TIMESTAMP_NS '1969-12-31 23:59:59.999999500'::TIMESTAMP",
+    ),
+    content="1969-12-31 23:59:59.999999",
+  )
+  inspect(
+    list_run(
+      db, "select TIMESTAMP_NS '1970-01-01 00:00:00.000000500'::TIMESTAMP",
+    ),
+    content="1970-01-01 00:00:00.000001",
+  )
+  // The other storage units convert to TIMESTAMP by scaling up.
+  inspect(
+    list_run(db, "select TIMESTAMP_S '2020-01-01 00:00:01'::TIMESTAMP"),
+    content="2020-01-01 00:00:01",
+  )
+  inspect(
+    list_run(db, "select TIMESTAMP_MS '2020-01-01 00:00:00.123'::TIMESTAMP"),
+    content="2020-01-01 00:00:00.123",
+  )
+  // A DATE is midnight, and a zone-aware type keeps the written offset only when the target is
+  // the SAME zone-aware type; a TIME adopts the session zone (UTC here).
+  inspect(
+    list_run(db, "select DATE '2020-01-01'::TIMESTAMP"),
+    content="2020-01-01 00:00:00",
+  )
+  inspect(
+    list_run(db, "select TIMESTAMP '2020-01-01'::TIMESTAMPTZ"),
+    content="2020-01-01 00:00:00+00",
+  )
+  inspect(
+    list_run(db, "select TIMESTAMPTZ '2021-08-20 01:00:00+00'::TIMESTAMP"),
+    content="2021-08-20 01:00:00",
+  )
+  inspect(list_run(db, "select TIME '15:00:37'::TIMETZ"), content="15:00:37+00")
+  inspect(list_run(db, "select TIMETZ '15:00:37+05'::TIME"), content="15:00:37")
+  inspect(
+    list_run(db, "select TIME '15:00:37.123456'::TIME_NS"),
+    content="15:00:37.123456",
+  )
+  // A cross-FAMILY cast is still refused rather than guessed.
+  inspect(
+    list_run(db, "select TIMESTAMP '2020-01-01'::TIME"),
     content="ERROR[not_supported]",
   )
 }

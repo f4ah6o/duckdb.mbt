@@ -1879,11 +1879,70 @@ fn temporal_cast_refused(
 }
 
 ///|
-/// CAST one unit-specific or zone-aware temporal type: VARCHAR in, or the same type in.
+/// The raw count, storage units per second, and instant/time-of-day family of a temporal value,
+/// or `None` for a non-temporal value.
 ///
-/// The parser is the single string-to-temporal rule in `temporal.mbt`, so `TRY_CAST`, a plain
-/// `CAST`, a typed literal and a `::` cast cannot disagree. A malformed text is a Conversion
-/// error, which is what makes `TRY_CAST` answer NULL exactly as DuckDB does.
+/// DATE is reduced to SECONDS so it shares the instant scale with the timestamps (a date is
+/// midnight at the epoch day boundary). TIMESTAMP is microseconds. A `Temporal` carries its own
+/// unit, which is why the unit travels beside the count: TIMESTAMP_NS at 10^9/s and TIMESTAMP at
+/// 10^6/s hold the same instant with different payloads.
+fn temporal_cast_storage(value : Scalar) -> (Int64, Int64, Bool)? {
+  match value {
+    Date(days) => Some((days.to_int64() * 86400L, 1L, true))
+    Timestamp(micros) => Some((micros, 1000000L, true))
+    Temporal(kind~, value~, ..) =>
+      Some((value, temporal_per_second(kind), temporal_is_timestamp(kind)))
+    _ => None
+  }
+}
+
+///|
+/// Convert a temporal raw count between two storage units, rounding HALF AWAY FROM ZERO.
+///
+/// Measured on the pinned 2.0.1 oracle: TIMESTAMP '...00.5'::TIMESTAMP_S is the NEXT second and
+/// '...00.499999' is the same second, while the pre-epoch '-0.5 s' becomes -1 second and
+/// '-0.499999 s' becomes 0 -- so the rule is not a floor and not a truncation. Microseconds to
+/// milliseconds behaves the same at 500 us. Scaling UP is exact (and range-checked, because a
+/// microsecond timestamp near the Int64 limit cannot be a nanosecond one).
+fn temporal_scale(
+  raw : Int64,
+  from_per_second : Int64,
+  to_per_second : Int64,
+) -> Int64 raise EngineError {
+  if from_per_second == to_per_second {
+    return raw
+  }
+  if to_per_second > from_per_second {
+    let factor = to_per_second / from_per_second
+    // A multiply that would not fit is DuckDB's own out-of-range Conversion error rather than a
+    // wrapped timestamp that prints a plausible wrong instant.
+    if raw > 9223372036854775807L / factor ||
+      raw < -9223372036854775807L / factor {
+      raise EngineError::Conversion(message="timestamp out of range")
+    }
+    raw * factor
+  } else {
+    let factor = from_per_second / to_per_second
+    let half = factor / 2
+    if raw >= 0L {
+      (raw + half) / factor
+    } else {
+      (raw - half) / factor
+    }
+  }
+}
+
+///|
+/// CAST one unit-specific or zone-aware temporal type from a parsed string, the same type, or
+/// another member of the SAME family (an instant stays an instant, a time of day stays a time of
+/// day). A cross-family cast (TIMESTAMP to TIME) is still refused: DuckDB has a rule for it and
+/// this engine has not measured one.
+///
+/// A TIMETZ keeps its written offset only when the target is TIMETZ itself; a TIME carries no
+/// offset and adopts the session zone (UTC, fixed here), which is the +00 suffix the corpus
+/// recorded. A zone-aware instant is stored as UTC micros/nanos, so TIMESTAMPTZ -> TIMESTAMP in
+/// this fixed UTC session is the identity (measured under a +09 session it subtracts the zone,
+/// which is the same rule with this engine's zone).
 fn cast_unit_temporal(
   value : Scalar,
   kind : TemporalKind,
@@ -1891,12 +1950,6 @@ fn cast_unit_temporal(
 ) -> Scalar raise EngineError {
   match value {
     Null => Null
-    Temporal(kind=source_kind, value=raw, offset=raw_offset) =>
-      if source_kind == kind {
-        Temporal(kind~, value=raw, offset=raw_offset)
-      } else {
-        temporal_cast_refused(value, type_name)
-      }
     String(text) =>
       match parse_temporal_text(text, kind) {
         Some(parts) => Temporal(kind~, value=parts.0, offset=parts.1)
@@ -1905,18 +1958,39 @@ fn cast_unit_temporal(
             message="could not cast '" + text + "' to " + type_name,
           )
       }
-    _ => temporal_cast_refused(value, type_name)
+    _ =>
+      match temporal_cast_storage(value) {
+        None => temporal_cast_refused(value, type_name)
+        Some((raw, from_per_second, is_instant)) =>
+          if is_instant != temporal_is_timestamp(kind) {
+            temporal_cast_refused(value, type_name)
+          } else {
+            // Only TIMETZ carries a meaningful written offset here; every other target stores
+            // the session/UTC offset 0.
+            let offset = match (value, kind) {
+              (Temporal(kind=TimeTzMicros, offset~, ..), TimeTzMicros) => offset
+              _ => 0
+            }
+            Temporal(
+              kind~,
+              value=temporal_scale(
+                raw,
+                from_per_second,
+                temporal_per_second(kind),
+              ),
+              offset~,
+            )
+          }
+      }
   }
 }
 
 ///|
 /// CAST to any temporal type this engine implements.
 ///
-/// DATE and TIMESTAMP accept a VARCHAR source and the identity cast; the unit-specific and
-/// zone-aware types go through `cast_unit_temporal`. A conversion between two DIFFERENT temporal
-/// types is refused by name rather than computed: `TIMESTAMP -> DATE` needs a day-boundary rule
-/// and `TIMESTAMP -> TIMESTAMP_S` needs a rounding rule per unit, and neither has been pinned
-/// here.
+/// A VARCHAR source is parsed by the type's own text rule; a temporal source is converted within
+/// its family by `cast_unit_temporal`; the identity is a copy. DATE and TIMESTAMP are the two
+/// storages that are not `Temporal` variants, so they have their own arms here.
 fn cast_to_temporal(
   value : Scalar,
   target : LogicalType,
@@ -1948,7 +2022,13 @@ fn cast_to_temporal(
                 message="could not cast '" + text + "' to TIMESTAMP",
               )
           }
-        _ => temporal_cast_refused(value, "TIMESTAMP")
+        // DATE is midnight, and the unit-specific/tz kinds scale to microseconds.
+        _ =>
+          match temporal_cast_storage(value) {
+            Some((raw, from_per_second, true)) =>
+              Timestamp(temporal_scale(raw, from_per_second, 1000000L))
+            _ => temporal_cast_refused(value, "TIMESTAMP")
+          }
       }
     TimestampS => cast_unit_temporal(value, TimestampSeconds, "TIMESTAMP_S")
     TimestampMs =>
