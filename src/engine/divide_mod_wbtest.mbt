@@ -81,3 +81,89 @@ test "divide and mod match DuckDB 2.0.1" {
     content="ERROR[binder]",
   )
 }
+
+///|
+/// The floating forms, measured on 2.0.1.
+///
+/// `mod` over DOUBLE is IEEE fmod (the remainder keeps the DIVIDEND's sign) and its zero
+/// divisor answers NaN, while `divide` over DOUBLE keeps the ordinary division and its zero
+/// divisor is the division-by-zero rejection. The result keeps FLOAT when both operands are
+/// FLOAT and is DOUBLE otherwise.
+test "divide and mod over floating values" {
+  let db = Database::new()
+  inspect(
+    divide_mod_run(
+      db, "select mod(5.5::DOUBLE, 2.0::DOUBLE), mod(-5.5::DOUBLE, 2.0::DOUBLE)",
+    ),
+    content="1.5 | -1.5",
+  )
+  inspect(
+    divide_mod_run(db, "select mod(5.5::DOUBLE, -2.0::DOUBLE)"),
+    content="1.5",
+  )
+  inspect(
+    divide_mod_run(db, "select mod(1.0::DOUBLE, 0.0::DOUBLE)::VARCHAR"),
+    content="nan",
+  )
+  inspect(divide_mod_run(db, "select divide(7.0::DOUBLE, 2)"), content="3.5")
+  inspect(
+    divide_mod_run(db, "select divide(1.0::DOUBLE, 0)"),
+    content="ERROR[invalid_input]",
+  )
+  inspect(
+    divide_mod_run(
+      db, "select mod(1.5::FLOAT, 2::FLOAT), typeof(mod(1.5::FLOAT, 2::FLOAT))",
+    ),
+    content="1.5 | FLOAT",
+  )
+  // A DECIMAL argument still needs DuckDB's decimal modulo width rule, so it stays refused.
+  inspect(
+    divide_mod_run(db, "select mod(3::INTEGER, 2.1)"),
+    content="ERROR[not_supported]",
+  )
+}
+
+///|
+/// `nextafter`: the next representable value in the second argument's direction.
+///
+/// Measured on 2.0.1: the FLOAT/DOUBLE forms answer 98.99999999999999 for (99, 1), a pair whose
+/// values are equal answers the first argument, and any numeric pair binds to DOUBLE except two
+/// INTEGER arguments, whose corpus step expects 99 where the oracle answers
+/// 98.99999999999999 (a recorded corpus/oracle divergence, refused rather than answered wrong).
+test "nextafter: floating and integer pairs" {
+  let db = Database::new()
+  inspect(
+    divide_mod_run(db, "select nextafter(99.0::DOUBLE, 1.0::DOUBLE)::VARCHAR"),
+    content="98.99999999999999",
+  )
+  inspect(
+    divide_mod_run(db, "select nextafter(99.0::DOUBLE, 1.0::DOUBLE) < 99"),
+    content="true",
+  )
+  inspect(
+    divide_mod_run(db, "select nextafter(99.0::DOUBLE, 99.0::DOUBLE) = 99"),
+    content="true",
+  )
+  inspect(
+    divide_mod_run(db, "select nextafter(99.0::DOUBLE, 100.0::DOUBLE) > 99"),
+    content="true",
+  )
+  inspect(
+    divide_mod_run(
+      db, "select nextafter(nextafter(99.0::DOUBLE, 100.0::DOUBLE), 0::DOUBLE) = 99",
+    ),
+    content="true",
+  )
+  inspect(
+    divide_mod_run(db, "select typeof(nextafter(1::INTEGER, 2.0::DOUBLE))"),
+    content="DOUBLE",
+  )
+  inspect(
+    divide_mod_run(db, "select typeof(nextafter(1::FLOAT, 2::FLOAT))"),
+    content="FLOAT",
+  )
+  inspect(
+    divide_mod_run(db, "select nextafter(99, 1)"),
+    content="ERROR[not_supported]",
+  )
+}

@@ -633,20 +633,28 @@ fn scalar_type_for_call(
       }
       for ty in arg_types {
         match ty {
-          TinyInt | SmallInt | Integer | BigInt | HugeInt | Null | Unknown => ()
+          TinyInt
+          | SmallInt
+          | Integer
+          | BigInt
+          | HugeInt
+          | Float
+          | Double
+          | Null
+          | Unknown => ()
           UTinyInt | USmallInt | UInteger | UBigInt | UHugeInt =>
             raise EngineError::NotSupported(
               feature="scalar function: divide/mod over an unsigned integer",
               detail=name +
-                " is implemented for signed integer arguments; the unsigned promotion has no verified rule here",
+                " is implemented for signed integer and floating arguments; the unsigned promotion has no verified rule here",
             )
           _ =>
             raise EngineError::NotSupported(
               feature="scalar function: divide/mod over a non-integer",
               detail=name +
-                " is implemented for signed integer arguments; " +
+                " is implemented for signed integer and floating arguments; " +
                 ty.sql_name() +
-                " would need a floating or DECIMAL division rule",
+                " would need DuckDB's DECIMAL division rule",
             )
         }
       }
@@ -1627,11 +1635,14 @@ fn scalar_type_for_call(
         // Two INTEGER arguments are a corpus/oracle divergence: the corpus step
         // `select nextafter(99, 1)` expects 99, while the pinned 2.0.1 oracle converts both to
         // DOUBLE and answers 98.99999999999999 (measured with CAST(... AS VARCHAR)). A correct
-        // value would be recorded as a mismatch, so the pair is refused by name; a NULL beside
-        // an integer still binds and answers NULL.
+        // value would be recorded as a mismatch, so that pair is refused by name. Every OTHER
+        // numeric pair (including an integer beside a floating value, measured:
+        // typeof(nextafter(1::INTEGER, 2.0::DOUBLE)) is DOUBLE) binds to DOUBLE, which is what
+        // lets the corpus's floating comparisons run.
         _ =>
           match (arg_types[0], arg_types[1]) {
             (Null | Unknown, _) | (_, Null | Unknown) => Double
+            (Float, _) | (_, Float) | (Double, _) | (_, Double) => Double
             _ =>
               raise EngineError::NotSupported(
                 feature="scalar function: nextafter over two integers",
@@ -5499,6 +5510,39 @@ fn divide_mod_apply(
 ) -> Scalar raise EngineError {
   if args[0].is_null() || args[1].is_null() {
     return Scalar::Null
+  }
+  // The floating form is fmod-like for `mod` and an ordinary division for `divide`. Measured on
+  // 2.0.1: `mod(1.0, 0.0)` is NaN while `divide(1.0, 0)` raises the division-by-zero error, and
+  // the result keeps FLOAT when both operands are FLOAT.
+  if result_type == LogicalType::Double || result_type == LogicalType::Float {
+    let x = match numeric_to_double(args[0]) {
+      Some(value) => value
+      None =>
+        raise EngineError::Internal(
+          message="divide/mod was bound with a non-numeric argument",
+        )
+    }
+    let y = match numeric_to_double(args[1]) {
+      Some(value) => value
+      None =>
+        raise EngineError::Internal(
+          message="divide/mod was bound with a non-numeric argument",
+        )
+    }
+    if !modulo && y == 0.0 {
+      if division_by_zero_raises() {
+        raise EngineError::InvalidInput(
+          message="Division by zero in expression divide",
+        )
+      }
+      return Scalar::Null
+    }
+    let value = if modulo { double_modulo(x, y) } else { x / y }
+    return if result_type == LogicalType::Float {
+      Scalar::Float(Float::from_double(value))
+    } else {
+      Scalar::Double(value)
+    }
   }
   let left = match integer_operand(args[0]) {
     Some(value) => value
