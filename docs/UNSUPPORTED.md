@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=7820 pass=7232 mismatch=0 unsupported=588 skip=3037
+SQLLOGICTEST judged=7820 pass=7249 mismatch=0 unsupported=571 skip=3037
 SLTCORPUS files=366
 ```
 
@@ -23,7 +23,6 @@ SLTCORPUS files=366
 | `parse: expected )` | 25 | 6 | `WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;` |
 | `aggregate statistics: kurtosis/skewness` | 21 | 2 | `select kurtosis()` |
 | `scalar function: STATS over a non-constant expression` | 20 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
-| `first/last without ORDER BY` | 17 | 5 | `SELECT FIRST(NULL::DECIMAL),        FIRST('0.1'::DECIMAL(4,1))::VARCHAR,        FIRST('4938245.1'::DECIMAL(9,1))::VARCHAR,        FIRST('45672564564938245.1'::D` |
 | `scalar subquery` | 15 | 8 | `SELECT * FROM range(5) LIMIT (SELECT 18446744073709551615);` |
 | `parse: expected NULL` | 14 | 1 | `select true is true` |
 | `aggregate statistics: var_pop/var_samp` | 13 | 1 | `SELECT var_samp(1)` |
@@ -135,7 +134,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=7820, of which 588 were refused. 3037 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=7820, of which 571 were refused. 3037 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

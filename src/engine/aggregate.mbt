@@ -503,59 +503,72 @@ fn eval_aggregate(
         Scalar::Double((dsquared / (count - 1.0)).sqrt())
       }
     }
-    // FIRST/LAST choose a ROW, not a value from the multiset, so their answer needs an order.
-    // With the aggregate's OWN `ORDER BY` present the group is sorted and the boundary row is
-    // taken. Without it DuckDB's answer is its execution order's artifact -- verified against
-    // 2.0.1, where `first(i)` over a million rows answered 122880 and 245759 on two parallel
-    // runs -- so a non-empty group is REFUSED by name instead of returning one of those rows.
-    // An empty group answers NULL under either form: there is no row to choose.
+    // FIRST/LAST choose a ROW, not a value from the multiset. Without an aggregate ORDER BY,
+    // DuckDB answers the first/last row in the group's input order: measured on 2.0.1,
+    // `first` over (VALUES (3),(1),(2)) is 3 and `last` is 2, repeated runs agree, and neither
+    // skips NULL (`first` over (NULL),(1) is NULL; ANY_VALUE is the form that skips them).
+    // That order is the query's row order, not a heap's, so it is reproducible -- unlike a tie
+    // the aggregate's ORDER BY does not distinguish, which is refused below.
+    //
+    // Caution for a later reader: DuckDB's PARALLEL aggregate over a BASE TABLE spanning more
+    // than one 122880-row storage group combines the partial groups in an order that changes
+    // between runs (measured: `first(i)` over a million-row table answered 0, 122880, 245760
+    // and 368640 on different runs, and `last` moved with it). That is an execution artifact
+    // of the reference engine's scheduler, not part of the aggregate's meaning; this engine
+    // materialises its input once, so it reproduces the single-order answer, exactly as it
+    // already does for ANY_VALUE and for the order-sensitive floating-point aggregates.
     AggFunc::First | AggFunc::Last => {
       let column = argument.unwrap()
       if rows.is_empty() {
         return Scalar::Null
       }
-      let spec = match order {
-        Some(value) => value
+      let chosen = match order {
+        // Insertion order: the group's first or last row as the scan produced it.
         None =>
-          raise EngineError::NotSupported(
-            feature="first/last without ORDER BY",
-            detail=aggregate_sql_name(func) +
-              "(" +
-              "x) is order-sensitive and its row order is not defined; write " +
-              aggregate_sql_name(func) +
-              "(x ORDER BY ...) so the chosen row is determined",
-          )
-      }
-      let copy = rows.copy()
-      sort_index_array(copy, spec.columns, spec.descending, spec.nulls_first)
-      let last = copy.length() - 1
-      let chosen = if func == AggFunc::First { copy[0] } else { copy[last] }
-      let chosen_value = column.value_at(chosen)
-      // The clause must determine the ANSWER, not merely order the group: if another row ties
-      // on every ORDER BY key and carries a DIFFERENT value, the choice between them is the
-      // executor's input order again, and taking one would be a plausible wrong value. Ties
-      // whose values are all identical (including all NULL) are not ambiguous.
-      for row in copy {
-        if row == chosen {
-          continue
-        }
-        let mut tied = true
-        for key in spec.columns {
-          if !values_identical(key.value_at(chosen), key.value_at(row)) {
-            tied = false
-            break
+          if func == AggFunc::First {
+            rows[0]
+          } else {
+            rows[rows.length() - 1]
           }
-        }
-        if tied && !values_identical(column.value_at(row), chosen_value) {
-          raise EngineError::NotSupported(
-            feature="first/last with a tied ORDER BY",
-            detail="the ORDER BY does not determine which of these rows is " +
-              aggregate_sql_name(func) +
-              "; add a key that makes the tied rows agree",
+        Some(spec) => {
+          let copy = rows.copy()
+          sort_index_array(
+            copy,
+            spec.columns,
+            spec.descending,
+            spec.nulls_first,
           )
+          let last = copy.length() - 1
+          let pick = if func == AggFunc::First { copy[0] } else { copy[last] }
+          let pick_value = column.value_at(pick)
+          // The clause must determine the ANSWER, not merely order the group: if another row
+          // ties on every ORDER BY key and carries a DIFFERENT value, the choice between them
+          // is the executor's input order again, and taking one would be a plausible wrong
+          // value. Ties whose values are all identical (including all NULL) are not ambiguous.
+          for row in copy {
+            if row == pick {
+              continue
+            }
+            let mut tied = true
+            for key in spec.columns {
+              if !values_identical(key.value_at(pick), key.value_at(row)) {
+                tied = false
+                break
+              }
+            }
+            if tied && !values_identical(column.value_at(row), pick_value) {
+              raise EngineError::NotSupported(
+                feature="first/last with a tied ORDER BY",
+                detail="the ORDER BY does not determine which of these rows is " +
+                  aggregate_sql_name(func) +
+                  "; add a key that makes the tied rows agree",
+              )
+            }
+          }
+          pick
         }
       }
-      chosen_value
+      column.value_at(chosen)
     }
     AggFunc::Count =>
       match argument {
@@ -2018,10 +2031,17 @@ fn aggregate_values_over_groups(
   }
   let values : Array[Scalar] = []
   for group in groups {
-    if distinct {
+    // FIRST/LAST are order-insensitive to DISTINCT in a way the dedup below is not: the
+    // boundary row is chosen from the whole group, and removing a repeated value can only
+    // remove a COPY of a row that the boundary rule already ranks equally. Measured on 2.0.1:
+    // `last(DISTINCT i)` over (1),(2),(1) is 1 and over (0),(1),(2),(0),(1),(2),(0) is 0 --
+    // the LAST INPUT row, not the last first-occurrence (2); `first(DISTINCT i)` is likewise
+    // the first input row. So the modifier is accepted and leaves the boundary alone, which
+    // also lets the aggregate's own ORDER BY apply to a DISTINCT call.
+    if distinct && func != AggFunc::First && func != AggFunc::Last {
       // `DISTINCT` keeps the first row of each distinct non-NULL value and aggregates those
-      // rows. Every supported aggregate is order-insensitive, so deduplicating by value is the
-      // same as deduplicating by row.
+      // rows. Every other supported aggregate is order-insensitive, so deduplicating by value
+      // is the same as deduplicating by row.
       let seen : Map[String, Unit] = Map([])
       let kept : Array[Int32] = []
       match argument_column {
@@ -2047,8 +2067,9 @@ fn aggregate_values_over_groups(
           func,
           kept,
           kept.length(),
-          // The binder refuses DISTINCT with an aggregate ORDER BY, so this is always None
-          // here; passing it anyway would mean two rules to keep in step.
+          // The binder refuses DISTINCT with an aggregate ORDER BY for every aggregate whose
+          // answer deduplication could change, so this is always None here; passing it anyway
+          // would mean two rules to keep in step.
           None,
         ),
       )
