@@ -165,10 +165,10 @@ test "bignum: comparison and equality are exact" {
 
 ///|
 /// `+` and `-` are exact over BIGNUM, and `*` resolves to DOUBLE (DuckDB's own result type), so
-/// the arithmetic gap this test used to name is closed. The NARROWING cast is still refused BY
-/// NAME: a wrong value would be worse than a refusal, and DuckDB's own answers are recorded here
-/// so that gap is named rather than hidden.
-test "bignum: addition is exact and narrowing casts are refused by name" {
+/// the arithmetic gap this test used to name is closed. The NARROWING cast is implemented too,
+/// exactly and range checked against the destination (DuckDB 2.0.1's BignumCastSwitch), so the
+/// test pins the in-range value and the out-of-range conversion error instead of a refusal.
+test "bignum: addition is exact and narrowing casts are range checked" {
   let db = Database::new()
   inspect(
     bignum_run(db, "select 340282366920938463463374607431768211456 + 1"),
@@ -184,11 +184,18 @@ test "bignum: addition is exact and narrowing casts are refused by name" {
     bignum_run(db, "select typeof(2::BIGNUM * 3::BIGNUM)"),
     content="DOUBLE",
   )
+  inspect(bignum_run(db, "select ('123'::BIGNUM)::BIGINT"), content="123")
   inspect(
     bignum_run(
       db, "select ('340282366920938463463374607431768211456'::BIGNUM)::BIGINT",
     ),
-    content="ERROR[not_supported]",
+    content="ERROR[conversion]",
+  )
+  // DECIMAL is not a BIGNUM target in DuckDB either: its cast switch leaves that pair to the
+  // "Unimplemented type for cast" error, which is a CONVERSION here, not a refusal.
+  inspect(
+    bignum_run(db, "select ('1'::BIGNUM)::DECIMAL(5,2)"),
+    content="ERROR[conversion]",
   )
 }
 

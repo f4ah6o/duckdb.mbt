@@ -715,6 +715,7 @@ pub(all) enum Statement {
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
   CreateSequence(name~ : String)
   Set(name~ : String, value~ : Expr)
+  Pragma(name~ : String, value~ : Expr?)
   Reset(name~ : String)
 }
 

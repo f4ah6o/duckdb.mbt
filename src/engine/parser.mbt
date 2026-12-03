@@ -306,6 +306,40 @@ fn parse_set(p : Parser) -> Statement {
 }
 
 ///|
+/// `PRAGMA <name>` / `PRAGMA <name> = <value>` / `PRAGMA <name> TO <value>`.
+///
+/// DuckDB's older spelling of a session toggle. A bare name means TRUE (`PRAGMA
+/// disable_optimizer`), so the value is kept optional. The `PRAGMA name(value)` call form is not
+/// in the corpus and is left as trailing input -- a parse error, which is what DuckDB reports for
+/// the malformed `PRAGMA default_order())` step too.
+///
+/// Only the shape is parsed here; which names this engine accepts is judged in the executor next
+/// to the reason, exactly like `SET`.
+fn parse_pragma(p : Parser) -> Statement {
+  ignore(p.bump())
+  let name = match p.peek().kind {
+    Ident(word) => {
+      ignore(p.bump())
+      word
+    }
+    _ => {
+      p.fail(
+        EngineError::parse_at(
+          "expected a pragma name after PRAGMA",
+          p.peek().offset,
+        ),
+      )
+      ""
+    }
+  }
+  if p.eat_kind(Eq) || p.eat_keyword("to") {
+    Pragma(name~, value=Some(parse_expr(p)))
+  } else {
+    Pragma(name~, value=None)
+  }
+}
+
+///|
 /// `RESET <name>`: restore one session setting's default. The name is kept so an unknown
 /// setting can be refused BY NAME instead of silently ignored.
 fn parse_reset(p : Parser) -> Statement {
@@ -344,7 +378,6 @@ fn parse_reset(p : Parser) -> Statement {
 /// answer a different question.
 fn unimplemented_statement_form(word : String) -> String? {
   match word {
-    "pragma" => Some("statement: PRAGMA")
     "begin" | "start" | "commit" | "rollback" | "abort" | "end" =>
       Some("statement: BEGIN/COMMIT/ROLLBACK")
     "update" => Some("statement: UPDATE")
@@ -546,6 +579,8 @@ fn parse_statement(p : Parser) -> Statement {
     parse_insert(p)
   } else if p.at_keyword("set") {
     parse_set(p)
+  } else if p.at_keyword("pragma") {
+    parse_pragma(p)
   } else if p.at_keyword("reset") {
     parse_reset(p)
   } else {

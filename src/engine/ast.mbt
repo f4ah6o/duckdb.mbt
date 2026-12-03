@@ -928,9 +928,19 @@ pub(all) enum Statement {
   ///
   /// The name and value are kept rather than acted on here: which settings this engine
   /// accepts is a semantics decision, and it belongs in the executor next to the reason.
-  /// `threads` is a documented no-op; every other setting is refused by name, because
-  /// ignoring a setting that could change a result would answer a different question.
+  /// The settings that cannot change a computed value (execution strategy, resource limits,
+  /// verification passes, profiling output) are accepted as documented no-ops; a setting that
+  /// could change a result is refused by name, because ignoring it would answer a different
+  /// question.
   Set(name~ : String, value~ : Expr)
+  /// `PRAGMA <name>[= <value>]`: a session/diagnostic toggle in DuckDB's older spelling.
+  ///
+  /// It is a separate statement from `SET` because DuckDB's grammar differs (a bare name is
+  /// allowed and means TRUE) and because the accepted set is judged separately: a PRAGMA that
+  /// only selects an execution strategy, a verification pass or a profiling output channel cannot
+  /// change a value this engine computes, while one that changes a query's meaning is refused by
+  /// name just like a `SET`.
+  Pragma(name~ : String, value~ : Expr?)
   /// `RESET <name>`: restore a session setting's default.
   Reset(name~ : String)
 }
