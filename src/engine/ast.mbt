@@ -96,6 +96,28 @@ pub(all) enum AggFunc {
   Histogram
   /// `quantile_cont(expr, p)`, exact: sort the group and interpolate at `p`.
   QuantileCont(Double)
+  /// `percentile_cont([p1, p2, ...]) WITHIN GROUP (ORDER BY x)`: one interpolated percentile
+  /// per fraction, as a LIST in the order the fractions were written.
+  ///
+  /// DuckDB returns `DOUBLE[]` for the scalar form's `DOUBLE` result -- the argument's own
+  /// DECIMAL type when it is a DECIMAL -- so the element type is the scalar form's result type,
+  /// not the argument's type. Measured on 2.0.0: `percentile_cont([0.25])` over a BIGINT
+  /// argument is `DOUBLE[]`, and over DECIMAL(10,2) it is `DECIMAL(10,2)[]`. An empty group
+  /// answers NULL, like every other aggregate.
+  QuantileContList(Array[Double])
+  /// `percentile_disc(expr, p) WITHIN GROUP (ORDER BY x)`: the value at the discrete rank
+  /// `ceil(p * n) - 1` of the ordered group (clamped to the first/last value), at the
+  /// argument's own type.
+  ///
+  /// The rank rule is DuckDB 2.0.0's, measured for every `p` in 0.1..0.9 across n in 3..20 and
+  /// checked against the corpus's `percentile_disc(0.25|0.5|0.75)` expected values. It is NOT
+  /// `floor(p * (n - 1))`: for six values that formula answers 2800 where DuckDB answers 2900
+  /// at p = 0.5 and 2600 at p = 0.75.
+  QuantileDisc(Double)
+  /// `percentile_disc([p1, p2, ...]) WITHIN GROUP (ORDER BY x)`: one discrete-rank value per
+  /// fraction, as a LIST whose element type is the argument's own type (measured: `BIGINT[]`
+  /// for a BIGINT argument).
+  QuantileDiscList(Array[Double])
   /// `approx_quantile(expr, p)`.
   ///
   /// DuckDB's `approx_quantile` is a t-digest sketch and returns an APPROXIMATE quantile. This
@@ -235,6 +257,14 @@ pub(all) enum AggFunc {
   /// ('a'),('b') it answers 'b', and over ('b'),('a') also 'b'), so a tied group is REFUSED by
   /// name here instead of picking one.
   Mode
+  /// `entropy(expr)`: the base-2 Shannon entropy of the group's value frequencies,
+  /// `-sum(p * log2(p))` over the bucket probabilities `p = count / (number of non-NULL rows)`.
+  /// The buckets are the SAME frequency stage MODE uses (non-NULL values keyed by the engine's
+  /// canonical value text, so every NaN is one bucket and `-0.0` shares 0.0's), which is what
+  /// makes the two aggregates agree about what a distinct value is. Measured on 2.0.0: counts
+  /// {3,2} answer 0.9709505944546686, one distinct value answers 0, and an EMPTY or all-NULL
+  /// group answers 0 rather than NULL. Declared DOUBLE for every argument type (`entropy(x ANY)`).
+  Entropy
   /// `fsum(expr)` (aliases `kahan_sum`, `sumkahan`) and `favg(expr)`: a Kahan-Babuska-Neumaier
   /// compensated sum, which returns the correctly rounded sum of the group's DOUBLE values
   /// rather than the plain left-to-right sum. The compensation is added once at the end; an
@@ -343,7 +373,11 @@ pub(all) enum WindowFrameMode {
   /// `ROWS`: the bounds count ROWS before and after the current row. Implemented.
   Rows
   /// `RANGE`: the bounds are VALUES of the window's ORDER BY expression, so rows that tie with
-  /// the current one are in the frame together. Implemented as a refusal: it needs peer groups.
+  /// the current one are in the frame together. ONE interval is implemented -- the prefix that
+  /// ends at the current row's peer group (`RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`,
+  /// DuckDB's default frame when an ORDER BY is written); a RANGE bound that offsets by a value
+  /// is refused by name, because it needs an arithmetic over the key that this engine has not
+  /// established.
   Range
   /// `GROUPS`: the bounds count PEER GROUPS. Implemented as a refusal: it needs peer groups.
   Groups
@@ -396,6 +430,33 @@ pub(all) struct WindowFrame {
   start : FrameBound
   end : FrameBound
   exclusion : WindowExclusion
+}
+
+///|
+/// A written reference to a `WINDOW` clause entry: `OVER <name>`.
+///
+/// The reference is a NAMING device, so it never survives parsing: `parse_select_core` substitutes
+/// the named definition's PARTITION BY, ORDER BY and frame into the call once the whole body --
+/// including its trailing `WINDOW` clause -- has been read. Keeping the reference as data until
+/// then is what lets one pass over the select list fill every call in, and the name is kept
+/// verbatim (with the offset it was written at) so an unknown name is the parser error DuckDB
+/// reports at the place the writer wrote it.
+#derive(Eq, Debug)
+pub(all) struct WindowRef {
+  /// The name as written. Lookup folds case: `OVER W` may name `w`, as in DuckDB.
+  name : String
+  /// Byte offset of the name's token in the submitted SQL, for the error position.
+  offset : Int32
+  /// Whether the reference was written in the COPYING spelling `OVER (<name> ...)` rather than
+  /// the bare one `OVER <name>`.
+  ///
+  /// The two spellings obey different rules in DuckDB (measured on 2.0.1): `OVER w` uses the
+  /// definition as written, while `OVER (w ...)` COPIES it and may only add what it does not
+  /// already have -- a copied definition that carries a frame clause is
+  /// `cannot copy window "w" because it has a frame clause`, and an existing ORDER BY or
+  /// PARTITION BY may not be overridden. `OVER w` on a framed definition is legal, which is why
+  /// the distinction has to travel with the reference.
+  copy : Bool
 }
 
 ///|
@@ -517,7 +578,22 @@ pub(all) enum Expr {
   Window(
     func~ : WindowFunc,
     arg~ : Expr?,
+    /// `regr_count(x, y)`'s SECOND argument. The window executor evaluates it per row as the
+    /// aggregate's `key` column, exactly as the grouped path does, so it stays an expression on
+    /// the node like `arg`. `None` for every window function that takes one argument, and the
+    /// parser only fills it for the two-argument aggregates whose window form this engine
+    /// implements.
+    extra~ : Expr?,
     filter~ : Expr?,
+    /// Whether the aggregate call wrote DISTINCT. In a window aggregate DuckDB applies the
+    /// modifier PER FRAME: `avg(DISTINCT x) OVER (...)` averages the distinct values the
+    /// frame holds, not the distinct values of the whole partition.
+    distinct~ : Bool,
+    /// The aggregate's own `ORDER BY`, which is a DIFFERENT clause from the window's
+    /// `order_by`: the window's order decides the frame, this one orders the rows INSIDE the
+    /// frame before the aggregate reads them (`list(v ORDER BY ord) OVER ()` collects the
+    /// partition's values in `ord` order).
+    aggregate_order_by~ : Array[OrderKey],
     partition_by~ : Array[Expr],
     order_by~ : Array[OrderKey],
     frame~ : WindowFrame?,
@@ -529,6 +605,16 @@ pub(all) enum Expr {
     /// cast to the argument's type per row, as DuckDB does (`lag(x, 1, 0.5)` over an INTEGER x
     /// answers 1 for 0.5).
     default_value~ : Expr?,
+    /// The `WINDOW` clause entry this call names, when it was written as `OVER <name>` or
+    /// `OVER (<name> ...)`.
+    ///
+    /// `None` in every PARSED statement: the parser resolves the reference into this call's
+    /// own `partition_by` / `order_by` / `frame` once it has read the body's `WINDOW` clause
+    /// (see `resolve_named_windows_in_select`). It is data until then because the clause comes
+    /// AFTER the select list, and it is kept on the node -- rather than left to a side table --
+    /// so the binder can refuse an unresolved reference by name instead of treating it as an
+    /// empty window, which would compute over every row of the relation.
+    window_ref~ : WindowRef?,
   )
   /// A sequence call resolved against the catalog: `nextval('name')` when `advance` is true,
   /// `currval('name')` when it is false.
@@ -577,13 +663,19 @@ pub(all) enum Expr {
   /// equality. Parsing is pure and total over a text the parser has already accepted once, so the
   /// second parse is exact; it costs one pass over the subquery, once per statement.
   ///
+  /// `ctes` is the enclosing statement's `WITH` list as SOURCE TEXT, in scope order, captured at
+  /// the point the subquery was written. The parser substitutes a CTE reference while it parses
+  /// the body, but the resolver re-parses the TEXT later, where those names are not in scope; it
+  /// pre-registers these definitions so the body is parsed with the same bindings. A definition
+  /// that cannot be re-parsed on its own (a `WITH RECURSIVE` body, which only the recursive scope
+  /// recognises) keeps the named refusal instead.
   /// The rules DuckDB states for it, measured on 2.0.1 and implemented by that resolver: zero
   /// rows answer NULL at the inner query's column type (`typeof((SELECT 1 WHERE false))` is
   /// INTEGER, not NULL); one row answers that row's value; more than one row is an error
   /// ("Invalid Input Error: More than one row returned by a subquery used as an expression")
   /// unless `scalar_subquery_error_on_multiple_rows` is off; and more than one COLUMN is a
   /// binder error ("Subquery returns 2 columns - expected 1").
-  ScalarSubquery(text~ : String)
+  ScalarSubquery(text~ : String, ctes~ : Array[(String, Array[String], String)])
   /// `x IN (SELECT ...)`, `x NOT IN (SELECT ...)`: membership in a subquery's column.
   ///
   /// A separate node from `ScalarSubquery` because the VALUE is not one cell: the subquery
@@ -596,11 +688,24 @@ pub(all) enum Expr {
   /// The body is the subquery's own source text for the same type-level reason as
   /// `ScalarSubquery`: `Expr` derives `Eq` and `Debug` while `SelectStmt` holds `Expr`.
   ///
-  /// MEASURED LIMIT, refused by name: a CORRELATED body (one that reads the outer row) cannot
-  /// be folded, because the resolver runs the inner query once. DuckDB evaluates it per outer
-  /// row, which needs a semi-join operator this engine does not have, so the correlated form is
-  /// refused rather than answered from one arbitrary row.
+  /// A CORRELATED body is implemented by evaluating the body once per DISTINCT outer binding and
+  /// selecting the result by matching the outer row's values; the fold above is the value for
+  /// ONE binding (see `resolve_subquery_value`). The uncorrelated form is one execution, exactly
+  /// as before.
   InSubquery(expr~ : Expr, text~ : String, negated~ : Bool)
+  /// `ARRAY(SELECT ...)`: the LIST of the subquery's single column, one element per row.
+  ///
+  /// DuckDB desugars it -- visible in its own EXPLAIN output -- into
+  /// `CASE WHEN array_agg(x) IS NULL THEN list_value() ELSE array_agg(x) END` over the body, which
+  /// is why an EMPTY body is an empty LIST rather than NULL and why the element type is the
+  /// body's column type even when that type is NULL (`typeof(array(SELECT NULL))` is "NULL"[]).
+  /// `array(...)` accepts ONLY a subquery on 2.0.1: `array(1, 2)` and `array()` are syntax errors,
+  /// and the `list(...)` spelling of the constructor does not exist.
+  ///
+  /// The body is the subquery's own source text for the same type-level reason as
+  /// `ScalarSubquery`. It may read the outer row; the resolver implements that correlation the
+  /// same way the `IN` form does.
+  ArraySubquery(text~ : String)
 }
 
 ///|
@@ -693,10 +798,17 @@ pub(all) enum FromSource {
   ///
   /// The row count is part of the node so an empty range still has a schema: `range(0) t(i)`
   /// has zero rows but column `i` of type BIGINT, and `SELECT i` must still bind.
+  ///
+  /// `start` and `step` are in the unit `value_type` names: BIGINT for the integer overloads,
+  /// TIMESTAMP (microseconds) for `range(DATE, DATE, INTERVAL step)`, whose rows DuckDB answers
+  /// as TIMESTAMP (`measured: typeof(range) over DATE bounds is TIMESTAMP`). Steps that are not
+  /// a fixed number of microseconds -- an interval with a MONTH field, or a bound that is not a
+  /// constant DATE -- are refused by the parser by name, so this node never has to know them.
   RangeRef(
     start~ : Int64,
     step~ : Int64,
     count~ : Int32,
+    value_type~ : LogicalType,
     as_name~ : String?,
     column_names~ : Array[String],
   )
@@ -737,6 +849,21 @@ pub(all) enum FromSource {
   /// query cannot see the outer scope, so a reference to an outer column fails during binding
   /// rather than being evaluated per outer row. `LATERAL` is refused at parse time by name.
   SubqueryRef(
+    query~ : SelectStmt,
+    as_name~ : String?,
+    column_names~ : Array[String],
+  )
+  /// `FROM (DESCRIBE <query>)`: DuckDB's DESCRIBE relation as a FROM source.
+  ///
+  /// The relation is NOT the query's rows: it is one row per column of the query's result, with
+  /// the six VARCHAR columns `column_name`, `column_type`, `null`, `key`, `default`, `extra`.
+  /// Only the query's SCHEMA is read, which is why the node carries a SELECT body rather than a
+  /// materialised relation: the schema is decided by planning, not by executing, and the rows
+  /// are the engine's own description of that schema.
+  ///
+  /// `DESCRIBE <table name>` is a different shape (it reports key/default/extra from the
+  /// catalogue) and is refused by name in the parser.
+  DescribeRef(
     query~ : SelectStmt,
     as_name~ : String?,
     column_names~ : Array[String],
@@ -916,6 +1043,22 @@ pub(all) struct SelectStmt {
   /// the filter from it above the aggregate; `GROUP BY ALL` also adds the columns HAVING names
   /// to its inferred grouping set, which is DuckDB's rule (measured on 2.0.1).
   having : Expr?
+  /// Optional QUALIFY predicate: a filter over the WINDOW stage.
+  ///
+  /// DuckDB's evaluation order, measured on 2.0.1 rather than assumed: WHERE filters input rows
+  /// BEFORE the windows run (so `WHERE i > 1 QUALIFY row_number() OVER (ORDER BY i) = 1` numbers
+  /// the surviving rows from 1), then the windows compute, then QUALIFY filters, then DISTINCT /
+  /// ORDER BY / LIMIT apply to the remaining rows (so a QUALIFY can drop a row DISTINCT would
+  /// have kept, and LIMIT counts the rows QUALIFY left).
+  ///
+  /// Its scope is that post-window relation: it may name input columns, window calls (measured:
+  /// both `QUALIFY rn > 1` beside `row_number() OVER () AS rn` and `QUALIFY row_number() OVER ()
+  /// > 1` work), and select-list aliases. An input column wins over an alias of the same name
+  /// (measured: `SELECT i + 10 AS i ... QUALIFY i = 12` filters on the INPUT i and answers no
+  /// rows). DuckDB requires at least one window function in the SELECT list or the QUALIFY
+  /// clause and answers the Binder error "at least one window function must appear in the SELECT
+  /// column or QUALIFY clause" otherwise.
+  qualify : Expr?
   /// ORDER BY keys, in priority order.
   order_by : Array[OrderKey]
   /// `ORDER BY ALL`, when written. Mutually exclusive with `order_by`; the planner expands it
@@ -949,6 +1092,39 @@ pub(all) struct SelectStmt {
 }
 
 ///|
+/// The column constraints `CREATE TABLE` records.
+///
+/// Only the forms the corpus writes are modelled. They are RECORDED rather than parsed and
+/// dropped: the executor enforces every one on INSERT and on UPDATE, so a table created with
+/// them cannot later hold a row DuckDB would reject.
+#derive(Eq)
+pub(all) enum ColumnConstraintKind {
+  /// `NOT NULL`: a NULL in this column is a constraint violation.
+  NotNull
+  /// `UNIQUE`: no two non-NULL values in this column may be equal.
+  Unique
+  /// `PRIMARY KEY`: a column-level PRIMARY KEY is NOT NULL plus UNIQUE, with its own message.
+  ///
+  /// Measured on 2.0.1: `INSERT INTO t VALUES (NULL)` into `b INTEGER PRIMARY KEY` is the
+  /// NOT NULL constraint failure, and a duplicate is `Duplicate key "b: 1" violates primary key
+  /// constraint.` -- the same two rules as the separate constraints, but the duplicate's
+  /// sentence says "primary key". One kind rather than expanding into NotNull + Unique keeps the
+  /// message attributable: a PRIMARY KEY duplicate must not be reported as a UNIQUE one.
+  ///
+  /// A TABLE-level PRIMARY KEY (`PRIMARY KEY (a, b)`) is a column SET and stays refused by name
+  /// in the parser; this variant is only ever produced by the column-level spelling.
+  PrimaryKey
+}
+
+///|
+/// One constraint attached to one column of a created table.
+#derive(Eq)
+pub(all) struct ColumnConstraint {
+  column : String
+  kind : ColumnConstraintKind
+}
+
+///|
 /// A parsed statement.
 pub(all) enum Statement {
   /// SELECT.
@@ -956,7 +1132,18 @@ pub(all) enum Statement {
   /// `CREATE [OR REPLACE] [TEMP] TABLE`.
   CreateTable(
     name~ : String,
+    /// The declared columns. A GENERATED column also appears here, with the type its
+    /// expression binds to; `generated` carries the expression for it.
     columns~ : Array[(String, LogicalType)],
+    /// The generated columns: (column index, expression), in written order.
+    ///
+    /// DuckDB computes a generated column's value from the row on every read and refuses to
+    /// accept one from an INSERT, and the expression is therefore kept beside the schema rather
+    /// than materialised at CREATE. An expression that reads another generated column is
+    /// refused by name (see `execute_statement`), which is the measured subset.
+    generated~ : Array[(Int32, Expr)],
+    /// Column constraints written in the definition, in written order.
+    constraints~ : Array[ColumnConstraint],
     if_not_exists~ : Bool,
     /// `OR REPLACE`: drop an existing table of the same name before creating this one.
     or_replace~ : Bool,
@@ -988,7 +1175,18 @@ pub(all) enum Statement {
     temp~ : Bool,
   )
   /// INSERT INTO ... SELECT ....
-  InsertSelect(table~ : String, columns~ : Array[String], query~ : SelectStmt)
+  ///
+  /// `by_name` is `INSERT ... BY NAME`: the query's output columns are matched to the table's
+  /// columns by NAME instead of by position, and a table column the query does not name is
+  /// filled with NULL. `BY POSITION` is the default, so it carries no flag. `INSERT INTO t
+  /// FROM <source>` is desugared by the parser into this statement with a `SELECT *` query,
+  /// which is the same statement DuckDB reads it as.
+  InsertSelect(
+    table~ : String,
+    columns~ : Array[String],
+    by_name~ : Bool,
+    query~ : SelectStmt,
+  )
   /// DROP TABLE.
   DropTable(name~ : String, if_exists~ : Bool)
   /// DROP VIEW.
@@ -1013,12 +1211,36 @@ pub(all) enum Statement {
   /// `DELETE FROM <table> [WHERE <expr>]`.
   Delete(table~ : String, where_~ : Expr?)
   /// CREATE SEQUENCE.
-  CreateSequence(name~ : String)
+  ///
+  /// `start` is the FIRST value `nextval` produces, not a counter already advanced. It defaults
+  /// to 1, which is DuckDB's default for an ascending sequence, and every other option is
+  /// refused by the parser rather than parsed and dropped: a sequence that silently starts at 1
+  /// when the statement asked for 10 would be a plausible number with no basis.
+  CreateSequence(name~ : String, start~ : Int64)
   /// `CREATE [OR REPLACE] TYPE <name> AS ENUM (<labels>)`.
   ///
   /// The labels are kept in DECLARATION order because that order is the value's comparison order,
   /// not a display detail.
   CreateEnum(name~ : String, labels~ : Array[String], or_replace~ : Bool)
+  /// `CREATE [OR REPLACE] TYPE <name> AS <non-ENUM type>`: DuckDB's ALIAS type.
+  ///
+  /// The BASE type is resolved while the statement is parsed, and it is the only thing a value of
+  /// the alias ever is: `typeof(1::no_modifiers)` is INTEGER in the oracle and a cast to the alias
+  /// is the base type's cast. Keeping the base rather than the alias name in the AST is what makes
+  /// that identity hold everywhere instead of only in the paths that remember to look it up.
+  CreateTypeAlias(name~ : String, base~ : LogicalType, or_replace~ : Bool)
+  /// `ALTER TABLE <table> ALTER [COLUMN] <column> TYPE <type> USING (<expr>)`.
+  ///
+  /// This is the USING spelling only, and it is a distinct AST node so the executor cannot
+  /// silently treat it as the plain `TYPE` rewrite, whose conversion rule set this engine has not
+  /// measured. The expression is evaluated against each row's OLD values -- including the old
+  /// type of the column being altered -- and its result is cast to the declared new type.
+  AlterColumnTypeUsing(
+    table~ : String,
+    column~ : String,
+    type_~ : LogicalType,
+    using_~ : Expr,
+  )
   /// `SET <name> = <value>`.
   ///
   /// The name and value are kept rather than acted on here: which settings this engine

@@ -400,6 +400,7 @@ fn slt_error_is_rejection(error : @engine.EngineError) -> Bool {
     @engine.ErrorCategory::Catalog => true
     @engine.ErrorCategory::Conversion => true
     @engine.ErrorCategory::InvalidInput => true
+    @engine.ErrorCategory::Constraint => true
   }
 }
 

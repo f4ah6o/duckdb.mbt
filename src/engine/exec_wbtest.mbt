@@ -429,13 +429,35 @@ test "scalar functions: parse, type and evaluate" {
 }
 
 ///|
-/// An unknown function is an explicit refusal that names what is supported.
-test "scalar functions: unknown name is refused, not guessed" {
+/// A name DuckDB does not have is DuckDB's own Catalog error; a real DuckDB function this
+/// engine has not implemented keeps a NAMED refusal. Both measured on 2.0.1:
+/// `SELECT not_a_function(1)` is `Catalog Error: Scalar Function with name not_a_function does
+/// not exist!`, while `SELECT uuid()` answers a UUID there. Reporting the second as a Catalog
+/// error would claim DuckDB has no `uuid`, and reporting the first as a refusal would leave
+/// nothing to implement.
+test "scalar functions: unknown name is a Catalog error, unimplemented name stays a refusal" {
   let db = Database::new()
   match db.execute("select not_a_function(1)") {
     Ok(_) => fail("an unknown function must not execute")
-    Err(error) =>
-      inspect(error.message().contains("not implemented"), content="true")
+    Err(error) => {
+      inspect(error.category().name(), content="catalog")
+      inspect(
+        error
+        .message()
+        .contains("Scalar Function with name not_a_function does not exist"),
+        content="true",
+      )
+    }
+  }
+  match db.execute("select uuid()") {
+    Ok(_) => fail("uuid() is not implemented and must not execute")
+    Err(error) => {
+      inspect(error.category().name(), content="not_supported")
+      inspect(
+        error.message().contains("uuid is not implemented"),
+        content="true",
+      )
+    }
   }
 }
 
@@ -483,9 +505,143 @@ test "range() yields integers" {
 }
 
 ///|
-/// The generated source removed the parse-time 100000-row cap without raising it. A consumer
-/// that needs a prefix streams; one that needs every row for a blocking operator still gets
-/// the same named bound, now reported as a materialisation limit rather than a range limit.
+/// `range(DATE, DATE, INTERVAL step)` is the measured temporal overload: TIMESTAMP rows, START
+/// inclusive, STOP exclusive, and `ceil(|stop - start| / |step|)` rows. The corpus's
+/// `test_avg.test` builds its timestamp table with it, and the two averages below were measured
+/// on 2.0.1 (30 rows averaging to 2024-11-15 12:00:00 and 206 rows averaging to 11:57:30).
+test "range() over DATE bounds with an INTERVAL step yields timestamps" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select * from range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY) t(ts) limit 2",
+      ),
+    ),
+    content="2024-11-01 00:00:00 ; 2024-11-02 00:00:00",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select count(*), min(ts), max(ts) from range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY) t(ts)",
+      ),
+    ),
+    content="30|2024-11-01 00:00:00|2024-11-30 00:00:00",
+  )
+  // A partial final step still counts: 24 hours by 5 gives 5 rows, and 24 by 25 gives 1 (the
+  // inclusive start), while a start EQUAL to the stop gives none.
+  inspect(
+    text_of(
+      run(
+        db, "select count(*) from range(DATE '2024-11-01', DATE '2024-11-02', INTERVAL 5 HOUR)",
+      ),
+    ),
+    content="5",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select count(*) from range(DATE '2024-11-01', DATE '2024-11-02', INTERVAL 25 HOUR)",
+      ),
+    ),
+    content="1",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select count(*) from range(DATE '2024-11-01', DATE '2024-11-01', INTERVAL 1 DAY)",
+      ),
+    ),
+    content="0",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select count(*) from range(DATE '2024-11-02', DATE '2024-11-01', INTERVAL '-1 day')",
+      ),
+    ),
+    content="1",
+  )
+  // The column is TIMESTAMP and keeps the range() naming rules.
+  inspect(
+    text_of(
+      run(
+        db, "select typeof(ts) from range(DATE '2024-11-01', DATE '2024-11-02', INTERVAL 1 HOUR) t(ts) limit 1",
+      ),
+    ),
+    content="TIMESTAMP",
+  )
+  inspect(
+    run(
+      db, "select * from range(DATE '2024-11-01', DATE '2024-11-01', INTERVAL 1 DAY)",
+    ).names.join(","),
+    content="range",
+  )
+  // The corpus's second table: one day by 7 minutes is 206 rows (the last is 23:55).
+  inspect(
+    text_of(
+      run(
+        db, "select count(*), max(ts) from range('2024-11-01'::DATE, '2024-11-02'::DATE, INTERVAL 7 MINUTES) t(ts)",
+      ),
+    ),
+    content="206|2024-11-01 23:55:00",
+  )
+  // Shapes whose row set is not a fixed number of microseconds or whose bounds are not
+  // constants are refused by name, never approximated.
+  inspect(
+    refusal_of(
+      db, "select * from range(DATE '2024-11-01', DATE '2024-12-01', INTERVAL 1 MONTH)",
+    ).contains("calendar interval step"),
+    content="true",
+  )
+  inspect(
+    refusal_of(
+      db, "select * from range(TIMESTAMP '2024-11-01', TIMESTAMP '2024-11-02', INTERVAL 1 HOUR)",
+    ).contains("TIMESTAMP bound"),
+    content="true",
+  )
+  // Measured on 2.0.1: a zero step is the Binder Error "interval cannot be 0!".
+  match
+    db.execute(
+      "select * from range(DATE '2024-11-01', DATE '2024-11-02', INTERVAL 0 DAY)",
+    ) {
+    Ok(_) => fail("a zero interval step must not be accepted")
+    Err(error) => inspect(error.category().name(), content="binder")
+  }
+  // A composite step whose fields point in opposite directions is DuckDB's Binder Error
+  // "RANGE with composite interval that has mixed signs is not supported"; summing the fields
+  // would answer rows for a statement DuckDB rejects.
+  match
+    db.execute(
+      "select * from range(DATE '2024-11-01', DATE '2024-11-03', INTERVAL '1 day -2 hours')",
+    ) {
+    Ok(_) => fail("a mixed-sign interval step must not be accepted")
+    Err(error) => {
+      inspect(error.category().name(), content="binder")
+      inspect(
+        error
+        .message()
+        .contains("RANGE with composite interval that has mixed signs"),
+        content="true",
+      )
+    }
+  }
+  // A same-sign composite step is a fixed length and does generate: 48 hours by 22 hours is 3
+  // rows (0, 22 and 44 hours) on 2.0.1.
+  inspect(
+    text_of(
+      run(
+        db, "select count(*) from range(DATE '2024-11-01', DATE '2024-11-03', INTERVAL '22 hours')",
+      ),
+    ),
+    content="3",
+  )
+}
+
+///|
+/// The generated source removed the parse-time 100000-row cap without raising it for a prefix.
+/// A consumer that needs a prefix streams; one that needs every row for a blocking operator
+/// gets the executor's measured bound, reported as a materialisation limit rather than a range
+/// limit.
 test "range() streams a prefix and refuses a large materialisation by name" {
   let db = Database::new()
   // The defect this fixes: a zero-row range used to lose its schema, because it was a VALUES
@@ -498,8 +654,8 @@ test "range() streams a prefix and refuses a large materialisation by name" {
   inspect(run(db, "select * from range(3)").names.join(","), content="range")
   inspect(run(db, "select * from range(3) r").names.join(","), content="r")
   inspect(run(db, "select * from range(3) r(i)").names.join(","), content="i")
-  // A prefix is generated, not materialised: 1.6M rows would be refused below, and this is
-  // the same range a LIMIT reads only three rows of.
+  // A prefix is generated, not materialised: the whole range would be refused below, and this
+  // is the same range a LIMIT reads only three rows of.
   inspect(
     text_of(run(db, "select i from range(1600000) t(i) limit 3")),
     content="0 ; 1 ; 2",
@@ -509,10 +665,14 @@ test "range() streams a prefix and refuses a large materialisation by name" {
     text_of(run(db, "select count(*) from range(1600000)")),
     content="1600000",
   )
-  // A blocking consumer still materialises, and the bound is the executor's, stated as such.
+  // A blocking consumer still materialises, and the bound is the executor's measured budget,
+  // stated with the exact number so the refusal names what it would take to read the query.
   let refusal = refusal_of(db, "select * from range(1600000)")
   inspect(refusal.contains("range() materialisation"), content="true")
-  inspect(refusal.contains("100000"), content="true")
+  inspect(refusal.contains("400000"), content="true")
+  let just_past = refusal_of(db, "select * from range(400001)")
+  inspect(just_past.contains("400001"), content="true")
+  inspect(just_past.contains("400000"), content="true")
   // A range wider than the 32-bit row counter is refused instead of being truncated to it.
   let too_wide = refusal_of(
     db, "select * from range(-9223372036854775808, 9223372036854775807)",
@@ -537,6 +697,59 @@ test "range() streams a prefix and refuses a large materialisation by name" {
 }
 
 ///|
+/// A materialised range past the old 100000 bound is ONE typed BIGINT payload, not an array of
+/// boxed scalars.
+///
+/// The old bound was the parse-time cap; the new one is a measured budget for the blocking
+/// operator that consumes the rows. Whatever the bound is, the column must have the same
+/// physical storage at 400000 rows as at 3: one `Int64` payload with a validity bitmap, and
+/// every value must be exactly `start + i * step`. Building the same column through an
+/// `Array[Scalar]` first is what made a previous cap raise cost 735 MB.
+test "range() materialises a typed column past the old 100000 cap" {
+  let db = Database::new()
+  // range(0, 1200000, 3) is exactly the 400000-row bound: a step, not just a count, is pinned.
+  let output = run(db, "select i from range(0, 1200000, 3) t(i)")
+  inspect(output.names.join(","), content="i")
+  inspect(output.types[0].sql_name(), content="BIGINT")
+  // 400000 rows leave 196 chunk views: 195 full vectors and a 640-row tail.
+  inspect(output.chunks.length(), content="196")
+  inspect(output.chunks[0].row_count, content="2048")
+  inspect(output.chunks[195].row_count, content="640")
+  let first = output.chunks[0].columns[0]
+  // The payload itself is typed and carries all 400000 values. A boxed `Scalar` per row would
+  // have made this a scalar array, and this match would fail.
+  match first.kind {
+    Flat(ColumnData::Int64(values)) => {
+      inspect(values.length(), content="400000")
+      inspect(values[0].to_string(), content="0")
+      inspect(values[1].to_string(), content="3")
+      // Row 10243 is the third row of the sixth chunk: 10243 * 3.
+      inspect(values[10243].to_string(), content="30729")
+    }
+    _ => fail("a materialised BIGINT range must be stored in one Int64 payload")
+  }
+  // Values across a chunk boundary and at the final row are generated, not truncated.
+  inspect(
+    output.chunks[5].columns[0].value_at(3).to_canonical_string(),
+    content="30729",
+  )
+  inspect(
+    output.chunks[195].columns[0].value_at(639).to_canonical_string(),
+    content="1199997",
+  )
+  // Every row is valid: a generated range never invents a NULL.
+  let mut nulls = 0
+  for chunk in output.chunks {
+    for r = 0; r < chunk.row_count; r = r + 1 {
+      if chunk.columns[0].value_at(r).is_null() {
+        nulls = nulls + 1
+      }
+    }
+  }
+  inspect(nulls, content="0")
+}
+
+///|
 /// `CREATE TABLE ... AS SELECT` derives its schema from the query.
 ///
 /// Upstream's files open with this statement; without it the harness skips every remaining step
@@ -548,6 +761,23 @@ test "create table as select derives schema from the query" {
   // The derived types come from the query too.
   ignore(run(db, "create table r as select i%5 as g from range(10) t(i)"))
   inspect(text_of(run(db, "select count(*) from r")), content="10")
+  // The stored rows are the query's typed columns, not a row-by-row copy: a multi-chunk CTAS
+  // must still hand out the identities the statement assigned, and a later append continues
+  // from them instead of renumbering the stored rows.
+  ignore(
+    run(db, "create table big as select i, i * 2 as d from range(5000) r(i)"),
+  )
+  inspect(
+    text_of(
+      run(db, "select i, d from big where rowid = 0 or rowid = 4999 order by i"),
+    ),
+    content="0|0 ; 4999|9998",
+  )
+  ignore(run(db, "insert into big values (5000, 10000)"))
+  inspect(
+    text_of(run(db, "select i from big where rowid = 5000")),
+    content="5000",
+  )
 }
 
 ///|
@@ -858,9 +1088,9 @@ test "case when" {
 ///
 /// This is the widening the CTAS in DuckDB's own count_execution_paths.test needs:
 /// `CASE WHEN i < 64 THEN i WHEN i < 128 THEN NULL ... END`. It is exact because a NULL arm
-/// contributes no value. A pair of INTEGER types additionally widens with the arithmetic
-/// promotion (see the CASE branch tests below); every other mixture of two concrete types is
-/// still refused by name rather than coerced.
+/// contributes no value. Two concrete numeric arms additionally take the common type the
+/// oracle gives them (see the numeric-arms test below); a mixture of two concrete types the
+/// rules cannot justify is refused by name rather than coerced.
 test "case branches widen a NULL arm to the concrete branch type" {
   let db = Database::new()
   inspect(
@@ -1139,10 +1369,31 @@ test "create sequence and nextval advance real state" {
     Ok(_) => fail("currval before nextval must not answer")
     Err(error) => inspect(error.category() is Catalog, content="true")
   }
-  // Options are refused rather than parsed and ignored: a sequence that starts at 1 when the
-  // statement asked for 10 is a plausible number with no basis.
-  match db.execute("create sequence g start with 10") {
-    Ok(_) => fail("CREATE SEQUENCE options must not be ignored")
+  // START is real state: DuckDB's `START 10` makes the FIRST nextval answer 10 (measured on
+  // 2.0.1), so parsing it and starting at 1 would be a plausible number with no basis.
+  ignore(run(db, "create sequence g start with 10"))
+  inspect(text_of(run(db, "select nextval('g')")), content="10")
+  inspect(text_of(run(db, "select nextval('g')")), content="11")
+  // The bare START spelling is the same statement.
+  ignore(run(db, "create sequence h start 4"))
+  inspect(text_of(run(db, "select nextval('h')")), content="4")
+  // Below the default MINVALUE of 1 is DuckDB's own Parser rejection, not a clamped start.
+  match db.execute("create sequence bad start 0") {
+    Ok(_) => fail("START below MINVALUE must not be accepted")
+    Err(error) => {
+      inspect(error.category().name(), content="parser")
+      inspect(
+        error
+        .message()
+        .contains("START value (0) cannot be less than MINVALUE (1)"),
+        content="true",
+      )
+    }
+  }
+  // The remaining options each change the values nextval answers, so they are refused by name
+  // instead of parsed and dropped.
+  match db.execute("create sequence g increment 2") {
+    Ok(_) => fail("unimplemented CREATE SEQUENCE options must not be ignored")
     Err(error) => inspect(error.category() is NotSupported, content="true")
   }
   // Registering the same name twice is a catalog error, not a silent reuse.
@@ -1397,10 +1648,11 @@ test "create or replace table replaces, and its CTAS reads the old table" {
 /// profiling-output settings (see `session_noop_setting`). The settings that DO change what a
 /// query returns are implemented in both states and carried by `Database` instead
 /// (`integer_division`, `ieee_floating_point_ops`, `error_on_division_by_zero`, `default_order`,
-/// `max_expression_depth`, plus `order_by_non_integer_literal` and
-/// `scalar_subquery_error_on_multiple_rows`); see `session_settings_wbtest.mbt`. A setting this
-/// engine carries no rule for -- `default_collation` -- is still refused BY NAME, because
-/// accepting and dropping it would report success for a different answer.
+/// `default_collation`, `max_expression_depth`, plus `order_by_non_integer_literal` and
+/// `scalar_subquery_error_on_multiple_rows`); see `session_settings_wbtest.mbt` and
+/// `session_collation_wbtest.mbt`. A setting this engine carries no rule for -- `timezone` --
+/// is still refused BY NAME, because accepting and dropping it would report success for a
+/// different answer.
 test "SET accepts the inert settings as a no-op and refuses the rest by name" {
   let db = Database::new()
   // Both spellings DuckDB accepts, and the name is case-insensitive.
@@ -1427,7 +1679,7 @@ test "SET accepts the inert settings as a no-op and refuses the rest by name" {
   // A setting that could change the answer is refused by name, not ignored.
   for
     (sql, name_) in [
-      ("SET default_collation = 'nocase'", "SET default_collation"),
+      ("SET timezone = 'UTC'", "SET timezone"),
       ("SET threads_really = 4", "SET threads_really"),
       ("RESET not_a_setting", "RESET not_a_setting"),
     ] {
@@ -1628,7 +1880,6 @@ test "CASE gives a NULL branch the other branches' type" {
     ),
     content="9|INTEGER",
   )
-  // Two non-NULL branches of different types are still refused: INTEGER and BIGINT need a
   // A pair of INTEGER types widens with the same promotion arithmetic uses. 2.0.1's typeof is
   // BIGINT for INTEGER with BIGINT and SMALLINT for TINYINT with SMALLINT, and no value changes
   // (0 stays 0), which is what makes this widening exact enough to perform.
@@ -1648,14 +1899,142 @@ test "CASE gives a NULL branch the other branches' type" {
     ),
     content="2|SMALLINT",
   )
-  // Anything else is refused by name, not coerced: 2.0.1 answers DECIMAL(11,1) for INTEGER
-  // with DECIMAL(2,1), which would change the 1 into 1.0, and a string arm would turn into 0.
+  // A string arm is still refused by name rather than turned into 0: no common type exists
+  // between INTEGER and VARCHAR in DuckDB's own rule either, and before this check the CASE
+  // was labelled INTEGER and the string stored as 0.
+  match db.execute("select case when true then 1 else 'x' end as a") {
+    Ok(_) => fail("a CASE with INTEGER and VARCHAR arms must not be answered")
+    Err(error) => {
+      inspect(error.category() is NotSupported, content="true")
+      inspect(
+        error.message().contains("CASE branches of different types"),
+        content="true",
+      )
+    }
+  }
+}
+
+///|
+/// The numeric common types a CASE gives arms of different types.
+///
+/// DuckDB casts every arm to the CASE's common type, and each type below was measured with
+/// `typeof` over the CASE on the local `duckdb` CLI (v2.0.0); the corpus steps that needed the
+/// rule are judged against the 2.0.1 oracle. The VALUES matter as much as the type: the DECIMAL
+/// arm in a DOUBLE CASE contributes its decimal value, and the INTEGER arm in a DECIMAL CASE
+/// contributes `1.00`, which is why the binder casts every arm to the result type.
+test "CASE unifies numeric arms with the oracle's common types" {
+  let db = Database::new()
+  // DOUBLE absorbs DECIMAL: the test_kahan_precision.test shape. The `1.0` ELSE is DECIMAL(2,1),
+  // the other arms are DOUBLE, and the result is DOUBLE with 1.0 as a DOUBLE.
+  inspect(
+    text_of(
+      run(
+        db, "select i, case when i = 0 then 1e16::double when i = 2 then -1e16::double else 1.0 end as v, typeof(case when i = 0 then 1e16::double when i = 2 then -1e16::double else 1.0 end) as t from range(4) r(i)",
+      ),
+    ),
+    content="0|10000000000000000|DOUBLE ; 1|1|DOUBLE ; 2|-10000000000000000|DOUBLE ; 3|1|DOUBLE",
+  )
+  // DOUBLE absorbs an integer arm at every width: TINYINT, UTINYINT, BIGINT and HUGEINT beside
+  // DOUBLE all answer DOUBLE, and the value is the widened one.
+  for arm in ["1::tinyint", "1::utinyint", "1::bigint", "1::hugeint"] {
+    let sql = "select case when true then " +
+      arm +
+      " else 2.0::double end as a, typeof(case when true then " +
+      arm +
+      " else 2.0::double end) as t"
+    inspect(text_of(run(db, sql)), content="1|DOUBLE")
+  }
+  // FLOAT widens into DOUBLE too, and the widened arm keeps the FLOAT value.
+  inspect(
+    text_of(
+      run(
+        db, "select case when true then 1.5::float else 2.0::double end as a, typeof(case when true then 1.5::float else 2.0::double end) as t",
+      ),
+    ),
+    content="1.5|DOUBLE",
+  )
+  // DECIMAL beside an integer takes decimal_common_type's width and scale: the larger
+  // integer-digit count with the decimal's scale. The INTEGER arm becomes 1.0 / 1.00, exactly
+  // the value the oracle prints.
+  inspect(
+    text_of(
+      run(
+        db, "select case when true then 1 else 2.5 end as a, typeof(case when true then 1 else 2.5 end) as t",
+      ),
+    ),
+    content="1.0|DECIMAL(11,1)",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select case when true then 1 else 2.55 end as a, typeof(case when true then 1 else 2.55 end) as t",
+      ),
+    ),
+    content="1.00|DECIMAL(12,2)",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select case when true then 123456.78 else 1::bigint end as a, typeof(case when true then 123456.78 else 1::bigint end) as t",
+      ),
+    ),
+    content="123456.78|DECIMAL(21,2)",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select case when true then 1.5 else 1::utinyint end as a, typeof(case when true then 1.5 else 1::utinyint end) as t",
+      ),
+    ),
+    content="1.5|DECIMAL(4,1)",
+  )
+  // DECIMAL beside DECIMAL is the test_kurtosis.test / test_skewness.test shape: the THEN arm
+  // is DECIMAL(8,2) and the ELSE arm's decimal arithmetic is DECIMAL(22,2), so the CASE is
+  // DECIMAL(22,2) and the outer `::DOUBLE` sees one double per row (123520.78 for n = 4:
+  // 123456.78 + 8 * 8).
+  inspect(
+    text_of(
+      run(
+        db, "select typeof(case when n % 8 < 4 then 123456.78 else 123456.78 + ((n * 7919) % 13)*((n * 7919) % 13) end) as t from range(1) r(n)",
+      ),
+    ),
+    content="DECIMAL(22,2)",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select (case when n % 8 < 4 then 123456.78 else 123456.78 + ((n * 7919) % 13)*((n * 7919) % 13) end)::double as d from range(5) r(n)",
+      ),
+    ),
+    content="123456.78 ; 123456.78 ; 123456.78 ; 123456.78 ; 123520.78",
+  )
+  // The END-TO-END shape both corpus files use: a CTAS whose column is the CASE, cast to
+  // DOUBLE. The type of the created column is the cast's, and the CASE no longer refuses.
+  ignore(
+    run(
+      db, "create table kurt_shape as select n % 8 as g, (case when n % 8 < 4 then 123456.78 else 123456.78 + ((n * 7919) % 13)*((n * 7919) % 13) end)::double as x from range(200) r(n)",
+    ),
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select typeof(x), count(*), count(distinct x) from kurt_shape group by 1",
+      ),
+    ),
+    content="DOUBLE|200|13",
+  )
+  // A capped decimal width stays refused by name. DuckDB's answer depends on which side
+  // carries the digits -- DECIMAL(38,0) beside DECIMAL(2,1) is DECIMAL(38,0), HUGEINT beside
+  // DECIMAL(2,1) is DECIMAL(38,1) -- so the pair is not one rule, and it is refused rather
+  // than guessed. FLOAT beside DECIMAL is a different refusal: the oracle answers FLOAT, whose
+  // display this engine has not settled, so that pair is not attempted either.
   for
     bad in [
-      "select case when true then 1 else 2.5 end as a", "select case when true then 1 else 'x' end as a",
+      "select case when true then 1::decimal(38,0) else 1.5 end", "select case when true then 1.5 else 1::hugeint end",
+      "select case when true then 1.5 else 2.5::float end",
     ] {
     match db.execute(bad) {
-      Ok(_) => fail(bad + " must be refused, not coerced")
+      Ok(_) => fail(bad + " must be refused, not given an invented common type")
       Err(error) => {
         inspect(error.category() is NotSupported, content="true")
         inspect(
@@ -2017,4 +2396,118 @@ test "BLOB concatenation keeps bytes and the BLOB type" {
     content="VARCHAR",
   )
   inspect(text_of(run(db, "select 'ab'::blob || 'cd'::blob")), content="abcd")
+}
+
+///|
+/// `INSERT INTO t FROM <source>` inserts every column of the source, which is the statement
+/// `INSERT INTO t SELECT * FROM <source>`. Oracle-checked against DuckDB 2.0.1: the row width
+/// comes from the source, so a one-column source into a two-column table is a Binder error, and
+/// an explicit column list applies to the FROM spelling exactly as it does to SELECT.
+test "insert into from inserts every column of the source" {
+  let db = Database::new()
+  ignore(run(db, "create table t(i integer)"))
+  ignore(run(db, "insert into t from range(3) r(i)"))
+  inspect(text_of(run(db, "select * from t")), content="0 ; 1 ; 2")
+  ignore(run(db, "create table wide(i integer, j integer)"))
+  match db.execute("insert into wide from (values (1)) v(a)") {
+    Ok(_) => fail("a one-column source into a two-column table must be refused")
+    Err(error) => inspect(error.category() is Binder, content="true")
+  }
+  ignore(run(db, "insert into wide from (values (7, 8), (9, 10)) v(a, b)"))
+  inspect(text_of(run(db, "select * from wide")), content="7|8 ; 9|10")
+  // With a column list the source's first column lands in `j` and `i` stays NULL.
+  ignore(run(db, "create table u(i integer, j integer)"))
+  ignore(run(db, "insert into u (j) from (values (5)) v(a)"))
+  ignore(run(db, "insert into u (j) select 6"))
+  inspect(text_of(run(db, "select * from u")), content="NULL|5 ; NULL|6")
+}
+
+///|
+/// `INSERT ... BY NAME` matches the query's output columns to the table's columns by NAME, so
+/// the query order does not matter and a column the query does not name is stored as NULL.
+/// Oracle-checked against DuckDB 2.0.1; `BY POSITION` is the default order whatever aliases the
+/// query writes.
+test "insert by name matches columns by name" {
+  let db = Database::new()
+  ignore(run(db, "create table t(i integer, j integer)"))
+  ignore(run(db, "insert into t by name select 42 as j"))
+  ignore(run(db, "insert into t by name select 84 as i"))
+  ignore(run(db, "insert into t by name select 99 as j, 9 as i"))
+  ignore(run(db, "insert into t by position select 1 as j, 10 as i"))
+  inspect(
+    text_of(run(db, "select * from t")),
+    content="NULL|42 ; 84|NULL ; 9|99 ; 1|10",
+  )
+  // A quoted column name matches the table's column by its spelled name.
+  ignore(
+    run(
+      db, "create table \"My Table\"(\"My Column 1\" integer, \"My Column 2\" integer)",
+    ),
+  )
+  ignore(
+    run(db, "insert into \"My Table\" by name select 1 as \"My Column 2\""),
+  )
+  inspect(text_of(run(db, "select * from \"My Table\"")), content="NULL|1")
+  // A parenthesised SELECT is a body too.
+  ignore(run(db, "insert into t by name (select 7 as i)"))
+  inspect(text_of(run(db, "select * from t where i = 7")), content="7|NULL")
+}
+
+///|
+/// The shapes `INSERT ... BY NAME` rejects. Each is DuckDB's own Binder error (measured on
+/// 2.0.1), not a refusal, so the statement must fail AND leave the table unchanged.
+test "insert by name refuses the shapes DuckDB rejects" {
+  let db = Database::new()
+  ignore(run(db, "create table t(i integer, j integer)"))
+  for
+    sql in [
+      // A name the table does not have, including the rowid pseudo-column.
+      "insert into t by name select 1 as xxx", "insert into t by name select 1 as rowid",
+      // Two source columns of one name would write one target column twice.
+       "insert into t by name select 1 as i, 2 as i",
+      // A column list cannot be combined with BY NAME, and BY NAME needs a SELECT body.
+       "insert into t by name (i) select 1 as j", "insert into t by name values (1, 2)",
+      "insert into t by name (values (1, 2))",
+      // An explicit column list cannot name one column twice either.
+       "insert into t (i, i) select 1, 2",
+    ] {
+    match db.execute(sql) {
+      Ok(_) => fail("'" + sql + "' must be refused")
+      Err(error) => inspect(error.category() is Binder, content="true")
+    }
+  }
+  inspect(text_of(run(db, "select * from t")), content="")
+}
+
+///|
+/// `OVERRIDING {SYSTEM|USER} VALUE` is accepted and ignored. The clause only picks whether an
+/// identity column's value is used, and this engine refuses an IDENTITY column at CREATE, so for
+/// every table it can create the clause is a no-op -- DuckDB's own rule for a non-identity
+/// column (measured on 2.0.1). What is not a no-op is the combination with DEFAULT VALUES, which
+/// DuckDB rejects, and `OVERRIDING VALUE`, which is not grammar.
+test "overriding system or user value is accepted and ignored" {
+  let db = Database::new()
+  ignore(run(db, "create table strings(i varchar)"))
+  ignore(run(db, "insert into strings overriding system value values (1)"))
+  ignore(run(db, "insert into strings overriding user value select 2"))
+  ignore(
+    run(db, "insert into strings (i) overriding system value select 'three'"),
+  )
+  inspect(
+    text_of(run(db, "select * from strings order by i")),
+    content="1 ; 2 ; three",
+  )
+  match db.execute("insert into strings overriding value select 3") {
+    Ok(_) => fail("OVERRIDING VALUE is not grammar")
+    Err(error) => inspect(error.category() is Parser, content="true")
+  }
+  for
+    sql in [
+      "insert into strings overriding system value default values", "insert into strings overriding user value default values",
+    ] {
+    match db.execute(sql) {
+      Ok(_) => fail("OVERRIDING cannot be combined with DEFAULT VALUES")
+      Err(error) => inspect(error.category() is Binder, content="true")
+    }
+  }
 }

@@ -21,6 +21,18 @@ fn variant_refusal(db : Database, sql : String) -> String raise {
 }
 
 ///|
+/// The category and message of the error a statement is rejected with.
+fn variant_error(db : Database, sql : String) -> String raise {
+  match db.execute(sql) {
+    Ok(_) => {
+      fail("expected an error for '" + sql + "', but it executed")
+      ""
+    }
+    Err(error) => error.category().name() + ": " + error.message()
+  }
+}
+
+///|
 test "variant: a cast in encodes the value and typeof stays VARIANT" {
   let db = Database::new()
   inspect(text_of(run(db, "SELECT typeof(1::VARIANT)")), content="VARIANT")
@@ -380,17 +392,86 @@ test "variant: the unimplemented surface stays refused by name" {
     ),
     content="comparison over a VARIANT holding a TIME WITH TIME ZONE",
   )
-  // DATE -> TIMESTAMP is a calendar conversion the engine does not implement for ANY cast; the
-  // variant path inherits that refusal rather than inventing a timestamp.
+  // DATE -> TIMESTAMP is midnight and IS implemented now, including through a variant; the
+  // variant path answers the same instant the direct cast does (measured on 2.0.1).
   inspect(
-    variant_refusal(db, "SELECT DATE '2020-01-01'::VARIANT::TIMESTAMP"),
-    content="CAST to TIMESTAMP from this value",
+    text_of(run(db, "SELECT DATE '2020-01-01'::VARIANT::TIMESTAMP")),
+    content="2020-01-01 00:00:00",
   )
-  // Extracting from a variant that holds a list has DuckDB's own index errors (index 0 is a
-  // binder error, a negative index an invalid-input error), which are NOT the plain LIST rules,
-  // so the whole operator is named instead of being answered by the list path.
+  // `(v)['a']` is DuckDB's variant_extract(VARIANT, VARCHAR) FIELD overload, a separate rule
+  // from the integer element form; it is still named.
   inspect(
-    variant_refusal(db, "SELECT ([1, 2]::VARIANT)[1]"),
-    content="scalar function: list index over VARIANT",
+    variant_refusal(db, "SELECT ({'a': 1}::VARIANT)['a']"),
+    content="scalar function: variant_extract with a field name",
+  )
+}
+
+///|
+/// `variant[index]`: DuckDB's variant_extract(VARIANT, UINTEGER), pinned against 2.0.1.
+///
+/// It is NOT the plain LIST rule (which counts from the end for a negative index and answers
+/// NULL for index 0): the index is a 1-based UINTEGER, must be a constant, 0 is a Binder error,
+/// a negative or above-UINTEGER value is an Invalid Input cast error, and the result is a
+/// VARIANT. A variant that does not hold an ARRAY answers NULL for every legal index.
+test "variant: extracting an element uses the variant index rule" {
+  let db = Database::new()
+  inspect(text_of(run(db, "SELECT ([10, 20, 30]::VARIANT)[1]")), content="10")
+  inspect(text_of(run(db, "SELECT ([10, 20, 30]::VARIANT)[3]")), content="30")
+  // Past the end, and a nullable index, answer NULL.
+  inspect(text_of(run(db, "SELECT ([10, 20, 30]::VARIANT)[4]")), content="NULL")
+  inspect(
+    text_of(run(db, "SELECT ([10, 20, 30]::VARIANT)[NULL]")),
+    content="NULL",
+  )
+  // Only an ARRAY payload is indexable; every other payload answers NULL, not an error.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT (1::VARIANT)[1], ('abc'::VARIANT)[1], ({'a': 1}::VARIANT)[1], (NULL::VARIANT)[1]",
+      ),
+    ),
+    content="NULL|NULL|NULL|NULL",
+  )
+  inspect(
+    text_of(run(db, "SELECT typeof(([10, 20, 30]::VARIANT)[1])")),
+    content="VARIANT",
+  )
+  // A literal wider than INTEGER narrows to UINTEGER, and 2^32-1 is the largest legal index.
+  inspect(
+    text_of(run(db, "SELECT ([10, 20, 30]::VARIANT)[2147483648]")),
+    content="NULL",
+  )
+  inspect(
+    text_of(run(db, "SELECT ([10, 20, 30]::VARIANT)[4294967295]")),
+    content="NULL",
+  )
+  // Index 0 is a BINDER error whatever the variant holds, and a negative or too-wide constant
+  // is an Invalid Input cast error -- DuckDB's own categories and wording.
+  inspect(
+    variant_error(db, "SELECT ([1, 2]::VARIANT)[0]"),
+    content="binder: Extracting index 0 from VARIANT(ARRAY) is invalid, indexes are 1-based",
+  )
+  inspect(
+    variant_error(db, "SELECT ([1, 2]::VARIANT)[-1]"),
+    content="invalid_input: Failed to cast value: Type INT32 with value -1 can't be cast because the value is out of range for the destination type UINT32",
+  )
+  inspect(
+    variant_error(db, "SELECT ([1, 2]::VARIANT)[4294967296]"),
+    content="invalid_input: Failed to cast value: Type INT64 with value 4294967296 can't be cast because the value is out of range for the destination type UINT32",
+  )
+  // A TYPED integer expression has no overload: DuckDB narrows only a bare literal.
+  inspect(
+    variant_error(db, "SELECT ([1, 2]::VARIANT)[1::BIGINT]"),
+    content="binder: No function matches the given name and argument types 'variant_extract(VARIANT, BIGINT)'. You might need to add explicit type casts.",
+  )
+  inspect(
+    variant_error(db, "SELECT ([1, 2]::VARIANT)[true]"),
+    content="binder: No function matches the given name and argument types 'variant_extract(VARIANT, BOOLEAN)'. You might need to add explicit type casts.",
+  )
+  // The index must be constant: a UINTEGER column has no value at bind time.
+  ignore(run(db, "CREATE TABLE vi(l VARIANT, i UINTEGER)"))
+  inspect(
+    variant_error(db, "SELECT l[i] FROM vi"),
+    content="binder: The \"index\" argument in function \"variant_extract\" must be a constant expression",
   )
 }

@@ -30,44 +30,117 @@ fn is_scalar_varchar_target(type_ : LogicalType) -> Bool {
 ///|
 /// The one type a set-operation output column has, or an explicit refusal.
 ///
-/// Identical types, integer widening, and VARCHAR absorbing a scalar branch are the cases this
-/// engine can do exactly: widening a narrower integer preserves every value, and DuckDB's own
-/// rule for VARCHAR with a scalar is to cast the other branch through the ordinary VARCHAR cast
-/// (oracle-checked on 2.0.1: `typeof(x)` is VARCHAR for `SELECT 1 AS x UNION ALL SELECT
-/// 'asdf'`, and the same holds for DOUBLE, BOOLEAN and DATE, with 1 rendering as '1'). DECIMAL
-/// scale and FLOAT/DOUBLE coercion have a rule of their own in DuckDB, and inventing one here
-/// would be a plausible wrong type, so those stay refused by name.
+/// DuckDB decides this per column with its ordinary implicit-cast rule and then casts both
+/// branches to the common type, so the output type IS that common type. The rules implemented
+/// here, each measured with `typeof` over the union on the oracle, are:
+///
+/// - Identical types.
+/// - The untyped NULL adopting the other branch's type.
+/// - Integer widening, which preserves every value.
+/// - DOUBLE absorbing the numeric branch: FLOAT widening is exact, and DuckDB's common type for
+///   a signed integer or a DECIMAL beside DOUBLE is DOUBLE, through the ordinary casts this
+///   engine already has (measured with `typeof` over the union for INTEGER, BIGINT, HUGEINT,
+///   FLOAT and DECIMAL(2,1) beside DOUBLE: all DOUBLE). The corpus case that needed it is
+///   `SELECT 1.0/0.0 AS x UNION ALL SELECT 2.0`, whose DECIMAL(2,1) literal must become DOUBLE.
+/// - VARCHAR absorbing a SCALAR branch: DuckDB casts the other branch through the ordinary
+///   VARCHAR cast (oracle: `typeof(x)` is VARCHAR for `SELECT 1 AS x UNION ALL SELECT 'asdf'`,
+///   and the same holds for DOUBLE, BOOLEAN and DATE, with 1 rendering as '1').
+/// - Two LISTs whose ELEMENT types unify: the element type is unified by this same function and
+///   both branches' elements are then cast one by one (oracle: `SELECT [1] AS x UNION ALL SELECT
+///   [2.0]` is DECIMAL(11,1)[], and `SELECT [i] FROM range(1000) UNION ALL SELECT [NULL]` is
+///   BIGINT[]). A pair of lists whose elements do not unify is refused, never guessed.
+///
+/// Everything else stays refused by name rather than given a plausible type:
+/// - Any pair whose common type is FLOAT (DECIMAL beside FLOAT, an integer beside FLOAT). DuckDB
+///   answers FLOAT, but this engine renders a FLOAT value `2.0` as `2` where the oracle writes
+///   `2.0`, so unlocking that pair could publish a value whose own display disagrees with the
+///   oracle. The FLOAT display question has to be settled first; it is not this function's to
+///   invent.
+/// - DECIMAL beside an integer or another DECIMAL: DuckDB's result width is a rule of its own
+///   (INTEGER beside DECIMAL(2,1) is DECIMAL(11,1), BIGINT beside it is DECIMAL(20,1), and
+///   DECIMAL(2,1) beside DECIMAL(3,2) is DECIMAL(3,2)), and inventing one here would be a
+///   plausible wrong type. The unsigned integer widths are outside the signed-only widening
+///   above, and a BOOLEAN beside a number is outside it too, so both stay refused.
+/// - STRUCT, ARRAY and MAP branches: field-wise unification is a separate rule this engine does
+///   not implement.
 fn unify_setop_type(
   left : LogicalType,
   right : LogicalType,
 ) -> LogicalType raise EngineError {
+  match unify_setop_type_candidate(left, right) {
+    Some(unified) => unified
+    None =>
+      raise EngineError::NotSupported(
+        feature="set operation with different column types",
+        detail="the left branch produces " +
+          left.sql_name() +
+          " and the right branch " +
+          right.sql_name() +
+          "; identical types, NULL over the other branch, integer widening, DOUBLE over a" +
+          " numeric branch, VARCHAR over a scalar branch, and lists over element types that" +
+          " unify are the pairs implemented",
+      )
+  }
+}
+
+///|
+/// Whether DuckDB's common type for this type beside DOUBLE is DOUBLE, through a cast this engine
+/// already performs.
+///
+/// The unsigned widths are excluded on purpose: the integer widening above is signed-only, and the
+/// two rules must not disagree about what this engine can do. BOOLEAN is excluded too: DuckDB
+/// casts it into the number (BOOLEAN beside INTEGER is INTEGER), which belongs to the numeric
+/// promotion family this function implements only for the DOUBLE case.
+fn is_double_setop_operand(type_ : LogicalType) -> Bool {
+  match type_ {
+    TinyInt | SmallInt | Integer | BigInt | HugeInt | Float => true
+    Decimal(_, _) => true
+    _ => false
+  }
+}
+
+///|
+/// The common type of one output column, or None when this engine cannot justify one.
+///
+/// The LIST rule recurses through this same function so a list's element type is unified by
+/// exactly the rule a scalar column uses; the refusal, and the branch names in its message, stay
+/// in `unify_setop_type`.
+fn unify_setop_type_candidate(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType? {
   if left == right {
-    return left
+    return Some(left)
   }
   if left == LogicalType::Null {
-    return right
+    return Some(right)
   }
   if right == LogicalType::Null {
-    return left
+    return Some(left)
   }
   if left == LogicalType::Varchar && is_scalar_varchar_target(right) {
-    return LogicalType::Varchar
+    return Some(LogicalType::Varchar)
   }
   if right == LogicalType::Varchar && is_scalar_varchar_target(left) {
-    return LogicalType::Varchar
+    return Some(LogicalType::Varchar)
   }
   if is_integer_logical_type(left) && is_integer_logical_type(right) {
-    return promote_numeric(left, right)
+    return Some(promote_numeric(left, right))
   }
-  raise EngineError::NotSupported(
-    feature="set operation with different column types",
-    detail="the left branch produces " +
-      left.sql_name() +
-      " and the right branch " +
-      right.sql_name() +
-      "; identical types, integer widening, and VARCHAR over a scalar branch are the only" +
-      " cases implemented",
-  )
+  if right == Double && is_double_setop_operand(left) {
+    return Some(Double)
+  }
+  if left == Double && is_double_setop_operand(right) {
+    return Some(Double)
+  }
+  match (left, right) {
+    (List(left_element), List(right_element)) =>
+      match unify_setop_type_candidate(left_element, right_element) {
+        Some(unified_element) => Some(List(unified_element))
+        None => None
+      }
+    _ => None
+  }
 }
 
 ///|
@@ -238,6 +311,28 @@ fn execute_set_op(
   for c = 0; c < width; c = c + 1 {
     types.push(unify_setop_type(left.types[c], right.types[c]))
   }
+  // A distinct set operation keeps ONE spelling of a group of collation-equal values, and that
+  // spelling comes from DuckDB's hash table: measured on 2.0.1 with `default_collation='nocase'`,
+  // `SELECT 'a' UNION SELECT 'A'` answers 'A' while `SELECT DISTINCT s` over the same values
+  // answers 'a'. That representative rule is not the binary one this engine's deduplication
+  // keeps, so the distinct forms are refused by name instead of answering a different spelling.
+  // UNION ALL is plain concatenation -- it removes nothing -- so it stays implemented.
+  match kind {
+    UnionAll => ()
+    _ =>
+      match session_default_collation() {
+        None => ()
+        Some(_) =>
+          for type_ in types {
+            if type_contains_varchar(type_) {
+              raise EngineError::NotSupported(
+                feature="distinct set operation over VARCHAR under SET default_collation",
+                detail="DuckDB's distinct set operations keep one spelling of collation-equal values from their hash table (measured: UNION over 'a' and 'A' answers 'A' while SELECT DISTINCT answers 'a'); this engine would answer a different spelling, so the form is refused rather than answered with a different value. UNION ALL removes nothing and is implemented.",
+              )
+            }
+          }
+      }
+  }
   // The two sides stay separate: INTERSECT and EXCEPT ask membership questions about the RIGHT
   // branch, which a combined relation could no longer answer.
   let left_cast = cast_relation_to(left, types)
@@ -304,12 +399,48 @@ fn concat_relations(left : Relation, right : Relation) -> Relation {
 ///
 /// The joined text may collide for different rows; the callers always confirm membership with a
 /// cell-by-cell comparison, so a collision costs time, not a row.
-fn row_bucket_key(rel : Relation, row : Int32) -> String {
+///
+/// Under a session `default_collation` a plain VARCHAR cell contributes its NORMALISED text, so
+/// rows the collation calls equal land in the same bucket; the exact comparison in
+/// `rows_identical` would otherwise never see them.
+fn row_bucket_key(rel : Relation, row : Int32) -> String raise EngineError {
   let parts : Array[String] = []
-  for column in rel.columns {
-    parts.push(identity_bucket_text(column.value_at(row)))
+  for c = 0; c < rel.columns.length(); c = c + 1 {
+    let value = rel.columns[c].value_at(row)
+    let text = match value {
+      Scalar::String(text) =>
+        if rel.types[c] == Varchar {
+          session_fold_text(text)
+        } else {
+          identity_bucket_text(value)
+        }
+      _ => identity_bucket_text(value)
+    }
+    parts.push(text)
   }
   parts.join("\u{0}")
+}
+
+///|
+/// Refuse a distinct/deduplicating operation over a type that carries a NESTED VARCHAR.
+///
+/// DuckDB's session default collation is a property of the VARCHAR type, so a VARCHAR inside a
+/// LIST/STRUCT/MAP/TUPLE/ARRAY would fold inside the nested equality too. This engine's nested
+/// identity rule is the binary one, so the shape is refused by name rather than answered with a
+/// different set of rows.
+fn reject_nested_varchar_columns(
+  rel : Relation,
+  site : String,
+) -> Unit raise EngineError {
+  match session_default_collation() {
+    None => ()
+    Some(_) =>
+      for type_ in rel.types {
+        if type_ != Varchar && type_contains_varchar(type_) {
+          raise nested_varchar_refusal(site)
+        }
+      }
+  }
 }
 
 ///|
@@ -358,6 +489,7 @@ priv struct RowGroups {
 ///|
 /// Group a relation's rows by exact value, keeping first-appearance order.
 fn group_rows(rel : Relation) -> RowGroups raise EngineError {
+  reject_nested_varchar_columns(rel, "a set operation")
   let representatives : Array[Int32] = []
   let counts : Array[Int32] = []
   let buckets : Map[String, Array[Int32]] = Map([], capacity=64)
@@ -432,10 +564,18 @@ fn cross_rows_identical(
     return false
   }
   for c = 0; c < left.columns.length(); c = c + 1 {
-    if !values_identical(
-        left.columns[c].value_at(left_row),
-        right.columns[c].value_at(right_row),
-      ) {
+    let left_value = left.columns[c].value_at(left_row)
+    let right_value = right.columns[c].value_at(right_row)
+    let identical = match (left_value, right_value) {
+      (Scalar::String(a_text), Scalar::String(b_text)) =>
+        if left.types[c] == Varchar && session_default_collation() is Some(_) {
+          session_fold_text(a_text) == session_fold_text(b_text)
+        } else {
+          values_identical(left_value, right_value)
+        }
+      _ => values_identical(left_value, right_value)
+    }
+    if !identical {
       return false
     }
   }
@@ -524,6 +664,7 @@ fn gather_relation_rows(rel : Relation, rows : Array[Int32]) -> Relation {
 ///|
 /// Remove duplicate rows, keeping the first occurrence of each.
 fn dedupe_relation(rel : Relation) -> Relation raise EngineError {
+  reject_nested_varchar_columns(rel, "SELECT DISTINCT or a set operation")
   let buckets : Map[String, Array[Int32]] = Map([], capacity=64)
   let kept : Array[Int32] = []
   for row = 0; row < rel.row_count; row = row + 1 {
@@ -566,7 +707,21 @@ fn rows_identical(
   b : Int32,
 ) -> Bool raise EngineError {
   for c = 0; c < rel.columns.length(); c = c + 1 {
-    if !values_identical(rel.columns[c].value_at(a), rel.columns[c].value_at(b)) {
+    let left = rel.columns[c].value_at(a)
+    let right = rel.columns[c].value_at(b)
+    // A plain VARCHAR cell under a session default collation is equal when its NORMALISED text
+    // is equal (measured on 2.0.1: with `default_collation='nocase'`, `SELECT DISTINCT s` over
+    // ('a'),('A') is one row). Every other cell keeps the exact identity rule.
+    let identical = match (left, right) {
+      (Scalar::String(a_text), Scalar::String(b_text)) =>
+        if rel.types[c] == Varchar && session_default_collation() is Some(_) {
+          session_fold_text(a_text) == session_fold_text(b_text)
+        } else {
+          values_identical(left, right)
+        }
+      _ => values_identical(left, right)
+    }
+    if !identical {
       return false
     }
   }

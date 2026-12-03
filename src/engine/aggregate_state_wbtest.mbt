@@ -234,3 +234,40 @@ test "min, max and interval states keep their own value shapes" {
     content="{'count': 0, 'value': 0}|NULL",
   )
 }
+
+///|
+/// Importing an lttb state from a LIST: the state's point list IS the value, and each point is cast
+/// to the state's point type.
+///
+/// Measured on 2.0.1 through the corpus: a VALUES row's list is typed from its literals (DECIMAL
+/// here) while the state's result type is the aggregate's DOUBLE points, and DuckDB converts the
+/// elements on INSERT. A non-list value is the oracle's own
+/// `Unimplemented type for cast (INTEGER -> AGGREGATE_STATE)` Conversion error.
+test "EXPORT_STATE: an lttb state imports its point list" {
+  let db = Database::new()
+  ignore(
+    state_run(
+      db, "create table lttb_states as select lttb(x::double, y::double, 3) export_state as st from (select i x, (i * i)::double y from range(10) t(i)) where false",
+    ),
+  )
+  ignore(state_run(db, "delete from lttb_states"))
+  ignore(
+    state_run(
+      db, "insert into lttb_states values ([{'x':0.0,'y':0.0}, null, null, {'x':3.0,'y':3.0}])",
+    ),
+  )
+  inspect(
+    state_run(db, "select finalize(st) from lttb_states"),
+    content="[{'x': 0.0, 'y': 0.0}, {'x': 3.0, 'y': 3.0}]",
+  )
+  // An all-NULL point list is a state whose finalize is NULL.
+  ignore(state_run(db, "insert into lttb_states values ([null, null])"))
+  inspect(
+    state_run(db, "select finalize(st) from lttb_states"),
+    content="[{'x': 0.0, 'y': 0.0}, {'x': 3.0, 'y': 3.0}] ; NULL",
+  )
+  match db.execute("insert into lttb_states values (5)") {
+    Ok(_) => fail("a non-list value was accepted as an lttb state")
+    Err(error) => inspect(error.category().name(), content="conversion")
+  }
+}

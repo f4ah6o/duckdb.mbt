@@ -243,3 +243,95 @@ fn list_search_apply(
       )
   }
 }
+
+///|
+/// `map_contains(map, key)`: whether the map has that key, BOOLEAN.
+///
+/// Measured on 2.0.1, and the NULL rules are the list-membership ones (a map is a key list
+/// beside a value list):
+///   * a NULL map answers NULL;
+///   * a NULL key is FALSE for an EMPTY map and NULL otherwise, whether or not the map itself
+///     contains a NULL key (measured: `map_contains(map([NULL],[1]), NULL)` is NULL);
+///   * a numeric key promotes exactly, so `map_contains(map([1],[10]), 1.0)` is true;
+///   * a VARCHAR key is compared exactly unless the key type carries a collation.
+fn map_contains_result_type(
+  arg_types : Array[LogicalType],
+) -> LogicalType raise EngineError {
+  if arg_types.length() != 2 {
+    raise EngineError::Binder(
+      message="No function matches the given name and argument types 'map_contains'. You might need to add explicit type casts.",
+    )
+  }
+  match arg_types[0] {
+    Null | Unknown => Boolean
+    Map(key_type, _) =>
+      match arg_types[1] {
+        // An untyped NULL key binds against any key type.
+        Null | Unknown => Boolean
+        // A VARCHAR key is CAST to the key type at evaluation, as in list_contains, so the
+        // binder accepts it and an unconvertible value fails with the cast's own error.
+        Varchar => Boolean
+        needle =>
+          if list_search_nested_type_ok(key_type, needle) {
+            Boolean
+          } else {
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types 'map_contains(" +
+                arg_types[0].sql_name() +
+                ", " +
+                needle.sql_name() +
+                ")'. You might need to add explicit type casts.",
+            )
+          }
+      }
+    _ =>
+      raise EngineError::Binder(
+        message="No function matches the given name and argument types 'map_contains(" +
+          arg_types[0].sql_name() +
+          ", ...)'. You might need to add explicit type casts.",
+      )
+  }
+}
+
+///|
+fn map_contains_apply(
+  args : Array[Scalar],
+  arg_types : Array[LogicalType],
+) -> Scalar raise EngineError {
+  match args[0] {
+    Null => Scalar::Null
+    Map(entries) => {
+      let needle = args[1]
+      if list_search_null_like(needle) {
+        // The empty/non-empty rule is about the MAP, not about its keys: a NULL key never
+        // matches, exactly as a NULL needle never matches in list_contains.
+        if entries.length() == 0 {
+          Scalar::Bool(false)
+        } else {
+          Scalar::Null
+        }
+      } else {
+        let key_type = if arg_types.length() == 2 {
+          match arg_types[0] {
+            Map(key, _) => key
+            _ => LogicalType::Unknown
+          }
+        } else {
+          LogicalType::Unknown
+        }
+        let mut found = false
+        for entry in entries {
+          if list_search_element_equal(entry.0, needle, key_type) {
+            found = true
+            break
+          }
+        }
+        Scalar::Bool(found)
+      }
+    }
+    _ =>
+      raise EngineError::Internal(
+        message="map_contains was bound with a non-MAP argument",
+      )
+  }
+}

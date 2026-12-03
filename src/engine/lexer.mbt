@@ -155,6 +155,39 @@ pub fn tokenize_with_parameters(
 }
 
 ///|
+/// Whether `c` is a non-ASCII character that can appear in an unquoted identifier.
+///
+/// DuckDB's lexer treats every non-ASCII character as an identifier character, not just the
+/// Unicode letters: measured on 2.0.1, `SELECT 1 AS 🦆`, `SELECT 1 AS €` and `SELECT 1 AS →`
+/// all accept the character as a column name. The engine used an ASCII-only rule, which
+/// rejected the corpus's `STRUCT(🦆 VARCHAR, 🦤 VARCHAR)`. Non-ASCII whitespace is excluded so
+/// a stray non-breaking space still separates tokens.
+fn is_non_ascii_identifier_char(c : Char) -> Bool {
+  c.to_int() >= 0x80 && !c.is_whitespace()
+}
+
+///|
+/// Consume a run of decimal digits, where a SINGLE `_` between two digits is a separator.
+///
+/// DuckDB's SQL numeric literals accept digit separators (`SELECT 1_000_000` is 1000000); the
+/// string-to-number casts already share that grammar in `numeric_text.mbt`. The rule is the
+/// same one measured there: the underscore is ignored only when a digit precedes it and a
+/// digit follows it, so a leading, trailing or doubled underscore stops the run and leaves the
+/// rest to the next token (`1__0` is the literal 1 followed by the identifier `__0`, which the
+/// parser reads as an alias, exactly as DuckDB does).
+fn scan_number_digits(chars : Array[Char], start : Int32, end : Int32) -> Int32 {
+  let mut i = start
+  while i < end &&
+        (
+          chars[i].is_ascii_digit() ||
+          (chars[i] == '_' && i + 1 < end && chars[i + 1].is_ascii_digit())
+        ) {
+    i = i + 1
+  }
+  i
+}
+
+///|
 fn tokenize_inner(
   input : String,
   allow_parameters : Bool,
@@ -179,18 +212,25 @@ fn tokenize_inner(
         i = i + 1
       }
     } else if c == '/' && i + 1 < n && chars[i + 1] == '*' {
+      // Block comment. DuckDB nests them, so a `*/` closes only the innermost one and an inner
+      // `;` stays text (measured on 2.0.0: `SELECT 1 /* a /* b */ ; */` answers 1). The
+      // statement splitter in `batch.mbt` uses the same rule, so a boundary and the tokenizer
+      // can never disagree about where a comment ends.
       let start = i
       i = i + 2
-      let mut closed = false
-      while i < n && !closed {
-        if chars[i] == '*' && i + 1 < n && chars[i + 1] == '/' {
+      let mut open = 1
+      while i < n && open > 0 {
+        if chars[i] == '/' && i + 1 < n && chars[i + 1] == '*' {
+          open = open + 1
           i = i + 2
-          closed = true
+        } else if chars[i] == '*' && i + 1 < n && chars[i + 1] == '/' {
+          open = open - 1
+          i = i + 2
         } else {
           i = i + 1
         }
       }
-      if !closed {
+      if open > 0 {
         return Err(EngineError::parse_at("unterminated block comment", start))
       }
     } else if (c == 'E' || c == 'e') && i + 1 < n && chars[i + 1] == '\'' {
@@ -291,30 +331,50 @@ fn tokenize_inner(
         return Err(EngineError::parse_at("unterminated string literal", start))
       }
       tokens.push({ kind: String(sb.to_string()), offset: start, })
-    } else if c.is_ascii_alphabetic() || c == '_' {
+    } else if c.is_ascii_alphabetic() ||
+      c == '_' ||
+      is_non_ascii_identifier_char(c) {
       let start = i
       while i < n &&
             (
               chars[i].is_ascii_alphabetic() ||
               chars[i].is_ascii_digit() ||
-              chars[i] == '_'
+              chars[i] == '_' ||
+              is_non_ascii_identifier_char(chars[i])
             ) {
         i = i + 1
       }
       tokens.push({ kind: Ident(slice_chars(chars, start, i)), offset: start, })
+    } else if c == '.' && i + 1 < n && chars[i + 1].is_ascii_digit() {
+      // `.5` is a numeric literal in DuckDB as well as `0.5`, and it types as DECIMAL(1,1):
+      // measured on 2.0.0, `typeof(.5)` is DECIMAL(1,1) while `typeof(0.5)` is DECIMAL(2,1),
+      // so the leading zero is NOT written and cannot be counted in the width. A qualified
+      // name can never start a component with a digit, which is what makes this unambiguous
+      // next to a `.` field access.
+      let start = i
+      i = scan_number_digits(chars, i + 1, n)
+      if i < n && (chars[i] == 'e' || chars[i] == 'E') {
+        let probe = if i + 1 < n && (chars[i + 1] == '+' || chars[i + 1] == '-') {
+          i + 2
+        } else {
+          i + 1
+        }
+        if probe < n && chars[probe].is_ascii_digit() {
+          i = scan_number_digits(chars, probe, n)
+        }
+      }
+      tokens.push({
+        kind: Number(slice_chars(chars, start, i).replace_all(old="_", new="")),
+        offset: start,
+      })
     } else if c.is_ascii_digit() {
       let start = i
-      while i < n && chars[i].is_ascii_digit() {
-        i = i + 1
-      }
+      i = scan_number_digits(chars, i, n)
       // A decimal point followed by a digit belongs to the literal; a bare trailing
       // dot is punctuation (qualified names never start with a digit, so this is
       // unambiguous).
       if i + 1 < n && chars[i] == '.' && chars[i + 1].is_ascii_digit() {
-        i = i + 1
-        while i < n && chars[i].is_ascii_digit() {
-          i = i + 1
-        }
+        i = scan_number_digits(chars, i + 1, n)
       }
       // Exponent form: 1e10, 1.5E-3.
       if i < n && (chars[i] == 'e' || chars[i] == 'E') {
@@ -324,13 +384,16 @@ fn tokenize_inner(
           i + 1
         }
         if probe < n && chars[probe].is_ascii_digit() {
-          i = probe
-          while i < n && chars[i].is_ascii_digit() {
-            i = i + 1
-          }
+          i = scan_number_digits(chars, probe, n)
         }
       }
-      tokens.push({ kind: Number(slice_chars(chars, start, i)), offset: start, })
+      // The separators are spelling, not value: the token carries the canonical digits so
+      // every reader of a Number (literals, type modifiers, frame offsets, INTERVAL units)
+      // keeps parsing plain digits.
+      tokens.push({
+        kind: Number(slice_chars(chars, start, i).replace_all(old="_", new="")),
+        offset: start,
+      })
     } else if c == '"' {
       // A double-quoted identifier. DuckDB preserves the spelling and matches it
       // case-insensitively; `""` is an embedded double quote. The corpus uses one
@@ -577,6 +640,12 @@ fn tokenize_inner(
           if i + 1 < n && chars[i + 1] == '=' {
             i = i + 2
             Eq
+          } else if i + 1 < n && chars[i + 1] == '>' {
+            // `=>` is DuckDB's other spelling of a named argument, accepted everywhere `:=` is
+            // (`struct_pack(a => 1)`, `histogram_values(t, i, bin_count => 10)`). It is the
+            // same token as `:=` because the parser must treat the two spellings identically.
+            i = i + 2
+            ColonEq
           } else {
             i = i + 1
             Eq

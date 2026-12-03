@@ -69,12 +69,17 @@ fn integer_scalar_of(ty : LogicalType, value : @big.BigInt) -> Scalar {
 /// Result type of `||`.
 ///
 /// Oracle-checked against 2.0.1: two VARCHARs (or any scalar pair) concatenate as VARCHAR and
-/// two LISTs concatenate into a LIST of their common element type. An UNTYPED NULL beside any
-/// operand answers an untyped NULL instead of borrowing the other side's type: measured,
+/// list-shaped operands concatenate into a LIST of their common element type. An ARRAY
+/// (`INTEGER[3]`) is a fixed-size list and concatenates the same way, and its answer is a LIST
+/// even when both operands are ARRAYs: measured on 2.0.1, typeof(NULL::INT[3] || NULL::INT[2])
+/// and typeof(NULL::INT[3] || [2]) are both INTEGER[]. An UNTYPED NULL beside any operand
+/// answers an untyped NULL instead of borrowing the other side's type: measured,
 /// typeof(NULL || 'z'), typeof([1] || NULL), typeof(1 || NULL) and typeof('z'::BLOB || NULL) are
 /// all NULL, while a TYPED null keeps the other side's type (typeof(NULL::VARCHAR || 'z') is
-/// VARCHAR and typeof([1] || NULL::INT[]) is INTEGER[]). DuckDB refuses a LIST against a
-/// non-LIST without an explicit cast; the refusal is named here for the same reason.
+/// VARCHAR, typeof([1] || NULL::INT[]) is INTEGER[] and typeof(NULL::INT[3] || NULL) is NULL).
+/// DuckDB rejects a list-shaped operand against a non-list at BIND time with "Cannot concatenate
+/// types X and Y - an explicit cast is required"; the same rejection is raised here, because
+/// DuckDB has no query in which that concatenation has a value.
 fn concat_result_type(
   left : LogicalType,
   right : LogicalType,
@@ -83,10 +88,19 @@ fn concat_result_type(
     // Before every other rule: an untyped NULL is not a type to borrow from.
     (Null, _) | (_, Null) => LogicalType::Null
     (List(a), List(b)) => List(list_element_type([a, b]))
-    (List(_), _) | (_, List(_)) =>
-      raise EngineError::NotSupported(
-        feature="`||` between a LIST and a non-LIST",
-        detail="DuckDB requires an explicit cast for this concatenation, and this engine does not add one",
+    // ARRAY || LIST, LIST || ARRAY and ARRAY || ARRAY all answer a LIST whose element type is
+    // the two element types unified. A size mismatch is IRRELEVANT here (unlike in a list
+    // literal), because the answer is not an ARRAY: only the element types have to unify.
+    (Array(a, _), List(b))
+    | (List(a), Array(b, _))
+    | (Array(a, _), Array(b, _)) => List(list_element_type([a, b]))
+    (List(_) | Array(_, _), _) | (_, List(_) | Array(_, _)) =>
+      raise EngineError::Binder(
+        message="Cannot concatenate types " +
+          left.sql_name() +
+          " and " +
+          right.sql_name() +
+          " - an explicit cast is required",
       )
     // BLOB concatenation. Two BLOBs concatenate BYTES and answer a BLOB; a BLOB against a
     // VARCHAR answers a VARCHAR, because DuckDB's implicit BLOB-to-VARCHAR cast wins over

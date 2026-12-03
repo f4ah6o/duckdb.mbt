@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=8349 pass=7898 mismatch=0 unsupported=451 skip=2513
+SQLLOGICTEST judged=8659 pass=8302 mismatch=0 unsupported=357 skip=2203
 SLTCORPUS files=366
 ```
 
@@ -20,94 +20,49 @@ SLTCORPUS files=366
 | `table function in FROM: test_all_types()` | 42 | 5 | `SELECT to_hex(min(bignum)), to_hex(max(bignum)) FROM test_all_types()` |
 | `scalar function: jaro similarity` | 41 | 1 | `select jaro_winkler_similarity('CRATE', 'TRACE')` |
 | `scalar function: list distance/cosine` | 26 | 2 | `SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);` |
-| `scalar function` | 22 | 10 | `select replacezxcv('a', 'b') from (values ('xxxx')) t("filename");` |
-| `scalar function: STATS over a non-constant expression` | 22 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
-| `aggregate statistics: kurtosis/skewness` | 21 | 2 | `select kurtosis()` |
+| `aggregate statistics: kurtosis/skewness` | 25 | 2 | `select kurtosis()` |
+| `scalar function: STATS over a non-constant expression` | 23 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
+| `scalar function` | 18 | 11 | `select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)` |
 | `aggregate statistics: var_pop/var_samp` | 13 | 1 | `SELECT var_samp(1)` |
 | `table function in FROM: test_vector_types()` | 13 | 2 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
-| `scalar function: hash over VARIANT` | 8 | 1 | `SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)` |
+| `statement: EXPLAIN` | 11 | 8 | `EXPLAIN SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(a` |
+| `mode with tied counts` | 8 | 2 | `SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;` |
 | `scalar function: trunc over a floating value` | 8 | 2 | `select trunc('NAN'::DOUBLE), trunc('infinity'::DOUBLE), trunc('-infinity'::DOUBLE);` |
 | `aggregate statistics: corr` | 7 | 1 | `select corr()` |
-| `parenthesised FROM source` | 7 | 3 | `SELECT column_name FROM (DESCRIBE SELECT * SIMILAR TO 'b' FROM t)` |
-| `parse: expected )` | 7 | 6 | `select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)` |
-| `statement: EXPLAIN` | 7 | 6 | `EXPLAIN SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(a` |
 | `operator: list distance (<-> and <=>)` | 6 | 1 | `SELECT [1.0, 2.0] <-> [2.0, 4.0];` |
+| `parse: unknown type name 'UNION'` | 6 | 3 | `SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))` |
 | `aggregate statistics: sem` | 5 | 1 | `select sem()` |
-| `mode with tied counts` | 5 | 1 | `SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;` |
-| `parse: unknown type name 'UNION'` | 5 | 2 | `SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))` |
-| `scalar function: list functions` | 5 | 3 | `SELECT LIST_VALUE([1, 1], ['a', 'a'], [ROW(2, 2), ROW(3, 3)]);` |
-| `scalar function: nextafter over two integers` | 5 | 1 | `select nextafter(99, 1)` |
-| `CAST to TIMESTAMP WITH TIME ZONE from this value` | 4 | 1 | `SELECT ANY_VALUE(dt::TIMESTAMPTZ), ANY_VALUE(t::TIMETZ) FROM five_dates` |
-| `INTERVAL arithmetic and comparison` | 4 | 1 | `SELECT INTERVAL '1 day' / 0` |
-| `parse: expected VALUES` | 4 | 4 | `INSERT INTO integers FROM range(127)` |
-| `regex POSIX character class` | 4 | 2 | `select regexp_extract_all('AbCdE', '([[:lower:]]+)C([[:lower:]]+)', 1);` |
-| `set operation with different column types` | 4 | 4 | `CREATE TABLE five_complex AS  SELECT   1 AS i,   NULL::VARCHAR AS s,   NULL::BIGINT[] AS l,   NULL AS r         UNION ALL  SELECT   i::integer AS i,   i::VARCHA` |
-| `statement: COPY` | 4 | 4 | `COPY (SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs` |
+| `statement: COPY` | 5 | 5 | `COPY (SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs` |
+| `range() materialisation` | 4 | 4 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `table function in FROM: duckdb_sequences()` | 4 | 1 | `SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_calls';` |
-| `CASE branches of different types` | 3 | 3 | `CREATE TABLE big AS SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999999 THEN -1e16::DOUBLE ELSE 1.0 END AS v FROM range(1000000) r(i);` |
-| `CAST between STRUCT types` | 3 | 3 | `INSERT INTO foo VALUES   ([{'my_double': 1.33},     {'my_double': 10.0}]);` |
 | `date and timestamp literals` | 3 | 2 | `select date::bignum FROM test_all_types() limit 1;` |
-| `range() materialisation` | 3 | 3 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
-| `scalar function: divide/mod over a non-integer` | 3 | 1 | `select mod(a, 40) from modme` |
-| `unnest over STRUCT(b STRUCT(c INTEGER, d INTEGER), c STRUCT(e INTEGER, f INTEGER))` | 3 | 1 | `select unnest(a, recursive:=true) from nested_struct limit 1` |
-| `window function mode` | 3 | 1 | `WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v) OVER ()::VARCHAR, round(entropy(v) OVER (), 6)::VARCHAR ` |
-| ``\|\|` between a LIST and a non-LIST` | 2 | 1 | `SELECT typeof([1] \|\| NULL::BIGINT[]), typeof(NULL::INT[3] \|\| [2])` |
-| `array_length of a list dimension other than 1` | 2 | 1 | `SELECT array_length(ARRAY[1, 2, 3], 2)` |
-| `dynamic format precision` | 2 | 1 | `SELECT length(format('{:.{}f}', 1.5, 200000000))` |
-| `multiple statements in one command` | 2 | 2 | `CREATE TABLE hugeints2(h HUGEINT); INSERT INTO hugeints2 VALUES (42::HUGEINT);` |
-| `parse: unknown type name 'INT32'` | 2 | 2 | `SELECT ANY_VALUE(i) FROM (VALUES (NULL::INT32)) tbl(i)` |
-| `prepared statement parameter type inference for a function argument` | 2 | 1 | `execute q1([1, 2, 3], 1.4);` |
+| `CAST to DATE from this value` | 2 | 2 | `insert into dates select date '2020-01-01' + interval (r*7) day from range(20) t(r)` |
 | `scalar function: ceil/floor over a 128-bit integer` | 2 | 1 | `select floor(1::HUGEINT), floor('-1329227995784915872903807060280344576'::HUGEINT), floor(0::HUGEINT)` |
-| `SET default_collation` | 2 | 2 | `SET default_collation='nocase'` |
 | `statement: ATTACH/DETACH` | 2 | 2 | `ATTACH '{TEST_DIR}/array_fold_validity.duckdb' AS array_fold_db (ROW_GROUP_SIZE 2048)` |
 | `statement: BEGIN/COMMIT/ROLLBACK` | 2 | 2 | `BEGIN TRANSACTION` |
 | `statement: CHECKPOINT` | 2 | 2 | `CHECKPOINT` |
-| `unnest outside a top-level select-list item` | 2 | 2 | `SELECT UNNEST(UNNEST([[1, 2, 3]]))` |
-| `unnest over STRUCT(str VARCHAR, str_list VARCHAR[])` | 2 | 1 | `SELECT UNNEST(data) FROM tbl2;` |
-| `a named window` | 1 | 1 | `SELECT DISTINCT printf('%.17g', fsum(v) OVER w), printf('%.17g', favg(v) OVER w) FROM (  SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999 THEN -1e16::DO` |
-| `a two-argument aggregate as a window function` | 1 | 1 | `select  regr_count(v, v2) over (partition by k)     from aggr;` |
-| `a window function in this position` | 1 | 1 | `SELECT count(*) FROM range(3) t(i) GROUP BY unnest([row_number() OVER ()]);` |
-| `aggregate function inside a lambda expression` | 1 | 1 | `SELECT list_transform([10], lambda x: sum(1) + {'title': x}.title)` |
+| `USING SAMPLE` | 2 | 1 | `SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
-| `CAST to or from LIST` | 1 | 1 | `INSERT INTO lttb_states VALUES ([{'x':0.0,'y':0.0}, NULL, NULL, {'x':3.0,'y':3.0}, {'x':4.0,'y':4.0},                                  {'x':5.0,'y':5.0}, {'x':6` |
-| `CAST to or from TUPLE` | 1 | 1 | `CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x` |
-| `CAST to TIMESTAMP_S from this value` | 1 | 1 | `SELECT len(lttb(ts::TIMESTAMP_S, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_MS, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_NS, v, 3 ORDER BY ts)) ` |
-| `comparison function call over different temporal types` | 1 | 1 | `SELECT "="(1, 1.0), "<"(1, 2::BIGINT), ">="('b', 'a'), "<="(DATE '2000-01-01', TIMESTAMP '2000-01-01 00:00:01'), "IS NOT DISTINCT FROM"(NULL, NULL), "IS DISTINC` |
-| `comparison function call over STRUCTs of different arity` | 1 | 1 | `SELECT "="([1,2]::INT[2], [1,2]), "<"({a:1,b:2}, {a:1}), "="(['a'], [1]), "!="(['a'], [1])` |
-| `correlated IN (subquery)` | 1 | 1 | `SELECT count(*) FROM t WHERE list_contains(tags, needle) = (needle IN (SELECT unnest(tags)))` |
-| `CREATE SEQUENCE options` | 1 | 1 | `CREATE SEQUENCE mode_rewrite_seq START 1;` |
-| `CREATE TYPE ... AS <non-ENUM> (user-defined alias types)` | 1 | 1 | `CREATE TYPE no_modifiers AS INTEGER;` |
 | `cross join row count` | 1 | 1 | `SELECT n, skewness(x) FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n) GROUP BY n HAVING n IN (3, 18, 19, 20, ` |
 | `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
 | `DISTINCT with an aggregate ORDER BY` | 1 | 1 | `SELECT mode(DISTINCT v ORDER BY v), mode(DISTINCT v ORDER BY v DESC) FROM mode_rewrite WHERE g = 1;` |
+| `EXPORT_STATE over avg(TIMESTAMP)` | 1 | 1 | `SELECT  FINALIZE(AVG(NULL::SMALLINT) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::DOUBLE) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::TIMESTAMP) EXPORT_STATE) IS N` |
+| `INSERT OR REPLACE` | 1 | 1 | `INSERT OR REPLACE INTO tbl2 BY NAME (SELECT 22 AS b);` |
 | `list literal with a decimal cast that drops digits` | 1 | 1 | `SELECT [99999999999999999999999999999999999.9, 9.99999999999999999999999999999999999]` |
-| `list literal with mixed element types` | 1 | 1 | `SELECT list_zip([1, '2', 3]::int[], [1, 2, 3]::int[3])` |
-| `method-call syntax (x.f(args))` | 1 | 1 | `SELECT list_aggr([1, 2, 3]::INTEGER[3], 'sum'), list_distinct([1, 1, 2]::INTEGER[3]).list_sort(), list_resize([1, 2]::INTEGER[2], 3);` |
-| `parse: expected :=` | 1 | 1 | `select (struct_pack(key_A=>'42'::double, key_B=>'DuckDB'::string)::VARCHAR)::STRUCT(key_A INT, key_B VARCHAR);` |
-| `parse: expected an expression` | 1 | 1 | `SELECT "dest", mode() WITHIN GROUP (ORDER BY "arr_delay") AS "median_delay" FROM "flights" GROUP BY "dest"` |
-| `parse: malformed temporal literal '290309-12-22 (BC) 00:00:00'` | 1 | 1 | `SELECT avg(ts)::VARCHAR FROM (VALUES ('-infinity'::TIMESTAMP), (TIMESTAMP '290309-12-22 (BC) 00:00:00')) t(ts);` |
-| `parse: unexpected character '🦆'` | 1 | 1 | `SELECT '{🦆: Quack, 🦤: ....}'::STRUCT(🦆 VARCHAR, 🦤 VARCHAR);` |
-| `parse: unexpected keyword 'DISTINCT' where an expression was expected` | 1 | 1 | `SELECT mode(v), round(entropy(v), 6), round(entropy(DISTINCT v), 6) FROM mode_rewrite WHERE g = 1;` |
-| `parse: unexpected keyword 'values' where an expression was expected` | 1 | 1 | `SELECT list_mode(values)::VARCHAR, round(list_entropy(values), 6)::VARCHAR FROM (VALUES (['nan'::DOUBLE, 'nan'::DOUBLE, 'nan'::DOUBLE, 1.0, 1.0])) t(values);` |
-| `parse: unknown type name 'main'` | 1 | 1 | `select 'abc'::main.text;` |
-| `range()` | 1 | 1 | `CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)` |
-| `regex inline flags or group syntax` | 1 | 1 | `SELECT COUNT(*) FROM (SELECT E'a\nb') t1(a)   JOIN (SELECT regexp_replace(s, '^(?m)(a).*$', '\1') FROM (VALUES (E'a\nb')) v(s)) t2(a) USING (a);` |
-| `scalar function: list index over VARIANT` | 1 | 1 | `SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((l::VARIANT)[1]) s FROM obj LIMIT 1);` |
-| `scalar function: STATS over a non-ASCII string` | 1 | 1 | `SELECT s.min, s.max, s.has_null, s.has_no_null, s.has_unicode, s.max_string_length FROM (SELECT STATS('1234567ü') s);` |
-| `scalar subquery over a WITH clause` | 1 | 1 | `WITH data AS (     SELECT i,            (CASE WHEN i = 37 THEN 1000 ELSE i % 7 END)::DOUBLE AS y,            make_timestamp_ns(1577836800000000000 + i) AS ts   ` |
-| `statement: ALTER TABLE` | 1 | 1 | `ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));` |
+| `scalar function: nextafter over two integers` | 1 | 1 | `select nextafter(99, 1)` |
+| `SET debug_verify_aggregate_state_export` | 1 | 1 | `SET debug_verify_aggregate_state_export=true` |
+| `SET debug_verify_serializer` | 1 | 1 | `SET debug_verify_serializer=true;` |
+| `SET variant_minimum_shredding_size` | 1 | 1 | `SET variant_minimum_shredding_size = 0;` |
+| `statement: DESCRIBE` | 1 | 1 | `SUMMARIZE inf_test;` |
+| `SUMMARIZE` | 1 | 1 | `SELECT column_name, avg FROM (SUMMARIZE (SELECT * FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP)) t(ts)));` |
 | `table function in FROM: duckdb_columns()` | 1 | 1 | `SELECT data_type FROM duckdb_columns() WHERE table_name = 'v'` |
-| `table function in FROM: query()` | 1 | 1 | `FROM query('SELECT typeof(1' \|\| repeat('0', 274) \|\| '), typeof(1' \|\| repeat('0', 294) \|\| '), typeof(2' \|\| repeat('0', 294) \|\| '), (1' \|\| repeat('0', 274) \|\| ') ` |
+| `table function in FROM: histogram_values() default technique over VARCHAR` | 1 | 1 | `SELECT * FROM histogram_values(integers, (i%2)::VARCHAR)` |
+| `table function in FROM: histogram_values() over BOOLEAN` | 1 | 1 | `SELECT * FROM histogram_values(booleans, b) ORDER BY bin` |
+| `table function in FROM: histogram_values() over INTEGER[]` | 1 | 1 | `SELECT * FROM histogram_values(integers, [i%2]) ORDER BY bin` |
+| `table function in FROM: histogram_values() with technique 'sample'` | 1 | 1 | `SELECT * FROM histogram_values(integers, i%2, technique := 'sample')` |
 | `table function in FROM: read_json()` | 1 | 1 | `CREATE OR REPLACE TABLE sleep_nested_profiling AS SELECT * FROM read_json('{TEST_DIR}/sleep_nested_profiling.json')` |
-| `table function in FROM: repeat()` | 1 | 1 | `SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 5) t(k)` |
-| `unnest over STRUCT(a INTEGER, b INTEGER)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY unnest({'a': 1, 'b': 2});` |
-| `unnest over STRUCT(a INTEGER[2], b INTEGER[2])` | 1 | 1 | `SELECT id, UNNEST(i) FROM (VALUES (1, {'a': [1,2]::INT[2], 'b': [3, 4]::INT[2]}), (2, {'a': [5, NULL]::INT[2], 'b': [7, 8]::INT[2]}), (3, {'a': NULL::INT[2], 'b` |
-| `unnest over STRUCT(a VARCHAR)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY lower(unnest({'a': 'x'}));` |
-| `window function array_agg` | 1 | 1 | `with v_data (col, list) as ( select * FROM (VALUES ('a', [1,2,3]), ('b', [4,5]), ('a', [2,6])) ),         v_list_of_lists ( col, list, list_of_lists ) as ( sele` |
 | `window function corr` | 1 | 1 | `select  corr(v, v2) over (partition by k)     from aggr;` |
-| `window function fsum` | 1 | 1 | `SELECT DISTINCT fsum(v) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM (  SELECT i, CASE WHEN i = 999 THEN -1e308::DOUBLE ELSE ` |
 | `window function kurtosis` | 1 | 1 | `select kurtosis(v2) over (partition by v)     from aggr;` |
-| `window function product` | 1 | 1 | `select product(i) over (partition by i%2)     from integers;` |
 | `window function regr_avgx` | 1 | 1 | `select  regr_avgx(v, v2) over (partition by k)     from aggr;` |
 | `window function regr_avgy` | 1 | 1 | `select  regr_avgy(v, v2) over (partition by k)     from aggr;` |
 | `window function regr_intercept` | 1 | 1 | `select  regr_intercept(v, v2) over (partition by k)     from aggr;` |
@@ -118,11 +73,10 @@ SLTCORPUS files=366
 | `window function regr_syy` | 1 | 1 | `select  regr_syy(v, v2) over (partition by k)     from aggr;` |
 | `window function sem` | 1 | 1 | `select k, sem(v) over (partition by k) from aggr order by all` |
 | `window function skewness` | 1 | 1 | `select skewness(v2) over (partition by v)     from aggr order by v;` |
-| `window function stddev_pop` | 1 | 1 | `select stddev_pop(42) over () from range(3)` |
 
 ## How to read this
 
-judged=8349, of which 451 were refused. 2513 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=8659, of which 357 were refused. 2203 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

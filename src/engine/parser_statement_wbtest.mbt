@@ -35,7 +35,7 @@ test "statement forms this engine does not implement are refused by name" {
       ("ATTACH 'x.duckdb' AS other", "statement: ATTACH/DETACH"),
       ("EXPLAIN SELECT 1", "statement: EXPLAIN"),
       ("CHECKPOINT", "statement: CHECKPOINT"),
-      ("ALTER TABLE t ADD COLUMN c INTEGER", "statement: ALTER TABLE"),
+      ("ALTER TABLE t ADD COLUMN c INTEGER", "statement: ALTER TABLE ADD"),
       ("DESCRIBE SELECT 1", "statement: DESCRIBE"),
       ("USE other", "statement: USE"),
     ] {
@@ -47,7 +47,7 @@ test "statement forms this engine does not implement are refused by name" {
 ///|
 /// PRAGMA is a statement form this engine implements, so the refusal is about the NAME: a
 /// pragma whose setting this engine CARRIES changes the same session value its SET spelling
-/// does, and one it carries no rule for (`default_collation`) is still refused by name.
+/// does, and one it carries no rule for (`timezone`) is still refused by name.
 test "a PRAGMA is carried or refused by NAME, not by its form" {
   let db = Database::new()
   // Both spellings are accepted, and `default_order` changes the default sort direction,
@@ -71,8 +71,8 @@ test "a PRAGMA is carried or refused by NAME, not by its form" {
   // A pragma this engine carries NO rule for changes what a query means, so it stays
   // refused by name rather than accepted as a no-op.
   inspect(
-    statement_refusal_feature(db, "PRAGMA default_collation='nocase'"),
-    content="PRAGMA default_collation",
+    statement_refusal_feature(db, "PRAGMA timezone='Europe/Paris'"),
+    content="PRAGMA timezone",
   )
   // The accepted pragmas are the inert execution/verification/profiling toggles.
   for
@@ -96,19 +96,30 @@ test "a PRAGMA is carried or refused by NAME, not by its form" {
 }
 
 ///|
-/// A second statement after the terminator. DuckDB runs both and returns the last result; this
-/// engine executes one statement per call, so the command is refused by name rather than parsed
-/// as `SELECT 1` with `INSERT` as trailing input.
-test "a second statement after the terminator is refused by name" {
+/// A second statement after the terminator. `Database::execute` splits the list and runs every
+/// statement, returning the last result (see batch_wbtest.mbt for the separator rules and the
+/// corpus shape). The ONE-STATEMENT parse entry still refuses a list by name: handing it one
+/// means the caller wants a single statement, and a parse error would let a `statement error`
+/// step pass on a command DuckDB accepts.
+test "execute runs a statement list; the single-statement parse entry refuses it by name" {
   let db = Database::new()
   inspect(
-    statement_refusal_feature(
-      db, "CREATE TABLE t AS SELECT 1 AS a; INSERT INTO t VALUES (2)",
+    text_of(
+      run(db, "CREATE TABLE t AS SELECT 1 AS a; INSERT INTO t VALUES (2)"),
     ),
-    content="multiple statements in one command",
+    content="",
   )
+  inspect(text_of(run(db, "SELECT a FROM t ORDER BY a")), content="1 ; 2")
   // One trailing semicolon is still the ordinary terminator.
   inspect(text_of(run(db, "SELECT 1;")), content="1")
+  match parse_sql("SELECT 1; SELECT 2") {
+    Ok(_) =>
+      fail("the single-statement parse entry must not accept a statement list")
+    Err(NotSupported(feature~, ..)) =>
+      inspect(feature, content="multiple statements in one command")
+    Err(error) =>
+      fail("a statement list must be refused by name, got " + error.message())
+  }
 }
 
 ///|
@@ -299,7 +310,9 @@ test "FROM-clause shapes this engine does not implement are refused by name" {
       (
         "SELECT * FROM test_all_types()", "table function in FROM: test_all_types()",
       ),
-      ("SELECT * FROM repeat(',', 5) t(k)", "table function in FROM: repeat()"),
+      (
+        "SELECT * FROM read_json('x.json')", "table function in FROM: read_json()",
+      ),
       ("SELECT * FROM read_csv('x.csv')", "table function in FROM: read_csv()"),
     ] {
     inspect(statement_refusal_feature(db, pair.0), content=pair.1)
@@ -339,10 +352,6 @@ test "expression and clause shapes are refused by name" {
     content="HAVING with a window function",
   )
   inspect(
-    statement_refusal_feature(db, "SELECT list_distinct([1, 1, 2]).list_sort()"),
-    content="method-call syntax (x.f(args))",
-  )
-  inspect(
     statement_refusal_feature(db, "SELECT INTERVAL '1 day' * 2.5"),
     content="INTERVAL multiplication by a non-integer",
   )
@@ -361,7 +370,7 @@ test "every new refusal is NotSupported rather than a parse error" {
   let db = Database::new()
   for
     sql in [
-      "PRAGMA default_collation='nocase'", "SHOW TABLES", "VACUUM", "BEGIN", "SELECT 1; SELECT 2",
+      "PRAGMA timezone='Europe/Paris'", "SHOW TABLES", "VACUUM", "BEGIN",
       // The recursion itself is implemented now; a recursive body with no UNION shape is the
       // same position with a fixpoint rule this executor still does not have, so the property
       // this test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
@@ -370,8 +379,8 @@ test "every new refusal is NotSupported rather than a parse error" {
       // The JOIN refusal this used to pin is retired: INNER joins are implemented. SEMI is the
       // same position with a row rule this engine still does not produce, so the property this
       // test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
-       "SELECT * FROM a SEMI JOIN b ON a.x = b.x", "SELECT list_distinct([1]).list_sort()",
-      "SELECT INTERVAL '1 day' * 2.5", "USE db",
+       "SELECT * FROM a SEMI JOIN b ON a.x = b.x", "SELECT INTERVAL '1 day' * 2.5",
+      "USE db",
     ] {
     let category = match db.execute(sql) {
       Ok(_) => "ok"
@@ -403,4 +412,149 @@ test "from-first queries are selects with the source written first" {
     Ok(_) => fail("a WHERE before SELECT is not a FROM-first query")
     Err(error) => inspect(error.category() is Parser, content="true")
   }
+}
+
+///|
+/// `INSERT INTO t FROM <source>` is the same statement as `INSERT INTO t SELECT * FROM
+/// <source>`, and `BY NAME` is a flag the executor reads. Both are carried in the one
+/// `InsertSelect` node, so the executor has no second body shape to implement.
+test "insert from and by name parse into the insert-select statement" {
+  let from_statement = match parse_sql("insert into t from range(3) r(i)") {
+    Ok(statement) => statement
+    Err(error) => fail("unexpected error: " + error.message())
+  }
+  match from_statement {
+    InsertSelect(table~, columns~, by_name~, query~) => {
+      inspect(table, content="t")
+      inspect(columns.length(), content="0")
+      inspect(by_name, content="false")
+      match query.items[0] {
+        Star => ()
+        _ => fail("INSERT ... FROM must desugar to a SELECT *")
+      }
+      inspect(query.from is Some(_), content="true")
+    }
+    _ => fail("INSERT ... FROM must parse as InsertSelect")
+  }
+  match parse_sql("insert into t by name select 1 as j") {
+    Ok(InsertSelect(by_name~, query~, ..)) => {
+      inspect(by_name, content="true")
+      inspect(query.items.length(), content="1")
+    }
+    Ok(_) => fail("INSERT ... BY NAME must parse as InsertSelect")
+    Err(error) => fail("unexpected error: " + error.message())
+  }
+  // BY POSITION is the default order, so it carries no flag.
+  match parse_sql("insert into t by position select 1") {
+    Ok(InsertSelect(by_name~, ..)) => inspect(by_name, content="false")
+    Ok(_) => fail("BY POSITION must parse as InsertSelect")
+    Err(error) => fail("unexpected error: " + error.message())
+  }
+}
+
+///|
+/// The INSERT shapes this engine does not implement are refused by NAME, not left as parse
+/// errors: a parse error would be the rejection a `statement error` step asks for, and the
+/// statement is valid DuckDB.
+test "unsupported INSERT shapes are refused by name" {
+  let db = Database::new()
+  inspect(
+    statement_refusal_feature(db, "INSERT OR REPLACE INTO t VALUES (1)"),
+    content="INSERT OR REPLACE",
+  )
+  inspect(
+    statement_refusal_feature(db, "INSERT INTO t DEFAULT VALUES"),
+    content="INSERT ... DEFAULT VALUES",
+  )
+}
+
+///|
+/// A generated column is parsed (name plus expression) instead of being refused, because the
+/// corpus' insert_by_name file CREATES such a table and only then expects the INSERT naming it to
+/// be rejected. The statement reaches execution, which binds the expression and records the
+/// column; that half is pinned in the database whitebox tests.
+test "a generated column in CREATE TABLE parses with its expression" {
+  match parse_sql("CREATE TABLE g (a INTEGER, b AS ((a)::DATE))") {
+    Ok(CreateTable(columns~, generated~, ..)) => {
+      inspect(columns.length(), content="2")
+      inspect(generated.length(), content="1")
+      let (index, expression) = generated[0]
+      inspect(index, content="1")
+      inspect(
+        match expression {
+          Cast(..) => true
+          _ => false
+        },
+        content="true",
+      )
+    }
+    Ok(_) =>
+      fail("CREATE TABLE with a generated column must parse as CreateTable")
+    Err(error) => fail("unexpected error: " + error.message())
+  }
+}
+
+///|
+/// A GENERATED column is computed from the row on every read, its type is the expression's bound
+/// type, and an INSERT cannot write it. Measured on 2.0.1:
+///
+/// * `CREATE TABLE g (a INTEGER, b AS (a + 1), c INTEGER)` succeeds with b INTEGER;
+/// * `INSERT INTO g (a, c) VALUES (1, 10)` stores a and c, and `SELECT *` answers 1, 2, 10;
+/// * naming b in a BY NAME insert is the Binder error "Cannot insert into a generated column";
+/// * a positional `INSERT ... VALUES` takes only the insertable columns (a and c here);
+/// * a generated expression that reads ANOTHER generated column is refused BY NAME.
+test "generated columns: created, computed on read, refused on insert" {
+  let db = Database::new()
+  inspect(
+    list_run(db, "create table g (a INTEGER, b AS (a + 1), c INTEGER)"),
+    content="(no rows)",
+  )
+  inspect(
+    list_run(db, "insert into g (a, c) values (1, 10)"),
+    content="(no rows)",
+  )
+  inspect(list_run(db, "select * from g"), content="1 | 2 | 10")
+  inspect(list_run(db, "select typeof(b) from g"), content="INTEGER")
+  // A later base column may be read: the expression is bound against the table's own schema.
+  inspect(
+    list_run(db, "create table g2 (a INTEGER, b AS (c + 1), c INTEGER)"),
+    content="(no rows)",
+  )
+  inspect(list_run(db, "insert into g2 values (1, 10)"), content="(no rows)")
+  inspect(list_run(db, "select * from g2"), content="1 | 11 | 10")
+  // A generated column cannot be written by name or by an explicit column list.
+  inspect(
+    statement_refusal_feature(db, "insert into g by name select 5 as b"),
+    content="not a by-name refusal: Cannot insert into a generated column",
+  )
+  inspect(
+    list_run(db, "insert into g (a, b) values (5, 6)"),
+    content="ERROR[binder]",
+  )
+  // A positional INSERT takes only the insertable columns, so two values are correct here.
+  inspect(list_run(db, "insert into g values (2, 30)"), content="(no rows)")
+  inspect(
+    list_run(db, "select a, b, c from g order by a"),
+    content="1 | 2 | 10\n2 | 3 | 30",
+  )
+  inspect(list_run(db, "insert into g values (7)"), content="ERROR[binder]")
+  // Reading one generated column from another is the measured subset's named refusal.
+  inspect(
+    statement_refusal_feature(db, "create table g3 (a INTEGER, b AS (b + 1))"),
+    content="generated column that reads another generated column",
+  )
+  // The corpus' own insert_by_name case: the table is created, and the BY NAME insert that
+  // names the generated column is the statement error the file expects.
+  inspect(
+    list_run(
+      db, "create table tbl (price INTEGER, total_price AS ((price)::DATE))",
+    ),
+    content="(no rows)",
+  )
+  inspect(
+    statement_refusal_feature(
+      db, "insert into tbl by name select 1 as total_price",
+    ),
+    content="not a by-name refusal: Cannot insert into a generated column",
+  )
 }

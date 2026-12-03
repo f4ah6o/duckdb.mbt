@@ -25,61 +25,54 @@ fn resolve_subqueries_in_select(
   stmt : SelectStmt,
   run : (SelectStmt) -> Relation raise EngineError,
 ) -> SelectStmt raise EngineError {
-  // An outer FROM is what makes an outer reference possible at all, so it is the condition
-  // under which an unknown-column error inside the subquery is read as correlation.
-  let outer_has_source = stmt.from is Some(_)
+  // An outer FROM is what makes an outer reference possible at all: it is the row a correlated
+  // body reads, and the source the resolver enumerates distinct bindings from.
+  let outer : OuterScope? = match stmt.from {
+    Some(from) => Some({ from, })
+    None => None
+  }
   let items : Array[SelectItem] = []
   for item in stmt.items {
     items.push(
       match item {
         Star => Star
         StarExpr(spec~) =>
-          StarExpr(
-            spec=resolve_subqueries_in_star_spec(
-              db, spec, run, outer_has_source,
-            ),
-          )
+          StarExpr(spec=resolve_subqueries_in_star_spec(db, spec, run, outer))
         Item(expr~, as_name~) =>
-          Item(
-            expr=resolve_subquery_expr(db, expr, run, outer_has_source),
-            as_name~,
-          )
+          Item(expr=resolve_subquery_expr(db, expr, run, outer), as_name~)
       },
     )
   }
   let from = match stmt.from {
-    Some(source) =>
-      Some(resolve_subqueries_in_source(db, source, run, outer_has_source))
+    Some(source) => Some(resolve_subqueries_in_source(db, source, run))
     None => None
   }
   let where_ = match stmt.where_ {
-    Some(predicate) =>
-      Some(resolve_subquery_expr(db, predicate, run, outer_has_source))
+    Some(predicate) => Some(resolve_subquery_expr(db, predicate, run, outer))
     None => None
   }
   let having = match stmt.having {
-    Some(predicate) =>
-      Some(resolve_subquery_expr(db, predicate, run, outer_has_source))
+    Some(predicate) => Some(resolve_subquery_expr(db, predicate, run, outer))
     None => None
   }
   let group_by : Array[Expr] = []
   for group in stmt.group_by {
-    group_by.push(resolve_subquery_expr(db, group, run, outer_has_source))
+    group_by.push(resolve_subquery_expr(db, group, run, outer))
   }
   let order_by : Array[OrderKey] = []
   for key in stmt.order_by {
     order_by.push({
-      expr: resolve_subquery_expr(db, key.expr, run, outer_has_source),
+      expr: resolve_subquery_expr(db, key.expr, run, outer),
       descending: key.descending,
       nulls_first: key.nulls_first,
     })
   }
   let limit = match stmt.limit {
-    Some(expr) => Some(resolve_subquery_expr(db, expr, run, outer_has_source))
+    Some(expr) => Some(resolve_subquery_expr(db, expr, run, outer))
     None => None
   }
   let offset = match stmt.offset {
-    Some(expr) => Some(resolve_subquery_expr(db, expr, run, outer_has_source))
+    Some(expr) => Some(resolve_subquery_expr(db, expr, run, outer))
     None => None
   }
   // A set-operation operand is a separate body. The plan path plans it through the same
@@ -91,6 +84,12 @@ fn resolve_subqueries_in_select(
     from,
     where_,
     having,
+    // A scalar subquery in QUALIFY is folded exactly like one in WHERE or the select list: the
+    // predicate is part of this statement's scope.
+    qualify: match stmt.qualify {
+      Some(expr) => Some(resolve_subquery_expr(db, expr, run, outer))
+      None => None
+    },
     order_by,
     order_by_all: stmt.order_by_all,
     group_by,
@@ -112,7 +111,6 @@ fn resolve_subqueries_in_source(
   db : Database,
   source : FromSource,
   run : (SelectStmt) -> Relation raise EngineError,
-  outer_has_source : Bool,
 ) -> FromSource raise EngineError {
   match source {
     TableRef(..) => source
@@ -121,9 +119,7 @@ fn resolve_subqueries_in_source(
       for row in rows {
         let resolved_row : Array[Expr] = []
         for cell in row {
-          resolved_row.push(
-            resolve_subquery_expr(db, cell, run, outer_has_source),
-          )
+          resolved_row.push(resolve_subquery_expr(db, cell, run, None))
         }
         resolved_rows.push(resolved_row)
       }
@@ -135,15 +131,13 @@ fn resolve_subqueries_in_source(
       // subquery is resolved here and the function then receives an ordinary literal.
       let resolved_args : Array[Expr] = []
       for arg in args {
-        resolved_args.push(
-          resolve_subquery_expr(db, arg, run, outer_has_source),
-        )
+        resolved_args.push(resolve_subquery_expr(db, arg, run, None))
       }
       let resolved_named : Array[(String, Expr)] = []
       for entry in named {
         let (parameter, value) = entry
         resolved_named.push(
-          (parameter, resolve_subquery_expr(db, value, run, outer_has_source)),
+          (parameter, resolve_subquery_expr(db, value, run, None)),
         )
       }
       TableFnRef(
@@ -155,6 +149,9 @@ fn resolve_subqueries_in_source(
       )
     }
     SubqueryRef(..) => source
+    // A DESCRIBE source's body is a SELECT that its schema computation plans itself, so nothing
+    // here needs folding; the plan path resolves the body's own subqueries when it plans it.
+    DescribeRef(..) => source
     // The two recursive terms are separate SELECT bodies, and whoever executes them re-enters
     // that route's SELECT entry point -- which is where their own subqueries are resolved.
     RecursiveCteRef(..) => source
@@ -163,9 +160,7 @@ fn resolve_subqueries_in_source(
     CrossRef(items~) => {
       let resolved_items : Array[FromSource] = []
       for item in items {
-        resolved_items.push(
-          resolve_subqueries_in_source(db, item, run, outer_has_source),
-        )
+        resolved_items.push(resolve_subqueries_in_source(db, item, run))
       }
       CrossRef(items=resolved_items)
     }
@@ -173,8 +168,7 @@ fn resolve_subqueries_in_source(
       let resolved_clauses : Array[JoinClause] = []
       for clause in clauses {
         let condition = match clause.condition {
-          Some(expr) =>
-            Some(resolve_subquery_expr(db, expr, run, outer_has_source))
+          Some(expr) => Some(resolve_subquery_expr(db, expr, run, None))
           None => None
         }
         resolved_clauses.push({
@@ -182,16 +176,11 @@ fn resolve_subqueries_in_source(
           natural: clause.natural,
           using_columns: clause.using_columns,
           condition,
-          right: resolve_subqueries_in_source(
-            db,
-            clause.right,
-            run,
-            outer_has_source,
-          ),
+          right: resolve_subqueries_in_source(db, clause.right, run),
         })
       }
       JoinRef(
-        base=resolve_subqueries_in_source(db, base, run, outer_has_source),
+        base=resolve_subqueries_in_source(db, base, run),
         clauses=resolved_clauses,
       )
     }
@@ -204,14 +193,14 @@ fn resolve_subqueries_in_star_spec(
   db : Database,
   spec : StarSpec,
   run : (SelectStmt) -> Relation raise EngineError,
-  outer_has_source : Bool,
+  outer : OuterScope?,
 ) -> StarSpec raise EngineError {
   let filter = match spec.filter {
     Some(StarColumns(parameter~, predicate~)) =>
       Some(
         StarColumns(
           parameter~,
-          predicate=resolve_subquery_expr(db, predicate, run, outer_has_source),
+          predicate=resolve_subquery_expr(db, predicate, run, outer),
         ),
       )
     other => other
@@ -219,7 +208,7 @@ fn resolve_subqueries_in_star_spec(
   let replace : Array[(String, Expr)] = []
   for entry in spec.replace {
     let (name, expr) = entry
-    replace.push((name, resolve_subquery_expr(db, expr, run, outer_has_source)))
+    replace.push((name, resolve_subquery_expr(db, expr, run, outer)))
   }
   {
     qualifier: spec.qualifier,
@@ -240,32 +229,59 @@ fn resolve_subquery_expr(
   db : Database,
   expr : Expr,
   run : (SelectStmt) -> Relation raise EngineError,
-  outer_has_source : Bool,
+  outer : OuterScope?,
 ) -> Expr raise EngineError {
   let resolve = fn(inner : Expr) raise EngineError {
-    resolve_subquery_expr(db, inner, run, outer_has_source)
+    resolve_subquery_expr(db, inner, run, outer)
   }
   match expr {
     Literal(..) => expr
     Column(..) => expr
-    ScalarSubquery(text~) => {
-      let query = parse_subquery_body(db, text)
-      scalar_subquery_literal(db, run_subquery(query, run, outer_has_source))
-    }
-    // `x IN (SELECT ...)`: run the inner query ONCE and fold the column it returned into
-    // membership tests. A correlated body cannot be folded, and `run_subquery` is what names
-    // that refusal, so the two subquery forms share one correlation rule.
+    // `(SELECT ...)`: one value. An uncorrelated body is executed once and folds to a literal; a
+    // CORRELATED one keeps the named refusal, because this engine has not measured the per-row
+    // rule for the SCALAR form (the `IN` and `ARRAY` forms have one, see below).
+    ScalarSubquery(text~, ctes~) =>
+      resolve_subquery_value(
+        db,
+        text,
+        run,
+        outer,
+        kind="scalar subquery",
+        allow_correlation=false,
+        ctes~,
+        fold=fn(relation) raise EngineError {
+          let value = scalar_subquery_literal(db, relation)
+          (value, relation.types[0])
+        },
+      )
+    // `x IN (SELECT ...)`: the subquery's column as a SET, so the value is a membership test.
+    // Uncorrelated, the column is folded into `x = v1 OR x = v2 OR ...`; correlated, the body is
+    // evaluated once per distinct outer binding and the same fold is selected by that binding.
     InSubquery(expr~, text~, negated~) => {
       let left = resolve(expr)
-      let query = parse_subquery_body(db, text)
-      let relation = run_subquery(
-        query,
+      resolve_subquery_value(
+        db,
+        text,
         run,
-        outer_has_source,
+        outer,
         kind="IN (subquery)",
+        allow_correlation=true,
+        fold=fn(relation) raise EngineError {
+          (in_subquery_expr(left, relation, negated~), LogicalType::Boolean)
+        },
       )
-      in_subquery_expr(left, relation, negated~)
     }
+    // `ARRAY(SELECT ...)`: the subquery's single column as a LIST, in the body's row order.
+    ArraySubquery(text~) =>
+      resolve_subquery_value(
+        db,
+        text,
+        run,
+        outer,
+        kind="ARRAY(SELECT ...)",
+        allow_correlation=true,
+        fold=fn(relation) raise EngineError { array_subquery_expr(relation) },
+      )
     ExportState(expr~) => ExportState(expr=resolve(expr))
     Unary(op~, operand~) => Unary(op~, operand=resolve(operand))
     Binary(op~, left~, right~) =>
@@ -357,14 +373,22 @@ fn resolve_subquery_expr(
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
+      distinct~,
+      aggregate_order_by~,
       partition_by~,
       order_by~,
       frame~,
       offset~,
       default_value~,
+      window_ref~,
     ) => {
       let resolved_arg = match arg {
+        Some(inner) => Some(resolve(inner))
+        None => None
+      }
+      let resolved_extra = match extra {
         Some(inner) => Some(resolve(inner))
         None => None
       }
@@ -384,6 +408,14 @@ fn resolve_subquery_expr(
           nulls_first: key.nulls_first,
         })
       }
+      let resolved_aggregate_order : Array[OrderKey] = []
+      for key in aggregate_order_by {
+        resolved_aggregate_order.push({
+          expr: resolve(key.expr),
+          descending: key.descending,
+          nulls_first: key.nulls_first,
+        })
+      }
       let resolved_offset = match offset {
         Some(inner) => Some(resolve(inner))
         None => None
@@ -395,20 +427,22 @@ fn resolve_subquery_expr(
       Window(
         func~,
         arg=resolved_arg,
+        extra=resolved_extra,
         filter=resolved_filter,
+        distinct~,
+        aggregate_order_by=resolved_aggregate_order,
         partition_by=resolved_partition,
         order_by=resolved_order,
         frame~,
         offset=resolved_offset,
         default_value=resolved_default,
+        window_ref~,
       )
     }
     SequenceCall(..) => expr
     Lambda(params~, body~) => Lambda(params~, body=resolve(body))
     UnpackStar(spec~) =>
-      UnpackStar(
-        spec=resolve_subqueries_in_star_spec(db, spec, run, outer_has_source),
-      )
+      UnpackStar(spec=resolve_subqueries_in_star_spec(db, spec, run, outer))
   }
 }
 
@@ -422,6 +456,7 @@ fn resolve_subquery_expr(
 fn parse_subquery_body(
   db : Database,
   text : String,
+  ctes~ : Array[(String, Array[String], String)] = [],
 ) -> SelectStmt raise EngineError {
   match
     parse_sql_with(
@@ -430,6 +465,8 @@ fn parse_subquery_body(
       default_order_descending=db.default_order_descending,
       max_expression_depth=db.max_expression_depth,
       enum_types=db.enums,
+      alias_types=db.alias_types,
+      ctes~,
     ) {
     Ok(Select(query)) => query
     Ok(_) =>
@@ -441,48 +478,11 @@ fn parse_subquery_body(
 }
 
 ///|
-/// Execute a scalar subquery's body on the calling route.
-///
-/// An inner query that cannot be bound on its own may be referencing the outer query. DuckDB
-/// evaluates that form once per outer row; this engine resolves one value before binding, so it
-/// refuses the form BY NAME and carries the inner binder message, rather than reporting an
-/// unknown column for a name that does exist outside. The condition is narrow on purpose: the
-/// outer statement must have a FROM source (there is nothing to correlate with otherwise) and
-/// the inner binder must report exactly the unknown-column shape, so a genuine typo inside an
-/// independent subquery keeps its own binder error.
-fn run_subquery(
-  query : SelectStmt,
-  run : (SelectStmt) -> Relation raise EngineError,
-  outer_has_source : Bool,
-  kind~ : String = "scalar subquery",
-) -> Relation raise EngineError {
-  run(query) catch {
-    EngineError::Binder(message~) =>
-      if outer_has_source &&
-        message.contains("does not exist in the current scope") {
-        raise EngineError::NotSupported(
-          feature="correlated " + kind,
-          detail="DuckDB evaluates a subquery that reads the outer row once per row; " +
-            "this engine resolves one " +
-            kind +
-            " result before the outer statement is bound, " +
-            "so it cannot produce that value (the inner binder reported: " +
-            message +
-            ")",
-        )
-      } else {
-        raise EngineError::Binder(message~)
-      }
-    error => raise error
-  }
-}
-
-///|
 /// Fold `x IN (SELECT ...)` into a membership test over the rows the inner query returned.
 ///
-/// The subquery is executed ONCE here, before the outer statement is bound, so the fold is
-/// exact only for a body that does not read the outer row; `run_subquery` has already refused
-/// the correlated form by name before this runs.
+/// `relation` is the body's result for ONE binding of the outer row: the single execution of an
+/// uncorrelated body, or one execution per distinct binding of a correlated one, in which case
+/// the resolver selects among the folds by matching that binding.
 ///
 /// The rules, all of them SQL's rather than this engine's inventions:
 ///

@@ -24,7 +24,10 @@ pub(all) struct Parser {
   /// only names that evaluation strategy. A CTE that could observe its own evaluation count (a
   /// sequence, a volatile function) is not accepted anywhere in the language this engine
   /// implements, so there is nothing for the substitution to change.
-  ctes : Array[(String, SelectStmt, Array[String])]
+  /// The visible CTE list, innermost last. Each entry also carries the CTE body's SOURCE TEXT
+  /// when that body can be re-parsed on its own; `None` marks a `WITH RECURSIVE` body, whose
+  /// self-reference is only recognised inside the recursive scope.
+  ctes : Array[(String, SelectStmt, Array[String], String?)]
   /// How many FROM items were resolved as a CTE so far.
   ///
   /// A scalar subquery is recorded as its own source TEXT and re-parsed by the resolver, where
@@ -70,11 +73,22 @@ pub(all) struct Parser {
   /// The count is how the CTE parser decides whether the body it just parsed is recursive at
   /// all: `WITH RECURSIVE x AS (SELECT 1)` is legal and simply not recursive.
   mut recursive_refs : Int32
+  /// How many `OVER <name>` references have been written so far.
+  ///
+  /// The select body's named-window substitution is a second walk of the select list, and a body
+  /// that names no window does not need it. Keeping the count is what lets that walk be SKIPPED
+  /// instead of run over every tree, which also keeps its recursion away from a tree that is deep
+  /// but has nothing to substitute.
+  mut window_refs : Int32
   /// ENUM types visible to this parse, from the session's catalogue.
   ///
   /// A type name is resolved while the type is PARSED, before the executor runs, so the catalogue
   /// has to be visible here. The list is the session's, in creation order.
   enum_types : Array[EnumType]
+  /// ALIAS types (`CREATE TYPE <name> AS <non-ENUM type>`) visible to this parse. Resolved the
+  /// same way and at the same time as `enum_types`: a cast to an alias is its base type's cast,
+  /// so the parser substitutes the base type and no alias type reaches the binder or executor.
+  alias_types : Array[AliasType]
 }
 
 ///|
@@ -85,6 +99,7 @@ fn Parser::new(
   default_order_descending~ : Bool = false,
   max_expression_depth~ : Int32 = 1000,
   enum_types~ : Array[EnumType] = [],
+  alias_types~ : Array[AliasType] = [],
 ) -> Parser {
   {
     tokens,
@@ -100,7 +115,9 @@ fn Parser::new(
     chars,
     recursive_scope: [],
     recursive_refs: 0,
+    window_refs: 0,
     enum_types,
+    alias_types,
   }
 }
 
@@ -251,12 +268,30 @@ fn is_reserved_word(word : String) -> Bool {
     | "except"
     | "join"
     | "on"
-    | "values"
+    // USING is a join/clause keyword in DuckDB: without it, `FROM a JOIN b USING (h)` parsed
+    // USING as b's table alias and reported the column list as trailing input.
+    | "using"
+    // VALUES is a statement keyword, but DuckDB still uses it as a plain identifier: measured
+    // on 2.0.1, `SELECT 1 AS values`, `SELECT 1 values`, `SELECT values` (a Binder error about
+    // the missing column, not a syntax error) and `SELECT list_mode(values)` all accept it, and
+    // `{'values': 1}` names a struct field. Reserving it rejected the corpus's
+    // `FROM (VALUES (...)) t(values)` when the column was then read.
     | "into"
     | "create"
     | "drop"
     | "insert"
     | "table"
+    // WINDOW is a clause keyword in DuckDB: it opens the trailing `WINDOW w AS (...)` clause
+    // (measured on 2.0.1, `SELECT 1 window` is a syntax error there, while `SELECT 1 AS window`
+    // is accepted). Without the reservation the table-alias parser would eat `WINDOW` as an
+    // alias and the clause could never be reached.
+    | "window"
+    // QUALIFY is a clause keyword in DuckDB, but the alias position must still take it after
+    // AS (`SELECT 1 AS qualify` is valid there), exactly like WINDOW above. Reserving it is
+    // what lets the SELECT-body parser SEE the clause: without the reservation the alias parser
+    // ate it (`SELECT 1 QUALIFY true` parsed QUALIFY as the item's alias and then reported
+    // `true` as trailing input).
+    | "qualify"
     | "cast" => true
     _ => false
   }
@@ -278,6 +313,13 @@ pub fn parse_sql_with(
   default_order_descending~ : Bool = false,
   max_expression_depth~ : Int32 = 1000,
   enum_types~ : Array[EnumType] = [],
+  alias_types~ : Array[AliasType] = [],
+  /// A scalar subquery body is recorded as source TEXT and re-parsed by the resolver, which
+  /// runs where the enclosing statement's `WITH` names are out of scope. The resolver passes
+  /// the scope it carried on the subquery node here: each definition is parsed in order (so a
+  /// body that names an earlier definition still resolves) and registered before the body
+  /// itself is parsed.
+  ctes~ : Array[(String, Array[String], String)] = [],
 ) -> Result[Statement, EngineError] {
   let tokens = match tokenize(sql) {
     Ok(t) => t
@@ -294,7 +336,36 @@ pub fn parse_sql_with(
     default_order_descending~,
     max_expression_depth~,
     enum_types~,
+    alias_types~,
   )
+  // A carried definition is a separate text, so it is parsed by a NESTED `parse_sql_with` call
+  // (its own token stream and offsets), with the definitions before it already in scope. Its
+  // parsed body is then registered on THIS parser, where the subquery body itself is parsed.
+  let preceding : Array[(String, Array[String], String)] = []
+  for entry in ctes {
+    let (name, columns, body_text) = entry
+    let body = match
+      parse_sql_with(
+        body_text,
+        regex_full,
+        default_order_descending~,
+        max_expression_depth~,
+        enum_types~,
+        alias_types~,
+        ctes=preceding,
+      ) {
+      Ok(Select(query)) => query
+      Ok(_) =>
+        return Err(
+          EngineError::Internal(
+            message="a carried CTE definition parsed as something other than a SELECT",
+          ),
+        )
+      Err(error) => return Err(error)
+    }
+    parser.ctes.push((name, body, columns, Some(body_text)))
+    preceding.push(entry)
+  }
   let statement = parse_statement(parser)
   // Tolerate one trailing semicolon, then demand end of input.
   let semicolon = parser.eat_kind(Semicolon)
@@ -303,15 +374,15 @@ pub fn parse_sql_with(
     None =>
       if !parser.at_eof() {
         if semicolon {
-          // A second statement after the terminator. DuckDB runs every statement in the string
-          // and returns the last result; this engine executes one statement per call. That is a
-          // statement FORM it does not implement, not a malformed statement, so it is refused
-          // by name: leaving it as a parse error would let a `statement error` step pass on a
-          // command DuckDB accepts.
+          // A second statement after the terminator. `Database::execute` splits a
+          // semicolon-separated list and runs each statement (see `batch.mbt`), so the parser is
+          // only ever handed ONE statement. A caller that hands this single-statement entry a
+          // list is refused by name: leaving it as a parse error would let a `statement error`
+          // step pass on a command DuckDB accepts.
           Err(
             EngineError::NotSupported(
               feature="multiple statements in one command",
-              detail="a SQL string holds exactly one statement here; DuckDB executes every statement in the string and returns the last result, which this API cannot express",
+              detail="this entry point parses exactly one statement; Database::execute splits a semicolon-separated list and runs each statement in order",
             ),
           )
         } else {
@@ -442,7 +513,6 @@ fn unimplemented_statement_form(word : String) -> String? {
     "attach" | "detach" => Some("statement: ATTACH/DETACH")
     "explain" => Some("statement: EXPLAIN")
     "checkpoint" => Some("statement: CHECKPOINT")
-    "alter" => Some("statement: ALTER TABLE")
     "describe" | "summarize" => Some("statement: DESCRIBE")
     "show" => Some("statement: SHOW")
     "vacuum" => Some("statement: VACUUM")
@@ -461,6 +531,7 @@ fn values_as_select(p : Parser) -> SelectStmt {
     from: Some(ValuesRef(rows~, as_name=None, column_names=[])),
     where_: None,
     having: None,
+    qualify: None,
     order_by: [],
     order_by_all: None,
     group_by: [],
@@ -542,6 +613,10 @@ fn parse_with_body(p : Parser, recursive : Bool) -> SelectStmt {
       ignore(p.eat_keyword("materialized"))
     }
     p.expect_kind(LParen, "(")
+    // The body's source text is recorded now so a scalar subquery written inside this CTE (or
+    // in a later one) can re-register the SAME definition when its own body text is re-parsed
+    // by the resolver. Slicing works here because token offsets index `p.chars`.
+    let body_start = p.peek().offset
     let refs_before = p.recursive_refs
     if recursive {
       p.recursive_scope.push(name)
@@ -550,6 +625,9 @@ fn parse_with_body(p : Parser, recursive : Bool) -> SelectStmt {
     if recursive {
       ignore(p.recursive_scope.pop())
     }
+    // The RParen token's offset is the end of the body text; it must be read before the
+    // parenthesis is consumed.
+    let body_end = p.peek().offset
     p.expect_kind(RParen, ")")
     // A body that referenced ITS OWN name is the recursive form and is stored as a fixpoint
     // definition. The reference site still substitutes the CTE into the FROM clause, so the
@@ -558,7 +636,12 @@ fn parse_with_body(p : Parser, recursive : Bool) -> SelectStmt {
       match recursive_cte_terms(body) {
         Some((seed, step, all)) =>
           p.ctes.push(
-            (name, recursive_cte_body(name, columns, seed, step, all), columns),
+            (
+              name,
+              recursive_cte_body(name, columns, seed, step, all),
+              columns,
+              None,
+            ),
           )
         None =>
           p.fail(
@@ -569,7 +652,8 @@ fn parse_with_body(p : Parser, recursive : Bool) -> SelectStmt {
           )
       }
     } else {
-      p.ctes.push((name, body, columns))
+      let body_text = slice_chars(p.chars, body_start, body_end)
+      p.ctes.push((name, body, columns, Some(body_text)))
     }
     if !p.eat_kind(Comma) {
       break
@@ -624,6 +708,7 @@ fn recursive_cte_terms(body : SelectStmt) -> (SelectStmt, SelectStmt, Bool)? {
     from: body.from,
     where_: body.where_,
     having: body.having,
+    qualify: body.qualify,
     order_by: [],
     order_by_all: None,
     group_by: body.group_by,
@@ -658,6 +743,7 @@ fn recursive_cte_body(
     ),
     where_: None,
     having: None,
+    qualify: None,
     order_by: [],
     order_by_all: None,
     group_by: [],
@@ -678,6 +764,7 @@ fn empty_select() -> SelectStmt {
     from: None,
     where_: None,
     having: None,
+    qualify: None,
     order_by: [],
     order_by_all: None,
     group_by: [],
@@ -734,6 +821,8 @@ fn parse_statement(p : Parser) -> Statement {
     parse_update(p)
   } else if p.at_keyword("delete") {
     parse_delete(p)
+  } else if p.at_keyword("alter") {
+    parse_alter_table(p)
   } else if p.at_keyword("from") {
     // A FROM-first query. The form is a SELECT with its source written first, so it produces the
     // same AST; refusing it used to hide four corpus steps behind a statement-form refusal.
@@ -780,9 +869,73 @@ fn parse_statement(p : Parser) -> Statement {
 fn parse_select_term(p : Parser) -> SelectStmt {
   if p.at_keyword("from") {
     parse_from_first_select(p)
+  } else if p.at_kind(LParen) {
+    parse_parenthesised_query(p)
   } else {
     parse_select_core(p)
   }
+}
+
+///|
+/// A parenthesised query operand: `( SELECT ... )`, `( VALUES ... )` or a nested
+/// parenthesisation of either, optionally followed by that operand's own set operations.
+///
+/// The inner expression is parsed as a whole query, so `(a Union b) INTERSECT c` keeps the
+/// grouping the parentheses write: the outer expression continues from the returned body and
+/// folds its own set operations AFTER the body's, which is the left-to-right order the plan
+/// uses. A tail on the operand itself -- its own ORDER BY / LIMIT / OFFSET -- cannot be kept in
+/// the flat `SelectStmt` representation, where those clauses belong to the whole expression, so
+/// that shape is refused by name rather than silently re-associated.
+fn parse_parenthesised_query(p : Parser) -> SelectStmt {
+  ignore(p.bump())
+  let query = parse_query(p)
+  p.expect_kind(RParen, ")")
+  if !p.failed() &&
+    (
+      query.order_by.length() > 0 ||
+      query.order_by_all is Some(_) ||
+      query.limit is Some(_) ||
+      query.offset is Some(_)
+    ) {
+    p.fail(
+      EngineError::NotSupported(
+        feature="parenthesised query operand with its own ORDER BY/LIMIT",
+        detail="ORDER BY/LIMIT/OFFSET written inside a set-operation operand apply to that operand alone; this engine's SelectStmt keeps them for the whole expression, so the grouping cannot be represented",
+      ),
+    )
+  }
+  query
+}
+
+///|
+/// The optional `QUALIFY` clause, whose predicate filters the WINDOW stage's rows.
+///
+/// Parsed as data here; WHERE it filters is the planner's business (above the window operator,
+/// below DISTINCT/ORDER BY/LIMIT), because that is where the window output exists. Two
+/// decisions belong at parse time:
+///
+/// - an UNNEST inside QUALIFY is DuckDB's Binder error "UNNEST not supported here" (measured on
+///   2.0.1), which does not depend on the filter's implementation, so it keeps its own answer;
+/// - the predicate is parsed even though the planner may later refuse the SHAPE (a grouped or
+///   UNNEST select list), so a parse failure inside it -- a max-expression-depth violation, for
+///   example -- surfaces as the parse failure rather than being hidden by a later refusal.
+///
+/// `SELECT 1 AS qualify` stays valid because the alias position after AS does not consult the
+/// reserved-word list.
+fn parse_qualify_clause(p : Parser) -> Expr? {
+  if p.failed() || !p.at_keyword("qualify") {
+    return None
+  }
+  ignore(p.bump())
+  let predicate = parse_expr(p)
+  if p.failed() {
+    return None
+  }
+  if contains_unnest(predicate) {
+    p.fail(EngineError::Binder(message="UNNEST not supported here"))
+    return None
+  }
+  Some(predicate)
 }
 
 ///|
@@ -812,12 +965,24 @@ fn parse_from_first_select(p : Parser) -> SelectStmt {
   let where_ = if p.eat_keyword("where") { Some(parse_expr(p)) } else { None }
   let (group_by, group_by_all) = parse_group_by(p)
   let having = if p.eat_keyword("having") { Some(parse_expr(p)) } else { None }
+  // `WINDOW w AS (...)` closes the body: it is read here, after every clause that can hold the
+  // `OVER w` references it defines, and its definitions are substituted into the select list
+  // before the body is returned.
+  let windows = parse_window_clause(p)
+  let items = if p.window_refs > 0 {
+    resolve_named_windows_in_select(p, items, windows)
+  } else {
+    items
+  }
+  // QUALIFY closes the body after WINDOW, the position DuckDB's grammar gives it.
+  let qualify = parse_qualify_clause(p)
   {
     distinct,
     items,
     from: Some(from),
     where_,
     having,
+    qualify,
     order_by: [],
     order_by_all: None,
     group_by,
@@ -840,7 +1005,11 @@ fn parse_select(p : Parser) -> SelectStmt {
   // carries that without a second set-operation path: the flat list below is the UNION/EXCEPT
   // level, and an operand that is itself an INTERSECT chain arrives as a SelectStmt whose own
   // `set_ops` hold it, which the planner folds recursively.
-  let set_ops : Array[SetOp] = []
+  //
+  // A PARENTHESISED first operand arrives with its own operations already, and because the
+  // parentheses group it, those operations run FIRST: the flat list is folded left to right, so
+  // they start the list and the operations written after the closing parenthesis are appended.
+  let set_ops : Array[SetOp] = body.set_ops
   // The INTERSECT chain attached to the FIRST operand: `a INTERSECT b UNION c` is
   // `(a INTERSECT b) UNION c`, so those terms go into the same flat list first.
   while !p.failed() && p.at_keyword("intersect") {
@@ -906,6 +1075,7 @@ fn parse_select(p : Parser) -> SelectStmt {
     from: body.from,
     where_: body.where_,
     having: body.having,
+    qualify: body.qualify,
     order_by,
     order_by_all,
     group_by: body.group_by,
@@ -998,13 +1168,16 @@ fn parse_intersect_kind(p : Parser) -> SetOpKind {
 /// becomes a nested SelectStmt so the flat outer list does not lose the grouping.
 fn parse_intersect_chain(p : Parser) -> SelectStmt {
   let first = parse_select_term(p)
-  let ops : Array[SetOp] = []
+  // A parenthesised first operand may already carry its own operations; those run before the
+  // INTERSECT written after the parenthesis, so they stay at the front of the flat list.
+  let ops : Array[SetOp] = first.set_ops
+  let base = ops.length()
   while !p.failed() && p.at_keyword("intersect") {
     let kind = parse_intersect_kind(p)
     let right = parse_select_term(p)
     ops.push({ kind, query: right, })
   }
-  if ops.length() == 0 {
+  if ops.length() == base {
     first
   } else {
     {
@@ -1013,6 +1186,7 @@ fn parse_intersect_chain(p : Parser) -> SelectStmt {
       from: first.from,
       where_: first.where_,
       having: first.having,
+      qualify: first.qualify,
       order_by: [],
       order_by_all: None,
       group_by: first.group_by,
@@ -1049,12 +1223,24 @@ fn parse_select_core(p : Parser) -> SelectStmt {
   // and its scope is the grouped relation; the planner applies it above the aggregate and
   // `GROUP BY ALL` adds the columns it names to the inferred grouping set.
   let having = if p.eat_keyword("having") { Some(parse_expr(p)) } else { None }
+  // `WINDOW w AS (...)` closes the body: it is read here, after every clause that can hold the
+  // `OVER w` references it defines, and its definitions are substituted into the select list
+  // before the body is returned.
+  let windows = parse_window_clause(p)
+  let items = if p.window_refs > 0 {
+    resolve_named_windows_in_select(p, items, windows)
+  } else {
+    items
+  }
+  // QUALIFY closes the body after WINDOW, the position DuckDB's grammar gives it.
+  let qualify = parse_qualify_clause(p)
   {
     distinct,
     items,
     from,
     where_,
     having,
+    qualify,
     order_by: [],
     order_by_all: None,
     group_by,
@@ -1082,6 +1268,438 @@ fn parse_group_by(p : Parser) -> (Array[Expr], Bool) {
     return ([], true)
   }
   (parse_expr_list(p), false)
+}
+
+///|
+/// One `WINDOW <name> AS (<spec>)` definition, resolved against the definitions written before
+/// it: its clauses are the definition's own, with the copied base's filled in.
+///
+/// It is not part of the AST because it has no meaning of its own. A named window is a NAMING
+/// device -- every `OVER <name>` is exactly the clauses it abbreviates -- so the parser
+/// substitutes the clauses into each call and the statement that comes out of the parser is the
+/// one the writer would have got by writing them out. Nothing downstream can then disagree
+/// about what a name meant.
+priv struct ResolvedWindow {
+  name : String
+  partition_by : Array[Expr]
+  order_by : Array[OrderKey]
+  frame : WindowFrame?
+}
+
+///|
+/// The definition `name` refers to, matched case-insensitively as DuckDB matches window names
+/// (`OVER W` names `w`, measured on 2.0.1).
+fn find_resolved_window(
+  defs : Array[ResolvedWindow],
+  name : String,
+) -> ResolvedWindow? {
+  let lower = name.to_lower()
+  for def in defs {
+    if def.name.to_lower() == lower {
+      return Some(def)
+    }
+  }
+  None
+}
+
+///|
+/// Resolve a COPY of a named window: the written clauses on top of the base's.
+///
+/// DuckDB's copying rules, measured on 2.0.1 and enforced as Parser errors here:
+/// - a base that carries a frame clause cannot be copied at all, even by `(w)` with nothing
+///   written after the name;
+/// - a base's PARTITION BY and ORDER BY cannot be overridden;
+/// - a clause the base does not have may be added, which is why `WINDOW w AS (PARTITION BY k),
+///   w2 AS (w ORDER BY i)` works.
+fn copy_window_clauses(
+  p : Parser,
+  base : ResolvedWindow,
+  partition_by : Array[Expr],
+  order_by : Array[OrderKey],
+  frame : WindowFrame?,
+  offset : Int32,
+) -> (Array[Expr], Array[OrderKey], WindowFrame?) {
+  if p.failed() {
+    return (partition_by, order_by, frame)
+  }
+  match base.frame {
+    Some(_) => {
+      p.fail(
+        EngineError::parse_at(
+          "cannot copy window \"" +
+          base.name +
+          "\" because it has a frame clause",
+          offset,
+        ),
+      )
+      return (partition_by, order_by, frame)
+    }
+    None => ()
+  }
+  if partition_by.length() > 0 && base.partition_by.length() > 0 {
+    p.fail(
+      EngineError::parse_at(
+        "Cannot override PARTITION BY clause of window \"" + base.name + "\"",
+        offset,
+      ),
+    )
+    return (partition_by, order_by, frame)
+  }
+  if order_by.length() > 0 && base.order_by.length() > 0 {
+    p.fail(
+      EngineError::parse_at(
+        "Cannot override ORDER BY clause of window \"" + base.name + "\"",
+        offset,
+      ),
+    )
+    return (partition_by, order_by, frame)
+  }
+  (
+    if partition_by.length() > 0 {
+      partition_by
+    } else {
+      base.partition_by
+    },
+    if order_by.length() > 0 {
+      order_by
+    } else {
+      base.order_by
+    },
+    match frame {
+      Some(_) => frame
+      None => base.frame
+    },
+  )
+}
+
+///|
+/// Parse the trailing `WINDOW <name> AS (<spec>) [, <name> AS (<spec>)]...` of a select body,
+/// resolving each definition against the ones written before it.
+///
+/// The clause may appear on its own (a query may define a window it never uses: measured on
+/// 2.0.1, `SELECT 1 ... WINDOW w AS (ORDER BY v)` is accepted), and it may only name a base that
+/// is already defined -- a forward reference is `window "w" does not exist` there, and a
+/// repeated name is `window "w" is already defined`.
+fn parse_window_clause(p : Parser) -> Array[ResolvedWindow] {
+  let defs : Array[ResolvedWindow] = []
+  if p.failed() || !p.eat_keyword("window") {
+    return defs
+  }
+  while !p.failed() {
+    let token = p.peek()
+    let name = match token.kind {
+      Ident(text) => {
+        ignore(p.bump())
+        text
+      }
+      _ => {
+        p.fail(EngineError::parse_at("expected a window name", token.offset))
+        return defs
+      }
+    }
+    match find_resolved_window(defs, name) {
+      Some(_) => {
+        p.fail(
+          EngineError::parse_at(
+            "window \"" + name + "\" is already defined",
+            token.offset,
+          ),
+        )
+        return defs
+      }
+      None => ()
+    }
+    p.expect_keyword("as")
+    p.expect_kind(LParen, "(")
+    let base = parse_window_base(p)
+    let (partition_by, order_by, frame) = parse_window_spec_body(p)
+    p.expect_kind(RParen, ")")
+    if p.failed() {
+      return defs
+    }
+    let (final_partition, final_order, final_frame) = match base {
+      None => (partition_by, order_by, frame)
+      Some(base_ref) =>
+        match find_resolved_window(defs, base_ref.name) {
+          None => {
+            p.fail(
+              EngineError::parse_at(
+                "window \"" + base_ref.name + "\" does not exist",
+                base_ref.offset,
+              ),
+            )
+            return defs
+          }
+          Some(base_def) =>
+            copy_window_clauses(
+              p,
+              base_def,
+              partition_by,
+              order_by,
+              frame,
+              base_ref.offset,
+            )
+        }
+    }
+    if p.failed() {
+      return defs
+    }
+    defs.push({
+      name,
+      partition_by: final_partition,
+      order_by: final_order,
+      frame: final_frame,
+    })
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  defs
+}
+
+///|
+/// Substitute every `OVER <name>` in the select list with the clauses of the `WINDOW` clause
+/// entry it names.
+///
+/// The WINDOW clause is parsed AFTER the select list, which is why the references were carried
+/// as data; this pass is the one place that turns them into ordinary window clauses. Its scope
+/// is the select list ALONE, which is DuckDB's scope too (measured on 2.0.1: a named window
+/// written in ORDER BY is `window "w" does not exist`, and a window inside a nested SELECT
+/// cannot see the outer clause). A reference that reaches WHERE, GROUP BY, ORDER BY or a
+/// nested query therefore stays unresolved, and the binder refuses it by name rather than
+/// computing it as an empty window.
+fn resolve_named_windows_in_select(
+  p : Parser,
+  items : Array[SelectItem],
+  defs : Array[ResolvedWindow],
+) -> Array[SelectItem] {
+  if p.failed() {
+    return items
+  }
+  items.map(fn(item) {
+    match item {
+      Star | StarExpr(..) => item
+      Item(expr~, as_name~) =>
+        Item(expr=resolve_named_windows_expr(p, expr, defs), as_name~)
+    }
+  })
+}
+
+///|
+/// Substitute named windows inside one select-list expression.
+///
+/// The walk covers every expression that can HOLD a window call inside a select item, so a
+/// reference cannot survive because it was written inside a CASE, a call argument or an ORDER BY
+/// key of an aggregate. The scopes a window call cannot cross are leaves, exactly as in
+/// `lift_window_expr`: a scalar or `IN` subquery is a separate query (which resolved its own
+/// WINDOW clause when it was parsed), and a lambda body is refused wholesale elsewhere.
+fn resolve_named_windows_expr(
+  p : Parser,
+  expr : Expr,
+  defs : Array[ResolvedWindow],
+) -> Expr {
+  match expr {
+    ScalarSubquery(..) => expr
+    InSubquery(..) => expr
+    ArraySubquery(..) => expr
+    UnpackStar(..) => expr
+    Lambda(..) => expr
+    Unary(op~, operand~) =>
+      Unary(op~, operand=resolve_named_windows_expr(p, operand, defs))
+    Binary(op~, left~, right~) =>
+      Binary(
+        op~,
+        left=resolve_named_windows_expr(p, left, defs),
+        right=resolve_named_windows_expr(p, right, defs),
+      )
+    Cast(expr~, target~) =>
+      Cast(expr=resolve_named_windows_expr(p, expr, defs), target~)
+    TryCast(expr~, target~) =>
+      TryCast(expr=resolve_named_windows_expr(p, expr, defs), target~)
+    IsNull(expr~, negated~) =>
+      IsNull(expr=resolve_named_windows_expr(p, expr, defs), negated~)
+    IsDistinct(expr~, other~, negated~) =>
+      IsDistinct(
+        expr=resolve_named_windows_expr(p, expr, defs),
+        other=resolve_named_windows_expr(p, other, defs),
+        negated~,
+      )
+    Call(name~, args~, named~) =>
+      Call(
+        name~,
+        args=args.map(fn(a) { resolve_named_windows_expr(p, a, defs) }),
+        named=named.map(fn(entry) {
+          let (field_name, value) = entry
+          (field_name, resolve_named_windows_expr(p, value, defs))
+        }),
+      )
+    Case(conditions~, results~, else_~) => {
+      let resolved_else = match else_ {
+        Some(value) => Some(resolve_named_windows_expr(p, value, defs))
+        None => None
+      }
+      Case(
+        conditions=conditions.map(fn(c) {
+          resolve_named_windows_expr(p, c, defs)
+        }),
+        results=results.map(fn(r) { resolve_named_windows_expr(p, r, defs) }),
+        else_=resolved_else,
+      )
+    }
+    ListLiteral(elements~) =>
+      ListLiteral(
+        elements=elements.map(fn(e) { resolve_named_windows_expr(p, e, defs) }),
+      )
+    StructLiteral(fields~) =>
+      StructLiteral(
+        fields=fields.map(fn(field) {
+          let (name, value) = field
+          (name, resolve_named_windows_expr(p, value, defs))
+        }),
+      )
+    FieldAccess(expr~, field~) =>
+      FieldAccess(expr=resolve_named_windows_expr(p, expr, defs), field~)
+    Unnest(operand~, recursive~, max_depth~) =>
+      Unnest(
+        operand=resolve_named_windows_expr(p, operand, defs),
+        recursive~,
+        max_depth~,
+      )
+    Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) => {
+      let resolved_arg = match arg {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_extra = match extra {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_filter = match filter {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_order : Array[OrderKey] = []
+      for key in order_by {
+        resolved_order.push({
+          expr: resolve_named_windows_expr(p, key.expr, defs),
+          descending: key.descending,
+          nulls_first: key.nulls_first,
+        })
+      }
+      Aggregate(
+        func~,
+        arg=resolved_arg,
+        extra=resolved_extra,
+        distinct~,
+        filter=resolved_filter,
+        order_by=resolved_order,
+      )
+    }
+    ExportState(expr~) =>
+      ExportState(expr=resolve_named_windows_expr(p, expr, defs))
+    Window(
+      func~,
+      arg~,
+      extra~,
+      filter~,
+      distinct~,
+      aggregate_order_by~,
+      partition_by~,
+      order_by~,
+      frame~,
+      offset~,
+      default_value~,
+      window_ref~,
+    ) => {
+      let resolved_arg = match arg {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_extra = match extra {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_filter = match filter {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_offset = match offset {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_default = match default_value {
+        Some(inner) => Some(resolve_named_windows_expr(p, inner, defs))
+        None => None
+      }
+      let resolved_partition : Array[Expr] = []
+      for inner in partition_by {
+        resolved_partition.push(resolve_named_windows_expr(p, inner, defs))
+      }
+      let resolved_order : Array[OrderKey] = []
+      for key in order_by {
+        resolved_order.push({
+          expr: resolve_named_windows_expr(p, key.expr, defs),
+          descending: key.descending,
+          nulls_first: key.nulls_first,
+        })
+      }
+      let resolved_aggregate_order : Array[OrderKey] = []
+      for key in aggregate_order_by {
+        resolved_aggregate_order.push({
+          expr: resolve_named_windows_expr(p, key.expr, defs),
+          descending: key.descending,
+          nulls_first: key.nulls_first,
+        })
+      }
+      // The reference itself, if any, becomes the clauses it names. A bare `OVER w` takes the
+      // definition as written; `OVER (w ...)` is a COPY and goes through the copying rules,
+      // which is why the same resolution answers `cannot copy window "w" because it has a
+      // frame clause` for one spelling and a value for the other.
+      let (final_partition, final_order, final_frame) = match window_ref {
+        None => (resolved_partition, resolved_order, frame)
+        Some(named) =>
+          match find_resolved_window(defs, named.name) {
+            None => {
+              p.fail(
+                EngineError::parse_at(
+                  "window \"" + named.name + "\" does not exist",
+                  named.offset,
+                ),
+              )
+              (resolved_partition, resolved_order, frame)
+            }
+            Some(def) =>
+              if named.copy {
+                copy_window_clauses(
+                  p,
+                  def,
+                  resolved_partition,
+                  resolved_order,
+                  frame,
+                  named.offset,
+                )
+              } else {
+                (def.partition_by, def.order_by, def.frame)
+              }
+          }
+      }
+      Window(
+        func~,
+        arg=resolved_arg,
+        extra=resolved_extra,
+        filter=resolved_filter,
+        distinct~,
+        aggregate_order_by=resolved_aggregate_order,
+        partition_by=final_partition,
+        order_by=final_order,
+        frame=final_frame,
+        offset=resolved_offset,
+        default_value=resolved_default,
+        window_ref=None,
+      )
+    }
+    Literal(..) | Column(..) | SequenceCall(..) => expr
+  }
 }
 
 ///|
@@ -1124,6 +1742,16 @@ fn parse_select_item(p : Parser) -> SelectItem {
       return parse_star_modifiers(p, Some(qualifier))
     }
     _ => ()
+  }
+  // `regexp_matches(*, 'pattern')` / `regexp_full_match(*, 'pattern')`: DuckDB's
+  // star-expression-as-first-function-argument form. It selects the columns whose NAME the
+  // function matches, exactly like `* ~ pattern` / `* SIMILAR TO pattern`, and yields the
+  // selected columns' values. Only these two functions accept a star there in DuckDB (every
+  // other `f(*)` is a binder error), so the shape is recognised by name rather than expanded
+  // generically.
+  match parse_regexp_star_item(p) {
+    Some(item) => return item
+    None => ()
   }
   // `label: expr` names the output column, which DuckDB accepts in a select list. Measured on
   // 2.0.1: `SELECT A:'a' || 'b'` is ONE column named A with the value 'ab', so the label
@@ -1281,6 +1909,26 @@ fn parse_from(p : Parser) -> FromSource {
 /// to reconstruct from nesting.
 fn parse_join_chain(p : Parser) -> FromSource {
   let base = parse_from_item(p)
+  // `USING SAMPLE ...` is DuckDB's table-sampling clause. It is refused by name here, before
+  // the join loop, because the generic FROM-item path would otherwise reach the enclosing
+  // `)` with the clause still unread and report `expected )` -- a parse bucket that hid a
+  // real, measured gap. The sampling result is a function of DuckDB's PRNG and reservoir
+  // layout (the corpus file pins values after `setseed(0.42)` and says itself that they
+  // depend on the vector size), so answering with a different generator would answer a
+  // different question rather than an approximate one.
+  if !p.failed() &&
+    p.at_keyword("using") &&
+    (match p.peek_at(1).kind {
+      Ident(word) => word.to_lower() == "sample"
+      _ => false
+    }) {
+    p.fail(
+      EngineError::NotSupported(
+        feature="USING SAMPLE",
+        detail="a sample is a function of DuckDB's random generator and of its reservoir layout (the upstream file pins values after `setseed(0.42)` and states that they depend on the vector size); this engine has no compatible PRNG, so returning any sample would answer a different question",
+      ),
+    )
+  }
   let clauses : Array[JoinClause] = []
   while !p.failed() && p.at_join_start() {
     clauses.push(parse_join_clause(p))
@@ -1420,12 +2068,14 @@ fn Parser::skip_create_modifiers(self : Parser) -> Int32? {
 }
 
 ///|
-/// `CREATE [OR REPLACE] TYPE <name> AS ENUM (...)`, and the by-name refusal of every other
-/// user-defined type form.
+/// `CREATE [OR REPLACE] TYPE <name> AS ENUM (...)` and `CREATE [OR REPLACE] TYPE <name> AS
+/// <non-ENUM type>` (DuckDB's ALIAS type), plus the by-name refusal of `CREATE DOMAIN`.
 ///
-/// `CREATE TYPE ... AS INTEGER` is DuckDB's alias/DISTINCT type (its casts have their own
-/// rules) and `CREATE DOMAIN` adds constraints; neither is modelled, so both are refused by
-/// name rather than creating a type whose casts would be guessed.
+/// An alias is its base type: the oracle reports the base type from `typeof` and casts to the
+/// alias with the base type's rules, so the base is resolved here and the executor records the
+/// name for name resolution. `CREATE DOMAIN` adds constraints and its own cast rules, which are
+/// not modelled, so it stays refused rather than created as an alias that would answer
+/// differently.
 fn parse_create_type(p : Parser, is_domain : Bool) -> Statement {
   p.expect_keyword("create")
   let mut or_replace = false
@@ -1462,13 +2112,11 @@ fn parse_create_type(p : Parser, is_domain : Bool) -> Statement {
     return CreateEnum(name~, labels=[], or_replace~)
   }
   if !p.at_keyword("enum") {
-    p.fail(
-      EngineError::NotSupported(
-        feature="CREATE TYPE ... AS <non-ENUM> (user-defined alias types)",
-        detail="DuckDB's non-ENUM CREATE TYPE builds an alias/DISTINCT type with its own cast rules; this engine implements ENUM only, so the statement is refused rather than creating a type it cannot cast to",
-      ),
-    )
-    return CreateEnum(name~, labels=[], or_replace~)
+    // The base type is parsed with the ordinary type grammar, so an alias of a list, a struct or
+    // another alias resolves exactly as a column declaration would. Whether the NAME is free is a
+    // catalog question and is judged by the executor.
+    let base = parse_type(p)
+    return CreateTypeAlias(name~, base~, or_replace~)
   }
   p.expect_keyword("enum")
   let labels = parse_enum_labels(p)
@@ -1543,6 +2191,24 @@ fn parse_create_macro(p : Parser) -> Statement {
 }
 
 ///|
+/// The enclosing WITH list as re-parsable TEXT, in scope order, for a scalar subquery's body to
+/// be re-parsed with. `None` when one entry is a recursive CTE, whose body text is not a
+/// standalone definition.
+fn Parser::scalar_subquery_ctes(
+  self : Parser,
+) -> Array[(String, Array[String], String)]? {
+  let out : Array[(String, Array[String], String)] = []
+  for entry in self.ctes {
+    let (name, _body, columns, text) = entry
+    match text {
+      Some(body_text) => out.push((name, columns, body_text))
+      None => return None
+    }
+  }
+  Some(out)
+}
+
+///|
 /// The CTE in scope with this name, innermost first, with the column names it declares.
 fn Parser::cte_body(
   self : Parser,
@@ -1550,7 +2216,7 @@ fn Parser::cte_body(
 ) -> (SelectStmt, Array[String])? {
   let mut index = self.ctes.length() - 1
   while index >= 0 {
-    let (candidate, body, columns) = self.ctes[index]
+    let (candidate, body, columns, _text) = self.ctes[index]
     if candidate.to_lower() == name.to_lower() {
       return Some((body, columns))
     }
@@ -1615,6 +2281,73 @@ fn parse_from_alias(p : Parser) -> String? {
 }
 
 ///|
+/// The query a `DESCRIBE` names: `DESCRIBE SELECT ...`, `DESCRIBE VALUES ...` or
+/// `DESCRIBE (SELECT ...)`.
+///
+/// Only a query is implemented. DuckDB also accepts `DESCRIBE <table>` / `DESCRIBE <view>`,
+/// whose rows report catalogue details (the key/default/extra columns and per-column
+/// nullability) that this engine does not model; that form is refused by name here instead of
+/// parsing the table as if it were a query.
+fn parse_describe_query(p : Parser) -> SelectStmt {
+  p.expect_keyword("describe")
+  if p.at_keyword("select") ||
+    p.at_keyword("with") ||
+    p.at_keyword("values") ||
+    p.at_kind(LParen) {
+    parse_query(p)
+  } else {
+    p.fail(
+      EngineError::NotSupported(
+        feature="DESCRIBE of a table or view",
+        detail="only DESCRIBE of a query is implemented; describing a table reports catalogue key/default/extra details this engine does not model",
+      ),
+    )
+    empty_select()
+  }
+}
+
+///|
+/// Whether a FROM source's parentheses enclose a QUERY, judging by the first token after any
+/// run of opening parentheses.
+///
+/// A parenthesised query operand (`(SELECT ...) UNION ...`) begins with a query keyword, while
+/// a parenthesised table reference (`(t)`, `((t))`) begins with an identifier. The distinction
+/// matters because only the first is a derived table; the second keeps its named refusal.
+fn parenthesised_query_ahead(p : Parser) -> Bool {
+  let mut ahead = 0
+  while p.peek_at(ahead).kind == LParen {
+    ahead = ahead + 1
+  }
+  match p.peek_at(ahead).kind {
+    Ident(word) =>
+      match word.to_lower() {
+        "select" | "with" | "values" => true
+        _ => false
+      }
+    _ => false
+  }
+}
+
+///|
+/// Whether the parenthesised query at the cursor begins with `VALUES`, after however many
+/// redundant parentheses.
+///
+/// `INSERT ... BY NAME` accepts a SELECT body but not a VALUES body (both DuckDB's grammar and
+/// its Binder distinguish the two: `INSERT INTO t BY NAME (VALUES (1, 2))` is "INSERT BY NAME can
+/// only be used when inserting from a SELECT statement"), and this engine parses a VALUES body
+/// into the same `SelectStmt` shape, so the distinction has to be read off the tokens here.
+fn parenthesised_values_ahead(p : Parser) -> Bool {
+  let mut ahead = 0
+  while p.peek_at(ahead).kind == LParen {
+    ahead = ahead + 1
+  }
+  match p.peek_at(ahead).kind {
+    Ident(word) => word.to_lower() == "values"
+    _ => false
+  }
+}
+
+///|
 /// Parse ONE FROM source. `parse_from` owns the comma list around it.
 fn parse_from_item(p : Parser) -> FromSource {
   if p.at_keyword("lateral") {
@@ -1657,13 +2390,45 @@ fn parse_from_item(p : Parser) -> FromSource {
       let as_name = parse_from_alias(p)
       let column_names = parse_optional_column_list(p)
       SubqueryRef(query~, as_name~, column_names~)
+    } else if p.at_keyword("describe") {
+      // `FROM (DESCRIBE SELECT ...)`: the DESCRIBE relation is a query's own schema, so the
+      // SELECT body is carried and the schema is read where the source is built. Only a query
+      // is implemented; `DESCRIBE <table>` reports catalogue details this engine has no
+      // definition of, so it is refused by name inside parse_describe_query.
+      let query = parse_describe_query(p)
+      p.expect_kind(RParen, ")")
+      let as_name = parse_from_alias(p)
+      let column_names = parse_optional_column_list(p)
+      DescribeRef(query~, as_name~, column_names~)
+    } else if p.at_keyword("summarize") {
+      // SUMMARIZE is its own statement with its own statistics columns (min, max,
+      // approx_unique, avg, std, q25, q50, q75, count, null_percentage), not a query over the
+      // input's schema. Accepting it as a derived table would answer a different question, so
+      // it is refused by name rather than left as the generic parenthesised-source refusal.
+      p.fail(
+        EngineError::NotSupported(
+          feature="SUMMARIZE",
+          detail="SUMMARIZE computes per-column statistics; its result columns and their exact rules are not implemented, so it cannot be a FROM source",
+        ),
+      )
+      ValuesRef(rows=[], as_name=None, column_names=[])
+    } else if p.at_kind(LParen) && parenthesised_query_ahead(p) {
+      // A parenthesised QUERY EXPRESSION: `((SELECT ...) INTERSECT ALL SELECT ...)`. The body
+      // starts with another parenthesis, so the first non-parenthesis token decides whether it
+      // is a query; a parenthesised table reference (`FROM ((t))`) is not one and keeps the
+      // named refusal below.
+      let query = parse_select(p)
+      p.expect_kind(RParen, ")")
+      let as_name = parse_from_alias(p)
+      let column_names = parse_optional_column_list(p)
+      SubqueryRef(query~, as_name~, column_names~)
     } else {
       // Redundant parentheses around a source, a table in parentheses, or a malformed query.
       // None of those is a derived table, so each is refused by name rather than guessed at.
       p.fail(
         EngineError::NotSupported(
           feature="parenthesised FROM source",
-          detail="FROM accepts (VALUES ...) and (SELECT ...) only",
+          detail="FROM accepts (VALUES ...), (SELECT ...) and a parenthesised query expression; a parenthesised table reference is not a derived table",
         ),
       )
       ValuesRef(rows=[], as_name=None, column_names=[])
@@ -1848,8 +2613,26 @@ fn parse_create_table(p : Parser) -> Statement {
     return CreateTableAs(name~, query~, or_replace~, temp~)
   }
   let columns : Array[(String, LogicalType)] = []
+  let generated : Array[(Int32, Expr)] = []
+  let constraints : Array[ColumnConstraint] = []
   p.expect_kind(LParen, "(")
   while !p.failed() && !p.at_kind(RParen) {
+    // A table-level constraint starts with a keyword where the next column's NAME would be.
+    // Catching it before the name is read keeps it from being parsed as a column named
+    // `UNIQUE` whose type is missing, which is not what the statement wrote.
+    if p.at_keyword("unique") ||
+      p.at_keyword("primary") ||
+      p.at_keyword("check") ||
+      p.at_keyword("foreign") ||
+      p.at_keyword("constraint") {
+      p.fail(
+        EngineError::NotSupported(
+          feature="table-level constraint in CREATE TABLE",
+          detail="a table-level UNIQUE/PRIMARY KEY/CHECK/FOREIGN KEY constraint applies to a column set or an expression; this engine records only the column-level NOT NULL and UNIQUE forms",
+        ),
+      )
+      break
+    }
     let column_name = match p.peek().kind {
       Ident(n) => {
         ignore(p.bump())
@@ -1860,12 +2643,27 @@ fn parse_create_table(p : Parser) -> Statement {
         ""
       }
     }
-    let t = parse_type(p)
+    // `col AS (expr)` is a generated column: its value is computed from the row on every read
+    // and cannot be inserted. The expression is kept as PARSED (the catalog has no rows yet,
+    // and DuckDB binds it against the table's own schema), so the column's type is UNKNOWN here
+    // and is replaced with the bound expression's type when the statement executes.
+    let mut generated_type_unknown = false
+    let t = if p.at_keyword("as") {
+      ignore(p.bump())
+      p.expect_kind(LParen, "(")
+      let expression = parse_expr(p)
+      p.expect_kind(RParen, ")")
+      generated.push((columns.length(), expression))
+      generated_type_unknown = true
+      LogicalType::Unknown
+    } else {
+      parse_type(p)
+    }
     // `VARCHAR COLLATE NOCASE` in a column definition makes the collation a property of the
     // stored type: it changes every later comparison, grouping and ordering of that column.
     // This engine's catalog stores a type, not a collation, so the clause is refused BY NAME
     // rather than dropped; dropping it would silently answer the binary-collation query.
-    if p.at_keyword("collate") {
+    if !generated_type_unknown && p.at_keyword("collate") {
       p.fail(
         EngineError::NotSupported(
           feature="COLLATE in a column definition",
@@ -1874,13 +2672,78 @@ fn parse_create_table(p : Parser) -> Statement {
       )
       break
     }
+    // Column constraints. NOT NULL and UNIQUE are recorded on the column and enforced by the
+    // executor; `NULL` is DuckDB's explicit spelling of the default (nullable), so it is eaten
+    // and records nothing. Anything else is refused by name here instead of being read as the
+    // start of the next column, which would produce a confusing "expected )".
+    while !p.failed() {
+      if p.at_keyword("not") &&
+        (match p.peek_at(1).kind {
+          Ident(word) => word.to_lower() == "null"
+          _ => false
+        }) {
+        ignore(p.bump())
+        ignore(p.bump())
+        constraints.push({ column: column_name, kind: NotNull, })
+      } else if p.at_keyword("unique") {
+        ignore(p.bump())
+        constraints.push({ column: column_name, kind: Unique, })
+      } else if p.at_keyword("primary") {
+        // `PRIMARY KEY` at COLUMN level: one column, NOT NULL plus UNIQUE. The KEY word is NOT
+        // optional (measured on 2.0.1: `CREATE TABLE x (a INTEGER PRIMARY)` is a syntax error),
+        // so it is required here. A table-level `PRIMARY KEY (a, b)` names a column SET; it is
+        // caught before the column name is read and stays refused by name.
+        ignore(p.bump())
+        p.expect_keyword("key")
+        constraints.push({ column: column_name, kind: PrimaryKey, })
+      } else if p.at_keyword("null") {
+        ignore(p.bump())
+      } else if p.at_keyword("default") ||
+        p.at_keyword("check") ||
+        p.at_keyword("references") ||
+        p.at_keyword("constraint") {
+        let word = p.upper_keyword().unwrap_or("")
+        p.fail(
+          EngineError::NotSupported(
+            feature="column constraint: " + word.to_upper(),
+            detail="only the column-level NOT NULL and UNIQUE constraints are implemented; this constraint is not recorded, and accepting it without honouring it would answer a different question",
+          ),
+        )
+        break
+      } else {
+        break
+      }
+    }
     columns.push((column_name, t))
     if !p.eat_kind(Comma) {
       break
     }
   }
+  // A table-level constraint names a column SET or an expression, not one column. The corpus
+  // writes only column-level NOT NULL/UNIQUE, so the other forms are named rather than misread
+  // as a malformed column list.
+  if p.at_keyword("unique") ||
+    p.at_keyword("primary") ||
+    p.at_keyword("check") ||
+    p.at_keyword("foreign") ||
+    p.at_keyword("constraint") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="table-level constraint in CREATE TABLE",
+        detail="a table-level UNIQUE/PRIMARY KEY/CHECK/FOREIGN KEY constraint applies to a column set or an expression; this engine records only the column-level NOT NULL and UNIQUE forms",
+      ),
+    )
+  }
   p.expect_kind(RParen, ")")
-  CreateTable(name~, columns~, if_not_exists~, or_replace~, temp~)
+  CreateTable(
+    name~,
+    columns~,
+    generated~,
+    constraints~,
+    if_not_exists~,
+    or_replace~,
+    temp~,
+  )
 }
 
 ///|
@@ -1936,10 +2799,15 @@ fn parse_create_view(p : Parser) -> Statement {
 }
 
 ///|
-/// Parse `CREATE SEQUENCE name`.
+/// Parse `CREATE SEQUENCE name [START [WITH] n]`.
 ///
-/// Options are refused explicitly rather than parsed and dropped: a sequence that silently
-/// starts at 1 when the statement asked for 10 would be a plausible number with no basis.
+/// START is the one option measured and implemented: on 2.0.1 `CREATE SEQUENCE s START 5` makes
+/// the first `nextval('s')` answer 5 (and `START WITH 5` is the same statement), the default is 1,
+/// and a value below the default MINVALUE of 1 is DuckDB's Parser Error "START value (n) cannot be
+/// less than MINVALUE (1)". Every other option is refused explicitly rather than parsed and
+/// dropped: a sequence that silently starts at 1 when the statement asked for 10 would be a
+/// plausible number with no basis, and INCREMENT BY, MINVALUE/MAXVALUE, CYCLE and CACHE each
+/// change the values `nextval` answers.
 fn parse_create_sequence(p : Parser) -> Statement {
   p.expect_keyword("create")
   p.expect_keyword("sequence")
@@ -1953,16 +2821,59 @@ fn parse_create_sequence(p : Parser) -> Statement {
       ""
     }
   }
-  if !p.at_eof() && !p.at_kind(Semicolon) {
+  let mut start = 1L
+  let mut seen_start = false
+  while !p.failed() && !p.at_eof() && !p.at_kind(Semicolon) {
+    if p.eat_keyword("start") {
+      if seen_start {
+        // Measured on 2.0.1: a second START is the Parser Error "Start should be passed at most
+        // once", not "last one wins".
+        p.fail(
+          EngineError::parse_at(
+            "Start should be passed at most once",
+            p.peek().offset,
+          ),
+        )
+      } else {
+        seen_start = true
+        // `START WITH n` and `START n` are both accepted by DuckDB; WITH is optional.
+        ignore(p.eat_keyword("with"))
+        match folded_int_literal(parse_expr(p)) {
+          Some(value) => start = value
+          None =>
+            // DuckDB's own message for a non-integer value is "Expected an integer argument for
+            // START, got <text>"; the value's text is not reproduced here, only the rejection.
+            p.fail(
+              EngineError::parse_at(
+                "Expected an integer argument for START",
+                p.peek().offset,
+              ),
+            )
+        }
+      }
+    } else {
+      p.fail(
+        EngineError::NotSupported(
+          feature="CREATE SEQUENCE options",
+          detail="only START [WITH] <integer> is implemented; INCREMENT [BY], MINVALUE, MAXVALUE, " +
+            "CYCLE and CACHE are refused rather than ignored",
+        ),
+      )
+    }
+  }
+  if seen_start && start < 1L {
+    // The default MINVALUE is 1 for an ascending sequence, so a smaller START can never be
+    // reached. Measured on 2.0.1: "START value (-5) cannot be less than MINVALUE (1)".
     p.fail(
-      EngineError::NotSupported(
-        feature="CREATE SEQUENCE options",
-        detail="only `CREATE SEQUENCE <name>` is implemented; START WITH, INCREMENT BY, " +
-          "MINVALUE, MAXVALUE, CYCLE and CACHE are refused rather than ignored",
+      EngineError::parse_at(
+        "START value (" +
+        start.to_string() +
+        ") cannot be less than MINVALUE (1)",
+        p.peek().offset,
       ),
     )
   }
-  CreateSequence(name~)
+  CreateSequence(name~, start~)
 }
 
 ///|
@@ -2026,8 +2937,160 @@ fn parse_drop_object(p : Parser) -> Statement {
 }
 
 ///|
+/// `ALTER TABLE <table> ALTER [COLUMN] <column> [SET DATA] TYPE <type> USING (<expr>)`.
+///
+/// Only the USING spelling is implemented. The plain `ALTER COLUMN ... TYPE` rewrite converts
+/// every stored value with the cast the engine would choose, and that choice has not been
+/// measured against the oracle's ALTER path, so it is refused BY NAME instead of guessed: a wrong
+/// rewrite silently changes stored data, which is worse than a refusal. The other ALTER TABLE
+/// forms (ADD/DROP/RENAME column, constraints, `IF EXISTS`) are refused the same way.
+///
+/// The USING expression is kept as written: the executor evaluates it against each row's OLD
+/// values, including the column's old type, and casts the result to the declared new type, which
+/// is what DuckDB does (measured on 2.0.1 for `lambda` over the old column).
+fn parse_alter_table(p : Parser) -> Statement {
+  p.expect_keyword("alter")
+  p.expect_keyword("table")
+  if p.at_keyword("if") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="statement: ALTER TABLE IF EXISTS",
+        detail="ALTER TABLE is implemented only as ALTER COLUMN <column> TYPE <type> USING (<expr>); the IF EXISTS modifier is not measured",
+      ),
+    )
+    return refused_alter_placeholder()
+  }
+  let table = match p.peek().kind {
+    Ident(n) => {
+      ignore(p.bump())
+      n
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected a table name", p.peek().offset))
+      ""
+    }
+  }
+  // Everything the implemented form does not start with is a different ALTER: ADD, DROP, RENAME,
+  // SET, or another object kind. Each is refused by its own name so the backlog keeps its shape.
+  if !p.at_keyword("alter") {
+    let word = match p.peek().kind {
+      Ident(text) => text.to_upper()
+      _ => ""
+    }
+    let feature = if word == "" {
+      "statement: ALTER TABLE"
+    } else {
+      "statement: ALTER TABLE " + word
+    }
+    p.fail(
+      EngineError::NotSupported(
+        feature~,
+        detail="ALTER TABLE is implemented only as ALTER COLUMN <column> TYPE <type> USING (<expr>); this form changes the catalog or the stored rows by rules this engine has not measured",
+      ),
+    )
+    return refused_alter_placeholder()
+  }
+  p.expect_keyword("alter")
+  // COLUMN is optional in DuckDB (`ALTER TABLE t ALTER a TYPE ...`), and SET DATA TYPE is the
+  // standard spelling of TYPE.
+  ignore(p.eat_keyword("column"))
+  let column = match p.peek().kind {
+    Ident(n) => {
+      ignore(p.bump())
+      n
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected a column name", p.peek().offset))
+      ""
+    }
+  }
+  ignore(p.eat_keyword("set"))
+  ignore(p.eat_keyword("data"))
+  if !p.at_keyword("type") {
+    let word = match p.peek().kind {
+      Ident(text) => text.to_upper()
+      _ => ""
+    }
+    let feature = if word == "" {
+      "statement: ALTER TABLE ALTER COLUMN"
+    } else {
+      "statement: ALTER TABLE ALTER COLUMN " + word
+    }
+    p.fail(
+      EngineError::NotSupported(
+        feature~,
+        detail="the ALTER COLUMN action implemented here is TYPE <type> USING (<expr>); every other action is refused rather than approximated",
+      ),
+    )
+    return refused_alter_placeholder()
+  }
+  p.expect_keyword("type")
+  let type_ = parse_type(p)
+  if !p.eat_keyword("using") {
+    // The plain TYPE rewrite is a different statement from the USING form: it converts each
+    // stored value by the engine's own cast choice, and which casts the oracle's ALTER admits has
+    // not been measured here.
+    p.fail(
+      EngineError::NotSupported(
+        feature="ALTER TABLE ALTER COLUMN TYPE without USING",
+        detail="the plain TYPE rewrite converts every stored value with a cast whose rule set was not measured against the oracle; only the USING form, which names the conversion, is implemented",
+      ),
+    )
+    return refused_alter_placeholder()
+  }
+  let using_ = parse_expr(p)
+  AlterColumnTypeUsing(table~, column~, type_~, using_~)
+}
+
+///|
+/// A statement value returned beside a parser failure, so a caller that ignores the error still
+/// gets a well-formed AST. Nothing reads it: `parse_statement` returns a Result that carries the
+/// recorded failure.
+fn refused_alter_placeholder() -> Statement {
+  AlterColumnTypeUsing(
+    table="",
+    column="",
+    type_=Unknown,
+    using_=Literal(value=Scalar::Null, logical_type=LogicalType::Null),
+  )
+}
+
+///|
+/// `INSERT [OR REPLACE] INTO <table> [BY NAME | BY POSITION] [(<columns>)]
+/// [OVERRIDING {SYSTEM|USER} VALUE] <body>`.
+///
+/// The body is `VALUES ...`, `SELECT ...`, `FROM <source>`, or a parenthesised query. Each
+/// form here was measured on the oracle, and the ones that change the inserted rows get a
+/// rule, while the ones that cannot change anything this engine can express are accepted as
+/// the no-ops DuckDB treats them as:
+///
+/// * `FROM <source>` is the same statement as `SELECT * FROM <source>` (measured: `INSERT INTO
+///   t FROM (VALUES (1, 2)) v(a, b)` stores the row, and a column list applies as it does to
+///   the SELECT spelling). It is desugared HERE into that query so the executor keeps one
+///   insert rule instead of a second body shape.
+/// * `BY NAME` matches the query's output columns to the table's columns by name; `BY
+///   POSITION` is the default and carries no flag. A column list cannot be combined with `BY
+///   NAME`, and `BY NAME` cannot stand over a VALUES body -- both are DuckDB's Binder errors,
+///   so they are raised as Binder here rather than silently read as something else.
+/// * `OVERRIDING {SYSTEM|USER} VALUE` is accepted and IGNORED. The clause only changes what an
+///   IDENTITY column does, and this engine refuses an IDENTITY column at CREATE by name, so
+///   for every table it can create the clause is a no-op -- which is DuckDB's own rule for a
+///   non-identity column. Combining it with `DEFAULT VALUES` is the error DuckDB reports, and
+///   `DEFAULT VALUES` alone is refused by name.
+/// * `INSERT OR REPLACE` is refused by name: replacing the row a PRIMARY KEY collides with
+///   needs a primary-key rule this engine does not implement, and inserting a duplicate row
+///   instead would be a different statement.
 fn parse_insert(p : Parser) -> Statement {
   p.expect_keyword("insert")
+  if p.eat_keyword("or") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="INSERT OR REPLACE",
+        detail="replacing the row a PRIMARY KEY conflicts with needs a primary-key rule this engine does not implement; a plain INSERT would add a duplicate row instead",
+      ),
+    )
+    return Insert(table="", columns=[], rows=[])
+  }
   p.expect_keyword("into")
   let table = match p.peek().kind {
     Ident(n) => {
@@ -2039,20 +3102,127 @@ fn parse_insert(p : Parser) -> Statement {
       ""
     }
   }
-  let columns = parse_optional_column_list(p)
-  // `INSERT INTO t SELECT ...` is the other half of the setup chain: upstream fills tables
-  // from range() rather than from a VALUES list.
-  let is_select = match p.peek().kind {
-    Ident(word) => word.to_lower() == "select"
-    _ => false
+  // The BY clause comes directly after the table name (measured: `INSERT INTO t (a, b) BY NAME
+  // ...` is a syntax error in DuckDB, so it may not move after the column list).
+  let mut by_name = false
+  if p.eat_keyword("by") {
+    if p.eat_keyword("name") {
+      by_name = true
+    } else if !p.eat_keyword("position") {
+      p.fail(
+        EngineError::parse_at(
+          "expected NAME or POSITION after BY",
+          p.peek().offset,
+        ),
+      )
+      return Insert(table~, columns=[], rows=[])
+    }
   }
-  if is_select {
-    let query = parse_select(p)
-    return InsertSelect(table~, columns~, query~)
+  // `(i, j)` is a column list; `(SELECT ...)`/`(VALUES ...)` is the body. Both start with a
+  // parenthesis, so the token after the parens decides which one this is.
+  let parenthesised_body = p.at_kind(LParen) && parenthesised_query_ahead(p)
+  let columns = if p.at_kind(LParen) && !parenthesised_body {
+    parse_optional_column_list(p)
+  } else {
+    []
   }
-  p.expect_keyword("values")
-  let rows = parse_values_body(p)
-  Insert(table~, columns~, rows~)
+  if by_name && columns.length() > 0 {
+    p.fail(
+      EngineError::Binder(
+        message="INSERT BY NAME cannot be combined with an explicit column list",
+      ),
+    )
+    return Insert(table~, columns=[], rows=[])
+  }
+  // The clause only picks whether an identity column's value is used. This engine has no
+  // identity columns, so both spellings are the same no-op here; what is NOT a no-op is the
+  // combination with DEFAULT VALUES, which DuckDB rejects.
+  let mut overriding = false
+  if p.eat_keyword("overriding") {
+    if p.eat_keyword("system") || p.eat_keyword("user") {
+      p.expect_keyword("value")
+      overriding = true
+    } else {
+      p.fail(
+        EngineError::parse_at(
+          "expected SYSTEM or USER after OVERRIDING",
+          p.peek().offset,
+        ),
+      )
+      return Insert(table~, columns=[], rows=[])
+    }
+  }
+  if p.at_keyword("default") {
+    if overriding {
+      p.fail(
+        EngineError::Binder(
+          message="OVERRIDING SYSTEM|USER VALUE can not be combined with DEFAULT VALUES",
+        ),
+      )
+    } else {
+      p.fail(
+        EngineError::NotSupported(
+          feature="INSERT ... DEFAULT VALUES",
+          detail="a row built entirely from column defaults needs the DEFAULT clause and its evaluation rule, which this engine does not implement",
+        ),
+      )
+    }
+    return Insert(table~, columns=[], rows=[])
+  }
+  if p.at_keyword("values") {
+    if by_name {
+      p.fail(
+        EngineError::Binder(
+          message="INSERT BY NAME can only be used when inserting from a SELECT statement",
+        ),
+      )
+      return Insert(table~, columns=[], rows=[])
+    }
+    p.expect_keyword("values")
+    let rows = parse_values_body(p)
+    return Insert(table~, columns~, rows~)
+  }
+  let query = if p.at_keyword("from") {
+    // `INSERT INTO t FROM <source>` is `INSERT INTO t SELECT * FROM <source>`. The projection
+    // is the plain Star the FROM-first query would use, so the plan expands it exactly as it
+    // does for `FROM <source>` written as a query.
+    p.expect_keyword("from")
+    let from = parse_from(p)
+    {
+      distinct: false,
+      items: [Star],
+      from: Some(from),
+      where_: None,
+      having: None,
+      qualify: None,
+      order_by: [],
+      order_by_all: None,
+      group_by: [],
+      group_by_all: false,
+      limit: None,
+      limit_percent: false,
+      offset: None,
+      set_ops: [],
+    }
+  } else if p.at_keyword("select") {
+    parse_select(p)
+  } else if parenthesised_body {
+    // A parenthesised VALUES is a query expression but not a SELECT statement, and DuckDB
+    // refuses BY NAME over one (measured), so that combination is the Binder error above.
+    if by_name && parenthesised_values_ahead(p) {
+      p.fail(
+        EngineError::Binder(
+          message="INSERT BY NAME can only be used when inserting from a SELECT statement",
+        ),
+      )
+      return Insert(table~, columns=[], rows=[])
+    }
+    parse_parenthesised_query(p)
+  } else {
+    p.fail(EngineError::parse_at("expected VALUES", p.peek().offset))
+    return Insert(table~, columns=[], rows=[])
+  }
+  InsertSelect(table~, columns~, by_name~, query~)
 }
 
 ///|
@@ -2316,94 +3486,208 @@ fn parse_base_type(p : Parser) -> LogicalType {
   match p.peek().kind {
     Ident(word) => {
       ignore(p.bump())
-      let lower = word.to_lower()
-      // VARCHAR(n) and CHAR(n): the length is advisory and the TYPE is plain VARCHAR (measured
-      // on 2.0.1: typeof(VARCHAR(5) '12345') is VARCHAR and typeof(CHAR(5) 'ab') is VARCHAR).
-      if lower == "varchar" || lower == "char" {
-        if p.at_kind(LParen) {
-          ignore(p.bump())
-          ignore(parse_type_modifier(p, "VARCHAR length"))
-          p.expect_kind(RParen, ")")
-        }
-        return Varchar
+      // A schema-qualified type name: `main.text`, `main.char`, `main.decimal(4, 1)`. The
+      // qualification is resolved here, before the type keyword, because the last component is
+      // the type and the leading ones name the catalog/schema that holds it.
+      if p.at_kind(Dot) {
+        return parse_qualified_base_type(p, word)
       }
-      // CHARACTER VARYING and NATIONAL CHARACTER are the standard spellings of VARCHAR; the
-      // oracle reports VARCHAR for both (measured: typeof(CHARACTER VARYING 'text') and
-      // typeof(NATIONAL CHARACTER 'x') are VARCHAR).
-      if lower == "character" {
-        ignore(p.eat_keyword("varying"))
-        if p.at_kind(LParen) {
-          ignore(p.bump())
-          ignore(parse_type_modifier(p, "CHARACTER length"))
-          p.expect_kind(RParen, ")")
-        }
-        return Varchar
-      }
-      if lower == "national" {
-        if p.at_keyword("character") || p.at_keyword("char") {
-          ignore(p.bump())
-        } else {
-          p.fail(
-            EngineError::parse_at(
-              "expected CHARACTER after NATIONAL",
-              p.peek().offset,
-            ),
-          )
-          return Unknown
-        }
-        ignore(p.eat_keyword("varying"))
-        if p.at_kind(LParen) {
-          ignore(p.bump())
-          ignore(parse_type_modifier(p, "NATIONAL CHARACTER length"))
-          p.expect_kind(RParen, ")")
-        }
-        return Varchar
-      }
-      // TIMESTAMP(p) names a timestamp at p fractional digits, which DuckDB maps onto the
-      // unit-specific types (measured: TIMESTAMP(0) is TIMESTAMP_S, (3) TIMESTAMP_MS, (6)
-      // TIMESTAMP, (9) TIMESTAMP_NS and an in-between precision rounds up to the next unit).
-      if lower == "timestamp" && p.at_kind(LParen) {
+      parse_unqualified_base_type(p, word)
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected a type name", p.peek().offset))
+      Unknown
+    }
+  }
+}
+
+///|
+/// Parse a dotted type name whose first component `first` has been consumed.
+///
+/// DuckDB resolves the LAST component as the built-in type and lets the leading ones name the
+/// catalog/schema. Measured on 2.0.1: `main.text` and `memory.text` are VARCHAR, `temp.text` is
+/// VARCHAR, `memory.main.text` is VARCHAR, while `pg_catalog.text` is a Catalog Error ("Type
+/// with name text does not exist!") and `memory.main.bla.text` is a Catalog Error saying the
+/// schema does not exist. A qualified name that does not resolve is therefore a CATALOG error,
+/// not a syntax error: the SQL is valid DuckDB, the object is missing.
+fn parse_qualified_base_type(p : Parser, first : String) -> LogicalType {
+  let components : Array[String] = [first]
+  while p.at_kind(Dot) {
+    ignore(p.bump())
+    match p.peek().kind {
+      Ident(word) => {
         ignore(p.bump())
-        let precision = parse_type_modifier(p, "TIMESTAMP precision")
-        p.expect_kind(RParen, ")")
-        let unit = if precision <= 0 {
-          TimestampS
-        } else if precision <= 3 {
-          TimestampMs
-        } else if precision <= 6 {
-          Timestamp
-        } else {
-          TimestampNs
-        }
-        return parse_time_zone_modifier(p, unit)
+        components.push(word)
       }
-      // DECIMAL and NUMERIC take an optional (width, scale); DuckDB's default is DECIMAL(18,3).
-      if lower == "decimal" || lower == "numeric" {
-        return parse_decimal_type(p)
+      _ => {
+        p.fail(EngineError::parse_at("expected a type name", p.peek().offset))
+        return Unknown
       }
-      // STRUCT(a INTEGER, b VARCHAR) names the fields and their types in order. DuckDB's ROW
-      // type is the same type under another name -- DESCRIBE reports STRUCT for a column
-      // declared ROW(a INTEGER) -- so both spellings build the same LogicalType.
-      if lower == "struct" || lower == "row" {
-        return parse_struct_type(p)
+    }
+  }
+  let n = components.length()
+  let last = components[n - 1]
+  // The catalogs/schemas a built-in type can be found under, mirroring DuckDB's lookup: a
+  // two-part name is schema.type (main, memory and temp hold the built-ins), and a three-part
+  // one is catalog.schema.type where only the memory/temp catalogs have a main schema.
+  let resolves = if n == 2 {
+    let qualifier = components[0].to_lower()
+    qualifier == "main" || qualifier == "memory" || qualifier == "temp"
+  } else if n == 3 {
+    let catalog = components[0].to_lower()
+    (catalog == "memory" || catalog == "temp") &&
+    components[1].to_lower() == "main"
+  } else {
+    false
+  }
+  if !resolves {
+    let message = if n == 2 {
+      "Type with name " + last + " does not exist!"
+    } else {
+      // DuckDB names the path minus a KNOWN catalog as the type, and everything before the
+      // last component as the schema that is missing.
+      let catalog = components[0].to_lower()
+      let type_start = if catalog == "memory" || catalog == "temp" {
+        1
+      } else {
+        0
       }
-      // MAP(K, V) is DuckDB's map TYPE. A bare MAP is not a type, so the parentheses are required
-      // and a missing one is a parse error, exactly as in the oracle.
-      if lower == "map" {
-        return parse_map_type(p)
-      }
-      // An inline ENUM type: ENUM('sad', 'ok'). DuckDB accepts it wherever a type name is
-      // allowed, and it is the same type CREATE TYPE builds.
-      if lower == "enum" {
-        return parse_inline_enum(p)
-      }
-      match logical_type_from_keyword(word) {
-        Some(t) => parse_time_zone_modifier(p, t)
+      "Type with name \"" +
+      join_dotted_path(components, type_start, n) +
+      "\" does not exist because schema \"" +
+      join_dotted_path(components, type_start, n - 1) +
+      "\" does not exist."
+    }
+    p.fail(EngineError::Catalog(message~))
+    return Unknown
+  }
+  parse_unqualified_base_type(p, last)
+}
+
+///|
+/// Join `components[start..end)` with dots, for a catalog error that names a path.
+fn join_dotted_path(
+  components : Array[String],
+  start : Int32,
+  end : Int32,
+) -> String {
+  let builder = StringBuilder()
+  for i = start; i < end; i = i + 1 {
+    if i > start {
+      builder.write_char('.')
+    }
+    builder.write_string(components[i])
+  }
+  builder.to_string()
+}
+
+///|
+fn parse_unqualified_base_type(p : Parser, word : String) -> LogicalType {
+  let lower = word.to_lower()
+  // VARCHAR(n) and CHAR(n): the length is advisory and the TYPE is plain VARCHAR (measured
+  // on 2.0.1: typeof(VARCHAR(5) '12345') is VARCHAR and typeof(CHAR(5) 'ab') is VARCHAR).
+  if lower == "varchar" || lower == "char" {
+    if p.at_kind(LParen) {
+      ignore(p.bump())
+      ignore(parse_type_modifier(p, "VARCHAR length"))
+      p.expect_kind(RParen, ")")
+    }
+    return Varchar
+  }
+  // CHARACTER VARYING and NATIONAL CHARACTER are the standard spellings of VARCHAR; the
+  // oracle reports VARCHAR for both (measured: typeof(CHARACTER VARYING 'text') and
+  // typeof(NATIONAL CHARACTER 'x') are VARCHAR).
+  if lower == "character" {
+    ignore(p.eat_keyword("varying"))
+    if p.at_kind(LParen) {
+      ignore(p.bump())
+      ignore(parse_type_modifier(p, "CHARACTER length"))
+      p.expect_kind(RParen, ")")
+    }
+    return Varchar
+  }
+  if lower == "national" {
+    if p.at_keyword("character") || p.at_keyword("char") {
+      ignore(p.bump())
+    } else {
+      p.fail(
+        EngineError::parse_at(
+          "expected CHARACTER after NATIONAL",
+          p.peek().offset,
+        ),
+      )
+      return Unknown
+    }
+    ignore(p.eat_keyword("varying"))
+    if p.at_kind(LParen) {
+      ignore(p.bump())
+      ignore(parse_type_modifier(p, "NATIONAL CHARACTER length"))
+      p.expect_kind(RParen, ")")
+    }
+    return Varchar
+  }
+  // TIMESTAMP(p) names a timestamp at p fractional digits, which DuckDB maps onto the
+  // unit-specific types (measured: TIMESTAMP(0) is TIMESTAMP_S, (3) TIMESTAMP_MS, (6)
+  // TIMESTAMP, (9) TIMESTAMP_NS and an in-between precision rounds up to the next unit).
+  if lower == "timestamp" && p.at_kind(LParen) {
+    ignore(p.bump())
+    let precision = parse_type_modifier(p, "TIMESTAMP precision")
+    p.expect_kind(RParen, ")")
+    let unit = if precision <= 0 {
+      TimestampS
+    } else if precision <= 3 {
+      TimestampMs
+    } else if precision <= 6 {
+      Timestamp
+    } else {
+      TimestampNs
+    }
+    return parse_time_zone_modifier(p, unit)
+  }
+  // DECIMAL and NUMERIC take an optional (width, scale); DuckDB's default is DECIMAL(18,3).
+  if lower == "decimal" || lower == "numeric" {
+    return parse_decimal_type(p)
+  }
+  // STRUCT(a INTEGER, b VARCHAR) names the fields and their types in order. DuckDB's ROW
+  // type is the same type under another name -- DESCRIBE reports STRUCT for a column
+  // declared ROW(a INTEGER) -- so both spellings build the same LogicalType.
+  if lower == "struct" || lower == "row" {
+    return parse_struct_type(p)
+  }
+  // MAP(K, V) is DuckDB's map TYPE. A bare MAP is not a type, so the parentheses are required
+  // and a missing one is a parse error, exactly as in the oracle.
+  if lower == "map" {
+    return parse_map_type(p)
+  }
+  // An inline ENUM type: ENUM('sad', 'ok'). DuckDB accepts it wherever a type name is
+  // allowed, and it is the same type CREATE TYPE builds.
+  if lower == "enum" {
+    return parse_inline_enum(p)
+  }
+  match logical_type_from_keyword(word) {
+    Some(t) => parse_time_zone_modifier(p, t)
+    None =>
+      match p.enum_labels(word) {
+        // A user-defined ENUM. Its name is resolved HERE, while the type is parsed, because
+        // the executor that will run the statement has not seen it yet.
+        Some(labels) => parse_time_zone_modifier(p, Enum(labels~))
         None =>
-          match p.enum_labels(word) {
-            // A user-defined ENUM. Its name is resolved HERE, while the type is parsed, because
-            // the executor that will run the statement has not seen it yet.
-            Some(labels) => parse_time_zone_modifier(p, Enum(labels~))
+          match p.alias_base(word) {
+            // An ALIAS type is its base type: `typeof(1::no_modifiers)` is INTEGER, and every
+            // cast to or from the alias is the base type's cast. The base carries no parameters,
+            // so an argument list after the name is DuckDB's Binder error.
+            Some(base) => {
+              if p.at_kind(LParen) {
+                p.fail(
+                  EngineError::Binder(
+                    message="Type \"" +
+                      word +
+                      "\" does not take any type parameters",
+                  ),
+                )
+              }
+              base
+            }
             None =>
               match unimplemented_duckdb_type_name(word) {
                 // A type DuckDB has and this engine does not. Refused by name, not as a syntax
@@ -2435,11 +3719,6 @@ fn parse_base_type(p : Parser) -> LogicalType {
               }
           }
       }
-    }
-    _ => {
-      p.fail(EngineError::parse_at("expected a type name", p.peek().offset))
-      Unknown
-    }
   }
 }
 
@@ -2451,6 +3730,23 @@ fn Parser::enum_labels(self : Parser, name : String) -> Array[String]? {
     let enum_type = self.enum_types[i]
     if enum_type.name.to_lower() == target {
       return Some(enum_type.labels)
+    }
+  }
+  None
+}
+
+///|
+/// The base type of a session ALIAS type named `name`, or None when no such type exists.
+///
+/// The alias has no separate logical type: it IS its base type, which is the representation the
+/// oracle's own `typeof` reports, so resolving the name here keeps the alias out of every later
+/// rule instead of duplicating cast, compare and render decisions per alias.
+fn Parser::alias_base(self : Parser, name : String) -> LogicalType? {
+  let target = name.to_lower()
+  for i = 0; i < self.alias_types.length(); i = i + 1 {
+    let alias_type = self.alias_types[i]
+    if alias_type.name.to_lower() == target {
+      return Some(alias_type.base)
     }
   }
   None
@@ -2680,6 +3976,7 @@ fn expression_children(expr : Expr) -> Array[Expr] {
     | Column(..)
     | SequenceCall(..)
     | ScalarSubquery(..)
+    | ArraySubquery(..)
     | UnpackStar(..) => []
     Unary(operand~, ..) => [operand]
     Binary(left~, right~, ..) => [left, right]
@@ -3424,18 +4721,13 @@ fn parse_cast_tail(p : Parser, initial : Expr) -> Expr {
       }
       if p.at_kind(LParen) {
         // `expr.method(args)` is DuckDB's method-call spelling for a function whose first
-        // argument is the left-hand value. Field access is the only dot postfix here, so a
-        // parenthesis after the name is a call this parser cannot represent; naming it keeps the
-        // refusal from being reported as trailing input.
-        p.fail(
-          EngineError::NotSupported(
-            feature="method-call syntax (x.f(args))",
-            detail="the dot postfix here reads a STRUCT field; a method call needs the receiver prepended as the first argument",
-          ),
-        )
-        break
+        // argument is the left-hand value. It is the same node an ordinary call builds, with the
+        // receiver prepended positionally (measured on 2.0.1:
+        // `list_distinct([1,1,2]).list_sort()` is [1, 2]).
+        expr = parse_method_call(p, expr, field)
+      } else {
+        expr = FieldAccess(expr~, field~)
       }
-      expr = FieldAccess(expr~, field~)
     } else {
       break
     }
@@ -3795,22 +5087,32 @@ fn parse_primary(p : Parser) -> Expr {
         let cte_refs_before = p.cte_refs
         ignore(parse_select(p))
         // The body is stored as TEXT and re-parsed by the resolver, which runs outside the
-        // statement's parse, so a body that named a CTE would re-parse as a missing table.
-        // The counter is the exact test: it counts the CTE substitutions this body performed.
-        // Refused by name rather than reported as `table '<name>' does not exist` later, which
-        // would be a wrong rejection of a column that does exist outside.
+        // statement's parse, so a body that named a CTE would re-parse as a missing table. The
+        // counter is the exact test for that shape: it counts the CTE substitutions this body
+        // performed. When it fired, the visible WITH list is carried on the node as TEXT and
+        // re-registered by the resolver before the body is parsed, so every name the body used
+        // resolves to the same definition again.
+        let mut ctes : Array[(String, Array[String], String)] = []
         if p.cte_refs > cte_refs_before {
-          p.fail(
-            EngineError::NotSupported(
-              feature="scalar subquery over a WITH clause",
-              detail="a scalar subquery is recorded as its own source text and re-parsed by the resolver, which runs where the enclosing statement's WITH names are no longer in scope; carrying the CTE scope into that re-parse is not implemented",
-            ),
-          )
+          match p.scalar_subquery_ctes() {
+            Some(list) => ctes = list
+            None =>
+              // One visible CTE is a WITH RECURSIVE body, whose self-reference is only
+              // recognised inside the parser's recursive scope and therefore cannot be
+              // re-parsed as a standalone definition. Refused by name rather than reported as
+              // `table '<name>' does not exist` later.
+              p.fail(
+                EngineError::NotSupported(
+                  feature="scalar subquery over a WITH clause",
+                  detail="a scalar subquery is recorded as its own source text and re-parsed by the resolver; this statement's WITH list contains a recursive CTE, whose body cannot be re-registered as a standalone definition, so the CTE scope cannot be carried into that re-parse",
+                ),
+              )
+          }
         }
         let end = p.peek().offset
         let text = slice_chars(p.chars, start, end)
         p.expect_kind(RParen, ")")
-        return ScalarSubquery(text~)
+        return ScalarSubquery(text~, ctes~)
       }
       let inner = parse_expr(p)
       // `(a, b)` is DuckDB's TUPLE literal, the same value ROW(a, b) builds: the fields are
@@ -3839,6 +5141,60 @@ fn parse_primary(p : Parser) -> Expr {
         ignore(p.bump())
         ignore(p.bump())
         parse_list_literal_elements(p)
+      } else if name.to_lower() == "array" && p.peek_at(1).kind == LParen {
+        // `ARRAY(SELECT ...)` is DuckDB's LIST-from-subquery constructor, and a SUBQUERY is the
+        // only argument shape it accepts: measured on 2.0.1, `array(1, 2)` and `array()` are
+        // syntax errors and `list(SELECT 1)` does not exist. The body is kept as its own source
+        // text and re-parsed by the resolver, exactly like a scalar subquery's, for the same
+        // `Expr`-derives-`Eq` reason. It may read the outer row, which the resolver honours per
+        // binding.
+        ignore(p.bump())
+        ignore(p.bump())
+        let body = if p.at_keyword("select") {
+          let start = p.peek().offset
+          let cte_refs_before = p.cte_refs
+          ignore(parse_select(p))
+          if p.cte_refs > cte_refs_before {
+            p.fail(
+              EngineError::NotSupported(
+                feature="ARRAY(SELECT ...) over a WITH clause",
+                detail="the body is recorded as its own source text and re-parsed by the resolver, which runs where the enclosing statement's WITH names are no longer in scope; carrying the CTE scope into that re-parse is not implemented",
+              ),
+            )
+          }
+          let end = p.peek().offset
+          ArraySubquery(text=slice_chars(p.chars, start, end))
+        } else {
+          // `array((SELECT ...))` is the same constructor written around a parenthesised
+          // subquery, which 2.0.1 accepts; anything else is the syntax error it reports.
+          match parse_expr(p) {
+            // The ARRAY node carries no WITH scope, so a body that relied on one keeps the
+            // named refusal instead of re-parsing as a missing table later.
+            ScalarSubquery(text~, ctes~) =>
+              if ctes.length() > 0 {
+                p.fail(
+                  EngineError::NotSupported(
+                    feature="ARRAY(SELECT ...) over a WITH clause",
+                    detail="the body is recorded as its own source text and re-parsed by the resolver, which runs where the enclosing statement's WITH names are no longer in scope; carrying the CTE scope into that re-parse is not implemented",
+                  ),
+                )
+                ArraySubquery(text~)
+              } else {
+                ArraySubquery(text~)
+              }
+            other => {
+              p.fail(
+                EngineError::parse_at(
+                  "expected a subquery after array(",
+                  p.peek().offset,
+                ),
+              )
+              other
+            }
+          }
+        }
+        p.expect_kind(RParen, ")")
+        body
         // `MAP {key: value, ...}` is DuckDB's map literal. Like ARRAY[...], the identifier only
         // becomes a constructor when the brace follows; a column named `map` still binds as one.
         // The node is the internal call `"map literal"` (a name no identifier can spell, as with
@@ -4322,7 +5678,14 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
         match p.peek().kind {
           Ident(column) => {
             ignore(p.bump())
-            Column(name=column, qualifier=Some(name))
+            // A parenthesis makes this DuckDB's method-call spelling with a bare column as the
+            // receiver (`s.upper()`), not a qualified reference: a column reference is never
+            // followed by an argument list.
+            if p.at_kind(LParen) {
+              parse_method_call(p, Column(name~, qualifier=None), column)
+            } else {
+              Column(name=column, qualifier=Some(name))
+            }
           }
           _ => {
             p.fail(
@@ -4534,12 +5897,134 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
         }
         // A call may be a window function: `row_number() OVER (ORDER BY ...)`. The tail is
         // parsed here, after the argument list, because SQL places FILTER and OVER outside it.
+        // `percentile_cont(0.5) WITHIN GROUP (...)` is an ordered-set aggregate, not a scalar
+        // call: DuckDB accepts the spelling, so a parse error would turn a `statement error`
+        // step into a phantom pass and hide the real gap.
+        if p.at_keyword("within") {
+          let ordered_set_name = name.to_lower()
+          // `percentile_cont(p) WITHIN GROUP (ORDER BY x)` is DuckDB's ordered-set spelling of
+          // the exact quantile, and it is IMPLEMENTED: the ORDER BY expression is the aggregated
+          // VALUE, and the clause's direction is the direction the percentile is measured in
+          // (measured on 2.0.1: `percentile_cont(0.25) WITHIN GROUP (ORDER BY i DESC)` over
+          // 0..100 is 75.0, while the ASC spelling is 25.0). The fraction is read here, the
+          // value is aggregated by the ordinary QuantileCont arm, which already declares the
+          // oracle's result type: DOUBLE for the integer and DOUBLE arguments, the argument's
+          // own DECIMAL/FLOAT type for those, and NULL for an empty or all-NULL group.
+          //
+          //
+          // `percentile_disc(...)` shares the clause and the scalar/list fraction shape; it
+          // answers the value at the discrete rank `ceil(p * n) - 1` instead of interpolating.
+          // The LIST form of either name is DuckDB's `[p1, p2, ...]` fraction and returns a
+          // LIST with one percentile per fraction. A CONSTANT fraction expression of any shape
+          // is folded to its value (`0.25 + 0.25`, `CAST('NaN' AS REAL)`, `NULL::DOUBLE[]`),
+          // which is what the oracle's binder does; a non-constant one, a nested aggregate and
+          // a window call keep the oracle's own rejections (see `ordered_set_fraction`).
+          // The remaining ordered-set aggregates are refused by name; a name DuckDB does not
+          // have as an ordered-set aggregate keeps its own rejection ("Unknown ordered
+          // aggregate").
+          if ordered_set_name == "percentile_cont" ||
+            ordered_set_name == "percentile_disc" {
+            let fraction = parse_ordered_set_percentile(p, name, args, named)
+            let order_by = parse_within_group_order_by(p)
+            let value = if order_by.length() > 0 {
+              order_by[0].expr
+            } else {
+              Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+            }
+            let func = match fraction {
+              Single(percentile) =>
+                if ordered_set_name == "percentile_cont" {
+                  AggFunc::QuantileCont(percentile)
+                } else {
+                  AggFunc::QuantileDisc(percentile)
+                }
+              Many(percentiles) =>
+                if ordered_set_name == "percentile_cont" {
+                  AggFunc::QuantileContList(percentiles)
+                } else {
+                  AggFunc::QuantileDiscList(percentiles)
+                }
+            }
+            return parse_window_tail(
+              p,
+              Aggregate(
+                func~,
+                arg=Some(value),
+                extra=None,
+                distinct=false,
+                order_by~,
+                filter=None,
+              ),
+            )
+          }
+          if is_unimplemented_ordered_set_aggregate(ordered_set_name) {
+            p.fail(
+              EngineError::NotSupported(
+                feature="ordered-set aggregate: " + ordered_set_name,
+                detail="this function reads its input through the WITHIN GROUP (ORDER BY ...) clause; only mode(), percentile_cont(fraction) and percentile_disc(fraction) are ordered-set aggregates in this engine",
+              ),
+            )
+          } else {
+            p.fail(
+              EngineError::parse_at(
+                "Unknown ordered aggregate \"" + name + "\".",
+                p.peek().offset,
+              ),
+            )
+          }
+          return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+        }
         parse_window_tail(p, Call(name~, args~, named~))
       } else {
         Column(name~, qualifier=None)
       }
     }
   }
+}
+
+///|
+/// `receiver.method(args...)`: DuckDB's method-call spelling, rewritten onto the ordinary call
+/// with the receiver as the first POSITIONAL argument.
+///
+/// Only the argument list is shared with the ordinary call path; the receiver is already parsed,
+/// and named arguments keep their names after it (measured on 2.0.1: `'abc'.prefix('a')` is true
+/// and `[1, 1, 2].list_distinct()` is [1, 2]).
+fn parse_method_call(p : Parser, receiver : Expr, method_name : String) -> Expr {
+  p.expect_kind(LParen, "(")
+  let args : Array[Expr] = [receiver]
+  let named : Array[(String, Expr)] = []
+  while !p.failed() && !p.at_kind(RParen) {
+    let named_name = match (p.peek().kind, p.peek_at(1).kind) {
+      (Ident(text), ColonEq) => Some(text)
+      _ => None
+    }
+    match named_name {
+      Some(field_name) => {
+        ignore(p.bump())
+        ignore(p.bump())
+        named.push((field_name, parse_expr(p)))
+      }
+      None => {
+        if named.length() > 0 {
+          p.fail(
+            EngineError::Binder(
+              message="Positional argument cannot follow named arguments in function call.",
+            ),
+          )
+          break
+        }
+        args.push(parse_expr(p))
+      }
+    }
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  if p.failed() {
+    return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+  }
+  Call(name=method_name, args~, named~)
 }
 
 ///|
@@ -4743,6 +6228,11 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "geomean" => Some(AggFunc::Geomean)
     "histogram" => Some(AggFunc::Histogram)
     "list" => Some(AggFunc::List)
+    // ARRAY_AGG is DuckDB's PostgreSQL-compatible name for the same aggregate: measured on
+    // 2.0.0, `array_agg(x)` and `list(x)` agree on value, element order, NULL elements, the
+    // empty group's NULL and the declared type (`INTEGER[]`), and both honour an aggregate
+    // ORDER BY. One AggFunc, so the two names cannot drift apart.
+    "array_agg" => Some(AggFunc::List)
     // STDDEV is DuckDB's alias of STDDEV_SAMP (measured: `stddev(a)` and `stddev_samp(a)`
     // agree, including inf/nan).
     "stddev_samp" | "stddev" => Some(AggFunc::StddevSamp)
@@ -4759,6 +6249,9 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "decimal_average" => Some(AggFunc::DecimalAverage)
     "any_value" => Some(AggFunc::AnyValue)
     "mode" => Some(AggFunc::Mode)
+    // `entropy(expr)` is the base-2 Shannon entropy of the group's value frequencies; it shares
+    // MODE's frequency buckets and declares DOUBLE for every argument type (`entropy(x ANY)`).
+    "entropy" => Some(AggFunc::Entropy)
     "fsum" | "kahan_sum" | "sumkahan" => Some(AggFunc::Fsum)
     "favg" => Some(AggFunc::Favg)
     "product" => Some(AggFunc::Product)
@@ -4768,6 +6261,21 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "first" => Some(AggFunc::First)
     "last" => Some(AggFunc::Last)
     _ => None
+  }
+}
+
+///|
+/// Whether `word` names one of DuckDB's ordered-set aggregates that this engine does not
+/// implement.
+///
+/// The members are the quantile family and MEDIAN, which take their input through
+/// `WITHIN GROUP (ORDER BY ...)`. MODE and the PERCENTILE spellings are implemented and are
+/// handled before this check; these are refused by name rather than as a syntax error because
+/// the spelling is valid DuckDB.
+fn is_unimplemented_ordered_set_aggregate(word : String) -> Bool {
+  match word {
+    "quantile_cont" | "quantile_disc" | "median" => true
+    _ => false
   }
 }
 
@@ -4811,6 +6319,43 @@ fn parse_aggregate_order_by(p : Parser) -> Array[OrderKey] {
 }
 
 ///|
+/// Parse the `WITHIN GROUP (ORDER BY ...)` clause of an ordered-set aggregate, from the
+/// `WITHIN` keyword through the clause's closing `)`.
+///
+/// Both spellings this engine implements -- `mode()` and `percentile_cont(fraction)` -- share the
+/// clause, so it is parsed once here. The two rejections are DuckDB's own Parser errors, measured
+/// on 2.0.1: a missing ORDER BY is "WITHIN GROUP requires an ORDER BY clause", and two sort keys
+/// are "Cannot use multiple ORDER BY clauses with WITHIN GROUP". Only the first key would be
+/// usable as the aggregated value, so a second one is rejected rather than silently dropped.
+fn parse_within_group_order_by(p : Parser) -> Array[OrderKey] {
+  if p.failed() {
+    return []
+  }
+  p.expect_keyword("within")
+  p.expect_keyword("group")
+  p.expect_kind(LParen, "(")
+  let order_by = parse_aggregate_order_by(p)
+  if !p.failed() && order_by.length() == 0 {
+    p.fail(
+      EngineError::parse_at(
+        "WITHIN GROUP requires an ORDER BY clause",
+        p.peek().offset,
+      ),
+    )
+  }
+  if !p.failed() && order_by.length() > 1 {
+    p.fail(
+      EngineError::parse_at(
+        "Cannot use multiple ORDER BY clauses with WITHIN GROUP",
+        p.peek().offset,
+      ),
+    )
+  }
+  p.expect_kind(RParen, ")")
+  order_by
+}
+
+///|
 /// Parse the optional `FILTER (WHERE ...)` and `OVER (...)` after a function call.
 ///
 /// Returns the call unchanged when neither is present, which is the ordinary scalar and aggregate
@@ -4847,7 +6392,17 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
   // without one the aggregate node carries it. The two are different operators, so the same
   // clause lives in different slots.
   let has_over = p.at_keyword("over") && p.peek_at(1).kind == LParen
-  let base = if has_over {
+  // `OVER <name>` names a WINDOW clause entry instead of writing the clause out. It is a
+  // NAMING device exactly like the parenthesised spelling, so it counts as an OVER here: the
+  // FILTER belongs to the window node, not to the aggregate, and the call keeps its
+  // ordinary function-shape checks below. What the name MEANS is decided later, by
+  // `resolve_named_windows_in_select`, because the WINDOW clause comes after the select list.
+  let named_over = if p.at_keyword("over") && !has_over {
+    Some(p.peek_at(1))
+  } else {
+    None
+  }
+  let base = if has_over || named_over is Some(_) {
     base
   } else {
     match filter {
@@ -4913,26 +6468,70 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
     base
   }
   let base = marked
-  if !has_over && p.at_keyword("over") {
-    // `OVER w` names a WINDOW clause entry. It is a naming device, not a semantic one, and every
-    // form it can abbreviate is accepted written out; treating it as an empty window would
-    // compute over every row instead of the named partition.
-    p.fail(
-      EngineError::NotSupported(
-        feature="a named window",
-        detail="OVER <name> refers to a WINDOW clause, which this engine does not implement; write the PARTITION BY, ORDER BY and frame in the OVER clause itself",
-      ),
-    )
+  // A named reference carries its name and its own token offset through to resolution, so an
+  // unknown name is reported at the reference rather than at the clause.
+  let window_ref = match named_over {
+    Some(token) =>
+      match token.kind {
+        Ident(name) => {
+          ignore(p.bump())
+          ignore(p.bump())
+          p.window_refs = p.window_refs + 1
+          Some({ name, offset: token.offset, copy: false, })
+        }
+        _ => {
+          p.fail(
+            EngineError::parse_at("expected ( after OVER", p.peek_at(1).offset),
+          )
+          return base
+        }
+      }
+    None => None
+  }
+  if !has_over && window_ref is None {
     return base
   }
-  if !has_over {
-    return base
+  // A parenthesised OVER may carry its own clauses. `OVER (w ...)` is a COPY of the named
+  // definition and may only ADD what the definition does not already have; bare `OVER w` is a
+  // REFERENCE, so it takes the definition as written. Both rules are checked where the
+  // definition is in scope, in `resolve_named_windows_in_select`.
+  let (spec_ref, partition_by, order_by, frame) = if has_over {
+    ignore(p.bump())
+    let spec = parse_over(p)
+    if p.failed() {
+      return base
+    }
+    spec
+  } else {
+    (None, [], [], None)
   }
-  ignore(p.bump())
-  let (partition_by, order_by, frame) = parse_over(p)
-  if p.failed() {
-    return base
+  let window_ref = match spec_ref {
+    Some(written) => Some(written)
+    None => window_ref
   }
+  window_node_from_base(
+    p, base, filter, partition_by, order_by, frame, window_ref,
+  )
+}
+
+///|
+/// Build the window node for a call whose `OVER` clause has been read: the function's own shape
+/// rules, then `Expr::Window` with the clause as data.
+///
+/// Split out of `parse_window_tail` so the parenthesised and the named spelling share ONE set of
+/// shape rules. Everything that decides whether the call is a window function at all -- the
+/// argument counts of `ntile`/`lag`/`lead`/`fill`, the no-argument ranking family, which
+/// aggregates may be windowed, FILTER's legality per function -- is the same whether the window
+/// was written out or named, so the two spellings cannot drift apart.
+fn window_node_from_base(
+  p : Parser,
+  base : Expr,
+  filter : Expr?,
+  partition_by : Array[Expr],
+  order_by : Array[OrderKey],
+  frame : WindowFrame?,
+  window_ref : WindowRef?,
+) -> Expr {
   match base {
     Call(name~, args~, ..) => {
       let lower = name.to_lower()
@@ -4963,12 +6562,16 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
         return Window(
           func=WindowFunc::Ntile,
           arg=Some(args[0]),
+          extra=None,
+          distinct=false,
+          aggregate_order_by=[],
           filter=None,
           partition_by~,
           order_by~,
           frame~,
           offset=None,
           default_value=None,
+          window_ref~,
         )
       }
       // The ranking family: no arguments, and the frame clause is accepted and ignored because a
@@ -5007,12 +6610,16 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
           return Window(
             func~,
             arg=None,
+            extra=None,
+            distinct=false,
+            aggregate_order_by=[],
             filter=None,
             partition_by~,
             order_by~,
             frame~,
             offset=None,
             default_value=None,
+            window_ref~,
           )
         }
         None => ()
@@ -5052,12 +6659,16 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
         return Window(
           func=if lower == "lag" { WindowFunc::Lag } else { WindowFunc::Lead },
           arg=Some(args[0]),
+          extra=None,
+          distinct=false,
+          aggregate_order_by=[],
           filter=None,
           partition_by~,
           order_by~,
           frame~,
           offset~,
           default_value~,
+          window_ref~,
         )
       }
       if lower == "fill" {
@@ -5084,19 +6695,23 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
         return Window(
           func=WindowFunc::Fill,
           arg=Some(args[0]),
+          extra=None,
+          distinct=false,
+          aggregate_order_by=[],
           filter=None,
           partition_by~,
           order_by~,
           frame~,
           offset=None,
           default_value=None,
+          window_ref~,
         )
       }
       if lower != "row_number" {
         p.fail(
           EngineError::NotSupported(
             feature="window function " + lower,
-            detail="the implemented window functions are row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, fill and the aggregates count/sum/min/max/avg",
+            detail="the implemented window functions are row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, fill and the aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/favg/list",
           ),
         )
         return base
@@ -5125,37 +6740,30 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
       Window(
         func=WindowFunc::RowNumber,
         arg=None,
+        extra=None,
+        distinct=false,
+        aggregate_order_by=[],
         filter=None,
         partition_by~,
         order_by~,
         frame~,
         offset=None,
         default_value=None,
+        window_ref~,
       )
     }
+    // An aggregate's own ORDER BY and DISTINCT are carried onto the window node: DuckDB
+    // applies them to the FRAME the window selects, not to the whole partition. The window's
+    // ORDER BY still decides which rows are in the frame; the aggregate's ORDER BY orders
+    // those rows for the aggregate, and DISTINCT deduplicates them before it reads them.
     Aggregate(func~, arg~, extra~, distinct~, order_by=aggregate_order, ..) => {
-      // DuckDB accepts DISTINCT inside a window aggregate. Keeping one row per value would make
-      // the frame depend on a deduplication step as well as on the frame, and this engine
-      // implements neither that combination nor the order it would return values in.
-      if distinct {
-        p.fail(
-          EngineError::NotSupported(
-            feature="DISTINCT inside a window aggregate",
-            detail="a window aggregate here reads the frame's rows as they are; DISTINCT would add a second deduplication step whose order this engine does not implement",
-          ),
-        )
-        return base
-      }
-      if aggregate_order.length() > 0 {
-        p.fail(
-          EngineError::NotSupported(
-            feature="ORDER BY inside a window aggregate",
-            detail="the window's ORDER BY already decides the frame; an aggregate ORDER BY would add a second ordering inside it, which this engine does not implement",
-          ),
-        )
-        return base
-      }
-      if extra is Some(_) {
+      match (func, extra) {
+        // `regr_count(x, y)` is the one two-argument aggregate whose window form this engine
+        // implements. The pair's second value stays on the Window node (`extra`) and is
+        // evaluated per row as the aggregate's key column; the binder accepts only the
+        // whole-partition frame for it and refuses an ordered or explicitly framed form by
+        // name.
+        (AggFunc::RegrCount, Some(_)) => ()
         // DuckDB validates `approx_top_k`'s `k` while it binds the aggregate's arguments,
         // which happens before the window is planned. A non-constant k is therefore the
         // Binder error it reports for the plain aggregate form, not a window-shape
@@ -5163,37 +6771,57 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
         // so the two sites cannot disagree about what a constant k is. A CONSTANT k still
         // reaches the refusal below, because the two-argument window aggregate itself is not
         // implemented and answering the sketch's values is not this engine's contract.
-        match (func, extra) {
-          (AggFunc::ApproxTopK, Some(k)) =>
-            if !approx_top_k_window_constant(k) {
-              p.fail(
-                EngineError::Binder(
-                  message="approx_top_k requires a constant k, not a column or an expression",
-                ),
-              )
-              return base
-            }
-          _ => ()
+        (AggFunc::ApproxTopK, Some(k)) => {
+          if !approx_top_k_window_constant(k) {
+            p.fail(
+              EngineError::Binder(
+                message="approx_top_k requires a constant k, not a column or an expression",
+              ),
+            )
+            return base
+          }
+          p.fail(
+            EngineError::NotSupported(
+              feature="a two-argument aggregate as a window function",
+              detail="only the one-argument aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/list are implemented over a window",
+            ),
+          )
+          return base
         }
-        p.fail(
-          EngineError::NotSupported(
-            feature="a two-argument aggregate as a window function",
-            detail="only the one-argument aggregates count/sum/min/max/avg are implemented over a window",
-          ),
-        )
-        return base
+        (_, Some(_)) => {
+          p.fail(
+            EngineError::NotSupported(
+              feature="a two-argument aggregate as a window function",
+              detail="only the one-argument aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/favg/list/mode/entropy are implemented over a window",
+            ),
+          )
+          return base
+        }
+        (_, None) => ()
       }
       let window_func = match func {
         AggFunc::Count
         | AggFunc::Sum
         | AggFunc::Min
         | AggFunc::Max
-        | AggFunc::Avg => WindowFunc::FrameAggregate(func)
+        | AggFunc::Avg
+        | AggFunc::AnyValue
+        | AggFunc::StddevPop
+        | AggFunc::Product
+        | AggFunc::Fsum
+        | AggFunc::List
+        | AggFunc::Favg
+        // MODE and ENTROPY read only the frame's value frequencies, exactly as their grouped
+        // forms read the group's, so the same per-frame evaluator answers them. MODE still
+        // refuses a frame whose top count is tied (its grouped rule), never guessing a value.
+        | AggFunc::Mode
+        | AggFunc::Entropy
+        | AggFunc::RegrCount => WindowFunc::FrameAggregate(func)
         other => {
           p.fail(
             EngineError::NotSupported(
               feature="window function " + aggregate_sql_name(other),
-              detail="only row_number() and the aggregates count/sum/min/max/avg are implemented as window functions",
+              detail="only row_number() and the aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/favg/list/mode/entropy are implemented as window functions",
             ),
           )
           return base
@@ -5202,12 +6830,16 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
       Window(
         func=window_func,
         arg~,
+        extra~,
+        distinct~,
+        aggregate_order_by=aggregate_order,
         filter~,
         partition_by~,
         order_by~,
         frame~,
         offset=None,
         default_value=None,
+        window_ref~,
       )
     }
     _ => {
@@ -5238,15 +6870,71 @@ fn approx_top_k_window_constant(k : Expr) -> Bool {
 }
 
 ///|
-/// Parse `OVER ( [PARTITION BY ...] [ORDER BY ...] [frame] )`.
+/// Parse `OVER ( [<base>] [PARTITION BY ...] [ORDER BY ...] [frame] )`.
 ///
 /// Each clause is parsed into its own field of the window node: partitioning (which rows share
 /// a window), ordering (the order frames are measured in) and the frame (mode, bounds and
-/// exclusion). A named window (a bare identifier after OVER) is refused by name: it is a naming
-/// device that can only abbreviate forms already accepted here, and silently treating it as an
-/// empty window would compute over every row instead of the named partition.
-fn parse_over(p : Parser) -> (Array[Expr], Array[OrderKey], WindowFrame?) {
+/// exclusion). A leading identifier names a `WINDOW` clause entry to COPY, and it is returned
+/// as a reference rather than resolved here: the clause comes after the select list, so the
+/// lookup happens in `resolve_named_windows_in_select`, which also enforces the copying rules.
+fn parse_over(
+  p : Parser,
+) -> (WindowRef?, Array[Expr], Array[OrderKey], WindowFrame?) {
   p.expect_kind(LParen, "(")
+  let base = parse_window_base(p)
+  let (partition_by, order_by, frame) = parse_window_spec_body(p)
+  p.expect_kind(RParen, ")")
+  (base, partition_by, order_by, frame)
+}
+
+///|
+/// Whether a word opens one of a window definition's own clauses rather than naming the
+/// definition it copies.
+fn is_window_clause_keyword(word : String) -> Bool {
+  match word {
+    "partition" | "order" | "rows" | "range" | "groups" | "exclude" => true
+    _ => false
+  }
+}
+
+///|
+/// Parse the optional leading `<base>` of a window specification: the name of a `WINDOW` clause
+/// entry whose clauses this one starts from.
+///
+/// The name is only a BASE when it is not itself a clause keyword, which is how
+/// `WINDOW w AS (PARTITION BY k), w2 AS (w ORDER BY i)` tells `w` from `ORDER`.
+fn parse_window_base(p : Parser) -> WindowRef? {
+  match p.upper_keyword() {
+    Some(word) =>
+      if is_window_clause_keyword(word) {
+        None
+      } else {
+        let token = p.peek()
+        match token.kind {
+          Ident(name) => {
+            ignore(p.bump())
+            // A base is always COPIED, never merely referenced, so the copying rules apply:
+            // DuckDB answers `cannot copy window "w" because it has a frame clause` for a
+            // framed base even when nothing is written after the name.
+            p.window_refs = p.window_refs + 1
+            Some({ name, offset: token.offset, copy: true, })
+          }
+          _ => None
+        }
+      }
+    None => None
+  }
+}
+
+///|
+/// Parse the clauses a window specification may carry, without the surrounding parentheses:
+/// `[PARTITION BY ...] [ORDER BY ...] [frame]`.
+///
+/// Shared by the `OVER (...)` clause, the `WINDOW w AS (...)` definition and the base-copying
+/// path, so the three spellings cannot accept different syntax.
+fn parse_window_spec_body(
+  p : Parser,
+) -> (Array[Expr], Array[OrderKey], WindowFrame?) {
   let partition_by = if p.at_keyword("partition") {
     ignore(p.bump())
     p.expect_keyword("by")
@@ -5262,7 +6950,6 @@ fn parse_over(p : Parser) -> (Array[Expr], Array[OrderKey], WindowFrame?) {
     []
   }
   let frame = parse_window_frame(p)
-  p.expect_kind(RParen, ")")
   (partition_by, order_by, frame)
 }
 
@@ -5490,7 +7177,9 @@ fn parse_frame_bound(p : Parser) -> FrameBound {
 /// while `sum(x := 1)` and `avg(arg := 1)` are binder errors.
 fn aggregate_parameter_name(func : AggFunc) -> String? {
   match func {
-    AggFunc::Avg => Some("x")
+    // Measured on 2.0.0, DuckDB's candidates are `avg(x)` and `entropy(x ANY)`, so `x := v`
+    // names the parameter for both.
+    AggFunc::Avg | AggFunc::Entropy => Some("x")
     AggFunc::Sum
     | AggFunc::Count
     | AggFunc::Min
@@ -5570,6 +7259,66 @@ fn parser_static_integer(p : Parser, expr : Expr) -> Int32 {
 fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
   p.expect_kind(LParen, "(")
   let distinct = p.eat_keyword("distinct")
+  // `mode() WITHIN GROUP (ORDER BY x)` is the ordered-set spelling of MODE. The ORDER BY
+  // expression is the aggregated VALUE -- measured on 2.0.1, `mode() WITHIN GROUP (ORDER BY x)`
+  // answers `mode(x)` -- so it becomes the argument and keeps the sort key. MODE and
+  // `percentile_cont(fraction)` are the ordered-set aggregates this engine implements
+  // (`percentile_cont` writes its fraction inside the argument list, so it parses on the call
+  // path); for any other aggregate name DuckDB itself rejects the spelling ("Unknown ordered
+  // aggregate"), and that rejection is kept here rather than turned into a named refusal, which
+  // would score a `statement error` step as a pass.
+  if p.at_kind(RParen) && p.at_keyword_at(1, "within") {
+    if distinct {
+      p.fail(
+        EngineError::parse_at(
+          "DISTINCT is not allowed in combination with WITHIN GROUP",
+          p.peek().offset,
+        ),
+      )
+      return Aggregate(
+        func~,
+        arg=None,
+        extra=None,
+        distinct~,
+        order_by=[],
+        filter=None,
+      )
+    }
+    if func != AggFunc::Mode {
+      p.fail(
+        EngineError::parse_at(
+          "Unknown ordered aggregate \"" + name + "\".",
+          p.peek().offset,
+        ),
+      )
+      return Aggregate(
+        func~,
+        arg=None,
+        extra=None,
+        distinct~,
+        order_by=[],
+        filter=None,
+      )
+    }
+    ignore(p.bump())
+    let order_by = parse_within_group_order_by(p)
+    let value = if order_by.length() > 0 {
+      order_by[0].expr
+    } else {
+      Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+    }
+    return parse_window_tail(
+      p,
+      Aggregate(
+        func~,
+        arg=Some(value),
+        extra=None,
+        distinct=false,
+        order_by~,
+        filter=None,
+      ),
+    )
+  }
   // `ALL` is DuckDB's explicit "not DISTINCT" marker: `AVG(ALL 97)` is `AVG(97)`. It is eaten
   // only where DISTINCT could stand, which is where DuckDB's grammar puts it. With DISTINCT
   // already written DuckDB answers a parse error; leaving the word to `parse_expr` produces the
@@ -6116,8 +7865,13 @@ fn parse_aggregate_count(p : Parser, name : String) -> Int32 {
 /// A negative step is a first-class case: `range(0, -1000, -1)` is the descending range DuckDB
 /// documents, and one of its own test files uses it to grow a table downwards.
 ///
-/// Only integer literals are accepted. A DATE/TIMESTAMP/INTERVAL argument is refused by name
-/// here because temporal columns are still P3, not because a range could not generate them.
+/// Two overloads are implemented: the integer one, whose bounds and step must be integer
+/// literals, and `range(DATE, DATE, INTERVAL step)`, whose rows are TIMESTAMP. The temporal
+/// shape is the one `test_avg.test` asks for and it is measured on 2.0.1: the interval addition
+/// is a fixed number of microseconds (day and sub-day fields), the bound is START-inclusive and
+/// STOP-exclusive, and the row count is `ceil(|stop - start| / |step|)`. Everything else -- a
+/// TIMESTAMP bound, an interval with a MONTH field, a non-constant argument -- is refused BY
+/// NAME instead of being approximated with a different type or a guessed count.
 fn parse_range_ref(p : Parser) -> FromSource {
   ignore(p.bump())
   let args : Array[Expr] = []
@@ -6134,17 +7888,15 @@ fn parse_range_ref(p : Parser) -> FromSource {
     column_names = parse_optional_column_list(p)
   }
   let ints : Array[Int64] = []
+  let mut all_integer = true
   for arg in args {
     match folded_int_literal(arg) {
       Some(value) => ints.push(value)
-      None =>
-        p.fail(
-          EngineError::NotSupported(
-            feature="range()",
-            detail="range arguments must be integer literals",
-          ),
-        )
+      None => all_integer = false
     }
+  }
+  if !all_integer {
+    return parse_temporal_range_ref(p, args, as_name, column_names)
   }
   if ints.length() == 0 || ints.length() > 3 {
     p.fail(
@@ -6175,7 +7927,240 @@ fn parse_range_ref(p : Parser) -> FromSource {
       ),
     )
   }
-  RangeRef(start~, step~, count=count.to_int(), as_name~, column_names~)
+  RangeRef(
+    start~,
+    step~,
+    count=count.to_int(),
+    value_type=BigInt,
+    as_name~,
+    column_names~,
+  )
+}
+
+///|
+/// The DATE a constant bound names, or `None` when the argument is not a constant DATE.
+///
+/// Both spellings DuckDB accepts are folded: the typed literal `DATE '2024-11-01'` and the cast
+/// `'2024-11-01'::DATE` (a string literal cast to DATE), which is how the corpus writes it.
+fn folded_date_days(expr : Expr) -> Int32? {
+  match expr {
+    Literal(value=Scalar::Date(days), ..) => Some(days)
+    Cast(expr=Literal(value=Scalar::String(text), ..), target=Date) =>
+      parse_date_literal(text)
+    Unary(op=Plus, operand~) => folded_date_days(operand)
+    _ => None
+  }
+}
+
+///|
+/// The INTERVAL a constant step names, or `None` when the argument is not a constant interval.
+///
+/// The typed literal, its cast spelling and a unary minus are folded. A negation that would
+/// overflow a field answers `None` and is refused by name with the other unsupported shapes.
+fn folded_interval_constant(expr : Expr) -> Interval? {
+  match expr {
+    Literal(value=Scalar::Interval(value), ..) => Some(value)
+    Cast(expr=Literal(value=Scalar::String(text), ..), target=Interval) =>
+      parse_interval_literal(text)
+    Unary(op=Plus, operand~) => folded_interval_constant(operand)
+    Unary(op=Negate, operand~) =>
+      match folded_interval_constant(operand) {
+        Some(value) => negate_interval_constant(value)
+        None => None
+      }
+    _ => None
+  }
+}
+
+///|
+/// Negate a constant INTERVAL exactly, or `None` when a field would overflow.
+fn negate_interval_constant(value : Interval) -> Interval? {
+  if value.months == -2147483647 - 1 || value.days == -2147483647 - 1 {
+    return None
+  }
+  if value.micros == -9223372036854775807L - 1L {
+    return None
+  }
+  Some({ months: -value.months, days: -value.days, micros: -value.micros, })
+}
+
+///|
+/// Parse the measured temporal overload `range(DATE start, DATE stop, INTERVAL step)`.
+///
+/// Called only when some argument is not an integer literal. It either builds the TIMESTAMP
+/// range or refuses the shape by name; it never falls back to an integer range, because a
+/// guessed bound would be a plausible wrong row set.
+fn parse_temporal_range_ref(
+  p : Parser,
+  args : Array[Expr],
+  as_name : String?,
+  column_names : Array[String],
+) -> FromSource {
+  if args.length() == 3 {
+    let start_days = folded_date_days(args[0])
+    let stop_days = folded_date_days(args[1])
+    let step = folded_interval_constant(args[2])
+    match (start_days, stop_days, step) {
+      (Some(start), Some(stop), Some(interval)) =>
+        return temporal_range_ref(
+          p, start, stop, interval, as_name, column_names,
+        )
+      _ => ()
+    }
+  }
+  // Name the temporal shapes DuckDB has but this engine does not implement, so the report keeps
+  // naming the missing construct instead of calling it a non-integer range.
+  let mut temporal = false
+  for arg in args {
+    if folded_date_days(arg) is Some(_) ||
+      folded_interval_constant(arg) is Some(_) ||
+      folded_timestamp_constant(arg) {
+      temporal = true
+    }
+  }
+  if temporal {
+    p.fail(
+      EngineError::NotSupported(
+        feature="range() over a TIMESTAMP bound or a calendar interval step",
+        detail="the implemented temporal overload is range(DATE, DATE, INTERVAL step) with a " +
+          "constant DATE start/stop and an interval whose months are zero; DuckDB also accepts " +
+          "TIMESTAMP bounds and month steps, which this engine does not implement",
+      ),
+    )
+  } else {
+    p.fail(
+      EngineError::NotSupported(
+        feature="range()",
+        detail="range arguments must be integer literals, or a constant DATE start/stop with a " +
+          "constant INTERVAL step",
+      ),
+    )
+  }
+  ValuesRef(rows=[], as_name=None, column_names=[])
+}
+
+///|
+/// Whether an argument is a constant TIMESTAMP, used only to NAME the refusal above.
+fn folded_timestamp_constant(expr : Expr) -> Bool {
+  match expr {
+    Literal(value=Scalar::Timestamp(_), ..) => true
+    Cast(expr=Literal(value=Scalar::String(_), ..), target=Timestamp) => true
+    Unary(op=Plus | Negate, operand~) => folded_timestamp_constant(operand)
+    _ => false
+  }
+}
+
+///|
+/// Build the TIMESTAMP range for constant DATE bounds and a fixed-length INTERVAL step.
+fn temporal_range_ref(
+  p : Parser,
+  start_days : Int32,
+  stop_days : Int32,
+  step : Interval,
+  as_name : String?,
+  column_names : Array[String],
+) -> FromSource {
+  // DuckDB rejects infinite bounds (measured on 2.0.1: the series functions answer the Invalid
+  // Input "Interval infinite bounds not supported").
+  if start_days == date_infinity_days ||
+    start_days == date_neg_infinity_days ||
+    stop_days == date_infinity_days ||
+    stop_days == date_neg_infinity_days {
+    p.fail(
+      EngineError::InvalidInput(
+        message="Interval infinite bounds not supported",
+      ),
+    )
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  // A MONTH step is calendar arithmetic, not a fixed number of microseconds: the count depends
+  // on which months the series crosses. Refused by name rather than guessed.
+  if step.months != 0 {
+    p.fail(
+      EngineError::NotSupported(
+        feature="range() over a calendar interval step",
+        detail="a step with a MONTH field advances by calendar months; this engine generates " +
+          "date ranges only for fixed-length (day and sub-day) intervals",
+      ),
+    )
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  // Measured on 2.0.1: a composite interval whose fields point in OPPOSITE directions is the
+  // Binder Error "RANGE with composite interval that has mixed signs is not supported". Summing
+  // the fields would answer a range DuckDB has no query for.
+  if (step.days > 0 && step.micros < 0) || (step.days < 0 && step.micros > 0) {
+    p.fail(
+      EngineError::Binder(
+        message="RANGE with composite interval that has mixed signs is not supported",
+      ),
+    )
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  let day_micros = @big.BigInt::from_int64(86400000000L)
+  let zero = @big.BigInt::from_int64(0L)
+  let start = @big.BigInt::from_int64(start_days.to_int64()).mul(day_micros)
+  let stop = @big.BigInt::from_int64(stop_days.to_int64()).mul(day_micros)
+  let fixed_step = @big.BigInt::from_int64(step.days.to_int64())
+    .mul(day_micros)
+    .add(@big.BigInt::from_int64(step.micros))
+  if !bigint_fits_int64(start) ||
+    !bigint_fits_int64(stop) ||
+    !bigint_fits_int64(fixed_step) {
+    p.fail(
+      EngineError::NotSupported(
+        feature="range() over a DATE outside the TIMESTAMP range",
+        detail="the DATE bounds and the interval step must convert to a TIMESTAMP, whose range " +
+          "is the signed 64-bit microsecond range",
+      ),
+    )
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  let start_micros = start.to_int64()
+  let step_micros = fixed_step.to_int64()
+  if step_micros == 0L {
+    // Measured on 2.0.1: a zero interval step is the Binder Error "interval cannot be 0!".
+    p.fail(EngineError::Binder(message="interval cannot be 0!"))
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  let distance = if step_micros > 0L {
+    stop.sub(start)
+  } else {
+    start.sub(stop)
+  }
+  let stride = if step_micros > 0L { fixed_step } else { fixed_step.abs() }
+  // `ceil(distance / stride)`: measured on 2.0.1, range(DATE '2024-11-01', DATE '2024-11-02',
+  // INTERVAL 5 HOUR) has 5 rows and range(DATE '2024-11-01', DATE '2024-11-02', INTERVAL 25
+  // HOUR) has 1, so a partial final step still counts and START is included.
+  let count = if distance.compare(zero) <= 0 {
+    zero
+  } else {
+    distance.add(stride.sub(@big.BigInt::from_int64(1L))).div(stride)
+  }
+  if count.compare(@big.BigInt::from_int64(2147483647L)) > 0 {
+    p.fail(
+      EngineError::NotSupported(
+        feature="range()",
+        detail="a range of more than 2147483647 rows exceeds the engine 32-bit row counter",
+      ),
+    )
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  RangeRef(
+    start=start_micros,
+    step=step_micros,
+    count=count.to_int(),
+    value_type=Timestamp,
+    as_name~,
+    column_names~,
+  )
+}
+
+///|
+/// Whether an exact integer fits the signed 64-bit range.
+fn bigint_fits_int64(value : @big.BigInt) -> Bool {
+  let max = @big.BigInt::from_int64(9223372036854775807L)
+  let min = max.neg().sub(@big.BigInt::from_int64(1L))
+  value.compare(max) <= 0 && value.compare(min) >= 0
 }
 
 ///|
@@ -6274,7 +8259,9 @@ fn parse_generate_series_ref(p : Parser) -> FromSource {
         p.fail(
           EngineError::NotSupported(
             feature="table function in FROM: generate_series()",
-            detail="the integer overloads take constant integer arguments; the TIMESTAMP overloads with an INTERVAL step need calendar increment arithmetic this engine does not implement",
+            detail="only the integer overloads are implemented; the TIMESTAMP overloads of " +
+              "generate_series in FROM position are not, even though range(DATE, DATE, " +
+              "INTERVAL step) is",
           ),
         )
     }
@@ -6497,6 +8484,434 @@ fn literal_as_double(value : Scalar) -> Double? {
       }
       Some(unscaled.to_double() / divisor)
     }
+    _ => None
+  }
+}
+
+///|
+/// The fraction(s) of an ordered-set aggregate: one scalar, or DuckDB's list form.
+priv enum OrderedSetFraction {
+  Single(Double)
+  Many(Array[Double])
+}
+
+///|
+/// What keeps a percentile-fraction expression from folding to a constant.
+///
+/// An ordered-set aggregate accepts a CONSTANT fraction of any shape: DuckDB evaluates the
+/// expression while binding and only the VALUE decides the answer or the rejection. Three shapes
+/// stop that fold, and each has its own measured wording on 2.0.1, so they are distinguished here
+/// instead of being refused under one feature name.
+priv enum FractionFold {
+  Foldable
+  NestsAggregate
+  ContainsWindow
+  NotConstant
+}
+
+///|
+/// How strongly one fold obstruction outranks another when both appear in one expression.
+///
+/// Measured on 2.0.1, the oracle reports the STRONGEST obstruction in the expression:
+/// `percentile_cont(i + sum(1)) ...` is "aggregate function calls cannot be nested", even though
+/// the expression also holds a column; `percentile_cont(sum(1) + row_number() over ()) ...` names
+/// the nested aggregate; `percentile_cont(i + row_number() over ()) ...` names the window call;
+/// and a column alone is the constant-expression rejection. The rank reproduces that order.
+fn fraction_fold_rank(kind : FractionFold) -> Int32 {
+  match kind {
+    Foldable => 0
+    NotConstant => 1
+    ContainsWindow => 2
+    NestsAggregate => 3
+  }
+}
+
+///|
+fn fraction_fold_stronger(
+  left : FractionFold,
+  right : FractionFold,
+) -> FractionFold {
+  if fraction_fold_rank(left) >= fraction_fold_rank(right) {
+    left
+  } else {
+    right
+  }
+}
+
+///|
+/// Classify a percentile-fraction expression by the reason it cannot be folded, if any.
+///
+/// The walk is over the whole expression: `CAST('NaN' AS REAL)`, `NULL::DOUBLE[]`,
+/// `CASE 1 WHEN 2 THEN 3 END`, `0.25 + 0.25` and `abs(-0.5)` are all Foldable, which is exactly
+/// what DuckDB's binder does with them. A column reference, a star, a subquery, a lambda, an
+/// UNNEST or a sequence call is NOT constant (the oracle's wording for a column and for
+/// `(SELECT 0.5)` is "must be a constant expression"); an aggregate call is the nesting rejection;
+/// a window call is the window-in-aggregate rejection. A subquery is a leaf on purpose: its body
+/// belongs to another scope, so folding must not reach into it.
+fn fraction_fold_kind(expr : Expr) -> FractionFold {
+  match expr {
+    Literal(..) => Foldable
+    Column(..) => NotConstant
+    Unary(operand~, ..) => fraction_fold_kind(operand)
+    Binary(left~, right~, ..) =>
+      fraction_fold_stronger(
+        fraction_fold_kind(left),
+        fraction_fold_kind(right),
+      )
+    Cast(expr~, ..)
+    | TryCast(expr~, ..)
+    | IsNull(expr~, ..)
+    | FieldAccess(expr~, ..)
+    | ExportState(expr~) => fraction_fold_kind(expr)
+    IsDistinct(expr~, other~, ..) =>
+      fraction_fold_stronger(
+        fraction_fold_kind(expr),
+        fraction_fold_kind(other),
+      )
+    Call(args~, named~, ..) => {
+      let mut kind = Foldable
+      for arg in args {
+        kind = fraction_fold_stronger(kind, fraction_fold_kind(arg))
+      }
+      for entry in named {
+        let (_, value) = entry
+        kind = fraction_fold_stronger(kind, fraction_fold_kind(value))
+      }
+      kind
+    }
+    Unnest(..) => NotConstant
+    Case(conditions~, results~, else_~) => {
+      let mut kind = Foldable
+      for condition in conditions {
+        kind = fraction_fold_stronger(kind, fraction_fold_kind(condition))
+      }
+      for result in results {
+        kind = fraction_fold_stronger(kind, fraction_fold_kind(result))
+      }
+      match else_ {
+        Some(value) =>
+          kind = fraction_fold_stronger(kind, fraction_fold_kind(value))
+        None => ()
+      }
+      kind
+    }
+    ListLiteral(elements~) => {
+      let mut kind = Foldable
+      for element in elements {
+        kind = fraction_fold_stronger(kind, fraction_fold_kind(element))
+      }
+      kind
+    }
+    StructLiteral(fields~) => {
+      let mut kind = Foldable
+      for entry in fields {
+        let (_, value) = entry
+        kind = fraction_fold_stronger(kind, fraction_fold_kind(value))
+      }
+      kind
+    }
+    Aggregate(..) => NestsAggregate
+    Window(..) => ContainsWindow
+    SequenceCall(..) => NotConstant
+    Lambda(..) => NotConstant
+    UnpackStar(..) => NotConstant
+    ScalarSubquery(..) => NotConstant
+    InSubquery(..) => NotConstant
+    ArraySubquery(..) => NotConstant
+  }
+}
+
+///|
+/// DuckDB's INTERNAL name for an ordered-set aggregate, which its errors spell out: percentile_cont
+/// is "quantile_cont" and percentile_disc is "quantile_disc" (measured on 2.0.1).
+fn ordered_set_internal_name(name : String) -> String {
+  if name.to_lower() == "percentile_disc" {
+    "quantile_disc"
+  } else {
+    "quantile_cont"
+  }
+}
+
+///|
+/// Fold a constant fraction expression with the engine's own evaluator.
+///
+/// The caller has already classified `expr` as Foldable, so it contains no column, aggregate,
+/// window, subquery, lambda, UNNEST or sequence call: evaluating it over the one-row unit relation
+/// cannot read a row or change state. Reusing `eval_expr` rather than writing a second constant
+/// folder here means a folded fraction and the same expression in a select list cannot disagree
+/// about its value or about the error it raises.
+fn eval_fraction_constant(expr : Expr) -> Scalar? raise EngineError {
+  Some(eval_expr(Relation::unit(1), expr).value_at(0))
+}
+
+///|
+/// Read and validate one percentile fraction VALUE, scalar or list element.
+///
+/// Every failure is DuckDB's own category and wording, measured on 2.0.1: a scalar NULL is the
+/// Binder error `The "quantile" argument in function "quantile_cont" must not be NULL` (the internal
+/// name is what DuckDB prints), a NULL list element is the shorter `QUANTILE parameter cannot be
+/// NULL`, a NaN is `QUANTILE parameter cannot be NaN`, a VARCHAR is Invalid Input `Could not
+/// convert string ... to DOUBLE`, a value outside [0, 1] is the Binder error `PERCENTILEs can only
+/// take parameters in the range [0, 1]`, and a value with no numeric reading (BOOLEAN, for
+/// instance) is the no-function Binder error.
+fn ordered_set_fraction_value(
+  p : Parser,
+  name : String,
+  value : Scalar,
+  in_list~ : Bool,
+) -> Double {
+  match value {
+    Scalar::Null =>
+      if in_list {
+        p.fail(EngineError::Binder(message="QUANTILE parameter cannot be NULL"))
+        0.0
+      } else {
+        p.fail(
+          EngineError::Binder(
+            message="The \"quantile\" argument in function \"" +
+              ordered_set_internal_name(name) +
+              "\" must not be NULL",
+          ),
+        )
+        0.0
+      }
+    Scalar::String(text) => {
+      p.fail(
+        EngineError::InvalidInput(
+          message="Could not convert string '" + text + "' to DOUBLE",
+        ),
+      )
+      0.0
+    }
+    _ =>
+      // NaN is neither inside nor outside [0, 1]: both comparisons are FALSE, so it has to be
+      // checked before the range and reported with its own message (measured on 2.0.1 for a
+      // scalar NaN, a list element NaN and a negated NaN alike).
+      if scalar_is_nan(value) {
+        p.fail(EngineError::Binder(message="QUANTILE parameter cannot be NaN"))
+        0.0
+      } else {
+        match literal_as_double(value) {
+          Some(percentile) =>
+            if percentile < 0.0 || percentile > 1.0 {
+              p.fail(
+                EngineError::Binder(
+                  message="PERCENTILEs can only take parameters in the range [0, 1]",
+                ),
+              )
+              0.0
+            } else {
+              percentile
+            }
+          // A value with no numeric reading (BOOLEAN, for instance): DuckDB has no overload that
+          // takes it, so this is its Binder rejection rather than a missing feature.
+          None => {
+            p.fail(
+              EngineError::Binder(
+                message="No function matches the given name and argument types '" +
+                  name +
+                  "(...)'.",
+              ),
+            )
+            0.0
+          }
+        }
+      }
+  }
+}
+
+///|
+/// The value of ONE fraction expression, literal or folded constant; `None` when it could not be
+/// read (the parser already holds the error).
+///
+/// The classification refusals are recorded here so both the scalar form and the LIST form report
+/// them with the same wording.
+fn ordered_set_fraction_scalar(
+  p : Parser,
+  name : String,
+  expr : Expr,
+) -> Scalar? {
+  match signed_literal_scalar(expr) {
+    Some(value) => Some(value)
+    None =>
+      match fraction_fold_kind(expr) {
+        NestsAggregate => {
+          p.fail(
+            EngineError::Binder(
+              message="aggregate function calls cannot be nested",
+            ),
+          )
+          None
+        }
+        ContainsWindow => {
+          p.fail(
+            EngineError::Binder(
+              message="aggregate function calls cannot contain window function calls",
+            ),
+          )
+          None
+        }
+        NotConstant => {
+          p.fail(
+            EngineError::Binder(
+              message="The \"quantile\" argument in function \"" +
+                ordered_set_internal_name(name) +
+                "\" must be a constant expression",
+            ),
+          )
+          None
+        }
+        Foldable =>
+          eval_fraction_constant(expr) catch {
+            error => {
+              p.fail(error)
+              None
+            }
+          }
+      }
+  }
+}
+
+///|
+/// Read and validate the percentile fraction of `percentile_cont` / `percentile_disc`.
+///
+/// `-0.5` is a Negate over the literal, and DuckDB folds the sign before it validates the range,
+/// so the sign is folded here first. Any other CONSTANT expression is folded with the engine's own
+/// evaluator, which is what the oracle does while binding: `0.25 + 0.25` is 0.5, `CAST('NaN' AS
+/// REAL)` is a NaN, `NULL::DOUBLE[]` is NULL, `CASE 1 WHEN 2 THEN 3 END` is NULL and
+/// `0.5::DECIMAL` is 0.5. The folded value then decides scalar vs LIST form, exactly as DuckDB's
+/// overload resolution does. A non-constant expression, a nested aggregate and a window call are
+/// rejected with the oracle's own wording instead of being folded or refused by name.
+fn ordered_set_fraction(
+  p : Parser,
+  name : String,
+  expr : Expr,
+) -> OrderedSetFraction {
+  match expr {
+    ListLiteral(elements~) => {
+      if elements.is_empty() {
+        p.fail(
+          EngineError::Binder(message="Empty list in percentile not allowed"),
+        )
+        return Many([])
+      }
+      let percentiles : Array[Double] = []
+      for element in elements {
+        match ordered_set_fraction_scalar(p, name, element) {
+          Some(value) =>
+            percentiles.push(
+              ordered_set_fraction_value(p, name, value, in_list=true),
+            )
+          None => ()
+        }
+      }
+      Many(percentiles)
+    }
+    _ =>
+      match ordered_set_fraction_scalar(p, name, expr) {
+        Some(Scalar::List(elements)) =>
+          if elements.is_empty() {
+            p.fail(
+              EngineError::Binder(
+                message="Empty list in percentile not allowed",
+              ),
+            )
+            Many([])
+          } else {
+            let percentiles : Array[Double] = []
+            for element in elements {
+              percentiles.push(
+                ordered_set_fraction_value(p, name, element, in_list=true),
+              )
+            }
+            Many(percentiles)
+          }
+        Some(value) =>
+          Single(ordered_set_fraction_value(p, name, value, in_list=false))
+        None => Single(0.0)
+      }
+  }
+}
+
+///|
+/// The fraction(s) of `percentile_cont(...)` / `percentile_disc(...) WITHIN GROUP (ORDER BY ...)`.
+///
+/// DuckDB's shape, measured on 2.0.1: exactly one argument, either positional or the named
+/// `quantile :=` parameter; a wrong count is the Parser error "Wrong number of arguments for
+/// PERCENTILE_CONT" (PERCENTILE_DISC for the other name), any other parameter name is the Binder
+/// error "No function matches ...". A LIST fraction is DuckDB's list form: each element is
+/// validated by the same rule as the scalar fraction, an empty list is the Binder error "Empty
+/// list in percentile not allowed", and the answer is a LIST with one percentile per fraction. A
+/// constant expression is folded to its value (see `ordered_set_fraction`); only a non-constant
+/// one is rejected.
+fn parse_ordered_set_percentile(
+  p : Parser,
+  name : String,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+) -> OrderedSetFraction {
+  let mut fraction_expr : Expr? = None
+  if args.length() == 1 && named.length() == 0 {
+    fraction_expr = Some(args[0])
+  } else if args.length() == 0 && named.length() == 1 {
+    let (parameter, value) = named[0]
+    if parameter.to_lower() == "quantile" {
+      fraction_expr = Some(value)
+    } else {
+      // DuckDB binds the fraction as the named parameter "quantile"; any other name has no
+      // matching overload, and guessing a position would answer a different question.
+      p.fail(
+        EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)'.",
+        ),
+      )
+    }
+  } else {
+    p.fail(
+      EngineError::parse_at(
+        "Wrong number of arguments for " + name.to_upper(),
+        p.peek().offset,
+      ),
+    )
+  }
+  match fraction_expr {
+    None => Single(0.0)
+    Some(expr) => ordered_set_fraction(p, name, expr)
+  }
+}
+
+///|
+/// The value of a numeric literal, folding a unary sign the way the lexer leaves it separate from
+/// the number (`-0.5` parses as `Negate(Literal(0.5))`).
+///
+/// Returns `None` for anything that is not a literal with an optional `+`/`-` in front, which is
+/// what lets the fraction reader tell `-0.25` (a signed literal, which DuckDB validates and rejects
+/// as out of range) from `0.25 + 0.25` (a constant EXPRESSION, which the fraction reader folds to
+/// the value 0.5).
+fn signed_literal_scalar(expr : Expr) -> Scalar? {
+  match expr {
+    Literal(value~, ..) => Some(value)
+    Unary(op=Negate, operand~) =>
+      match signed_literal_scalar(operand) {
+        Some(Int(value)) =>
+          // Negating BIGINT's minimum would overflow; there is no literal whose negation is a
+          // value this engine can represent, so it is left unfolded rather than wrapped.
+          if value == -9223372036854775808L {
+            None
+          } else {
+            Some(Int(-value))
+          }
+        Some(Float(value)) => Some(Float(-value))
+        Some(Double(value)) => Some(Double(-value))
+        Some(Decimal(unscaled, scale)) => Some(Decimal(unscaled.neg(), scale))
+        // `-NULL` is NULL (its negation is unspecified but never a fraction), and the NULL rule
+        // above reports it.
+        Some(Null) => Some(Null)
+        _ => None
+      }
+    Unary(op=Plus, operand~) => signed_literal_scalar(operand)
     _ => None
   }
 }

@@ -8,6 +8,14 @@
 pub(all) struct WindowCall {
   func : WindowFunc
   arg : Expr?
+  /// `regr_count(x, y)`'s SECOND argument, when written. It is evaluated per input row as the
+  /// frame aggregate's `key` column, exactly as the grouped aggregate path uses it.
+  extra : Expr?
+  /// Whether the aggregate call wrote DISTINCT; applied per frame.
+  distinct : Bool
+  /// The aggregate's own `ORDER BY`: it orders this frame's rows for the aggregate, and has
+  /// nothing to do with the window's `order_by` below.
+  aggregate_order_by : Array[OrderKey]
   filter : Expr?
   partition_by : Array[Expr]
   order_by : Array[OrderKey]
@@ -27,6 +35,16 @@ pub(all) struct WindowCall {
 pub(all) struct WindowSpec {
   func : WindowFunc
   arg : BoundExpr?
+  /// The bound form of `WindowCall::extra`: the second value of a two-argument aggregate
+  /// (`regr_count`'s pair), read per frame row by the aggregate executor.
+  extra : BoundExpr?
+  /// DISTINCT inside the window aggregate: dedupe the frame's rows by the argument's value
+  /// before the aggregate reads them (NULL values are not values a DISTINCT aggregate counts).
+  distinct : Bool
+  /// The aggregate's own `ORDER BY`, already bound to whole columns: the frame's rows are
+  /// sorted by these before the aggregate reads them, for the aggregates whose answer depends
+  /// on the order (`list` above all).
+  aggregate_order_by : Array[PlanSortKey]
   filter : BoundExpr?
   /// The expressions that decide which rows share a window. Empty means one window over the
   /// whole input, which is the same code path with one partition.
@@ -62,6 +80,9 @@ fn aggregate_sql_name(func : AggFunc) -> String {
     AggFunc::MinN(_) => "min(v, n)"
     AggFunc::MaxN(_) => "max(v, n)"
     AggFunc::QuantileCont(_) => "quantile_cont"
+    AggFunc::QuantileContList(_) => "percentile_cont"
+    AggFunc::QuantileDisc(_) => "percentile_disc"
+    AggFunc::QuantileDiscList(_) => "percentile_disc"
     AggFunc::ApproxQuantile(_) => "approx_quantile"
     AggFunc::ApproxQuantileList(_) => "approx_quantile"
     AggFunc::ArgMax => "arg_max"
@@ -88,6 +109,7 @@ fn aggregate_sql_name(func : AggFunc) -> String {
     AggFunc::DecimalAverage => "decimal_average"
     AggFunc::AnyValue => "any_value"
     AggFunc::Mode => "mode"
+    AggFunc::Entropy => "entropy"
     AggFunc::Fsum => "fsum"
     AggFunc::Favg => "favg"
     AggFunc::Product => "product"
@@ -109,6 +131,7 @@ fn contains_window(expr : Expr) -> Bool {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
     InSubquery(..) => false
+    ArraySubquery(..) => false
     UnpackStar(..) => false
     Lambda(body~, ..) => contains_window(body)
     ExportState(expr~) => contains_window(expr)
@@ -201,6 +224,54 @@ fn lift_windows(
 }
 
 ///|
+/// Resolve a QUALIFY predicate into the scope the post-window filter binds against.
+///
+/// The clause is evaluated over the WINDOW output, so two rewrites belong here:
+///
+/// - every window call IN the predicate joins the window stage (measured on 2.0.1:
+///   `... QUALIFY row_number() OVER () > 3` is accepted), which appends it to the same
+///   `window_calls` list the select list already populated, so the placeholder columns stay
+///   contiguous with the ones the projection reads;
+/// - select-list aliases stand for their expressions, since DuckDB accepts
+///   `... QUALIFY rn > 1` beside `row_number() OVER () AS rn`. An alias that is shadowed by an
+///   INPUT column loses: measured on 2.0.1, `SELECT i + 10 AS i ... QUALIFY i = 12` filters on
+///   the input `i` and answers no rows, so the alias list skips a name the source already has.
+///
+/// `items` are the POST-LIFT items, so an alias that names a window call maps to the window
+/// placeholder column, which is exactly the column the filter must read.
+fn resolve_qualify_predicate(
+  predicate : Expr,
+  items : Array[SelectItem],
+  source_names : Array[String],
+  window_calls : Array[WindowCall],
+) -> Expr {
+  let lifted = lift_window_expr(predicate, window_calls)
+  let aliases : Array[(String, Expr)] = []
+  for item in items {
+    match item {
+      Star | StarExpr(..) => ()
+      Item(expr~, as_name~) =>
+        match as_name {
+          Some(output_name) => {
+            let target = output_name.to_lower()
+            let mut shadowed = false
+            for source_name in source_names {
+              if source_name.to_lower() == target {
+                shadowed = true
+              }
+            }
+            if !shadowed {
+              aliases.push((output_name, expr))
+            }
+          }
+          None => ()
+        }
+    }
+  }
+  substitute_select_aliases(lifted, aliases)
+}
+
+///|
 /// Rewrite one expression: every window call in it becomes a placeholder column.
 fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
   match expr {
@@ -209,6 +280,7 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     UnpackStar(..) => expr
     // A lambda body is left untouched so a window inside it keeps its named refusal.
     Lambda(..) => expr
@@ -216,17 +288,24 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
+      distinct~,
+      aggregate_order_by~,
       partition_by~,
       order_by~,
       frame~,
       offset~,
       default_value~,
+      ..
     ) => {
       found.push({
         func,
         arg,
+        extra,
         filter,
+        distinct,
+        aggregate_order_by,
         partition_by,
         order_by,
         frame,
@@ -358,12 +437,35 @@ fn bind_window(
   // schema, like the ordering keys, because a window is computed before the select list exists.
   let partition_by : Array[BoundExpr] = []
   for expr in call.partition_by {
-    partition_by.push(bind_expr(schema, expr))
+    // An explicit COLLATE in a window key would be consumed by the binder before the session
+    // default is applied, so the two collations cannot be composed here; refuse by name.
+    if session_default_collation() is Some(_) &&
+      collation_name_of(expr) is Some(_) {
+      raise EngineError::NotSupported(
+        feature="explicit COLLATE in a window key under SET default_collation",
+        detail="the explicit collation and the session default would both apply to one PARTITION BY or ORDER BY key; this engine will not silently apply one or combine both",
+      )
+    }
+    partition_by.push(
+      default_collation_bound(Some(expr), bind_expr(schema, expr)),
+    )
   }
   let order_by : Array[PlanSortKey] = []
   for key in call.order_by {
+    if session_default_collation() is Some(_) &&
+      collation_name_of(key.expr) is Some(_) {
+      raise EngineError::NotSupported(
+        feature="explicit COLLATE in a window key under SET default_collation",
+        detail="the explicit collation and the session default would both apply to one PARTITION BY or ORDER BY key; this engine will not silently apply one or combine both",
+      )
+    }
     order_by.push({
-      bound: bind_expr(schema, key.expr),
+      // PARTITION BY and ORDER BY decide which rows share a window and their order; under a
+      // session default collation both must compare the normalised text.
+      bound: default_collation_bound(
+        Some(key.expr),
+        bind_expr(schema, key.expr),
+      ),
       descending: key.descending,
       // DuckDB's default, oracle-checked: NULLS LAST in both directions.
       nulls_first: match key.nulls_first {
@@ -386,6 +488,9 @@ fn bind_window(
       {
         func: WindowFunc::RowNumber,
         arg: None,
+        extra: None,
+        distinct: false,
+        aggregate_order_by: [],
         filter: None,
         partition_by,
         order_by,
@@ -429,6 +534,9 @@ fn bind_window(
       {
         func: WindowFunc::Ntile,
         arg: Some(bound_arg),
+        extra: None,
+        distinct: false,
+        aggregate_order_by: [],
         filter: None,
         partition_by,
         order_by,
@@ -478,6 +586,9 @@ fn bind_window(
       {
         func: call.func,
         arg: Some(bound_arg),
+        extra: None,
+        distinct: false,
+        aggregate_order_by: [],
         filter: None,
         partition_by,
         order_by,
@@ -509,6 +620,9 @@ fn bind_window(
       {
         func: WindowFunc::Fill,
         arg: Some(bound_arg),
+        extra: None,
+        distinct: false,
+        aggregate_order_by: [],
         filter: None,
         partition_by,
         order_by,
@@ -534,11 +648,36 @@ fn bind_window(
           detail="lttb downsamples the points of a whole group and needs both axes of each point; the window frame executor carries one argument column per frame, so the second axis has no value here",
         )
       }
-      // A window aggregate with an ORDER BY must name its frame. DuckDB's default is
-      // RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, whose END is the current row's PEER
-      // GROUP -- rows equal on the window's ORDER BY. Peer groups are exactly what this engine
-      // does not implement, so the default is refused by name rather than approximated with
-      // ROWS arithmetic, which would include or exclude tied rows the user never asked about.
+      // `regr_count(x, y)` is the one two-argument aggregate whose window form this engine
+      // implements. Its pair's second value is `extra`, evaluated per input row exactly as the
+      // grouped path's key column. Only the WHOLE-PARTITION default frame is measured (2.0.1 over
+      // the corpus's aggr table: every row of a partition answers the same count of rows whose
+      // both arguments are non-NULL), so an ORDER BY or a written frame keeps a NAMED refusal
+      // instead of answering an interval whose pair selection has not been derived.
+      let bound_extra = match call.extra {
+        Some(inner) => {
+          if func != AggFunc::RegrCount {
+            raise EngineError::NotSupported(
+              feature="a two-argument aggregate as a window function",
+              detail="only the one-argument aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/list are implemented over a window",
+            )
+          }
+          if order_by.length() > 0 || call.frame is Some(_) {
+            raise EngineError::NotSupported(
+              feature="a two-argument aggregate over an ordered or framed window",
+              detail="regr_count(x, y) is answered only over the whole-partition default frame; an ORDER BY or a written frame changes which pairs a row's frame holds, and that rule is not implemented here",
+            )
+          }
+          Some(bind_expr(schema, inner))
+        }
+        None => None
+      }
+      // A window aggregate with an ORDER BY gets DuckDB's default frame:
+      // RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, whose END is the end of the current
+      // row's PEER GROUP -- the rows equal on the window's ORDER BY. That ONE interval is
+      // implemented exactly (see `refuse_unimplemented_frame` and `window_peer_groups`), so the
+      // default is answered rather than approximated with ROWS arithmetic, which would include
+      // or exclude tied rows the user never asked about.
       //
       // WITHOUT an ORDER BY every row is a peer, so the same default frame is the WHOLE
       // partition. That is one interval with no order-dependent edge, so it is answered; a
@@ -558,10 +697,12 @@ fn bind_window(
           )
         (_, Some(value)) => value
         (_, None) =>
-          raise EngineError::NotSupported(
-            feature="a window aggregate without an explicit ROWS frame",
-            detail="DuckDB's default frame ends at the current row's PEER GROUP; this engine does not implement peer groups, so a window aggregate must write the ROWS frame it means, as in `sum(x) OVER (ORDER BY i ROWS BETWEEN 2 PRECEDING AND 2 FOLLOWING)`",
-          )
+          {
+            mode: WindowFrameMode::Range,
+            start: FrameBound::UnboundedPreceding,
+            end: FrameBound::CurrentRow,
+            exclusion: WindowExclusion::NoOthers,
+          }
       }
       // The frame is validated once, here: an unimplemented mode or exclusion is refused by name
       // before any row is read, and a frame that survives is one the executor can turn into a
@@ -589,6 +730,18 @@ fn bind_window(
         Some(inner) => Some(bind_expr(schema, inner))
         None => None
       }
+      // DuckDB resolves an aggregate's argument against the same overload set whether the call
+      // is grouped or windowed, so a type the plain aggregate rejects is a Binder error here
+      // too. Without this check `product('x') OVER ()` answered NULL while the plain
+      // `product('x')` was refused, which is a value no computation produced.
+      match bound_arg {
+        Some(bound) => check_aggregate_argument_type(func, bound.bound_type())
+        None => ()
+      }
+      match bound_extra {
+        Some(bound) => check_aggregate_argument_type(func, bound.bound_type())
+        None => ()
+      }
       let bound_filter = match call.filter {
         Some(predicate) => {
           let bound = bind_expr(schema, predicate)
@@ -600,6 +753,58 @@ fn bind_window(
         }
         None => None
       }
+      // DISTINCT inside a window aggregate applies to the FRAME, not to the partition: the
+      // executor deduplicates the frame's rows by the argument's value before the aggregate
+      // reads them. The rules below are the grouped path's, restated here because a window
+      // aggregate binds through this arm instead of `bind_aggregate`:
+      //   * `DISTINCT *` is DuckDB's Binder error;
+      //   * an ORDER BY combined with DISTINCT is only defined when the order IS the argument
+      //     (DuckDB's own "In a DISTINCT aggregate, ORDER BY expressions must appear in the
+      //     argument list"), which is what `list(DISTINCT x ORDER BY x)` needs;
+      //   * `list(DISTINCT x)` WITHOUT an order is DuckDB's hash-table order, which this engine
+      //     refuses by name rather than reproduce;
+      //   * DISTINCT over a two-argument aggregate would have to dedupe by the PAIR, which this
+      //     engine has not measured, so `regr_count(DISTINCT ...)` keeps a named refusal.
+      if call.distinct {
+        if call.arg is None {
+          raise EngineError::Binder(
+            message="DISTINCT is not supported with *, supply a column",
+          )
+        }
+        if func == AggFunc::RegrCount {
+          raise EngineError::NotSupported(
+            feature="DISTINCT inside regr_count over a window",
+            detail="a two-argument window aggregate deduplicates by its whole argument pair, a rule this engine has not measured; only one-argument frame aggregates accept DISTINCT here",
+          )
+        }
+        if call.aggregate_order_by.length() > 0 {
+          if func != AggFunc::List {
+            raise EngineError::NotSupported(
+              feature="DISTINCT with an aggregate ORDER BY",
+              detail="DISTINCT keeps rows by value in frame order; an aggregate ORDER BY would need a second order, and this engine will not silently drop one",
+            )
+          }
+          if !aggregate_order_by_is_argument(call.arg, call.aggregate_order_by) {
+            raise EngineError::Binder(
+              message="In a DISTINCT aggregate, ORDER BY expressions must appear in the argument list",
+            )
+          }
+        } else if func == AggFunc::List {
+          raise EngineError::NotSupported(
+            feature="list(DISTINCT x)",
+            detail="DuckDB returns the distinct values in its hash table's order, which is an artifact of that table rather than a defined ordering; with an aggregate ORDER BY the order is defined and that form is implemented",
+          )
+        }
+      }
+      // The aggregate's own ORDER BY is bound against the input schema like the window's, and
+      // honoured by the executor: the frame's rows are sorted by these keys before the
+      // aggregate reads them. `bind_aggregate_order_by` is the same function the grouped path
+      // uses, so the two paths accept and refuse the same clauses.
+      let aggregate_order_by = bind_aggregate_order_by(
+        schema,
+        func,
+        call.aggregate_order_by,
+      )
       // The result type is the aggregate's own rule, shared with the grouped path: `count` is
       // BIGINT, `sum` over an integer is HUGEINT, `avg` is DOUBLE. A second switch here is what
       // once made quantile_cont return a value its declared type could not hold.
@@ -613,6 +818,9 @@ fn bind_window(
       {
         func: WindowFunc::FrameAggregate(func),
         arg: bound_arg,
+        extra: bound_extra,
+        distinct: call.distinct,
+        aggregate_order_by,
         filter: bound_filter,
         partition_by,
         order_by,
@@ -691,6 +899,9 @@ fn bind_rank_window(
   {
     func: call.func,
     arg: None,
+    extra: None,
+    distinct: false,
+    aggregate_order_by: [],
     filter: None,
     partition_by,
     order_by,
@@ -772,15 +983,26 @@ fn refuse_unimplemented_frame(
 ) -> WindowFrame raise EngineError {
   match frame.mode {
     WindowFrameMode::Rows => ()
-    WindowFrameMode::Range =>
-      raise EngineError::NotSupported(
-        feature="window frame RANGE",
-        detail="a RANGE frame is measured in VALUES of the window's ORDER BY, so rows that tie with the current one are in the frame together -- that is a peer group, and this engine implements only ROWS, which counts rows",
-      )
+    WindowFrameMode::Range => {
+      // RANGE measures a frame in VALUES of the window's ORDER BY, so its ends are PEER GROUPS.
+      // The one interval whose END needs no arithmetic is the whole prefix through the current
+      // row's peer group; that is exactly DuckDB's default frame when an ORDER BY is written,
+      // and it is implemented (see `window_peer_groups`). A RANGE bound that offsets from the
+      // current row by a VALUE -- `RANGE 2 PRECEDING` -- would need an ordering arithmetic over
+      // every key type this engine has not established, so it stays refused by name.
+      let supported = frame.start == FrameBound::UnboundedPreceding &&
+        frame.end == FrameBound::CurrentRow
+      if !supported {
+        raise EngineError::NotSupported(
+          feature="window frame RANGE",
+          detail="this engine implements only RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW, whose END is the current row's PEER GROUP; a RANGE bound that adds or subtracts a value would need an ordering arithmetic over the ORDER BY key that this engine does not implement",
+        )
+      }
+    }
     WindowFrameMode::Groups =>
       raise EngineError::NotSupported(
         feature="window frame GROUPS",
-        detail="a GROUPS frame counts PEER GROUPS, which this engine does not implement; only ROWS, which counts rows, is implemented",
+        detail="a GROUPS frame counts PEER GROUPS by number; this engine implements only ROWS, which counts rows, and the RANGE prefix that ends at the current row's peer group",
       )
   }
   match frame.exclusion {
@@ -883,15 +1105,19 @@ fn window_partitions(
 /// The frame of one row: the first and last LOCAL position it covers, inclusive.
 ///
 /// Returns `(0, -1)` for an empty frame. This is the single place the four frame parts are
-/// interpreted: the MODE has already been checked to be ROWS at bind time, the two bounds are
-/// turned into positions relative to the current row, and the partition's edges CLIP the result
-/// instead of being clamped into it -- `ROWS BETWEEN 5 FOLLOWING AND 10 FOLLOWING` near the end
-/// of a partition is empty, not one row.
+/// interpreted: the MODE has already been checked to be ROWS, or to be the one implemented
+/// RANGE shape, at bind time; the two bounds are turned into positions relative to the current
+/// row, and the partition's edges CLIP the result instead of being clamped into it -- `ROWS
+/// BETWEEN 5 FOLLOWING AND 10 FOLLOWING` near the end of a partition is empty, not one row.
+///
+/// `peer_end` is the inclusive last position of the current row's peer group, passed only for a
+/// RANGE frame; it replaces `CurrentRow`'s meaning for the END bound.
 fn frame_positions(
   start : FrameBound,
   end : FrameBound,
   position : Int32,
   partition_size : Int32,
+  peer_end : Int32?,
 ) -> (Int32, Int32) {
   if partition_size <= 0 {
     return (0, -1)
@@ -910,7 +1136,14 @@ fn frame_positions(
   let last = match end {
     FrameBound::UnboundedFollowing => size - 1L
     FrameBound::Following(offset) => at + offset.to_int64()
-    FrameBound::CurrentRow => at
+    // CURRENT ROW is this row in a ROWS frame, and the LAST row of this row's peer group in
+    // the RANGE frame. `peer_end` is Some exactly for the one RANGE shape the binder accepts
+    // (see `refuse_unimplemented_frame`), so a ROWS frame cannot accidentally read peers.
+    FrameBound::CurrentRow =>
+      match peer_end {
+        Some(value) => value.to_int64()
+        None => at
+      }
     FrameBound::Preceding(offset) => at - offset.to_int64()
     // Rejected by the parser; see above.
     FrameBound::UnboundedPreceding => -1L
@@ -986,6 +1219,41 @@ fn window_rows_are_peers(
 }
 
 ///|
+/// The peer groups of one partition, as (first, past-the-last) position arrays.
+///
+/// Two adjacent rows are peers when they are equal on every ORDER BY key
+/// (`window_rows_are_peers`: NULL equals NULL). The partition's sort is stable, so each peer
+/// group is a contiguous run: `starts[position]` is the run's first position and
+/// `ends[position]` the position AFTER its last row. The ranking family and the RANGE frame
+/// aggregate both read these arrays, so the grouping rule is stated and implemented once.
+fn window_peer_groups(
+  partition : Array[Int32],
+  key_columns : Array[Column],
+) -> (Array[Int32], Array[Int32]) {
+  let size = partition.length()
+  let starts : Array[Int32] = Array::make(size, 0)
+  let ends : Array[Int32] = Array::make(size, size)
+  if size == 0 {
+    return (starts, ends)
+  }
+  let mut start : Int32 = 0
+  for position = 1; position < size; position = position + 1 {
+    if !window_rows_are_peers(
+        key_columns,
+        partition[(position - 1).to_int()],
+        partition[position.to_int()],
+      ) {
+      for p = start; p < position; p = p + 1 {
+        ends[p.to_int()] = position
+      }
+      start = position
+    }
+    starts[position.to_int()] = start
+  }
+  (starts, ends)
+}
+
+///|
 /// Compute a ranking column for one partition, in the window's order.
 ///
 /// The peer groups are the runs of adjacent rows equal on every ORDER BY key; the sort is
@@ -1003,29 +1271,16 @@ fn compute_rank_partition(
   if size == 0 {
     return
   }
-  let starts : Array[Int32] = Array::make(size, 0)
-  let ends : Array[Int32] = Array::make(size, 0)
+  let (starts, ends) = window_peer_groups(rows, key_columns)
   let ordinals : Array[Int32] = Array::make(size, 0)
-  let mut start : Int32 = 0
   let mut ordinal : Int32 = 0
   for position = 0; position < size; position = position + 1 {
+    // `starts` is non-decreasing, so it changes exactly where a new peer group begins.
     if position > 0 &&
-      !window_rows_are_peers(
-        key_columns,
-        rows[(position - 1).to_int()],
-        rows[position.to_int()],
-      ) {
-      for p = start; p < position; p = p + 1 {
-        ends[p.to_int()] = position
-      }
-      start = position
+      starts[(position - 1).to_int()] != starts[position.to_int()] {
       ordinal = ordinal + 1
     }
-    starts[position.to_int()] = start
     ordinals[position.to_int()] = ordinal
-  }
-  for p = start; p < size; p = p + 1 {
-    ends[p.to_int()] = size
   }
   let n = size.to_double()
   for position = 0; position < size; position = position + 1 {
@@ -1530,6 +1785,37 @@ fn compute_fill_partition(
 }
 
 ///|
+/// A frame's rows with DISTINCT applied: one row per distinct NON-NULL value of the
+/// aggregate's argument, in the frame's own order.
+///
+/// The keying is the grouped DISTINCT path's (`to_canonical_string`, the same equality GROUP BY
+/// uses), and NULL rows are dropped exactly as they are there: a DISTINCT aggregate does not
+/// count NULL as a value. Keeping the FIRST row of each value is enough because every supported
+/// frame aggregate but `list` is order-insensitive, and `list(DISTINCT x)` is only admitted when
+/// its ORDER BY key IS the argument (checked in `bind_window`), so the kept row and the sorted
+/// row agree on the value.
+fn distinct_frame_rows(argument : Column?, rows : Array[Int32]) -> Array[Int32] {
+  let column = match argument {
+    Some(value) => value
+    None => return rows
+  }
+  let seen : Map[String, Unit] = Map([])
+  let kept : Array[Int32] = []
+  for row in rows {
+    let value = column.value_at(row)
+    if value.is_null() {
+      continue
+    }
+    let key = value.to_canonical_string()
+    if !seen.contains(key) {
+      seen[key] = ()
+      kept.push(row)
+    }
+  }
+  kept
+}
+
+///|
 /// Compute one window column.
 ///
 /// The output is written back at each row's OWN index: a window function adds a column, it does
@@ -1559,14 +1845,39 @@ fn compute_window_column(
     Some(bound) => Some(eval_bound(rel, bound))
     None => None
   }
+  // A two-argument frame aggregate's second value, evaluated once for the whole relation like
+  // the first: the frame selects ROWS, and both columns are read at those rows.
+  let extra_argument = match spec.extra {
+    Some(bound) => Some(eval_bound(rel, bound))
+    None => None
+  }
   // The ordering keys are needed as COLUMNS only by the functions whose answer depends on
-  // their values: the ranking family (peer groups) and fill (the interpolation coordinate).
+  // their values: the ranking family (peer groups), fill (the interpolation coordinate), and a
+  // RANGE frame aggregate, whose frame END is the current row's peer group.
   let order_columns : Array[Column] = match spec.func {
     WindowFunc::Rank
     | WindowFunc::DenseRank
     | WindowFunc::PercentRank
     | WindowFunc::CumeDist
     | WindowFunc::Fill => spec.order_by.map(key => eval_bound(rel, key.bound))
+    WindowFunc::FrameAggregate(_) =>
+      match spec.frame {
+        Some(frame) =>
+          if frame.mode == WindowFrameMode::Range {
+            spec.order_by.map(key => eval_bound(rel, key.bound))
+          } else {
+            []
+          }
+        None => []
+      }
+    _ => []
+  }
+  // The aggregate's OWN ORDER BY, as columns: the executor sorts each frame's rows by them
+  // before the aggregate reads the frame. Evaluated once for the whole relation, like every
+  // other key column, because the keys do not depend on the frame.
+  let aggregate_order_columns : Array[Column] = match spec.func {
+    WindowFunc::FrameAggregate(_) =>
+      spec.aggregate_order_by.map(key => eval_bound(rel, key.bound))
     _ => []
   }
   let offset_column = match spec.offset {
@@ -1611,6 +1922,23 @@ fn compute_window_column(
         continue
       }
       _ => ()
+    }
+    // A RANGE frame's END is the end of the current row's peer group, so the group boundaries
+    // are computed once per partition; the loop below then reads them positionally. A ROWS
+    // frame counts rows and needs none.
+    let peer_ends : Array[Int32] = match spec.func {
+      WindowFunc::FrameAggregate(_) =>
+        match spec.frame {
+          Some(frame) =>
+            if frame.mode == WindowFrameMode::Range {
+              let (_, ends) = window_peer_groups(rows, order_columns)
+              ends
+            } else {
+              []
+            }
+          None => []
+        }
+      _ => []
     }
     for position = 0; position < size; position = position + 1 {
       let row = rows[position.to_int()].to_int()
@@ -1682,8 +2010,14 @@ fn compute_window_column(
             frame.end,
             position,
             size,
+            if frame.mode == WindowFrameMode::Range {
+              // `peer_ends` is exclusive; the frame's bounds are inclusive positions.
+              Some(peer_ends[position.to_int()] - 1)
+            } else {
+              None
+            },
           )
-          let frame_row_indices = frame_rows(
+          let mut frame_row_indices = frame_rows(
             rows,
             first,
             last,
@@ -1691,13 +2025,31 @@ fn compute_window_column(
             frame.exclusion,
             keep,
           )
+          // DISTINCT is a per-FRAME modifier: one row per distinct non-NULL argument value,
+          // in the frame's order (which the aggregate's own ORDER BY then reorders when one is
+          // written). The rule is the grouped DISTINCT path's.
+          if spec.distinct {
+            frame_row_indices = distinct_frame_rows(argument, frame_row_indices)
+          }
+          // The aggregate's own ORDER BY orders the rows INSIDE the frame; it never changes
+          // which rows the frame holds (the window's ORDER BY and frame do that).
+          let group_order : GroupOrder? = if aggregate_order_columns.length() >
+            0 {
+            Some({
+              columns: aggregate_order_columns,
+              descending: spec.aggregate_order_by.map(key => key.descending),
+              nulls_first: spec.aggregate_order_by.map(key => key.nulls_first),
+            })
+          } else {
+            None
+          }
           values[row] = eval_aggregate(
             argument,
-            None,
+            extra_argument,
             func,
             frame_row_indices,
             frame_row_indices.length(),
-            None,
+            group_order,
           )
         }
         WindowFunc::Rank
@@ -1782,10 +2134,11 @@ fn expr_contains_aggregate_everywhere(expr : Expr) -> Bool {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
     InSubquery(..) => false
+    ArraySubquery(..) => false
     UnpackStar(..) => false
-    // A lambda body is not the enclosing query's aggregate; an aggregate inside one is
-    // refused by name in the binder.
-    Lambda(..) => false
+    // A lambda body's aggregate is computed from the enclosing query's group, so it forces
+    // grouping exactly like an aggregate anywhere else in the select list.
+    Lambda(body~, ..) => expr_contains_aggregate_everywhere(body)
     Aggregate(..) => true
     ExportState(expr~) => expr_contains_aggregate_everywhere(expr)
     Window(arg~, filter~, partition_by~, order_by~, offset~, default_value~, ..) =>
@@ -1863,6 +2216,7 @@ fn expr_has_column_outside_aggregate(expr : Expr) -> Bool {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
     InSubquery(..) => false
+    ArraySubquery(..) => false
     UnpackStar(..) => false
     // A lambda body's captures are columns of the enclosing scope, so a mention there counts.
     Lambda(body~, ..) => expr_has_column_outside_aggregate(body)
@@ -1985,9 +2339,11 @@ fn group_by_all_keys(
           if contains_window(expr) {
             raise EngineError::Binder(message="Cannot group on a window clause")
           }
-          // A collated item is its normalised expression that becomes the key; the select
-          // item itself keeps the original value for the projection.
-          groups.push(collation_key_expr(expr))
+          // The key is kept as WRITTEN (including a `COLLATE` node): the aggregate operator
+          // normalises it for the hash -- explicit COLLATE first, else the session
+          // `default_collation` -- and the select item keeps the original value for the
+          // projection.
+          groups.push(expr)
         }
       }
     }
@@ -2026,6 +2382,7 @@ fn collect_ungrouped_columns(expr : Expr, found : Array[Expr]) -> Unit {
     Aggregate(..) => ()
     ScalarSubquery(..) => ()
     InSubquery(..) => ()
+    ArraySubquery(..) => ()
     UnpackStar(..) => ()
     Literal(..) | SequenceCall(..) => ()
     Lambda(body~, ..) => collect_ungrouped_columns(body, found)
@@ -2111,10 +2468,25 @@ fn validate_group_keys(
   schema : Schema,
   groups : Array[Expr],
 ) -> Unit raise EngineError {
+  // A struct unnest expands COLUMNS, and a group key is one expression: DuckDB refuses this
+  // shape by name ("UNNEST of struct cannot be used in GROUP BY clause", measured on 2.0.1), so
+  // it is a query error here rather than a missing feature.
+  reject_struct_unnest_group_keys(schema, groups)
   for group in groups {
     if contains_aggregate(group) {
       raise EngineError::Binder(
         message="GROUP BY clause cannot contain aggregates",
+      )
+    }
+    // A window in a group key is DuckDB's rejection, not a missing feature: measured on the
+    // pinned 2.0.1 oracle, `GROUP BY unnest([row_number() OVER ()])` is the Binder error
+    // "GROUP BY clause cannot contain window functions!" (the corpus's `statement error` step
+    // in unnest_group_by.test). The grouped-with-unnest planner already raises this; the plain
+    // grouped path left the window to `bind_expr`, whose refusal is NOT_SUPPORTED and would
+    // report a query error as an unimplemented capability.
+    if contains_window(group) {
+      raise EngineError::Binder(
+        message="GROUP BY clause cannot contain window functions",
       )
     }
     match group {
@@ -2166,9 +2538,11 @@ fn collect_grouped_aggregates(expr : Expr, found : Array[Expr]) -> Unit {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => ()
     InSubquery(..) => ()
+    ArraySubquery(..) => ()
     UnpackStar(..) => ()
-    // A lambda is not part of the grouping: an aggregate inside one is refused by name.
-    Lambda(..) => ()
+    // A lambda body's aggregate is computed from the enclosing grouped window stage, so it is
+    // collected and substituted like one anywhere else in the expression.
+    Lambda(body~, ..) => collect_grouped_aggregates(body, found)
     // The WRAPPER is collected, not the call inside it: the stage's item then computes the
     // state (execute_aggregate has an EXPORT_STATE arm), and substituting the expression finds
     // this exact node again.
@@ -2340,9 +2714,11 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     UnpackStar(..) => expr
-    // A lambda body is rebuilt by the binder, not by the grouped rewrite.
-    Lambda(..) => expr
+    // The body's aggregates are stage aggregates too, so rebuild it with the substitution.
+    Lambda(params~, body~) =>
+      Lambda(params~, body=substitute_grouped_expr(body, stage))
     // An exported aggregate is a stage aggregate like any other: the collector records the
     // EXPORT_STATE expression itself, so the match below finds it and the stage's item computes
     // the state.
@@ -2424,16 +2800,24 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
+      distinct~,
+      aggregate_order_by~,
       partition_by~,
       order_by~,
       frame~,
       offset~,
       default_value~,
+      window_ref~,
     ) =>
       Window(
         func~,
         arg=match arg {
+          Some(value) => Some(substitute_grouped_expr(value, stage))
+          None => None
+        },
+        extra=match extra {
           Some(value) => Some(substitute_grouped_expr(value, stage))
           None => None
         },
@@ -2451,6 +2835,14 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
             nulls_first: key.nulls_first,
           }
         }),
+        aggregate_order_by=aggregate_order_by.map(fn(key) {
+          {
+            expr: substitute_grouped_expr(key.expr, stage),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+        distinct~,
         frame~,
         offset=match offset {
           Some(value) => Some(substitute_grouped_expr(value, stage))
@@ -2460,6 +2852,7 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
           Some(value) => Some(substitute_grouped_expr(value, stage))
           None => None
         },
+        window_ref~,
       )
     Literal(..) | Column(..) | SequenceCall(..) => expr
   }
@@ -2477,6 +2870,18 @@ fn substitute_grouped_call(
       Some(value) => Some(substitute_grouped_expr(value, stage))
       None => None
     },
+    extra: match call.extra {
+      Some(value) => Some(substitute_grouped_expr(value, stage))
+      None => None
+    },
+    distinct: call.distinct,
+    aggregate_order_by: call.aggregate_order_by.map(fn(key) {
+      {
+        expr: substitute_grouped_expr(key.expr, stage),
+        descending: key.descending,
+        nulls_first: key.nulls_first,
+      }
+    }),
     filter: match call.filter {
       Some(value) => Some(substitute_grouped_expr(value, stage))
       None => None

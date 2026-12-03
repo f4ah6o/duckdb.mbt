@@ -267,3 +267,80 @@ fn execute_update(
   target.replace_rows(new_rows, target.rowids)
   count_output(db, matched)
 }
+
+///|
+/// Execute `ALTER TABLE <table> ALTER COLUMN <column> TYPE <type> USING (<expr>)`.
+///
+/// The USING expression runs against each row's OLD values: the column being altered keeps its old
+/// type while the expression is evaluated (`list_transform(a, ...)` reads `a` as it was stored),
+/// and the expression's result is then cast to the declared new type. DuckDB evaluates the whole
+/// statement before writing, so a conversion failure or a constraint violation leaves the table
+/// untouched; all new rows are therefore built before the declared type is changed.
+fn execute_alter_column_type_using(
+  db : Database,
+  table : String,
+  column : String,
+  type_ : LogicalType,
+  using_ : Expr,
+) -> QueryOutput raise EngineError {
+  let target = match db.find_table(table) {
+    Some(found) => found
+    None =>
+      raise EngineError::Catalog(message="table '" + table + "' does not exist")
+  }
+  let index = match find_name(target.columns, column) {
+    Some(found) => found
+    None =>
+      raise EngineError::Binder(
+        message="Table \"" +
+          table +
+          "\" does not have a column with name \"" +
+          column +
+          "\"",
+      )
+  }
+  // DuckDB refuses the rewrite outright when the column has a UNIQUE (or PRIMARY KEY) constraint:
+  // "Cannot change the type of a column that has a UNIQUE or PRIMARY KEY constraint specified"
+  // (measured on 2.0.1, a Binder error raised before any row is read). A NOT NULL constraint is
+  // allowed and is checked against the rewritten rows below.
+  for constraint in target.constraints {
+    if (constraint.kind == Unique || constraint.kind == PrimaryKey) &&
+      constraint.column.to_lower() == column.to_lower() {
+      raise EngineError::Binder(
+        message="Cannot change the type of a column that has a UNIQUE or PRIMARY KEY constraint specified",
+      )
+    }
+  }
+  if !logical_type_is_supported(type_) {
+    raise EngineError::NotSupported(
+      feature="column type " + type_.sql_name(),
+      detail="this engine has no executable rule for this column type yet",
+    )
+  }
+  // The scan carries the hidden rowid column; the USING expression binds against the SAME
+  // relation a SELECT would read, so the old types are what it sees and every column of the row
+  // is in scope (`USING (a || b)` may name another column).
+  let (rel, origins) = build_source(
+    db,
+    Some(TableRef(name=table, as_name=None)),
+  )
+  let bound = bind_expr(
+    schema_with_origins(rel.names, rel.types, origins),
+    using_,
+  )
+  let new_rows : Array[Array[Scalar]] = []
+  for i = 0; i < rel.row_count; i = i + 1 {
+    let old = relation_row(rel, i)
+    let one = Relation::from_rows(rel.names, rel.types, [old])
+    let value = eval_bound(one, bound).value_at(0)
+    let updated = old.copy()
+    updated[index] = cast_scalar(value, bound.bound_type(), type_)
+    new_rows.push(updated)
+  }
+  // Constraints are checked against the WHOLE new row set before the declared type changes, so a
+  // failure cannot leave a table whose type says one thing and whose stored rows say another.
+  target.check_replacement_rows(new_rows)
+  target.types[index] = type_
+  target.replace_rows(new_rows, target.rowids)
+  QueryOutput::empty()
+}

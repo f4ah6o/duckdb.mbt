@@ -561,7 +561,10 @@ fn cast_to_varchar(value : Scalar) -> Scalar raise EngineError {
     String(s) => String(s)
     Bool(b) => String(if b { "true" } else { "false" })
     Int(i) => String(i.to_string())
-    Float(f) => String(f.to_string())
+    // A FLOAT renders through DuckDB's own display rule, like a DOUBLE below: MoonBit's
+    // `Float::to_string` writes `NaN` and `9` where DuckDB writes `nan` and `9.0`, and a
+    // TEXT cast is compared as text (measured on 2.0.0: `'nan'::FLOAT::VARCHAR` is `nan`).
+    Float(f) => String(duckdb_float_string(f))
     // A DOUBLE renders through DuckDB's own display rule, not `Double::to_string`: the two
     // differ in notation threshold and in the always-present fractional digit, so
     // `CAST(-1.8014398509481988e16 AS VARCHAR)` is `-1.8014398509481988e+16` and not the plain
@@ -626,6 +629,12 @@ pub fn cast_scalar(
   if from == Null && target is Struct(_) {
     return value
   }
+  // An untyped NULL into a TUPLE column stores SQL NULL. A VALUES list can hold `(1, 'x')` in one
+  // row and a bare NULL in another; DuckDB unifies the column as a TUPLE and stores NULL for the
+  // bare row, which is the same rule the LIST, MAP and STRUCT targets already follow.
+  if from == Null && target is Tuple(_) {
+    return value
+  }
   // ENUM casts. An enum value IS its label: a VARCHAR converts by finding the label (exact and
   // case-sensitive -- measured on 2.0.1: 'SAD' does not match 'sad'), an enum converts to VARCHAR
   // as the label, and a cast between two DIFFERENT enum types is refused rather than re-indexed
@@ -653,18 +662,42 @@ pub fn cast_scalar(
   match target {
     AggregateState(kind~, result~, ..) =>
       match kind {
-        Lttb(_) =>
+        Lttb(_) => {
           if from == Null {
             return value
-          } else if from == result {
-            match value {
-              List(_) => return aggregate_state_value(kind, [("points", value)])
-              _ =>
-                raise EngineError::Internal(
-                  message="an lttb state cast received a value that is not a point list",
-                )
-            }
           }
+          // The IMPORT is a LIST-to-LIST conversion: the state's point list is the value, and
+          // each element goes through the ordinary scalar cast. Measured on 2.0.1 through the
+          // corpus, the list a VALUES row holds is typed from its literals (DECIMAL, say) while
+          // the state's result type is the aggregate's DOUBLE points, and DuckDB converts the
+          // elements. A NULL of the state's type stays NULL, and the identity case is returned
+          // as it stands rather than rebuilt.
+          match (value, from, result) {
+            (Null, _, _) => return value
+            (List(values), List(from_inner), List(to_inner)) => {
+              if from == result {
+                return aggregate_state_value(kind, [("points", value)])
+              }
+              let converted : Array[Scalar] = []
+              for element in values {
+                converted.push(cast_scalar(element, from_inner, to_inner))
+              }
+              return aggregate_state_value(kind, [
+                ("points", Scalar::List(converted)),
+              ])
+            }
+            _ =>
+              // Not the state's data type at all: the oracle's own TryVectorNullCast reports the
+              // conversion error `Unimplemented type for cast (INTEGER -> AGGREGATE_STATE)`
+              // (measured on 2.0.1 with `INSERT INTO lttb_states VALUES (5)`), so this is a
+              // Conversion error rather than a missing feature here.
+              raise EngineError::Conversion(
+                message="Unimplemented type for cast (" +
+                  from.sql_name() +
+                  " -> AGGREGATE_STATE)",
+              )
+          }
+        }
         _ => ()
       }
     _ => ()
@@ -1093,7 +1126,7 @@ pub fn cast_scalar(
       )
     // A STRUCT keeps its own field values; the identity cast is exact, and anything else would
     // have to align fields by name or convert every field, which this engine does not implement.
-    (Struct(_), Struct(_)) =>
+    (Struct(from_fields), Struct(to_fields)) =>
       // A struct cast is exact when it only RELABELS the value: the same fields in the same
       // order, and every field either already the target type or NULL. That is the case VALUES
       // unification produces -- ({'i': 2, 's': NULL}) in a column of STRUCT(i INTEGER,
@@ -1103,10 +1136,62 @@ pub fn cast_scalar(
       if type_cast_is_exact(from, target) {
         return value
       } else {
-        raise EngineError::NotSupported(
-          feature="CAST between STRUCT types",
-          detail="a struct cast is implemented only when every field is already the target type or NULL",
-        )
+        // DuckDB aligns struct fields BY NAME: the TARGET declares the result's field order, a
+        // source field the target does not name is DROPPED, and a target field the source does
+        // not have is NULL (measured on 2.0.1: {'a': 1, 'b': 2}::STRUCT(b INTEGER, a INTEGER)
+        // is {'b': 2, 'a': 1}, {'a': 1, 'b': 2}::STRUCT(a INTEGER) drops b, and
+        // {'a': 1}::STRUCT(a INTEGER, b INTEGER) is {'a': 1, 'b': NULL}). Every aligned field
+        // goes through the ordinary scalar cast, so an out-of-range field is the Conversion
+        // error the oracle raises (measured: {'a': 100000}::STRUCT(a SMALLINT)).
+        // DuckDB pairs the fields BY NAME and requires at least ONE pair: a target field set
+        // that shares no name with the source is the Binder error "STRUCT to STRUCT cast must
+        // have at least one matching member" (measured on 2.0.1), not an all-NULL struct.
+        let mut matched = false
+        for field in to_fields {
+          if struct_field_index(from_fields, field.name) is Some(_) {
+            matched = true
+            break
+          }
+        }
+        if !matched && to_fields.length() > 0 {
+          raise EngineError::Binder(
+            message="STRUCT to STRUCT cast must have at least one matching member, inputs are (" +
+              from.sql_name() +
+              ") and (" +
+              target.sql_name() +
+              ")",
+          )
+        }
+        match value {
+          Null => return value
+          Struct(entries) => {
+            let out : Array[(String, Scalar)] = []
+            for i = 0; i < to_fields.length(); i = i + 1 {
+              let to_field = to_fields[i]
+              let converted = match
+                struct_field_index(from_fields, to_field.name) {
+                Some(index) =>
+                  if index.to_int() < entries.length() &&
+                    index.to_int() < from_fields.length() {
+                    cast_scalar(
+                      entries[index.to_int()].1,
+                      from_fields[index.to_int()].type_,
+                      to_field.type_,
+                    )
+                  } else {
+                    Scalar::Null
+                  }
+                None => Scalar::Null
+              }
+              out.push((to_field.name, converted))
+            }
+            return Scalar::Struct(out)
+          }
+          _ =>
+            raise EngineError::Internal(
+              message="a STRUCT cast received a non-STRUCT value",
+            )
+        }
       }
     // A struct to VARCHAR is a display conversion, and the renderer's rules for it are pinned
     // (cast_to_varchar), so it falls through to the target dispatch below instead of being
@@ -1506,6 +1591,57 @@ fn try_cast_scalar(
             message="a LIST try-cast received a non-LIST value",
           )
       }
+    // A STRUCT-to-STRUCT try-cast nulls the FIELD whose conversion failed, not the whole
+    // struct: measured on 2.0.1, TRY_CAST(s AS STRUCT(b BIGINT, a SMALLINT)) over
+    // {'a': 100000, 'b': 1} is {'b': 1, 'a': NULL}. The no-matching-member check is a BINDER
+    // error in DuckDB and is not suppressed by TRY_CAST, so it is raised here too.
+    (Struct(from_fields), Struct(to_fields)) =>
+      match value {
+        Null => Scalar::Null
+        Struct(entries) => {
+          let mut matched = false
+          for field in to_fields {
+            if struct_field_index(from_fields, field.name) is Some(_) {
+              matched = true
+              break
+            }
+          }
+          if !matched && to_fields.length() > 0 {
+            raise EngineError::Binder(
+              message="STRUCT to STRUCT cast must have at least one matching member, inputs are (" +
+                from.sql_name() +
+                ") and (" +
+                target.sql_name() +
+                ")",
+            )
+          }
+          let out : Array[(String, Scalar)] = []
+          for i = 0; i < to_fields.length(); i = i + 1 {
+            let to_field = to_fields[i]
+            let converted = match
+              struct_field_index(from_fields, to_field.name) {
+              Some(index) =>
+                if index.to_int() < entries.length() &&
+                  index.to_int() < from_fields.length() {
+                  try_cast_scalar(
+                    entries[index.to_int()].1,
+                    from_fields[index.to_int()].type_,
+                    to_field.type_,
+                  )
+                } else {
+                  Scalar::Null
+                }
+              None => Scalar::Null
+            }
+            out.push((to_field.name, converted))
+          }
+          Scalar::Struct(out)
+        }
+        _ =>
+          raise EngineError::Internal(
+            message="a STRUCT try-cast received a non-STRUCT value",
+          )
+      }
     // A struct try-cast nulls the FIELD that failed, not the struct: measured on 2.0.1,
     // TRY_CAST('{a: X}' AS STRUCT(a INTEGER)) is {'a': NULL}, and a text that cannot be split
     // at all is NULL.
@@ -1879,11 +2015,100 @@ fn temporal_cast_refused(
 }
 
 ///|
-/// CAST one unit-specific or zone-aware temporal type: VARCHAR in, or the same type in.
+/// The raw count, storage units per second, and instant/time-of-day family of a temporal value,
+/// or `None` for a non-temporal value.
 ///
-/// The parser is the single string-to-temporal rule in `temporal.mbt`, so `TRY_CAST`, a plain
-/// `CAST`, a typed literal and a `::` cast cannot disagree. A malformed text is a Conversion
-/// error, which is what makes `TRY_CAST` answer NULL exactly as DuckDB does.
+/// DATE is reduced to SECONDS so it shares the instant scale with the timestamps (a date is
+/// midnight at the epoch day boundary). TIMESTAMP is microseconds. A `Temporal` carries its own
+/// unit, which is why the unit travels beside the count: TIMESTAMP_NS at 10^9/s and TIMESTAMP at
+/// 10^6/s hold the same instant with different payloads.
+fn temporal_cast_storage(value : Scalar) -> (Int64, Int64, Bool)? {
+  match value {
+    Date(days) => Some((days.to_int64() * 86400L, 1L, true))
+    Timestamp(micros) => Some((micros, 1000000L, true))
+    Temporal(kind~, value~, ..) =>
+      Some((value, temporal_per_second(kind), temporal_is_timestamp(kind)))
+    _ => None
+  }
+}
+
+///|
+/// Convert a temporal raw count between two storage units, rounding HALF AWAY FROM ZERO.
+///
+/// Measured on the pinned 2.0.1 oracle: TIMESTAMP '...00.5'::TIMESTAMP_S is the NEXT second and
+/// '...00.499999' is the same second, while the pre-epoch '-0.5 s' becomes -1 second and
+/// '-0.499999 s' becomes 0 -- so the rule is not a floor and not a truncation. Microseconds to
+/// milliseconds behaves the same at 500 us. Scaling UP is exact (and range-checked, because a
+/// microsecond timestamp near the Int64 limit cannot be a nanosecond one).
+fn temporal_scale(
+  raw : Int64,
+  from_per_second : Int64,
+  to_per_second : Int64,
+) -> Int64 raise EngineError {
+  if from_per_second == to_per_second {
+    return raw
+  }
+  if to_per_second > from_per_second {
+    let factor = to_per_second / from_per_second
+    // A multiply that would not fit is DuckDB's own out-of-range Conversion error rather than a
+    // wrapped timestamp that prints a plausible wrong instant.
+    if raw > 9223372036854775807L / factor ||
+      raw < -9223372036854775807L / factor {
+      raise EngineError::Conversion(message="timestamp out of range")
+    }
+    raw * factor
+  } else {
+    let factor = from_per_second / to_per_second
+    let half = factor / 2
+    if raw >= 0L {
+      (raw + half) / factor
+    } else {
+      (raw - half) / factor
+    }
+  }
+}
+
+///|
+/// `TIMESTAMP::TIME`: the time of day of the instant, as microseconds since midnight.
+///
+/// The rule is a FLOOR modulo one day, not a truncation: measured on 2.0.1,
+/// `'1969-12-31 23:59:59.5'::TIMESTAMP::TIME` is `23:59:59.5` (a truncating modulo would answer
+/// 00:00:00 because the value is negative) and `'1969-12-31 00:00:00'` is `00:00:00`. The
+/// sub-second part is carried, not rounded: `'9999-12-31 23:59:59.999999'` answers
+/// `23:59:59.999999`. An infinite TIMESTAMP has no time of day, and DuckDB raises
+/// "Can't get TIME of infinite TIMESTAMP"; there is no infinity sentinel in TIME at all.
+///
+/// Only the TIMESTAMP (microsecond) source is converted. DuckDB leaves DATE -> TIME and
+/// TIMESTAMPTZ -> TIME unimplemented ("Unimplemented type for cast"), so those sources keep the
+/// named refusal below.
+fn timestamp_to_time_of_day(micros : Int64) -> Scalar raise EngineError {
+  if micros == temporal_infinity || micros == temporal_neg_infinity {
+    raise EngineError::Conversion(
+      message="Can't get TIME of infinite TIMESTAMP",
+    )
+  }
+  let micros_per_day = 86400000000L
+  let remainder = micros % micros_per_day
+  let time_of_day = if remainder < 0L {
+    remainder + micros_per_day
+  } else {
+    remainder
+  }
+  Scalar::Temporal(kind=TimeMicros, value=time_of_day, offset=0)
+}
+
+///|
+/// CAST one unit-specific or zone-aware temporal type from a parsed string, the same type, or
+/// another member of the SAME family (an instant stays an instant, a time of day stays a time of
+/// day). The one measured CROSS-family cast is TIMESTAMP -> TIME, which is routed through
+/// `timestamp_to_time_of_day` before this helper is called; every other cross-family cast is
+/// refused by name.
+///
+/// A TIMETZ keeps its written offset only when the target is TIMETZ itself; a TIME carries no
+/// offset and adopts the session zone (UTC, fixed here), which is the +00 suffix the corpus
+/// recorded. A zone-aware instant is stored as UTC micros/nanos, so TIMESTAMPTZ -> TIMESTAMP in
+/// this fixed UTC session is the identity (measured under a +09 session it subtracts the zone,
+/// which is the same rule with this engine's zone).
 fn cast_unit_temporal(
   value : Scalar,
   kind : TemporalKind,
@@ -1891,12 +2116,6 @@ fn cast_unit_temporal(
 ) -> Scalar raise EngineError {
   match value {
     Null => Null
-    Temporal(kind=source_kind, value=raw, offset=raw_offset) =>
-      if source_kind == kind {
-        Temporal(kind~, value=raw, offset=raw_offset)
-      } else {
-        temporal_cast_refused(value, type_name)
-      }
     String(text) =>
       match parse_temporal_text(text, kind) {
         Some(parts) => Temporal(kind~, value=parts.0, offset=parts.1)
@@ -1905,18 +2124,39 @@ fn cast_unit_temporal(
             message="could not cast '" + text + "' to " + type_name,
           )
       }
-    _ => temporal_cast_refused(value, type_name)
+    _ =>
+      match temporal_cast_storage(value) {
+        None => temporal_cast_refused(value, type_name)
+        Some((raw, from_per_second, is_instant)) =>
+          if is_instant != temporal_is_timestamp(kind) {
+            temporal_cast_refused(value, type_name)
+          } else {
+            // Only TIMETZ carries a meaningful written offset here; every other target stores
+            // the session/UTC offset 0.
+            let offset = match (value, kind) {
+              (Temporal(kind=TimeTzMicros, offset~, ..), TimeTzMicros) => offset
+              _ => 0
+            }
+            Temporal(
+              kind~,
+              value=temporal_scale(
+                raw,
+                from_per_second,
+                temporal_per_second(kind),
+              ),
+              offset~,
+            )
+          }
+      }
   }
 }
 
 ///|
 /// CAST to any temporal type this engine implements.
 ///
-/// DATE and TIMESTAMP accept a VARCHAR source and the identity cast; the unit-specific and
-/// zone-aware types go through `cast_unit_temporal`. A conversion between two DIFFERENT temporal
-/// types is refused by name rather than computed: `TIMESTAMP -> DATE` needs a day-boundary rule
-/// and `TIMESTAMP -> TIMESTAMP_S` needs a rounding rule per unit, and neither has been pinned
-/// here.
+/// A VARCHAR source is parsed by the type's own text rule; a temporal source is converted within
+/// its family by `cast_unit_temporal`; the identity is a copy. DATE and TIMESTAMP are the two
+/// storages that are not `Temporal` variants, so they have their own arms here.
 fn cast_to_temporal(
   value : Scalar,
   target : LogicalType,
@@ -1948,7 +2188,13 @@ fn cast_to_temporal(
                 message="could not cast '" + text + "' to TIMESTAMP",
               )
           }
-        _ => temporal_cast_refused(value, "TIMESTAMP")
+        // DATE is midnight, and the unit-specific/tz kinds scale to microseconds.
+        _ =>
+          match temporal_cast_storage(value) {
+            Some((raw, from_per_second, true)) =>
+              Timestamp(temporal_scale(raw, from_per_second, 1000000L))
+            _ => temporal_cast_refused(value, "TIMESTAMP")
+          }
       }
     TimestampS => cast_unit_temporal(value, TimestampSeconds, "TIMESTAMP_S")
     TimestampMs =>
@@ -1959,7 +2205,13 @@ fn cast_to_temporal(
       cast_unit_temporal(value, TimestampTzMicros, "TIMESTAMP WITH TIME ZONE")
     TimestampTzNs =>
       cast_unit_temporal(value, TimestampTzNanos, "TIMESTAMPTZ_NS")
-    Time => cast_unit_temporal(value, TimeMicros, "TIME")
+    Time =>
+      // TIMESTAMP -> TIME is DuckDB's time-of-day extraction, measured on 2.0.1. Every other
+      // source keeps the family rule (and the named refusal for a cross-family one).
+      match value {
+        Timestamp(micros) => timestamp_to_time_of_day(micros)
+        _ => cast_unit_temporal(value, TimeMicros, "TIME")
+      }
     TimeNs => cast_unit_temporal(value, TimeNanos, "TIME_NS")
     TimeTz => cast_unit_temporal(value, TimeTzMicros, "TIME WITH TIME ZONE")
     _ => temporal_cast_refused(value, target.sql_name())
@@ -2046,6 +2298,22 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
     // not SQL's three-valued comparison: it applies to the fields INSIDE the struct, while a
     // NULL struct value still makes the whole comparison NULL (the caller checks that first).
     (Struct(a), Struct(b)) => compare_struct_values(a, b)
+    // BIGNUM's floating partners compare as DuckDB's implicit cast does, and that cast is
+    // DIRECTIONAL: a FLOAT partner becomes a BIGNUM (measured: 2::BIGNUM = 1.5::FLOAT is true,
+    // 3::BIGNUM = 2.5::FLOAT is false and 0::BIGNUM = 0.5::FLOAT is true, which is the FLOAT to
+    // BIGNUM half-to-even rule), while a DOUBLE partner makes the BIGNUM a DOUBLE (measured:
+    // 9007199254740993::BIGNUM = 9007199254740992.0::DOUBLE is true, and a BIGNUM beyond
+    // DOUBLE's range is the conversion error). `coerce_pair` inserts that cast for the infix
+    // operators; the quoted-function spelling evaluates the two argument values directly, so the
+    // rule is stated here too and both spellings agree.
+    (Bignum(_), Float(_)) =>
+      compare_scalars(left, cast_scalar(right, Float, Bignum))
+    (Float(_), Bignum(_)) =>
+      compare_scalars(cast_scalar(left, Float, Bignum), right)
+    (Bignum(_), Double(_)) =>
+      compare_scalars(cast_scalar(left, Bignum, Double), right)
+    (Double(_), Bignum(_)) =>
+      compare_scalars(left, cast_scalar(right, Bignum, Double))
     (Bool(a), Bool(b)) => if a == b { 0 } else if a { 1 } else { -1 }
     // A BOOLEAN beside a VARCHAR compares by casting the TEXT to BOOLEAN, which is the
     // direction DuckDB uses: `true = 'yes'` is true and `true = 'x'` is a conversion error
@@ -2387,6 +2655,18 @@ fn values_identical(left : Scalar, right : Scalar) -> Bool raise EngineError {
         }
         same
       }
+    // A TUPLE is positional with no field names, so its identity is the same nested rule a
+    // STRUCT's field values follow: equal arity and every position identical. DuckDB compares a
+    // STRUCT with a TUPLE the same way, position by position (measured on the pinned 2.0.1
+    // oracle: {'a': 1} IS NOT DISTINCT FROM ROW(1) is true), so the two cross pairs take the
+    // positional rule instead of falling into the named refusal. The corpus witnesses this with
+    // hash_comparison_keys.test's nested TUPLE(VARIANT, VARCHAR) column, where every row's
+    // tuple reaches here as a runtime Tuple and used to raise.
+    (Tuple(a), Tuple(b)) => positional_values_identical(a, b)
+    (Struct(_), Tuple(b)) =>
+      positional_values_identical(left.struct_values(), b)
+    (Tuple(a), Struct(_)) =>
+      positional_values_identical(a, right.struct_values())
     (Int(a), Int(b)) => a == b
     // An ENUM's label compared with text, for the quoted-function `IS [NOT] DISTINCT FROM`
     // spelling, which evaluates the argument values without the binder's infix cast.
@@ -2433,6 +2713,30 @@ fn values_identical(left : Scalar, right : Scalar) -> Bool raise EngineError {
         detail="no exact equality rule for these two runtime values",
       )
   }
+}
+
+///|
+/// Whether two positional value sequences are identical: a TUPLE's elements, or a STRUCT's field
+/// values in declaration order.
+///
+/// This is the rule `values_identical` already applies to a STRUCT's fields, stated once so a
+/// TUPLE and a STRUCT cannot drift apart: equal arity, then every position identical with the
+/// same nested NULL rule.
+fn positional_values_identical(
+  left : Array[Scalar],
+  right : Array[Scalar],
+) -> Bool raise EngineError {
+  if left.length() != right.length() {
+    return false
+  }
+  let mut same = true
+  for i = 0; i < left.length(); i = i + 1 {
+    if !values_identical(left[i], right[i]) {
+      same = false
+      break
+    }
+  }
+  same
 }
 
 ///|

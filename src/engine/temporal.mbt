@@ -84,6 +84,46 @@ fn is_temporal_type(t : LogicalType) -> Bool {
 }
 
 ///|
+/// The comparison resolution of a temporal type: 0 for DATE, then one step per timestamp unit,
+/// coarsest to finest.
+///
+/// Comparing two DIFFERENT temporal types is a cast to their common type in DuckDB, and for
+/// this family the common type is the FINER resolution (measured on 2.0.1: comparing
+/// `TIMESTAMP '2000-01-01 00:00:00'` with `TIMESTAMP_NS '...00.000000001'` keeps the
+/// nanosecond, so the microsecond side is the one that widens). `None` means the type is not in
+/// the comparable family this engine implements.
+fn temporal_comparison_rank(t : LogicalType) -> Int32? {
+  match t {
+    Date => Some(0)
+    TimestampS => Some(1)
+    TimestampMs => Some(2)
+    Timestamp => Some(3)
+    TimestampNs => Some(4)
+    _ => None
+  }
+}
+
+///|
+/// The type a DATE / TIMESTAMP / TIMESTAMP_S / TIMESTAMP_MS / TIMESTAMP_NS pair is compared AS:
+/// the finer of the two.
+///
+/// The family is deliberately the UTC-free one. A zone-aware type (TIMESTAMPTZ, TIMETZ) or a
+/// time of day (TIME) beside a DATE or a TIMESTAMP is NOT compared here: DuckDB has a rule for
+/// some of those pairs and none for others (`TIME < DATE` is a Binder error there, measured on
+/// 2.0.1), so the pairs this engine has not measured stay named refusals rather than guesses.
+fn temporal_comparison_type(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType? {
+  let left_rank = temporal_comparison_rank(left)
+  let right_rank = temporal_comparison_rank(right)
+  match (left_rank, right_rank) {
+    (Some(a), Some(b)) => if a >= b { Some(left) } else { Some(right) }
+    _ => None
+  }
+}
+
+///|
 /// Storage units per second for a temporal kind.
 fn temporal_per_second(kind : TemporalKind) -> Int64 {
   match kind {
@@ -315,7 +355,11 @@ fn days_in_month(year : Int32, month : Int32) -> Int32 {
 /// A year wider than four digits is accepted because DuckDB accepts it and because the
 /// corpus's TIMESTAMPTZ range test is written as `294247-01-10`; the day count is still checked
 /// to fit DATE's INT32 payload, excluding both infinity sentinels.
-fn parse_date_part(text : StringView) -> Int64? {
+///
+/// `bc` is the ` (BC)` suffix the caller stripped: DuckDB maps the written year N to the
+/// astronomical year `1 - N` (measured on 2.0.1: DATE '0001-01-01 (BC)' is the day count of
+/// 0000-01-01 and DATE '0002-01-01 (BC)' of -0001-01-01).
+fn parse_date_part(text : StringView, bc : Bool) -> Int64? {
   let first = match text.find("-") {
     Some(index) => index
     None => return None
@@ -327,10 +371,11 @@ fn parse_date_part(text : StringView) -> Int64? {
   if second + 3 != text.length() || text[second] != '-' {
     return None
   }
-  let year = match parse_temporal_digits(text[:first]) {
+  let written_year = match parse_temporal_digits(text[:first]) {
     Some(value) => value
     None => return None
   }
+  let year = if bc { 1L - written_year } else { written_year }
   let month = match parse_temporal_digits(text[first + 1:second]) {
     Some(value) => value
     None => return None
@@ -353,6 +398,38 @@ fn parse_date_part(text : StringView) -> Int64? {
     return None
   }
   Some(days)
+}
+
+///|
+/// Whether the five-character DuckDB ` (BC)` date suffix starts at byte `index`, ignoring case.
+///
+/// Measured on 2.0.1: the space, both parentheses and the two letters are all required, so
+/// `'0001-01-01(BC)'`, `'0001-01-01 BC'` and `'0001-01-01 (B.C.)'` are conversion errors.
+fn bc_suffix_at(text : StringView, index : Int32) -> Bool {
+  if index + 5 > text.length() {
+    return false
+  }
+  text[index] == ' ' &&
+  text[index + 1] == '(' &&
+  (text[index + 2].to_int() | 0x20) == 'b'.to_int() &&
+  (text[index + 3].to_int() | 0x20) == 'c'.to_int() &&
+  text[index + 4] == ')'
+}
+
+///|
+/// Split DuckDB's optional ` (BC)` suffix off a DATE text: `(date text, is_bc)`.
+///
+/// The suffix is what makes `TIMESTAMP '290309-12-22 (BC) 00:00:00'` a finite timestamp near the
+/// bottom of INT64's microsecond range rather than a malformed literal: measured on 2.0.1 its
+/// epoch microseconds are -9223372022400000000, i.e. day -106751991 at midnight, which is the
+/// day count of -290308-12-22 in the proleptic calendar.
+fn split_bc_suffix(text : StringView) -> (StringView, Bool) {
+  let length = text.length()
+  if length >= 5 && bc_suffix_at(text, length - 5) {
+    (text[:length - 5], true)
+  } else {
+    (text, false)
+  }
 }
 
 ///|
@@ -473,10 +550,18 @@ fn parse_clock(core : StringView, per_second : Int64, digits : Int32) -> Int64? 
 }
 
 ///|
-/// A UTC offset written as `[+-]HH[:MM[:SS]]`, in seconds.
+/// A UTC offset written as `[+-]HH[:MM[:SS]]` or `[+-]HHMM`, in seconds.
 ///
 /// Oracle-checked against 2.0.1: `+15:59` is accepted, `+16:00` is refused, and a fractional
 /// offset second is refused. The stored offset is int32 seconds, so the bound is explicit.
+///
+/// The colonless spelling writes the same HH:MM without separators, and DuckDB reads it the way
+/// its time parser reads a compact zone: the first two digits are the hours, the next two (when
+/// present) the minutes, and any digits after that are ignored. Measured on 2.0.1:
+/// `'02:30:00+1559'` is `+15:59`, `'02:30:00+1030'` is `+10:30`, `'02:30:00+100'` is `+10`,
+/// `'02:30:00+00159'` is `+00:15`, `'02:30:00+12345'` and `'02:30:00+123456'` are `+12:34`, while
+/// `+1600` (hours 16), `+1560` (minutes 60), `+9999` and a one-digit `+5` are refused. The
+/// corpus's TIMETZ insert uses `+1559`, `+1558`, `+1200` and their negatives.
 fn parse_zone(zone : StringView) -> Int32? {
   if zone.length() < 3 {
     return None
@@ -486,35 +571,55 @@ fn parse_zone(zone : StringView) -> Int32? {
     return None
   }
   let negative = first == '-'
-  let parts = split_on(zone[1:zone.length()], ':')
+  let body = zone[1:zone.length()]
+  let has_colon = body.find(":") is Some(_)
+  let parts = if has_colon { split_on(body, ':') } else { [body] }
   if parts.length() < 1 || parts.length() > 3 {
     return None
   }
-  if parts[0].length() < 1 || parts[0].length() > 2 {
-    return None
-  }
-  let hours = match parse_temporal_digits(parts[0]) {
-    Some(value) => value
-    None => return None
-  }
+  let mut hours = 0L
   let mut minutes = 0L
   let mut seconds = 0L
-  if parts.length() >= 2 {
-    if parts[1].length() != 2 {
+  if has_colon {
+    if parts[0].length() < 1 || parts[0].length() > 2 {
       return None
     }
-    minutes = match parse_temporal_digits(parts[1]) {
+    hours = match parse_temporal_digits(parts[0]) {
       Some(value) => value
       None => return None
     }
-  }
-  if parts.length() == 3 {
-    if parts[2].length() != 2 {
+    if parts.length() >= 2 {
+      if parts[1].length() != 2 {
+        return None
+      }
+      minutes = match parse_temporal_digits(parts[1]) {
+        Some(value) => value
+        None => return None
+      }
+    }
+    if parts.length() == 3 {
+      if parts[2].length() != 2 {
+        return None
+      }
+      seconds = match parse_temporal_digits(parts[2]) {
+        Some(value) => value
+        None => return None
+      }
+    }
+  } else {
+    // The compact spelling needs at least HH and ignores everything after HHMM.
+    if body.length() < 2 {
       return None
     }
-    seconds = match parse_temporal_digits(parts[2]) {
+    hours = match parse_temporal_digits(body[:2]) {
       Some(value) => value
       None => return None
+    }
+    if body.length() >= 4 {
+      minutes = match parse_temporal_digits(body[2:4]) {
+        Some(value) => value
+        None => return None
+      }
     }
   }
   if hours > 15L || minutes > 59L || seconds > 59L {
@@ -605,17 +710,35 @@ fn parse_timestamp_parts(
     }
     i = i + 1
   }
+  // The first space is not always the date/time separator: DuckDB's ` (BC)` suffix belongs to
+  // the DATE text, so `290309-12-22 (BC) 00:00:00` splits before the marker, not after the day.
+  let bc = split >= 0 && bc_suffix_at(trimmed, split)
   let date_text = if split >= 0 { trimmed[:split] } else { trimmed }
-  let days = match parse_date_part(date_text) {
+  let days = match parse_date_part(date_text, bc) {
     Some(value) => value
     None => return None
   }
   let mut within = 0L
   let mut offset = 0
-  if split >= 0 {
+  let clock_start = if bc {
+    if split + 5 == trimmed.length() {
+      -1
+    } else if trimmed[split + 5] != ' ' {
+      // Measured on 2.0.1: `'... (BC)12:00:00'` is a conversion error, so the marker must be
+      // followed by a space before a time.
+      return None
+    } else {
+      split + 6
+    }
+  } else if split >= 0 {
+    split + 1
+  } else {
+    -1
+  }
+  if clock_start >= 0 {
     match
       parse_clock_with_zone(
-        trimmed[split + 1:trimmed.length()],
+        trimmed[clock_start:trimmed.length()],
         per_second,
         digits,
       ) {
@@ -648,6 +771,36 @@ fn parse_time_parts(
     return None
   }
   parse_clock_with_zone(trimmed, per_second, digits)
+}
+
+///|
+/// `[YYYY-MM-DD ][H[H]:MM[:SS[.fraction]]][zone]` read as a time-of-day.
+///
+/// DuckDB's TIME and TIMETZ string parsers also accept a full date or timestamp and keep its
+/// time part (measured on 2.0.1: `CAST('2026-01-01' AS TIME)` is 00:00:00 and
+/// `CAST('1969-12-31 12:00:00' AS TIME)` is 12:00:00). The within-day part is the WRITTEN
+/// clock -- a written zone is returned separately for TIMETZ's rebasing -- and infinity is not
+/// a time: the oracle rejects `CAST('infinity' AS TIME)`, so it answers `None`.
+fn parse_time_from_datetime_parts(
+  text : String,
+  per_second : Int64,
+  digits : Int32,
+) -> (Int64, Int32)? {
+  match parse_timestamp_parts(text, per_second, digits) {
+    Some(parts) => {
+      let (total, offset) = parts
+      if total == temporal_infinity || total == temporal_neg_infinity {
+        return None
+      }
+      let per_day = per_second * 86400L
+      let mut within = total % per_day
+      if within < 0 {
+        within = within + per_day
+      }
+      Some((within, offset))
+    }
+    None => None
+  }
 }
 
 ///|
@@ -740,17 +893,43 @@ fn parse_temporal_text(text : String, kind : TemporalKind) -> (Int64, Int32)? {
     TimeMicros =>
       match parse_time_parts(text, 1000000L, 6) {
         Some(parts) => Some((parts.0, 0))
-        None => None
+        None =>
+          match parse_time_from_datetime_parts(text, 1000000L, 6) {
+            Some(parts) => Some((parts.0, 0))
+            None => None
+          }
       }
     TimeNanos =>
       match parse_time_parts(text, 1000000000L, 9) {
         Some(parts) => Some((parts.0, 0))
-        None => None
+        None =>
+          match parse_time_from_datetime_parts(text, 1000000000L, 9) {
+            Some(parts) => Some((parts.0, 0))
+            None => None
+          }
       }
     TimeTzMicros =>
       match parse_time_parts(text, 1000000L, 6) {
         Some(parts) => Some(parts)
-        None => None
+        None =>
+          match parse_time_from_datetime_parts(text, 1000000L, 6) {
+            Some(parts) => {
+              let (within, offset) = parts
+              // The input names an instant. Rebase the written clock onto the session zone
+              // (fixed UTC here), which is what the oracle answers under
+              // `SET TimeZone='UTC'`: '2026-01-01 12:34:56+05' is 07:34:56+00.
+              let per_day = 1000000L * 86400L
+              let mut utc = within - offset.to_int64() * 1000000L
+              if utc < 0 {
+                utc = utc + per_day
+              }
+              if utc >= per_day {
+                utc = utc - per_day
+              }
+              Some((utc, session_time_zone_offset_seconds))
+            }
+            None => None
+          }
       }
   }
 }

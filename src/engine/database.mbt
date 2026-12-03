@@ -7,6 +7,21 @@ pub(all) struct Table {
   temp : Bool
   columns : Array[String]
   types : Array[LogicalType]
+  /// Generated columns: (column index, bound expression), in written order.
+  ///
+  /// A generated column's value is not stored; DuckDB computes it from the row on every read
+  /// and refuses to take it from an INSERT. The expression was bound against the table's own
+  /// schema at CREATE, when the column type was decided, and is evaluated over the stored
+  /// columns when the table is scanned. Empty for an ordinary table.
+  ///
+  /// The evaluation is EAGER: every generated column is computed on every scan, while DuckDB
+  /// computes only the ones a query reads (measured on 2.0.1: `SELECT price` over a table whose
+  /// generated expression cannot run succeeds). The difference is reachable only for an
+  /// expression this engine cannot evaluate at all, where the scan fails instead of the read of
+  /// that one column; the values of the columns a query does read are the same.
+  generated : Array[(Int32, BoundExpr)]
+  /// Column constraints written in `CREATE TABLE`, enforced on every row this table stores.
+  constraints : Array[ColumnConstraint]
   /// Identity of each stored row, in the same order as `typed`: the value `rowid` reports.
   ///
   /// Stored WITH the row rather than derived from its position, because the two are not the
@@ -41,6 +56,19 @@ pub(all) struct Table {
 pub(all) struct EnumType {
   name : String
   labels : Array[String]
+}
+
+///|
+/// A user-defined ALIAS type created by `CREATE TYPE <name> AS <non-ENUM type>`.
+///
+/// DuckDB calls this an alias type: a value of the alias IS a value of its base type, `typeof`
+/// reports the BASE type (`typeof(1::no_modifiers)` is INTEGER, measured on 2.0.1), and a cast to
+/// or from the alias is the base type's cast. The engine therefore stores the resolved base type
+/// and substitutes it when the name is parsed, which is the whole rule rather than an
+/// approximation of a DISTINCT type's semantics.
+pub(all) struct AliasType {
+  name : String
+  base : LogicalType
 }
 
 ///|
@@ -115,6 +143,18 @@ pub(all) struct Database {
   /// Carried here and read by the parser, which records the direction on each key; an explicit
   /// ASC or DESC still wins, and `RESET default_order` restores ascending.
   mut default_order_descending : Bool
+  /// `default_collation = 'nocase'`: the collation every VARCHAR comparison, GROUP BY key,
+  /// ORDER BY key and DISTINCT value uses when the expression names no explicit `COLLATE`.
+  ///
+  /// The empty string is DuckDB's binary default (`RESET default_collation` restores it, and
+  /// so does the value `'BINARY'`). The value is the normalised collation name, validated when
+  /// the statement runs: a name the pinned oracle does not have is DuckDB's Catalog error.
+  ///
+  /// It is a SESSION value, not a stored one: changing it changes what the next statement
+  /// means, never the rows already stored. (This engine's catalog stores a type, not a
+  /// collation -- a column definition's `COLLATE` is refused by name in the parser -- so there
+  /// is no stored collation for a later SET to rewrite.)
+  mut default_collation : String
   /// `max_expression_depth`: the parser's expression depth limit, 1000 by default. DuckDB
   /// raises "Max expression depth limit of N exceeded" while parsing, before any later pass
   /// recurses over the expression tree, which is why the limit lives on the parser.
@@ -143,6 +183,11 @@ pub(all) struct Database {
   /// ENUM types created by `CREATE TYPE`, in creation order. A type name is resolved while the
   /// TYPE is parsed, so the parser sees this list; the executor is what adds to it.
   mut enums : Array[EnumType]
+  /// ALIAS types created by `CREATE TYPE`, in creation order. Kept apart from `enums` because a
+  /// cast to an enum is a label lookup while a cast to an alias is its base type's cast, and
+  /// mixing the two lists would lose which rule applies. A CREATE TYPE name may not collide with
+  /// a name in EITHER list.
+  mut alias_types : Array[AliasType]
 }
 
 ///|
@@ -168,12 +213,14 @@ pub fn Database::new() -> Database {
     ieee_floating_point_ops: true,
     error_on_division_by_zero: true,
     default_order_descending: false,
+    default_collation: "",
     max_expression_depth: 1000,
     prepared: [],
     recursive_frames: [],
     macros: [],
     expanding_views: [],
     enums: [],
+    alias_types: [],
   }
 }
 
@@ -201,12 +248,14 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
     ieee_floating_point_ops: true,
     error_on_division_by_zero: true,
     default_order_descending: false,
+    default_collation: "",
     max_expression_depth: 1000,
     prepared: [],
     recursive_frames: [],
     macros: [],
     expanding_views: [],
     enums: [],
+    alias_types: [],
   }
 }
 
@@ -229,12 +278,14 @@ pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
     ieee_floating_point_ops: self.ieee_floating_point_ops,
     error_on_division_by_zero: self.error_on_division_by_zero,
     default_order_descending: self.default_order_descending,
+    default_collation: self.default_collation,
     max_expression_depth: self.max_expression_depth,
     prepared: self.prepared,
     recursive_frames: self.recursive_frames,
     macros: self.macros,
     expanding_views: self.expanding_views,
     enums: self.enums,
+    alias_types: self.alias_types,
   }
 }
 
@@ -434,7 +485,14 @@ fn find_view_layer(db : Database, name : String, temp : Bool) -> View? {
 }
 
 ///|
-/// Execute one SQL statement.
+/// Execute the SQL string: every statement in it, in order, returning the LAST statement's
+/// output.
+///
+/// DuckDB executes a semicolon-separated list in one command and answers with the last result,
+/// so a call is not limited to one statement (see `batch.mbt` for the separator rules: only a
+/// top-level `;` divides, and an empty statement is ignored). The first failure stops the batch
+/// and is returned -- a statement before it has already run, which is DuckDB's measured behavior
+/// too: `CREATE TABLE x ...; SELEC 1` leaves `x` behind.
 ///
 /// This is the only place a `raise` is converted to a `Result`: callers inside the
 /// engine propagate, and callers outside match on the structured error.
@@ -443,6 +501,30 @@ pub fn Database::execute(
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
   install_session_arithmetic(self)
+  install_session_collation(self)
+  // The list is scanned WHOLE before any of it runs: an unterminated literal or comment rejects
+  // the command instead of leaving the statements before it applied, which is DuckDB's rule
+  // (measured: `CREATE TABLE x ...; SELECT 'unterminated` creates nothing).
+  let statements = match split_sql_statements(sql) {
+    Ok(statements) => statements
+    Err(error) => return Err(error)
+  }
+  let mut last = QueryOutput::empty()
+  for statement in statements {
+    match execute_one_statement(self, statement) {
+      Ok(output) => last = output
+      Err(error) => return Err(error)
+    }
+  }
+  Ok(last)
+}
+
+///|
+/// Execute one statement of a command: the dispatch that used to be the whole of `execute`.
+fn execute_one_statement(
+  db : Database,
+  sql : String,
+) -> Result[QueryOutput, EngineError] {
   // PREPARE, EXECUTE and DEALLOCATE are statement FORMS whose argument is not an expression this
   // engine's grammar can hold: a prepared body is kept as TEXT and re-parsed with the EXECUTE
   // arguments spliced into its parameter positions (see `prepared.mbt` for why, and for the
@@ -450,10 +532,10 @@ pub fn Database::execute(
   // parser, which cannot see a statement parameter at all.
   match prepared_command(sql) {
     Some(command) =>
-      Ok(execute_prepared_command(self, sql, command)) catch {
+      Ok(execute_prepared_command(db, sql, command)) catch {
         error => Err(error)
       }
-    None => execute_ordinary_statement(self, sql)
+    None => execute_ordinary_statement(db, sql)
   }
 }
 
@@ -477,6 +559,7 @@ fn execute_ordinary_statement(
       default_order_descending=db.default_order_descending,
       max_expression_depth=db.max_expression_depth,
       enum_types=db.enums,
+      alias_types=db.alias_types,
     ) {
     Err(error) => Err(error)
     Ok(statement) =>
@@ -496,6 +579,7 @@ pub fn Database::execute_reference(
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
   install_session_arithmetic(self)
+  install_session_collation(self)
   let sql = expand_macro_calls(self, sql) catch { error => return Err(error) }
   match
     parse_sql_with(
@@ -504,6 +588,7 @@ pub fn Database::execute_reference(
       default_order_descending=self.default_order_descending,
       max_expression_depth=self.max_expression_depth,
       enum_types=self.enums,
+      alias_types=self.alias_types,
     ) {
     Err(error) => Err(error)
     Ok(statement) =>
@@ -578,6 +663,38 @@ fn forget_enum(db : Database, name : String) -> Bool {
 }
 
 ///|
+/// The ALIAS type of a name, by case-insensitive lookup.
+fn find_alias(db : Database, name : String) -> AliasType? {
+  let target = name.to_lower()
+  for i = 0; i < db.alias_types.length(); i = i + 1 {
+    if db.alias_types[i].name.to_lower() == target {
+      return Some(db.alias_types[i])
+    }
+  }
+  None
+}
+
+///|
+/// Remove the ALIAS type of a name, returning whether one was found. Creation order of the other
+/// types is preserved, like the other catalog removers.
+fn forget_alias(db : Database, name : String) -> Bool {
+  let kept : Array[AliasType] = []
+  let mut found = false
+  for alias_type in db.alias_types {
+    if !found && alias_type.name.to_lower() == name.to_lower() {
+      found = true
+    } else {
+      kept.push(alias_type)
+    }
+  }
+  db.alias_types.clear()
+  for alias_type in kept {
+    db.alias_types.push(alias_type)
+  }
+  found
+}
+
+///|
 /// Remove the view of one schema layer by name, returning whether one was found.
 fn forget_view_layer(db : Database, name : String, temp : Bool) -> Bool {
   let mut found = false
@@ -603,7 +720,15 @@ fn execute_statement(
 ) -> QueryOutput raise EngineError {
   match statement {
     Select(stmt) => execute_select(db, stmt)
-    CreateTable(name~, columns~, if_not_exists~, or_replace~, temp~) => {
+    CreateTable(
+      name~,
+      columns~,
+      generated~,
+      constraints~,
+      if_not_exists~,
+      or_replace~,
+      temp~,
+    ) => {
       let existing_table = find_table_layer(db, name, temp)
       let existing_view = find_view_layer(db, name, temp)
       let mut create = true
@@ -632,22 +757,52 @@ fn execute_statement(
         }
       }
       if create {
-        // Validate the replacement schema BEFORE the old table is dropped. `CREATE OR REPLACE`
-        // used to forget the table first, so an unsupported column type destroyed the table it
-        // was supposed to replace -- a partial catalog write. DuckDB leaves the old table in
-        // place when the statement fails.
+        // A generated column is bound against the table's OWN schema before the catalog entry
+        // is created: the expression's type IS the column type (measured on 2.0.1:
+        // `b AS (a + 1)` over an INTEGER `a` is INTEGER), and DuckDB binds the expression at
+        // CREATE rather than at the first read.
+        //
+        // The generated slots are typed UNKNOWN while binding, which makes a reference to one
+        // detectable: this engine evaluates generated expressions over the stored columns only,
+        // so an expression that reads another generated column is refused BY NAME instead of
+        // being computed in an order the engine has not verified. DuckDB resolves that
+        // dependency graph (and rejects a circular one); the corpus only reads base columns.
         let names : Array[String] = []
         let types : Array[LogicalType] = []
         for column in columns {
           let (column_name, column_type) = column
+          names.push(column_name)
+          types.push(column_type)
+        }
+        let schema : Schema = { names, types, origins: None, }
+        let bound_generated : Array[(Int32, BoundExpr)] = []
+        for entry in generated {
+          let (index, expression) = entry
+          for other in generated {
+            let (other_index, _) = other
+            let (other_name, _) = columns[other_index]
+            if expr_mentions_column(expression, other_name) {
+              raise EngineError::NotSupported(
+                feature="generated column that reads another generated column",
+                detail="this engine evaluates a generated expression over the stored columns, so the dependency order between generated columns is not implemented; write the expression over base columns instead",
+              )
+            }
+          }
+          let bound = bind_expr(schema, expression)
+          types[index] = bound.bound_type()
+          bound_generated.push((index, bound))
+        }
+        // Validate the replacement schema BEFORE the old table is dropped. `CREATE OR REPLACE`
+        // used to forget the table first, so an unsupported column type destroyed the table it
+        // was supposed to replace -- a partial catalog write. DuckDB leaves the old table in
+        // place when the statement fails.
+        for column_type in types {
           if !logical_type_is_supported(column_type) {
             raise EngineError::NotSupported(
               feature="column type " + column_type.sql_name(),
               detail="this engine has no executable rule for this column type yet",
             )
           }
-          names.push(column_name)
-          types.push(column_type)
         }
         if existing_table is Some(_) {
           ignore(forget_table_layer(db, name, temp))
@@ -657,6 +812,8 @@ fn execute_statement(
           temp,
           columns: names,
           types,
+          generated: bound_generated,
+          constraints,
           rowids: [],
           pending: [],
           pending_rowids: [],
@@ -685,17 +842,20 @@ fn execute_statement(
           },
         )
       }
-      let output = execute_select(db, query)
-      // The schema comes from the query, so no column list can disagree with the data.
-      let rows : Array[Array[Scalar]] = []
-      for chunk in output.chunks {
-        for r = 0; r < chunk.row_count; r = r + 1 {
-          let row : Array[Scalar] = []
-          for c = 0; c < output.names.length(); c = c + 1 {
-            row.push(chunk.value_at(r, c))
-          }
-          rows.push(row)
-        }
+      let result = execute_select_relation(db, query)
+      // The table stores the query's typed columns directly. Copying them into one
+      // `Array[Scalar]` per row first (the old route) boxed every value twice: once into the
+      // row and once into the typed storage the first read built. A CTAS over a materialised
+      // range is exactly the case where that copy is the dominant cost, so it is skipped.
+      //
+      // A zero-column query has no typed storage to point at, and `Table::row_count` reads the
+      // stored columns; those keep the row-wise route so their row count survives.
+      let stored = result.types.length() > 0
+      let empty_row : Array[Scalar] = []
+      let rows : Array[Array[Scalar]] = if stored {
+        []
+      } else {
+        Array::make(result.row_count, empty_row)
       }
       // DuckDB evaluates the query against the OLD table and replaces it afterwards, so
       // `CREATE OR REPLACE TABLE t AS SELECT ... FROM t` sees the rows it is replacing. The
@@ -703,18 +863,33 @@ fn execute_statement(
       if existing_table is Some(_) {
         ignore(forget_table_layer(db, name, temp))
       }
+      let rowids = Array::makei(result.row_count, fn(i) { i.to_int64() })
       db.tables.push({
         name,
         temp,
-        columns: output.names,
-        types: output.types,
-        rowids: [],
+        columns: result.names,
+        types: result.types,
+        generated: [],
+        constraints: [],
+        rowids: if stored {
+          rowids
+        } else {
+          []
+        },
         pending: rows,
         // The rows were just appended into a fresh table, so they carry the first identities.
-        pending_rowids: Array::makei(rows.length(), fn(i) { i.to_int64() }),
-        typed: None,
-        typed_dirty: true,
-        next_rowid: rows.length().to_int64(),
+        pending_rowids: if stored {
+          []
+        } else {
+          Array::makei(rows.length(), fn(i) { i.to_int64() })
+        },
+        typed: if stored {
+          Some(result.columns)
+        } else {
+          None
+        },
+        typed_dirty: !stored,
+        next_rowid: result.row_count.to_int64(),
       })
       QueryOutput::empty()
     }
@@ -768,15 +943,7 @@ fn execute_statement(
       }
       QueryOutput::empty()
     }
-    InsertSelect(table~, columns~, query~) => {
-      // A column list reorders the target, which the SELECT form does not need yet; refuse it
-      // rather than silently ignoring the positions.
-      if columns.length() > 0 {
-        raise EngineError::NotSupported(
-          feature="INSERT ... SELECT with a column list",
-          detail="the values are inserted in query order",
-        )
-      }
+    InsertSelect(table~, columns~, by_name~, query~) => {
       let target = match db.find_table(table) {
         Some(t) => t
         None =>
@@ -785,19 +952,90 @@ fn execute_statement(
           )
       }
       let output = execute_select(db, query)
-      // DuckDB binds the INSERT before running the query, so a width mismatch is an error even
-      // though the query itself would succeed. Storing the shorter rows would pad the missing
-      // columns with NULL, which is a partial row masquerading as data.
-      if output.names.length() != target.columns.length() {
-        raise EngineError::Binder(
-          message="table '" +
-            table +
-            "' has " +
-            target.columns.length().to_string() +
-            " columns but " +
-            output.names.length().to_string() +
-            " values were supplied",
-        )
+      // Which target column each source column writes to. `BY NAME` matches on the name; the
+      // default and `BY POSITION` match on position, over the whole table or over an explicit
+      // column list. The row buffer is always the target's full width, so a BY NAME insert can
+      // leave a column the query does not name as NULL -- which is DuckDB's rule, not padding.
+      let indices : Array[Int32] = []
+      if by_name {
+        let seen : Array[String] = []
+        for name in output.names {
+          // Two source columns of the same name would both write one target column, and the
+          // last would win. DuckDB rejects the statement (measured on 2.0.1: "Duplicate column
+          // name \"i\" in INSERT"), so the pair must not be stored as if it were a match.
+          for earlier in seen {
+            if earlier.to_lower() == name.to_lower() {
+              raise EngineError::Binder(
+                message="Duplicate column name \"" + name + "\" in INSERT",
+              )
+            }
+          }
+          seen.push(name)
+          match find_name(target.columns, name) {
+            Some(index) => {
+              // DuckDB's rule for a generated column is that it cannot be written: a BY NAME
+              // insert that names one is the Binder error "Cannot insert into a generated
+              // column", not a silent write to a value that is recomputed on read.
+              if target.is_generated(index) {
+                raise EngineError::Binder(
+                  message="Cannot insert into a generated column",
+                )
+              }
+              indices.push(index)
+            }
+            None =>
+              raise EngineError::Binder(
+                message="Table \"" +
+                  table +
+                  "\" does not have a column with name \"" +
+                  name +
+                  "\"",
+              )
+          }
+        }
+      } else if columns.length() > 0 {
+        // A column list is a positional insert onto the named columns, in written order.
+        if output.names.length() != columns.length() {
+          raise EngineError::Binder(
+            message="Column name/value mismatch for insert on \"" +
+              table +
+              "\": expected " +
+              columns.length().to_string() +
+              " columns but " +
+              output.names.length().to_string() +
+              " values were supplied",
+          )
+        }
+        for index in resolve_insert_columns(table, target.columns, columns) {
+          if target.is_generated(index) {
+            raise EngineError::Binder(
+              message="Cannot insert into a generated column",
+            )
+          }
+          indices.push(index)
+        }
+      } else {
+        // DuckDB binds the INSERT before running the query, so a width mismatch is an error even
+        // though the query itself would succeed. Storing the shorter rows would pad the missing
+        // columns with NULL, which is a partial row masquerading as data.
+        // A generated column is not part of the positional list: measured on 2.0.1,
+        // `INSERT INTO t VALUES (...)` over (a, b AS (a+1), c) takes two values and writes a
+        // and c, and the generated count is not supplied.
+        let insertable = target.insertable_indices()
+        if output.names.length() != insertable.length() {
+          raise EngineError::Binder(
+            message="table '" +
+              table +
+              "' has " +
+              insertable.length().to_string() +
+              " columns but " +
+              output.names.length().to_string() +
+              " values were supplied",
+          )
+        }
+        for c = 0; c < insertable.length(); c = c + 1 {
+          indices.push(insertable[c])
+        }
       }
       // DuckDB casts every source column to the target column type as part of the INSERT, and a
       // single uncastable value fails the whole statement. This used to append the query's raw
@@ -809,27 +1047,27 @@ fn execute_statement(
       let staged : Array[Array[Scalar]] = []
       for chunk in output.chunks {
         for r = 0; r < chunk.row_count; r = r + 1 {
-          let row : Array[Scalar] = []
+          let stored : Array[Scalar] = Array::make(
+            target.columns.length(),
+            Scalar::Null,
+          )
           for c = 0; c < output.names.length(); c = c + 1 {
+            let target_index = indices[c]
             let from = output.types[c]
-            let to = target.types[c]
+            let to = target.types[target_index]
             let value = chunk.value_at(r, c)
             // An identity cast is not a cast: routing it through `cast_scalar` would refuse a
             // LIST of the same type, whose values are already exact.
-            row.push(
-              if from == to {
-                value
-              } else {
-                cast_scalar(value, from, to)
-              },
-            )
+            stored[target_index] = if from == to {
+              value
+            } else {
+              cast_scalar(value, from, to)
+            }
           }
-          staged.push(row)
+          staged.push(stored)
         }
       }
-      for row in staged {
-        target.append_row(row)
-      }
+      target.append_rows(staged)
       target.typed_dirty = true
       QueryOutput::empty()
     }
@@ -888,10 +1126,29 @@ fn execute_statement(
             message="table '" + table + "' does not exist",
           )
       }
+      // Without an explicit list the positional values map onto the INSERTABLE columns only:
+      // measured on 2.0.1, a table (a, b AS (a+1), c) takes two values, not three.
+      let insertable = target.insertable_indices()
       let width = if columns.length() == 0 {
-        target.columns.length()
+        insertable.length()
       } else {
         columns.length()
+      }
+      // Resolve the explicit column list ONCE, not per cell: an unknown column or a name
+      // written twice is a property of the statement, and resolving it up front also means a
+      // duplicate cannot silently write the last value into the one column it names.
+      let target_indices = if columns.length() == 0 {
+        insertable
+      } else {
+        let resolved = resolve_insert_columns(table, target.columns, columns)
+        for index in resolved {
+          if target.is_generated(index) {
+            raise EngineError::Binder(
+              message="Cannot insert into a generated column",
+            )
+          }
+        }
+        resolved
       }
       // DuckDB leaves the table unchanged when any row of an INSERT fails, so the statement is
       // staged in a local buffer and appended only after every row has passed its cast. The
@@ -913,21 +1170,7 @@ fn execute_statement(
           Scalar::Null,
         )
         for i = 0; i < row.length(); i = i + 1 {
-          let target_index = if columns.length() == 0 {
-            i
-          } else {
-            match find_name(target.columns, columns[i]) {
-              Some(index) => index
-              None =>
-                raise EngineError::Binder(
-                  message="column '" +
-                    columns[i] +
-                    "' does not exist in table '" +
-                    table +
-                    "'",
-                )
-            }
-          }
+          let target_index = target_indices[i]
           // A literal needs no relation and no column: building one per cell made a
           // 100 000-row load allocate 200 000 single-element relations.
           let (scalar, scalar_type) = match row[i] {
@@ -950,9 +1193,7 @@ fn execute_statement(
         }
         staged.push(stored)
       }
-      for stored in staged {
-        target.append_row(stored)
-      }
+      target.append_rows(staged)
       // Rebuilding here made every INSERT statement O(table), so a batched load was
       // quadratic. Mark it dirty instead and rebuild once, on the first read.
       target.typed_dirty = true
@@ -961,6 +1202,8 @@ fn execute_statement(
     Update(table~, table_alias~, assignments~, from~, where_~) =>
       execute_update(db, table, table_alias, assignments, from, where_)
     Delete(table~, where_~) => execute_delete(db, table, where_)
+    AlterColumnTypeUsing(table~, column~, type_~, using_~) =>
+      execute_alter_column_type_using(db, table, column, type_, using_)
     CreateEnum(name~, labels~, or_replace~) => {
       // Duplicate labels are the oracle's Invalid Input error, measured on 2.0.1:
       // "Attempted to create ENUM type with duplicate value sad".
@@ -974,22 +1217,53 @@ fn execute_statement(
           }
         }
       }
-      let existing = find_enum(db, name)
-      match existing {
-        Some(_) =>
-          if !or_replace {
-            raise EngineError::Catalog(
-              message="Type with name \"" + name + "\" already exists!",
-            )
-          } else {
-            ignore(forget_enum(db, name))
-          }
-        None => ()
+      // A user type name is one namespace: ENUM and ALIAS types share it, and a built-in type name
+      // is already taken (measured on 2.0.1: `CREATE TYPE integer AS ENUM('a')` is the Catalog
+      // error `Type with name "integer" already exists!`). The name is checked BEFORE any state
+      // changes, so a rejected CREATE leaves the catalog exactly as it was.
+      if is_duckdb_builtin_type_name(name) {
+        raise EngineError::Catalog(
+          message="Type with name \"" + name + "\" already exists!",
+        )
+      }
+      let existing = find_enum(db, name) is Some(_) ||
+        find_alias(db, name) is Some(_)
+      if existing {
+        if !or_replace {
+          raise EngineError::Catalog(
+            message="Type with name \"" + name + "\" already exists!",
+          )
+        }
+        ignore(forget_enum(db, name))
+        ignore(forget_alias(db, name))
       }
       db.enums.push({ name, labels, })
       QueryOutput::empty()
     }
-    CreateSequence(name~) => {
+    CreateTypeAlias(name~, base~, or_replace~) => {
+      // The same namespace rule as CreateEnum. `OR REPLACE` may change an ENUM into an ALIAS or
+      // the reverse: measured on 2.0.1, `CREATE OR REPLACE TYPE mood AS INTEGER` replaces an
+      // ENUM named mood and the name then types to INTEGER.
+      if is_duckdb_builtin_type_name(name) {
+        raise EngineError::Catalog(
+          message="Type with name \"" + name + "\" already exists!",
+        )
+      }
+      let existing = find_enum(db, name) is Some(_) ||
+        find_alias(db, name) is Some(_)
+      if existing {
+        if !or_replace {
+          raise EngineError::Catalog(
+            message="Type with name \"" + name + "\" already exists!",
+          )
+        }
+        ignore(forget_enum(db, name))
+        ignore(forget_alias(db, name))
+      }
+      db.alias_types.push({ name, base, })
+      QueryOutput::empty()
+    }
+    CreateSequence(name~, start~) => {
       // A table and a sequence share one name space, as they do in DuckDB. Registering the
       // second object under an existing name would leave `FROM name` and `nextval('name')`
       // disagreeing about what the name means.
@@ -1005,7 +1279,8 @@ fn execute_statement(
       }
       db.sequences.push({
         name,
-        // The first `nextval` produces 1, so the state before it is 0.
+        start,
+        // The first `nextval` produces `start`; the counter is not advanced until then.
         last_value: 0L,
         started: false,
       })
@@ -1161,13 +1436,26 @@ fn execute_statement(
         db.default_order_descending = default_order_descending_from(Some(value))
         return QueryOutput::empty()
       }
+      if name.to_lower() == "default_collation" {
+        // `SET default_collation = 'nocase'` (and the bare spelling `= nocase`) makes every
+        // plain VARCHAR comparison, GROUP BY key, ORDER BY key and DISTINCT value use that
+        // collation unless the expression names an explicit COLLATE. The name is validated
+        // HERE, which is where DuckDB reports an unknown one: `SET default_collation =
+        // 'idontexist'` is the Catalog error "Collation with name idontexist does not exist!".
+        db.default_collation = default_collation_name_from(value)
+        // Install immediately as well as at statement entry: a batch such as
+        // `SET default_collation='nocase'; SELECT 'a' = 'A'` runs both statements inside one
+        // `execute` call, whose only install happens before the SET.
+        install_session_collation(db)
+        return QueryOutput::empty()
+      }
       // Every setting left is judged by ONE criterion: can it change a single value this engine
       // computes? A setting that only selects an execution strategy, a verification pass, a
       // resource limit or a diagnostic output channel cannot, and is accepted as an explicit,
       // documented no-op (see `session_noop_setting`). Anything else is REFUSED BY NAME:
-      // `default_collation` and `timezone` both change what a query means or returns, and
-      // silently ignoring one would answer a question the user did not ask while reporting
-      // success. Naming the setting is what makes the refusal actionable.
+      // `timezone` changes what a query means or returns, and silently ignoring it would answer
+      // a question the user did not ask while reporting success. Naming the setting is what
+      // makes the refusal actionable.
       if name.to_lower() == "timezone" || name.to_lower() == "time_zone" {
         raise EngineError::NotSupported(
           feature="SET " + name,
@@ -1177,7 +1465,7 @@ fn execute_statement(
       if !session_noop_setting(name) {
         raise EngineError::NotSupported(
           feature="SET " + name,
-          detail="this setting could change a value or an error this engine returns, so it is refused rather than ignored; the accepted no-ops are the execution-strategy, resource-limit, verification and profiling-output settings (see session_noop_setting), and the carried settings are regex_match_operator_semantics, order_by_non_integer_literal, scalar_subquery_error_on_multiple_rows, integer_division, ieee_floating_point_ops, error_on_division_by_zero, default_order and max_expression_depth",
+          detail="this setting could change a value or an error this engine returns, so it is refused rather than ignored; the accepted no-ops are the execution-strategy, resource-limit, verification and profiling-output settings (see session_noop_setting), and the carried settings are regex_match_operator_semantics, order_by_non_integer_literal, scalar_subquery_error_on_multiple_rows, integer_division, ieee_floating_point_ops, error_on_division_by_zero, default_order, default_collation and max_expression_depth",
         )
       }
       QueryOutput::empty()
@@ -1186,14 +1474,29 @@ fn execute_statement(
       // A PRAGMA is DuckDB's older spelling of the same toggle. It is judged by the same
       // criterion as SET: a PRAGMA that selects an execution strategy, a verification pass, a
       // resource limit or a diagnostic output channel cannot change a value this engine
-      // computes, so it is accepted as a documented no-op. `default_collation` and the rest
-      // change what a query means and stay refused by name.
+      // computes, so it is accepted as a documented no-op. A setting this engine carries has
+      // its PRAGMA form accepted too, because it changes the same session value.
       //
       // `default_order` is one of the settings this engine CARRIES, so its PRAGMA form is the same
       // statement as the SET form and changes the same session value. DuckDB accepts both
       // spellings and its own test file uses the PRAGMA one.
       if name.to_lower() == "default_order" {
         db.default_order_descending = default_order_descending_from(value)
+        return QueryOutput::empty()
+      }
+      // `PRAGMA default_collation='nocase'` is DuckDB's deprecated spelling of the same session
+      // value (measured on 2.0.1: it prints a deprecation warning and changes the default).
+      // This engine emits no warnings, so the pair is accepted as the same setting.
+      if name.to_lower() == "default_collation" {
+        let given = match value {
+          Some(inner) => default_collation_name_from(inner)
+          None =>
+            raise EngineError::InvalidInput(
+              message="PRAGMA default_collation requires a value",
+            )
+        }
+        db.default_collation = given
+        install_session_collation(db)
         return QueryOutput::empty()
       }
       // A bare PRAGMA means TRUE in DuckDB, so no value is required. The value is not evaluated:
@@ -1224,6 +1527,8 @@ fn execute_statement(
         db.max_expression_depth = 1000
       } else if name.to_lower() == "default_order" {
         db.default_order_descending = false
+      } else if name.to_lower() == "default_collation" {
+        db.default_collation = ""
       } else if session_noop_setting(name) {
         // A setting accepted as a documented no-op is reset to the same nothing. DuckDB accepts
         // RESET threads (measured on 2.0.1); refusing the reset of a setting this engine already
@@ -1235,6 +1540,9 @@ fn execute_statement(
           detail="only RESET of a setting this engine carries or accepts as a documented no-op is implemented; resetting a setting it refuses would be a no-op whose value nobody checked",
         )
       }
+      // The same immediate install the SET arm does, for `RESET default_collation` inside a
+      // batch: the statement entry point already installed the value this reset is replacing.
+      install_session_collation(db)
       QueryOutput::empty()
     }
   }
@@ -1307,14 +1615,78 @@ fn default_order_descending_from(value : Expr?) -> Bool raise EngineError {
 }
 
 ///|
+/// The normalised collation name `SET default_collation` was given, or an error.
+///
+/// Measured on 2.0.1 for the value forms:
+/// * a string literal (`'nocase'`), a bare identifier (`nocase`) and a dotted bare name
+///   (`nocase.nfc`) all set the value;
+/// * the empty string and the name `BINARY` both select the binary default (they answer
+///   `current_setting('default_collation')` empty and compare exactly);
+/// * any other name is DuckDB's Catalog error, raised when the SET runs rather than when the
+///   next query compares: `SET default_collation='idontexist'` fails with "Collation with name
+///   idontexist does not exist!".
+///
+/// `BINARY` is special-cased as a WHOLE name: measured, `SET default_collation='BINARY'` is
+/// accepted while `SET default_collation='binary.nocase'` is the Catalog error, so BINARY is
+/// not a segment a chain may start with.
+fn default_collation_name_from(value : Expr) -> String raise EngineError {
+  let text = match default_collation_value_text(value) {
+    Some(text) => text
+    None =>
+      raise EngineError::InvalidInput(
+        message="SET default_collation requires a collation name",
+      )
+  }
+  let lowered = text.to_lower()
+  if lowered == "" || lowered == "binary" {
+    ""
+  } else {
+    // Validates every segment (`NOCASE.NFC` passes, `idontexist` is the Catalog error).
+    ignore(collation_steps(lowered))
+    lowered
+  }
+}
+
+///|
+/// The text of a value written after `SET default_collation =`: a string literal, or a bare
+/// (possibly dotted) identifier expression.
+fn default_collation_value_text(value : Expr) -> String? {
+  match value {
+    Literal(value=Scalar::String(text), ..) => Some(text)
+    _ => default_collation_identifier_text(value)
+  }
+}
+
+///|
+/// A bare dotted name (`nocase`, `nocase.nfc`) as text, or `None` when the expression is not one.
+fn default_collation_identifier_text(value : Expr) -> String? {
+  match value {
+    // `a.b` parses as a QUALIFIED column reference, not a field access, so the dotted bare
+    // spelling `SET default_collation = nocase.nfc` arrives here with a qualifier.
+    Column(name~, qualifier~) =>
+      match qualifier {
+        Some(prefix) => Some(prefix + "." + name)
+        None => Some(name)
+      }
+    FieldAccess(expr~, field~) =>
+      match default_collation_identifier_text(expr) {
+        Some(base) => Some(base + "." + field)
+        None => None
+      }
+    _ => None
+  }
+}
+
+///|
 /// Whether a session setting may be accepted as a DOCUMENTED NO-OP.
 ///
 /// The test is not "is it convenient" but "could accepting it change a single value or a single
 /// error this engine returns". A setting that only chooses HOW a query is executed, whether an
 /// internal self-check runs, how much memory it may use, or where a diagnostic is written cannot
-/// change a value, so it is accepted; a setting that changes what a query MEANS
-/// (`default_collation`) does not, and stays refused by name. The settings this engine actually
-/// implements are carried by `Database` instead, and are never routed through this predicate.
+/// change a value, so it is accepted; a setting that changes what a query MEANS (`timezone`)
+/// does not, and stays refused by name. The settings this engine actually implements
+/// (`default_collation` included) are carried by `Database` instead, and are never routed
+/// through this predicate.
 ///
 /// Each accepted family and why it is inert here:
 /// * `threads` -- every plan runs on one thread; there is no parallel operator to configure.
@@ -1433,6 +1805,7 @@ fn Table::replace_rows(
         " identities",
     )
   }
+  self.check_replacement_rows(rows)
   let built = Relation::from_rows(self.columns, self.types, rows)
   self.typed = Some(built.columns)
   self.rowids = rowids
@@ -1442,16 +1815,226 @@ fn Table::replace_rows(
 }
 
 ///|
-/// Append one row and give it its identity.
+/// The index of a constraint's column, or -1 when the table no longer names it.
+fn Table::constraint_column_index(self : Table, name : String) -> Int32 {
+  for i = 0; i < self.columns.length(); i = i + 1 {
+    if self.columns[i] == name {
+      return i
+    }
+  }
+  -1
+}
+
+///|
+/// The constraint cell of a row, or NULL when the row is too short to carry it.
+fn constraint_cell(row : Array[Scalar], index : Int32) -> Scalar {
+  if index >= 0 && index < row.length() {
+    row[index]
+  } else {
+    Scalar::Null
+  }
+}
+
+///|
+/// DuckDB's NOT NULL message: `NOT NULL constraint failed: <table>.<column>`.
+fn not_null_violation(table_name : String, column : String) -> String {
+  "NOT NULL constraint failed: " + table_name + "." + column
+}
+
+///|
+/// DuckDB's UNIQUE message: `Duplicate key "<column>: <value>" violates unique constraint.`
+fn duplicate_key_violation(column : String, value : Scalar) -> String {
+  "Duplicate key \"" +
+  column +
+  ": " +
+  value.to_duckdb_string() +
+  "\" violates unique constraint."
+}
+
+///|
+/// DuckDB's PRIMARY KEY message: `Duplicate key "<column>: <value>" violates primary key
+/// constraint.` (measured on 2.0.1; the UNIQUE sentence differs only in "unique").
+fn primary_key_duplicate_violation(column : String, value : Scalar) -> String {
+  "Duplicate key \"" +
+  column +
+  ": " +
+  value.to_duckdb_string() +
+  "\" violates primary key constraint."
+}
+
+///|
+/// The duplicate message for a constraint KIND. A PRIMARY KEY duplicate keeps its own sentence;
+/// the UNIQUE one says "unique constraint".
+fn duplicate_constraint_violation(
+  kind : ColumnConstraintKind,
+  column : String,
+  value : Scalar,
+) -> String {
+  match kind {
+    PrimaryKey => primary_key_duplicate_violation(column, value)
+    NotNull | Unique => duplicate_key_violation(column, value)
+  }
+}
+
+///|
+/// Check a replacement row set as the table's WHOLE new state: NOT NULL per row and UNIQUE
+/// across the set. UPDATE and DELETE rewrite through `replace_rows`, and DuckDB applies the
+/// same constraints to an UPDATE (`UPDATE p SET d = NULL` on a NOT NULL column is a constraint
+/// error), so the check belongs to the rewrite rather than to INSERT alone.
+fn Table::check_replacement_rows(
+  self : Table,
+  rows : Array[Array[Scalar]],
+) -> Unit raise EngineError {
+  for constraint in self.constraints {
+    let index = self.constraint_column_index(constraint.column)
+    match constraint.kind {
+      NotNull =>
+        for row in rows {
+          let value = constraint_cell(row, index)
+          if value.is_null() {
+            raise EngineError::Constraint(
+              message=not_null_violation(self.name, constraint.column),
+            )
+          }
+        }
+      Unique | PrimaryKey => {
+        // PRIMARY KEY is NOT NULL plus a unique index: the NULL rule fires before the
+        // duplicate rule (measured on 2.0.1, `INSERT INTO t (b INTEGER PRIMARY KEY) VALUES
+        // (NULL)` is the NOT NULL failure), and its duplicate sentence says "primary key".
+        if constraint.kind == PrimaryKey {
+          for row in rows {
+            let value = constraint_cell(row, index)
+            if value.is_null() {
+              raise EngineError::Constraint(
+                message=not_null_violation(self.name, constraint.column),
+              )
+            }
+          }
+        }
+        let seen : Map[String, Bool] = Map([])
+        for row in rows {
+          let value = constraint_cell(row, index)
+          if !value.is_null() {
+            let key = value.to_canonical_string()
+            if seen.contains(key) {
+              raise EngineError::Constraint(
+                message=duplicate_constraint_violation(
+                  constraint.kind,
+                  constraint.column,
+                  value,
+                ),
+              )
+            }
+            seen[key] = true
+          }
+        }
+      }
+    }
+  }
+}
+
+///|
+/// Append a BATCH of rows, each with its identity, after every constraint has passed.
+///
+/// The whole batch is validated before any row is stored, because DuckDB leaves the table
+/// unchanged when an INSERT fails: appending row by row and checking as it went would keep the
+/// rows before the first violation, a wrong state that outlives the statement.
+///
+/// `UNIQUE` skips NULLs: DuckDB's unique index permits any number of NULLs in a unique column
+/// (measured on 2.0.0: two `INSERT ... VALUES (NULL)` rows into an `INT UNIQUE` column both
+/// succeed), so a NULL is never a duplicate of another NULL. Values are compared by their
+/// canonical text, which is exact within a column's declared type. The check scans the stored
+/// rows; DuckDB keeps an index instead, which is a performance difference, not a value one.
 ///
 /// The identity comes from `next_rowid`, which only ever increases. It is stored with the row at
 /// INSERT time, so it is a property of the row and not of wherever the row happens to sit: a
 /// DELETE removes the number along with the row and never hands it out again, and an UPDATE
 /// rewrites values while the row keeps the number it already had.
-fn Table::append_row(self : Table, row : Array[Scalar]) -> Unit {
-  self.pending.push(row)
-  self.pending_rowids.push(self.next_rowid)
-  self.next_rowid = self.next_rowid + 1L
+fn Table::append_rows(
+  self : Table,
+  rows : Array[Array[Scalar]],
+) -> Unit raise EngineError {
+  for constraint in self.constraints {
+    let index = self.constraint_column_index(constraint.column)
+    match constraint.kind {
+      NotNull =>
+        for row in rows {
+          if constraint_cell(row, index).is_null() {
+            raise EngineError::Constraint(
+              message=not_null_violation(self.name, constraint.column),
+            )
+          }
+        }
+      Unique | PrimaryKey => {
+        // PRIMARY KEY is NOT NULL plus a unique index, so the NULL rule runs first and the
+        // duplicate sentence says "primary key" (measured on 2.0.1).
+        if constraint.kind == PrimaryKey {
+          for row in rows {
+            if constraint_cell(row, index).is_null() {
+              raise EngineError::Constraint(
+                message=not_null_violation(self.name, constraint.column),
+              )
+            }
+          }
+        }
+        // Existing keys first: rows inserted since the last read, then the typed storage they
+        // were merged from. The batch is checked against that set and against itself.
+        let stored_keys : Map[String, Bool] = Map([])
+        for existing in self.pending {
+          let value = constraint_cell(existing, index)
+          if !value.is_null() {
+            stored_keys[value.to_canonical_string()] = true
+          }
+        }
+        match self.typed {
+          Some(columns) =>
+            if index >= 0 && index < columns.length() {
+              let column = columns[index]
+              for r = 0; r < column.row_count(); r = r + 1 {
+                let value = column.value_at(r)
+                if !value.is_null() {
+                  stored_keys[value.to_canonical_string()] = true
+                }
+              }
+            }
+          None => ()
+        }
+        // DuckDB words the two conflicts differently (measured on 2.0.0): a duplicate against a
+        // STORED row is `Duplicate key "a: 1" violates unique constraint.`, while a duplicate
+        // inside one multi-row INSERT is `PRIMARY KEY or UNIQUE constraint violation: duplicate
+        // key "1"` (no column name, no trailing period).
+        let batch_keys : Map[String, Bool] = Map([])
+        for row in rows {
+          let value = constraint_cell(row, index)
+          if !value.is_null() {
+            let key = value.to_canonical_string()
+            if stored_keys.contains(key) {
+              raise EngineError::Constraint(
+                message=duplicate_constraint_violation(
+                  constraint.kind,
+                  constraint.column,
+                  value,
+                ),
+              )
+            }
+            if batch_keys.contains(key) {
+              raise EngineError::Constraint(
+                message="PRIMARY KEY or UNIQUE constraint violation: duplicate key \"" +
+                  value.to_duckdb_string() +
+                  "\"",
+              )
+            }
+            batch_keys[key] = true
+          }
+        }
+      }
+    }
+  }
+  for row in rows {
+    self.pending.push(row)
+    self.pending_rowids.push(self.next_rowid)
+    self.next_rowid = self.next_rowid + 1L
+  }
 }
 
 ///|
@@ -1482,6 +2065,64 @@ fn Table::rowid_column(
     values.push(self.rowids[index])
   }
   Column::from_data(BigInt, ColumnData::Int64(FixedArray::from_array(values)))
+}
+
+///|
+/// Whether the column at `index` is generated: computed from the row on read, never stored.
+fn Table::is_generated(self : Table, index : Int32) -> Bool {
+  for entry in self.generated {
+    let (generated_index, _) = entry
+    if generated_index == index {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// The column indices an INSERT may write, in table order: every column except the generated
+/// ones.
+///
+/// Measured on 2.0.1: `INSERT INTO t VALUES (...)` over `(a, b AS (a + 1), c)` takes TWO values
+/// and writes a then c, and naming `b` in a column list is "Cannot insert into a generated
+/// column".
+fn Table::insertable_indices(self : Table) -> Array[Int32] {
+  let out : Array[Int32] = []
+  for index = 0; index < self.columns.length(); index = index + 1 {
+    if !self.is_generated(index) {
+      out.push(index)
+    }
+  }
+  out
+}
+
+///|
+/// Compute every generated column from the stored row and answer the full-width column list.
+///
+/// The expression was bound at CREATE against the table's own schema, so its column indices are
+/// positions in this same width. `columns` arrives with the generated slots holding their stored
+/// placeholder (NULL); those slots are replaced here, and a table without generated columns is
+/// returned untouched.
+fn Table::generated_columns(
+  self : Table,
+  columns : Array[Column],
+) -> Array[Column] raise EngineError {
+  if self.generated.length() == 0 {
+    return columns
+  }
+  let out = columns.copy()
+  let count = if out.length() > 0 { out[0].row_count() } else { 0 }
+  let relation : Relation = {
+    names: self.columns,
+    types: self.types,
+    columns: out,
+    row_count: count,
+  }
+  for entry in self.generated {
+    let (index, bound) = entry
+    out[index] = eval_bound(relation, bound)
+  }
+  out
 }
 
 ///|
@@ -1622,6 +2263,44 @@ fn find_name(names : Array[String], name : String) -> Int32? {
 }
 
 ///|
+/// Map an explicit INSERT column list onto target column indices.
+///
+/// DuckDB rejects a name the table does not have and a name written twice (measured on 2.0.1:
+/// `INSERT INTO t (i, i) SELECT ...` is "Duplicate column name \"i\" in INSERT"). The duplicate is
+/// not only a spelling problem here: rows are stored by index, so a duplicated name would write
+/// one column twice and leave the statement's second target untouched.
+fn resolve_insert_columns(
+  table : String,
+  target_columns : Array[String],
+  columns : Array[String],
+) -> Array[Int32] raise EngineError {
+  let indices : Array[Int32] = []
+  for column in columns {
+    match find_name(target_columns, column) {
+      Some(index) => indices.push(index)
+      None =>
+        raise EngineError::Binder(
+          message="column '" +
+            column +
+            "' does not exist in table '" +
+            table +
+            "'",
+        )
+    }
+  }
+  for i = 0; i < indices.length(); i = i + 1 {
+    for j = i + 1; j < indices.length(); j = j + 1 {
+      if indices[i] == indices[j] {
+        raise EngineError::Binder(
+          message="Duplicate column name \"" + columns[j] + "\" in INSERT",
+        )
+      }
+    }
+  }
+  indices
+}
+
+///|
 /// Run a SELECT.
 
 ///|
@@ -1634,15 +2313,29 @@ fn execute_select(
   db : Database,
   stmt : SelectStmt,
 ) -> QueryOutput raise EngineError {
-  let logical = plan_select(db, stmt)
-  let physical = compile_physical(logical)
-  let plan = if db.optimize { optimize_physical(physical) } else { physical }
-  let result = execute_physical(plan)
+  let result = execute_select_relation(db, stmt)
   {
     names: result.names,
     types: result.types,
     chunks: relation_to_chunks(result, db.vector_size),
   }
+}
+
+///|
+/// The SELECT body before it is cut into chunks.
+///
+/// `CREATE TABLE AS` stores the typed columns directly, so it needs the relation rather than
+/// the chunk views. Splitting the two here keeps the plan/optimise/execute sequence in one
+/// place: a caller that wanted columns and one that wanted chunks cannot disagree about which
+/// plan ran.
+fn execute_select_relation(
+  db : Database,
+  stmt : SelectStmt,
+) -> Relation raise EngineError {
+  let logical = plan_select(db, stmt)
+  let physical = compile_physical(logical)
+  let plan = if db.optimize { optimize_physical(physical) } else { physical }
+  execute_physical(plan)
 }
 
 ///|
@@ -1731,6 +2424,21 @@ fn execute_reference_relation(
   // named by a later item and by a window clause.
   let aliased_items = resolve_select_aliases(expanded_items)
   let items = lift_windows(aliased_items, window_calls)
+  // The same column expansion the planner performs, so the two routes turn one select list into
+  // the same items: `UNNEST(<struct>)` is one field read per leaf, never a row expansion.
+  let items = expand_struct_unnest_items(items, fn(operand) raise EngineError {
+    infer_expr_type(source, operand)
+  })
+  // QUALIFY filters the window stage, so it is resolved against the POST-LIFT items, exactly as
+  // the planner resolves it: window calls in the predicate join the window stage and aliases
+  // stand for the expression (or placeholder) they name.
+  let qualify = match stmt.qualify {
+    Some(predicate) =>
+      Some(
+        resolve_qualify_predicate(predicate, items, source.names, window_calls),
+      )
+    None => None
+  }
   if stmt.distinct {
     reject_collated_distinct(items)
   }
@@ -1745,6 +2453,23 @@ fn execute_reference_relation(
     items_have_aggregate_everywhere(aliased_items)
   let aggregated = aggregated || stmt.having is Some(_)
   let expanding = items_have_unnest(items)
+  // The same two QUALIFY shape rules the planner applies, from the same measurements: the clause
+  // needs a window function in the same SELECT, and this engine filters only an ungrouped,
+  // non-expanding body. Both routes must refuse the same shapes or an optimized/unoptimized
+  // comparison would disagree about a statement one accepts.
+  if qualify is Some(_) {
+    if window_calls.length() == 0 {
+      raise EngineError::Binder(
+        message="at least one window function must appear in the SELECT column or QUALIFY clause",
+      )
+    }
+    if aggregated || expanding {
+      raise EngineError::NotSupported(
+        feature="statement: QUALIFY",
+        detail="QUALIFY filters the rows after the window stage, which this engine implements only for an ungrouped select list; a grouped or unnest-expanding query needs the QUALIFY predicate rewritten against that stage's own scope",
+      )
+    }
+  }
   match stmt.having {
     Some(_) =>
       if expanding {
@@ -1789,9 +2514,10 @@ fn execute_reference_relation(
     let groups = if stmt.group_by_all {
       group_by_all_keys(aliased_items, stmt.having)
     } else {
-      collation_group_keys(
-        resolve_group_aliases(items, stmt.group_by, source_schema.names),
-      )
+      // The group keys stay as WRITTEN: the aggregate operator normalises each one for the
+      // hash (an explicit COLLATE, or the session default_collation) and keeps the written
+      // expression for the projection, which answers the first input row's value.
+      resolve_group_aliases(items, stmt.group_by, source_schema.names)
     }
     validate_group_keys(source_schema, groups)
     match stmt.having {
@@ -1874,6 +2600,13 @@ fn execute_reference_relation(
       )
       windowed = with_window_columns(filtered, specs)
     }
+    // QUALIFY filters the window stage's rows, before the projection and before DISTINCT/ORDER
+    // BY/LIMIT. `apply_filter` binds the predicate against the relation the window operator
+    // produced, which is the clause's scope (input columns plus window placeholders).
+    let windowed = match qualify {
+      Some(predicate) => apply_filter(windowed, predicate)
+      None => windowed
+    }
     project(windowed, items, origins=Some(source_origins))
   }
   // ORDER BY resolves against the projected scope, so output aliases work. Sorting before
@@ -1906,6 +2639,9 @@ fn execute_reference_relation(
     dedupe_relation(projected)
   } else {
     projected
+  }
+  if order_by.length() > 0 {
+    reject_collated_order_by_items(items)
   }
   let ordered = apply_order_by(deduplicated, order_by)
   apply_limit(ordered, stmt.limit, stmt.offset, percent=stmt.limit_percent)
@@ -1975,6 +2711,47 @@ fn view_reference_relation(
 }
 
 ///|
+/// The relation a `DESCRIBE <query>` produces: one row per column of the query's schema.
+///
+/// The six columns are DuckDB's own (`column_name`, `column_type`, `null`, `key`, `default`,
+/// `extra`), all VARCHAR, measured on 2.0.1. For a QUERY every column is nullable and has no
+/// key, default or extra, so those cells are NULL and `null` is `YES`; describing a table would
+/// report catalogue details, which is why that form is refused by name in the parser.
+///
+/// Only the schema is needed, so this takes the inner query's output names and types. The caller
+/// decides the schema (planning the inner query), never the inner rows: DESCRIBE must not
+/// evaluate the query it describes.
+fn describe_relation(
+  names : Array[String],
+  types : Array[LogicalType],
+) -> Relation {
+  let column_name : Array[Scalar] = []
+  let column_type : Array[Scalar] = []
+  let nullable : Array[Scalar] = []
+  let key : Array[Scalar] = []
+  let default_value : Array[Scalar] = []
+  let extra : Array[Scalar] = []
+  for i = 0; i < names.length(); i = i + 1 {
+    column_name.push(Scalar::String(names[i]))
+    // DuckDB prints the type's own name here, and quotes a type that cannot be spelled in SQL:
+    // measured on 2.0.1, `DESCRIBE SELECT NULL AS c` reports column_type `"NULL"` (with the
+    // quotes). `nested_name` is exactly `sql_name` with that one quoting rule.
+    column_type.push(Scalar::String(types[i].nested_name()))
+    nullable.push(Scalar::String("YES"))
+    key.push(Scalar::Null)
+    default_value.push(Scalar::Null)
+    extra.push(Scalar::Null)
+  }
+  let out_names : Array[String] = [
+    "column_name", "column_type", "null", "key", "default", "extra",
+  ]
+  let out_types : Array[LogicalType] = Array::make(6, LogicalType::Varchar)
+  Relation::from_columns(out_names, out_types, [
+    column_name, column_type, nullable, key, default_value, extra,
+  ])
+}
+
+///|
 /// Materialize the FROM clause, with the per-column source qualifier the star expansion needs.
 ///
 /// The qualifier list is returned beside the relation because only the FROM clause knows it, and
@@ -2003,6 +2780,9 @@ fn build_source(
                 Column::nulls(table.types[c], 0)
               })
           }
+          // The generated slots hold their stored placeholder; the value DuckDB would show is
+          // the expression over this row, computed here once per scan.
+          let stored = table.generated_columns(stored)
           // The identity is a real column of the scanned relation, so this route filters,
           // sorts and slices it exactly like the plan path does.
           let rowid = table.rowid_column(0, table.row_count())
@@ -2043,12 +2823,13 @@ fn build_source(
     }
     // The reference path materialises the whole source too, so it goes through the same
     // generator and the same named bound as the planned path.
-    Some(RangeRef(start~, step~, count~, as_name~, column_names~)) =>
+    Some(RangeRef(start~, step~, count~, value_type~, as_name~, column_names~)) =>
       (
         range_relation({
           start,
           step,
           count,
+          value_type,
           name: range_column_name(as_name, column_names),
           base: "range",
         }),
@@ -2060,6 +2841,7 @@ fn build_source(
           start,
           step,
           count,
+          value_type: BigInt,
           name: table_fn_column_name("generate_series", as_name, column_names),
           base: "generate_series",
         }),
@@ -2067,7 +2849,17 @@ fn build_source(
       )
     Some(TableFnRef(name~, args~, named~, as_name~, column_names~)) => {
       let relation = table_fn_relation(
-        db, name, args, named, as_name, column_names,
+        db,
+        name,
+        args,
+        named,
+        as_name,
+        column_names,
+        // `FROM query(...)` executes its text through THIS route's AST walker, exactly as a
+        // derived table here does, so this route is still the witness for the text's rows.
+        run=fn(query) raise EngineError {
+          execute_reference_relation(db, resolve_sequences_in_select(db, query))
+        },
       )
       (relation, star_origins_for_width(relation.names.length(), as_name))
     }
@@ -2108,24 +2900,47 @@ fn build_source(
       )
       (relation, star_origins_for_width(relation.names.length(), as_name))
     }
+    // `FROM (DESCRIBE <query>)`: the relation is the query's SCHEMA, not its rows. The schema is
+    // computed by planning the inner query -- the same schema function the plan path uses -- so
+    // the DESCRIBE rows cannot depend on whether this route executes data. This route is still
+    // the witness for the OUTER query's rows (filter, projection, ordering, limit), which is
+    // what it would be compared against.
+    Some(DescribeRef(query~, as_name~, column_names~)) => {
+      let plan = plan_select(db, query)
+      let relation = derived_relation(
+        describe_relation(plan_output_names(plan), plan_output_types(plan)),
+        as_name,
+        column_names,
+      )
+      (relation, star_origins_for_width(relation.names.length(), as_name))
+    }
     // `FROM a, b` is a CROSS JOIN: each item is materialised through this same route, then every
     // combination of rows is produced. `cross_relations` refuses a product above its named bound
     // instead of allocating it.
-    Some(CrossRef(items~)) => {
-      let built = items.map(fn(item) raise EngineError {
-        build_source(db, Some(item))
-      })
-      let relations : Array[Relation] = []
-      let origins : Array[String] = []
-      for pair in built {
-        let (relation, source_origins) = pair
-        relations.push(relation)
-        for origin in source_origins {
-          origins.push(origin)
+    //
+    // An `UNNEST` whose argument reads a column of an earlier item is DuckDB's implicit LATERAL,
+    // exactly as on the plan path: the fold below reads it once per row of the items to its
+    // left, through the same `cross_with_lateral_unnest` the planner calls.
+    Some(CrossRef(items~)) =>
+      if from_items_need_lateral_unnest(items) {
+        cross_with_lateral_unnest(items, fn(item) raise EngineError {
+          build_source(db, Some(item))
+        })
+      } else {
+        let built = items.map(fn(item) raise EngineError {
+          build_source(db, Some(item))
+        })
+        let relations : Array[Relation] = []
+        let origins : Array[String] = []
+        for pair in built {
+          let (relation, source_origins) = pair
+          relations.push(relation)
+          for origin in source_origins {
+            origins.push(origin)
+          }
         }
+        (cross_relations(relations), origins)
       }
-      (cross_relations(relations), origins)
-    }
     // An explicit join chain, folded left to right through the SAME `join_relations` the plan
     // path calls: the reference path is only a witness if it reaches the identical row rules.
     Some(JoinRef(base~, clauses~)) => {
@@ -2309,7 +3124,11 @@ fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError 
     bind_expr({ names: rel.names, types: rel.types, origins: None, }, predicate),
     "WHERE condition",
   )
-  let mask = eval_bound(rel, bound)
+  // A top-level AND/OR is evaluated with DuckDB's per-row short-circuit (see
+  // eval_filter_predicate): the right side is never evaluated for a row the left side already
+  // decides, which is what keeps a guard such as `g LIKE 'ke%' OR CAST(s AS ...)` from raising
+  // the cast error on a row the guard already accepted.
+  let mask = eval_filter_predicate(rel, bound)
   let keep : Array[Int32] = []
   for i = 0; i < rel.row_count; i = i + 1 {
     match mask.value_at(i) {
@@ -2502,22 +3321,86 @@ fn project_expanding(
 ) -> Relation raise EngineError {
   let items = expand_star_items(rel.names, rel.types, origins, items)
   let schema : Schema = { names: rel.names, types: rel.types, origins, }
+  // Every row-producing call in the select list, in first-appearance order and deduplicated.
+  // The deduplication is what makes `SELECT unnest(l), unnest(l)` expand ONCE: two columns for
+  // the same call would zip against each other, which is a different (and wrong) row count.
+  let unnests : Array[Expr] = []
+  let expands_item : Array[Bool] = []
+  for item in items {
+    match item {
+      Star | StarExpr(..) => expands_item.push(false)
+      Item(expr~, ..) => {
+        expands_item.push(contains_unnest(expr))
+        collect_unnest_exprs(expr, unnests)
+      }
+    }
+  }
+  if unnests.length() == 0 {
+    // Only reachable when the walker skipped the call (an `unnest` in a lambda body belongs to
+    // the higher-order call). Evaluating the list unchanged lets the binder refuse it by name
+    // instead of this route inventing an empty result.
+    return project(rel, items, origins~)
+  }
+  // Evaluate each call's operand once over the INPUT rows, then index its list per output row.
+  // The calls are replaced by ordinary column references, which is the same rewrite the plan
+  // route applies to its bound expression, so the enclosing expression is evaluated on BOTH
+  // routes by the same machinery.
+  let bindings : Array[(Expr, String)] = []
+  let occurrences : Array[UnnestOccurrence] = []
+  for i = 0; i < unnests.length(); i = i + 1 {
+    match unnests[i] {
+      Unnest(operand~, recursive~, max_depth~) => {
+        reject_nested_unnest(operand)
+        let operand_type = infer_expr_type(rel, operand)
+        // A STRUCT operand expands COLUMNS, which is meaningful only as the root of a select
+        // item; the column rewrite above already handled that shape, so a struct reaching here
+        // is the shape DuckDB rejects with the binder's message. Kept in step with `bind_expr`.
+        if operand_type is Struct(_) {
+          raise EngineError::Binder(
+            message="UNNEST() on a struct column can only be applied as the root element of a SELECT expression",
+          )
+        }
+        let depth = unnest_expansion_depth(operand_type, recursive, max_depth)
+        bindings.push((unnests[i], grouped_internal_name("unnest_expr", i)))
+        occurrences.push({
+          column: eval_expr(rel, operand),
+          depth,
+          element_type: unnest_type_at_depth(operand_type, depth),
+        })
+      }
+      _ => ()
+    }
+  }
+  let map = unnest_row_map(occurrences, rel.row_count)
+  // The expanded relation the item expressions are evaluated against: the gathered input
+  // columns followed by one element column per call.
   let names : Array[String] = []
   let types : Array[LogicalType] = []
   let columns : Array[Column] = []
-  let expands : Array[Bool] = []
-  let depths : Array[Int32] = []
+  for c = 0; c < rel.names.length(); c = c + 1 {
+    names.push(rel.names[c])
+    types.push(rel.types[c])
+    columns.push(rel.columns[c].gather(map.source))
+  }
+  for k = 0; k < occurrences.length(); k = k + 1 {
+    names.push(grouped_internal_name("unnest_expr", k))
+    types.push(occurrences[k].element_type)
+    columns.push(unnest_occurrence_column(map, k, occurrences[k]))
+  }
+  let expanded : Relation = { names, types, columns, row_count: map.row_count, }
+  let out_names : Array[String] = []
+  let out_types : Array[LogicalType] = []
+  let out : Array[Column] = []
   let mut position = 0
   for item in items {
     match item {
       Star =>
         for c = 0; c < rel.names.length(); c = c + 1 {
           if !is_hidden_column(rel.names[c]) {
-            names.push(rel.names[c])
-            types.push(rel.types[c])
-            columns.push(rel.columns[c])
-            expands.push(false)
-            depths.push(1)
+            out_names.push(rel.names[c])
+            out_types.push(rel.types[c])
+            // A plain item repeats on every expanded row.
+            out.push(rel.columns[c].gather(map.source))
           }
         }
       StarExpr(..) =>
@@ -2529,126 +3412,34 @@ fn project_expanding(
           Some(value) => value
           None => default_output_name(expr, position)
         }
-        match expr {
-          Unnest(operand~, recursive~, max_depth~) => {
-            names.push(name)
-            let operand_type = infer_expr_type(rel, operand)
-            let depth = unnest_expansion_depth(
-              operand_type, recursive, max_depth,
-            )
-            types.push(unnest_type_at_depth(operand_type, depth))
-            columns.push(eval_expr(rel, operand))
-            expands.push(true)
-            depths.push(depth)
-          }
-          other => {
-            let column = eval_bound(rel, bind_expr(schema, other))
-            names.push(name)
-            types.push(column.logical_type)
-            columns.push(column)
-            expands.push(false)
-            depths.push(1)
+        let substituted = substitute_unnest_columns(expr, bindings)
+        let column = if expands_item[position] {
+          eval_expr(expanded, substituted)
+        } else {
+          // No call in this item: evaluate it over the INPUT and gather, so a volatile
+          // expression keeps its per-input-row meaning rather than running once per output row.
+          match expr {
+            Unnest(..) =>
+              raise EngineError::Internal(
+                message="an expanding item lost its unnest during collection",
+              )
+            other =>
+              eval_bound(rel, bind_expr(schema, other)).gather(map.source)
           }
         }
+        out_names.push(name)
+        out_types.push(column.logical_type)
+        out.push(column)
       }
     }
     position = position + 1
   }
-  // The output shape is decided in one pass over the input, then every output column is filled
-  // from it. A plain item is a typed gather of the rows it repeats on.
-  let mut deep : Int32 = -1
-  for c = 0; c < expands.length(); c = c + 1 {
-    if expands[c] && depths[c] > 1 {
-      if deep >= 0 {
-        raise EngineError::NotSupported(
-          feature="more than one recursive UNNEST in one select list",
-          detail="two recursive expansions would need a nesting order for their leaf groups; this engine expands one recursive UNNEST per projection",
-        )
-      }
-      deep = c
-    }
+  {
+    names: out_names,
+    types: out_types,
+    columns: out,
+    row_count: map.row_count,
   }
-  let source_of : Array[Int32] = []
-  let offsets : Array[Int32] = []
-  let deep_values : Array[Scalar] = []
-  let mut expanded = 0
-  for r = 0; r < rel.row_count; r = r + 1 {
-    if deep >= 0 {
-      let groups = unnest_leaf_groups(columns[deep].value_at(r), depths[deep])
-      for group in groups {
-        let mut count = group.length()
-        for c = 0; c < expands.length(); c = c + 1 {
-          if expands[c] && c != deep {
-            match columns[c].value_at(r) {
-              List(elements) =>
-                if elements.length() > count {
-                  count = elements.length()
-                }
-              _ => ()
-            }
-          }
-        }
-        for j = 0; j < count; j = j + 1 {
-          source_of.push(r)
-          offsets.push(j)
-          deep_values.push(
-            if j < group.length() {
-              group[j.to_int()]
-            } else {
-              Scalar::Null
-            },
-          )
-        }
-        expanded = expanded + count
-      }
-    } else {
-      let mut count = 0
-      for c = 0; c < expands.length(); c = c + 1 {
-        if expands[c] {
-          match columns[c].value_at(r) {
-            List(elements) =>
-              if elements.length() > count {
-                count = elements.length()
-              }
-            _ => ()
-          }
-        }
-      }
-      for j = 0; j < count; j = j + 1 {
-        source_of.push(r)
-        offsets.push(j)
-        deep_values.push(Scalar::Null)
-      }
-      expanded = expanded + count
-    }
-  }
-  let out : Array[Column] = []
-  for c = 0; c < expands.length(); c = c + 1 {
-    if !expands[c] {
-      out.push(columns[c].gather(source_of))
-    } else if c == deep {
-      out.push(column_from_scalars(types[c], deep_values))
-    } else {
-      let values : Array[Scalar] = []
-      for i = 0; i < expanded; i = i + 1 {
-        // A shorter list is padded with NULL, which is what makes two unnests zip.
-        let value = match columns[c].value_at(source_of[i]) {
-          List(elements) =>
-            if offsets[i] < elements.length() {
-              elements[offsets[i].to_int()]
-            } else {
-              Scalar::Null
-            }
-          // Cannot happen: `unnest_element_type` only accepts a LIST. Answering NULL keeps the
-          // renderer total without inventing a value.
-          _ => Scalar::Null
-        }
-        values.push(value)
-      }
-      out.push(column_from_scalars(types[c], values))
-    }
-  }
-  { names, types, columns: out, row_count: expanded, }
 }
 
 ///|
@@ -2841,6 +3632,30 @@ fn apply_order_by(
   // route while the plan route rejected it, and an error was never the query's answer.
   let bounds : Array[BoundExpr] = []
   for key in keys {
+    // An explicit `COLLATE` on the key sorts by its normalised value, exactly as the plan path
+    // does; the projected rows keep the original string.
+    match collation_name_of(key.expr) {
+      Some(_) => {
+        // The plan path refuses this combination (its rewrite loses the marker the session
+        // default checks for); refusing it here too keeps the two routes in agreement.
+        match session_default_collation() {
+          Some(_) =>
+            raise EngineError::NotSupported(
+              feature="explicit COLLATE in an ORDER BY key under SET default_collation",
+              detail="the explicit collation and the session default would both apply to one sort key; this engine will not silently apply one or combine both",
+            )
+          None => ()
+        }
+        bounds.push(
+          default_collation_bound(
+            Some(key.expr),
+            bind_expr(sort_schema, collation_key_expr(key.expr)),
+          ),
+        )
+        continue
+      }
+      None => ()
+    }
     // A bare integer in ORDER BY is a POSITION in the output, as in DuckDB and in the plan
     // path's binder. Reading it as a constant would make `ORDER BY 1` a no-op sort, which is a
     // different answer from the one the query asks for.
@@ -2856,7 +3671,10 @@ fn apply_order_by(
       // sort starts, not during the comparison that first touches it.
       other => bind_expr(sort_schema, other)
     }
-    bounds.push(bound)
+    // The session's default collation makes the sort compare the normalised text, exactly as a
+    // written `COLLATE` on the key does (measured on 2.0.1: with `default_collation='nocase'`,
+    // ('A'),('a'),('b'),('B') sorts as A, a, b, B).
+    bounds.push(default_collation_bound(Some(key.expr), bound))
   }
   if rel.row_count <= 1 {
     return rel

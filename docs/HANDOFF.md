@@ -649,7 +649,7 @@ streaming -- stays independent.
 |---|---|---|
 | Partition | yes | one window per distinct `PARTITION BY` key; NULL keys group together; frames never cross a partition boundary. No clause means one partition over the whole input. |
 | Ordering | per function | `row_number`, `ntile` and `lag`/`lead` require it (they step through the order); `fill` requires exactly one key (it is the interpolation coordinate); `rank` and the frame aggregates need none, because without one every row is a peer and the default frame is the whole partition. The sort is the stable merge sort the query's own ORDER BY uses, so ties keep input order. |
-| Frame mode | `ROWS` only | bounds count rows around the current row. |
+| Frame mode | `ROWS`, and one `RANGE` interval | `ROWS` bounds count rows around the current row. `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW` -- DuckDB's default frame when an ORDER BY is written -- ends at the current row's PEER GROUP (rows equal on every ORDER BY key, NULLs equal to each other) and is implemented; a `RANGE` bound that offsets by a value is refused by name. |
 | Frame bounds | all five forms | positions are computed as offsets from the current row and CLIPPED by the partition's edges -- `5 FOLLOWING AND 10 FOLLOWING` near the end of a partition is EMPTY, not one row. A frame may end before it starts (empty), which DuckDB also answers. |
 | Exclusion | `CURRENT ROW` only | removes the row being computed from its own frame; it removes the POSITION, so it applies even when FILTER would have dropped that row anyway. |
 | FILTER | yes | removes rows from the aggregate's input after the frame selected positions. |
@@ -658,23 +658,35 @@ streaming -- stays independent.
 | percent_rank / cume_dist | yes | `(rank - 1) / (rows - 1)` and `(rows up to and including the peer group) / rows`, DOUBLE; a one-row partition answers 0 rather than dividing by zero. |
 | lag / lead | yes | the argument value `offset` rows away inside the partition (`offset` defaults to 1, is evaluated PER ROW, may be negative or NULL, and NULL answers NULL); outside it, the `default_value` cast to the argument's type, or NULL. BIGINT offset, argument-typed result. |
 | fill | yes | linear interpolation of NULLs between the surrounding non-NULL values, with the single ORDER BY value as x; both ends EXTRAPOLATE from the last two anchors, a NULL ordering value is not a coordinate, and the interpolated value converts back by the argument type's own rule (see below). |
-| Window aggregates | `count`, `sum`, `min`, `max`, `avg` | computed by the same `eval_aggregate` the grouped path uses, over the frame's row indices, so an empty frame gives COUNT 0 and SUM/MIN/MAX/AVG NULL. |
+| Window aggregates | `count`, `sum`, `min`, `max`, `avg`, `any_value`, `stddev_pop`, `product`, `fsum`, `favg`, and `list`/`array_agg` | computed by the same `eval_aggregate` the grouped path uses, over the frame's row indices, so an empty frame gives COUNT 0, SUM/MIN/MAX/AVG NULL and LIST NULL (not `[]`). `list`/`array_agg` are ONE aggregate under two names, and their element order is the window's ordering. `fsum`/`favg` keep the compensated (Kahan-Babuska-Neumaier) state per frame, so a window segment tree can be combined without losing the correction. |
+| Named windows | yes | `WINDOW w AS (...)` may appear after HAVING and may define several windows; `w2 AS (w ORDER BY i)` copies an earlier definition and may add the clauses it does not have (`w` is resolved left to right, case-insensitively). `OVER w` uses a definition as written and `OVER (w ...)` copies it. The parser substitutes the definition into the call, so a parsed statement is the one the writer would have got by writing the clauses out. DuckDB's copying rules are enforced as Parser errors: a framed definition cannot be copied at all, and a base's `PARTITION BY`/`ORDER BY` cannot be overridden. The clause's scope is the select list, as in DuckDB -- a name written in ORDER BY or in a nested query is `window "w" does not exist`. |
 
 **Refused by name, never guessed at** (all checked by tests, with the error category):
 
 | Form | Why |
 |---|---|
-| `RANGE` and `GROUPS` frame modes | both are defined by PEER GROUPS -- rows equal on the window's ORDER BY -- and this engine implements neither peer groups nor their edge rules. |
+| `GROUPS`, and a `RANGE` bound that offsets by a value | both are measured in PEER GROUPS -- rows equal on the window's ORDER BY. The one `RANGE` interval whose end needs no value arithmetic (the prefix through the current row's peer group) IS implemented; a `GROUPS` bound counts groups by number, and an offset `RANGE` bound needs an arithmetic over the key, which this engine has not established. |
 | `EXCLUDE GROUP`, `EXCLUDE TIES` | need peer groups for the same reason. |
-| a window aggregate with an `ORDER BY` but no explicit `ROWS` frame | DuckDB's default frame ends at the current row's PEER GROUP, which is the rule above. `OVER ()` -- no ORDER BY, so every row is a peer -- IS answered as the whole partition. |
 | `row_number`, `ntile`, `lag`/`lead` or `fill` with no `ORDER BY` | they step through (or interpolate along) an order, and without one it would be whatever the scan returned. |
-| `PARTITION BY`… is implemented; `OVER <name>` | a named window abbreviates clauses this engine already accepts written out; treating it as empty would compute over every row. |
-| `list`, `arg_max`, … over a window | not implemented as window functions; the refusal names the function. |
+| `arg_max`, `arg_min`, … over a window | two-argument aggregates are not implemented as window functions; the refusal names the function. |
 | `DISTINCT` inside a window aggregate, `ORDER BY` inside a window aggregate, an aggregate inside one, a two-argument aggregate as one | each would add a second ordering or a second level of aggregation this operator does not have. |
 | `FILTER` on a plain aggregate (no `OVER`) | valid SQL, but the grouped aggregate path has no slot for it; the refusal says so instead of dropping the predicate. |
 | a window in WHERE, or beside `unnest` | a window is not a per-row scalar, and `unnest` changes the number of rows a window would read; the planner and the reference path use the same refusal. |
 | a window in GROUP BY | a group key is evaluated before any window exists over the groups; the binder refuses the node there by name. (A window in the SELECT list of a grouped query IS supported, over the grouped rows.) |
 | impossible frame bounds (`UNBOUNDED FOLLOWING` as a start, `1 FOLLOWING AND 1 PRECEDING`, …) | rejected at parse time with DuckDB's reading and the same Parser category. |
+
+**Named windows, measured.** `WINDOW` is a naming device, so the parser substitutes each
+definition into the `OVER` calls that name it and nothing downstream knows a name was written.
+The rules are DuckDB's own, checked on 2.0.1 and pinned by tests: definitions resolve left to
+right and match case-insensitively, `OVER w` uses a definition as written while `OVER (w ...)`
+copies it, a copied definition that carries a frame clause is the Parser error
+`cannot copy window "w" because it has a frame clause` (even with no extra clauses written), and
+a copy may only ADD the clauses the base does not have (`Cannot override ORDER BY clause of
+window "w"`). The clause's scope is the select list, as in DuckDB: a name written in ORDER BY or
+in a nested SELECT is `window "w" does not exist`. `favg` was added as a window aggregate
+alongside `fsum`; the corpus step named both.
+
+Measured: SQLLogicTest pass 8144 -> 8145, unsupported 393 -> 392, mismatch 0, skip unchanged.
 
 **Two visible differences from DuckDB, both deliberate.**
 
@@ -726,6 +738,40 @@ Measured: SQLLogicTest pass 2396 -> 2407, unsupported 191 -> 180, mismatch 0, sk
 The eleven steps are all of `group_by_all_window.test` (6), `test_group_by_error.test` (2) and
 the three `fill` steps in `test_hugeint_cast_from_floating_bounds.test`. `SUM` over HUGEINT had
 to be added for `sum(sum(v)) OVER ()`; it is exact, with a checked 128-bit add.
+
+### Comparing values whose types differ
+
+Three cross-type comparison rules were measured on 2.0.1 and are implemented; the coercion is
+decided in ONE place (`comparison_common_type` in `eval.mbt`), so the infix operator, the
+quoted-function spelling (`"="(a, b)`) and `IS [NOT] DISTINCT FROM` cannot disagree about what a
+pair means. The infix spelling is cast at bind time; the quoted-function spelling evaluates
+values and casts them from the bound argument types, because DuckDB would otherwise be told a
+DATE payload and a TIMESTAMP payload are the same kind of number.
+
+- **DATE / TIMESTAMP family.** The common type is the FINER unit: DATE < TIMESTAMP_S <
+  TIMESTAMP_MS < TIMESTAMP < TIMESTAMP_NS. `DATE '2000-01-02' = TIMESTAMP '2000-01-02 12:00:00'`
+  is false, and `DATE '2000-01-01' < TIMESTAMP '2000-01-01 00:00:00.000001'` is true -- casting
+  the other way would answer both differently. Two temporal types outside the family (TIME beside
+  a DATE, TIMESTAMPTZ beside a local instant) keep the named refusal in the quoted spelling and
+  the Binder rejection DuckDB reports for the infix one.
+- **STRUCTs of different shape.** The common type is the UNION of the two field lists, by NAME,
+  with the LEFT operand's fields first and a field only one side has becoming NULL; NULL sorts
+  after every non-NULL field, so `{'a':1,'b':2} < {'a':1}` is true (b is 2 vs NULL). The order
+  is observable: `{'a':0,'b':9} < {'b':5,'a':1}` is true because `a` is compared first.
+  A name-matched field pair whose TYPES differ still keeps the named refusal -- DuckDB widens
+  those with numeric-promotion and VARCHAR rules this engine has not measured.
+- **LISTs of different element types, for EQUALITY only.** A VARCHAR element absorbs the other
+  side and the lists compare as TEXT: `"="(['a'], [1])` is false, `"="([1], ['1'])` is true and
+  `"="([1], ['01'])` is false (a numeric comparison would answer that last one true). ORDERING
+  such a pair is DuckDB's own rejection ("Cannot compare values of type INTEGER[] and type
+  VARCHAR[] - an explicit cast is required"), which is a Binder error here too.
+
+What stays refused: the SCALAR spelling of the same idea (`1 = '1'`). DuckDB casts the text to
+the number there, including its Conversion error for a non-numeric string, and that rule is a
+different one from the list rule above -- it would need its own measurement.
+
+Measured: SQLLogicTest pass 8145 -> 8147, unsupported 392 -> 390, mismatch 0, skip unchanged.
+The two steps are the two comparison rows of `test_comparison_function_call_types.test`.
 
 ### `is_histogram_other_bin`: what the sentinel is
 
@@ -1446,3 +1492,76 @@ corpus 71/71 on all four targets; SQLLogicTest judged 8136 -> 8211, pass 7659 ->
 `slt_expectations.mjs --record`, `support_matrix.sh` and `moon info` regenerated;
 `check_handoffs.mjs` and `DUCKDB_MB_CACHE=/tmp/ddlib ./scripts/test_native_matched.sh` pass. The
 generated `slt_corpus.mbt` formatting churn from `moon fmt` is deliberately not committed.
+
+## Parse tail: separators, sampling, entropy, and CREATE TABLE constraints (2026-12-04)
+
+The five steps still refused as `parse: expected )` were measured one at a time before anything
+was written. Three of the five did not have the cause the bucket's label suggested.
+
+### What the measurements said
+
+* `hash_func.test`: `approx_count_distinct((range, range))` — the parenthesised TUPLE already
+  parsed (`SELECT (1, 2)` and `hash((1,2))` both ran), so the tuple was not the gap. The parse
+  error was the NUMERIC LITERAL: `range(1_000_000)` and `800_000` were lexed as `1`, `range(...)`
+  and `800`, and the `_000` remainder reached `)`. DuckDB accepts single digit separators in SQL
+  numeric literals (`SELECT 1_0.5` is 10.5, `1.5_0` is 1.50, `1e1_0` is 1e10, measured on 2.0.0),
+  and this package already had that grammar for string-to-number casts.
+* `mode_rewrite_memory.test`: `mode(i ORDER BY i DESC)` parsed; the clause that failed was
+  `entropy(i ORDER BY i DESC)`. `entropy` is a DuckDB AGGREGATE, but it was not in the aggregate
+  name table, so the generic scalar-call path read its `ORDER BY` as `expected )`.
+* `setseed_pinned_values.test` (2): the clause is `USING SAMPLE`. The upstream file pins
+  `[5, 23, 30, 56, 71]` and `[1, 6, 13, 21, 25, 28, 42, 68, 71, 94]` after `setseed(0.42)`; those
+  values reproduce on this machine's 2.0.0 only under the seed, differ without it, and the file
+  itself `require vector_size 2048` + `skip_reload`. The result is a function of DuckDB's PRNG
+  and reservoir layout, not of the SQL semantics, so it stays refused by name.
+* `test_insert.test`: the CREATE had BOTH `NOT NULL` and `UNIQUE`; neither was parsed, so the
+  setup failed and the INSERT behind it was skipped as a diverged state.
+
+### What landed
+
+* Numeric digit separators in the lexer: one `_` between two digits, canonicalised out of the
+  Number token so every literal reader (values, type modifiers, frame offsets, INTERVAL units)
+  continues to see plain digits. `1_` and `1__0` stay the literal 1 followed by an alias, as in
+  DuckDB.
+* `USING SAMPLE` is refused by name (feature `USING SAMPLE`) before the join loop, with the
+  PRNG/reservoir reason on the refusal. A JOIN's `USING (cols)` still runs.
+* `entropy(...)` is refused by name (feature `aggregate: entropy`), with and without an aggregate
+  ORDER BY. The name stays a column reference when no parenthesis follows.
+* `CREATE TABLE` records column-level `NOT NULL` and `UNIQUE`, and the executor enforces both:
+  INSERT validates the whole staged batch before storing anything (DuckDB leaves the table
+  unchanged when an INSERT fails), UPDATE validates the rewritten row set, UNIQUE permits any
+  number of NULLs, and `DELETE` simply keeps a valid subset. The engine's error categories gain
+  `Constraint` (DuckDB's own class), mapped from the oracle's `constraint` error type.
+  `DEFAULT`/`CHECK`/`PRIMARY KEY` column constraints and table-level constraints are refused by
+  name instead of parsed and dropped.
+
+### What could not pass, and why
+
+* `hash_func.test` now refuses a step later, as `scalar function ... approx_count_distinct`; even
+  with that aggregate implemented the query needs all 1,000,000 rows of `range()` in a blocking
+  aggregate, and this engine refuses above 400,000 materialised range rows by a measurement
+  recorded in `range_source.mbt` (1,000,000 costs +143% js time and +7% peak RSS; 1,600,000 is
+  4.2x and 1.48 GB). Raising the bound for a parse-tail task would trade the conformance run for
+  one step, so it was not raised.
+* `mode_rewrite_memory.test` now refuses by name at `aggregate: entropy`; the same 1,000,000-row
+  materialisation bound would be the next obstacle, and `mode`'s tie behaviour at that size is
+  DuckDB's hash-table artifact (the engine's existing refusal stays).
+* `setseed_pinned_values.test` keeps both sample steps as `USING SAMPLE` refusals; `random()` and
+  `uuid()` remain the pre-existing `scalar function` refusals.
+* `test_insert.test` passes both the CREATE and the long-string INSERT: 6 pass / 1 unsupported /
+  1 skip became 8 pass / 0 / 0.
+
+### Counters
+
+SQLLogicTest judged 8557 -> 8558, pass 8167 -> 8169, mismatch 0 -> 0, unsupported 390 -> 389,
+skip 2305 -> 2304. The `parse: expected )` bucket is gone (5 -> 0); `aggregate: entropy` (4) and
+`USING SAMPLE` (2) are the new named buckets, and `test_insert.test` is pinned at (8, 0, 0, 0).
+`node scripts/unsupported_report.mjs` reports 87 root causes; the generated docs are not
+committed, per the round's instructions.
+
+### Verification for this round
+
+`moon check --deny-warn --target js` clean; `moon test --target js` 898/898;
+`node scripts/slt_expectations.mjs --record` succeeded without `--allow-pass-drop`;
+`moon fmt src/engine src/differential` (the generated `slt_corpus.mbt` churn reverted);
+`moon info` regenerated. Commit `agent/parsetail`; no merge, rebase or push.

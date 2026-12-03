@@ -235,3 +235,21 @@ test "join: a qualified ORDER BY key names its own source, an unqualified one is
     Err(error) => inspect(error.category().name(), content="binder")
   }
 }
+
+///|
+/// `USING` after a JOIN over two NAMED TABLES, not derived tables.
+///
+/// The alias parser used to take `USING` as the right table's alias (`FROM a JOIN b USING (h)`
+/// parsed as `b AS using` plus trailing input), which is why test_hugeint_ops.test's
+/// `SELECT * FROM hugeints JOIN hugeints2 USING (h)` refused. USING is a reserved keyword now,
+/// so the clause is parsed as a clause.
+test "join: USING over two named tables" {
+  let db = Database::new()
+  let _ = db.execute("CREATE TABLE a(h INTEGER)")
+  let _ = db.execute("CREATE TABLE b(h INTEGER)")
+  let _ = db.execute("INSERT INTO a VALUES (1)")
+  let _ = db.execute("INSERT INTO b VALUES (1)")
+  inspect(join_agrees(db, "SELECT * FROM a JOIN b USING (h)"), content="1")
+  inspect(join_agrees(db, "SELECT h FROM a JOIN b USING (h)"), content="1")
+  inspect(join_agrees(db, "SELECT a.h FROM a JOIN b USING (h)"), content="1")
+}

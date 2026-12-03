@@ -132,3 +132,88 @@ test "list aggregate: both execution paths agree" {
     inspect(planned, content=reference)
   }
 }
+
+///|
+/// ARRAY_AGG is DuckDB's PostgreSQL-compatible name for `list`: one aggregate, two spellings.
+///
+/// Measured on libduckdb 2.0.0 -- value, element order, the aggregate's own ORDER BY, NULL as
+/// an ELEMENT, the empty group's NULL, the declared `T[]` type, and even the DISTINCT order
+/// this engine refuses -- every one agrees with `list`, which is why both names parse to the
+/// same `AggFunc::List` and cannot drift apart.
+test "array_agg is list's PostgreSQL name" {
+  let db = Database::new()
+  ignore(db.execute("create table aa (x int)"))
+  ignore(db.execute("insert into aa values (3), (1), (2)"))
+  // Row order is the element order, and the other spelling answers the same value.
+  inspect(list_agg_run(db, "select array_agg(x) from aa"), content="[3, 1, 2]")
+  inspect(
+    list_agg_run(db, "select array_agg(x), list(x) from aa"),
+    content="[3, 1, 2] | [3, 1, 2]",
+  )
+  // The aggregate's own ORDER BY orders the elements.
+  inspect(
+    list_agg_run(db, "select array_agg(x order by x desc) from aa"),
+    content="[3, 2, 1]",
+  )
+  // A NULL row is an ELEMENT (DuckDB does not skip it), and an empty group is NULL, not `[]`.
+  inspect(
+    list_agg_run(db, "select array_agg(x) from (values (1), (null), (3)) t(x)"),
+    content="[1, NULL, 3]",
+  )
+  inspect(
+    list_agg_run(
+      db, "select array_agg(x) from (values (1), (2)) t(x) where false",
+    ),
+    content="NULL",
+  )
+  // The declared type is the argument's own type, so a NULL answer still has one.
+  inspect(
+    list_agg_run(db, "select typeof(array_agg(x)) from (values (1)) t(x)"),
+    content="INTEGER[]",
+  )
+  inspect(
+    list_agg_run(db, "select typeof(array_agg(x)) from (values ('a')) t(x)"),
+    content="VARCHAR[]",
+  )
+  // The element type is whatever the argument is, including a LIST: the result is a LIST of
+  // LISTs (`INTEGER[][]`), the shape the flatten corpus case reads with `flatten()`.
+  inspect(
+    list_agg_run(
+      db, "select array_agg(l) from (values ([1, 2, 3]), ([4, 5])) t(l)",
+    ),
+    content="[[1, 2, 3], [4, 5]]",
+  )
+  inspect(
+    list_agg_run(db, "select typeof(array_agg(l)) from (values ([1])) t(l)"),
+    content="INTEGER[][]",
+  )
+  // Grouped, like any aggregate.
+  inspect(
+    list_agg_run(
+      db, "select k, array_agg(v) from (values (1, 10), (2, 20), (1, 30)) t(k, v) group by k order by k",
+    ),
+    content="1 | [10, 30]\n2 | [20]",
+  )
+  // DISTINCT keeps the same refusal `list(DISTINCT)` has: DuckDB answers in its hash table's
+  // order, which is an artifact this engine will not reproduce as a value.
+  inspect(
+    list_agg_run(
+      db, "select array_agg(distinct x) from (values (1), (1), (2)) t(x)",
+    ),
+    content="ERROR[not_supported]",
+  )
+  // Both execution paths agree for the new spelling too.
+  let sql = "select array_agg(x order by x), count(*) from (values (1), (null), (3)) t(x)"
+  let planned = match db.execute(sql) {
+    Ok(value) => list_agg_render(value)
+    Err(error) => fail("array_agg failed on the plan path: " + error.message())
+  }
+  let reference = match db.execute_reference(sql) {
+    Ok(value) => list_agg_render(value)
+    Err(error) =>
+      fail("array_agg failed on the reference path: " + error.message())
+  }
+  inspect(planned, content=reference)
+  // NULLs sort LAST in the aggregate's ordering, so the ordered form's NULL is the last element.
+  inspect(planned, content="[1, 3, NULL] | 3")
+}

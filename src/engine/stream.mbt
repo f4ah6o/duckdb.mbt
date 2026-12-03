@@ -165,6 +165,7 @@ pub fn Database::stream(
   sql : String,
 ) -> Result[ChunkStream, EngineError] {
   install_session_arithmetic(self)
+  install_session_collation(self)
   // A macro call stands in an expression or in FROM, neither of which the grammar knows about,
   // so the text is expanded before it is parsed -- the same rewrite the ordinary path applies.
   let sql = expand_macro_calls(self, sql) catch { error => return Err(error) }
@@ -175,6 +176,7 @@ pub fn Database::stream(
       default_order_descending=self.default_order_descending,
       max_expression_depth=self.max_expression_depth,
       enum_types=self.enums,
+      alias_types=self.alias_types,
     ) {
     Ok(parsed) => parsed
     Err(error) => return Err(error)
@@ -198,6 +200,9 @@ pub fn Database::stream(
       // scans, and computing the product once through the plan path returns exactly the rows
       // `execute` would return.
       let from_needs_plan = stmt.from is Some(SubqueryRef(..)) ||
+        // A DESCRIBE source is a schema-derived relation, not a stored table; it is built by the
+        // planner, so the pull-based path computes the result there and emits it in chunks.
+        stmt.from is Some(DescribeRef(..)) ||
         stmt.from is Some(CrossRef(..)) ||
         // A join is a blocking operator for the same reason a comma list is: it pairs rows of
         // two sources, which the pull-based path cannot interleave. Computing it once through
@@ -236,6 +241,8 @@ pub fn Database::stream(
         Some(TableRef(name~, ..)) => name
         // Never read: a derived table forces `blocking` above, so the result is already computed.
         Some(SubqueryRef(..)) => ""
+        // Never read for the same reason: a DESCRIBE source forces `blocking` above.
+        Some(DescribeRef(..)) => ""
         // Never read for the same reason: both force `blocking` above.
         Some(TableFnRef(..)) => ""
         Some(GenerateSeriesRef(..)) => ""

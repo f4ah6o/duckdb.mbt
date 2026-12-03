@@ -87,7 +87,15 @@ test "list literals refuse mixed element types" {
     ),
     content="ERROR[not_supported]",
   )
-  inspect(list_run(db, "select [1, 'a']"), content="ERROR[not_supported]")
+  // A string LITERAL adopts the other elements' type; a value that cannot be converted is the
+  // cast's own Conversion error (measured on 2.0.1: `[1, 'a']` is "Could not convert string
+  // 'a' to INT32"), not a mixed-list refusal.
+  inspect(list_run(db, "select [1, 'a']"), content="ERROR[conversion]")
+  // A string literal that CAN be converted adopts the other elements' type instead of forcing
+  // VARCHAR (measured on 2.0.1: [1, '2', 3] is INTEGER[] and its value is [1, 2, 3]).
+  inspect(list_run(db, "select typeof([1, '2', 3])"), content="INTEGER[]")
+  inspect(list_run(db, "select [1, '2', 3]"), content="[1, 2, 3]")
+  inspect(list_run(db, "select typeof(['1', NULL])"), content="VARCHAR[]")
   inspect(list_run(db, "select [1, true]"), content="ERROR[not_supported]")
 }
 
@@ -101,11 +109,13 @@ test "list comparison is exact and the undecidable shapes stay refused" {
   inspect(list_run(db, "select [1, 2] < [1, 3]"), content="true")
   inspect(list_run(db, "select [NULL] = [NULL]"), content="true")
   inspect(list_run(db, "select [1] < [NULL]"), content="true")
-  // A LIST beside a non-LIST is a binder error in DuckDB (its cast to LIST is unimplemented),
-  // and two lists of different families are refused BY NAME: DuckDB compares the rendered lists
-  // for equality and rejects ordering, so one rule here would have to fake the other.
+  // A LIST beside a non-LIST is a binder error in DuckDB (its cast to LIST is unimplemented).
   inspect(list_run(db, "select 1 = [1]"), content="ERROR[binder]")
-  inspect(list_run(db, "select [1] = ['a']"), content="ERROR[not_supported]")
+  // Two lists whose ELEMENT types differ compare as TEXT for equality (DuckDB: [1] = ['a'] is
+  // false and [1] = ['01'] is false, so neither side is converted to a number) and are DuckDB's
+  // own Binder rejection for ordering.
+  inspect(list_run(db, "select [1] = ['a']"), content="false")
+  inspect(list_run(db, "select [1] < ['a']"), content="ERROR[binder]")
   // A list-to-VARCHAR cast is the renderer's text (the oracle's answer). A cast that would
   // need a real field rule -- LIST to STRUCT -- is still refused by name.
   inspect(list_run(db, "select [1, 2]::VARCHAR"), content="[1, 2]")
@@ -269,4 +279,52 @@ test "list concat and append match DuckDB 2.0.1" {
     content="[1, 2, 3]",
   )
   inspect(list_run(db, "select array_push_front(NULL, 1)"), content="[1]")
+}
+
+///|
+/// A LIST literal mixing DOUBLE with a DECIMAL coerces to DOUBLE, which is the numeric
+/// promotion `CASE` already uses (`is_case_double_operand`).
+///
+/// Measured on the local CLI (v2.0.0; the corpus's mode_rewrite.test step is judged by the
+/// pinned 2.0.1 recording): `['nan'::DOUBLE, ..., 1.0, 1.0]` is DOUBLE[] and renders
+/// `[nan, nan, nan, 1.0, 1.0]`, the order of the two types does not matter, and `[1::HUGEINT,
+/// 2.5::DOUBLE]` is DOUBLE[] too. A DECIMAL/FLOAT pair WITHOUT a DOUBLE is a different question
+/// (DuckDB answers FLOAT[]) and stays refused by name.
+test "list literal: DOUBLE absorbs a DECIMAL element" {
+  let db = Database::new()
+  inspect(
+    list_run(
+      db, "select typeof(['nan'::DOUBLE, 'nan'::DOUBLE, 'nan'::DOUBLE, 1.0, 1.0])",
+    ),
+    content="DOUBLE[]",
+  )
+  inspect(
+    list_run(
+      db, "select ['nan'::DOUBLE, 'nan'::DOUBLE, 'nan'::DOUBLE, 1.0, 1.0]",
+    ),
+    content="[nan, nan, nan, 1.0, 1.0]",
+  )
+  // Symmetric in the pair, and true for the other numeric widths beside DOUBLE.
+  inspect(
+    list_run(db, "select typeof([1.0, 'nan'::DOUBLE])"),
+    content="DOUBLE[]",
+  )
+  inspect(
+    list_run(db, "select typeof([1::BIGINT, 2.5::DOUBLE])"),
+    content="DOUBLE[]",
+  )
+  inspect(
+    list_run(db, "select typeof([1::HUGEINT, 2.5::DOUBLE])"),
+    content="DOUBLE[]",
+  )
+  // The DECIMAL element is CAST to the common type, so the value is 1.0 as a DOUBLE.
+  inspect(
+    list_run(db, "select [1::DOUBLE, 2.5::DECIMAL(2,1)]"),
+    content="[1.0, 2.5]",
+  )
+  // No DOUBLE in the pair: still refused by name.
+  inspect(
+    list_run(db, "select typeof([1.5::FLOAT, 1.0])"),
+    content="ERROR[not_supported]",
+  )
 }

@@ -199,3 +199,37 @@ test "aggregate FILTER: the window form stays intact" {
     content="ERROR[not_supported]",
   )
 }
+
+///|
+/// A top-level AND/OR short-circuits per row, as DuckDB's conjunction executor does.
+///
+/// The observable part is that the right side is never evaluated for a row the left side has
+/// already decided, so an expression that would throw is never reached: the corpus's guard step
+/// `WHERE g LIKE 'ke%' OR CAST(s AS STRUCT(b BIGINT, a SMALLINT)) = ...` must return the guarded
+/// rows without raising the cast's conversion error. The VALUES below keep the three-valued
+/// tables intact: a NULL left side never decides, so the right side still decides those rows.
+test "WHERE: AND/OR short-circuit per row" {
+  let db = Database::new()
+  // The left side is TRUE, so the throwing cast is never evaluated.
+  inspect(
+    filter_run(db, "SELECT 1 WHERE true OR CAST('x' AS INTEGER) = 1"),
+    content="1",
+  )
+  // The left side is FALSE for an AND, so the right side is not evaluated either.
+  inspect(
+    filter_run(db, "SELECT 1 WHERE false AND CAST('x' AS INTEGER) = 1"),
+    content="(no rows)",
+  )
+  // Rows the left side does not decide still evaluate the right side and throw.
+  inspect(
+    filter_run(db, "SELECT 1 WHERE false OR CAST('x' AS INTEGER) = 1"),
+    content="ERROR[conversion]",
+  )
+  inspect(
+    filter_run(db, "SELECT 1 WHERE NULL AND CAST('x' AS INTEGER) = 1"),
+    content="ERROR[conversion]",
+  )
+  // Three-valued results are unchanged: NULL OR TRUE is TRUE, NULL OR FALSE is NULL.
+  inspect(filter_run(db, "SELECT 1 WHERE NULL OR true"), content="1")
+  inspect(filter_run(db, "SELECT 1 WHERE NULL OR false"), content="(no rows)")
+}

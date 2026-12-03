@@ -11,6 +11,22 @@ fn refusal_of(db : Database, sql : String) -> String raise {
 }
 
 ///|
+/// The error category and message of a refused statement, as `category|message`.
+///
+/// A `statement error` step asks for a rejection and accepts any category except NotSupported, so
+/// the category is part of what a whitebox test has to pin: the wording alone would not catch a
+/// refusal sliding back into an unimplemented feature that the harness merely refuses.
+fn rejection_of(db : Database, sql : String) -> String raise {
+  match db.execute(sql) {
+    Ok(_) => {
+      fail("expected a rejection for '" + sql + "', but it executed")
+      ""
+    }
+    Err(error) => error.category().name() + "|" + error.message()
+  }
+}
+
+///|
 /// `approx_quantile` is EXACT here, on purpose: DuckDB's version is a t-digest sketch. The
 /// deviation is documented in docs/HANDOFF.md and stated in `eval_aggregate`; these tests pin the
 /// behaviour that replaces it, so a later change to a real sketch has to come with a decision.
@@ -216,4 +232,420 @@ test "quantile_cont keeps DECIMAL exact and converts the rest to DOUBLE" {
 test "list literals are accepted and rendered" {
   let db = Database::new()
   inspect(text_of(run(db, "SELECT [1, 2]")), content="[1, 2]")
+}
+
+///|
+/// `percentile_cont(fraction) WITHIN GROUP (ORDER BY x)` is DuckDB's ordered-set spelling of the
+/// exact quantile. This pins the interpolation rule, the direction of the clause, the result type
+/// and the empty/all-NULL group.
+test "percentile_cont ordered-set aggregate" {
+  let db = Database::new()
+  // 0..100: the clause's direction is the direction the percentile is measured in, so the same
+  // fraction answers a different value for ASC and DESC (the corpus's own ORDER BY DESC case).
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.25) WITHIN GROUP (ORDER BY i) FROM range(0, 101) t(i)",
+      ),
+    ),
+    content="25",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.25) WITHIN GROUP (ORDER BY i DESC) FROM range(0, 101) t(i)",
+      ),
+    ),
+    content="75",
+  )
+  // Linear interpolation between neighbours: four values at 0.5 are 1.5.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY i) FROM range(4) t(i)",
+      ),
+    ),
+    content="1.5",
+  )
+  // 0 and 1 are the bounds; an empty or all-NULL group is NULL.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.0) WITHIN GROUP (ORDER BY i), percentile_cont(1.0) WITHIN GROUP (ORDER BY i) FROM range(5) t(i)",
+      ),
+    ),
+    content="0|4",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY i) FROM range(0) t(i)",
+      ),
+    ),
+    content="NULL",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY x) FROM (VALUES (NULL::INT), (NULL)) v(x)",
+      ),
+    ),
+    content="NULL",
+  )
+  // NULLs are not part of the quantile: (1, NULL, 3) at 0.5 is 2.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY x) FROM (VALUES (1), (NULL), (3)) v(x)",
+      ),
+    ),
+    content="2",
+  )
+  // The declared result type is the oracle's: DOUBLE for an integer argument, and the argument's
+  // own type for DECIMAL (measured on 2.0.1: typeof is DECIMAL(3,1), not DOUBLE).
+  inspect(
+    text_of(
+      run(
+        db, "SELECT typeof(percentile_cont(0.5) WITHIN GROUP (ORDER BY i)) FROM range(3) t(i)",
+      ),
+    ),
+    content="DOUBLE",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY x), typeof(percentile_cont(0.5) WITHIN GROUP (ORDER BY x)) FROM (VALUES (1.5::DECIMAL(3,1)), (2.5), (3.5)) v(x)",
+      ),
+    ),
+    content="2.5|DECIMAL(3,1)",
+  )
+  // FILTER belongs to the aggregate, as for every other aggregate.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY i) FILTER (WHERE i > 0) FROM range(3) t(i)",
+      ),
+    ),
+    content="1.5",
+  )
+  // DuckDB's parameter name is `quantile`, so the named spelling is the same call.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(quantile := 0.5) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      ),
+    ),
+    content="1",
+  )
+}
+
+///|
+/// `percentile_cont([p1, p2, ...])` is the fraction LIST form: one interpolated percentile per
+/// fraction, in the order the fractions were written, as a LIST whose element type is the SCALAR
+/// form's result type. The element type is NOT the argument's: a BIGINT argument answers
+/// `DOUBLE[]` (measured on 2.0.0), the same way the scalar form answers DOUBLE.
+test "percentile_cont list form: one percentile per fraction" {
+  let db = Database::new()
+  // The corpus's own ORDER BY DESC step: the clause's direction applies to every fraction.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont([0.25, 0.5, 0.75]) WITHIN GROUP (ORDER BY i) FROM range(0, 101) t(i)",
+      ),
+    ),
+    content="[25.0, 50.0, 75.0]",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont([0.25, 0.5, 0.75]) WITHIN GROUP (ORDER BY i DESC) FROM range(0, 101) t(i)",
+      ),
+    ),
+    content="[75.0, 50.0, 25.0]",
+  )
+  // The element type is the scalar form's: DOUBLE for a BIGINT argument, the argument's own
+  // DECIMAL for a DECIMAL one.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT typeof(percentile_cont([0.25]) WITHIN GROUP (ORDER BY i)) FROM range(3) t(i)",
+      ),
+    ),
+    content="DOUBLE[]",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont([0.5]) WITHIN GROUP (ORDER BY x), typeof(percentile_cont([0.5]) WITHIN GROUP (ORDER BY x)) FROM (VALUES (1.5::DECIMAL(10,2)), (2.5), (3.5)) v(x)",
+      ),
+    ),
+    content="[2.50]|DECIMAL(10,2)[]",
+  )
+  // A percentile that lands on a value is exact for DECIMAL; one that falls between two
+  // DISTINCT values at a scale the DECIMAL cannot hold is refused rather than rounded, exactly
+  // as the scalar form is.
+  inspect(
+    refusal_of(
+      db, "SELECT percentile_cont([0.25]) WITHIN GROUP (ORDER BY x) FROM (VALUES (1.5::DECIMAL(10,2)), (2.5), (3.5)) v(x)",
+    ).contains("between two distinct DECIMAL(10,2) values"),
+    content="true",
+  )
+  // An empty group is NULL, not an empty list.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont([0.25, 0.5]) WITHIN GROUP (ORDER BY i) FROM range(0) t(i)",
+      ),
+    ),
+    content="NULL",
+  )
+  // The named `quantile :=` spelling takes a list too.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(quantile := [0.25, 0.5]) WITHIN GROUP (ORDER BY i) FROM range(0, 101) t(i)",
+      ),
+    ),
+    content="[25.0, 50.0]",
+  )
+}
+
+///|
+/// `percentile_disc(fraction)` answers the value at the discrete rank `ceil(p * n) - 1` of the
+/// ordered group (clamped to the first/last value), at the argument's own type.
+///
+/// The rank rule was measured on DuckDB 2.0.0 for every p in 0.1..0.9 across n in 3..20. The
+/// obvious `floor(p * (n - 1))` formula is WRONG: for six values it picks 2800 at p = 0.5 where
+/// DuckDB picks 2900, and 2800 at p = 0.75 where DuckDB picks 2600. Those two are the corpus's
+/// DESC-boundary step, pinned here.
+test "percentile_disc: discrete rank" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_disc(0.25) WITHIN GROUP (ORDER BY i) FROM range(0, 101) t(i)",
+      ),
+    ),
+    content="25",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_disc(0.25) WITHIN GROUP (ORDER BY i DESC) FROM range(0, 101) t(i)",
+      ),
+    ),
+    content="75",
+  )
+  // The rank rule's two non-obvious points: p = 0.7 of six values is the fifth (index 4), and
+  // the corpus boundary at DESC p = 0.5 / 0.75 answers 2900 / 2600.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_disc(0.7) WITHIN GROUP (ORDER BY i) FROM range(0, 6) t(i)",
+      ),
+    ),
+    content="4",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY col DESC), percentile_disc([0.25, 0.5, 0.75]) WITHIN GROUP (ORDER BY col DESC) FROM (VALUES (11000), (3100), (2900), (2800), (2600), (2500)) t(col)",
+      ),
+    ),
+    content="2900|[3100, 2900, 2600]",
+  )
+  // The LIST form answers the argument's own type, and an empty group is NULL.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_disc([0.25]) WITHIN GROUP (ORDER BY x), typeof(percentile_disc([0.25]) WITHIN GROUP (ORDER BY x)) FROM (VALUES (10), (20), (30)) v(x)",
+      ),
+    ),
+    content="[10]|INTEGER[]",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY i), percentile_disc([0.5]) WITHIN GROUP (ORDER BY i) FROM range(0) t(i)",
+      ),
+    ),
+    content="NULL|NULL",
+  )
+  // NULL values are not part of the order: (1, NULL, 3) at 0.5 has n = 2 and picks the FIRST
+  // value (ceil(0.5 * 2) - 1 = 0), which is 1.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY x) FROM (VALUES (1), (NULL), (3)) v(x)",
+      ),
+    ),
+    content="1",
+  )
+}
+
+///|
+/// A constant fraction expression is FOLDED to its value, as DuckDB folds it while binding,
+/// instead of being refused by name.
+///
+/// Measured on 2.0.1: `percentile_cont(0.25 + 0.25)` over 0..2 is 1.0 (the median of 0, 1, 2),
+/// `2 - 1` is 2.0, `CASE WHEN false THEN 0.5 ELSE 0.25 END` is 0.5, and the LIST form folds each
+/// element with the same rule.
+test "percentile fractions: constant expressions fold to their value" {
+  let db = Database::new()
+  for
+    sql in [
+      "SELECT percentile_cont(0.25 + 0.25) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      "SELECT percentile_cont(abs(-0.5)) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      "SELECT percentile_cont(CAST('0.5' AS DOUBLE)) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      "SELECT percentile_cont(0.5::DECIMAL) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      "SELECT percentile_cont(coalesce(NULL, 0.5)) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ] {
+    inspect(text_of(run(db, sql)), content="1")
+  }
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(2 - 1) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      ),
+    ),
+    content="2",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(CASE WHEN false THEN 0.5 ELSE 0.25 END) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      ),
+    ),
+    content="0.5",
+  )
+  // The folded value decides the overload: a constant LIST expression is the LIST form, and each
+  // element is folded and validated by the same rule as a written element.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont([0.25 + 0.25, 0.5]) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      ),
+    ),
+    content="[1.0, 1.0]",
+  )
+}
+
+///|
+/// The invalid fraction shapes are the oracle's own rejections, kept with the category AND wording
+/// measured on 2.0.1.
+///
+/// A `statement error` step is scored as a pass only for a real rejection, so the category matters:
+/// recording a non-constant fraction as `not_supported` turned these steps into refusals instead of
+/// passes even though the oracle rejects them.
+test "percentile fractions: measured rejections" {
+  let db = Database::new()
+  // NaN is rejected before the range rule: both comparisons against [0, 1] are FALSE for a NaN, so
+  // an ordered range test alone would let it through. A list element NaN has the same wording.
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_disc(CAST('NaN' AS REAL)) WITHIN GROUP (ORDER BY 1)",
+    ),
+    content="binder|QUANTILE parameter cannot be NaN",
+  )
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont([CAST('NaN' AS REAL)]) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="binder|QUANTILE parameter cannot be NaN",
+  )
+  // A NULL list is the SCALAR-form NULL rejection (the value, not the written type, decides the
+  // overload); a NULL ELEMENT of the LIST form has its own shorter wording.
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont(NULL::DOUBLE[]) WITHIN GROUP (ORDER BY i ASC) FROM range(3) t(i)",
+    ),
+    content="binder|The \"quantile\" argument in function \"quantile_cont\" must not be NULL",
+  )
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_disc(NULL::DOUBLE[]) WITHIN GROUP (ORDER BY i DESC) FROM range(3) t(i)",
+    ),
+    content="binder|The \"quantile\" argument in function \"quantile_disc\" must not be NULL",
+  )
+  // A constant CASE with no matching arm folds to NULL, which is the same rejection.
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont(CASE 1 WHEN 2 THEN 3 END) WITHIN GROUP (ORDER BY 1 DESC)",
+    ),
+    content="binder|The \"quantile\" argument in function \"quantile_cont\" must not be NULL",
+  )
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont([NULL]) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="binder|QUANTILE parameter cannot be NULL",
+  )
+  // A nested aggregate and a window call are rejected even though the expression is not constant,
+  // and the nested aggregate outranks the column written beside it.
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_disc(sum(1)) WITHIN GROUP (ORDER BY 1 DESC)",
+    ),
+    content="binder|aggregate function calls cannot be nested",
+  )
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont(i + sum(1)) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="binder|aggregate function calls cannot be nested",
+  )
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont(row_number() over ()) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="binder|aggregate function calls cannot contain window function calls",
+  )
+  // A column reference is DuckDB's constant-expression rejection.
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont(i + 0.1) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="binder|The \"quantile\" argument in function \"quantile_cont\" must be a constant expression",
+  )
+  // The remaining shapes keep their previous measured categories and wording.
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont(NULL) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="binder|The \"quantile\" argument in function \"quantile_cont\" must not be NULL",
+  )
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_cont('duck') WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="invalid_input|Could not convert string 'duck' to DOUBLE",
+  )
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_disc(-0.5) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="binder|PERCENTILEs can only take parameters in the range [0, 1]",
+  )
+  // A negative fraction in the LIST form is rejected by the same range rule, and an empty list
+  // is DuckDB's own Binder error.
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_disc([-0.25, 0.5]) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="binder|PERCENTILEs can only take parameters in the range [0, 1]",
+  )
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_disc([]) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="binder|Empty list in percentile not allowed",
+  )
+  // The Parser message carries the token offset, which depends on where the argument list ended;
+  // the category and the wording are what the corpus's `statement error` step needs pinned.
+  inspect(
+    rejection_of(
+      db, "SELECT percentile_disc() WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ).contains("parser|Wrong number of arguments for PERCENTILE_DISC"),
+    content="true",
+  )
 }

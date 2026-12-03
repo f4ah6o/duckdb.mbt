@@ -356,13 +356,51 @@ fn bind_higher_order_list(
       message="This lambda function only supports up to two lambda parameters!",
     )
   }
-  // `sum(1)` inside a lambda is an aggregate over the enclosing query's group, which the
-  // aggregate operator computes; a lambda body is evaluated per list element and has no group
-  // to reduce. Refused by name rather than answered from a one-row group.
-  if contains_aggregate(body_expr) {
-    raise EngineError::NotSupported(
-      feature="aggregate function inside a lambda expression",
-      detail="the body is evaluated once per list element, and this engine's aggregates run in the query's aggregate operator, which has no per-element entry point",
+  // `sum(1)` inside a lambda is an aggregate over the ENCLOSING query's group, exactly like an
+  // aggregate anywhere else in a scalar expression: measured on 2.0.1, `list_transform([10],
+  // lambda x: sum(1) + x)` over a three-row table answers [13] (sum(1) = 3), the result type is
+  // the aggregate's own (HUGEINT[]), and under a GROUP BY it is the group's sum. The aggregate
+  // operator lifts it to a placeholder column (see `lift_aggregates`) and the body reads that
+  // constant per element. What the aggregate may NOT do is read a lambda parameter: DuckDB
+  // answers `list_transform([10], lambda x: sum(x))` with the Binder error "aggregate functions
+  // cannot reference lambda parameters".
+  let body_aggregates : Array[Expr] = []
+  collect_grouped_aggregates(body_expr, body_aggregates)
+  for aggregate in body_aggregates {
+    match aggregate {
+      Aggregate(arg~, extra~, order_by~, filter~, ..) =>
+        for param in params {
+          let in_argument = match arg {
+            Some(inner) => expr_mentions_column(inner, param)
+            None => false
+          }
+          let in_extra = match extra {
+            Some(inner) => expr_mentions_column(inner, param)
+            None => false
+          }
+          let in_filter = match filter {
+            Some(inner) => expr_mentions_column(inner, param)
+            None => false
+          }
+          let in_order_by = order_by.any(fn(key) {
+            expr_mentions_column(key.expr, param)
+          })
+          if in_argument || in_extra || in_filter || in_order_by {
+            raise EngineError::Binder(
+              message="aggregate functions cannot reference lambda parameters",
+            )
+          }
+        }
+      _ => ()
+    }
+  }
+  // `unnest` in a lambda body is DuckDB's Binder Error ("UNNEST in lambda expressions is not
+  // supported"): the body produces one value per element, and a row expansion there would
+  // change the number of elements. Refused by name rather than left to the per-element
+  // evaluator, which has no rows to expand.
+  if contains_unnest(body_expr) {
+    raise EngineError::Binder(
+      message="UNNEST in lambda expressions is not supported",
     )
   }
   let initial : BoundExpr? = if is_reduce && args.length() == 3 {
@@ -470,12 +508,31 @@ fn bind_higher_order_list(
 
 ///|
 pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
+  bind_expr_rewritable(schema, expr, true)
+}
+
+///|
+/// Bind an expression, optionally skipping the collation rewrite at the TOP of it.
+///
+/// The rewrite runs on a comparison (or LIKE) whose operands must be normalised through one
+/// collation -- an explicit `COLLATE`, or the session's `default_collation`. It returns the
+/// rewritten comparison, which is bound with the rewrite DISABLED at its top so the default
+/// collation is not applied a second time on the already-normalised operands. The operands
+/// themselves are bound with the rewrite ENABLED, so a comparison nested inside one is still
+/// normalised on its own.
+fn bind_expr_rewritable(
+  schema : Schema,
+  expr : Expr,
+  allow_collation_rewrite : Bool,
+) -> BoundExpr raise EngineError {
   // A comparison (or LIKE) that names a collation is rewritten FIRST: the collation decides
   // which operand values are compared, so both sides are normalised before the ordinary
   // comparison rules bind them. After the rewrite no COLLATE is left on those operands.
-  match rewrite_collated_comparison(expr) {
-    Some(rewritten) => return bind_expr(schema, rewritten)
-    None => ()
+  if allow_collation_rewrite {
+    match rewrite_collated_comparison(schema, expr) {
+      Some(rewritten) => return bind_expr_rewritable(schema, rewritten, false)
+      None => ()
+    }
   }
   match expr {
     // A scalar subquery is folded into a literal by resolve_subqueries_in_select before anything
@@ -491,6 +548,12 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       raise EngineError::NotSupported(
         feature="unresolved IN subquery",
         detail="x IN (SELECT ...) must be folded into a membership test before binding; reaching this layer with one means that pass did not run on this route",
+      )
+    // The same rule for `ARRAY(SELECT ...)`: the resolver folds it into a LIST literal.
+    ArraySubquery(..) =>
+      raise EngineError::NotSupported(
+        feature="unresolved ARRAY subquery",
+        detail="ARRAY(SELECT ...) must be folded into a LIST before binding; reaching this layer with one means that pass did not run on this route",
       )
     // `*COLUMNS(<star>)` is expanded into its CALL's argument list before binding (`expand_star_items`).
     // Reaching here means it was written where no expansion runs, which is the root-level refusal
@@ -671,20 +734,73 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
           None => None
         },
       )
-      BCase(bound_conditions, bound_results, bound_else, result_type)
+      // DuckDB casts every arm to the CASE's common type, and a widened arithmetic arm is
+      // observable: the DECIMAL(2,1) arm 1.0 contributes 1.0 as a DOUBLE, and the INTEGER arm 1
+      // contributes 1.00 in a DECIMAL(11,1). The cast is the ordinary implicit cast, and only an
+      // arm whose type the rule accepted can differ, so no pair is coerced that `case_result_type`
+      // did not name. Without it `column_from_scalars` would keep the arm's payload under the
+      // widened type -- a DECIMAL unscaled integer in a DOUBLE column, which is a plausible wrong
+      // value rather than the oracle's cast.
+      let cast_arm = fn(arm : BoundExpr) {
+        if arm.bound_type() == result_type {
+          arm
+        } else {
+          BCast(arm, result_type)
+        }
+      }
+      BCase(
+        bound_conditions,
+        bound_results.map(cast_arm),
+        match bound_else {
+          Some(arm) => Some(cast_arm(arm))
+          None => None
+        },
+        result_type,
+      )
     }
     ListLiteral(elements~) => {
       let bound = elements.map(e => bind_expr(schema, e))
-      let inner = list_element_type(bound.map(b => b.bound_type()))
+      // DuckDB treats a STRING LITERAL as untyped in a list literal: it adopts the other
+      // elements' common type instead of forcing VARCHAR (measured on 2.0.1: [1, '2', 3] is
+      // INTEGER[] and [1, '2', 3]::INT[] is [1, 2, 3], while a TYPED varchar column beside an
+      // integer is a refusal). Only a literal written as a string is adoptable; an expression
+      // whose type happens to be VARCHAR is not.
+      let literal_strings : Array[Bool] = elements.map(fn(e) {
+        match e {
+          Literal(value=String(_), ..) => true
+          _ => false
+        }
+      })
+      let typed_types : Array[LogicalType] = []
+      for i = 0; i < bound.length(); i = i + 1 {
+        if !literal_strings[i] {
+          typed_types.push(bound[i].bound_type())
+        }
+      }
+      let has_typed_value = typed_types.any(fn(type_) {
+        type_ != LogicalType::Null && type_ != LogicalType::Unknown
+      })
+      let inner = if literal_strings.any(fn(is_string) { is_string }) &&
+        !has_typed_value {
+        // Every typed element is NULL (or there is none): the string literals decide VARCHAR.
+        LogicalType::Varchar
+      } else {
+        list_element_type(typed_types)
+      }
       // Elements whose type the common type widens are CAST, so the value and the declared
       // element type agree: `[1.33, 10.0]` must render 10.00, not 10.0. A NULL element and
       // a STRUCT/LIST element that only absorbed NULL fields need no cast, and forcing one
       // there would hit the separate STRUCT-cast refusal.
       let casted : Array[BoundExpr] = []
-      for value in bound {
+      for i = 0; i < bound.length(); i = i + 1 {
+        let value = bound[i]
         let value_type = value.bound_type()
         if value_type == inner {
           casted.push(value)
+        } else if literal_strings[i] && inner != LogicalType::Varchar {
+          // The untyped string is cast to the adopted element type here; a value that cannot be
+          // converted ('a' in an INTEGER list) raises the cast's own Conversion error.
+          casted.push(BCast(value, inner))
         } else if value_type.is_numeric() && inner.is_numeric() {
           match (value_type, inner) {
             (Decimal(_, source_scale), Decimal(_, target_scale)) =>
@@ -925,6 +1041,31 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         }
         let first = bind_expr(schema, args[0])
         let second = bind_expr(schema, args[1])
+        // NULLIF's equality is the ordinary `a = b` comparison, so the session default
+        // collation decides it too. Measured on 2.0.1: with `default_collation='nocase'`,
+        // `NULLIF('a', 'A')` is NULL. An explicit COLLATE inside an argument is not applied by
+        // this node's equality, so that combination is refused rather than compared binary.
+        match session_default_collation() {
+          Some(name) => {
+            let first_type = first.bound_type()
+            let second_type = second.bound_type()
+            if first_type == Varchar && second_type == Varchar {
+              if expr_contains_collation(args[0]) ||
+                expr_contains_collation(args[1]) {
+                raise EngineError::NotSupported(
+                  feature="NULLIF with COLLATE under SET default_collation",
+                  detail="NULLIF's equality is the ordinary comparison, which this engine applies the session default to; an explicit COLLATE inside an argument would have to win over it, and that composition is not implemented",
+                )
+              }
+              return BNullIf(
+                bind_expr(schema, apply_collation(args[0], name)),
+                bind_expr(schema, apply_collation(args[1], name)),
+                Varchar,
+              )
+            }
+          }
+          None => ()
+        }
         // The operands are compared AS BOUND, not through a promoted pair. Promoting `first`
         // and returning the promoted value under the original type is how `NULLIF(1, 2.0)`
         // once answered 0: the DECIMAL 1 was relabelled INTEGER and read as its default
@@ -1095,6 +1236,50 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         }
       }
       let bound = args.map(a => bind_expr(schema, a))
+      // HASH under a session default collation has the same problem the explicit-COLLATE
+      // refusal above has: 2.0.1 hashes the NORMALISED text when the session default is set
+      // (measured: with `default_collation='nocase'`, `hash('A') = hash('a')` is true and so
+      // is `hash({'s':'A'}) = hash({'s':'a'})`), and this engine does not push the session
+      // collation into HASH. Hashing the raw text would be a different value under the same
+      // name, so a VARCHAR-bearing argument is refused by name instead.
+      if name.to_lower() == "hash" && session_default_collation() is Some(_) {
+        for argument in bound {
+          if type_contains_varchar(argument.bound_type()) {
+            raise EngineError::NotSupported(
+              feature="scalar function: hash under SET default_collation",
+              detail="2.0.1 pushes the session default collation into HASH and hashes the normalised text; this engine does not, so hashing the raw text would be a different value",
+            )
+          }
+        }
+      }
+      // The list-membership functions decide a VARCHAR equality INSIDE the function
+      // (`list_contains(['a'],'A')` is true on 2.0.1), which a rewrite of the operands cannot
+      // express without changing what the function returns. They are refused by name instead of
+      // answered with the binary rule. (LEAST/GREATEST and the map lookups were measured to
+      // stay binary on 2.0.1, so they are NOT on this list.)
+      match session_default_collation() {
+        Some(_) => {
+          let arg_types = bound.map(fn(argument) { argument.bound_type() })
+          if scalar_compares_varchar_values(name, arg_types) &&
+            arg_types.iter().any(fn(type_) { type_contains_varchar(type_) }) {
+            raise EngineError::NotSupported(
+              feature="scalar function: " +
+                name +
+                " over VARCHAR under SET default_collation",
+              detail="this function decides its answer by comparing values inside the function; this engine applies the session default collation to the comparison operators, GROUP BY, ORDER BY and DISTINCT, but not inside this function, so answering would use the binary rule",
+            )
+          }
+        }
+        None => ()
+      }
+      // DuckDB casts an argument to the type the function DECLARES for that parameter before it
+      // matches an overload. That declaration is also the type an EXECUTE argument is cast to in
+      // a function-argument position (measured on 2.0.1: `PREPARE q AS SELECT list_resize(?, ?)`
+      // then `EXECUTE q([1, 2, 3], 1.4)` passes UINT64 1, so the answer is `[1]`, not a binder
+      // error). The declarations modelled here are in `function_parameters.mbt`; everything else
+      // keeps the ordinary type rule, and the prepared layer keeps refusing an inferred
+      // parameter type it does not have by name rather than guessing one.
+      let bound = coerce_declared_arguments(name, bound)
       let call_args = bound.map(bound_scalar_arg)
       BCall(name, bound, scalar_type_for_call(name, call_args))
     }
@@ -1110,8 +1295,19 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         BSequenceCurrent(sequence, BigInt)
       }
     Unnest(operand~, recursive~, max_depth~) => {
+      reject_nested_unnest(operand)
       let inner = bind_expr(schema, operand)
       let operand_type = inner.bound_type()
+      // A STRUCT operand expands into COLUMNS, not rows: the select-list rewrite
+      // (`expand_struct_unnest_items`) turns it into one field read per leaf before binding, so
+      // reaching the binder with one means it sits somewhere that expansion cannot serve.
+      // DuckDB refuses exactly that shape by name; the alternative would be a `BUnnest` whose
+      // result is one column of structs, which is a different (and wrong) answer.
+      if operand_type is Struct(_) {
+        raise EngineError::Binder(
+          message="UNNEST() on a struct column can only be applied as the root element of a SELECT expression",
+        )
+      }
       let depth = unnest_expansion_depth(operand_type, recursive, max_depth)
       BUnnest(inner, depth, unnest_type_at_depth(operand_type, depth))
     }
@@ -1119,6 +1315,17 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
     // produce a state, so the node binds for its TYPE here and is executed there; reaching
     // eval_bound with it is the aggregate-position refusal below.
     ExportState(expr~) => bind_export_state(schema, expr)
+    // An UNRESOLVED `OVER <name>` reaching the binder means the parser's WINDOW clause
+    // substitution did not run for this node (a path that builds a select without
+    // `resolve_named_windows_in_select`). Treating the node as an empty window would compute
+    // over every row instead of the named partition, so the reference is refused by name.
+    Window(window_ref=Some(named), ..) =>
+      raise EngineError::NotSupported(
+        feature="a named window",
+        detail="OVER " +
+          named.name +
+          " names a WINDOW clause entry that the parser did not substitute into this call; a named window is resolved while the select body is parsed, so this position is one the substitution does not reach",
+      )
     // A window call is computed over the whole relation, not per input row, so it cannot be
     // bound as a scalar over the row it appears in. The planner lifts every window out of a
     // select list before binding; reaching this node means the call sits somewhere the operator
@@ -1233,6 +1440,59 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         Some(inner) => Some(bind_expr(schema, inner))
         None => None
       }
+      // Aggregates that compare VALUES are affected by a session default collation exactly as
+      // a comparison is: measured on 2.0.1, with `default_collation='nocase'` over
+      // ('a'),('A'),('B'), `count(DISTINCT s)` is 2, `min(s)` is 'a' and `max(s)` is 'B',
+      // while this engine's aggregate comparisons are binary. The affected families are
+      // refused by name rather than answered with a different value:
+      // * DISTINCT (any aggregate): the kept values are decided by equality;
+      // * MIN/MAX/MIN_N/MAX_N, HISTOGRAM, MODE and APPROX_TOP_K: the value is decided by
+      //   ordering or by value equality;
+      // * ARG_MIN/ARG_MAX: the chosen row is decided by the key's order.
+      match session_default_collation() {
+        Some(_) => {
+          let arg_type = match bound_arg {
+            Some(inner) => inner.bound_type()
+            None => LogicalType::Null
+          }
+          let extra_type = match bound_extra {
+            Some(inner) => inner.bound_type()
+            None => LogicalType::Null
+          }
+          let compares_values = match func {
+            AggFunc::Min
+            | AggFunc::Max
+            | AggFunc::MinN(_)
+            | AggFunc::MaxN(_)
+            | AggFunc::Histogram
+            | AggFunc::Mode
+            | AggFunc::ApproxTopK
+            | AggFunc::ArgMin
+            | AggFunc::ArgMax
+            | AggFunc::ArgMinNullsLast
+            | AggFunc::ArgMaxNullsLast
+            | AggFunc::ArgMinN(_)
+            | AggFunc::ArgMaxN(_)
+            | AggFunc::ArgMinNullsLastN(_)
+            | AggFunc::ArgMaxNullsLastN(_) => true
+            _ => false
+          }
+          if (distinct && type_contains_varchar(arg_type)) ||
+            (
+              compares_values &&
+              (
+                type_contains_varchar(arg_type) ||
+                type_contains_varchar(extra_type)
+              )
+            ) {
+            raise EngineError::NotSupported(
+              feature="aggregate over VARCHAR under SET default_collation",
+              detail="DuckDB's default collation decides which values an aggregate treats as equal or ordered (DISTINCT, MIN/MAX, HISTOGRAM, MODE, APPROX_TOP_K, ARG_MIN/ARG_MAX); this engine's aggregate comparisons are binary, so the answer would be a different value",
+            )
+          }
+        }
+        None => ()
+      }
       // combine_aggr's second argument is DuckDB's BIGINT multiplicity; an integer of any width
       // casts to it, and a non-integer is the binder error DuckDB answers for the call.
       if func == AggFunc::CombineAggr {
@@ -1333,16 +1593,33 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
 }
 
 ///|
-/// The result type of a `CASE`: all arms must agree, except that a NULL arm adopts the one
-/// concrete type the other arms produce.
+/// The result type of a `CASE`: the common type DuckDB gives the arms, or an explicit refusal.
 ///
-/// A pair of INTEGER types widens with the SAME promotion the arithmetic operators use, which
-/// is exact and is DuckDB's own implicit cast for the pair: `typeof(CASE WHEN c THEN 0 ELSE
-/// 100000::BIGINT END)` is `BIGINT` on 2.0.1, as are `TINYINT`/`SMALLINT` -> `SMALLINT` and
-/// `UINTEGER`/`INTEGER` -> `BIGINT`. That is the only widening here. `CASE WHEN c THEN 1 ELSE
-/// 2.5 END` is `DECIMAL(11,1)` on 2.0.1 and `... ELSE 2.5::DOUBLE` is `DOUBLE`; both change
-/// the values the arms contribute (the 1 becomes 1.0), so those mixtures stay refused by
-/// name. The NULL widening is exact because a NULL arm contributes no value.
+/// The untyped NULL adopts the one concrete type the other arms produce, which is exact because
+/// a NULL arm contributes no value. Two INTEGER types widen with the SAME promotion the
+/// arithmetic operators use, which is exact and is DuckDB's own implicit cast for the pair:
+/// `typeof(CASE WHEN c THEN 0 ELSE 100000::BIGINT END)` is `BIGINT` on 2.0.1, as are
+/// `TINYINT`/`SMALLINT` -> `SMALLINT` and `UINTEGER`/`INTEGER` -> `BIGINT`.
+///
+/// The other implemented pairs are the numeric common types the oracle was MEASURED to give
+/// (typeof over a CASE on the local `duckdb` CLI, v2.0.0; the corpus steps that needed them are
+/// the judged authority), and every arm is then cast to that type -- DuckDB does the same, and
+/// that cast is the whole point: the DECIMAL arm contributes its decimal value, not its unscaled
+/// integer, and the INTEGER arm contributes `1.00` in a DECIMAL:
+///
+/// - DOUBLE absorbs a DECIMAL, a FLOAT, or an integer of any width (signed or unsigned,
+///   HUGEINT and UHUGEINT included): `1e16::DOUBLE` beside `1.0` is DOUBLE, and so are
+///   DECIMAL(8,2), FLOAT, TINYINT, BIGINT and UHUGEINT beside DOUBLE.
+/// - DECIMAL beside DECIMAL or an integer takes `decimal_common_type`'s width and scale: the
+///   larger scale and the larger integer-digit count. Measured: DECIMAL(8,2) beside BIGINT is
+///   DECIMAL(21,2), DECIMAL(8,2) beside UTINYINT is DECIMAL(8,2), and DECIMAL(8,2) beside
+///   DECIMAL(22,2) is DECIMAL(22,2).
+///
+/// A pair whose DECIMAL width would exceed 38 digits stays refused by name. DuckDB's answer
+/// there depends on which side carries the digits -- `DECIMAL(38,0)` beside `DECIMAL(2,1)` is
+/// `DECIMAL(38,0)` (the scale is reduced), while `HUGEINT` beside `DECIMAL(2,1)` is
+/// `DECIMAL(38,1)` (the scale is kept and the integer digits are clamped) -- so the capped pair
+/// is not one rule this function can justify, and it refuses rather than pick one of the two.
 ///
 /// The ELSE arm is included, which the previous check omitted: without it, `CASE WHEN c THEN 1
 /// ELSE 'x' END` was labelled with the THEN type and the string was converted to 0 by
@@ -1369,11 +1646,15 @@ fn case_result_type(
         None =>
           raise EngineError::NotSupported(
             feature="CASE branches of different types",
-            detail="every branch must produce the same type; DuckDB would coerce " +
+            detail="every branch must produce the same type; the implemented common types are" +
+              " an untyped NULL over the other arm, integer widening, DOUBLE over a DECIMAL," +
+              " FLOAT or integer arm, and DECIMAL over a DECIMAL or integer arm within 38" +
+              " digits, and " +
               found.sql_name() +
               " and " +
               type_.sql_name() +
-              " to a common type, and this engine refuses rather than coerce values it would have to change",
+              " is not one of them, so the pair is refused rather than given an invented type" +
+              " (DuckDB either coerces the pair or rejects it as mixed values)",
           )
       }
     }
@@ -1383,25 +1664,56 @@ fn case_result_type(
 
 ///|
 /// The common type two `CASE` arms of different types widen to, or `None` when there is no
-/// widening that cannot change a value.
+/// common type this engine can justify.
 ///
-/// Only integer pairs widen, and only into the integer `promote_numeric` chooses: that is the
-/// same implicit cast DuckDB applies between the arms (oracle-verified above). The check that
-/// the promoted type is still an integer matters because `promote_numeric` answers a FLOATING
-/// type for a mixed signed/unsigned pair that has no exact integer home (`UHUGEINT` with
-/// `BIGINT` widens to `DOUBLE`); such a pair stays refused.
+/// The integer pair keeps `promote_numeric`'s result, which is the same implicit cast DuckDB
+/// applies between the arms (oracle-verified above). The check that the promoted type is still
+/// an integer matters because `promote_numeric` answers a FLOATING type for a mixed
+/// signed/unsigned pair that has no exact integer home (`UHUGEINT` with `BIGINT` widens to
+/// `DOUBLE`); such a pair stays refused rather than going through this integer arm.
+///
+/// The numeric pairs are then the measured ones: DOUBLE absorbs a numeric arm DuckDB calls
+/// DOUBLE, and two DECIMAL-or-integer arms take the common width and scale when it fits in 38
+/// digits. A capped decimal pair is refused by `case_result_type`'s rule above.
 fn case_branch_widening(
   left : LogicalType,
   right : LogicalType,
 ) -> LogicalType? {
-  if !left.is_integer() || !right.is_integer() {
-    return None
+  if left.is_integer() && right.is_integer() {
+    let promoted = promote_numeric(left, right)
+    return if promoted.is_integer() { Some(promoted) } else { None }
   }
-  let promoted = promote_numeric(left, right)
-  if promoted.is_integer() {
-    Some(promoted)
-  } else {
-    None
+  if left == Double && is_case_double_operand(right) {
+    return Some(Double)
+  }
+  if right == Double && is_case_double_operand(left) {
+    return Some(Double)
+  }
+  match decimal_common_shape(left, right) {
+    Some((width, scale)) =>
+      // The uncapped rule is the oracle's; the cap is not (see `case_result_type`).
+      if width <= 38 {
+        Some(Decimal(width, scale))
+      } else {
+        None
+      }
+    None => None
+  }
+}
+
+///|
+/// Whether DuckDB's common type for this type beside DOUBLE is DOUBLE, through a cast this
+/// engine already performs.
+///
+/// Every numeric width is included -- the signed and unsigned integers, HUGEINT/UHUGEINT, FLOAT
+/// and DECIMAL -- because the oracle was measured to answer DOUBLE for each of them beside
+/// DOUBLE. BOOLEAN is excluded: beside DOUBLE (and DECIMAL) DuckDB REFUSES the mix with a Binder
+/// error (`Cannot mix values of type BOOLEAN and DOUBLE in CASE expression`), and its BOOLEAN
+/// beside INTEGER rule (INTEGER, measured) is a different coercion this rule does not implement.
+fn is_case_double_operand(type_ : LogicalType) -> Bool {
+  match type_ {
+    Decimal(_, _) | Float => true
+    _ => type_.is_integer()
   }
 }
 
@@ -1425,12 +1737,13 @@ fn integer_decimal_width(type_ : LogicalType) -> Int32? {
 }
 
 ///|
-/// The common DECIMAL type of two decimal-or-integer operand types, or `None` when the pair
-/// is not one. DuckDB takes the larger scale and the larger integer-digit count, caps the total
-/// at 38 digits, and reduces the scale to keep the integer digits: the corpus's
-/// `[99999999999999999999999999999999999.9, 9.99...9]` is DECIMAL(38,3) because 35 integer
-/// digits leave 3 fractional ones.
-fn decimal_common_type(left : LogicalType, right : LogicalType) -> LogicalType? {
+/// The common DECIMAL width and scale of two decimal-or-integer operand types, or `None` when
+/// the pair is not one. DuckDB takes the larger scale and the larger integer-digit count, and
+/// the caller decides what to do when the total exceeds 38 digits.
+fn decimal_common_shape(
+  left : LogicalType,
+  right : LogicalType,
+) -> (Int32, Int32)? {
   let left_shape = match left {
     Decimal(width, scale) => Some((width, scale))
     _ =>
@@ -1461,15 +1774,27 @@ fn decimal_common_type(left : LogicalType, right : LogicalType) -> LogicalType? 
       } else {
         right_integer
       }
-      let width = integer + scale
+      Some((integer + scale, scale))
+    }
+    _ => None
+  }
+}
+
+///|
+/// The common DECIMAL type of two decimal-or-integer operand types, or `None` when the pair
+/// is not one. DuckDB caps the total at 38 digits and reduces the scale to keep the integer
+/// digits: the corpus's `[99999999999999999999999999999999999.9, 9.99...9]` is DECIMAL(38,3)
+/// because 35 integer digits leave 3 fractional ones.
+fn decimal_common_type(left : LogicalType, right : LogicalType) -> LogicalType? {
+  match decimal_common_shape(left, right) {
+    Some((width, scale)) =>
       if width <= 38 {
         Some(Decimal(width, scale))
       } else {
-        let reduced = 38 - integer
+        let reduced = 38 - (width - scale)
         Some(Decimal(38, if reduced < 0 { 0 } else { reduced }))
       }
-    }
-    _ => None
+    None => None
   }
 }
 
@@ -1533,6 +1858,28 @@ fn list_element_type(
         // rows differ only in a NULL field is one STRUCT list on 2.0.1, not a mixed list.
         (Struct(left_fields), Struct(right_fields)) =>
           found = unify_struct_types(left_fields, right_fields)
+        // DOUBLE absorbs every numeric element type through the same measured set the CASE
+        // common-type rule uses (is_case_double_operand): a DECIMAL, a FLOAT, or an integer of
+        // any width -- and a pair that is not numeric stays refused. This is the shape
+        // mode_rewrite.test needs: `['nan'::DOUBLE, ..., 1.0, 1.0]` mixes DOUBLE with the
+        // DECIMAL literal 1.0 and DuckDB 2.0.1 coerces the list to DOUBLE[] (rendered
+        // `[nan, nan, nan, 1.0, 1.0]`). Measured on the local CLI (v2.0.0): the same list is
+        // DOUBLE[], so is `[1.0, 'nan'::DOUBLE]`, `[1::BIGINT, 2.5::DOUBLE]` and
+        // `[1::HUGEINT, 2.5::DOUBLE]`. A DECIMAL/FLOAT pair without a DOUBLE is a different
+        // question (DuckDB answers FLOAT[]) and is not modelled here, so it stays refused.
+        (Double, other) | (other, Double) =>
+          if is_case_double_operand(other) {
+            found = LogicalType::Double
+          } else {
+            raise EngineError::NotSupported(
+              feature="list literal with mixed element types",
+              detail="every element must have the same type; DuckDB coerces " +
+                found.sql_name() +
+                " and " +
+                type_.sql_name() +
+                " to a common type and this engine refuses rather than coerce",
+            )
+          }
         // A DECIMAL beside an INTEGER or another DECIMAL uses DuckDB's decimal-width rule,
         // not the narrower `promote_numeric` one: `[1, 2.5]` is DECIMAL(11,1)[] on 2.0.1.
         (Decimal(_, _), _) | (_, Decimal(_, _)) =>
@@ -1573,14 +1920,36 @@ fn list_element_type(
 }
 
 ///|
+/// Refuse one `UNNEST` used as the argument of another, with DuckDB's own message.
+///
+/// DuckDB 2.0.1 raises a Binder Error here: `UNNEST(UNNEST([[1, 2, 3]]))` is "Nested UNNEST
+/// calls are not supported - use UNNEST(x, recursive := true) to unnest multiple levels", and
+/// `UNNEST(reverse(UNNEST(l)))` is refused the same way because the inner call sits anywhere in
+/// the outer operand. This is a rejection, not a missing feature: DuckDB has no query whose
+/// answer is a nested UNNEST, so the recursive form is the supported spelling.
+///
+/// It is checked before the operand is bound, and on the reference route too, so both routes
+/// reject the shape with the same category.
+fn reject_nested_unnest(operand : Expr) -> Unit raise EngineError {
+  if contains_unnest(operand) {
+    raise EngineError::Binder(
+      message="Nested UNNEST calls are not supported - use UNNEST(x, recursive := true) to unnest multiple levels",
+    )
+  }
+}
+
+///|
 /// The element type `unnest(list)` produces, or an explicit refusal.
 ///
 /// Shared by the binder (which types the node) and the AST-walking reference path (which infers
 /// the same type), because two copies of this rule would be two answers to one question.
 ///
 /// `unnest(NULL)` is accepted and produces no rows, which is what DuckDB 2.0.1 answers for it.
-/// DuckDB also accepts a STRUCT here; this engine has no STRUCT type, so the refusal names the
-/// absence instead of pretending the argument is not a LIST.
+/// A STRUCT operand is a COLUMN expansion rather than a row expansion, so it never reaches this
+/// helper from a select-list item: `expand_struct_unnest_items` rewrites it into one field read
+/// per leaf first. A struct that reaches here sits somewhere that rewrite cannot serve, and the
+/// binder refuses it before calling this, so the `other` arm below keeps the refusal it had for
+/// every non-LIST operand.
 fn unnest_element_type(operand : LogicalType) -> LogicalType raise EngineError {
   match operand {
     List(inner) => inner
@@ -1590,7 +1959,7 @@ fn unnest_element_type(operand : LogicalType) -> LogicalType raise EngineError {
     other =>
       raise EngineError::NotSupported(
         feature="unnest over " + other.sql_name(),
-        detail="UNNEST() can only be applied to a LIST; DuckDB also accepts STRUCTs, which this engine does not have",
+        detail="UNNEST() expands rows only over a LIST or an ARRAY; over a STRUCT it expands COLUMNS, which this engine implements as a top-level select-list item",
       )
   }
 }
@@ -1871,6 +2240,11 @@ fn aggregate_result_type_from(
         // declared type has to say TIMESTAMP for that reason, not DATE.
         Some(Date) | Some(Timestamp) => Timestamp
         Some(TimestampTz) => TimestampTz
+        // Oracle-checked on 2.0.1: AVG has TIME and TIMETZ overloads that keep the argument's
+        // type. They are integer averages of time-of-day counts, not DOUBLE averages, so the
+        // declared type is the temporal one (see `avg_time_of_day` / `avg_time_with_zone`).
+        Some(Time) => Time
+        Some(TimeTz) => TimeTz
         _ => Double
       }
     // DuckDB's `quantile_cont` over a DECIMAL keeps that DECIMAL type (verified: DECIMAL(4,1) in,
@@ -1881,6 +2255,27 @@ fn aggregate_result_type_from(
       match arg_type {
         Some(Decimal(width, scale)) => Decimal(width, scale)
         _ => Double
+      }
+    // The list form puts one scalar-form result per fraction into a LIST, so its element type is
+    // the scalar form's result type, not the argument's: measured on 2.0.0,
+    // `typeof(percentile_cont([0.25]) WITHIN GROUP (ORDER BY i))` is `DOUBLE[]` over a BIGINT
+    // argument and `DECIMAL(10,2)[]` over a DECIMAL(10,2) one.
+    AggFunc::QuantileContList(_) =>
+      match arg_type {
+        Some(Decimal(width, scale)) => List(Decimal(width, scale))
+        _ => List(Double)
+      }
+    // `percentile_disc` returns the selected input VALUE, so its type is the argument's own; the
+    // list form is a LIST of them (measured: `BIGINT[]` over a BIGINT argument).
+    AggFunc::QuantileDisc(_) =>
+      match arg_type {
+        Some(type_) => type_
+        None => BigInt
+      }
+    AggFunc::QuantileDiscList(_) =>
+      match arg_type {
+        Some(type_) => List(type_)
+        None => List(BigInt)
       }
     // DuckDB's `approx_quantile` returns the argument's own type (a DECIMAL argument gives a
     // DECIMAL result), and this implementation keeps the exact value, so it does here too.
@@ -1980,6 +2375,9 @@ fn aggregate_result_type_from(
       }
     // DuckDB declares product DOUBLE for every numeric argument, not the argument's width.
     AggFunc::Product => Double
+    // `entropy` is declared DOUBLE for EVERY argument type (`entropy(x ANY) -> DOUBLE`,
+    // measured on 2.0.0), so the argument's own type must not be reported here.
+    AggFunc::Entropy => Double
     // GEOMEAN is DOUBLE for every numeric argument (measured: typeof(geomean(INTEGER)) is
     // DOUBLE), and HISTOGRAM is MAP(argument type, UBIGINT) -- the count is the 64-bit unsigned
     // width, not count's BIGINT (measured: typeof(histogram(INTEGER)) is MAP(INTEGER, UBIGINT)).
@@ -2255,6 +2653,9 @@ fn bind_aggregate_order_by(
     | AggFunc::MinN(_)
     | AggFunc::MaxN(_)
     | AggFunc::QuantileCont(_)
+    | AggFunc::QuantileContList(_)
+    | AggFunc::QuantileDisc(_)
+    | AggFunc::QuantileDiscList(_)
     | AggFunc::ApproxQuantile(_)
     | AggFunc::ApproxQuantileList(_) => ()
     AggFunc::ArgMax | AggFunc::ArgMin =>
@@ -2288,6 +2689,10 @@ fn bind_aggregate_order_by(
     | AggFunc::CovarSamp
     | AggFunc::AnyValue
     | AggFunc::Mode => ()
+    // ENTROPY is decided by the multiset of values (the bucket counts), so an input ORDER BY
+    // cannot change its answer. Measured on 2.0.0: `entropy(v ORDER BY v DESC)` answers the
+    // same as `entropy(v)`.
+    AggFunc::Entropy => ()
     // Floating-point addition is not associative, so the compensated sum accumulates in the
     // clause's order exactly as SUM does.
     AggFunc::Fsum | AggFunc::Favg => ()
@@ -2324,7 +2729,12 @@ fn bind_aggregate_order_by(
   let keys : Array[PlanSortKey] = []
   for key in order_by {
     keys.push({
-      bound: bind_expr(schema, key.expr),
+      // The aggregate's own ORDER BY orders its input; under a session default collation a
+      // VARCHAR key compares the normalised text (the same rule the query-level ORDER BY uses).
+      bound: default_collation_bound(
+        Some(key.expr),
+        bind_expr(schema, key.expr),
+      ),
       descending: key.descending,
       // DuckDB's default, oracle-checked: NULLS LAST in both directions.
       nulls_first: match key.nulls_first {
@@ -2818,8 +3228,8 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       )
     BUnnest(_, _, _) =>
       raise EngineError::NotSupported(
-        feature="unnest outside a top-level select-list item",
-        detail="unnest changes the NUMBER of result rows, so it is implemented only as a select-list item of its own; DuckDB refuses it anywhere else too, and this engine refuses it rather than expanding rows in a predicate or an expression",
+        feature="unnest outside the select list",
+        detail="unnest changes the NUMBER of result rows, so it is implemented only inside a select-list expression, where the projection expands rows; a predicate or an aggregate argument needs one value per row, and DuckDB rejects `unnest` there too",
       )
   }
 }
@@ -2906,7 +3316,26 @@ fn coerce_pair(
       // would answer false). The cast renders the label.
       (Enum(_), Varchar) => return (BCast(l, Varchar), r)
       (Varchar, Enum(_)) => return (l, BCast(r, Varchar))
+      // BIGNUM's floating partners, and the direction is MEASURED: a FLOAT is cast UP to BIGNUM
+      // (2::BIGNUM = 1.5::FLOAT is true, which the DOUBLE direction would answer false, and a
+      // BIGNUM beyond DOUBLE's range compares against a FLOAT with no error), while a DOUBLE
+      // partner casts the BIGNUM down to DOUBLE (9007199254740993::BIGNUM =
+      // 9007199254740992.0::DOUBLE is true, and an out-of-range BIGNUM raises the conversion
+      // error the CAST itself raises). DECIMAL is not in this list: the oracle rejects it with
+      // "Cannot compare values of type DECIMAL(2,1) and type BIGNUM".
+      (Bignum, Float) => return (l, BCast(r, Bignum))
+      (Float, Bignum) => return (BCast(l, Bignum), r)
+      (Bignum, Double) => return (BCast(l, Double), r)
+      (Double, Bignum) => return (l, BCast(r, Double))
       _ => ()
+    }
+    // The pairs `comparison_common_type` names compare after casting BOTH sides to their common
+    // type: the DATE / TIMESTAMP family compares at the finer resolution, and a LIST pair whose
+    // element types differ compares at the common element type (text absorbs the other side).
+    // Structs are deliberately not handled here -- their exact widening has its own rule below.
+    match comparison_common_type(lt, rt) {
+      Some(common) => return (BCast(l, common), BCast(r, common))
+      None => ()
     }
   }
   // Two structs that differ only in a NULL field type compare after the narrower one adopts the
@@ -2920,7 +3349,13 @@ fn coerce_pair(
       } else if type_cast_is_exact(rt, lt) {
         return (l, BCast(r, lt))
       } else {
-        return (l, r)
+        // Two structs of DIFFERENT shape compare by casting both to the union of their fields,
+        // which is DuckDB's common type for the pair (see `struct_comparison_union`). A field
+        // pair with types that do not unify has no union, and the result type refuses it.
+        return match comparison_common_type(lt, rt) {
+          Some(common) => (BCast(l, common), BCast(r, common))
+          None => (l, r)
+        }
       }
     _ => ()
   }

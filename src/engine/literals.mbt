@@ -14,9 +14,12 @@ pub fn logical_type_from_keyword(word : String) -> LogicalType? {
     "utinyint" | "uint8" => Some(UTinyInt)
     "smallint" | "int2" => Some(SmallInt)
     "usmallint" | "uint16" => Some(USmallInt)
-    "integer" | "int" | "int4" | "signed" => Some(Integer)
+    // The width-numbered aliases DuckDB ships: INT32 is INTEGER and INT64 is BIGINT, while
+    // INT8/INT16/INT128 keep their own rows below (INT8 is BIGINT, not TINYINT -- that is
+    // INT1). Measured on 2.0.1: typeof(NULL::INT32) is INTEGER, typeof(NULL::INT64) is BIGINT.
+    "integer" | "int" | "int4" | "int32" | "signed" => Some(Integer)
     "uinteger" | "uint32" => Some(UInteger)
-    "bigint" | "int8" | "long" => Some(BigInt)
+    "bigint" | "int8" | "int64" | "long" => Some(BigInt)
     "ubigint" | "uint64" => Some(UBigInt)
     "hugeint" | "int16" | "int128" => Some(HugeInt)
     // UHUGEINT is a real unsigned 128-bit type in DuckDB (as is UBIGINT at 64 bits). Only
@@ -97,6 +100,41 @@ fn unimplemented_duckdb_type_name(word : String) -> String? {
 }
 
 ///|
+/// Whether `word` names a type DuckDB already has, so `CREATE TYPE <word> ...` is DuckDB's
+/// Catalog error "Type with name <word> already exists".
+///
+/// The list must cover every spelling the TYPE grammar resolves BEFORE a user type name: the
+/// keyword table above, the multi-word/composite forms (`DECIMAL`, `STRUCT`, `LIST`, ...), and
+/// the types this engine refuses by name. An alias created under one of them would be recorded in
+/// the catalog and then never resolvable, because the built-in spelling wins on every later parse
+/// -- a silent inconsistency rather than an error.
+fn is_duckdb_builtin_type_name(word : String) -> Bool {
+  if logical_type_from_keyword(word) is Some(_) {
+    return true
+  }
+  if unimplemented_duckdb_type_name(word) is Some(_) {
+    return true
+  }
+  match word.to_lower() {
+    "varchar"
+    | "char"
+    | "character"
+    | "national"
+    | "timestamp"
+    | "decimal"
+    | "numeric"
+    | "struct"
+    | "row"
+    | "map"
+    | "enum"
+    | "list"
+    | "array"
+    | "union" => true
+    _ => false
+  }
+}
+
+///|
 /// The largest magnitude a signed 128-bit integer can hold, per sign. HUGEINT is
 /// -2^127 .. 2^127-1, so the negative side has one more value than the positive side.
 let hugeint_max_magnitude : String = "170141183460469231731687303715884105727"
@@ -172,7 +210,10 @@ pub fn parse_numeric_literal(
     // A magnitude above DOUBLE's range is INFINITY, not an error: DuckDB answers `Infinity` for
     // `1e309` and for `1e1000`, and `typeof(1e1000)` is DOUBLE. `parse_double_text` applies that
     // rule; MoonBit's own parser raises, which used to turn a valid literal into a refusal.
-    match parse_double_text(text) {
+    // A leading-dot exponent literal (`.5e2`) is spelled with the zero DuckDB does not require;
+    // the numeric-value parser wants the zero even though the DECIMAL width must not count it.
+    let exponent_text = if text.has_prefix(".") { "0" + text } else { text }
+    match parse_double_text(exponent_text) {
       Some(value) => Ok((Scalar::Double(value), Double))
       None =>
         return Err(

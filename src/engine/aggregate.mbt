@@ -7,9 +7,11 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
     InSubquery(..) => false
-    // A lambda body is not the enclosing query's aggregate: it is evaluated once per list
-    // element, and the binder refuses an aggregate inside one by name.
-    Lambda(..) => false
+    ArraySubquery(..) => false
+    // A lambda body IS part of the enclosing query's scope: DuckDB computes an aggregate inside
+    // one from the enclosing GROUP (measured on 2.0.1: `list_transform([10], lambda x: sum(1) +
+    // x)` over a three-row table answers [13]), so the body is walked like any other expression.
+    Lambda(body~, ..) => contains_aggregate(body)
     Aggregate(..) => true
     ExportState(expr~) => contains_aggregate(expr)
     UnpackStar(..) => false
@@ -75,6 +77,61 @@ priv struct GroupOrder {
   columns : Array[Column]
   descending : Array[Bool]
   nulls_first : Array[Bool]
+}
+
+///|
+/// The frequency buckets MODE and ENTROPY share.
+///
+/// A bucket is one distinct NON-NULL value, keyed by the engine's canonical value text -- the
+/// same equality the GROUP BY and DISTINCT paths use. That keying is the rule both aggregates
+/// follow, measured on 2.0.0: every NaN is ONE bucket, `-0.0` shares 0.0's bucket, and NULL rows
+/// are not counted at all (an empty or all-NULL group has `total == 0`).
+///
+/// `keys` keeps the buckets in first-seen order so MODE's tie report and ENTROPY's summation are
+/// a function of the input rows rather than of a hash table's iteration order.
+priv struct FrequencyBuckets {
+  keys : Array[String]
+  counts : Map[String, Int32]
+  values : Map[String, Scalar]
+  total : Int32
+}
+
+///|
+/// Count the non-NULL values of `column` among `rows` into their frequency buckets. The counting
+/// rule lives on `frequency_buckets_of_values` so the LIST-level MODE and ENTROPY
+/// (`list_mode`/`list_entropy`) count one list with exactly the aggregate's equality rule.
+fn frequency_buckets(column : Column, rows : Array[Int32]) -> FrequencyBuckets {
+  let values : Array[Scalar] = []
+  for row in rows {
+    values.push(column.value_at(row))
+  }
+  frequency_buckets_of_values(values)
+}
+
+///|
+/// Count values into their frequency buckets, keyed by the canonical text.
+fn frequency_buckets_of_values(input : Array[Scalar]) -> FrequencyBuckets {
+  let counts : Map[String, Int32] = Map([])
+  let values : Map[String, Scalar] = Map([])
+  let keys : Array[String] = []
+  let mut total = 0
+  for value in input {
+    if value.is_null() {
+      continue
+    }
+    let key = value.to_canonical_string()
+    if !counts.contains(key) {
+      keys.push(key)
+      values[key] = value
+    }
+    let current = match counts.get(key) {
+      Some(seen) => seen
+      None => 0
+    }
+    counts[key] = current + 1
+    total = total + 1
+  }
+  { keys, counts, values, total, }
 }
 
 ///|
@@ -326,85 +383,58 @@ fn eval_aggregate(
     AggFunc::QuantileCont(percentile) =>
       match argument {
         None => Scalar::Null
-        Some(column) => {
-          // A DECIMAL argument keeps its own exact type, which is what DuckDB returns, so it is
-          // answered by the exact-quantile path rather than by the DOUBLE one below. The
-          // interpolation rule is the same one `approx_quantile` uses: an interpolated percentile
-          // that the DECIMAL cannot hold is refused instead of rounded.
-          if column.logical_type is Decimal(_, _) {
-            let collected : Array[Scalar] = []
-            for row in rows {
-              if column.validity.is_valid(row) {
-                let value = column.value_at(row)
-                if !value.is_null() {
-                  collected.push(value)
-                }
-              }
-            }
-            return if collected.is_empty() {
-              Scalar::Null
-            } else {
-              exact_quantile_scalar(
-                collected,
-                percentile,
-                column.logical_type,
-                call="quantile_cont",
-              )
-            }
+        Some(column) =>
+          match
+            quantile_cont_values(
+              column,
+              rows,
+              [percentile],
+              order,
+              call="quantile_cont",
+            ) {
+            None => Scalar::Null
+            Some(values) => values[0]
           }
-          // `quantile_cont` is declared to return DOUBLE, which is why the argument is converted to
-          // one. That is exact for FLOAT/DOUBLE and for integers up to 2^53; it cannot represent a
-          // DECIMAL(38,2), and collecting only the floating variants left
-          // `quantile_cont(decimal_col, 0.5)` returning NULL for a non-empty group -- a value that
-          // no computation produced, reported as an answer. The types this cannot convert exactly
-          // are refused by name instead; `approx_quantile` keeps the argument's exact type.
-          let convertible = match column.logical_type {
-            Null
-            | TinyInt
-            | SmallInt
-            | Integer
-            | BigInt
-            | HugeInt
-            | Float
-            | Double => true
-            _ => false
+      }
+    // The list form of `percentile_cont`: one interpolated percentile per fraction, in the
+    // order the fractions were written. Same order rule and same exactness as the scalar form;
+    // the group is sorted ONCE and every fraction interpolated from that one order.
+    AggFunc::QuantileContList(percentiles) =>
+      match argument {
+        None => Scalar::Null
+        Some(column) =>
+          match
+            quantile_cont_values(
+              column,
+              rows,
+              percentiles,
+              order,
+              call="quantile_cont",
+            ) {
+            None => Scalar::Null
+            Some(values) => Scalar::List(values)
           }
-          if !convertible {
-            raise EngineError::NotSupported(
-              feature="quantile_cont over " + column.logical_type.sql_name(),
-              detail="quantile_cont returns DOUBLE and does not convert this type to one; approx_quantile keeps the argument's exact type",
-            )
+      }
+    // `percentile_disc`: the value at the discrete rank `ceil(p * n) - 1` of the ordered group,
+    // at the argument's own type. See `AggFunc::QuantileDisc` in ast.mbt for the rule and how it
+    // was measured.
+    AggFunc::QuantileDisc(percentile) =>
+      match argument {
+        None => Scalar::Null
+        Some(column) =>
+          match quantile_disc_values(column, rows, [percentile], order) {
+            None => Scalar::Null
+            Some(values) => values[0]
           }
-          let collected : Array[Double] = []
-          for row in rows {
-            if column.validity.is_valid(row) {
-              match column.value_at(row) {
-                Double(v) => collected.push(v)
-                Int(v) => collected.push(v.to_double())
-                Float(v) => collected.push(v.to_double())
-                _ => ()
-              }
-            }
+      }
+    AggFunc::QuantileDiscList(percentiles) =>
+      match argument {
+        None => Scalar::Null
+        Some(column) =>
+          match quantile_disc_values(column, rows, percentiles, order) {
+            None => Scalar::Null
+            Some(values) => Scalar::List(values)
           }
-          let n = collected.length()
-          if n == 0 {
-            Scalar::Null
-          } else {
-            // Exact: sort the group, then interpolate between the two neighbouring values.
-            let sorted = collected.copy()
-            quick_sort(sorted, 0, n - 1)
-            let position = percentile * (n - 1).to_double()
-            let low = position.to_int()
-            if low >= n - 1 {
-              Scalar::Double(sorted[n - 1])
-            } else {
-              let fraction = position - low.to_double()
-              Scalar::Double(
-                sorted[low] + fraction * (sorted[low + 1] - sorted[low]),
-              )
-            }
-          }
-        }
       }
     AggFunc::ApproxQuantile(percentile) =>
       match argument {
@@ -1085,34 +1115,16 @@ fn eval_aggregate(
     AggFunc::Mode => {
       let column = argument.unwrap()
       let ordered = ordered_group_rows(rows, order)
-      let counts : Map[String, Int32] = Map([])
-      let values : Map[String, Scalar] = Map([])
-      let keys : Array[String] = []
-      for row in ordered {
-        let value = column.value_at(row)
-        if value.is_null() {
-          continue
-        }
-        let key = value.to_canonical_string()
-        if !counts.contains(key) {
-          keys.push(key)
-          values[key] = value
-        }
-        let current = match counts.get(key) {
-          Some(seen) => seen
-          None => 0
-        }
-        counts[key] = current + 1
-      }
-      if keys.is_empty() {
+      let buckets = frequency_buckets(column, ordered)
+      if buckets.keys.is_empty() {
         Scalar::Null
       } else {
         let mut best = 0
         let mut best_count = 0
         let mut tied = false
         let mut i = 0
-        while i < keys.length() {
-          let seen = counts.get(keys[i]).unwrap()
+        while i < buckets.keys.length() {
+          let seen = buckets.counts.get(buckets.keys[i]).unwrap()
           if seen > best_count {
             best = i
             best_count = seen
@@ -1128,7 +1140,37 @@ fn eval_aggregate(
             detail="DuckDB breaks the tie by its hash table's order, which is an artifact rather than a rule; this engine refuses instead of guessing",
           )
         }
-        values.get(keys[best]).unwrap()
+        buckets.values.get(buckets.keys[best]).unwrap()
+      }
+    }
+    // ENTROPY: the base-2 Shannon entropy of the group's value frequencies,
+    // `-sum(p * log2(p))` over `p = count / total`. The buckets are the SAME frequency stage
+    // MODE uses, so a value that MODE counts once (one NaN, one 0.0 for -0.0) is one bucket
+    // here too. Measured on 2.0.0: counts {3,2} answer 0.9709505944546686 and two distinct
+    // values answer 1.0 (base 2, not nats); an EMPTY or all-NULL group answers 0 rather than
+    // NULL, which is why `total == 0` is the 0.0 branch. The group's own ORDER BY cannot change
+    // the answer, so the rows are read in the order they arrived.
+    //
+    // The arithmetic is DuckDB's OWN arrangement of the identity, not the textbook
+    // `-sum(p * log2(p))`: it sums `p * log2(count)` per bucket and subtracts that from
+    // `log2(total)`. The two are equal in exact arithmetic and differ in the last bit, and the
+    // measured 2.0.0 answers follow THIS arrangement -- counts {2,1} are
+    // 0.91829583405448945 (the textbook arrangement gives ...56), while the textbook form only
+    // agrees for {3,2} by luck. The counts {5,3,2}, {3,3,1}, {6,5,4,3,2,1} and the single-bucket
+    // cases were measured too, and all follow the same rule.
+    AggFunc::Entropy => {
+      let column = argument.unwrap()
+      let buckets = frequency_buckets(column, rows)
+      if buckets.total == 0 {
+        Scalar::Double(0.0)
+      } else {
+        let total = buckets.total.to_double()
+        let mut weighted = 0.0
+        for key in buckets.keys {
+          let count = buckets.counts.get(key).unwrap().to_double()
+          weighted = weighted + count / total * @math.log2(count)
+        }
+        Scalar::Double(@math.log2(total) - weighted)
       }
     }
     // FSUM/FAVG: the Kahan-Babuska-Neumaier compensated sum, which is what DuckDB's `fsum`
@@ -1512,10 +1554,21 @@ fn eval_aggregate(
         column.logical_type == TimestampTz {
         return avg_temporal(column, rows)
       }
+      // AVG over TIME is DuckDB's DiscreteAverageOperation over microseconds of the day, and
+      // AVG over TIMETZ first normalises each WRITTEN time to UTC and averages those. Both keep
+      // the argument's type (measured: `typeof(avg(TIME))` is TIME and `typeof(avg(TIMETZ))` is
+      // TIME WITH TIME ZONE), so they cannot go through the DOUBLE path above. See
+      // `avg_time_of_day` and `avg_time_with_zone`.
+      if column.logical_type == Time {
+        return avg_time_of_day(column, rows)
+      }
+      if column.logical_type == TimeTz {
+        return avg_time_with_zone(column, rows)
+      }
       if is_temporal_type(column.logical_type) {
         raise EngineError::NotSupported(
           feature="AVG over " + column.logical_type.sql_name(),
-          detail="AVG over DATE, TIMESTAMP, TIMESTAMPTZ and INTERVAL is implemented; the other temporal units need their own conversion rule and are refused rather than computed in the wrong unit",
+          detail="AVG over DATE, TIMESTAMP, TIMESTAMPTZ, TIME, TIME WITH TIME ZONE and INTERVAL is implemented; the other temporal units need their own conversion rule and are refused rather than computed in the wrong unit",
         )
       }
       // Same rule as SUM: an ordered AVG accumulates in the requested order. DuckDB does too
@@ -2223,20 +2276,46 @@ fn build_groups(rel : Relation, keys : Array[Column]) -> Array[GroupState] {
 
 ///|
 /// Resolve GROUP BY expressions. P2 restricts them to plain column references.
+///
+/// The KEY a group is hashed and compared by is the expression's value under the collation that
+/// governs it: an explicit `COLLATE` on the key, or -- when the key names none -- the session's
+/// `default_collation`. Measured on 2.0.1: with `SET default_collation='nocase'`, GROUP BY over
+/// ('a'),('A'),('b') answers one 'a' group with 2 rows. The second returned value says whether
+/// the key was normalised, so the projection can answer the FIRST INPUT ROW's value rather than
+/// the folded key (which is what the oracle does: `SELECT s, count(*) ... GROUP BY s` over
+/// ('A'),('a') answers 'A', the first row's value).
 fn group_key_columns(
   rel : Relation,
   group_by : Array[Expr],
-) -> Array[Column] raise EngineError {
+) -> (Array[Column], Array[Bool]) raise EngineError {
   let keys : Array[Column] = []
+  let folded : Array[Bool] = []
   let schema : Schema = { names: rel.names, types: rel.types, origins: None, }
   for expr in group_by {
-    match expr {
-      // Bound once, so an unknown grouping column is a binder error here rather than during
-      // the hash build, and the name is not resolved again for every evaluation.
-      _ => keys.push(eval_bound(rel, bind_expr(schema, expr)))
+    let (key_expr, was_folded) = match collation_name_of(expr) {
+      // An explicit COLLATE on the key decides; the session default does not apply on top of it.
+      Some(name) => (apply_collation(expr, name), false)
+      None =>
+        match session_default_collation() {
+          Some(name) => {
+            let type_ = bind_expr(schema, expr).bound_type()
+            if type_ == Varchar {
+              (apply_collation(expr, name), true)
+            } else if type_contains_varchar(type_) {
+              raise nested_varchar_refusal("a GROUP BY key")
+            } else {
+              (expr, false)
+            }
+          }
+          None => (expr, false)
+        }
     }
+    // Bound once, so an unknown grouping column is a binder error here rather than during the
+    // hash build, and the name is not resolved again for every evaluation.
+    keys.push(eval_bound(rel, bind_expr(schema, key_expr)))
+    folded.push(was_folded)
   }
-  keys
+  (keys, folded)
 }
 
 ///|
@@ -2325,15 +2404,31 @@ fn aggregate_values_over_groups(
     let descending : Array[Bool] = []
     let nulls_first : Array[Bool] = []
     for key in order_by {
-      columns.push(
-        eval_bound(
-          rel,
-          bind_expr(
-            { names: rel.names, types: rel.types, origins: None, },
-            key.expr,
-          ),
-        ),
-      )
+      let schema : Schema = {
+        names: rel.names,
+        types: rel.types,
+        origins: None,
+      }
+      // An explicit COLLATE on the key decides the sort value; otherwise the session's
+      // default_collation normalises a plain VARCHAR key, exactly as the query-level ORDER BY
+      // does (measured on 2.0.1: `list(s ORDER BY s)` over ('a'),('A'),('b') under
+      // `default_collation='nocase'` answers [a, A, b], not the binary [A, a, b]).
+      let explicitly_collated = match collation_name_of(key.expr) {
+        Some(_) => true
+        None => false
+      }
+      let key_expr = if explicitly_collated {
+        collation_key_expr(key.expr)
+      } else {
+        key.expr
+      }
+      let bound = bind_expr(schema, key_expr)
+      let bound = if explicitly_collated {
+        bound
+      } else {
+        default_collation_bound(Some(key_expr), bound)
+      }
+      columns.push(eval_bound(rel, bound))
       descending.push(key.descending)
       // DuckDB's default, oracle-checked: NULLS LAST in both directions.
       nulls_first.push(
@@ -2553,9 +2648,12 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
-    // A lambda body is left untouched: lifting an aggregate out of it would hide the
-    // construct the binder refuses by name.
-    Lambda(..) => expr
+    ArraySubquery(..) => expr
+    // A lambda body's aggregate belongs to the enclosing group, like one anywhere else in a
+    // scalar expression: its result is lifted to a placeholder column the body then reads as a
+    // constant per element. The binder has already rejected an aggregate that names a lambda
+    // parameter (DuckDB: "aggregate functions cannot reference lambda parameters").
+    Lambda(params~, body~) => Lambda(params~, body=lift_aggregates(body, found))
     Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~) => {
       found.push({
         func,
@@ -2655,7 +2753,7 @@ pub fn execute_aggregate(
   items : Array[SelectItem],
   group_by : Array[Expr],
 ) -> Relation raise EngineError {
-  let keys = group_key_columns(rel, group_by)
+  let (keys, folded_keys) = group_key_columns(rel, group_by)
   let groups = if keys.length() == 0 {
     // `count(*)` needs the size, not the indices: listing 100 000 of them only to take the
     // length was the last remaining O(n) in the plan.
@@ -2706,27 +2804,49 @@ pub fn execute_aggregate(
             data.push(values)
           }
           Column(name=column_name, ..) => {
-            let mut matched : Column? = None
+            let mut matched : Int32? = None
             for i = 0; i < group_by.length(); i = i + 1 {
               match group_by[i] {
                 Column(name=key_name, ..) =>
                   if key_name.to_lower() == column_name.to_lower() {
-                    matched = Some(keys[i])
+                    matched = Some(i)
                   }
                 _ => ()
               }
             }
             match matched {
-              Some(column) => {
+              Some(index) => {
+                let i = index.to_int()
+                // Under a session default collation the key column holds the NORMALISED value,
+                // while the oracle projects the FIRST INPUT ROW's original value (measured:
+                // `SELECT s, count(*) ... GROUP BY s` over ('A'),('a') answers 'A'). Evaluating
+                // the written key expression over the input rows gives that original value.
                 let values : Array[Scalar] = []
-                for group in groups {
-                  values.push(column.value_at(group.first_row))
+                if folded_keys[i] {
+                  let original = eval_bound(
+                    rel,
+                    bind_expr(
+                      { names: rel.names, types: rel.types, origins: None, },
+                      group_by[i],
+                    ),
+                  )
+                  for group in groups {
+                    values.push(original.value_at(group.first_row))
+                  }
+                  names.push(name)
+                  types.push(original.logical_type)
+                  data.push(values)
+                } else {
+                  let column = keys[i]
+                  for group in groups {
+                    values.push(column.value_at(group.first_row))
+                  }
+                  // The item's OWN name: an alias must survive grouping, and an internal name
+                  // (the grouped stage of a window query) is what the window clause refers to.
+                  names.push(name)
+                  types.push(column.logical_type)
+                  data.push(values)
                 }
-                // The item's OWN name: an alias must survive grouping, and an internal name
-                // (the grouped stage of a window query) is what the window clause refers to.
-                names.push(name)
-                types.push(column.logical_type)
-                data.push(values)
               }
               None =>
                 raise EngineError::Binder(
@@ -2779,7 +2899,9 @@ pub fn execute_aggregate(
             let key_expr = apply_collation(inner, collation)
             let mut is_key = false
             for group in group_by {
-              if select_exprs_equivalent(key_expr, group) {
+              // The written group entry may still be the `COLLATE` node (this pass, not a
+              // caller, is what normalises group keys), so compare against its normalised form.
+              if select_exprs_equivalent(key_expr, collation_key_expr(group)) {
                 is_key = true
               }
             }
@@ -2896,7 +3018,23 @@ pub fn execute_aggregate(
                 let first = column.value_at(group.first_row)
                 let first_text = first.to_canonical_string()
                 for row in group.rows {
-                  if column.value_at(row).to_canonical_string() != first_text {
+                  let candidate = column.value_at(row)
+                  // A plain VARCHAR select expression under a session default collation is
+                  // constant when its NORMALISED text is: the group's rows differ only in a
+                  // way the collation calls equal, and DuckDB projects the first row's original
+                  // value (measured: `s || 'x'` over ('a'),('A') grouped under nocase answers
+                  // 'ax' with count 2).
+                  let same = match (first, candidate) {
+                    (Scalar::String(a_text), Scalar::String(b_text)) =>
+                      if column.logical_type == Varchar &&
+                        session_default_collation() is Some(_) {
+                        session_fold_text(a_text) == session_fold_text(b_text)
+                      } else {
+                        candidate.to_canonical_string() == first_text
+                      }
+                    _ => candidate.to_canonical_string() == first_text
+                  }
+                  if !same {
                     // A distinct message from the old blanket refusal, so a measurement can
                     // tell "still refused" from "accepted but not constant".
                     raise EngineError::Binder(
@@ -3291,6 +3429,121 @@ fn avg_temporal(
 }
 
 ///|
+/// DuckDB's integer average finalize: `q = trunc(sum / n)`, `r = sum % n` and
+/// `answer = q + (r > n / 2)`. The remainder carries the dividend's sign, so the round-up arm
+/// only applies to a non-negative sum; every caller here sums time-of-day counts, which are
+/// non-negative.
+///
+/// Shared by AVG over TIME and AVG over TIMETZ; `avg_temporal` spells the same arithmetic out
+/// inline because it also has to handle the two infinity sentinels.
+fn avg_count_rounded(total : @big.BigInt, count : Int64) -> Int64 {
+  let zero = @big.BigInt::from_int64(0L)
+  let negative_total = total.compare(zero) < 0
+  let magnitude = if negative_total { total.neg() } else { total }
+  let divisor = @big.BigInt::from_int64(count)
+  let quotient = magnitude.div(divisor)
+  let remainder = magnitude.mod(divisor)
+  let mut result = if negative_total { quotient.neg() } else { quotient }
+  if !negative_total &&
+    remainder.compare(@big.BigInt::from_int64(count / 2L)) > 0 {
+    result = result.add(@big.BigInt::from_int64(1L))
+  }
+  result.to_int64()
+}
+
+///|
+/// `AVG(time)`: the arithmetic mean of the microseconds since midnight, rounded by DuckDB's
+/// integer-average rule (see `avg_count_rounded`). The result is a TIME, not a DOUBLE.
+///
+/// Measured on 2.0.1: avg of (00:00:00.000000, 00:00:00.000000, 00:00:00.000002) is
+/// 00:00:00.000001 (sum 2, count 3: remainder 2 > 1 rounds up), while avg of
+/// (00:00:00.000001, 00:00:00.000002) is 00:00:00.000001 (sum 3, count 2: remainder 1 is not
+/// greater than 1). The values do not wrap at midnight during the average: avg of
+/// (23:59:59.999999, 23:59:59.999999, 00:00:00) is 15:59:59.999999.
+fn avg_time_of_day(
+  column : Column,
+  rows : Array[Int32],
+) -> Scalar raise EngineError {
+  let mut total = @big.BigInt::from_int64(0L)
+  let mut count = 0L
+  for row in rows {
+    match column.value_at(row) {
+      Null => ()
+      Temporal(kind=TimeMicros, value=micros, ..) => {
+        total = total.add(@big.BigInt::from_int64(micros))
+        count = count + 1L
+      }
+      _ =>
+        raise EngineError::Internal(
+          message="AVG over TIME read a value that is not a time",
+        )
+    }
+  }
+  if count == 0L {
+    return Scalar::Null
+  }
+  Scalar::Temporal(
+    kind=TimeMicros,
+    value=avg_count_rounded(total, count),
+    offset=0,
+  )
+}
+
+///|
+/// `AVG(timetz)`: first normalise every written (local time, offset) pair to a UTC
+/// time-of-day, then average those microseconds. The answer is a TIMETZ at offset +00, which is
+/// the written offset of a normalised value.
+///
+/// Measured: DuckDB 2.0.1's own `test_avg.test` inserts
+/// `00:00:00+1559, 00:00:00+1558, 02:30:00, 02:30:00+04, 02:30:00+04:30, 02:30:00+04:30:45,
+/// 16:15:03.123456, 02:30:00+1200, 02:30:00-1200, 24:00:00-1558, 24:00:00-1559` plus a NULL and
+/// expects `14:44:56.193041+00`. Subtracting each written offset from its local time (and
+/// wrapping into [00:00, 24:00) -- `00:00:00+1559` becomes 08:01 and `24:00:00-1559` becomes
+/// 15:59) sums to 584058.123456 seconds over 11 values, and the integer average of that is
+/// exactly 14:44:56.193041. The corpus value is authoritative: the local 2.0.0 binary renders
+/// unqualified TIMETZ through its +09 session zone, which is why its printed answer differs.
+///
+/// The result type is TIMETZ because DuckDB's AVG function set has a TIMETZ overload that
+/// returns TIMETZ; the offset of the answer is the normalised (UTC) offset, which is 0 here.
+fn avg_time_with_zone(
+  column : Column,
+  rows : Array[Int32],
+) -> Scalar raise EngineError {
+  let micros_per_second = 1000000L
+  let micros_per_day = micros_per_second * 86400L
+  let mut total = @big.BigInt::from_int64(0L)
+  let mut count = 0L
+  for row in rows {
+    match column.value_at(row) {
+      Null => ()
+      Temporal(kind=TimeTzMicros, value=local_value, offset~) => {
+        let utc = local_value - offset.to_int64() * micros_per_second
+        let remainder = utc % micros_per_day
+        let normalised = if remainder < 0L {
+          remainder + micros_per_day
+        } else {
+          remainder
+        }
+        total = total.add(@big.BigInt::from_int64(normalised))
+        count = count + 1L
+      }
+      _ =>
+        raise EngineError::Internal(
+          message="AVG over TIME WITH TIME ZONE read a value that is not a timetz",
+        )
+    }
+  }
+  if count == 0L {
+    return Scalar::Null
+  }
+  Scalar::Temporal(
+    kind=TimeTzMicros,
+    value=avg_count_rounded(total, count),
+    offset=0,
+  )
+}
+
+///|
 /// AVG over an Int32 column: one pass, no Scalar per row.
 fn avg_int32(
   values : FixedArray[Int32],
@@ -3415,6 +3668,194 @@ fn quick_sort(values : Array[Double], low : Int32, high : Int32) -> Unit {
 }
 
 ///|
+/// Whether the aggregate's own ORDER BY names a DESCENDING order.
+///
+/// The percentile family is measured in the direction the clause names: `quantile_cont` and
+/// `percentile_disc` over 0..100 at 0.25 answer 25.0 / 25 when ascending and 75.0 / 75 when the
+/// clause is DESC (measured on 2.0.1, and pinned by the corpus's "ORDER BY DESC" steps). A call
+/// without the clause has no order and is measured ascending. NULLS FIRST/LAST cannot change the
+/// answer: NULL values are not part of the quantile at all.
+fn aggregate_order_descending(order : GroupOrder?) -> Bool {
+  match order {
+    Some(spec) => spec.descending.length() > 0 && spec.descending[0]
+    None => false
+  }
+}
+
+///|
+/// The group's non-NULL values in the aggregate's own ORDER BY order, or `None` for an empty
+/// (or all-NULL) group.
+///
+/// One sort serves every fraction, which is why the percentile LIST forms share this helper with
+/// the scalar ones instead of re-sorting once per percentile.
+fn ordered_quantile_values(
+  column : Column,
+  rows : Array[Int32],
+  order : GroupOrder?,
+) -> Array[Scalar]? raise EngineError {
+  let collected : Array[Scalar] = []
+  for row in rows {
+    // A NULL cell's payload is unspecified, so its validity is checked before the value is read.
+    if column.validity.is_valid(row) {
+      let value = column.value_at(row)
+      if !value.is_null() {
+        collected.push(value)
+      }
+    }
+  }
+  if collected.is_empty() {
+    return None
+  }
+  let sorted = collected.copy()
+  scalar_sort(sorted)
+  if aggregate_order_descending(order) {
+    let reversed : Array[Scalar] = []
+    for i = sorted.length() - 1; i >= 0; i = i - 1 {
+      reversed.push(sorted[i])
+    }
+    Some(reversed)
+  } else {
+    Some(sorted)
+  }
+}
+
+///|
+/// The interpolating percentiles of `column` over `rows` in the aggregate's order, or `None` for
+/// an empty group.
+///
+/// This is the body `quantile_cont` and `percentile_cont`, scalar and list, share. A DECIMAL
+/// argument keeps its own exact type -- the exact-quantile path refuses a percentile the DECIMAL
+/// cannot hold rather than rounding it -- and every other convertible type is averaged in DOUBLE,
+/// which is what DuckDB declares for them. The types that cannot be converted exactly are refused
+/// by name: collecting only the floating variants once made `quantile_cont(decimal_col, 0.5)`
+/// return NULL for a non-empty group, a value no computation produced.
+fn quantile_cont_values(
+  column : Column,
+  rows : Array[Int32],
+  percentiles : Array[Double],
+  order : GroupOrder?,
+  call~ : String,
+) -> Array[Scalar]? raise EngineError {
+  let descending = aggregate_order_descending(order)
+  if column.logical_type is Decimal(_, _) {
+    let ordered = match ordered_quantile_values(column, rows, order) {
+      Some(values) => values
+      None => return None
+    }
+    let values : Array[Scalar] = []
+    for percentile in percentiles {
+      values.push(
+        exact_quantile_sorted(ordered, percentile, column.logical_type, call~),
+      )
+    }
+    return Some(values)
+  }
+  let convertible = match column.logical_type {
+    Null | TinyInt | SmallInt | Integer | BigInt | HugeInt | Float | Double =>
+      true
+    _ => false
+  }
+  if !convertible {
+    raise EngineError::NotSupported(
+      feature=call + " over " + column.logical_type.sql_name(),
+      detail=call +
+        " returns DOUBLE and does not convert this type to one; approx_quantile keeps the argument's exact type",
+    )
+  }
+  let collected : Array[Double] = []
+  for row in rows {
+    if column.validity.is_valid(row) {
+      match column.value_at(row) {
+        Double(v) => collected.push(v)
+        Int(v) => collected.push(v.to_double())
+        Float(v) => collected.push(v.to_double())
+        _ => ()
+      }
+    }
+  }
+  let n = collected.length()
+  if n == 0 {
+    return None
+  }
+  // Exact: sort the group, then interpolate between the two neighbouring values.
+  let sorted = collected.copy()
+  quick_sort(sorted, 0, n - 1)
+  let ordered = if descending {
+    // Descending order is the ascending order reversed; the interpolation rule is the same,
+    // applied to the order the clause names.
+    let reversed : Array[Double] = []
+    for i = n - 1; i >= 0; i = i - 1 {
+      reversed.push(sorted[i])
+    }
+    reversed
+  } else {
+    sorted
+  }
+  let values : Array[Scalar] = []
+  for percentile in percentiles {
+    let position = percentile * (n - 1).to_double()
+    let low = position.to_int()
+    if low >= n - 1 {
+      values.push(Scalar::Double(ordered[n - 1]))
+    } else {
+      let fraction = position - low.to_double()
+      values.push(
+        Scalar::Double(
+          ordered[low] + fraction * (ordered[low + 1] - ordered[low]),
+        ),
+      )
+    }
+  }
+  Some(values)
+}
+
+///|
+/// The discrete rank of `percentile` in a group of `n` values: `ceil(p * n) - 1`, clamped to the
+/// group's first and last positions.
+///
+/// Measured on DuckDB 2.0.0 for every `p` in 0.1..0.9 across n in 3..20, and pinned by the
+/// corpus's DESC boundary steps. The obvious alternative `floor(p * (n - 1))` is WRONG: for six
+/// values it answers 2800 at p = 0.5 where DuckDB answers 2900, and 2800 at p = 0.75 where DuckDB
+/// answers 2600.
+fn quantile_disc_index(percentile : Double, n : Int32) -> Int32 {
+  if n <= 0 {
+    return 0
+  }
+  let raw = (percentile * n.to_double()).ceil().to_int() - 1
+  if raw < 0 {
+    0
+  } else if raw >= n {
+    n - 1
+  } else {
+    raw
+  }
+}
+
+///|
+/// The discrete percentiles of `column` over `rows` in the aggregate's order, as the argument's
+/// own values, or `None` for an empty group.
+///
+/// Values are returned exactly as stored, so a BIGINT argument answers BIGINTs and a VARCHAR one
+/// answers strings, matching DuckDB's `percentile_disc` overloads.
+fn quantile_disc_values(
+  column : Column,
+  rows : Array[Int32],
+  percentiles : Array[Double],
+  order : GroupOrder?,
+) -> Array[Scalar]? raise EngineError {
+  let ordered = match ordered_quantile_values(column, rows, order) {
+    Some(values) => values
+    None => return None
+  }
+  let n = ordered.length()
+  let values : Array[Scalar] = []
+  for percentile in percentiles {
+    values.push(ordered[quantile_disc_index(percentile, n).to_int()])
+  }
+  Some(values)
+}
+
+///|
 /// The exact quantile of `values` at `percentile`, returned at the values' own type.
 ///
 /// Sort, then interpolate between the two neighbours, exactly as `quantile_cont` does. The
@@ -3430,10 +3871,23 @@ fn exact_quantile_scalar(
   percentile : Double,
   logical_type : LogicalType,
   call~ : String,
+  /// Whether the aggregate's own ORDER BY names a DESCENDING order, which reverses the
+  /// neighbours the interpolation runs between. `approx_quantile` never carries an order, so its
+  /// calls take the default.
+  descending~ : Bool = false,
 ) -> Scalar raise EngineError {
   let sorted = values.copy()
   scalar_sort(sorted)
-  exact_quantile_sorted(sorted, percentile, logical_type, call~)
+  let ordered = if descending {
+    let reversed : Array[Scalar] = []
+    for i = sorted.length() - 1; i >= 0; i = i - 1 {
+      reversed.push(sorted[i])
+    }
+    reversed
+  } else {
+    sorted
+  }
+  exact_quantile_sorted(ordered, percentile, logical_type, call~)
 }
 
 ///|

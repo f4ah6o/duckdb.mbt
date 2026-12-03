@@ -94,6 +94,44 @@ fn missing_scalar_feature(name : String) -> String {
 }
 
 ///|
+/// The error for a scalar call whose NAME the registry does not implement.
+///
+/// Two different facts hide behind one unknown name, and DuckDB reports them differently:
+///
+///   * the name IS a DuckDB function this engine has not implemented (measured on 2.0.1:
+///     `array_distance`, `uuid`, `variance`, and every other name in `duckdb_functions()`).
+///     DuckDB binds it; this engine has no rule for it, so it is refused BY NAME and the gap
+///     stays a visible task. Reporting it as a Catalog error would claim DuckDB has no such
+///     function, which is false, and would turn a missing implementation into a mistyped name.
+///   * the name is not a DuckDB function at all (measured on 2.0.1: `SELECT replacezxcv('a',
+///     'b')` is the Catalog error "Scalar Function with name replacezxcv does not exist").
+///     There is no missing capability to record here, and refusing it "by name" would make the
+///     refusal look implemented; DuckDB's Catalog rejection is the answer.
+///
+/// The distinction is measured from DuckDB's own catalog (see `duckdb_function_names.mbt`), not
+/// guessed from the shape of the name.
+///
+/// `supported_hint` is appended to the refusal's detail at the one call site that has always
+/// carried the "supported: ..." sentence; it is empty at the call site that does not.
+fn unknown_scalar_function_error(
+  name : String,
+  supported_hint : String,
+) -> EngineError {
+  if is_known_duckdb_function_name(name) {
+    EngineError::NotSupported(
+      feature=missing_scalar_feature(name),
+      detail=missing_scalar_detail(name) + supported_hint,
+    )
+  } else {
+    // Measured wording on 2.0.1: `Catalog Error: Scalar Function with name replacezxcv does not
+    // exist!` (the trailing suggestion is DuckDB's, not part of the message contract).
+    EngineError::Catalog(
+      message="Scalar Function with name " + name + " does not exist!",
+    )
+  }
+}
+
+///|
 /// Why a missing scalar function is refused, in the words that make the missing capability
 /// discoverable. The generic sentence only names the function; families whose blocker is not
 /// "write the function body" say what is actually absent.
@@ -439,6 +477,9 @@ fn scalar_type_for_call(
         // An ARRAY index is a 1-based element position like a LIST's: it keeps the same
         // integer-index rule below and answers the element type.
         Array(inner, _) => return inner
+        // A VARIANT has its OWN extraction overloads (`variant_extract`), with their own index
+        // type and constancy rules; see `variant_extract_call_type`.
+        Variant => return variant_extract_call_type(args[1])
         _ => ()
       }
       let index_is_integer = match arg_types[1] {
@@ -464,15 +505,6 @@ fn scalar_type_for_call(
       match arg_types[0] {
         List(inner) => inner
         Varchar | Null | Unknown => Varchar
-        // A VARIANT can hold a LIST and DuckDB extracts from it, answering a VARIANT. That rule
-        // is not a plain list rule: measured on 2.0.1, index 0 is a BINDER error for a variant
-        // array and a negative index an INVALID INPUT error, while a plain LIST answers NULL and
-        // counts from the end. Refused by name so it is not silently answered by the LIST rule.
-        Variant =>
-          raise EngineError::NotSupported(
-            feature="scalar function: list index over VARIANT",
-            detail="DuckDB extracts a LIST from a variant with variant-specific index errors (0 is a binder error, a negative index an invalid-input error); this engine does not implement that rule",
-          )
         other =>
           raise EngineError::NotSupported(
             feature="scalar function: list functions",
@@ -619,8 +651,23 @@ fn scalar_type_for_call(
     // `divide(x, y)` and `mod(x, y)`: truncating integer division and its remainder. On integer
     // arguments DuckDB answers the same type it does for `//` and `%` (divide(7,2) is 3, not
     // 3.5), and a zero divisor is an invalid-input error. This engine implements the signed
-    // integer forms; a floating or DECIMAL argument would need a different result rule, so it is
-    // refused by name instead of approximated.
+    // integer and floating forms plus the DECIMAL forms measured below; an unsigned-integer or
+    // other argument type is refused by name instead of approximated.
+    //
+    // The DECIMAL rule is measured on the local CLI (v2.0.0; the corpus step that needs it is
+    // `select mod(b, 2.1) from modme`, judged by the pinned 2.0.1 recording):
+    // - `mod` follows `%`'s DECIMAL width rule exactly -- the larger scale and the larger
+    //   integer-digit count, DOUBLE when that width would pass 38 digits. Measured:
+    //   mod(INTEGER, DECIMAL(2,1)) is DECIMAL(11,1), mod(BIGINT, DECIMAL(2,1)) is
+    //   DECIMAL(20,1), mod(DECIMAL(2,1), TINYINT) is DECIMAL(4,1), mod(INTEGER,
+    //   DECIMAL(10,5)) is DECIMAL(15,5) and mod(HUGEINT, DECIMAL(2,1)) is DOUBLE.
+    // - `divide` is TRUE division when a DECIMAL is involved: divide(7, 2.1) is 3.33... in
+    //   DOUBLE, not the truncating 3 the integer overload gives. Measured: divide(DECIMAL,
+    //   INTEGER) and divide(DECIMAL, DECIMAL) are DOUBLE; a FLOAT beside the DECIMAL keeps
+    //   FLOAT (divide(FLOAT, DECIMAL) is FLOAT), which `promote_numeric` already decides.
+    // A floating argument beside the DECIMAL keeps the ordinary DOUBLE/FLOAT promotion, which
+    // the same measurements confirm (mod(DOUBLE, DECIMAL) is DOUBLE, mod(FLOAT, DECIMAL) is
+    // FLOAT), so only the all-exact pair needs the decimal branch.
     "divide" | "mod" => {
       if arity != 2 {
         raise EngineError::Binder(
@@ -633,20 +680,29 @@ fn scalar_type_for_call(
       }
       for ty in arg_types {
         match ty {
-          TinyInt | SmallInt | Integer | BigInt | HugeInt | Null | Unknown => ()
+          TinyInt
+          | SmallInt
+          | Integer
+          | BigInt
+          | HugeInt
+          | Float
+          | Double
+          | Decimal(_, _)
+          | Null
+          | Unknown => ()
           UTinyInt | USmallInt | UInteger | UBigInt | UHugeInt =>
             raise EngineError::NotSupported(
               feature="scalar function: divide/mod over an unsigned integer",
               detail=name +
-                " is implemented for signed integer arguments; the unsigned promotion has no verified rule here",
+                " is implemented for signed integer and floating arguments; the unsigned promotion has no verified rule here",
             )
           _ =>
             raise EngineError::NotSupported(
               feature="scalar function: divide/mod over a non-integer",
               detail=name +
-                " is implemented for signed integer arguments; " +
+                " is implemented for signed integer and floating arguments; " +
                 ty.sql_name() +
-                " would need a floating or DECIMAL division rule",
+                " would need DuckDB's DECIMAL division rule",
             )
         }
       }
@@ -654,7 +710,27 @@ fn scalar_type_for_call(
         (Null | Unknown, Null | Unknown) => BigInt
         (Null | Unknown, other) => other
         (other, Null | Unknown) => other
-        _ => promote_numeric(arg_types[0], arg_types[1])
+        _ => {
+          let exact_decimal_pair = (match (arg_types[0], arg_types[1]) {
+              (Decimal(_, _), _) | (_, Decimal(_, _)) => true
+              _ => false
+            }) &&
+            !arg_types[0].is_floating() &&
+            !arg_types[1].is_floating()
+          if exact_decimal_pair {
+            if name == "mod" {
+              // The `%` DECIMAL rule, not a `mod`-specific one: measured equal on every pair
+              // above, including the 38-digit DOUBLE fallback.
+              decimal_arithmetic_type(Modulo, arg_types[0], arg_types[1])
+            } else {
+              // Measured: true division over a DECIMAL answers DOUBLE, while the integer
+              // overload above truncates.
+              Double
+            }
+          } else {
+            promote_numeric(arg_types[0], arg_types[1])
+          }
+        }
       }
     }
     // `cos(x)` is one template `(DOUBLE) -> DOUBLE`: DuckDB auto-casts every numeric argument
@@ -968,27 +1044,32 @@ fn scalar_type_for_call(
         ">" => BinaryOp::Gt
         _ => BinaryOp::GtEq
       }
-      // Two pairs the operator path refuses for a real, separately measured reason are kept
-      // REFUSED here rather than turned into a binder error: DuckDB answers a struct comparison
-      // across different arities (the corpus records {'a':1,'b':2} < {'a':1} as true, which is
-      // not the positional rule this engine implements) and a DATE/TIMESTAMP comparison. A
-      // binder error would turn those steps into mismatches instead of named gaps.
-      match (arg_types[0], arg_types[1]) {
-        (Struct(_), Struct(_)) =>
-          if arg_types[0] != arg_types[1] {
-            raise EngineError::NotSupported(
-              feature="comparison function call over STRUCTs of different arity",
-              detail="DuckDB's cross-arity struct order is not the positional rule this engine implements",
-            )
+      // A pair with no common comparison type stays a NAMED refusal here, as it was before the
+      // struct-union and DATE/TIMESTAMP rules existed. The two families that keep one are
+      // exactly the two the operator path cannot decide: two structs whose field types do not
+      // unify, and two temporal types outside the DATE / TIMESTAMP family this engine has
+      // measured (a TIME beside a DATE, a zone-aware type beside a local one).
+      match comparison_common_type(arg_types[0], arg_types[1]) {
+        Some(_) => ()
+        None =>
+          match (arg_types[0], arg_types[1]) {
+            (Struct(_), Struct(_)) =>
+              if arg_types[0] != arg_types[1] {
+                raise EngineError::NotSupported(
+                  feature="comparison function call over STRUCTs of different arity",
+                  detail="DuckDB's cross-arity struct order is not the positional rule this engine implements",
+                )
+              }
+            _ => ()
           }
-        _ => ()
       }
       if is_temporal_type(arg_types[0]) &&
         is_temporal_type(arg_types[1]) &&
-        arg_types[0] != arg_types[1] {
+        arg_types[0] != arg_types[1] &&
+        comparison_common_type(arg_types[0], arg_types[1]) is None {
         raise EngineError::NotSupported(
           feature="comparison function call over different temporal types",
-          detail="DuckDB casts one temporal type to the other here; this engine has no cross-temporal comparison rule",
+          detail="DuckDB casts one temporal type to the other here; this engine has no cross-temporal comparison rule for this pair",
         )
       }
       binary_result_type(op, arg_types[0], arg_types[1])
@@ -1016,7 +1097,13 @@ fn scalar_type_for_call(
             arg_types[1] is Array(_, _)
           ) &&
           comparable(arg_types[0], arg_types[1])
-        if !list_family {
+        // A pair with a common comparison type is compared after the same cast the `=`/`!=`
+        // spellings use (`comparison_common_type`): `"IS NOT DISTINCT FROM"([1], ['1'])` is
+        // true in DuckDB because the two lists compare as text, exactly as `"="([1], ['1'])`
+        // is. `is_distinct_call_value` performs the cast on the values.
+        let needs_cast = comparison_common_type(arg_types[0], arg_types[1])
+          is Some(_)
+        if !list_family && !needs_cast {
           let list_beside_non_list = match (arg_types[0], arg_types[1]) {
             (List(_), other) => !(other is List(_) || other is Array(_, _))
             (other, List(_)) => !(other is List(_) || other is Array(_, _))
@@ -1304,6 +1391,9 @@ fn scalar_type_for_call(
       list_search_result_type(name, arg_types, true)
     "list_position" | "array_position" =>
       list_search_result_type(name, arg_types, false)
+    // The MAP spelling of the same membership question; its rules live beside the list
+    // implementation in list_contains.mbt.
+    "map_contains" => map_contains_result_type(arg_types)
     // TRUNC over the integer and DECIMAL types: identity without a precision (DECIMAL still
     // drops its fraction, so its scale becomes 0), truncation toward zero at 10^-precision with
     // one. The FLOAT/DOUBLE forms are refused by name with the measured reason on
@@ -1432,6 +1522,15 @@ fn scalar_type_for_call(
             "'. You might need to add explicit type casts.",
         )
       }
+      // The SEPARATOR must be a constant expression (measured on 2.0.1: a VARCHAR column in that
+      // position is the Binder error `The "arg" argument in function "string_agg" must be a
+      // constant expression`, even when the list itself is NULL). DuckDB folds arithmetic, this
+      // binder does not, so only a literal (or a list of literals) counts as constant here.
+      if args[1].literal is None {
+        raise EngineError::Binder(
+          message="The \"arg\" argument in function \"string_agg\" must be a constant expression",
+        )
+      }
       match arg_types[0] {
         List(_) | Array(_, _) | Null | Unknown =>
           if varchar_argument(arg_types[1]) {
@@ -1493,7 +1592,11 @@ fn scalar_type_for_call(
       }
       match arg_types[0] {
         List(_) | Array(_, _) => {
-          if !integer_argument_type(arg_types[1]) {
+          // The size parameter is DECLARED UINT64 by the oracle (see `function_parameters.mbt`),
+          // so every type its implicit cast matrix converts to UINT64 is accepted here; the
+          // binder inserts the cast that produces the value. A type that cannot reach UINT64
+          // keeps this rejection, which the oracle also raises (as its own cast error).
+          if !accepted_by_declared_unsigned_size(arg_types[1]) {
             raise EngineError::Binder(
               message="No function matches the given name and argument types '" +
                 name +
@@ -1615,11 +1718,14 @@ fn scalar_type_for_call(
         // Two INTEGER arguments are a corpus/oracle divergence: the corpus step
         // `select nextafter(99, 1)` expects 99, while the pinned 2.0.1 oracle converts both to
         // DOUBLE and answers 98.99999999999999 (measured with CAST(... AS VARCHAR)). A correct
-        // value would be recorded as a mismatch, so the pair is refused by name; a NULL beside
-        // an integer still binds and answers NULL.
+        // value would be recorded as a mismatch, so that pair is refused by name. Every OTHER
+        // numeric pair (including an integer beside a floating value, measured:
+        // typeof(nextafter(1::INTEGER, 2.0::DOUBLE)) is DOUBLE) binds to DOUBLE, which is what
+        // lets the corpus's floating comparisons run.
         _ =>
           match (arg_types[0], arg_types[1]) {
             (Null | Unknown, _) | (_, Null | Unknown) => Double
+            (Float, _) | (_, Float) | (Double, _) | (_, Double) => Double
             _ =>
               raise EngineError::NotSupported(
                 feature="scalar function: nextafter over two integers",
@@ -2094,10 +2200,14 @@ fn scalar_type_for_call(
           message="No function matches the given name and argument types 'concat()'. You might need to add explicit type casts.",
         )
       }
+      // An ARRAY is the fixed-size spelling of a list and selects the same LIST overload:
+      // measured on 2.0.1, concat(NULL::INT[3], [1]) is [1] and typeof(concat(NULL::INT[3], NULL::INT[2]))
+      // is INTEGER[]. Treating an ARRAY as a scalar answered `concat('a', NULL::INT[3])` with
+      // 'a' where DuckDB rejects the pair as "Cannot concatenate types VARCHAR and INTEGER[3]".
       let mut has_list = false
       for ty in arg_types {
         match ty {
-          List(_) => has_list = true
+          List(_) | Array(_, _) => has_list = true
           _ => ()
         }
       }
@@ -2106,6 +2216,7 @@ fn scalar_type_for_call(
         for ty in arg_types {
           match ty {
             List(element) => elements.push(element)
+            Array(element, _) => elements.push(element)
             Null => ()
             _ =>
               raise EngineError::Binder(
@@ -2234,6 +2345,48 @@ fn scalar_type_for_call(
       }
       Varchar
     }
+    // LIST_MODE and LIST_ENTROPY are the LIST-level forms of the MODE and ENTROPY aggregates.
+    // Measured on the local CLI (v2.0.0; the corpus step is mode_rewrite.test, judged by the
+    // pinned 2.0.1 recording):
+    // - list_mode answers the most frequent non-NULL element in the ELEMENT's own type, ties
+    //   keep the first occurrence, and an empty/all-NULL/NULL list answers NULL;
+    // - list_entropy answers DOUBLE, 0.0 for an empty or all-NULL list and NULL for a NULL list.
+    // A non-LIST argument is DuckDB's Binder error (its overload takes LIST), while an ARRAY is
+    // accepted through the same implicit ARRAY-to-LIST cast list_unique uses. The value rules
+    // are on list_mode_value/list_entropy_value.
+    "list_mode" | "list_entropy" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)': " +
+            name +
+            " takes exactly one LIST argument",
+        )
+      }
+      match arg_types[0] {
+        List(inner) | Array(inner, _) =>
+          if name == "list_mode" {
+            inner
+          } else {
+            Double
+          }
+        Null | Unknown =>
+          if name == "list_mode" {
+            LogicalType::Null
+          } else {
+            Double
+          }
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(" +
+              other.sql_name() +
+              ")'. You might need to add explicit type casts.",
+          )
+      }
+    }
     // LIST_UNIQUE (alias ARRAY_UNIQUE) takes one LIST and answers the number of distinct
     // non-NULL elements as UBIGINT (oracle: `typeof(list_unique([1.0, 1.0]))` is UBIGINT). A
     // NULL argument is the untyped NULL list, not a wrong type.
@@ -2266,6 +2419,28 @@ fn scalar_type_for_call(
               ")': " +
               other.sql_name() +
               " is not a LIST",
+          )
+      }
+    }
+    // LIST_DISTINCT takes one LIST or ARRAY and answers a LIST of the same element type.
+    // Measured on 2.0.1: typeof(list_distinct([1,2]::INT[2])) is INTEGER[], a NULL ELEMENT is
+    // DROPPED rather than kept once (`list_distinct([1, NULL])` is [1]), and an untyped NULL
+    // argument answers the NULL type.
+    "list_distinct" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'list_distinct(...)': list_distinct takes exactly one LIST argument",
+        )
+      }
+      match arg_types[0] {
+        List(inner) => List(inner)
+        Array(inner, _) => List(inner)
+        Null | Unknown => Null
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'list_distinct(" +
+              other.sql_name() +
+              ")'. You might need to add explicit type casts.",
           )
       }
     }
@@ -2394,18 +2569,26 @@ fn scalar_type_for_call(
           detail=name + " takes exactly two arguments: LIST, LIST",
         )
       }
-      match (arg_types[0], arg_types[1]) {
-        (Null | Unknown, _) | (_, Null | Unknown) => Null
-        (List(inner), List(Boolean)) | (List(inner), List(Null)) => List(inner)
-        (List(_), other) =>
-          raise EngineError::NotSupported(
-            feature="scalar function: list functions",
-            detail=name +
-              " takes a BOOLEAN mask; " +
-              other.sql_name() +
-              " is not one",
-          )
-        (other, _) =>
+      // A fixed-size ARRAY is the LIST family's other spelling: DuckDB casts it to a LIST for
+      // this call and reports a LIST result (measured on 2.0.1: typeof(list_where([1,2,3]::INT[3],
+      // [true,false,true]::BOOLEAN[3])) is INTEGER[]), so the element type is what the result
+      // keeps and the size plays no part in the answer.
+      match arg_types[0] {
+        Null | Unknown => Null
+        List(inner) | Array(inner, _) =>
+          match arg_types[1] {
+            Null | Unknown => Null
+            List(Boolean) | Array(Boolean, _) | List(Null) => List(inner)
+            other =>
+              raise EngineError::NotSupported(
+                feature="scalar function: list functions",
+                detail=name +
+                  " takes a BOOLEAN mask; " +
+                  other.sql_name() +
+                  " is not one",
+              )
+          }
+        other =>
           raise EngineError::NotSupported(
             feature="scalar function: list functions",
             detail=name +
@@ -2695,6 +2878,62 @@ fn scalar_type_for_call(
           message="No function matches the given name and argument types 'make_timestamp': 2.0.1 has a one-argument and a six-argument form",
         )
       }
+    // MAKE_TIMESTAMP_NS(nanos BIGINT) -> TIMESTAMP_NS. Measured on 2.0.1: the argument is
+    // implicitly cast from every integer width up to UINTEGER, while HUGEINT, UHUGEINT and
+    // UBIGINT have no implicit cast to BIGINT and are the binder error DuckDB raises.
+    "make_timestamp_ns" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'make_timestamp_ns(...)': it takes exactly one BIGINT argument",
+        )
+      }
+      match arg_types[0] {
+        TinyInt
+        | UTinyInt
+        | SmallInt
+        | USmallInt
+        | Integer
+        | UInteger
+        | BigInt
+        | Null
+        | Unknown => TimestampNs
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'make_timestamp_ns(" +
+              other.sql_name() +
+              ")': " +
+              other.sql_name() +
+              " is not implicitly cast to BIGINT",
+          )
+      }
+    }
+    // EPOCH_NS is BIGINT and has an overload per temporal type. TIMESTAMP and TIMESTAMP_NS are
+    // implemented (the units are exact); the other temporal kinds keep a named refusal rather
+    // than being answered in the wrong unit. A non-temporal argument is DuckDB's own binder
+    // error: there is no VARCHAR/DOUBLE overload.
+    "epoch_ns" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'epoch_ns(...)': it takes exactly one temporal argument",
+        )
+      }
+      match arg_types[0] {
+        Timestamp | TimestampNs | Null | Unknown => BigInt
+        other =>
+          if is_temporal_type(other) {
+            raise EngineError::NotSupported(
+              feature="epoch_ns over " + other.sql_name(),
+              detail="epoch_ns is implemented for TIMESTAMP and TIMESTAMP_NS; the other temporal kinds have their own unit convention and are refused rather than answered in the wrong unit",
+            )
+          } else {
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types 'epoch_ns(" +
+                other.sql_name() +
+                ")'.",
+            )
+          }
+      }
+    }
     // TRY_STRPTIME is TIMESTAMP-valued and needs a VARCHAR text plus a CONSTANT VARCHAR format;
     // 2.0.1 raises a Binder error for a non-constant format and for a wrong argument type.
     "try_strptime" => {
@@ -3161,10 +3400,8 @@ fn scalar_type_for_call(
       }
     }
     other =>
-      raise EngineError::NotSupported(
-        feature=missing_scalar_feature(other),
-        detail=missing_scalar_detail(other) +
-          "; supported: upper, lower, length, abs, coalesce",
+      raise unknown_scalar_function_error(
+        other, "; supported: upper, lower, length, abs, coalesce",
       )
   }
 }
@@ -3381,9 +3618,14 @@ fn array_length_apply(
               if dim == 1L {
                 Scalar::Int(values.length().to_int64())
               } else {
-                raise EngineError::NotSupported(
-                  feature="array_length of a list dimension other than 1",
-                  detail="DuckDB 2.0.1 raises its own not-implemented error here, on a rectangular and a ragged list alike; only dimension 1 has a value to return",
+                // DuckDB rejects this call itself, with "array_length for lists with
+                // dimensions other than 1 not implemented". It is an InvalidInput rejection
+                // rather than a NotSupported refusal: the engine HAS judged the statement and
+                // knows there is no value to answer, which is exactly what the oracle says.
+                // (A fixed-size ARRAY takes the range-check path above instead, because DuckDB
+                // answers "array_length dimension 'n' out of range" for it.)
+                raise EngineError::InvalidInput(
+                  message="array_length for lists with dimensions other than 1 not implemented",
                 )
               }
           }
@@ -3439,6 +3681,60 @@ fn numeric_to_double(value : Scalar) -> Double? {
       Some(unscaled.to_double() / divisor)
     }
     _ => None
+  }
+}
+
+///|
+/// The two `IS [NOT] DISTINCT FROM` argument VALUES after the pair's comparison cast.
+///
+/// The operator's binder path casts its operands with `coerce_pair`; this function spelling
+/// evaluates values, so it applies `comparison_common_type` itself. A pair with no common type is
+/// returned as written -- the type rule has already decided whether the pair is allowed.
+fn is_distinct_operands(
+  args : Array[Scalar],
+  arg_types : Array[LogicalType],
+) -> (Scalar, Scalar) raise EngineError {
+  if args.length() != 2 || arg_types.length() != 2 {
+    return (args[0], args[1])
+  }
+  match comparison_common_type(arg_types[0], arg_types[1]) {
+    Some(common) =>
+      (
+        cast_scalar(args[0], arg_types[0], common),
+        cast_scalar(args[1], arg_types[1], common),
+      )
+    None => (args[0], args[1])
+  }
+}
+
+///|
+/// Evaluate one quoted-function comparison, casting the operands the way the infix operator does.
+///
+/// The infix spelling is cast at BIND time by `coerce_pair`; `"="(a, b)` evaluates VALUES and has
+/// no bound expressions to rewrite, so the same `comparison_common_type` rule is applied to the
+/// values here. Without it a pair like a DATE and a TIMESTAMP would compare two different stored
+/// payloads -- a value no rule produced -- and a pair of structs with different shapes would
+/// compare positionally instead of by field name.
+///
+/// A pair with no common type is compared as written: the type rule has already decided that the
+/// pair is comparable without a cast (the alternative is a Binder error or a named refusal).
+fn comparison_call_value(
+  op : BinaryOp,
+  args : Array[Scalar],
+  arg_types : Array[LogicalType],
+) -> Scalar raise EngineError {
+  if args.length() != 2 || arg_types.length() != 2 {
+    return eval_binary_scalar(op, args[0], args[1], Boolean)
+  }
+  match comparison_common_type(arg_types[0], arg_types[1]) {
+    Some(common) =>
+      eval_binary_scalar(
+        op,
+        cast_scalar(args[0], arg_types[0], common),
+        cast_scalar(args[1], arg_types[1], common),
+        Boolean,
+      )
+    None => eval_binary_scalar(op, args[0], args[1], Boolean)
   }
 }
 
@@ -3863,19 +4159,22 @@ fn scalar_apply_typed(
     "subtract" => eval_binary_scalar(Subtract, args[0], args[1], result_type)
     "multiply" => eval_binary_scalar(Multiply, args[0], args[1], result_type)
     // Comparison functions: the operator evaluator, so NULL propagation and the exact nested
-    // rules are shared with the infix spelling.
-    "=" | "==" => eval_binary_scalar(BinaryOp::Eq, args[0], args[1], Boolean)
-    "!=" | "<>" =>
-      eval_binary_scalar(BinaryOp::NotEq, args[0], args[1], Boolean)
-    "<" => eval_binary_scalar(BinaryOp::Lt, args[0], args[1], Boolean)
-    "<=" => eval_binary_scalar(BinaryOp::LtEq, args[0], args[1], Boolean)
-    ">" => eval_binary_scalar(BinaryOp::Gt, args[0], args[1], Boolean)
-    ">=" => eval_binary_scalar(BinaryOp::GtEq, args[0], args[1], Boolean)
+    // rules are shared with the infix spelling. The infix spelling is CAST at bind time
+    // (`coerce_pair`); this one evaluates VALUES, so it performs the same cast here from the
+    // bound argument types -- otherwise `"<="(DATE '...', TIMESTAMP '...')` would compare a DATE
+    // payload with a TIMESTAMP payload and answer a value no rule produced.
+    "=" | "==" => comparison_call_value(BinaryOp::Eq, args, arg_types)
+    "!=" | "<>" => comparison_call_value(BinaryOp::NotEq, args, arg_types)
+    "<" => comparison_call_value(BinaryOp::Lt, args, arg_types)
+    "<=" => comparison_call_value(BinaryOp::LtEq, args, arg_types)
+    ">" => comparison_call_value(BinaryOp::Gt, args, arg_types)
+    ">=" => comparison_call_value(BinaryOp::GtEq, args, arg_types)
     // IS [NOT] DISTINCT FROM is NULL-safe: two NULLs are not distinct, exactly one NULL is.
     "is distinct from" | "is not distinct from" => {
       let negated = name.to_lower() == "is not distinct from"
-      let a = args[0]
-      let b = args[1]
+      // The same value coercion the comparison operators use: a pair with a common type is
+      // cast first, so a list pair with different element types compares as text here too.
+      let (a, b) = is_distinct_operands(args, arg_types)
       let distinct = match (a, b) {
         (Null, Null) => false
         (Null, _) | (_, Null) => true
@@ -3920,6 +4219,7 @@ fn scalar_apply_typed(
       list_search_apply(true, args, arg_types)
     "list_position" | "array_position" =>
       list_search_apply(false, args, arg_types)
+    "map_contains" => map_contains_apply(args, arg_types)
     // TRUNC: the one-argument integer form is the identity, the two-argument form truncates
     // toward zero at 10^-precision. Both keep the argument's type.
     "trunc" =>
@@ -4007,6 +4307,9 @@ fn scalar_apply_typed(
     "jaccard" => jaccard_value(args)
     "bar" => bar_value(args)
     "list_unique" | "array_unique" => list_unique_value(args)
+    "list_distinct" => list_distinct_value(args)
+    "list_mode" => list_mode_value(args)
+    "list_entropy" => list_entropy_value(args)
     "lpad" => pad_value(name, args, true)
     "rpad" => pad_value(name, args, false)
     "concat_ws" => {
@@ -4260,6 +4563,41 @@ fn scalar_apply_typed(
     "get_bit" => bit_get(args[0], args[1])
     "xor" => xor_scalar(args[0], args[1], result_type)
     "make_timestamp" => make_timestamp_value(args)
+    "make_timestamp_ns" =>
+      // The binder restricted the argument to the integer widths that implicitly cast to
+      // BIGINT, so a NULL or an integer payload is the only shape here.
+      match args[0] {
+        Null => Scalar::Null
+        Int(nanos) =>
+          Scalar::Temporal(kind=TimestampNanoseconds, value=nanos, offset=0)
+        _ =>
+          raise EngineError::Internal(
+            message="make_timestamp_ns received a value that is not an integer",
+          )
+      }
+    "epoch_ns" =>
+      // Measured on 2.0.1: a TIMESTAMP contributes micros * 1000 nanoseconds, a TIMESTAMP_NS
+      // contributes its stored count exactly, and an infinite value of either family answers
+      // NULL (there is no nanosecond count for infinity).
+      match args[0] {
+        Null => Scalar::Null
+        Timestamp(micros) =>
+          if micros == temporal_infinity || micros == temporal_neg_infinity {
+            Scalar::Null
+          } else {
+            Scalar::Int(epoch_nanos_from_micros(micros))
+          }
+        Temporal(kind=TimestampNanoseconds, value=nanos, ..) =>
+          if nanos == temporal_infinity || nanos == temporal_neg_infinity {
+            Scalar::Null
+          } else {
+            Scalar::Int(nanos)
+          }
+        _ =>
+          raise EngineError::Internal(
+            message="epoch_ns received a value that is not a timestamp",
+          )
+      }
     "try_strptime" => try_strptime_value(args)
     "strip_accents" => strip_accents_value(args)
     "nfc_normalize" => nfc_normalize_value(args)
@@ -4302,11 +4640,7 @@ fn scalar_apply_typed(
     }
     "switch" => switch_value(args)
     "list_aggr" => list_aggr_value(args)
-    other =>
-      raise EngineError::NotSupported(
-        feature=missing_scalar_feature(other),
-        detail=missing_scalar_detail(other),
-      )
+    other => raise unknown_scalar_function_error(other, "")
   }
 }
 
@@ -4343,8 +4677,110 @@ fn array_extract_apply(args : Array[Scalar]) -> Scalar raise EngineError {
         values[position.to_int()]
       }
     }
+    // `variant[index]` on a VARIANT: DuckDB's variant_extract(VARIANT, UINTEGER). The index
+    // rules (constant-only, 1-based, no negatives) are enforced at bind time by
+    // variant_extract_call_type, so a value reaching here is a legal 1..UINT32_MAX position.
+    // Measured on 2.0.1: a position past the end answers NULL, and a variant that does NOT hold
+    // an ARRAY answers NULL for every index -- it is not an error.
+    (Variant(inner), Int(index)) => variant_element_at(inner, index)
     _ => Scalar::Null
   }
+}
+
+///|
+/// The element a VARIANT array holds at `index`, already re-boxed as a VARIANT.
+///
+/// Only an ARRAY payload is indexable: measured on 2.0.1, `(1::VARIANT)[1]`, `('abc'::VARIANT)[1]`
+/// and `({'a':1}::VARIANT)[1]` are all NULL.
+fn variant_element_at(inner : Scalar, index : Int64) -> Scalar {
+  match inner {
+    List(values) => {
+      let position = index - 1L
+      if position < 0L || position >= values.length().to_int64() {
+        Scalar::Null
+      } else {
+        Scalar::Variant(values[position.to_int()])
+      }
+    }
+    _ => Scalar::Null
+  }
+}
+
+///|
+/// The result type of `variant_extract(VARIANT, index)`, with DuckDB's index rules.
+///
+/// Oracle-measured on 2.0.1:
+///   * the only integer overload is `variant_extract(VARIANT, UINTEGER) -> VARIANT`, so the
+///     result is a VARIANT (`typeof(([10,20,30]::VARIANT)[1])` is `VARIANT`);
+///   * the index must be a CONSTANT: a UINTEGER column is a Binder error ("The \"index\"
+///     argument in function \"variant_extract\" must be a constant expression");
+///   * a bare integer LITERAL is narrowed to UINTEGER whatever its own width, so `[1]`,
+///     `[2147483648]` and `[4294967295]` all bind, while a typed INTEGER/BIGINT EXPRESSION has
+///     no matching overload (`1 + 0`, `1::INTEGER` and `1::BIGINT` are Binder errors);
+///   * a constant 0 is a Binder error whatever the variant holds at run time, and a negative or
+///     above-UINTEGER constant is an Invalid Input cast error.
+///
+/// The field overload `variant_extract(VARIANT, VARCHAR)` (`(v)['a']`) is NOT implemented: it is
+/// a separate rule with its own constancy requirement, so the shape is named instead of being
+/// answered by the element rule.
+fn variant_extract_call_type(
+  arg : ScalarCallArg,
+) -> LogicalType raise EngineError {
+  match arg.type_ {
+    Null | Unknown => Variant
+    Varchar =>
+      raise EngineError::NotSupported(
+        feature="scalar function: variant_extract with a field name",
+        detail="DuckDB's variant_extract(VARIANT, VARCHAR) reads a FIELD and requires that field to be a constant; this engine implements only the integer element form",
+      )
+    // The index must be a bind-time literal, which is the one form of constant this binder can
+    // read (`literal`). A UINTEGER column has a value only at run time, so it is refused with
+    // DuckDB's own wording.
+    UInteger | UTinyInt | USmallInt =>
+      match arg.literal {
+        Some(_) => Variant
+        None =>
+          raise EngineError::Binder(
+            message="The \"index\" argument in function \"variant_extract\" must be a constant expression",
+          )
+      }
+    // A bare integer literal arrives as INTEGER or BIGINT depending on its width; DuckDB
+    // narrows any of them to UINTEGER. An expression of the same type has no overload.
+    Integer | BigInt =>
+      match arg.literal {
+        Some(Int(value)) => {
+          if value == 0L {
+            raise EngineError::Binder(
+              message="Extracting index 0 from VARIANT(ARRAY) is invalid, indexes are 1-based",
+            )
+          }
+          if value < 0L || value > 4294967295L {
+            raise EngineError::InvalidInput(
+              message="Failed to cast value: Type " +
+                (if arg.type_ == BigInt { "INT64" } else { "INT32" }) +
+                " with value " +
+                value.to_string() +
+                " can't be cast because the value is out of range for the destination type UINT32",
+            )
+          }
+          Variant
+        }
+        _ =>
+          raise EngineError::Binder(
+            message=variant_extract_no_overload(arg.type_),
+          )
+      }
+    other =>
+      raise EngineError::Binder(message=variant_extract_no_overload(other))
+  }
+}
+
+///|
+/// DuckDB's no-overload binder message for one `variant_extract(VARIANT, <type>)` call.
+fn variant_extract_no_overload(t : LogicalType) -> String {
+  "No function matches the given name and argument types 'variant_extract(VARIANT, " +
+  t.sql_name() +
+  ")'. You might need to add explicit type casts."
 }
 
 ///|
@@ -4978,6 +5414,14 @@ fn vector_function_apply(
 /// of being refused, which is what makes `LIST_VALUE([1], [NULL])` INTEGER[][]. A pair with no
 /// common type is refused by name: DuckDB coerces (e.g. INTEGER and DECIMAL), and this engine
 /// would rather say so than silently store a value under a type it does not have.
+///
+/// The two refusal categories are kept apart. An element pair INSIDE a LIST, ARRAY or STRUCT is
+/// TYPED on both sides, so an incompatible pair is DuckDB's own Binder error "Cannot deduce
+/// template type 'T'" (measured: list_value over INTEGER[] and VARCHAR[]). A TOP-LEVEL pair may
+/// involve an untyped string literal, which DuckDB casts to the other argument's type
+/// (measured: list_value('1', 2) is [1, 2]), and this binder does not keep that untyped-ness
+/// here, so the pair stays a by-name refusal rather than being called a Binder error the oracle
+/// would not raise.
 fn list_value_element_type(
   types : Array[LogicalType],
 ) -> LogicalType raise EngineError {
@@ -4992,6 +5436,7 @@ fn list_value_element_type(
 fn unify_list_value_element(
   left : LogicalType,
   right : LogicalType,
+  nested~ : Bool = false,
 ) -> LogicalType raise EngineError {
   if left == LogicalType::Null {
     return right
@@ -5004,7 +5449,9 @@ fn unify_list_value_element(
   }
   match (left, right) {
     (List(left_inner), List(right_inner)) =>
-      LogicalType::List(unify_list_value_element(left_inner, right_inner))
+      LogicalType::List(
+        unify_list_value_element(left_inner, right_inner, nested=true),
+      )
     // Two ARRAYs need the same SIZE and a common element type; the size mismatch is the oracle's
     // Conversion error, and a non-numeric element mismatch is its Binder error "Cannot deduce
     // template type" (measured: list_value over INTEGER[2], VARCHAR[2], DOUBLE[2]).
@@ -5027,15 +5474,69 @@ fn unify_list_value_element(
       } else {
         raise EngineError::Binder(message="Cannot deduce template type")
       }
-    _ =>
+    // Two STRUCTs unify field by field (measured: STRUCT(a INTEGER, b VARCHAR) beside
+    // STRUCT(a "NULL", b VARCHAR) is STRUCT(a INTEGER, b VARCHAR), which is the corpus's
+    // list_value_structs step). The field NAMES must line up: DuckDB merges differently named
+    // structs into the union of their fields and this engine does not model that merge, so the
+    // pair is refused rather than given a guessed type.
+    (Struct(left_fields), Struct(right_fields)) => {
+      // Different field names are DuckDB's union-of-fields merge, which this engine does not
+      // model; refusing by name is honest, while a same-named field pair with incompatible
+      // types is the oracle's own Binder error.
+      if left_fields.length() != right_fields.length() {
+        raise EngineError::NotSupported(
+          feature="scalar function: list functions",
+          detail="LIST_VALUE over structs with different field sets needs DuckDB's field merge and this engine does not model it",
+        )
+      }
+      let unified : Array[StructField] = []
+      for i = 0; i < left_fields.length(); i = i + 1 {
+        if left_fields[i].name != right_fields[i].name {
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail="LIST_VALUE over structs with different field sets needs DuckDB's field merge and this engine does not model it",
+          )
+        }
+        unified.push({
+          name: left_fields[i].name,
+          type_: unify_list_value_element(
+            left_fields[i].type_,
+            right_fields[i].type_,
+            nested=true,
+          ),
+        })
+      }
+      LogicalType::Struct(unified)
+    }
+    // DuckDB's template deduction coerces numeric pairs, but its DECIMAL width rule (measured:
+    // INTEGER beside DECIMAL(2,1) is DECIMAL(11,1), SMALLINT is DECIMAL(6,1), BIGINT is
+    // DECIMAL(20,1)) is not implemented here, so a DECIMAL pair is refused by name rather than
+    // given a narrower type that would still hold the same value under the wrong name.
+    (Decimal(_, _), _) | (_, Decimal(_, _)) =>
       raise EngineError::NotSupported(
         feature="scalar function: list functions",
-        detail="LIST_VALUE arguments must share one element type; DuckDB coerces " +
+        detail="LIST_VALUE over " +
           left.sql_name() +
           " and " +
           right.sql_name() +
-          " to a common type and this engine refuses rather than coerce",
+          " needs DuckDB's DECIMAL template width rule, which this engine does not model",
       )
+    // Every remaining numeric pair is an exact widening this engine already performs
+    // (measured: list_value(1::INTEGER, 2::BIGINT) is BIGINT[] and list_value(1::FLOAT,
+    // 2::INTEGER) is FLOAT[]). A typed non-numeric pair is the oracle's Binder error
+    // "Cannot deduce template type 'T'" (measured: INTEGER[] beside VARCHAR[] and
+    // VARCHAR beside INTEGER).
+    _ =>
+      if left.is_numeric() && right.is_numeric() {
+        promote_numeric(left, right)
+      } else if nested {
+        raise EngineError::Binder(message="Cannot deduce template type")
+      } else {
+        raise EngineError::NotSupported(
+          feature="scalar function: list functions",
+          detail="LIST_VALUE arguments must share one common type; DuckDB casts an untyped string literal to the other argument's type and this engine does not keep that distinction here",
+        )
+      }
   }
 }
 
@@ -5385,6 +5886,48 @@ fn divide_mod_apply(
 ) -> Scalar raise EngineError {
   if args[0].is_null() || args[1].is_null() {
     return Scalar::Null
+  }
+  // The floating form is fmod-like for `mod` and an ordinary division for `divide`. Measured on
+  // 2.0.1: `mod(1.0, 0.0)` is NaN while `divide(1.0, 0)` raises the division-by-zero error, and
+  // the result keeps FLOAT when both operands are FLOAT.
+  if result_type == LogicalType::Double || result_type == LogicalType::Float {
+    let x = match numeric_to_double(args[0]) {
+      Some(value) => value
+      None =>
+        raise EngineError::Internal(
+          message="divide/mod was bound with a non-numeric argument",
+        )
+    }
+    let y = match numeric_to_double(args[1]) {
+      Some(value) => value
+      None =>
+        raise EngineError::Internal(
+          message="divide/mod was bound with a non-numeric argument",
+        )
+    }
+    if !modulo && y == 0.0 {
+      if division_by_zero_raises() {
+        raise EngineError::InvalidInput(
+          message="Division by zero in expression divide",
+        )
+      }
+      return Scalar::Null
+    }
+    let value = if modulo { double_modulo(x, y) } else { x / y }
+    return if result_type == LogicalType::Float {
+      Scalar::Float(Float::from_double(value))
+    } else {
+      Scalar::Double(value)
+    }
+  }
+  // The DECIMAL `mod`: the result type is the `%` width/scale rule, and the VALUE is the exact
+  // integer remainder of the two operands rescaled to that shared scale -- the same arithmetic
+  // `%` runs, so `-7.5 % 2` is -1.5 and a zero divisor is DuckDB's division-by-zero error (or
+  // NULL when the setting turns that off), exactly like the integer arm below.
+  match result_type {
+    Decimal(width, scale) =>
+      return eval_arith_decimal(Modulo, args[0], args[1], width, scale)
+    _ => ()
   }
   let left = match integer_operand(args[0]) {
     Some(value) => value

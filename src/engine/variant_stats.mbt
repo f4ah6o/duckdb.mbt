@@ -225,23 +225,7 @@ fn ordered_child_stats_fields(
 }
 
 ///|
-/// The statistics field list of a set of VARCHAR values.
-///
-/// Oracle-pinned: `has_unicode` is always reported; the bounds and the two string lengths are
-/// reported only when at least one non-NULL string exists; a set with no non-NULL string reports
-/// a zero maximum length and a zero total length instead. String lengths are UTF-8 BYTE lengths,
-/// not code points -- DuckDB answers `max_string_length` 6 for `'hello'` with an accented e.
-///
-/// A non-ASCII string is REFUSED rather than answered. DuckDB's VARIANT display escapes a
-/// non-ASCII byte as `\xNN` (measured: STATS('héllo') prints `'h\xC3\xA9llo'`), while this
-/// engine's variant renderer prints the string bare -- the same text DuckDB prints for a
-/// user-built VARIANT struct, but not the text STATS produces. The statistics themselves would
-/// be right and the ANSWER would not, so the shape is named instead of approximated.
-///
-/// `has_non_ascii` lives here, not in pattern_match.mbt: ILIKE no longer has an ASCII-only
-/// fold to guard (case-agent replaced it with the measured Unicode simple-case table), so the
-/// only remaining caller is this refusal. Keeping the predicate next to its one caller says
-/// that; the STATS refusal is about VARIANT RENDERING, not about case at all.
+/// Whether a string holds a non-ASCII code point -- STATS' `has_unicode` flag.
 fn has_non_ascii(chars : Array[Char]) -> Bool {
   for c in chars {
     if c.to_int() > 127 {
@@ -252,18 +236,65 @@ fn has_non_ascii(chars : Array[Char]) -> Bool {
 }
 
 ///|
+/// The text DuckDB stores for one VARCHAR statistic bound: every byte outside printable ASCII,
+/// plus `"` (0x22), `'` (0x27) and `\` (0x5C), written as `\xNN` with UPPER-case hex digits.
+///
+/// Oracle-checked byte by byte over every code point below 0x80 plus a few multi-byte ones.
+/// Multi-byte code points escape per UTF-8 BYTE, so `'ü'` is `\xC3\xBC` and never `\xFC`.
+fn stat_string_bound(text : String) -> String {
+  let builder = StringBuilder()
+  for c in text.to_array() {
+    let code = c.to_int()
+    let bytes : Array[Int32] = []
+    if code < 0x80 {
+      bytes.push(code)
+    } else if code < 0x800 {
+      bytes.push(0xC0 | (code >> 6))
+      bytes.push(0x80 | (code & 0x3F))
+    } else if code < 0x10000 {
+      bytes.push(0xE0 | (code >> 12))
+      bytes.push(0x80 | ((code >> 6) & 0x3F))
+      bytes.push(0x80 | (code & 0x3F))
+    } else {
+      bytes.push(0xF0 | (code >> 18))
+      bytes.push(0x80 | ((code >> 12) & 0x3F))
+      bytes.push(0x80 | ((code >> 6) & 0x3F))
+      bytes.push(0x80 | (code & 0x3F))
+    }
+    for byte in bytes {
+      if byte >= 0x20 &&
+        byte <= 0x7E &&
+        byte != 0x22 &&
+        byte != 0x27 &&
+        byte != 0x5C {
+        builder.write_char(byte.unsafe_to_char())
+      } else {
+        builder.write_view("\\x")
+        builder.write_char(blob_hex_digit(byte / 16))
+        builder.write_char(blob_hex_digit(byte % 16))
+      }
+    }
+  }
+  builder.to_string()
+}
+
+///|
+/// The statistics field list of a set of VARCHAR values.
+///
+/// Oracle-pinned: `has_unicode` is always reported; the bounds and the two string lengths are
+/// reported only when at least one non-NULL string exists; a set with no non-NULL string reports
+/// a zero maximum length and a zero total length instead. String lengths are UTF-8 BYTE lengths,
+/// not code points -- DuckDB answers `max_string_length` 9 for `'1234567ü'`.
+///
+/// The BOUND TEXT is stored ESCAPED, not raw: measured on 2.0.1, `STATS('1234567ü')` stores
+/// `1234567\xC3\xBC`, so `.min` and `.max` print the escapes. The escaping is byte-wise and
+/// covers everything printable ASCII excludes plus `"`, `'` and `\` (measured: `STATS('a"b')`
+/// stores `a\x22b`, `STATS('a\b')` stores `a\x5Cb`, `STATS(E'a\tb')` stores `a\x09b`). Ordering
+/// still runs on the RAW strings, which is why the escape happens after the min/max choice.
 fn string_stats_fields(
   strings : Array[String],
   has_null : Bool,
-) -> Array[(String, Scalar)] raise EngineError {
-  for text in strings {
-    if has_non_ascii(text.to_array()) {
-      raise EngineError::NotSupported(
-        feature="scalar function: STATS over a non-ASCII string",
-        detail="DuckDB renders a VARIANT's non-ASCII string bound with \\xNN byte escapes and this engine's variant renderer prints the string bare, so the answer's text would differ from the oracle",
-      )
-    }
-  }
+) -> Array[(String, Scalar)] {
   let fields : Array[(String, Scalar)] = [
     ("has_no_null", Scalar::Bool(strings.length() > 0)),
     ("has_null", Scalar::Bool(has_null)),
@@ -298,9 +329,9 @@ fn string_stats_fields(
         max_length = length
       }
     }
-    fields.push(("max", Scalar::String(max_string)))
+    fields.push(("max", Scalar::String(stat_string_bound(max_string))))
     fields.push(("max_string_length", stat_count(max_length.to_int64())))
-    fields.push(("min", Scalar::String(min_string)))
+    fields.push(("min", Scalar::String(stat_string_bound(min_string))))
     fields.push(("min_string_length", stat_count(min_length.to_int64())))
   } else {
     fields.push(("max_string_length", stat_count(0L)))

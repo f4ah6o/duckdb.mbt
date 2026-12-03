@@ -27,11 +27,11 @@ pub fn binary_result_type(
         _ => ()
       }
   }
-  // INTERVAL has ADD, SUBTRACT and the six comparisons. Its arithmetic is FIELDWISE (months,
-  // days and microseconds never renormalise into each other), and it combines with DATE,
-  // TIMESTAMP, TIME and TIMETZ, each measured on 2.0.1. Every other operator over an interval has
-  // no overload here; multiplication and division are real DuckDB features, so they are refused
-  // by name rather than reported as a type error.
+  // INTERVAL has ADD, SUBTRACT, MULTIPLY by an integer, DIVIDE by a number and the six
+  // comparisons. Its addition and subtraction are FIELDWISE (months, days and microseconds never
+  // renormalise into each other), and it combines with DATE, TIMESTAMP, TIME and TIMETZ, each
+  // measured on 2.0.1. Every other operator over an interval has no overload here; the ones that
+  // are real DuckDB features are refused by name rather than reported as a type error.
   if left == Interval || right == Interval {
     match op {
       Eq | NotEq | Lt | LtEq | Gt | GtEq =>
@@ -63,10 +63,35 @@ pub fn binary_result_type(
               detail="interval * integer multiplies each field independently; DuckDB's interval * DOUBLE carries a field's fraction into the next field, which this engine does not implement",
             )
         }
+      Divide =>
+        // DuckDB's ONLY division overload over an interval is INTERVAL / DOUBLE: every numeric
+        // right operand is cast to DOUBLE and an untyped NULL is that cast's NULL (measured on
+        // 2.0.1: INTEGER, BIGINT, HUGEINT, DECIMAL, FLOAT and DOUBLE divisors all answer
+        // INTERVAL). INTERVAL / INTERVAL, INTEGER / INTERVAL and INTERVAL / BOOLEAN have no
+        // overload and are DuckDB binder errors.
+        return match (left, right) {
+          (Interval, Null) => LogicalType::Interval
+          (Interval, other) if interval_division_divisor(other) =>
+            LogicalType::Interval
+          (Interval, Varchar) =>
+            // DuckDB casts a VARCHAR divisor to DOUBLE, which is why the string literal
+            // INTERVAL '1 day' / '2' works there. This engine has no implicit VARCHAR-to-number
+            // cast in arithmetic (`7 / '2'` is refused too), so the real feature is refused by
+            // name instead of being reported as a DuckDB binder error.
+            raise EngineError::NotSupported(
+              feature="INTERVAL division by VARCHAR",
+              detail="DuckDB casts the VARCHAR divisor to DOUBLE, and this engine does not implicitly cast VARCHAR to a number in arithmetic",
+            )
+          (_, _) => interval_arithmetic_refusal(left, right)
+        }
+      IntDivide | Modulo =>
+        // Measured on 2.0.1: DuckDB has no INTERVAL overload for these operators, so the pair is
+        // a binder error rather than a missing feature.
+        return interval_arithmetic_refusal(left, right)
       _ =>
         raise EngineError::NotSupported(
           feature="INTERVAL arithmetic and comparison",
-          detail="addition, subtraction and comparison over intervals are implemented; multiplication, division and the remaining operators are not",
+          detail="addition, subtraction, comparison, multiplication and division over intervals are implemented; the remaining operators are not",
         )
     }
   }
@@ -130,14 +155,34 @@ pub fn binary_result_type(
             if list_elements_comparable(left_inner, right_inner) {
               Boolean
             } else {
-              raise EngineError::NotSupported(
-                feature="comparison over LISTs of different element types",
-                detail="elements are " +
-                  left_inner.sql_name() +
-                  " and " +
-                  right_inner.sql_name() +
-                  "; DuckDB orders same-family elements and, for equality only, compares the rendered lists, which is not implemented",
-              )
+              // A VARCHAR element absorbs the other side for EQUALITY only: DuckDB compares
+              // the two lists as TEXT (`"="(['a'], [1])` is false, `"="([1], ['1'])` is true,
+              // `"="([1], ['01'])` is false), while ORDERING such a pair is its Binder rejection
+              // ("Cannot compare values of type INTEGER[] and type VARCHAR[] - an explicit
+              // cast is required", measured on 2.0.1). `coerce_pair` performs the cast.
+              match list_text_comparison_element(left_inner, right_inner) {
+                Some(_) =>
+                  match op {
+                    Eq | NotEq => Boolean
+                    _ =>
+                      raise EngineError::Binder(
+                        message="Cannot compare values of type " +
+                          left.sql_name() +
+                          " and type " +
+                          right.sql_name() +
+                          " - an explicit cast is required",
+                      )
+                  }
+                None =>
+                  raise EngineError::NotSupported(
+                    feature="comparison over LISTs of different element types",
+                    detail="elements are " +
+                      left_inner.sql_name() +
+                      " and " +
+                      right_inner.sql_name() +
+                      "; DuckDB orders same-family elements and, for equality only, compares the rendered lists, which is not implemented",
+                  )
+              }
             }
           (List(_), Null) | (Null, List(_)) =>
             // An untyped NULL beside a LIST is SQL's ordinary NULL comparison: DuckDB answers
@@ -398,6 +443,19 @@ fn interval_comparison_operand(type_ : LogicalType) -> Bool {
 }
 
 ///|
+/// Whether a type can be the divisor of `INTERVAL / x`.
+///
+/// DuckDB's only overload is `INTERVAL / DOUBLE`, and its binder casts every numeric operand to
+/// DOUBLE (measured on 2.0.1). BOOLEAN and INTERVAL are not numeric and have no overload;
+/// VARCHAR is handled separately because a string LITERAL is castable there.
+fn interval_division_divisor(type_ : LogicalType) -> Bool {
+  match type_ {
+    Bignum => true
+    _ => type_.is_numeric()
+  }
+}
+
+///|
 /// Result type of INTERVAL addition and subtraction, for the operand types DuckDB accepts.
 ///
 /// `DATE` becomes `TIMESTAMP` (oracle: typeof(DATE '2024-01-01' + INTERVAL 1 DAY) is TIMESTAMP),
@@ -575,13 +633,185 @@ fn integer_literal_is_integer(expr : Expr) -> Bool {
 }
 
 ///|
+/// The STRUCT type two structs of DIFFERENT shape are compared AS: the union of their fields, by
+/// NAME, with the left operand's fields first.
+///
+/// DuckDB compares two structs by casting both to a common struct type (measured on 2.0.1): a
+/// field only one side has becomes NULL on the other, a field pair keeps its type when the two
+/// agree, and the compared order is the LEFT operand's field order followed by the names only the
+/// right operand has. That order is observable -- `{a:0,b:9} < {b:5,a:1}` is true because `a` is
+/// the first compared field, and it would be false under the right operand's order.
+///
+/// `None` means the pair has no common type this engine can name. A field pair with DIFFERENT
+/// types is such a pair: DuckDB widens those (numeric promotion, VARCHAR absorption), and each of
+/// those widening rules would need its own measurement before it could be asserted, so the pair
+/// keeps its named refusal instead.
+fn struct_comparison_union(
+  left : Array[StructField],
+  right : Array[StructField],
+) -> LogicalType? {
+  let fields : Array[StructField] = []
+  for field in left {
+    let partner = find_struct_field(right, field.name)
+    let type_ = match partner {
+      // A name-matched pair of the SAME type needs no cast, so the field keeps its type. (The
+      // common-type rule below answers `None` for an equal pair: no cast means no new type.)
+      Some(other) =>
+        if field.type_ == other.type_ {
+          field.type_
+        } else {
+          match comparison_common_type(field.type_, other.type_) {
+            Some(common) => common
+            None => return None
+          }
+        }
+      None => field.type_
+    }
+    fields.push({ name: field.name, type_, })
+  }
+  for field in right {
+    match find_struct_field(left, field.name) {
+      Some(_) => ()
+      None => fields.push(field)
+    }
+  }
+  Some(LogicalType::Struct(fields))
+}
+
+///|
+/// One struct field by name, matched case-insensitively like DuckDB's by-name field pairing.
+fn find_struct_field(
+  fields : Array[StructField],
+  name : String,
+) -> StructField? {
+  let lower = name.to_lower()
+  for field in fields {
+    if field.name.to_lower() == lower {
+      return Some(field)
+    }
+  }
+  None
+}
+
+///|
+/// Whether a type has a defined rendering as VARCHAR, and therefore participates in DuckDB's
+/// VARCHAR-absorbs-the-other-side rule for LISTs of different element types.
+///
+/// The nested types are excluded on purpose: DuckDB renders a struct or a list to text as well,
+/// but neither rule has been measured here, so a nested element beside a VARCHAR keeps the named
+/// refusal instead of a guessed text comparison.
+fn text_renders(value_type : LogicalType) -> Bool {
+  match value_type {
+    Varchar
+    | Boolean
+    | TinyInt
+    | SmallInt
+    | Integer
+    | BigInt
+    | UTinyInt
+    | USmallInt
+    | UInteger
+    | UBigInt
+    | HugeInt
+    | UHugeInt
+    | Bignum
+    | Float
+    | Double
+    | Decimal(_, _)
+    | Date
+    | Timestamp
+    | TimestampS
+    | TimestampMs
+    | TimestampNs
+    | TimestampTz
+    | TimestampTzNs
+    | Time
+    | TimeNs
+    | TimeTz
+    | Interval
+    | Uuid
+    | Blob
+    | Bit
+    | Enum(_)
+    | Null => true
+    _ => false
+  }
+}
+
+///|
+/// The type two LISTs with DIFFERENT element types are compared AS under EQUALITY, following
+/// DuckDB's rule that a VARCHAR element absorbs the other side.
+///
+/// Measured on 2.0.1: `"="(['a'], [1])` is false (the lists compare as TEXT, so 'a' is not '1'),
+/// `"="([1], ['1'])` is true, and `"="([1], ['01'])` is false -- a numeric comparison would have
+/// answered that last one true. ORDERING such a pair is a Binder error in DuckDB ("Cannot compare
+/// values of type INTEGER[] and type VARCHAR[] - an explicit cast is required"), which is why this
+/// rule is consulted for equality only.
+fn list_text_comparison_element(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType? {
+  if left == Varchar && text_renders(right) {
+    Some(Varchar)
+  } else if right == Varchar && text_renders(left) {
+    Some(Varchar)
+  } else {
+    None
+  }
+}
+
+///|
+/// The type two operands of a comparison are coerced to when their written types differ, or
+/// `None` when this engine has no rule for the pair.
+///
+/// This is the one place the comparison's coercion is decided, so the infix operator
+/// (`coerce_pair`), the quoted-function spelling (`"="(a, b)`, which evaluates VALUES and has no
+/// bound expressions to cast) and a LIST's element rule cannot disagree about what a pair means.
+///
+/// The rules, each measured on 2.0.1:
+/// - two STRUCTs of different shape cast to the union of their fields (see
+///   `struct_comparison_union`);
+/// - two temporal types cast to the FINER resolution (see `temporal_comparison_type`);
+/// - two LISTs whose element types differ cast to the list of their elements' common type, which
+///   is the VARCHAR rule above for a text pair;
+/// - anything else has no common type here.
+fn comparison_common_type(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType? {
+  if left == right {
+    return None
+  }
+  match (left, right) {
+    (Struct(left_fields), Struct(right_fields)) =>
+      struct_comparison_union(left_fields, right_fields)
+    (List(left_inner), List(right_inner)) =>
+      match comparison_common_type(left_inner, right_inner) {
+        Some(common) => Some(LogicalType::List(common))
+        None =>
+          match list_text_comparison_element(left_inner, right_inner) {
+            Some(common) => Some(LogicalType::List(common))
+            None => None
+          }
+      }
+    _ => temporal_comparison_type(left, right)
+  }
+}
+
+///|
 /// Whether two types may be compared directly.
 
 ///|
-/// Whether a type may stand beside a BIGNUM in a comparison: another BIGNUM or any integer type.
-/// Both sides are then exact integers, so the comparison needs no rounding rule.
+/// Whether a type may stand beside a BIGNUM in a comparison.
+///
+/// Another BIGNUM or any integer type: both sides are exact integers, so the comparison needs no
+/// rounding rule. A FLOAT or DOUBLE partner is comparable too, through DuckDB's implicit casts,
+/// which are DIRECTIONAL and therefore decided by `coerce_pair` (a FLOAT becomes a BIGNUM, a
+/// DOUBLE makes the BIGNUM a DOUBLE). A DECIMAL, text or temporal partner stays a rejection:
+/// measured on 2.0.1, `1.5::DECIMAL(2,1) < 1::BIGNUM` is the Binder error "Cannot compare values
+/// of type DECIMAL(2,1) and type BIGNUM - an explicit cast is required".
 fn bignum_comparable(type_ : LogicalType) -> Bool {
-  type_ == Bignum || type_.is_integer()
+  type_ == Bignum || type_.is_integer() || type_.is_floating()
 }
 
 ///|
@@ -666,7 +896,9 @@ fn comparable_non_list(left : LogicalType, right : LogicalType) -> Bool {
   } else if left == Bignum || right == Bignum {
     // BIGNUM compares exactly with another BIGNUM or with any integer type: both sides are exact
     // integers, so the comparison is a BigInt comparison with no floating point in the path. A
-    // comparison against a floating or text value is refused rather than approximated.
+    // FLOAT or DOUBLE partner is comparable through DuckDB's implicit casts (see
+    // `bignum_comparable` and `coerce_pair`); a text, DECIMAL or temporal partner is refused
+    // rather than approximated.
     bignum_comparable(left) && bignum_comparable(right)
   } else if left == Varchar && right == Varchar {
     true
@@ -709,19 +941,28 @@ fn comparable_non_list(left : LogicalType, right : LogicalType) -> Bool {
     true
   } else if left is Struct(_) && right is Struct(_) {
     // DuckDB compares structs field by field. This engine does that for two structs of the same
-    // shape, and for the exact widening VALUES unification produces (a NULL field type beside
-    // the concrete one), which changes no value. A pair whose field NAMES differ is refused by
-    // name: DuckDB breaks a tie between equal field values by comparing the field names, and
-    // that ordering has not been verified here.
-    type_cast_is_exact(left, right) || type_cast_is_exact(right, left)
+    // shape, for the exact widening VALUES unification produces (a NULL field type beside the
+    // concrete one), which changes no value, and for two structs of DIFFERENT shape after both
+    // are cast to the union of their fields (see `struct_comparison_union`, which is also what
+    // `coerce_pair` casts to). A field pair whose TYPES differ is still refused: DuckDB widens
+    // those with rules this engine has not measured.
+    match (left, right) {
+      (Struct(left_fields), Struct(right_fields)) =>
+        type_cast_is_exact(left, right) ||
+        type_cast_is_exact(right, left) ||
+        struct_comparison_union(left_fields, right_fields) is Some(_)
+      _ => false
+    }
   } else if left is Struct(_) || right is Struct(_) {
     false
-  } else if is_temporal_type(left) && left == right {
+  } else if is_temporal_type(left) && is_temporal_type(right) {
     // Two values of the SAME temporal type compare exactly: the stored unit is the order for an
-    // instant, and TIMETZ's (time, offset) order is the one DuckDB uses. Two DIFFERENT temporal
-    // types still fall through to `false`, because DuckDB would coerce them and this engine has
-    // no coercion rule for that family.
-    true
+    // instant, and TIMETZ's (time, offset) order is the one DuckDB uses. Two DIFFERENT types
+    // compare after a cast to the finer resolution, for the DATE / TIMESTAMP family this engine
+    // has measured (`temporal_comparison_type`); a pair outside that family -- TIME beside a
+    // DATE, a zone-aware type beside a local one -- falls through to `false`, because DuckDB
+    // either coerces it with a rule this engine has not measured or rejects it.
+    left == right || temporal_comparison_type(left, right) is Some(_)
   } else {
     left == Null || right == Null
   }
@@ -983,6 +1224,15 @@ fn eval_arith_scalar(
         return Scalar::Interval(
           interval_multiply(value, interval_multiplier(other)),
         )
+      } else if op == Divide {
+        // interval / <numeric> is DuckDB's `interval * (1 / divisor)` cascade (measured on
+        // 2.0.1). A zero divisor is the session's decision, taken before any value is computed:
+        // an error by default and NULL under `error_on_division_by_zero=false`.
+        let divisor = interval_division_divisor_value(other)
+        if divisor == 0.0 {
+          return zero_divisor_scalar()
+        }
+        return Scalar::Interval(interval_divide(value, divisor))
       }
     (other, Interval(value)) =>
       if op == Multiply {
@@ -1059,23 +1309,7 @@ fn eval_arith_scalar(
       // (HUGEINT beside UHUGEINT) and for every BIGNUM pair; DuckDB then performs ordinary
       // division, so `10::BIGNUM // 3::BIGNUM` is 3.3333333333333335 (measured on 2.0.1).
       IntDivide => a / b
-      Modulo => {
-        // DuckDB's `%` over DOUBLE is IEEE `fmod`, and fmod keeps the DIVIDEND's sign when
-        // the remainder is zero: `(-1.0) % 1.0` is `-0.0`, not `0.0` (measured on 2.0.1, where
-        // the text is "-0.0" and the value still compares equal to zero). Computing
-        // `a - trunc(a/b) * b` loses that sign because the subtraction of two equal values is
-        // +0.0 in round-to-nearest, so the zero case is restored from the dividend.
-        let remainder = a - (a / b).trunc() * b
-        if remainder == 0.0 {
-          if a < 0.0 || (a == 0.0 && 1.0 / a < 0.0) {
-            -0.0
-          } else {
-            0.0
-          }
-        } else {
-          remainder
-        }
-      }
+      Modulo => double_modulo(a, b)
       _ =>
         raise EngineError::Internal(message="unreachable arithmetic operator")
     }
@@ -1265,6 +1499,12 @@ pub fn infer_expr_type(
         feature="unresolved IN subquery",
         detail="x IN (SELECT ...) must be folded into a membership test before binding; reaching this layer with one means that pass did not run on this route",
       )
+    // The same rule for `ARRAY(SELECT ...)`: the resolver folds it into a LIST literal.
+    ArraySubquery(..) =>
+      raise EngineError::NotSupported(
+        feature="unresolved ARRAY subquery",
+        detail="ARRAY(SELECT ...) must be folded into a LIST before binding; reaching this layer with one means that pass did not run on this route",
+      )
     UnpackStar(..) =>
       raise EngineError::Binder(
         message="*COLUMNS not allowed at the root level, use COLUMNS instead",
@@ -1419,6 +1659,12 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
         feature="unresolved IN subquery",
         detail="x IN (SELECT ...) must be folded into a membership test before binding; reaching this layer with one means that pass did not run on this route",
       )
+    // The same rule for `ARRAY(SELECT ...)`: the resolver folds it into a LIST literal.
+    ArraySubquery(..) =>
+      raise EngineError::NotSupported(
+        feature="unresolved ARRAY subquery",
+        detail="ARRAY(SELECT ...) must be folded into a LIST before binding; reaching this layer with one means that pass did not run on this route",
+      )
     UnpackStar(..) =>
       raise EngineError::Binder(
         message="*COLUMNS not allowed at the root level, use COLUMNS instead",
@@ -1549,8 +1795,8 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
     // row: evaluating it here would have to answer one value for one row and drop the rest.
     Unnest(..) =>
       raise EngineError::NotSupported(
-        feature="unnest outside a top-level select-list item",
-        detail="unnest changes the NUMBER of result rows, so it is implemented only as a select-list item of its own; DuckDB refuses it anywhere else too",
+        feature="unnest outside the select list",
+        detail="unnest changes the NUMBER of result rows, so it is implemented only inside a select-list expression, where the projection expands rows; a predicate or an aggregate argument needs one value per row, and DuckDB rejects `unnest` there too",
       )
   }
 }
@@ -2091,5 +2337,27 @@ fn decimal_operand_shape(type_ : LogicalType) -> (Int32, Int32)? {
     UBigInt => Some((20, 0))
     HugeInt | UHugeInt => Some((38, 0))
     _ => None
+  }
+}
+
+///|
+/// DuckDB's `%` over DOUBLE: IEEE fmod, with the DIVIDEND's sign kept when the remainder is
+/// zero.
+///
+/// Measured on 2.0.1: `(-1.0) % 1.0` is `-0.0`, not `0.0` (the text is "-0.0" and the value
+/// still compares equal to zero). Computing `a - trunc(a/b) * b` loses that sign because the
+/// subtraction of two equal values is +0.0 in round-to-nearest, so the zero case is restored
+/// from the dividend. A zero divisor answers NaN through the same expression, which is what
+/// `mod(1.0, 0.0)` is (measured; integer mod by zero raises instead).
+fn double_modulo(a : Double, b : Double) -> Double {
+  let remainder = a - (a / b).trunc() * b
+  if remainder == 0.0 {
+    if a < 0.0 || (a == 0.0 && 1.0 / a < 0.0) {
+      -0.0
+    } else {
+      0.0
+    }
+  } else {
+    remainder
   }
 }

@@ -30,7 +30,7 @@ pub fn PlanSource::types(self : PlanSource) -> Array[LogicalType] {
   match self {
     SourceTable(table) => table.types + [BigInt]
     SourceRelation(relation) => relation.types
-    SourceRange(_) => [BigInt]
+    SourceRange(source) => [source.value_type]
   }
 }
 
@@ -213,6 +213,7 @@ fn contains_unnest(expr : Expr) -> Bool {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
     InSubquery(..) => false
+    ArraySubquery(..) => false
     UnpackStar(..) => false
     Lambda(body~, ..) => contains_unnest(body)
     Unnest(_) => true
@@ -301,6 +302,7 @@ fn collect_unnest_exprs(expr : Expr, found : Array[Expr]) -> Unit {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => ()
     InSubquery(..) => ()
+    ArraySubquery(..) => ()
     UnpackStar(..) => ()
     // An unnest inside a lambda body belongs to that lambda's own higher-order call, never to
     // the enclosing query's expansion.
@@ -379,9 +381,9 @@ fn collect_unnest_exprs(expr : Expr, found : Array[Expr]) -> Unit {
 ///|
 /// Replace each collected `unnest` call with the column the pre-aggregate expansion put it in.
 ///
-/// The rewrite happens before binding because the binder refuses an `unnest` anywhere but a
-/// bare select-list item: `trim(unnest(l))` is a valid DuckDB group key, and the only way to
-/// make it bindable is to resolve the expansion first and leave an ordinary column reference.
+/// The rewrite happens before binding because a group key's `unnest` must expand BEFORE the
+/// aggregate: `trim(unnest(l))` is a valid DuckDB group key, and resolving the call to a column
+/// first is what lets the key be computed from the expanded rows rather than from the input.
 fn substitute_unnest_columns(
   expr : Expr,
   bindings : Array[(Expr, String)],
@@ -398,6 +400,7 @@ fn substitute_unnest_columns(
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     UnpackStar(..) => expr
     Lambda(params~, body~) =>
       Lambda(params~, body=substitute_unnest_columns(body, bindings))
@@ -568,8 +571,25 @@ fn sort_grouped_output(
             )
           expr => {
             let hidden = hidden_group_order_name(names, types.length())
-            let type_ = bind_expr(input_schema, expr).bound_type()
-            extended_items.push(Item(expr~, as_name=Some(hidden)))
+            // A hidden sort key is computed by the aggregate operator from the grouped rows.
+            // Under a session default collation a VARCHAR key must be the NORMALISED value,
+            // or the final sort would compare the raw text; wrapping the expression keeps the
+            // projected rows unchanged and matches the non-grouped ORDER BY path.
+            let (item_expr, type_) = match session_default_collation() {
+              Some(name) => {
+                let bound_type = bind_expr(input_schema, expr).bound_type()
+                if bound_type == Varchar {
+                  let folded = apply_collation(expr, name)
+                  (folded, bind_expr(input_schema, folded).bound_type())
+                } else if type_contains_varchar(bound_type) {
+                  raise nested_varchar_refusal("a grouped ORDER BY key")
+                } else {
+                  (expr, bound_type)
+                }
+              }
+              None => (expr, bind_expr(input_schema, expr).bound_type())
+            }
+            extended_items.push(Item(expr=item_expr, as_name=Some(hidden)))
             names.push(hidden)
             types.push(type_)
             {
@@ -701,8 +721,26 @@ fn plan_resolved_select(
   // An ORDER BY key that names a collation sorts by its normalised value; the projected row
   // keeps the original string.
   let order_by = {
+    if order_by.length() > 0 {
+      reject_collated_order_by_items(stmt.items)
+    }
     let normalised : Array[OrderKey] = []
     for key in order_by {
+      // An explicit COLLATE on a key is rewritten to its normalised expression here, which
+      // loses the marker that the session default collation checks for. The composition is
+      // refused by name rather than folded twice or folded with the wrong chain.
+      match session_default_collation() {
+        Some(_) =>
+          match collation_name_of(key.expr) {
+            Some(_) =>
+              raise EngineError::NotSupported(
+                feature="explicit COLLATE in an ORDER BY key under SET default_collation",
+                detail="the explicit collation is rewritten to its normalised expression before the sort binds the key, so this engine cannot tell an explicit collation from an ordinary expression when it also applies the session default; it will not silently apply one or combine both",
+              )
+            None => ()
+          }
+        None => ()
+      }
       normalised.push({
         expr: collation_key_expr(key.expr),
         descending: key.descending,
@@ -936,6 +974,29 @@ fn plan_select_body(
   // the expression is still an expression rather than a placeholder column.
   let aliased_items = resolve_select_aliases(expanded_items)
   let items = lift_windows(aliased_items, window_calls)
+  // `UNNEST(<struct>)` expands COLUMNS, not rows, so it becomes one ordinary field-read item
+  // per leaf before any later stage looks at the list. Every consumer below then sees only the
+  // row-expanding `unnest` operator, and the expanded columns repeat on the rows another unnest
+  // produces -- which is what DuckDB answers (`SELECT unnest([1,2]), unnest({'a':10,'b':20})`
+  // is two rows with the struct's fields repeated).
+  let items = expand_struct_unnest_items(items, fn(operand) raise EngineError {
+    bind_expr(source_schema, operand).bound_type()
+  })
+  // QUALIFY filters the WINDOW output, so it is resolved against the POST-LIFT items: a window
+  // call written in the predicate joins the window stage, and an alias stands for the expression
+  // (or placeholder) the projection already has.
+  let qualify = match stmt.qualify {
+    Some(predicate) =>
+      Some(
+        resolve_qualify_predicate(
+          predicate,
+          items,
+          source_schema.names,
+          window_calls,
+        ),
+      )
+    None => None
+  }
   if stmt.distinct {
     reject_collated_distinct(items)
   }
@@ -952,6 +1013,27 @@ fn plan_select_body(
   // the expansion has TWO possible positions, and the GROUP BY decides which one an `unnest`
   // takes: a key's unnest expands BEFORE the aggregate, every other one expands AFTER it.
   let expanding = items_have_unnest(items)
+  // QUALIFY's two shape rules, in DuckDB's order (both measured on 2.0.1):
+  //   * the clause needs a window function in the SAME select list or in the clause itself:
+  //     `SELECT 1 QUALIFY true` is the Binder error "at least one window function must appear in
+  //     the SELECT column or QUALIFY clause";
+  //   * this engine implements the filter only over an ungrouped, non-expanding body. A grouped
+  //     QUALIFY would need the grouped expressions substituted into the predicate, and an
+  //     UNNEST changes the row set the filter sees; both are refused BY NAME rather than
+  //     answered by a filter placed on the wrong side of those stages.
+  if qualify is Some(_) {
+    if window_calls.length() == 0 {
+      raise EngineError::Binder(
+        message="at least one window function must appear in the SELECT column or QUALIFY clause",
+      )
+    }
+    if aggregated || expanding {
+      raise EngineError::NotSupported(
+        feature="statement: QUALIFY",
+        detail="QUALIFY filters the rows after the window stage, which this engine implements only for an ungrouped select list; a grouped or unnest-expanding query needs the QUALIFY predicate rewritten against that stage's own scope",
+      )
+    }
+  }
   match stmt.having {
     Some(_) =>
       if expanding {
@@ -984,18 +1066,20 @@ fn plan_select_body(
       // UNNEST key by name instead of expanding it.
       group_by_all_keys(aliased_items, stmt.having)
     } else {
-      collation_group_keys(
-        resolve_group_aliases(items, stmt.group_by, source_schema.names),
-      )
+      // The keys stay as WRITTEN; the aggregate operator normalises each one for the hash
+      // (explicit COLLATE or the session default_collation) and keeps the written expression
+      // for the projection.
+      resolve_group_aliases(items, stmt.group_by, source_schema.names)
     }
     plan_grouped_unnest(filtered, source_schema, items, groups)
   } else if aggregated {
     let groups = if stmt.group_by_all {
       group_by_all_keys(aliased_items, stmt.having)
     } else {
-      collation_group_keys(
-        resolve_group_aliases(items, stmt.group_by, source_schema.names),
-      )
+      // The keys stay as WRITTEN; the aggregate operator normalises each one for the hash
+      // (explicit COLLATE or the session default_collation) and keeps the written expression
+      // for the projection.
+      resolve_group_aliases(items, stmt.group_by, source_schema.names)
     }
     // The group keys are validated BEFORE a starred select list is refused: `SELECT * FROM t
     // GROUP BY DEFAULT` and `... GROUP BY SUM(41)` are the GROUP BY rejection the corpus
@@ -1118,9 +1202,12 @@ fn plan_select_body(
     } else {
       filtered
     }
-    sortable = windowed
     // The projection binds against the window operator output, which is the input columns
-    // followed by one placeholder per window call.
+    // followed by one placeholder per window call. The QUALIFY predicate binds against the SAME
+    // relation: it is the filter ABOVE the window operator and BELOW the projection, which is
+    // the position DuckDB gives the clause (measured on 2.0.1: WHERE runs before the windows,
+    // QUALIFY after them and before DISTINCT/ORDER BY/LIMIT, and its predicate sees both the
+    // input columns and the window results).
     let item_schema : Schema = if window_specs.length() > 0 {
       {
         names: source_schema.names + window_names(window_specs),
@@ -1130,6 +1217,18 @@ fn plan_select_body(
     } else {
       source_schema
     }
+    let windowed : LogicalPlan = match qualify {
+      Some(predicate) =>
+        PFilter(
+          windowed,
+          coerce_to_boolean(
+            bind_expr(item_schema, predicate),
+            "QUALIFY condition",
+          ),
+        )
+      None => windowed
+    }
+    sortable = windowed
     let plan_items : Array[PlanItem] = []
     let mut position = 0
     for item in items {
@@ -1192,9 +1291,9 @@ fn plan_grouped_unnest(
   groups : Array[Expr],
 ) -> LogicalPlan raise EngineError {
   // The same rejections the non-unnest grouped path makes, in the same order. BINDING the keys
-  // is deliberately not done here: a key such as `trim(unnest(l))` contains an unnest the
-  // binder refuses anywhere but a bare select-list item, and the rewrite below is what makes
-  // it bindable at all.
+  // is deliberately not done here: a key such as `trim(unnest(l))` must have its unnest
+  // expanded before the aggregate, and the rewrite below is what makes the key refer to that
+  // expansion's column.
   for group in groups {
     if contains_aggregate(group) {
       raise EngineError::Binder(
@@ -1210,6 +1309,10 @@ fn plan_grouped_unnest(
       )
     }
   }
+  // A struct unnest in a key is DuckDB's query error, and must be rejected before the
+  // pre-aggregate expansion below: that expansion treats every collected unnest as a ROW
+  // expansion, which is not what a struct operand means.
+  reject_struct_unnest_group_keys(source_schema, groups)
   for item in items {
     match item {
       Star | StarExpr(..) =>
@@ -1485,6 +1588,7 @@ fn bind_set_op_sort_keys(
             }
         }
     }
+    let bound = default_collation_bound(Some(key.expr), bound)
     keys.push({
       bound,
       descending: key.descending,
@@ -1698,7 +1802,7 @@ pub fn execute_plan(plan : LogicalPlan) -> Relation raise EngineError {
 fn bind_sort_keys(
   schema : Schema,
   order_by : Array[OrderKey],
-) -> Array[PlanSortKey]? {
+) -> Array[PlanSortKey]? raise EngineError {
   let keys : Array[PlanSortKey] = []
   for key in order_by {
     let bound = match key.expr {
@@ -1728,6 +1832,9 @@ fn bind_sort_keys(
           None => return None
         }
     }
+    // The session's default collation makes the sort compare the normalised text, exactly as a
+    // written `COLLATE` on the key does; the explicit form is already rewritten by the caller.
+    let bound = default_collation_bound(Some(key.expr), bound)
     keys.push({
       bound,
       descending: key.descending,
@@ -1819,12 +1926,13 @@ pub fn build_plan_source(
     }
     // The range's schema is known without generating a row, which is what lets an empty range
     // bind its column and what makes a generated source cheaper than a VALUES desugaring.
-    Some(RangeRef(start~, step~, count~, as_name~, column_names~)) =>
+    Some(RangeRef(start~, step~, count~, value_type~, as_name~, column_names~)) =>
       (
         SourceRange({
           start,
           step,
           count,
+          value_type,
           name: range_column_name(as_name, column_names),
           base: "range",
         }),
@@ -1840,6 +1948,7 @@ pub fn build_plan_source(
           start,
           step,
           count,
+          value_type: BigInt,
           name: table_fn_column_name("generate_series", as_name, column_names),
           base: "generate_series",
         }),
@@ -1850,7 +1959,16 @@ pub fn build_plan_source(
     // without an exact definition is refused by name inside `table_fn_relation`.
     Some(TableFnRef(name~, args~, named~, as_name~, column_names~)) => {
       let relation = table_fn_relation(
-        db, name, args, named, as_name, column_names,
+        db,
+        name,
+        args,
+        named,
+        as_name,
+        column_names,
+        // `FROM query(...)` executes its text HERE, through this route's own plan entry, so the
+        // plan path and the AST-walking reference path each execute the text with their own
+        // executor and stay independent witnesses for it.
+        run=fn(query) raise EngineError { execute_plan(plan_select(db, query)) },
       )
       (
         SourceRelation(relation),
@@ -1864,6 +1982,21 @@ pub fn build_plan_source(
     Some(SubqueryRef(query~, as_name~, column_names~)) => {
       let relation = derived_relation(
         execute_plan(plan_select(db, query)),
+        as_name,
+        column_names,
+      )
+      (
+        SourceRelation(relation),
+        star_origins_for_width(relation.names.length(), as_name),
+      )
+    }
+    // `FROM (DESCRIBE <query>)`: the source is the query's SCHEMA. Planning the inner query
+    // decides its output names and types without evaluating them, which is what DESCRIBE
+    // answers; the six VARCHAR rows are built from that schema alone.
+    Some(DescribeRef(query~, as_name~, column_names~)) => {
+      let inner = plan_select(db, query)
+      let relation = derived_relation(
+        describe_relation(plan_output_names(inner), plan_output_types(inner)),
         as_name,
         column_names,
       )
@@ -1911,33 +2044,48 @@ pub fn build_plan_source(
     // the product's row count is checked from the SOURCE SCHEMAS first, so a join that is too
     // large is refused before any item has been read. The cross product is not streamed even
     // when the sources are tables, because every output row depends on two input rows.
-    Some(CrossRef(items~)) => {
-      let built = items.map(fn(item) raise EngineError {
-        build_plan_source(db, Some(item))
-      })
-      let sources : Array[PlanSource] = []
-      let origins : Array[String] = []
-      for pair in built {
-        let (source, source_origins) = pair
-        sources.push(source)
-        for origin in source_origins {
-          origins.push(origin)
+    //
+    // An `UNNEST` whose argument reads a column of an earlier item is DuckDB's implicit LATERAL:
+    // it is read once per row of the items to its left, so the items cannot be built
+    // independently. That shape is folded left to right by `cross_with_lateral_unnest`, which
+    // shares its row rule with the reference path; every other comma list keeps the product
+    // below, whose guard runs against the schemas before anything is read.
+    Some(CrossRef(items~)) =>
+      if from_items_need_lateral_unnest(items) {
+        let (relation, origins) = cross_with_lateral_unnest(items, fn(
+          item,
+        ) raise EngineError {
+          let (source, item_origins) = build_plan_source(db, Some(item))
+          (materialise_source(source, 2147483647), item_origins)
+        })
+        (SourceRelation(relation), origins)
+      } else {
+        let built = items.map(fn(item) raise EngineError {
+          build_plan_source(db, Some(item))
+        })
+        let sources : Array[PlanSource] = []
+        let origins : Array[String] = []
+        for pair in built {
+          let (source, source_origins) = pair
+          sources.push(source)
+          for origin in source_origins {
+            origins.push(origin)
+          }
         }
-      }
-      ignore(
-        cross_join_row_count(sources.map(fn(source) { source.row_count() })),
-      )
-      (
-        SourceRelation(
-          cross_relations(
-            sources.map(fn(source) raise EngineError {
-              materialise_source(source, 2147483647)
-            }),
+        ignore(
+          cross_join_row_count(sources.map(fn(source) { source.row_count() })),
+        )
+        (
+          SourceRelation(
+            cross_relations(
+              sources.map(fn(source) raise EngineError {
+                materialise_source(source, 2147483647)
+              }),
+            ),
           ),
-        ),
-        origins,
-      )
-    }
+          origins,
+        )
+      }
     // An explicit join chain. Each clause's right-hand source is built and materialised exactly
     // like a comma item, and the chain is folded left to right, so a three-way join is
     // \`(a JOIN b) JOIN c\` by construction. The row rules and the output schema live in
@@ -2164,6 +2312,9 @@ pub fn materialise_source(
           column
         }
       })
+      // The generated slots hold their stored placeholder; the value DuckDB would show is the
+      // expression over this row, computed here once per scan.
+      let columns = table.generated_columns(columns)
       // The row's identity travels with it as a real column, at the end. Every operator below
       // moves it along with the row; a projection is the only thing that drops it.
       let rowid = table.rowid_column(0, count)
@@ -2182,6 +2333,7 @@ pub fn materialise_source(
         start: source.start,
         step: source.step,
         count,
+        value_type: source.value_type,
         name: source.name,
         base: source.base,
       })
@@ -2203,6 +2355,7 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     UnpackStar(..) => expr
     Lambda(params~, body~) =>
       Lambda(params~, body=expr_without_qualifiers(body))
@@ -2288,16 +2441,24 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
+      distinct~,
+      aggregate_order_by~,
       partition_by~,
       order_by~,
       frame~,
       offset~,
       default_value~,
+      window_ref~,
     ) =>
       Window(
         func~,
         arg=match arg {
+          Some(value) => Some(expr_without_qualifiers(value))
+          None => None
+        },
+        extra=match extra {
           Some(value) => Some(expr_without_qualifiers(value))
           None => None
         },
@@ -2315,6 +2476,14 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
             nulls_first: key.nulls_first,
           }
         }),
+        aggregate_order_by=aggregate_order_by.map(fn(key) {
+          {
+            expr: expr_without_qualifiers(key.expr),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+        distinct~,
         frame~,
         offset=match offset {
           Some(value) => Some(expr_without_qualifiers(value))
@@ -2324,6 +2493,7 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
           Some(value) => Some(expr_without_qualifiers(value))
           None => None
         },
+        window_ref~,
       )
     Literal(..) | SequenceCall(..) => expr
   }
@@ -2348,6 +2518,7 @@ fn expr_mentions_column(expr : Expr, name : String) -> Bool {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
     InSubquery(..) => false
+    ArraySubquery(..) => false
     UnpackStar(..) => false
     // A lambda body can capture an outer column, so a mention there is a mention here.
     Lambda(body~, ..) => expr_mentions_column(body, name)
@@ -2440,6 +2611,7 @@ fn substitute_select_aliases(
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     UnpackStar(..) => expr
     ExportState(expr~) =>
       ExportState(expr=substitute_select_aliases(expr, aliases))
@@ -2547,16 +2719,24 @@ fn substitute_select_aliases(
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
+      distinct~,
+      aggregate_order_by~,
       partition_by~,
       order_by~,
       frame~,
       offset~,
       default_value~,
+      window_ref~,
     ) =>
       Window(
         func~,
         arg=match arg {
+          Some(value) => Some(substitute_select_aliases(value, aliases))
+          None => None
+        },
+        extra=match extra {
           Some(value) => Some(substitute_select_aliases(value, aliases))
           None => None
         },
@@ -2574,6 +2754,14 @@ fn substitute_select_aliases(
             nulls_first: key.nulls_first,
           }
         }),
+        aggregate_order_by=aggregate_order_by.map(fn(key) {
+          {
+            expr: substitute_select_aliases(key.expr, aliases),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+        distinct~,
         frame~,
         offset=match offset {
           Some(value) => Some(substitute_select_aliases(value, aliases))
@@ -2583,6 +2771,7 @@ fn substitute_select_aliases(
           Some(value) => Some(substitute_select_aliases(value, aliases))
           None => None
         },
+        window_ref~,
       )
     Literal(..) | Column(..) | SequenceCall(..) => expr
   }

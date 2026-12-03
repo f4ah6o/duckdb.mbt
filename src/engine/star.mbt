@@ -645,6 +645,7 @@ fn expand_unpack_star(
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     UnpackStar(..) =>
       raise EngineError::Binder(
         message="*COLUMNS not allowed at the root level, use COLUMNS instead",
@@ -759,16 +760,24 @@ fn expand_unpack_star(
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
+      distinct~,
+      aggregate_order_by~,
       partition_by~,
       order_by~,
       frame~,
       offset~,
       default_value~,
+      window_ref~,
     ) =>
       Window(
         func~,
         arg=match arg {
+          Some(value) => Some(expand_unpack_star(names, types, origins, value))
+          None => None
+        },
+        extra=match extra {
           Some(value) => Some(expand_unpack_star(names, types, origins, value))
           None => None
         },
@@ -784,6 +793,12 @@ fn expand_unpack_star(
           descending: key.descending,
           nulls_first: key.nulls_first,
         }),
+        aggregate_order_by=aggregate_order_by.map(key => {
+          expr: expand_unpack_star(names, types, origins, key.expr),
+          descending: key.descending,
+          nulls_first: key.nulls_first,
+        }),
+        distinct~,
         frame~,
         offset=match offset {
           Some(value) => Some(expand_unpack_star(names, types, origins, value))
@@ -793,6 +808,7 @@ fn expand_unpack_star(
           Some(value) => Some(expand_unpack_star(names, types, origins, value))
           None => None
         },
+        window_ref~,
       )
     Lambda(params~, body~) =>
       Lambda(params~, body=expand_unpack_star(names, types, origins, body))
@@ -838,6 +854,7 @@ fn expr_has_unpack_star(expr : Expr) -> Bool {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => false
     InSubquery(..) => false
+    ArraySubquery(..) => false
     UnpackStar(..) => true
     Call(args~, named~, ..) =>
       args.iter().any(fn(arg) { expr_has_unpack_star(arg) }) ||

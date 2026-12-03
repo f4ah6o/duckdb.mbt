@@ -105,9 +105,9 @@ test "create macro: definition rules" {
   inspect(cm_run(db, "SELECT m(2)"), content="7")
   inspect(cm_run(db, "CREATE TEMP MACRO t(x) AS x * 2"), content="(no rows)")
   inspect(cm_run(db, "SELECT t(4)"), content="8")
-  // An arity no macro matches is not a call: the name reaches the scalar registry, which
-  // refuses an unknown function by name (DuckDB raises a Binder Error for the same statement).
-  inspect(cm_run(db, "SELECT m(2, 3)"), content="ERROR[not_supported]")
+  // An arity no macro matches is DuckDB's Binder error "Macro m() does not support the
+  // supplied arguments" (measured on 2.0.1), not an unknown-function error: the macro exists.
+  inspect(cm_run(db, "SELECT m(2, 3)"), content="ERROR[binder]")
 }
 
 ///|

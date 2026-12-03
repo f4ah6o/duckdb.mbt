@@ -98,6 +98,8 @@ pub fn interval_normalized(Interval) -> Interval
 
 pub fn interval_subtract(Interval, Interval) -> Interval raise EngineError
 
+pub fn is_known_duckdb_function_name(String) -> Bool
+
 pub fn join_relations(JoinType, Bool, Array[String], Expr?, Relation, Array[String], Relation, Array[String]) -> (Relation, Array[String]) raise EngineError
 
 pub fn logical_type_from_keyword(String) -> LogicalType?
@@ -120,7 +122,7 @@ pub fn parse_numeric_literal(String) -> Result[(Scalar, LogicalType), EngineErro
 
 pub fn parse_sql(String) -> Result[Statement, EngineError]
 
-pub fn parse_sql_with(String, Bool, default_order_descending? : Bool, max_expression_depth? : Int32, enum_types? : Array[EnumType]) -> Result[Statement, EngineError]
+pub fn parse_sql_with(String, Bool, default_order_descending? : Bool, max_expression_depth? : Int32, enum_types? : Array[EnumType], alias_types? : Array[AliasType], ctes? : Array[(String, Array[String], String)]) -> Result[Statement, EngineError]
 
 pub fn parse_timestamp_literal(String) -> Int64?
 
@@ -159,6 +161,7 @@ pub suberror EngineError {
   Catalog(message~ : String)
   Conversion(message~ : String)
   InvalidInput(message~ : String)
+  Constraint(message~ : String)
   NotSupported(feature~ : String, detail~ : String)
   Internal(message~ : String)
 }
@@ -179,6 +182,9 @@ pub(all) enum AggFunc {
   Geomean
   Histogram
   QuantileCont(Double)
+  QuantileContList(Array[Double])
+  QuantileDisc(Double)
+  QuantileDiscList(Array[Double])
   ApproxQuantile(Double)
   ApproxQuantileList(Array[Double])
   ArgMax
@@ -206,6 +212,7 @@ pub(all) enum AggFunc {
   DecimalAverage
   AnyValue
   Mode
+  Entropy
   Fsum
   Favg
   Product
@@ -227,6 +234,11 @@ pub(all) enum AggregateKind {
 }
 pub fn AggregateKind::field_names(Self) -> Array[String]
 pub fn AggregateKind::name(Self) -> String
+
+pub(all) struct AliasType {
+  name : String
+  base : LogicalType
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum BinaryOp {
@@ -327,6 +339,19 @@ pub fn Column::row_count(Self) -> Int32
 pub fn Column::slice(Self, Int32, Int32) -> Self
 pub fn Column::value_at(Self, Int32) -> Scalar
 
+#derive(Eq)
+pub(all) struct ColumnConstraint {
+  column : String
+  kind : ColumnConstraintKind
+}
+
+#derive(Eq)
+pub(all) enum ColumnConstraintKind {
+  NotNull
+  Unique
+  PrimaryKey
+}
+
 pub(all) enum ColumnData {
   Bool(FixedArray[Bool])
   Int32(FixedArray[Int32])
@@ -365,12 +390,14 @@ pub(all) struct Database {
   mut ieee_floating_point_ops : Bool
   mut error_on_division_by_zero : Bool
   mut default_order_descending : Bool
+  mut default_collation : String
   mut max_expression_depth : Int32
   mut prepared : Array[PreparedStatement]
   mut recursive_frames : Array[(String, Relation)]
   mut macros : Array[Macro]
   mut expanding_views : Array[String]
   mut enums : Array[EnumType]
+  mut alias_types : Array[AliasType]
 }
 pub fn Database::append_chunk(Self, String, Array[String], Chunk) -> Result[Int32, String]
 pub fn Database::discard_table_prefix(Self, String, Int32) -> Result[Unit, String]
@@ -402,6 +429,7 @@ pub(all) enum ErrorCategory {
   Catalog
   Conversion
   InvalidInput
+  Constraint
   NotSupported
   Internal
 }
@@ -424,12 +452,13 @@ pub(all) enum Expr {
   FieldAccess(expr~ : Expr, field~ : String)
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool, order_by~ : Array[OrderKey], filter~ : Expr?)
   ExportState(expr~ : Expr)
-  Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?, offset~ : Expr?, default_value~ : Expr?)
+  Window(func~ : WindowFunc, arg~ : Expr?, extra~ : Expr?, filter~ : Expr?, distinct~ : Bool, aggregate_order_by~ : Array[OrderKey], partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?, offset~ : Expr?, default_value~ : Expr?, window_ref~ : WindowRef?)
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
   Lambda(params~ : Array[String], body~ : Expr)
   UnpackStar(spec~ : StarSpec)
-  ScalarSubquery(text~ : String)
+  ScalarSubquery(text~ : String, ctes~ : Array[(String, Array[String], String)])
   InSubquery(expr~ : Expr, text~ : String, negated~ : Bool)
+  ArraySubquery(text~ : String)
 }
 
 #derive(Eq, @debug.Debug)
@@ -444,10 +473,11 @@ pub(all) enum FrameBound {
 pub(all) enum FromSource {
   TableRef(name~ : String, as_name~ : String?)
   ValuesRef(rows~ : Array[Array[Expr]], as_name~ : String?, column_names~ : Array[String])
-  RangeRef(start~ : Int64, step~ : Int64, count~ : Int32, as_name~ : String?, column_names~ : Array[String])
+  RangeRef(start~ : Int64, step~ : Int64, count~ : Int32, value_type~ : LogicalType, as_name~ : String?, column_names~ : Array[String])
   GenerateSeriesRef(start~ : Int64, step~ : Int64, count~ : Int32, as_name~ : String?, column_names~ : Array[String])
   TableFnRef(name~ : String, args~ : Array[Expr], named~ : Array[(String, Expr)], as_name~ : String?, column_names~ : Array[String])
   SubqueryRef(query~ : SelectStmt, as_name~ : String?, column_names~ : Array[String])
+  DescribeRef(query~ : SelectStmt, as_name~ : String?, column_names~ : Array[String])
   CrossRef(items~ : Array[FromSource])
   JoinRef(base~ : FromSource, clauses~ : Array[JoinClause])
   RecursiveCteRef(name~ : String, columns~ : Array[String], seed~ : SelectStmt, step~ : SelectStmt, all~ : Bool, as_name~ : String?, column_names~ : Array[String])
@@ -583,7 +613,7 @@ pub(all) struct Parser {
   pos : @ref.Ref[Int32]
   err : @ref.Ref[EngineError?]
   regex_full : Bool
-  ctes : Array[(String, SelectStmt, Array[String])]
+  ctes : Array[(String, SelectStmt, Array[String], String?)]
   mut cte_refs : Int32
   unpack_star_ok : @ref.Ref[Bool]
   chars : Array[Char]
@@ -592,7 +622,9 @@ pub(all) struct Parser {
   expr_nesting : @ref.Ref[Int32]
   recursive_scope : Array[String]
   mut recursive_refs : Int32
+  mut window_refs : Int32
   enum_types : Array[EnumType]
+  alias_types : Array[AliasType]
 }
 
 pub(all) enum PhysicalPlan {
@@ -646,6 +678,7 @@ pub(all) struct RangeSource {
   start : Int64
   step : Int64
   count : Int32
+  value_type : LogicalType
   name : String
   base : String
 }
@@ -711,6 +744,7 @@ pub(all) struct SelectStmt {
   from : FromSource?
   where_ : Expr?
   having : Expr?
+  qualify : Expr?
   order_by : Array[OrderKey]
   order_by_all : OrderAll?
   group_by : Array[Expr]
@@ -723,6 +757,7 @@ pub(all) struct SelectStmt {
 
 pub(all) struct Sequence {
   name : String
+  start : Int64
   mut last_value : Int64
   mut started : Bool
 }
@@ -761,17 +796,19 @@ pub(all) struct StarSpec {
 
 pub(all) enum Statement {
   Select(SelectStmt)
-  CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], if_not_exists~ : Bool, or_replace~ : Bool, temp~ : Bool)
+  CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], generated~ : Array[(Int32, Expr)], constraints~ : Array[ColumnConstraint], if_not_exists~ : Bool, or_replace~ : Bool, temp~ : Bool)
   CreateTableAs(name~ : String, query~ : SelectStmt, or_replace~ : Bool, temp~ : Bool)
   CreateView(name~ : String, columns~ : Array[String], query~ : SelectStmt, or_replace~ : Bool, if_not_exists~ : Bool, temp~ : Bool)
-  InsertSelect(table~ : String, columns~ : Array[String], query~ : SelectStmt)
+  InsertSelect(table~ : String, columns~ : Array[String], by_name~ : Bool, query~ : SelectStmt)
   DropTable(name~ : String, if_exists~ : Bool)
   DropView(name~ : String, if_exists~ : Bool)
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
   Update(table~ : String, table_alias~ : String?, assignments~ : Array[(String, Expr)], from~ : FromSource?, where_~ : Expr?)
   Delete(table~ : String, where_~ : Expr?)
-  CreateSequence(name~ : String)
+  CreateSequence(name~ : String, start~ : Int64)
   CreateEnum(name~ : String, labels~ : Array[String], or_replace~ : Bool)
+  CreateTypeAlias(name~ : String, base~ : LogicalType, or_replace~ : Bool)
+  AlterColumnTypeUsing(table~ : String, column~ : String, type_~ : LogicalType, using_~ : Expr)
   Set(name~ : String, value~ : Expr)
   Pragma(name~ : String, value~ : Expr?)
   Reset(name~ : String)
@@ -789,6 +826,8 @@ pub(all) struct Table {
   temp : Bool
   columns : Array[String]
   types : Array[LogicalType]
+  generated : Array[(Int32, BoundExpr)]
+  constraints : Array[ColumnConstraint]
   mut rowids : Array[Int64]
   mut pending : Array[Array[Scalar]]
   mut pending_rowids : Array[Int64]
@@ -907,6 +946,9 @@ pub(all) struct View {
 pub(all) struct WindowCall {
   func : WindowFunc
   arg : Expr?
+  extra : Expr?
+  distinct : Bool
+  aggregate_order_by : Array[OrderKey]
   filter : Expr?
   partition_by : Array[Expr]
   order_by : Array[OrderKey]
@@ -952,9 +994,19 @@ pub(all) enum WindowFunc {
   FrameAggregate(AggFunc)
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) struct WindowRef {
+  name : String
+  offset : Int32
+  copy : Bool
+}
+
 pub(all) struct WindowSpec {
   func : WindowFunc
   arg : BoundExpr?
+  extra : BoundExpr?
+  distinct : Bool
+  aggregate_order_by : Array[PlanSortKey]
   filter : BoundExpr?
   partition_by : Array[BoundExpr]
   order_by : Array[PlanSortKey]

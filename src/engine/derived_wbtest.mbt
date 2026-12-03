@@ -158,17 +158,54 @@ test "derived table: LATERAL is refused by name" {
 }
 
 ///|
-/// Redundant parentheses around a source are not a derived table; refuse them by name rather
-/// than guessing which level the alias belongs to.
-test "derived table: parenthesised sources other than (SELECT) are refused" {
+/// Redundant parentheses around a QUERY are a derived table: DuckDB accepts `((SELECT 1))`, and
+/// the extra level groups the set operations inside it. A parenthesised table REFERENCE is not a
+/// query, and is still refused by name rather than guessed at.
+test "derived table: a parenthesised query is a derived table" {
   let db = Database::new()
-  match db.execute("select * from ((select 1)) t") {
-    Ok(_) => fail("nested parentheses were accepted")
+  inspect(text_of(run(db, "select * from ((select 1)) t")), content="1")
+  // The parentheses group the set operation: `(1 UNION ALL 2) INTERSECT ALL (2)` is 2, whereas
+  // reading the union as the whole body would answer 1 and 2.
+  inspect(
+    text_of(
+      run(
+        db, "select * from ((select 1 union all select 2) intersect all (select 2)) t",
+      ),
+    ),
+    content="2",
+  )
+  match db.execute("select * from ((t))") {
+    Ok(_) => fail("a parenthesised table reference was accepted")
     Err(error) =>
       match error {
         NotSupported(feature~, ..) =>
           inspect(feature, content="parenthesised FROM source")
-        _ => fail("nested parentheses failed as " + error.category().name())
+        _ =>
+          fail(
+            "a parenthesised table reference failed as " +
+            error.category().name(),
+          )
+      }
+  }
+}
+
+///|
+/// A parenthesised operand's own ORDER BY/LIMIT belongs to that operand alone, which the flat
+/// SelectStmt cannot represent; refusing it by name is honest, whereas dropping it would answer
+/// a different query.
+test "derived table: a parenthesised operand with its own LIMIT is refused by name" {
+  let db = Database::new()
+  match
+    db.execute("select * from ((select 1 limit 1) union all (select 2)) t") {
+    Ok(_) => fail("a parenthesised operand's LIMIT was accepted")
+    Err(error) =>
+      match error {
+        NotSupported(feature~, ..) =>
+          inspect(
+            feature,
+            content="parenthesised query operand with its own ORDER BY/LIMIT",
+          )
+        _ => fail("the LIMIT operand failed as " + error.category().name())
       }
   }
 }

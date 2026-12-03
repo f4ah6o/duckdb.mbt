@@ -214,3 +214,50 @@ test "bignum: a column round-trips exactly" {
   )
   inspect(bignum_run(db, "select typeof(x) from b limit 1"), content="BIGNUM")
 }
+
+///|
+/// BIGNUM beside a FLOAT or DOUBLE, measured on 2.0.1: the implicit cast is DIRECTIONAL and
+/// neither direction is an approximation of the other.
+///
+/// A FLOAT partner is cast UP to BIGNUM, so the fractional value rounds half to even first:
+/// `2::BIGNUM = 1.5::FLOAT` is true (1.5 rounds to 2) and `3::BIGNUM = 2.5::FLOAT` is false
+/// (2.5 rounds to 2). A DOUBLE partner casts the BIGNUM DOWN to DOUBLE, so a BIGNUM that DOUBLE
+/// cannot hold exactly compares equal to the DOUBLE that holds its rounding:
+/// `9007199254740993::BIGNUM = 9007199254740992.0::DOUBLE` is true.
+test "bignum: comparison with FLOAT and DOUBLE follows DuckDB's directional cast" {
+  let db = Database::new()
+  inspect(bignum_run(db, "select 2::BIGNUM = 1.5::FLOAT"), content="true")
+  inspect(bignum_run(db, "select 3::BIGNUM = 2.5::FLOAT"), content="false")
+  inspect(bignum_run(db, "select 0::BIGNUM = 0.5::FLOAT"), content="true")
+  inspect(bignum_run(db, "select -2::BIGNUM = -1.5::FLOAT"), content="true")
+  // The FLOAT direction stays exact for a value beyond DOUBLE's range: no conversion error.
+  inspect(
+    bignum_run(db, "select (('1' || repeat('0', 400))::BIGNUM) = 1::FLOAT"),
+    content="false",
+  )
+  inspect(
+    bignum_run(
+      db, "select 9007199254740993::BIGNUM = 9007199254740992.0::DOUBLE",
+    ),
+    content="true",
+  )
+  inspect(bignum_run(db, "select 1::BIGNUM = 1.5::DOUBLE"), content="false")
+  inspect(bignum_run(db, "select 1::BIGNUM < 1.5::DOUBLE"), content="true")
+  // Out of DOUBLE's range, the DOWN cast is the conversion error a CAST raises.
+  inspect(
+    bignum_run(db, "select (('1' || repeat('0', 400))::BIGNUM) < 1e308"),
+    content="ERROR[conversion]",
+  )
+  // The quoted-function spelling evaluates the values directly and must agree.
+  inspect(bignum_run(db, "select \"=\"(2::BIGNUM, 1.5::FLOAT)"), content="true")
+  // A DECIMAL partner stays a rejection, exactly as the oracle reports it.
+  inspect(
+    bignum_run(db, "select 1::BIGNUM = 1.5::DECIMAL(2,1)"),
+    content="ERROR[binder]",
+  )
+  // The corpus line that needed this rule: a 275-digit constant against 1e274.
+  inspect(
+    bignum_run(db, "select (('1' || repeat('0', 274))::BIGNUM) = 1e274"),
+    content="true",
+  )
+}

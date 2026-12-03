@@ -55,6 +55,34 @@ test "stats: a constant's statistics are the VARIANT the oracle returns" {
     text_of(run(db, "SELECT STATS('abc')")),
     content="{'approx_unique': 1, 'has_no_null': true, 'has_null': false, 'has_unicode': false, 'max': abc, 'max_string_length': 3, 'min': abc, 'min_string_length': 3}",
   )
+  // A non-ASCII bound is stored ESCAPED, per UTF-8 byte: the oracle's STATS('1234567ü') has
+  // min and max '1234567\xC3\xBC', has_unicode true and a nine-BYTE max_string_length.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT s.min, s.max, s.has_unicode, s.max_string_length FROM (SELECT STATS('1234567ü') s)",
+      ),
+    ),
+    content="1234567\\xC3\\xBC|1234567\\xC3\\xBC|true|9",
+  )
+  // The escaping is not a display rule: it is the bound TEXT. Ordering still runs on the RAW
+  // strings, so 'ü' sorts ABOVE 'z' and becomes the escaped max while 'z' stays the bare min
+  // (measured: STATS(['ü','z'])).
+  inspect(
+    text_of(run(db, "SELECT STATS(['ü', 'z'])")),
+    content="{'approx_unique': 1, 'child_stats': {'has_no_null': true, 'has_null': false, 'has_unicode': true, 'max': '\\\\xC3\\\\xBC', 'max_string_length': 2, 'min': z, 'min_string_length': 1}, 'has_no_null': true, 'has_null': false}",
+  )
+  // The same byte escape covers the ASCII characters a nested value would misread. Measured on
+  // 2.0.1: STATS('a"b') stores a\x22b, STATS('a\b') stores a\x5Cb and STATS(E'a\tb') stores
+  // a\x09b, while plain printable ASCII stays bare.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT STATS('a\"b').min, STATS('a\\b').min, STATS('a\tb').min, STATS('a b').min",
+      ),
+    ),
+    content="a\\x22b|a\\x5Cb|a\\x09b|a b",
+  )
 }
 
 ///|
@@ -186,16 +214,6 @@ test "stats: unsupported shapes are refused by name" {
   inspect(
     stats_refusal(db, "SELECT STATS([n]) FROM (SELECT 1 n)"),
     content="scalar function: STATS over a non-constant expression",
-  )
-  // A VARIANT display escapes a non-ASCII string bound, which this engine's variant renderer
-  // does not do; the statistics would be right and the ANSWER would not, so it is named.
-  inspect(
-    stats_refusal(db, "SELECT STATS('héllo')"),
-    content="scalar function: STATS over a non-ASCII string",
-  )
-  inspect(
-    stats_refusal(db, "SELECT STATS(['héllo', 'abc'])"),
-    content="scalar function: STATS over a non-ASCII string",
   )
   // The VARIANT surface is a real value now (variant_value.mbt), so the two constructs that
   // used to be refused here answer the oracle's value instead: a cast to VARCHAR is the

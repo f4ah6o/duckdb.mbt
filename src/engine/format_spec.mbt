@@ -25,6 +25,13 @@
 /// * Float rounding is half-to-even on the exact binary value (`%.0f` of 2.5 is `2`, of 3.5 is
 ///   `4`), and the digits themselves are the exact decimal expansion of the double rounded to
 ///   the requested number of significant digits or decimals.
+/// * The precision a specifier asks for is capped at 1,000,000 as an Invalid Input, and the cap
+///   is applied to the SPEC precision, before an exponent layout adds its own leading digit
+///   (`printf('%.1000000e', 1.5)` is accepted, `%.1000001e` is the error). The cap is float-only:
+///   an integer precision only zero-pads and a string precision only truncates.
+/// * A dynamic precision (`format('{:.{}f}', 1.5, 3)`, `printf('%.*f', 3, 1.5)`) resolves the
+///   value argument first and the precision argument second, because both parsers take the
+///   value before they parse its specifier.
 
 ///|
 /// One `printf`/`format` argument after DuckDB's `PrintfResolveTypes` coercion.
@@ -119,25 +126,31 @@ fn fmt_specs_new() -> FmtSpecs {
 ///|
 /// One `ch` repeated `count` times.
 fn fmt_repeat(ch : Char, count : Int32) -> String {
-  let mut out = ""
+  // A StringBuilder keeps this linear: on the wasm targets every `String` concatenation copies
+  // the whole accumulator, and a one-million-digit precision would otherwise become quadratic.
+  if count <= 0 {
+    return ""
+  }
+  let out = StringBuilder()
   let mut i = 0
   while i < count {
-    out = out + ch.to_string()
+    out.write_char(ch)
     i = i + 1
   }
-  out
+  out.to_string()
 }
 
 ///|
 /// `chars[start:end]` as a String.
 fn fmt_slice(chars : Array[Char], start : Int32, end : Int32) -> String {
-  let mut out = ""
+  // See fmt_repeat: the slices here can be a million characters long.
+  let out = StringBuilder()
   let mut i = start
   while i < end && i < chars.length() {
-    out = out + chars[i].to_string()
+    out.write_char(chars[i])
     i = i + 1
   }
-  out
+  out.to_string()
 }
 
 ///|
@@ -182,9 +195,15 @@ fn fmt_align_of(ch : Char) -> FmtAlign? {
 /// brace, because fmt only treats `}` as a terminator at specific points. The `t` separator
 /// deliberately consumes the next character even when that character is `}`, which is why
 /// `format('{:t}', 1)` is "missing '}'" rather than a plain number.
+///
+/// `args` and `cursor` are the format call's arguments: a dynamic precision names its value
+/// with the same automatic/manual grammar as the replacement field itself, so parsing the
+/// specifier has to advance the shared cursor.
 fn fmt_parse_specs(
   chars : Array[Char],
   start : Int32,
+  args : Array[FmtArg],
+  cursor : FmtCursor,
 ) -> (FmtSpecs, Int32) raise EngineError {
   let limit = chars.length()
   let mut specs = fmt_specs_new()
@@ -303,10 +322,41 @@ fn fmt_parse_specs(
       specs = { ..specs, precision, }
       i = after
     } else if next == '{' {
-      raise EngineError::NotSupported(
-        feature="dynamic format precision",
-        detail="a precision taken from an argument is not implemented",
-      )
+      // A dynamic precision: `{:.{}}` names the next argument, `{:.{2}}` argument 2. fmt's
+      // `parse_precision` consumes the inner braces including their closing `}`, so the type
+      // character (and the field's own closing `}`) that follow are parsed by this function
+      // again. `{:.{}}f` is therefore precision 3 with a literal `f`, not a fixed conversion.
+      i = i + 1
+      let mut inner_close = i
+      while inner_close < limit && chars[inner_close] != '}' {
+        inner_close = inner_close + 1
+      }
+      if inner_close >= limit {
+        raise EngineError::InvalidInput(message="missing '}' in format string")
+      }
+      let manual = if inner_close == i {
+        -1
+      } else if chars[i].is_ascii_digit() {
+        // The same leading-zero rule as a replacement field's id: `{:.{01}f}` leaves a digit
+        // behind and is an invalid format string rather than "precision 1".
+        let (value, after) = fmt_parse_nonneg_int(chars, i, inner_close)
+        if after != inner_close {
+          raise EngineError::InvalidInput(message="invalid format string")
+        }
+        value
+      } else {
+        let name = fmt_slice(chars, i, inner_close)
+        raise EngineError::InvalidInput(
+          message="Argument with name \"" +
+            name +
+            "\" not found, did you mean to use it as a format specifier (e.g. {:" +
+            name +
+            "})",
+        )
+      }
+      let precision_arg = fmt_take_arg(args, cursor, manual)
+      specs = { ..specs, precision: fmt_arg_as_precision(precision_arg), }
+      i = inner_close + 1
     } else {
       raise EngineError::InvalidInput(message="missing precision specifier")
     }
@@ -443,13 +493,9 @@ fn fmt_round_fixed(
 ) -> (String, Int32) {
   let shift = exp + places
   if shift >= 0 {
-    let mut text = digits
-    let mut i = 0
-    while i < shift {
-      text = text + "0"
-      i = i + 1
-    }
-    return (text, -places)
+    // Appending a million zeros one at a time is quadratic on the wasm targets; the whole run
+    // is one concatenation of a string that fmt_repeat builds linearly.
+    return (digits + fmt_repeat('0', shift), -places)
   }
   let divisor_exp = -shift
   let numerator = Some(@str.parse_bigint(digits)) catch { _ => None }
@@ -742,18 +788,25 @@ fn fmt_float_body(
   specs : FmtSpecs,
   kind_in : FmtFloatKind,
 ) -> String raise EngineError {
-  let mut precision = if specs.precision >= 0 || specs.type_char == fmt_nul {
+  let requested = if specs.precision >= 0 || specs.type_char == fmt_nul {
     specs.precision
   } else {
     6
   }
+  // DuckDB's cap is on the precision the specifier names, checked before the exponent layouts
+  // consume their extra leading digit: `printf('%.1000000e', 1.5)` is accepted (and produces
+  // 1000006 characters) while `%.1000001e` is the error naming 1000001. The cap is float-only,
+  // because an integer precision only zero-pads and a string precision only truncates.
+  if requested > 1000000 {
+    raise EngineError::InvalidInput(
+      message="Precision of " +
+        requested.to_string() +
+        " is too large, the maximum is 1000000",
+    )
+  }
+  let mut precision = requested
   if kind_in == FmtFloatExp {
     precision = precision + 1
-  }
-  if precision > 1000000 {
-    raise EngineError::InvalidInput(
-      message="precision of " + precision.to_string() + " is too large",
-    )
   }
   let trailing_zeros = if kind_in == FmtFloatGeneral {
     if specs.type_char == fmt_nul {
@@ -1443,4 +1496,35 @@ fn fmt_take_arg(
     )
   }
   args[index]
+}
+
+///|
+/// The integer a dynamic `format` precision names.
+///
+/// Unlike printf's `*`, which accepts a BOOLEAN argument (`printf('%*d', TRUE, 5)` is `5`),
+/// fmt's brace grammar reads the dynamic precision as an integer only: a BOOLEAN, DOUBLE or
+/// VARCHAR is "precision is not integer", including DECIMAL, which is a DOUBLE argument here.
+/// The value is an `int`, so one that does not fit is "number is too big" and a negative one is
+/// "negative precision" -- both Invalid Inputs, which is why the corpus's `statement error`
+/// step counts them as rejections. Measured on the local CLI (DuckDB v2.0.0).
+fn fmt_arg_as_precision(arg : FmtArg) -> Int32 raise EngineError {
+  let value = match arg {
+    FmtArgInt(v) => {
+      if v > 2147483647L || v < -2147483648L {
+        raise EngineError::InvalidInput(message="number is too big")
+      }
+      v.to_int()
+    }
+    FmtArgHuge(v) => {
+      if v.compare_int(2147483647) > 0 || v.compare_int(-2147483648) < 0 {
+        raise EngineError::InvalidInput(message="number is too big")
+      }
+      v.to_int()
+    }
+    _ => raise EngineError::InvalidInput(message="precision is not integer")
+  }
+  if value < 0 {
+    raise EngineError::InvalidInput(message="negative precision")
+  }
+  value
 }

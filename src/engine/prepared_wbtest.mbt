@@ -271,14 +271,22 @@ test "prepared statement: what is refused, by name" {
     content="ERROR[binder] column 'i' does not exist in the current scope",
   )
   // A DuckDB function argument takes its DECLARED type at PREPARE, so the oracle casts 1.4 to
-  // UINT64 and pads to one element; this engine has no per-parameter type, so it refuses.
+  // UINT64 and pads to one element. `list_resize`'s declaration is modelled
+  // (`function_parameters.mbt`), so the same cast happens here.
   inspect(
     prep_run(db, "PREPARE resize AS SELECT list_resize(?, ?)"),
     content="(ok)",
   )
   inspect(prep_run(db, "EXECUTE resize([1, 2, 3], 2)"), content="[1, 2]")
+  inspect(prep_run(db, "EXECUTE resize([1, 2, 3], 1.4)"), content="[1]")
+  // The declaration table holds only the measured function. Another function's parameter is
+  // still not inferred: the argument type that fails is refused BY NAME rather than cast to a
+  // guessed type. (The oracle rejects this particular argument too; the point pinned here is
+  // that the mechanism does not generalize into a guess.)
+  inspect(prep_run(db, "PREPARE rpt AS SELECT repeat('a', ?)"), content="(ok)")
+  inspect(prep_run(db, "EXECUTE rpt(2)"), content="aa")
   inspect(
-    prep_run(db, "EXECUTE resize([1, 2, 3], 1.4)"),
+    prep_run(db, "EXECUTE rpt(1.4)"),
     content="REFUSED[prepared statement parameter type inference for a function argument]",
   )
   // The refusal sticks to the NAME: a re-PREPARE that fails must not leave the old body running

@@ -6,6 +6,8 @@
 /// statement observes. That is the difference between real sequence state and a plausible number.
 pub(all) struct Sequence {
   name : String
+  /// The FIRST value `nextval` produces. DuckDB's `START [WITH] n`; 1 when the option is absent.
+  start : Int64
   /// The last value `nextval` produced. The next call produces one more.
   mut last_value : Int64
   /// Whether `nextval` has produced anything yet. `currval` before that is an explicit error:
@@ -16,9 +18,27 @@ pub(all) struct Sequence {
 ///|
 /// Advance the sequence by one and return the new value.
 ///
+/// The FIRST call answers `start` rather than `start + 1`, which is what DuckDB's `START 5` means
+/// (measured on 2.0.1: `CREATE SEQUENCE s START 5; SELECT nextval('s')` is 5).
+///
 /// Overflow is refused rather than wrapped: a wrapped value would be a plausible number that
 /// silently went backwards.
 pub fn Sequence::next(self : Sequence) -> Int64 raise EngineError {
+  if !self.started {
+    // DuckDB pre-checks `start + increment` against MAXVALUE, so a sequence started AT the BIGINT
+    // maximum reports exhaustion on its first `nextval` instead of answering it. Reproduced here
+    // so the extreme start is the same rejection, not a value DuckDB never returns.
+    if self.start == 9223372036854775807L {
+      raise EngineError::InvalidInput(
+        message="nextval: sequence '" +
+          self.name +
+          "' is exhausted (BIGINT maximum)",
+      )
+    }
+    self.started = true
+    self.last_value = self.start
+    return self.start
+  }
   if self.last_value == 9223372036854775807L {
     raise EngineError::InvalidInput(
       message="nextval: sequence '" +
@@ -27,7 +47,6 @@ pub fn Sequence::next(self : Sequence) -> Int64 raise EngineError {
     )
   }
   self.last_value = self.last_value + 1L
-  self.started = true
   self.last_value
 }
 
@@ -76,6 +95,7 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
     // another query's scope, and so a construct inside it is judged by that query's own rules.
     ScalarSubquery(..) => expr
     InSubquery(..) => expr
+    ArraySubquery(..) => expr
     // The REPLACE expressions and the COLUMNS predicate inside the marker can hold sequence calls.
     UnpackStar(spec~) =>
       UnpackStar(spec=resolve_sequences_in_star_spec(db, spec))
@@ -141,14 +161,22 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
+      distinct~,
+      aggregate_order_by~,
       partition_by~,
       order_by~,
       frame~,
       offset~,
       default_value~,
+      window_ref~,
     ) => {
       let resolved_arg = match arg {
+        Some(inner) => Some(resolve_sequence_expr(db, inner))
+        None => None
+      }
+      let resolved_extra = match extra {
         Some(inner) => Some(resolve_sequence_expr(db, inner))
         None => None
       }
@@ -159,6 +187,14 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
       let resolved_order : Array[OrderKey] = []
       for key in order_by {
         resolved_order.push({
+          expr: resolve_sequence_expr(db, key.expr),
+          descending: key.descending,
+          nulls_first: key.nulls_first,
+        })
+      }
+      let resolved_aggregate_order : Array[OrderKey] = []
+      for key in aggregate_order_by {
+        resolved_aggregate_order.push({
           expr: resolve_sequence_expr(db, key.expr),
           descending: key.descending,
           nulls_first: key.nulls_first,
@@ -179,12 +215,16 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
       Window(
         func~,
         arg=resolved_arg,
+        extra=resolved_extra,
         filter=resolved_filter,
+        distinct~,
+        aggregate_order_by=resolved_aggregate_order,
         partition_by=resolved_partition,
         order_by=resolved_order,
         frame~,
         offset=resolved_offset,
         default_value=resolved_default,
+        window_ref~,
       )
     }
     IsNull(expr~, negated~) =>
@@ -362,6 +402,12 @@ fn resolve_sequences_in_select(
     from,
     where_,
     having,
+    // A `nextval` in QUALIFY is resolved exactly like one in the select list: the predicate is
+    // part of this statement's scope, not a separate one.
+    qualify: match stmt.qualify {
+      Some(expr) => Some(resolve_sequence_expr(db, expr))
+      None => None
+    },
     order_by,
     order_by_all: stmt.order_by_all,
     group_by,

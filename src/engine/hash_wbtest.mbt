@@ -412,14 +412,8 @@ test "hash: refusals are by name, and zero arguments is a binder error" {
     feature_of("SELECT hash(1::BIGNUM)"),
     "scalar function: hash over BIGNUM",
   )
-  assert_eq(
-    feature_of("SELECT hash(1::TINYINT::VARIANT)"),
-    "scalar function: hash over VARIANT",
-  )
-  assert_eq(
-    feature_of("SELECT hash([1::TINYINT::VARIANT])"),
-    "scalar function: hash over VARIANT",
-  )
+  // VARIANT is no longer refused: 2.0.1 pushes variant_comparator into HASH, and
+  // variant_comparator.mbt reproduces that encoding (see variant_comparator_wbtest.mbt).
   assert_eq(
     feature_of("SELECT hash({'a': NULL::BIGNUM})"),
     "scalar function: hash over BIGNUM",

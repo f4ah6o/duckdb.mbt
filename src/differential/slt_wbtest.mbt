@@ -874,7 +874,10 @@ test "sqllogictest: ingested files are classified" {
   //    index has DuckDB's variant-specific errors (0 is a binder error, a negative index an
   //    invalid-input error) rather than the plain LIST rule. The bucket census moves with them:
   //    `type: VARIANT` 13 -> 0, `STATS over a non-constant` 6 -> 13, and a new one-case
-  //    `list index over VARIANT`.
+  //    `list index over VARIANT`. (That one-case bucket no longer exists: a later round
+  //    implemented `variant[index]` with the measured variant_extract(VARIANT, UINTEGER) rule,
+  //    so `stats((l::VARIANT)[1])` now refuses as `STATS over a non-constant` and the census
+  //    moves one case there with no net change in the unsupported total.)
   //  - NO PASS BECAME UNSUPPORTED OR SKIP: unsupported fell by exactly the five new passes, and
   //    skip (970) and mismatch (0) did not move. The recorder accepted the per-file row without
   //    an --allow-pass-drop.
@@ -1047,11 +1050,24 @@ test "sqllogictest: ingested files are classified" {
   // 11/0/12/10; it is 22/0/1/10. Its one remaining unsupported step is
   // approx_count_distinct((range, range)), a parser refusal, not HASH. hash_comparison_keys
   // keeps 2/0/9/29: its eight HASH refusals are all over VARIANT and the ninth is the nested
-  // CTAS whose TUPLE cast is the blocker. VARIANT is refused BY NAME because 2.0.1 pushes
+  // CTAS whose TUPLE cast is the blocker. VARIANT was refused BY NAME because 2.0.1 pushes
   // variant_comparator into HASH, and this engine's variant representation cannot tell a BIT
   // payload from a VARCHAR one (their comparator ranks are 13 and 4), so an exact value cannot
   // be produced for every variant. BIGNUM and a COLLATE argument are likewise refused by name.
   // pass 7887 -> 7898, unsupported 462 -> 451, judged 8349 and skip 2513 unchanged, mismatch 0.
+  // VARIANT HASHING IS REPRODUCED FROM 2.0.1, MOVING ALL 8 hash_comparison_keys VARIANT STEPS
+  // FROM UNSUPPORTED TO PASS. 2.0.1 pushes variant_comparator into HASH, so the value is
+  // HashBytes of the comparator's byte-comparable encoding; 2.0.1 exposes that encoding as the
+  // scalar function variant_comparator, so the bytes were read off the oracle instead of
+  // inferred. variant_comparator.mbt now reproduces the encoding for every variant rank this
+  // engine can produce (TIME WITH TIME ZONE stays refused by name), and
+  // variant_comparator_wbtest.mbt pins the oracle's own hash values byte for byte (the previous
+  // refusal's reason -- "an exact value cannot be produced" -- no longer holds; what was missing
+  // was the encoding, not the ability to represent a variant). hash_comparison_keys 2/0/9/29 ->
+  // 10/0/1/29: its last unsupported step is the nested CTAS whose TUPLE cast is the blocker, and
+  // the 28 skips stay behind that CTAS. hash_func 22/0/1/10 is unchanged (its refusal is not
+  // HASH). pass 7997 -> 8005, unsupported 405 -> 397, judged 8402 and skip 2460 unchanged,
+  // mismatch 0 on js.
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

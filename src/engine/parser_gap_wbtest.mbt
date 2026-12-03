@@ -310,12 +310,23 @@ test "concat operator: strings, scalars, NULL, and lists" {
     text_of(run(db, "SELECT NULL || 'z', 1 || NULL, [1] || NULL")),
     content="NULL|NULL|NULL",
   )
-  // A LIST against a non-LIST is refused by name rather than coerced.
+  // A LIST against a non-LIST is DuckDB's BINDER rejection, with its own message: there is no
+  // query in which that concatenation has a value, and the corpus records the statement as a
+  // `statement error`, so a refusal by feature name would be the wrong classification.
+  inspect(named_arg_category(db, "SELECT 'x' || [1]"), content="binder")
   inspect(
-    grammar_refusal(db, "SELECT 'x' || [1]").contains(
-      "`||` between a LIST and a non-LIST",
+    grammar_refusal(db, "SELECT [1] || NULL::VARCHAR"),
+    content="Cannot concatenate types INTEGER[] and VARCHAR - an explicit cast is required",
+  )
+  // An ARRAY is the fixed-size spelling of a list: it concatenates with a LIST or another ARRAY
+  // and the answer is always a LIST (measured on 2.0.1).
+  inspect(
+    text_of(
+      run(
+        db, "SELECT typeof([1] || NULL::BIGINT[]), typeof(NULL::INT[3] || [2]), typeof(NULL::INT[3] || NULL::INT[2])",
+      ),
     ),
-    content="true",
+    content="BIGINT[]|INTEGER[]|INTEGER[]",
   )
 }
 
@@ -657,13 +668,13 @@ test "count(), unquoted struct fields and label: expr" {
 }
 
 ///|
-/// ENUM CREATE TYPE is implemented now, but a NON-ENUM user-defined type (DuckDB's alias/DISTINCT
-/// type) is still refused by name, because its casts have their own rules. The old assertion is
-/// moved to that still-refused form rather than deleted. A qualified star LEFT this list when
+/// ENUM and non-ENUM CREATE TYPE are both implemented now (the non-ENUM form is an ALIAS type, see
+/// type_alias_wbtest.mbt), so the still-refused user-type form is CREATE DOMAIN, which adds
+/// constraints and cast rules the engine does not model. A qualified star LEFT this list when
 /// #283 implemented it, so the shape DuckDB still rejects -- a star nested inside an expression
 /// -- replaces that assertion instead of being deleted; it is a binder error in DuckDB, and one
 /// here too.
-test "nested star is a binder error and a non-ENUM CREATE TYPE is refused by name" {
+test "nested star is a binder error and CREATE DOMAIN is refused by name" {
   let db = Database::new()
   inspect(
     grammar_refusal(db, "SELECT 1 + t1.*").contains(
@@ -672,7 +683,9 @@ test "nested star is a binder error and a non-ENUM CREATE TYPE is refused by nam
     content="true",
   )
   inspect(
-    grammar_refusal(db, "CREATE TYPE num AS INTEGER").contains("CREATE TYPE"),
+    grammar_refusal(db, "CREATE DOMAIN num AS INTEGER").contains(
+      "CREATE DOMAIN",
+    ),
     content="true",
   )
 }
@@ -766,4 +779,41 @@ test "columns star arguments expand, and the unexpandable ones are refused by na
     },
     content="parser",
   )
+}
+
+///|
+/// `QUALIFY` is a parsed clause, not trailing input.
+///
+/// Measured on 2.0.1: QUALIFY filters the rows AFTER the window stage, and the clause needs at
+/// least one window function in the same SELECT ("Binder Error: at least one window function must
+/// appear in the SELECT column or QUALIFY clause"). A predicate with no window anywhere is that
+/// Binder error; the shapes DuckDB itself REJECTS keep their own rejections: an UNNEST inside
+/// QUALIFY is the Binder error "UNNEST not supported here", and `SELECT 1 AS qualify` stays a
+/// valid alias (the reserved word is only consulted in the bare-alias position).
+test "parse: QUALIFY is a clause, not trailing input" {
+  let db = Database::new()
+  // Parsed and planned: no window anywhere in the statement is DuckDB's own Binder error.
+  inspect(
+    named_arg_category(db, "SELECT i FROM range(3) t(i) QUALIFY i = 1"),
+    content="binder",
+  )
+  inspect(
+    grammar_refusal(db, "SELECT i FROM range(3) t(i) QUALIFY i = 1").contains(
+      "at least one window function must appear in the SELECT column or QUALIFY clause",
+    ),
+    content="true",
+  )
+  // DuckDB's own rejection of UNNEST in QUALIFY is a Binder error, and so is this engine's.
+  inspect(
+    named_arg_category(
+      db, "select row_number() over () qualify unnest([1,2,3])",
+    ),
+    content="binder",
+  )
+  inspect(
+    grammar_refusal(db, "select row_number() over () qualify unnest([1,2,3])"),
+    content="UNNEST not supported here",
+  )
+  // The reserved word does not break the alias position after AS.
+  inspect(text_of(run(db, "SELECT 1 AS qualify")), content="1")
 }

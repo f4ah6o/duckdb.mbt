@@ -171,22 +171,23 @@ test "array_length: refusals and their categories" {
   }
   // For a LIST every dimension but 1 is DuckDB's own not-implemented error, so there is no
   // inner-length value to answer -- not even for a rectangular list, and not a ragged list's
-  // first inner length.
+  // first inner length. The engine reproduces that rejection (Invalid Input) instead of
+  // refusing the statement as an unimplemented feature, so a `statement error` step scores it.
   inspect(
     array_test_run(db, "SELECT array_length([1, 2, 3], 2)"),
-    content="ERROR[not_supported]",
+    content="ERROR[invalid_input]",
   )
   inspect(
     array_test_run(db, "SELECT array_length([1, 2, 3], 0)"),
-    content="ERROR[not_supported]",
+    content="ERROR[invalid_input]",
   )
   inspect(
     array_test_run(db, "SELECT array_length([1, 2, 3], -1)"),
-    content="ERROR[not_supported]",
+    content="ERROR[invalid_input]",
   )
   inspect(
     array_test_run(db, "SELECT array_length([[1, 2], [3]], 2)"),
-    content="ERROR[not_supported]",
+    content="ERROR[invalid_input]",
   )
   // A non-list argument is a Binder error, and so is a dimension that is not an integer.
   inspect(
@@ -238,7 +239,7 @@ test "array_length: refusals and their categories" {
   inspect(array_test_run(db, "SELECT array_length([1, 2], '+1')"), content="2")
   inspect(
     array_test_run(db, "SELECT array_length([1, 2], '2')"),
-    content="ERROR[not_supported]",
+    content="ERROR[invalid_input]",
   )
   inspect(
     array_test_run(db, "SELECT array_length([1, 2], 'x')"),
@@ -279,10 +280,12 @@ test "array_length: len is length's alias and list_length does not exist" {
     content="NULL | NULL | NULL",
   )
   inspect(array_test_run(db, "SELECT typeof(len(NULL))"), content="BIGINT")
-  // list_length is not a DuckDB 2.0.1 function (a Catalog error there); this engine refuses an
-  // unknown scalar name by name rather than answering a value under it.
+  // list_length is not a DuckDB 2.0.1 function: measured there, `SELECT
+  // list_length([1, 2, 3])` is the Catalog error "Scalar Function with name list_length does
+  // not exist". The engine reports the same category instead of refusing a capability it would
+  // never implement.
   inspect(
     array_test_run(db, "SELECT list_length([1, 2, 3])"),
-    content="ERROR[not_supported]",
+    content="ERROR[catalog]",
   )
 }
