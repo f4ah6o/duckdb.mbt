@@ -38,6 +38,13 @@ pub(all) enum TokenKind {
   Dot
   /// `*`
   Star
+  /// `^` or `**`, DuckDB's exponentiation operator. The two spellings are one token because
+  /// they have the same meaning and precedence (measured on 2.0.1: `2 ^ 3` and `2 ** 3` are
+  /// both DOUBLE 8, and they mix left-associatively: `2 ^ 2 ** 3` is `(2 ^ 2) ** 3`).
+  Caret
+  /// `^@`, DuckDB's starts-with operator (`'hello' ^@ 'h'`). It is one token so the parser
+  /// does not have to decide between exponentiation and starts-with from a bare `^`.
+  CaretAt
   /// `+`
   Plus
   /// `-`
@@ -451,10 +458,16 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
           i = i + 1
           Dot
         }
-        '*' => {
-          i = i + 1
-          Star
-        }
+        '*' =>
+          // `**` is DuckDB's other spelling of exponentiation, not two multiplication signs:
+          // `2 ** 3` is 8. A lone `*` keeps its meaning in SELECT lists and COUNT(*).
+          if i + 1 < n && chars[i + 1] == '*' {
+            i = i + 2
+            Caret
+          } else {
+            i = i + 1
+            Star
+          }
         '+' => {
           i = i + 1
           Plus
@@ -488,6 +501,16 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
           i = i + 1
           Percent
         }
+        '^' =>
+          // `^@` is starts-with and `^` is exponentiation; neither shares a meaning with the
+          // other, so the longer token is read first.
+          if i + 1 < n && chars[i + 1] == '@' {
+            i = i + 2
+            CaretAt
+          } else {
+            i = i + 1
+            Caret
+          }
         ';' => {
           i = i + 1
           Semicolon

@@ -1723,7 +1723,10 @@ fn parse_not(p : Parser) -> Expr {
 
 ///|
 fn parse_comparison(p : Parser) -> Expr {
-  let left = parse_concat(p)
+  // The right operand of every comparison binds at the starts-with level, which DuckDB places
+  // above `||` and below every comparison: `'a' || 'b' ^@ 'ab'` is `('a' || 'b') ^@ 'ab'` and
+  // `'ab' ^@ 'a' = true` is `('ab' ^@ 'a') = true` (both measured on 2.0.1).
+  let left = parse_starts_with(p)
   let op = match p.peek().kind {
     Eq => Some(BinaryOp::Eq)
     NotEq => Some(BinaryOp::NotEq)
@@ -1741,7 +1744,7 @@ fn parse_comparison(p : Parser) -> Expr {
   match op {
     Some(op) => {
       ignore(p.bump())
-      let right = parse_concat(p)
+      let right = parse_starts_with(p)
       Binary(op~, left~, right~)
     }
     None =>
@@ -1809,24 +1812,24 @@ fn parse_comparison(p : Parser) -> Expr {
         // never NULL, which is the whole reason it is a separate node rather than `=`.
         if p.eat_keyword("distinct") {
           p.expect_keyword("from")
-          let other = parse_concat(p)
+          let other = parse_starts_with(p)
           IsDistinct(expr=left, other~, negated~)
         } else {
           p.expect_keyword("null")
           IsNull(expr=left, negated~)
         }
       } else if p.eat_keyword("between") {
-        let low = parse_concat(p)
+        let low = parse_starts_with(p)
         p.expect_keyword("and")
-        let high = parse_concat(p)
+        let high = parse_starts_with(p)
         desugar_between(left, low, high, false)
       } else if p.at_keyword("not") {
         // After a complete operand, NOT must introduce NOT BETWEEN or NOT IN.
         ignore(p.bump())
         if p.eat_keyword("between") {
-          let low = parse_concat(p)
+          let low = parse_starts_with(p)
           p.expect_keyword("and")
-          let high = parse_concat(p)
+          let high = parse_starts_with(p)
           desugar_between(left, low, high, true)
         } else if p.at_keyword("like") ||
           p.at_keyword("ilike") ||
@@ -1884,7 +1887,7 @@ fn parse_like_operator(
   negated : Bool,
   allow_escape : Bool,
 ) -> Expr {
-  let pattern = parse_concat(p)
+  let pattern = parse_starts_with(p)
   let name = if keyword == "glob" {
     "glob operator"
   } else if keyword == "ilike" {
@@ -1898,7 +1901,7 @@ fn parse_like_operator(
   // BINDER error and must not be swallowed: the three-argument spelling would answer a
   // question the oracle rejects.
   if allow_escape && keyword != "glob" && p.eat_keyword("escape") {
-    args.push(parse_concat(p))
+    args.push(parse_starts_with(p))
   }
   let call = Call(name~, args~, named=[])
   if negated {
@@ -1917,7 +1920,7 @@ fn parse_like_operator(
 fn parse_similar_to(p : Parser, left : Expr, negated : Bool) -> Expr {
   ignore(p.bump())
   p.expect_keyword("to")
-  let pattern = parse_concat(p)
+  let pattern = parse_starts_with(p)
   let call = Call(name="regexp_full_match", args=[left, pattern], named=[])
   let expr = if negated { Unary(op=Not, operand=call) } else { call }
   parse_is_tail(p, expr)
@@ -1964,7 +1967,7 @@ fn parse_regex_match(p : Parser, left : Expr) -> Expr {
       named=[],
     )
   } else {
-    let pattern = parse_concat(p)
+    let pattern = parse_starts_with(p)
     let name = if p.regex_full { "regexp_full_match" } else { "regexp_matches" }
     let args : Array[Expr] = [left, pattern]
     if case_insensitive {
@@ -2006,7 +2009,7 @@ fn parse_is_tail(p : Parser, expr : Expr) -> Expr {
     let negated = p.eat_keyword("not")
     if p.eat_keyword("distinct") {
       p.expect_keyword("from")
-      let other = parse_concat(p)
+      let other = parse_starts_with(p)
       IsDistinct(expr~, other~, negated~)
     } else {
       p.expect_keyword("null")
@@ -2015,6 +2018,20 @@ fn parse_is_tail(p : Parser, expr : Expr) -> Expr {
   } else {
     expr
   }
+}
+
+///|
+/// `^@`, DuckDB's starts-with operator. It binds looser than `||` and tighter than every
+/// comparison, and is left-associative: `'ab' ^@ 'a' ^@ 'a'` is `('ab' ^@ 'a') ^@ 'a'`, which
+/// is a Binder error because the left side is BOOLEAN (measured on 2.0.1). It desugars to
+/// STARTS_WITH, the scalar function that owns the NULL and UTF-8 rules.
+fn parse_starts_with(p : Parser) -> Expr {
+  let mut left = parse_concat(p)
+  while !p.failed() && p.eat_kind(CaretAt) {
+    let right = parse_concat(p)
+    left = Call(name="starts_with", args=[left, right], named=[])
+  }
+  left
 }
 
 ///|
@@ -2086,7 +2103,7 @@ fn parse_additive(p : Parser) -> Expr {
 
 ///|
 fn parse_multiplicative(p : Parser) -> Expr {
-  let mut left = parse_unary(p)
+  let mut left = parse_power(p)
   while !p.failed() &&
         (
           p.at_kind(Star) ||
@@ -2104,8 +2121,23 @@ fn parse_multiplicative(p : Parser) -> Expr {
       ignore(p.bump())
       Modulo
     }
-    let right = parse_unary(p)
+    let right = parse_power(p)
     left = Binary(op~, left~, right~)
+  }
+  left
+}
+
+///|
+/// `^` and `**`: DuckDB's exponentiation. It binds looser than unary minus (`-2 ^ 2` is
+/// `(-2) ^ 2` = 4, not `-(2 ^ 2)`) and tighter than `*`, and is left-associative
+/// (`2 ^ 3 ^ 2` is 64). It desugars to POW, which is the same DOUBLE template: the operator's
+/// only candidate in 2.0.1 is `"^"(x DOUBLE, y DOUBLE) -> DOUBLE`, and every integer, FLOAT,
+/// DECIMAL, BIGNUM and untyped NULL operand reaches it through DuckDB's implicit cast.
+fn parse_power(p : Parser) -> Expr {
+  let mut left = parse_unary(p)
+  while !p.failed() && p.eat_kind(Caret) {
+    let right = parse_unary(p)
+    left = Call(name="pow", args=[left, right], named=[])
   }
   left
 }

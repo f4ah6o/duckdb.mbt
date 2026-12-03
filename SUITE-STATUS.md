@@ -10,4 +10,4 @@ failures here that CI does not. The enforced numbers are the differential corpus
 | `js` | 701 | 701 passed |
 | `wasm-gc` | 628 | 628 passed |
 | `wasm` | 596 | 596 passed |
-| `native` | 802 | 798 passed, 4 failed |
+| `native` | 802 | 802 passed |

@@ -1069,6 +1069,10 @@ fn eval_aggregate(
       // needs more than 38 digits; the corpus asks for both behaviours.
       match column.logical_type {
         Decimal(_, scale) => return sum_decimal_exact(column, rows, scale)
+        // BIGNUM is exact and its sum stays BIGNUM (oracle-checked: typeof(sum(BIGNUM)) is
+        // BIGNUM); it is not routed through the HUGEINT accumulator below, which would
+        // overflow or report the wrong type.
+        Bignum => return sum_bignum_exact(column, rows)
         _ => ()
       }
       // Typed fast path: integer sums are the common case and the generic path builds a Scalar
@@ -1146,6 +1150,48 @@ fn eval_aggregate(
             }
             integral = false
             float_total = float_total + value
+          }
+          // FLOAT sums in DOUBLE, as DuckDB does: typeof(sum(FLOAT)) is DOUBLE and the
+          // answer of 1.5::FLOAT + 2.5::FLOAT is 4.0.
+          Float(value) => {
+            any = true
+            if saw_integer {
+              raise EngineError::NotSupported(
+                feature="SUM over mixed integer and floating values",
+                detail="a column has one type; mixing them would force an approximation",
+              )
+            }
+            integral = false
+            float_total = float_total + value.to_double()
+          }
+          // UHUGEINT has no HUGEINT-sized exact sum: DuckDB declares SUM(UHUGEINT) DOUBLE
+          // and accumulates in DOUBLE (measured: sum of (2^53+1, 1) is 9007199254740992,
+          // i.e. each value is rounded to DOUBLE before it is added).
+          UHugeInt(value) => {
+            any = true
+            if saw_integer {
+              raise EngineError::NotSupported(
+                feature="SUM over mixed integer and floating values",
+                detail="a column has one type; mixing them would force an approximation",
+              )
+            }
+            integral = false
+            float_total = float_total + value.to_double()
+          }
+          // BOOLEAN is an integer source in DuckDB's SUM: TRUE counts as 1 and the answer
+          // is HUGEINT (measured: sum of (true, false, true) is 2, typeof is HUGEINT).
+          Bool(value) => {
+            any = true
+            saw_integer = true
+            if !integral {
+              raise EngineError::NotSupported(
+                feature="SUM over mixed integer and floating values",
+                detail="a column has one type; mixing them would force an approximation",
+              )
+            }
+            int_total = int_total.add(
+              @big.BigInt::from_int64(if value { 1L } else { 0L }),
+            )
           }
           Null => ()
           _ =>
@@ -2423,6 +2469,54 @@ fn sum_decimal_exact(
     }
     Scalar::Decimal(total, scale)
   }
+}
+
+///|
+/// SUM over a BIGNUM column: exact BigInt addition, and the result stays BIGNUM.
+///
+/// DuckDB 2.0.1 declares SUM(BIGNUM) BIGNUM (measured: typeof(sum(x)) is BIGNUM and the
+/// corpus's 100-digit sums reproduce every digit) and refuses a sum whose magnitude no longer
+/// fits the type's 8 388 607 data bytes with `Out of Range Error: Overflow/Underflow in Bignum
+/// Operation`. The limit is checked here on the magnitude's byte count so a sum that DuckDB
+/// rejects can never come back as an arbitrarily long plausible integer.
+fn sum_bignum_exact(
+  column : Column,
+  rows : Array[Int32],
+) -> Scalar raise EngineError {
+  let mut total = @big.BigInt::from_int64(0L)
+  let mut any = false
+  for row in rows {
+    match column.value_at(row) {
+      Bignum(v) => {
+        any = true
+        total = total.add(v)
+      }
+      Null => ()
+      _ =>
+        raise EngineError::Internal(
+          message="SUM over a BIGNUM column received a non-BIGNUM value",
+        )
+    }
+  }
+  if !any {
+    return Scalar::Null
+  }
+  let bits = total.abs().bit_length()
+  let bytes = (bits + 7) / 8
+  if bytes > 8388607 {
+    let direction = if total.compare_int(0) < 0 {
+      "Underflow"
+    } else {
+      "Overflow"
+    }
+    raise EngineError::InvalidInput(
+      message=direction +
+        " in Bignum Operation. A Bignum can hold max 8388607 data bytes. Current bignum has " +
+        bytes.to_string() +
+        " bytes.",
+    )
+  }
+  Scalar::Bignum(total)
 }
 
 ///|

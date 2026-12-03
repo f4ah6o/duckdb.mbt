@@ -1354,6 +1354,9 @@ fn scalar_type_for_call(
           | UInteger
           | UBigInt
           | UHugeInt
+          // BIGNUM reaches the DOUBLE template through DuckDB's implicit cast; measured:
+          // pow(2::BIGNUM, 3) is 8 and typeof is DOUBLE, exactly as `2::BIGNUM ^ 3`.
+          | Bignum
           | Float
           | Double
           | Decimal(_, _)
@@ -3371,6 +3374,10 @@ fn numeric_to_double(value : Scalar) -> Double? {
     // UHUGEINT was missing, so `cos(100::UHUGEINT)` and `ln(x::UHUGEINT)` answered NULL -- a
     // value no computation produced. DuckDB widens it exactly as it widens HUGEINT.
     UHugeInt(v) => Some(v.to_double())
+    // BIGNUM has an implicit cast to DOUBLE in DuckDB (measured:
+    // can_cast_implicitly(1::BIGNUM, NULL::DOUBLE) is true), so a function with a DOUBLE
+    // template sees its rounded value instead of NULL.
+    Bignum(v) => Some(v.to_double())
     Decimal(unscaled, scale) => {
       let mut divisor = 1.0
       let mut i = 0
