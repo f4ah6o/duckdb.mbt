@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8613,
-    "pass": 8227,
+    "judged": 8614,
+    "pass": 8243,
     "mismatch": 0,
-    "unsupported": 386,
-    "skip": 2249
+    "unsupported": 371,
+    "skip": 2248
   },
   "rootCauses": [
     {
@@ -1379,36 +1379,6 @@
       ]
     },
     {
-      "feature": "aggregate: entropy",
-      "casesUnlocked": 5,
-      "files": [
-        "mode_rewrite.test",
-        "mode_rewrite_memory.test"
-      ],
-      "cases": [
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT mode(v), round(entropy(v), 6), round(entropy(DISTINCT v), 6) FROM mode_rewrite WHERE g = 1;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v)::VARCHAR, round(entropy(v), 6)::VARCHAR FROM d;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "WITH d(v) AS (  VALUES ('nan'::FLOAT), ('nan'::FLOAT), ('nan'::FLOAT), (1.0), (1.0) ) SELECT mode(v)::VARCHAR, round(entropy(v), 6)::VARCHAR FROM d;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v)::VARCHAR, round(entropy(v), 6)::VARCHAR FROM d;"
-        },
-        {
-          "file": "mode_rewrite_memory.test",
-          "sql": "SELECT mode(i ORDER BY i DESC) = 999999, entropy(i ORDER BY i DESC) > 19 FROM range(1000000) t(i);"
-        }
-      ]
-    },
-    {
       "feature": "statement: COPY",
       "casesUnlocked": 5,
       "files": [
@@ -1438,6 +1408,34 @@
         {
           "file": "tpcds_q59_topn.test",
           "sql": "COPY final FROM '{DATA_DIR}/csv/tpcds_59.csv' (FORMAT CSV, DELIMITER '|', HEADER);"
+        }
+      ]
+    },
+    {
+      "feature": "range() materialisation",
+      "casesUnlocked": 4,
+      "files": [
+        "approx_top_k.test",
+        "mode_rewrite_memory.test",
+        "test_group_by_skip_lookups.test",
+        "test_kahan_precision.test"
+      ],
+      "cases": [
+        {
+          "file": "approx_top_k.test",
+          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
+        },
+        {
+          "file": "mode_rewrite_memory.test",
+          "sql": "SELECT mode(i ORDER BY i DESC) = 999999, entropy(i ORDER BY i DESC) > 19 FROM range(1000000) t(i);"
+        },
+        {
+          "file": "test_group_by_skip_lookups.test",
+          "sql": "SELECT count(*), sum(group_count) FROM (  SELECT CASE WHEN i < 1100000 THEN i ELSE i - 100000 END::HUGEINT AS group_key, count(*) AS group_count  FROM range(1200000) t(i)  GROUP BY group_key );"
+        },
+        {
+          "file": "test_kahan_precision.test",
+          "sql": "CREATE TABLE big AS SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999999 THEN -1e16::DOUBLE ELSE 1.0 END AS v FROM range(1000000) r(i);"
         }
       ]
     },
@@ -1489,71 +1487,6 @@
       ]
     },
     {
-      "feature": "range() materialisation",
-      "casesUnlocked": 3,
-      "files": [
-        "approx_top_k.test",
-        "test_group_by_skip_lookups.test",
-        "test_kahan_precision.test"
-      ],
-      "cases": [
-        {
-          "file": "approx_top_k.test",
-          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
-        },
-        {
-          "file": "test_group_by_skip_lookups.test",
-          "sql": "SELECT count(*), sum(group_count) FROM (  SELECT CASE WHEN i < 1100000 THEN i ELSE i - 100000 END::HUGEINT AS group_key, count(*) AS group_count  FROM range(1200000) t(i)  GROUP BY group_key );"
-        },
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "CREATE TABLE big AS SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999999 THEN -1e16::DOUBLE ELSE 1.0 END AS v FROM range(1000000) r(i);"
-        }
-      ]
-    },
-    {
-      "feature": "table function in FROM: duckdb_types()",
-      "casesUnlocked": 3,
-      "files": [
-        "type_constructors.test"
-      ],
-      "cases": [
-        {
-          "file": "type_constructors.test",
-          "sql": "SELECT DISTINCT parameters, parameter_types, varargs FROM duckdb_types() WHERE type_name = 'decimal' ORDER BY 1;"
-        },
-        {
-          "file": "type_constructors.test",
-          "sql": "SELECT DISTINCT parameters, parameter_types, varargs FROM duckdb_types() WHERE type_name = 'struct';"
-        },
-        {
-          "file": "type_constructors.test",
-          "sql": "SELECT DISTINCT parameters, parameter_types, varargs FROM duckdb_types() WHERE type_name = 'integer';"
-        }
-      ]
-    },
-    {
-      "feature": "window function mode",
-      "casesUnlocked": 3,
-      "files": [
-        "mode_rewrite.test"
-      ],
-      "cases": [
-        {
-          "file": "mode_rewrite.test",
-          "sql": "WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v) OVER ()::VARCHAR, round(entropy(v) OVER (), 6)::VARCHAR FROM d LIMIT 1;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "WITH d(i, v) AS (  VALUES (1, 'nan'::DOUBLE), (2, 'nan'::DOUBLE), (3, 1.0), (4, 1.0), (5, 'nan'::DOUBLE) ) SELECT i, mode(v) OVER (ORDER BY i ROWS BETWEEN 2 PRECEDING AND CURRENT ROW)::VARCHAR FROM d ORDER BY i;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT mode(v) OVER (), list_mode(list(v ORDER BY ord) OVER ()) FROM mode_rewrite WHERE g = 1 ORDER BY ord LIMIT 1;"
-        }
-      ]
-    },
-    {
       "feature": "CAST to DATE from this value",
       "casesUnlocked": 2,
       "files": [
@@ -1568,23 +1501,6 @@
         {
           "file": "test_avg.test",
           "sql": "SELECT AVG(ts::DATE) FROM timestamps"
-        }
-      ]
-    },
-    {
-      "feature": "prepared statement parameter type inference for a function argument",
-      "casesUnlocked": 2,
-      "files": [
-        "list_resize.test"
-      ],
-      "cases": [
-        {
-          "file": "list_resize.test",
-          "sql": "execute q1([1, 2, 3], 1.4);"
-        },
-        {
-          "file": "list_resize.test",
-          "sql": "execute q2([1, 2, 3], 1.4);"
         }
       ]
     },
@@ -1707,49 +1623,6 @@
         {
           "file": "setseed_pinned_values.test",
           "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
-        }
-      ]
-    },
-    {
-      "feature": "value equality between different types",
-      "casesUnlocked": 2,
-      "files": [
-        "hash_comparison_keys.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM nested a JOIN nested b ON a.l IS NOT DISTINCT FROM b.l AND a.s IS NOT DISTINCT FROM b.s AND a.r IS NOT DISTINCT FROM b.r"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM nested a JOIN nested b ON a.l IS NOT DISTINCT FROM b.l AND a.s IS NOT DISTINCT FROM b.s AND a.r IS NOT DISTINCT FROM b.r WHERE hash(a.l, a.s, a.r) <> hash(b.l, b.s, b.r)"
-        }
-      ]
-    },
-    {
-      "feature": "a two-argument aggregate as a window function",
-      "casesUnlocked": 1,
-      "files": [
-        "test_regression.test"
-      ],
-      "cases": [
-        {
-          "file": "test_regression.test",
-          "sql": "select  regr_count(v, v2) over (partition by k)     from aggr;"
-        }
-      ]
-    },
-    {
-      "feature": "a window function in this position",
-      "casesUnlocked": 1,
-      "files": [
-        "unnest_group_by.test"
-      ],
-      "cases": [
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT count(*) FROM range(3) t(i) GROUP BY unnest([row_number() OVER ()]);"
         }
       ]
     },
@@ -1910,7 +1783,20 @@
       ]
     },
     {
-      "feature": "ordered-set aggregate: percentile_cont",
+      "feature": "ORDER BY inside a window aggregate",
+      "casesUnlocked": 1,
+      "files": [
+        "mode_rewrite.test"
+      ],
+      "cases": [
+        {
+          "file": "mode_rewrite.test",
+          "sql": "SELECT mode(v) OVER (), list_mode(list(v ORDER BY ord) OVER ()) FROM mode_rewrite WHERE g = 1 ORDER BY ord LIMIT 1;"
+        }
+      ]
+    },
+    {
+      "feature": "ordered-set aggregate: percentile_cont with a list of fractions",
       "casesUnlocked": 1,
       "files": [
         "test_ordered_aggregates.test"
@@ -1918,7 +1804,7 @@
       "cases": [
         {
           "file": "test_ordered_aggregates.test",
-          "sql": "SELECT \"dest\", percentile_cont(0.5) WITHIN GROUP (ORDER BY \"arr_delay\") AS \"median_delay\" FROM \"flights\" GROUP BY \"dest\""
+          "sql": "SELECT \"dest\", percentile_cont([0.25, 0.5, 0.75]) WITHIN GROUP (ORDER BY \"arr_delay\") AS \"iqr_delay\" FROM \"flights\" GROUP BY \"dest\""
         }
       ]
     },
