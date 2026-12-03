@@ -710,14 +710,28 @@ test "list distance operators are refused by name" {
 ///|
 /// A COLUMNS star expression is legal as a function ARGUMENT in DuckDB --
 /// `COALESCE(*COLUMNS(lambda c: ...))` expands the star into the argument list -- and that
-/// expansion is the binder's. This engine refuses it by name. A BARE `*` argument is left as a
-/// rejection, because DuckDB rejects `upper(*)` and `corr(*)` at bind time as well; only the
-/// COLUMNS form is valid SQL in that position.
-test "columns star arguments are refused by name" {
+/// expansion is implemented here by `expand_star_items`, which splices the selected columns into
+/// the call's argument list (`UnpackStar`). The forms that CANNOT be expanded keep the named
+/// refusal: an expansion followed by an OPERATOR (DuckDB desugars `+` into a CALL, while this
+/// engine's `+` is its own node, so there is no argument list to fill) and a marker written
+/// outside a select item's own expression. A BARE `*` argument is left as a rejection, because
+/// DuckDB rejects `upper(*)` and `corr(*)` at bind time as well; only the COLUMNS form is valid
+/// SQL in that position.
+test "columns star arguments expand, and the unexpandable ones are refused by name" {
   let db = Database::new()
+  // Expanded: the lambda selects the column named `a`, and COALESCE receives it.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT COALESCE(*COLUMNS(lambda c: c = 'a')) FROM (SELECT 1 AS a) t",
+      ),
+    ),
+    content="1",
+  )
+  // Still refused by name: an expansion followed by an operator has no call to fill.
   inspect(
     grammar_refusal(
-      db, "SELECT COALESCE(*COLUMNS(lambda c: c = 'a')) FROM (SELECT 1 AS a) t",
+      db, "SELECT COALESCE(*COLUMNS(*) + 1) FROM (SELECT 1 AS a) t",
     ).contains("star expression as a function argument"),
     content="true",
   )

@@ -373,6 +373,7 @@ pub(all) enum Expr {
   Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?, offset~ : Expr?, default_value~ : Expr?)
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
   Lambda(params~ : Array[String], body~ : Expr)
+  UnpackStar(spec~ : StarSpec)
 }
 
 #derive(Eq, @debug.Debug)
@@ -509,6 +510,7 @@ pub(all) struct Parser {
   err : @ref.Ref[EngineError?]
   regex_full : Bool
   ctes : Array[(String, SelectStmt, Array[String])]
+  unpack_star_ok : @ref.Ref[Bool]
 }
 
 pub(all) enum PhysicalPlan {
@@ -659,7 +661,7 @@ pub(all) enum StarFilter {
 pub(all) struct StarSpec {
   qualifier : String?
   filter : StarFilter?
-  exclude : Array[String]
+  exclude : Array[(String, String?)]
   replace : Array[(String, Expr)]
   rename : Array[(String, String)]
   as_name : String?

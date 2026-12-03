@@ -501,6 +501,18 @@ pub(all) enum Expr {
   /// spelling `x -> body` with a deprecation error, so the parser emits that error rather than a
   /// working lambda; the corpus's own lambda steps all use this keyword form.
   Lambda(params~ : Array[String], body~ : Expr)
+  /// `*COLUMNS(<star expression>)` inside a function's argument list: expand the selected columns
+  /// into the CALL's argument list.
+  ///
+  /// Measured on 2.0.1: `COALESCE(*COLUMNS(lambda c: c IN ('a', 'c')))` over `t(a, b, c)` becomes
+  /// `COALESCE(t.a, t.c)`, while the same expression at the ROOT of a select list is
+  /// "Binder Error: *COLUMNS not allowed at the root level, use COLUMNS instead". It is DATA until
+  /// the FROM schema exists, like a star expression, so the parser cannot expand it; expansion
+  /// happens in `expand_star_items` together with the other star expressions. It is spliced into
+  /// the argument list of the call it is written in, wherever that call sits inside the select
+  /// item; a marker written outside a select item's expression cannot be expanded and is refused
+  /// by name rather than approximated.
+  UnpackStar(spec~ : StarSpec)
 }
 
 ///|
@@ -557,7 +569,12 @@ pub(all) struct StarSpec {
   /// `t.col` names one column even when another FROM item has a column with the same name.
   qualifier : String?
   filter : StarFilter?
-  exclude : Array[String]
+  /// `EXCLUDE (name, ...)`: each entry is the column name and the OPTIONAL FROM-item qualifier
+  /// written before its dot (`EXCLUDE (i1.i)`). DuckDB accepts a qualified name here and it means
+  /// "the column `name` that belongs to source `qualifier`", which is how one half of a USING
+  /// join's duplicated key column is addressed. An unqualified entry removes every column with
+  /// that name; a qualified one removes only the columns whose origin names the qualifier.
+  exclude : Array[(String, String?)]
   /// `REPLACE (expr AS name, ...)`: the expression replaces the named column's value. The name
   /// is the OUTPUT name DuckDB reports, not the source column's spelling.
   replace : Array[(String, Expr)]

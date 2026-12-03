@@ -6,6 +6,7 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
     // element, and the binder refuses an aggregate inside one by name.
     Lambda(..) => false
     Aggregate(..) => true
+    UnpackStar(..) => false
     Call(args~, named~, ..) =>
       args.iter().any(fn(a) { contains_aggregate(a) }) ||
       named
@@ -2211,7 +2212,7 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
     // grouped path binds it and `bind_expr` refuses it by name, instead of this pass silently
     // rewriting it into a column reference the aggregate could not produce.
     Window(..) => expr
-    Literal(..) | Column(..) | SequenceCall(..) => expr
+    Literal(..) | Column(..) | SequenceCall(..) | UnpackStar(..) => expr
   }
 }
 

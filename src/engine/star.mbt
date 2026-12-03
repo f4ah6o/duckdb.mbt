@@ -150,18 +150,28 @@ fn expand_star_spec(
     // EXCLUDE removes EVERY column with that name, not the first one found. Measured on 2.0.1:
     // `SELECT * EXCLUDE (i, j) FROM a(i,j,k), b(i,j,k)` reports two columns, k from a and k from
     // b; dropping only the first source's `i` and `j` left four columns and four cells.
-    if star_find_candidate(candidates, names, excluded) is None {
+    let matched = star_exclude_candidates(candidates, names, origins, excluded)
+    if matched.length() == 0 {
       raise EngineError::Binder(
-        message="Column \"" +
-          excluded +
-          "\" in EXCLUDE list not found in " +
+        message="Column " +
+          star_exclude_spelling(excluded) +
+          " in EXCLUDE list not found in " +
           star_scope_name(spec.qualifier),
       )
     }
-    let lower = excluded.to_lower()
+    for index in matched {
+      star_refuse_one_sided_using_exclude(names, origins, spec, index)
+    }
+    let (excluded_name, excluded_qualifier) = excluded
+    let lower = excluded_name.to_lower()
     let kept : Array[Int32] = []
     for candidate in selected {
-      if names[candidate.to_int()].to_lower() != lower {
+      let name_matches = names[candidate.to_int()].to_lower() == lower
+      let qualifier_matches = match excluded_qualifier {
+        None => true
+        Some(wanted) => star_origin_names_qualifier(origins, candidate, wanted)
+      }
+      if !(name_matches && qualifier_matches) {
         kept.push(candidate)
       }
     }
@@ -311,6 +321,118 @@ fn star_find_candidate(
 }
 
 ///|
+/// The FROM-item qualifiers one column's origin records, in written order. A source with no
+/// name records nothing, which is why the list may be empty.
+fn star_origin_qualifiers(
+  origins : Array[String]?,
+  index : Int32,
+) -> Array[String] {
+  match origins {
+    Some(quals) =>
+      if index.to_int() < quals.length() {
+        origin_parts(quals[index.to_int()])
+      } else {
+        []
+      }
+    None => []
+  }
+}
+
+///|
+/// Whether the column at `index` belongs to the FROM item named `qualifier`.
+fn star_origin_names_qualifier(
+  origins : Array[String]?,
+  index : Int32,
+  qualifier : String,
+) -> Bool {
+  let target = qualifier.to_lower()
+  for part in star_origin_qualifiers(origins, index) {
+    if part.to_lower() == target {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// The candidate columns one EXCLUDE entry names.
+///
+/// An unqualified entry names every column with that name (measured: `EXCLUDE (i, j)` over two
+/// sources that both have `i` and `j` removes all four). A qualified entry names only the
+/// columns with that name whose origin records that qualifier, which is how one side of a
+/// USING-merged key is addressed.
+fn star_exclude_candidates(
+  candidates : Array[Int32],
+  names : Array[String],
+  origins : Array[String]?,
+  entry : (String, String?),
+) -> Array[Int32] {
+  let (name, qualifier) = entry
+  let lower = name.to_lower()
+  let found : Array[Int32] = []
+  for index in candidates {
+    if names[index.to_int()].to_lower() == lower {
+      let matches = match qualifier {
+        None => true
+        Some(wanted) => star_origin_names_qualifier(origins, index, wanted)
+      }
+      if matches {
+        found.push(index)
+      }
+    }
+  }
+  found
+}
+
+///|
+/// Refuse an EXCLUDE entry that removes only ONE side of a USING-merged column.
+///
+/// DuckDB's USING join carries its key column TWICE (one physical column per side) and `*`
+/// reports it once. A qualified EXCLUDE removes a physical side, so on 2.0.1
+/// `SELECT * EXCLUDE (i1.i) FROM integers i1 JOIN integers i2 USING (i)` reports
+/// `j, k, i, j, k` -- five columns, with the surviving `i` sitting where i2's copy was. This
+/// engine stores the key as ONE merged column carrying both qualifiers, so it cannot leave the
+/// other side behind; naming only some of the qualifiers would answer four columns instead of
+/// five. That is refused by name rather than answered wrong. Naming EVERY qualifier
+/// (`EXCLUDE (i1.i, i2.i)`) or the bare column name removes the key in both engines and is
+/// implemented.
+fn star_refuse_one_sided_using_exclude(
+  names : Array[String],
+  origins : Array[String]?,
+  spec : StarSpec,
+  index : Int32,
+) -> Unit raise EngineError {
+  let parts = star_origin_qualifiers(origins, index)
+  if parts.length() <= 1 {
+    return
+  }
+  let lower = names[index.to_int()].to_lower()
+  let mut unqualified = false
+  let named : Array[String] = []
+  for entry in spec.exclude {
+    let (entry_name, entry_qualifier) = entry
+    if entry_name.to_lower() == lower {
+      match entry_qualifier {
+        None => unqualified = true
+        Some(qualifier) => named.push(qualifier.to_lower())
+      }
+    }
+  }
+  if unqualified {
+    return
+  }
+  for part in parts {
+    let target = part.to_lower()
+    if !named.iter().any(fn(existing) { existing == target }) {
+      raise EngineError::NotSupported(
+        feature="EXCLUDE of one side of a USING column",
+        detail="DuckDB keeps the other side of a USING key visible when only some of its qualifiers are excluded; this engine stores the key as one merged column, so name every qualifier or the bare column",
+      )
+    }
+  }
+}
+
+///|
 /// How DuckDB names the scope a star modifier searches: the qualifier for `t.*`, and
 /// "FROM clause" for a bare star.
 fn star_scope_name(qualifier : String?) -> String {
@@ -369,15 +491,27 @@ fn expand_struct_star(
     )
   }
   for excluded in spec.exclude {
-    if star_find_candidate(candidates, names, excluded) is None {
+    let (excluded_name, excluded_qualifier) = excluded
+    // Over a STRUCT column, a qualified field name must name THIS column: measured on 2.0.1,
+    // `a.* EXCLUDE (a.i)` removes the field `i`, exactly as `a.* EXCLUDE (i)` does.
+    let qualifier_matches = match excluded_qualifier {
+      None => true
+      Some(wanted) =>
+        match spec.qualifier {
+          Some(source) => source.to_lower() == wanted.to_lower()
+          None => false
+        }
+    }
+    if !qualifier_matches ||
+      star_find_candidate(candidates, names, excluded_name) is None {
       raise EngineError::Binder(
-        message="Column \"" +
-          excluded +
-          "\" in EXCLUDE list not found in " +
+        message="Column " +
+          star_exclude_spelling(excluded) +
+          " in EXCLUDE list not found in " +
           star_scope_name(spec.qualifier),
       )
     }
-    let lower = excluded.to_lower()
+    let lower = excluded_name.to_lower()
     let kept : Array[Int32] = []
     for candidate in selected {
       if names[candidate.to_int()].to_lower() != lower {
@@ -453,6 +587,10 @@ fn expand_star_items(
         for produced in expand_star_spec(names, types, origins, spec) {
           expanded.push(produced)
         }
+      Item(expr~, as_name~) =>
+        expanded.push(
+          Item(expr=expand_unpack_star(names, types, origins, expr), as_name~),
+        )
       other => expanded.push(other)
     }
   }
@@ -465,6 +603,193 @@ fn expand_star_items(
 }
 
 ///|
+/// The columns a `*COLUMNS(<star>)` marker expands into, as ordinary expressions.
+///
+/// It reuses `expand_star_spec`, so a marker and a select-list star expression cannot disagree
+/// about which columns a pattern selects, in what order, or what REPLACE/EXCLUDE/RENAME do. Only
+/// the expressions are kept: a marker fills a CALL's argument list, and the call's output name
+/// comes from the call itself.
+fn star_unpack_columns(
+  names : Array[String],
+  types : Array[LogicalType],
+  origins : Array[String]?,
+  spec : StarSpec,
+) -> Array[Expr] raise EngineError {
+  let columns : Array[Expr] = []
+  for item in expand_star_spec(names, types, origins, spec) {
+    match item {
+      Item(expr~, ..) => columns.push(expr)
+      _ => ()
+    }
+  }
+  columns
+}
+
+///|
+/// Expand every `*COLUMNS(<star>)` marker inside one select item's expression.
+///
+/// DuckDB expands the marker into the argument list of the CALL it is written in, wherever that
+/// call sits: `abs(COALESCE(*COLUMNS(*)))` becomes `abs(COALESCE(a, b))`. The marker is only ever
+/// produced as a whole function argument (the parser refuses `*COLUMNS(...) + 1`, which DuckDB
+/// would desugar into an operator CALL), so the recursion only has to rebuild the tree and splice
+/// markers where a call's positional arguments are.
+fn expand_unpack_star(
+  names : Array[String],
+  types : Array[LogicalType],
+  origins : Array[String]?,
+  expr : Expr,
+) -> Expr raise EngineError {
+  match expr {
+    UnpackStar(..) =>
+      raise EngineError::Binder(
+        message="*COLUMNS not allowed at the root level, use COLUMNS instead",
+      )
+    Call(name~, args~, named~) => {
+      let expanded : Array[Expr] = []
+      for arg in args {
+        match arg {
+          UnpackStar(spec~) =>
+            for column in star_unpack_columns(names, types, origins, spec) {
+              expanded.push(column)
+            }
+          other =>
+            expanded.push(expand_unpack_star(names, types, origins, other))
+        }
+      }
+      let expanded_named : Array[(String, Expr)] = []
+      for entry in named {
+        let (field_name, value) = entry
+        match value {
+          UnpackStar(..) =>
+            raise EngineError::NotSupported(
+              feature="star expression as a function argument",
+              detail="a COLUMNS expansion written as a NAMED argument is not implemented",
+            )
+          other =>
+            expanded_named.push(
+              (field_name, expand_unpack_star(names, types, origins, other)),
+            )
+        }
+      }
+      Call(name~, args=expanded, named=expanded_named)
+    }
+    Unary(op~, operand~) =>
+      Unary(op~, operand=expand_unpack_star(names, types, origins, operand))
+    Binary(op~, left~, right~) =>
+      Binary(
+        op~,
+        left=expand_unpack_star(names, types, origins, left),
+        right=expand_unpack_star(names, types, origins, right),
+      )
+    Cast(expr~, target~) =>
+      Cast(expr=expand_unpack_star(names, types, origins, expr), target~)
+    TryCast(expr~, target~) =>
+      TryCast(expr=expand_unpack_star(names, types, origins, expr), target~)
+    IsNull(expr~, negated~) =>
+      IsNull(expr=expand_unpack_star(names, types, origins, expr), negated~)
+    IsDistinct(expr~, other~, negated~) =>
+      IsDistinct(
+        expr=expand_unpack_star(names, types, origins, expr),
+        other=expand_unpack_star(names, types, origins, other),
+        negated~,
+      )
+    Unnest(operand~, recursive~, max_depth~) =>
+      Unnest(
+        operand=expand_unpack_star(names, types, origins, operand),
+        recursive~,
+        max_depth~,
+      )
+    Case(conditions~, results~, else_~) =>
+      Case(
+        conditions=conditions.map(value => {
+          expand_unpack_star(names, types, origins, value)
+        }),
+        results=results.map(value => {
+          expand_unpack_star(names, types, origins, value)
+        }),
+        else_=match else_ {
+          Some(value) => Some(expand_unpack_star(names, types, origins, value))
+          None => None
+        },
+      )
+    ListLiteral(elements~) =>
+      ListLiteral(
+        elements=elements.map(value => {
+          expand_unpack_star(names, types, origins, value)
+        }),
+      )
+    StructLiteral(fields~) =>
+      StructLiteral(
+        fields=fields.map(field => {
+          let (field_name, value) = field
+          (field_name, expand_unpack_star(names, types, origins, value))
+        }),
+      )
+    FieldAccess(expr~, field~) =>
+      FieldAccess(expr=expand_unpack_star(names, types, origins, expr), field~)
+    Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
+      Aggregate(
+        func~,
+        arg=match arg {
+          Some(value) => Some(expand_unpack_star(names, types, origins, value))
+          None => None
+        },
+        extra=match extra {
+          Some(value) => Some(expand_unpack_star(names, types, origins, value))
+          None => None
+        },
+        distinct~,
+        order_by=order_by.map(key => {
+          expr: expand_unpack_star(names, types, origins, key.expr),
+          descending: key.descending,
+          nulls_first: key.nulls_first,
+        }),
+      )
+    Window(
+      func~,
+      arg~,
+      filter~,
+      partition_by~,
+      order_by~,
+      frame~,
+      offset~,
+      default_value~,
+    ) =>
+      Window(
+        func~,
+        arg=match arg {
+          Some(value) => Some(expand_unpack_star(names, types, origins, value))
+          None => None
+        },
+        filter=match filter {
+          Some(value) => Some(expand_unpack_star(names, types, origins, value))
+          None => None
+        },
+        partition_by=partition_by.map(value => {
+          expand_unpack_star(names, types, origins, value)
+        }),
+        order_by=order_by.map(key => {
+          expr: expand_unpack_star(names, types, origins, key.expr),
+          descending: key.descending,
+          nulls_first: key.nulls_first,
+        }),
+        frame~,
+        offset=match offset {
+          Some(value) => Some(expand_unpack_star(names, types, origins, value))
+          None => None
+        },
+        default_value=match default_value {
+          Some(value) => Some(expand_unpack_star(names, types, origins, value))
+          None => None
+        },
+      )
+    Lambda(params~, body~) =>
+      Lambda(params~, body=expand_unpack_star(names, types, origins, body))
+    Literal(..) | Column(..) | SequenceCall(..) => expr
+  }
+}
+
+///|
 /// Whether a select list still contains a modified star. The pull-based stream uses this to
 /// treat the query as blocking: expansion needs the source schema, and the stream's projection
 /// runs over a scanned batch, so the plan path (which expands) is the honest route.
@@ -474,9 +799,74 @@ fn items_have_modified_star(items : Array[SelectItem]) -> Bool {
   .any(fn(item) {
     match item {
       StarExpr(..) => true
+      // A `*COLUMNS(...)` marker inside the expression is expanded against the source schema
+      // too, so the pull-based stream must take the plan route for it as well -- otherwise the
+      // same query would answer on the plan path and be refused on the stream path.
+      Item(expr~, ..) => expr_has_unpack_star(expr)
       _ => false
     }
   })
+}
+
+///|
+/// The optional-expression form of `expr_has_unpack_star`.
+fn option_has_unpack_star(value : Expr?) -> Bool {
+  match value {
+    Some(inner) => expr_has_unpack_star(inner)
+    None => false
+  }
+}
+
+///|
+/// Whether an expression still contains a `*COLUMNS(<star>)` marker that expansion must splice
+/// into a call's argument list.
+fn expr_has_unpack_star(expr : Expr) -> Bool {
+  match expr {
+    UnpackStar(..) => true
+    Call(args~, named~, ..) =>
+      args.iter().any(fn(arg) { expr_has_unpack_star(arg) }) ||
+      named
+      .iter()
+      .any(fn(entry) {
+        let (_, value) = entry
+        expr_has_unpack_star(value)
+      })
+    Unary(operand~, ..) => expr_has_unpack_star(operand)
+    Binary(left~, right~, ..) =>
+      expr_has_unpack_star(left) || expr_has_unpack_star(right)
+    Cast(expr~, ..) | TryCast(expr~, ..) => expr_has_unpack_star(expr)
+    IsNull(expr~, ..) => expr_has_unpack_star(expr)
+    IsDistinct(expr~, other~, ..) =>
+      expr_has_unpack_star(expr) || expr_has_unpack_star(other)
+    Unnest(operand~, ..) => expr_has_unpack_star(operand)
+    Case(conditions~, results~, else_~) =>
+      conditions.iter().any(fn(value) { expr_has_unpack_star(value) }) ||
+      results.iter().any(fn(value) { expr_has_unpack_star(value) }) ||
+      option_has_unpack_star(else_)
+    ListLiteral(elements~) =>
+      elements.iter().any(fn(value) { expr_has_unpack_star(value) })
+    StructLiteral(fields~) =>
+      fields
+      .iter()
+      .any(fn(field) {
+        let (_, value) = field
+        expr_has_unpack_star(value)
+      })
+    FieldAccess(expr~, ..) => expr_has_unpack_star(expr)
+    Aggregate(arg~, extra~, order_by~, ..) =>
+      option_has_unpack_star(arg) ||
+      option_has_unpack_star(extra) ||
+      order_by.iter().any(fn(key) { expr_has_unpack_star(key.expr) })
+    Window(arg~, filter~, partition_by~, order_by~, offset~, default_value~, ..) =>
+      option_has_unpack_star(arg) ||
+      option_has_unpack_star(filter) ||
+      partition_by.iter().any(fn(value) { expr_has_unpack_star(value) }) ||
+      order_by.iter().any(fn(key) { expr_has_unpack_star(key.expr) }) ||
+      option_has_unpack_star(offset) ||
+      option_has_unpack_star(default_value)
+    Lambda(body~, ..) => expr_has_unpack_star(body)
+    Literal(..) | Column(..) | SequenceCall(..) => false
+  }
 }
 
 ///|

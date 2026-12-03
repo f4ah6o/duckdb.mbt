@@ -457,6 +457,13 @@ fn bind_higher_order_list(
 ///|
 pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
   match expr {
+    // `*COLUMNS(<star>)` is expanded into its CALL's argument list before binding (`expand_star_items`).
+    // Reaching here means it was written where no expansion runs, which is the root-level refusal
+    // DuckDB reports for the same spelling.
+    UnpackStar(..) =>
+      raise EngineError::Binder(
+        message="*COLUMNS not allowed at the root level, use COLUMNS instead",
+      )
     Literal(value~, logical_type~) =>
       BLiteral(value, if logical_type == Null { Null } else { logical_type })
     Column(name~, qualifier~) => {

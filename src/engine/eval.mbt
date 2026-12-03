@@ -1109,6 +1109,10 @@ pub fn infer_expr_type(
   expr : Expr,
 ) -> LogicalType raise EngineError {
   match expr {
+    UnpackStar(..) =>
+      raise EngineError::Binder(
+        message="*COLUMNS not allowed at the root level, use COLUMNS instead",
+      )
     Lambda(..) => raise EngineError::Binder(message="invalid lambda expression")
     // The same rule the binder applies, not "the first arm's type": after a widening pair the
     // arms disagree, and answering the first arm's type here would make the type depend on
@@ -1213,6 +1217,10 @@ pub fn infer_expr_type(
 /// Evaluate an expression over every row of `rel`, producing one typed column.
 pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
   match expr {
+    UnpackStar(..) =>
+      raise EngineError::Binder(
+        message="*COLUMNS not allowed at the root level, use COLUMNS instead",
+      )
     Lambda(..) => raise EngineError::Binder(message="invalid lambda expression")
     Call(..) =>
       eval_bound(

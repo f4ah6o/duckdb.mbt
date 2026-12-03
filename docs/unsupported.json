@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 7820,
-    "pass": 7249,
+    "pass": 7262,
     "mismatch": 0,
-    "unsupported": 571,
+    "unsupported": 558,
     "skip": 3037
   },
   "rootCauses": [
@@ -671,13 +671,12 @@
     },
     {
       "feature": "parse: expected )",
-      "casesUnlocked": 25,
+      "casesUnlocked": 24,
       "files": [
         "avg_interval_large_count.test",
         "lttb.test",
         "setseed_pinned_values.test",
         "string_to_struct_cast.test",
-        "test_columns_replace_using.test",
         "top_n_issue_21623.test"
       ],
       "cases": [
@@ -772,10 +771,6 @@
         {
           "file": "string_to_struct_cast.test",
           "sql": "INSERT INTO tbl1 (VALUES ('{a:1, b:3}'));"
-        },
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT * EXCLUDE (i1.i, i2.i) FROM integers i1 JOIN integers i2 USING (i)"
         },
         {
           "file": "top_n_issue_21623.test",
@@ -1349,59 +1344,6 @@
         {
           "file": "hash_func.test",
           "sql": "SELECT m, HASH(m) FROM maps"
-        }
-      ]
-    },
-    {
-      "feature": "COLUMNS star expression",
-      "casesUnlocked": 11,
-      "files": [
-        "test_columns_replace_using.test"
-      ],
-      "cases": [
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT COLUMNS(* REPLACE a AS a) FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)"
-        },
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT COLUMNS(* REPLACE a AS a) FROM range(1) t1(a) JOIN range(1) t2(a) USING (a)"
-        },
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT COLUMNS(* REPLACE (a + 1 AS a)) FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)"
-        },
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT COLUMNS(* REPLACE (a * 2 AS a)) FROM range(3) t1(a) NATURAL JOIN range(3) t2(a)"
-        },
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT COLUMNS(* REPLACE (a + 100 AS a)) FROM (SELECT 1 as a, 2 as b) t1 NATURAL JOIN (SELECT 1 as a, 3 as c) t2"
-        },
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT COLUMNS(* REPLACE (b + 10 AS b)) FROM (SELECT 1 as a, 2 as b) t1 NATURAL JOIN (SELECT 1 as a, 3 as c) t2"
-        },
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT COLUMNS(* REPLACE (a AS a)) FROM range(1) t1(a) NATURAL JOIN range(1) t2(a) NATURAL JOIN range(1) t3(a)"
-        },
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT COLUMNS(* REPLACE (a + 1 AS a)) FROM range(2) t1(a) NATURAL JOIN range(2) t2(a) NATURAL JOIN range(2) t3(a)"
-        },
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT COLUMNS(* RENAME a AS b) FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)"
-        },
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT COLUMNS(* REPLACE (a + 10 AS a, b + 20 AS b)) FROM test_t1 NATURAL JOIN test_t2"
-        },
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT COLUMNS(* REPLACE (concat(a::VARCHAR, '_joined') AS a)) FROM test_t1 NATURAL JOIN test_t2"
         }
       ]
     },
@@ -3148,19 +3090,6 @@
         {
           "file": "unnest_table_function.test",
           "sql": "SET scalar_subquery_error_on_multiple_rows=false"
-        }
-      ]
-    },
-    {
-      "feature": "star expression as a function argument",
-      "casesUnlocked": 1,
-      "files": [
-        "test_lambda_with_struct_aliases.test"
-      ],
-      "cases": [
-        {
-          "file": "test_lambda_with_struct_aliases.test",
-          "sql": "SELECT COALESCE(*COLUMNS(lambda c: {'title': c}.title IN ('a', 'c'))) FROM (SELECT NULL, 2, 3) t(a, b, c);"
         }
       ]
     },
