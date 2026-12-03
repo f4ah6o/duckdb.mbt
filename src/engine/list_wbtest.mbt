@@ -83,9 +83,11 @@ test "list comparison is exact and the undecidable shapes stay refused" {
   // for equality and rejects ordering, so one rule here would have to fake the other.
   inspect(list_run(db, "select 1 = [1]"), content="ERROR[binder]")
   inspect(list_run(db, "select [1] = ['a']"), content="ERROR[not_supported]")
-  // A list-to-VARCHAR display cast is not implemented; it is a display rule, not a value rule.
+  // A list-to-VARCHAR cast is the renderer's text (the oracle's answer). A cast that would
+  // need a real field rule -- LIST to STRUCT -- is still refused by name.
+  inspect(list_run(db, "select [1, 2]::VARCHAR"), content="[1, 2]")
   inspect(
-    list_run(db, "select [1, 2]::VARCHAR"),
+    list_run(db, "select cast([1, 2] as struct(a int))"),
     content="ERROR[not_supported]",
   )
   // A LIST-to-LIST cast is implemented element-wise (see the next test), so this one is the

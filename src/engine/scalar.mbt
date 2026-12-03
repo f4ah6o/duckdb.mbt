@@ -161,7 +161,7 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
       fields
       .map(fn(field) {
         let (name, value) = field
-        "'" + name + "': " + list_element_string(value)
+        struct_key_text(name) + ": " + list_element_string(value)
       })
       .join(", ") +
       "}"
@@ -186,7 +186,7 @@ fn list_element_string(value : Scalar) -> String {
     Null => "NULL"
     Bool(b) => if b { "true" } else { "false" }
     Int(i) => i.to_string()
-    Float(f) => duckdb_double_string(Float::to_double(f))
+    Float(f) => duckdb_float_string(f)
     Double(d) => duckdb_double_string(d)
     String(s) => nested_string_text(s)
     // A blob element is the BLOB's escape text, then the ordinary VARCHAR element rule: quote
@@ -215,7 +215,7 @@ fn list_element_string(value : Scalar) -> String {
       fields
       .map(fn(field) {
         let (name, value) = field
-        "'" + name + "': " + list_element_string(value)
+        struct_key_text(name) + ": " + list_element_string(value)
       })
       .join(", ") +
       "}"
@@ -226,6 +226,28 @@ fn list_element_string(value : Scalar) -> String {
     // (sorted keys, quoted temporal elements) applied by variant_nested_string.
     Variant(inner) => variant_nested_string(inner)
   }
+}
+
+///|
+/// Render a STRUCT field NAME the way DuckDB does: always single-quoted, with a backslash and an
+/// apostrophe backslash-escaped.
+///
+/// A struct key is rendered with the STRUCT_KEY form of DuckDB's escaping, which ALWAYS quotes
+/// (unlike a value, which is quoted only when it would be misread). Measured on 2.0.1: a field
+/// named `backslash\\name` displays as `'backslash\\\\name'` and one named `{\'name\'}` as
+/// `'{\\'name\\'}'`, so escaping the name is not cosmetic -- it is what tells the reader where
+/// the name ends.
+fn struct_key_text(name : String) -> String {
+  let sb = StringBuilder()
+  sb.write_char('\'')
+  for ch in name {
+    if ch == '\'' || ch == '\\' {
+      sb.write_char('\\')
+    }
+    sb.write_char(ch)
+  }
+  sb.write_char('\'')
+  sb.to_string()
 }
 
 ///|
@@ -317,11 +339,8 @@ pub fn Scalar::to_duckdb_string(self : Scalar) -> String {
 /// `Double::to_string` is shortest-round-trip but uses different notation thresholds and never
 /// writes a trailing `.0`, so `1.0` would print as `1` and `0.00001` as `0.00001` where
 /// DuckDB writes `1.0` and `1e-05`. The digits are taken from MoonBit's shortest form and only
-/// the notation is recomputed, so no precision is invented or lost.
-///
-/// DuckDB's rule, checked against 2.0.1: decimal notation for decimal exponents -4 through 15,
-/// scientific notation outside that range, a two-or-more-digit signed exponent, and always at
-/// least one fractional digit in decimal notation.
+/// the notation is recomputed, so no precision is invented or lost. The notation itself is
+/// `duckdb_float_text`, shared with the FLOAT renderer.
 fn duckdb_double_string(value : Double) -> String {
   if value != value {
     return "nan"
@@ -336,7 +355,42 @@ fn duckdb_double_string(value : Double) -> String {
   if value == -1.0 / 0.0 {
     return "-inf"
   }
-  let raw = value.to_string()
+  duckdb_float_text(value.to_string())
+}
+
+///|
+/// Render a FLOAT exactly as DuckDB does.
+///
+/// A FLOAT is not a DOUBLE with a shorter mantissa: DuckDB prints the shortest text that reads
+/// back as the SAME 32-bit value, so `0.9::FLOAT` is `0.9` and `123456789::FLOAT` is
+/// `123456790.0`, while the same values as DOUBLE print `0.9` and `123456789.0`. The DIGITS come
+/// from MoonBit's `Float::to_string` (shortest round-trip for f32); the notation is the same
+/// policy the DOUBLE renderer applies, which is why they share `duckdb_float_text`. Measured
+/// against 2.0.1 on 0.9, 8, 1e10, 1e-5, 1e16, 3.4e38, 1.5e-45, 1e-4, 1e-6 and 123456789.
+fn duckdb_float_string(value : Float) -> String {
+  let as_double = Float::to_double(value)
+  if as_double != as_double {
+    return "nan"
+  }
+  if as_double == 0.0 {
+    return if 1.0 / as_double < 0.0 { "-0.0" } else { "0.0" }
+  }
+  if as_double == 1.0 / 0.0 {
+    return "inf"
+  }
+  if as_double == -1.0 / 0.0 {
+    return "-inf"
+  }
+  duckdb_float_text(value.to_string())
+}
+
+///|
+/// DuckDB's floating-point notation policy, applied to MoonBit's shortest-form digits.
+///
+/// The policy is width-independent, which is why FLOAT and DOUBLE share it: decimal notation
+/// for decimal exponents -4 through 15, scientific notation outside that range, a two-or-more
+/// digit signed exponent, and always at least one fractional digit in decimal notation.
+fn duckdb_float_text(raw : String) -> String {
   let negative = raw.has_prefix("-")
   let body = if negative { raw[1:].to_owned() } else { raw }
   let (mantissa, explicit_exponent) = match body.find("e") {
@@ -486,30 +540,49 @@ pub fn Scalar::decimal_of_text(unscaled : String, scale : Int32) -> Scalar {
 ///|
 /// Nest a VARCHAR the way DuckDB renders one inside a LIST or STRUCT.
 ///
-/// Measured against 2.0.1 rather than guessed. A string is single-quoted when it is EMPTY or
-/// contains one of: comma, apostrophe, double quote, brace, bracket, colon, parenthesis,
-/// equals sign, backslash, newline or tab. Inside the quotes a backslash and an apostrophe are
-/// backslash-escaped. Everything else is written bare, which is why the oracle prints
-/// [a b] and [a|b] unquoted but ['a,b'] and [''] quoted. The quoting is what keeps a nested
+/// Measured against 2.0.1 character by character, not guessed. A string is single-quoted when
+/// it is EMPTY, when its FIRST or LAST character is whitespace, when it is the word NULL in any
+/// case, or when it contains one of: comma, apostrophe, double quote, brace, bracket, colon,
+/// parenthesis, equals sign or backslash. Inside the quotes a backslash and an apostrophe are
+/// backslash-escaped. Everything else is written bare, which is why the oracle prints [a b]
+/// and [a|b] unquoted but ['a,b'], [''] and ['   a'] quoted. The quoting is what keeps a nested
 /// value unambiguous: {'s': 'a,b'} is one field, not a field and then a second element.
+///
+/// The leading/trailing-space and NULL-word rules are NOT optional decoration: the splitter
+/// trims an unquoted element, and a bare NULL element is SQL NULL, so without them a list could
+/// not be written back as text and read again. Measured: [' a', 'a ', a, ' ', ''] and
+/// [' null', 'null ', 'NULL', 'Null', 'null'].
 pub fn nested_string_text(value : String) -> String {
   let mut quote = value.length() == 0
-  for ch in value {
-    if ch == ',' ||
-      ch == '\'' ||
-      ch == '"' ||
-      ch == '{' ||
-      ch == '}' ||
-      ch == '[' ||
-      ch == ']' ||
-      ch == ':' ||
-      ch == '(' ||
-      ch == ')' ||
-      ch == '=' ||
-      ch == '\\' ||
-      ch == '\n' ||
-      ch == '\t' {
+  if !quote {
+    let chars : Array[Char] = []
+    for ch in value {
+      chars.push(ch)
+    }
+    // The first and last character are checked as WHITESPACE, not as a space: a tab at either
+    // end would be trimmed by the splitter just the same.
+    if list_text_space(chars[0]) || list_text_space(chars[chars.length() - 1]) {
       quote = true
+    } else if list_text_is_null_keyword(value) {
+      quote = true
+    }
+  }
+  if !quote {
+    for ch in value {
+      if ch == ',' ||
+        ch == '\'' ||
+        ch == '"' ||
+        ch == '{' ||
+        ch == '}' ||
+        ch == '[' ||
+        ch == ']' ||
+        ch == ':' ||
+        ch == '(' ||
+        ch == ')' ||
+        ch == '=' ||
+        ch == '\\' {
+        quote = true
+      }
     }
   }
   if !quote {

@@ -10,38 +10,35 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=7656 pass=4707 mismatch=0 unsupported=2949 skip=3201
+SQLLOGICTEST judged=7656 pass=6553 mismatch=0 unsupported=1103 skip=3201
 SLTCORPUS files=366
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `parse: expected an expression` | 1693 | 8 | `SELECT [1.0, 2.0] <-> [2.0, 4.0];` |
-| `scalar function` | 302 | 45 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
-| `parse: unexpected character '$'` | 111 | 6 | `PREPARE list_distance_operator AS SELECT $1::DOUBLE[] <-> $2::DOUBLE[];` |
+| `scalar function` | 304 | 45 | `SELECT arg_max_nulls_last(arg, val) FROM tbl` |
 | `parse: unexpected trailing input` | 72 | 30 | `SELECT s COLLATE NOCASE AS s, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1` |
-| `CAST to or from LIST` | 58 | 1 | `SELECT '[12,13,14]'::INT[];` |
 | `parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)` | 49 | 34 | `WITH floating_values(id, val) AS (  VALUES (1, 0::FLOAT), (2, 'NaN'::FLOAT), (3, -1::FLOAT), (4, NULL::FLOAT) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_n` |
 | `parse: expected )` | 47 | 20 | `SELECT cardinality(MAP {'a': 1, 'b': 2})` |
 | `parse: expected ]` | 42 | 15 | `SELECT array_cross_product(l, r) FROM (VALUES  ([-1, -2, 3]::DOUBLE[3], [4, 0, -8]::DOUBLE[3]),  ([1,2,3]::DOUBLE[3], [1,5,7]::DOUBLE[3]),  ([1,2,3]::DOUBLE[3],` |
 | `scalar function: jaro similarity` | 41 | 1 | `select jaro_winkler_similarity('CRATE', 'TRACE')` |
+| `parse: unknown type name 'MAP'` | 36 | 3 | `SELECT $${"key\ with\ space" = "value\ with\ space"}$$::MAP(VARCHAR, VARCHAR);` |
 | `arithmetic over BIGNUM` | 32 | 3 | `SELECT CAST(repeat('9', 100000) AS BIGNUM) + 1 = CAST('1' \|\| repeat('0', 100000) AS BIGNUM);` |
 | `round over DECIMAL with a precision` | 28 | 3 | `SELECT x, round(x, -20), round_even(x, -20), trunc(x, -20), round(x, -16) FROM dec18 ORDER BY x NULLS FIRST;` |
 | `CAST from a floating value to BIGNUM` | 25 | 5 | `select 1.7976931348623157E+308::double::bignum = '17976931348623157081452742373170435679807056752584499659891747680315726078002853876058955863276687817154045895` |
-| `CAST to DECIMAL from this type` | 25 | 2 | `SELECT true::DECIMAL(1, 1)` |
+| `CAST to DECIMAL from this type` | 24 | 1 | `SELECT true::DECIMAL(1, 1)` |
 | `scalar function: flatten` | 23 | 1 | `SELECT flatten([[1, 2, 3, 4]])` |
 | `named arguments` | 20 | 3 | `SELECT UNNEST([[1, 2, 3]], recursive := true)` |
 | `scalar function: STATS over a non-constant expression` | 19 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
 | `parse: unexpected character '^'` | 17 | 3 | `SELECT 0.0::float8 ^ -1.0::float8;` |
 | `SUM over non-numeric values` | 17 | 3 | `select sum(a) from t` |
 | `unnest with GROUP BY or an aggregate` | 17 | 1 | `SELECT unnest(['a', 'b']) AS tag, count(*) FROM range(1) GROUP BY tag ORDER BY tag` |
-| `CAST to or from STRUCT` | 16 | 2 | `SELECT '{key_A:0}'::STRUCT(key_A INT);` |
 | `INTERVAL arithmetic and comparison` | 15 | 3 | `select interval '28 days 432000 seconds' = interval '1 month 3 days';` |
 | `parse: expected NULL` | 14 | 1 | `select true is true` |
 | `scalar function: list_cosine_similarity` | 14 | 1 | `SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);` |
 | `first/last without ORDER BY` | 13 | 4 | `SELECT FIRST(NULL::DECIMAL),        FIRST('0.1'::DECIMAL(4,1))::VARCHAR,        FIRST('4938245.1'::DECIMAL(9,1))::VARCHAR,        FIRST('45672564564938245.1'::D` |
-| `parse: unknown type name 'MAP'` | 13 | 3 | `SELECT  TRY_CAST('{x=1}' AS MAP(INTEGER, INTEGER)),  TRY_CAST('{1=x}' AS MAP(INTEGER, INTEGER));` |
 | `COLUMNS star expression` | 11 | 1 | `SELECT COLUMNS(* REPLACE a AS a) FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)` |
+| `prepared statement parameters` | 9 | 8 | `PREPARE implicit_cast_parameter AS SELECT can_cast_implicitly(?, NULL::BIGINT)` |
 | `scalar subquery` | 9 | 5 | `SELECT * FROM range(5) LIMIT (SELECT 18446744073709551615);` |
 | `FILTER on a non-window aggregate` | 8 | 3 | `SELECT count(*) FILTER (WHERE list_contains(tags, needle)), count(*) FILTER (WHERE list_contains(tags, 1::DECIMAL(4,1)::VARIANT)) FROM t` |
 | `list literal with mixed element types` | 8 | 2 | `SELECT [1.33, 10.0]` |
@@ -55,7 +52,7 @@ SLTCORPUS files=366
 | ``\|\|` over BLOB` | 6 | 1 | `SELECT typeof(NULL::BLOB \|\| 'z'::BLOB), typeof('z'::BLOB \|\| NULL::BLOB), typeof(NULL::BLOB \|\| NULL::BLOB)` |
 | `AVG over TIMESTAMP` | 6 | 1 | `SELECT avg(ts) FROM (VALUES ('-infinity'::TIMESTAMP), (TIMESTAMP '2000-01-01')) t(ts);` |
 | `parse: expected WHERE` | 6 | 4 | `SELECT count(*), count(*) FILTER (to_hex(v) = to_hex(v::HUGEINT) AND to_binary(v) = to_binary(v::HUGEINT)) FROM numbers WHERE v >= 0 AND v < '170141183460469231` |
-| `parse: unexpected character '?'` | 6 | 6 | `PREPARE implicit_cast_parameter AS SELECT can_cast_implicitly(?, NULL::BIGINT)` |
+| `operator: list distance (<-> and <=>)` | 5 | 1 | `SELECT [1.0, 2.0] <-> [2.0, 4.0];` |
 | `parse: malformed interval literal '1'` | 5 | 2 | `SELECT generate_series(timestamp '2020-01-01', timestamp '2020-01-01', interval '1' day);` |
 | `CREATE TYPE (ENUM and other user-defined types)` | 4 | 4 | `CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy');` |
 | `date and timestamp literals` | 4 | 3 | `select date::bignum FROM test_all_types() limit 1;` |
@@ -85,7 +82,6 @@ SLTCORPUS files=366
 | `AVG over DATE` | 1 | 1 | `SELECT avg(d) FROM (VALUES ('-infinity'::DATE), (DATE '2000-01-01')) t(d);` |
 | `AVG over TIMESTAMP WITH TIME ZONE` | 1 | 1 | `SELECT avg(ts)::VARCHAR FROM (VALUES ('infinity'::TIMESTAMPTZ), (TIMESTAMPTZ '2000-01-01 00:00:00+00')) t(ts);` |
 | `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
-| `list of FLOAT` | 1 | 1 | `SELECT list_unique([1::float, 'nan'::float, 'nan'::float]);` |
 | `MAP type` | 1 | 1 | `CREATE TABLE maps AS  SELECT * FROM (VALUES   (MAP([1], ['TGTA'])),   (MAP([1, 2], ['CGGT', 'CCTC'])),   (MAP([], [])),   (MAP([1, 2, 3], ['TCTA', NULL, 'CGGT']` |
 | `parse: empty subscript '[]' is not allowed` | 1 | 1 | `SELECT INTEGER[] '[1,2,3]';` |
 | `parse: expected :=` | 1 | 1 | `select (struct_pack(key_A=>'42'::double, key_B=>'DuckDB'::string)::VARCHAR)::STRUCT(key_A INT, key_B VARCHAR);` |
@@ -109,6 +105,7 @@ SLTCORPUS files=366
 | `SET integer_division` | 1 | 1 | `SET integer_division=true;` |
 | `SET max_expression_depth` | 1 | 1 | `SET max_expression_depth=250` |
 | `SET scalar_subquery_error_on_multiple_rows` | 1 | 1 | `SET scalar_subquery_error_on_multiple_rows=false` |
+| `star expression as a function argument` | 1 | 1 | `SELECT COALESCE(*COLUMNS(lambda c: {'title': c}.title IN ('a', 'c'))) FROM (SELECT NULL, 2, 3) t(a, b, c);` |
 | `unnest over STRUCT(a INTEGER, b INTEGER)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY unnest({'a': 1, 'b': 2});` |
 | `unnest over STRUCT(a VARCHAR)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY lower(unnest({'a': 'x'}));` |
 | `window function corr` | 1 | 1 | `select  corr(v, v2) over (partition by k)     from aggr;` |
@@ -130,7 +127,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=7656, of which 2949 were refused. 3201 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=7656, of which 1103 were refused. 3201 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

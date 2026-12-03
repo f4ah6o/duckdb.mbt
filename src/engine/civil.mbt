@@ -22,17 +22,24 @@ pub fn days_from_civil(year : Int32, month : Int32, day : Int32) -> Int64 {
 ///|
 /// The proleptic Gregorian (year, month, day) for a day count since 1970-01-01.
 pub fn civil_from_days(days : Int64) -> (Int32, Int32, Int32) {
-  let z = days.to_int() + 719468
-  let shifted = if z >= 0 { z } else { z - 146096 }
-  let era = shifted / 146097
-  let doe = z - era * 146097
-  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
-  let y = yoe + era * 400
-  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
-  let mp = (5 * doy + 2) / 153
-  let d = doy - (153 * mp + 2) / 5 + 1
-  let m = if mp < 10 { mp + 3 } else { mp - 9 }
-  (if m <= 2 { y + 1 } else { y }, m, d)
+  // The intermediate values are 64-bit on purpose. A DATE is an int32 day count, so the extreme
+  // dates are plus or minus about 5.8 million years: `z` itself (days + 719468) exceeds INT32_MAX
+  // for the largest ones, and `era * 146097` exceeds it for everything past year ~2.4M. Computed
+  // in 32 bits, 2147483646 days wrapped and printed the nonsense date -5877641-06-21; DuckDB
+  // prints 5881580-07-10 (measured on 2.0.1), which is what the 64-bit arithmetic here gives.
+  let z = days + 719468L
+  // Hinnant's civil_from_days: `shifted` is z shifted so a truncating division floors the era.
+  let shifted = if z >= 0L { z } else { z - 146096L }
+  let era = shifted / 146097L
+  let doe = z - era * 146097L
+  let yoe = (doe - doe / 1460L + doe / 36524L - doe / 146096L) / 365L
+  let y = yoe + era * 400L
+  let doy = doe - (365L * yoe + yoe / 4L - yoe / 100L)
+  let mp = (5L * doy + 2L) / 153L
+  let d = doy - (153L * mp + 2L) / 5L + 1L
+  let m = if mp < 10L { mp + 3L } else { mp - 9L }
+  let year = if m <= 2L { y + 1L } else { y }
+  (year.to_int(), m.to_int(), d.to_int())
 }
 
 ///|

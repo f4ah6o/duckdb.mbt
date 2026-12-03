@@ -247,6 +247,70 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
         return Err(EngineError::parse_at("unterminated string literal", start))
       }
       tokens.push({ kind: String(sb.to_string()), offset: start, })
+    } else if c == '$' {
+      // Dollar-quoted string literal: $tag$ ... $tag$, with an empty tag allowed ($$ ... $$).
+      // DuckDB takes the body verbatim -- no escape processing at all -- which is why the corpus
+      // uses it to write list/struct/map text that is full of backslashes.
+      let start = i
+      let mut tag_end = i + 1
+      if tag_end < n && chars[tag_end] == '$' {
+        ()
+      } else if tag_end < n &&
+        (chars[tag_end].is_ascii_alphabetic() || chars[tag_end] == '_') {
+        let mut j = tag_end
+        while j < n &&
+              (
+                chars[j].is_ascii_alphabetic() ||
+                chars[j].is_ascii_digit() ||
+                chars[j] == '_'
+              ) {
+          j = j + 1
+        }
+        if j < n && chars[j] == '$' {
+          tag_end = j
+        } else {
+          // $name with no closing $ is a named statement parameter, not a string. Naming it
+          // keeps a PREPARE body from being reported as a lexer failure on a construct DuckDB
+          // supports, which would let a later statement-error step pass for the wrong reason.
+          return Err(
+            EngineError::NotSupported(
+              feature="prepared statement parameters",
+              detail="$name and $N parameters need a binding layer this engine does not have",
+            ),
+          )
+        }
+      } else if tag_end < n && chars[tag_end].is_ascii_digit() {
+        return Err(
+          EngineError::NotSupported(
+            feature="prepared statement parameters",
+            detail="$name and $N parameters need a binding layer this engine does not have",
+          ),
+        )
+      } else {
+        return Err(EngineError::parse_at("unexpected character '$'", start))
+      }
+      let tag_body = slice_chars(chars, start + 1, tag_end)
+      let body_length = tag_body.length()
+      let mut close_start = -1
+      let mut k = tag_end + 1
+      while k < n && close_start < 0 {
+        if chars[k] == '$' &&
+          k + 1 + body_length < n &&
+          chars[k + 1 + body_length] == '$' &&
+          slice_chars(chars, k + 1, k + 1 + body_length) == tag_body {
+          close_start = k
+        } else {
+          k = k + 1
+        }
+      }
+      if close_start < 0 {
+        return Err(
+          EngineError::parse_at("unterminated dollar-quoted string", start),
+        )
+      }
+      let body = slice_chars(chars, tag_end + 1, close_start)
+      i = close_start + body_length + 2
+      tokens.push({ kind: String(body), offset: start, })
     } else {
       let start = i
       let kind = match c {
@@ -458,6 +522,17 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
             i = i + 1
             Colon
           }
+        '?' =>
+          // A bare question mark is DuckDB's positional statement parameter. The engine has no
+          // binding layer, so it is refused BY NAME here rather than as an unexpected character:
+          // a lexer failure would read as "DuckDB rejects this too" and let a later
+          // statement-error step pass for the wrong reason.
+          return Err(
+            EngineError::NotSupported(
+              feature="prepared statement parameters",
+              detail="? parameters need a binding layer this engine does not have",
+            ),
+          )
         _ =>
           return Err(
             EngineError::parse_at(
