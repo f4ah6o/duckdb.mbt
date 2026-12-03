@@ -23,6 +23,31 @@ fn fmt_test_format(format : String, args : Array[Scalar]) -> String {
 }
 
 ///|
+/// Run `format` and return its outcome as `ok` or the error category.
+///
+/// The corpus's `statement error` steps count any rejection except a refusal, so the category
+/// is the part of a failure that is part of the contract: the precision cap, a negative
+/// precision and a non-integer precision must all be Invalid Inputs, not refusals.
+fn fmt_test_format_outcome(format : String, args : Array[Scalar]) -> String {
+  let failure = try {
+    ignore(format_apply(format, args))
+    None
+  } catch {
+    error => Some(error)
+  }
+  match failure {
+    None => "ok"
+    Some(EngineError::InvalidInput(_)) => "invalid_input"
+    Some(EngineError::NotSupported(..)) => "not_supported"
+    Some(EngineError::Parse(..)) => "parser"
+    Some(EngineError::Binder(_)) => "binder"
+    Some(EngineError::Catalog(_)) => "catalog"
+    Some(EngineError::Conversion(_)) => "conversion"
+    Some(EngineError::Internal(_)) => "internal"
+  }
+}
+
+///|
 /// The text of a scalar result, or `ERR` when it is not one.
 fn fmt_scalar_text(value : Scalar) -> String {
   match value {
@@ -78,6 +103,36 @@ test "format: printf grammar" {
   inspect(
     fmt_test_printf("%*d", [Scalar::Int(-5L), Scalar::Int(10L)]),
     content="10   ",
+  )
+  // `.*` takes the precision from the next argument, in the same order as `*` takes the width.
+  inspect(
+    fmt_test_printf("%.*f", [Scalar::Int(3L), Scalar::Double(1.5)]),
+    content="1.500",
+  )
+  inspect(
+    fmt_test_printf("%*.*f", [
+      Scalar::Int(10L),
+      Scalar::Int(2L),
+      Scalar::Double(1.5),
+    ]),
+    content="      1.50",
+  )
+  // printf's `*` reads a negative precision as zero (measured; C would treat it as omitted and
+  // fall back to the conversion's default), while format's `{:.{}}` rejects it by name.
+  inspect(
+    fmt_test_printf("%.*f|%.*f", [
+      Scalar::Int(-1L),
+      Scalar::Double(1.5),
+      Scalar::Int(0L),
+      Scalar::Double(2.5),
+    ]),
+    content="2|2",
+  )
+  // A BOOLEAN width/precision argument is accepted by printf's `*` (measured), even though a
+  // BOOLEAN is not an integer argument in the brace grammar.
+  inspect(
+    fmt_test_printf("%.*f", [Scalar::Bool(true), Scalar::Double(1.5)]),
+    content="1.5",
   )
   inspect(
     fmt_test_printf("%3$s", [
@@ -528,6 +583,183 @@ test "format: refusals" {
   inspect(
     fmt_test_format("{}", [Scalar::String("hello"), Scalar::String("world")]),
     content="hello",
+  )
+}
+
+///|
+/// A dynamic precision: the value argument is taken first, the precision argument second.
+///
+/// fmt shares one argument cursor between a replacement field and its specifier, so
+/// `format('{:.{}f}', 1.5, 3)` reads the value from argument 0 and the precision from
+/// argument 1, and the next `{}` continues at argument 2. The inner braces are consumed with
+/// their own closing `}`, which is why `{:.{}}f` is precision 3 followed by a literal `f`.
+test "format: dynamic precision" {
+  inspect(
+    fmt_test_format("{:.{}f}", [Scalar::Double(1.5), Scalar::Int(3L)]),
+    content="1.500",
+  )
+  inspect(
+    fmt_test_format("{:.{}f}", [Scalar::Double(1.5), Scalar::Int(0L)]),
+    content="2",
+  )
+  inspect(
+    fmt_test_format("{:.{}e}", [Scalar::Double(1.5), Scalar::Int(3L)]),
+    content="1.500e+00",
+  )
+  // A precision on a string argument truncates by code point, exactly as a static one does.
+  inspect(
+    fmt_test_format("{:.{}}", [Scalar::String("hello"), Scalar::Int(3L)]),
+    content="hel",
+  )
+  inspect(
+    fmt_test_format("{0:.{1}f}", [Scalar::Double(1.5), Scalar::Int(3L)]),
+    content="1.500",
+  )
+  // The precision argument advances the shared cursor, so the next `{}` is argument 2.
+  inspect(
+    fmt_test_format("{:.{}f} {}", [
+      Scalar::Double(1.5),
+      Scalar::Int(3L),
+      Scalar::Int(4L),
+    ]),
+    content="1.500 4",
+  )
+  inspect(
+    fmt_test_format("{:.{}}f", [Scalar::Double(1.5), Scalar::Int(3L)]),
+    content="1.50f",
+  )
+  // A HUGEINT is an integer argument too, so it works inside the `int` range.
+  inspect(
+    fmt_test_format("{:.{}f}", [
+      Scalar::Double(1.5),
+      Scalar::HugeInt(@big.BigInt::from_int(3)),
+    ]),
+    content="1.500",
+  )
+}
+
+///|
+/// The 1,000,000 precision cap, and every way a dynamic precision can be rejected.
+///
+/// The cap is on the precision the specifier names, before an exponent layout adds its own
+/// leading digit (`%.1000000e` is accepted, `%.1000001e` is the error), and it is float-only:
+/// an integer precision only zero-pads and a string precision only truncates. Every rejection
+/// below is an Invalid Input, which is what lets the corpus's `statement error` steps count
+/// them as rejections instead of refusals.
+test "format: dynamic precision cap" {
+  let capped = fmt_test_format("{:.{}f}", [
+    Scalar::Double(1.5),
+    Scalar::Int(1000000L),
+  ])
+  // 1.5 at one million decimals is "1." plus one million digits.
+  inspect(capped.length(), content="1000002")
+  inspect(
+    fmt_test_format_outcome("{:.{}f}", [
+      Scalar::Double(1.5),
+      Scalar::Int(1000000L),
+    ]),
+    content="ok",
+  )
+  inspect(
+    fmt_test_format_outcome("{:.{}f}", [
+      Scalar::Double(1.5),
+      Scalar::Int(1000001L),
+    ]),
+    content="invalid_input",
+  )
+  inspect(
+    fmt_test_format_outcome("{:.{}f}", [
+      Scalar::Double(1.5),
+      Scalar::Int(200000000L),
+    ]),
+    content="invalid_input",
+  )
+  // The static forms share the same cap and the same boundary.
+  inspect(
+    fmt_test_format_outcome("{:.1000001f}", [Scalar::Double(1.5)]),
+    content="invalid_input",
+  )
+  inspect(fmt_test_printf("%.1000001f", [Scalar::Double(1.5)]), content="ERR")
+  // The same boundary through printf's `*` precision: 1000000 fits, 1000001 does not.
+  inspect(
+    fmt_test_printf("%.*f", [Scalar::Int(1000000L), Scalar::Double(1.5)]).length(),
+    content="1000002",
+  )
+  inspect(
+    fmt_test_printf("%.*f", [Scalar::Int(1000001L), Scalar::Double(1.5)]),
+    content="ERR",
+  )
+  inspect(
+    fmt_test_printf("%.*f", [Scalar::Int(200000000L), Scalar::Double(1.5)]),
+    content="ERR",
+  )
+  inspect(
+    fmt_test_printf("%.1000000e", [Scalar::Double(1.5)]).length(),
+    content="1000006",
+  )
+  inspect(fmt_test_printf("%.1000001e", [Scalar::Double(1.5)]), content="ERR")
+  // Only a float precision is capped: an integer precision zero-pads, a string one truncates.
+  inspect(
+    fmt_test_printf("%.1000001d", [Scalar::Int(5L)]).length(),
+    content="1000001",
+  )
+  inspect(fmt_test_printf("%.1000001s", [Scalar::String("abc")]), content="abc")
+  // A negative dynamic precision is a rejection in the brace grammar, while printf's `*`
+  // reads it as zero. See the printf grammar test for the `*` side.
+  inspect(
+    fmt_test_format_outcome("{:.{}f}", [Scalar::Double(1.5), Scalar::Int(-1L)]),
+    content="invalid_input",
+  )
+  // A dynamic precision must be an integer argument. BOOLEAN, DOUBLE and VARCHAR are not,
+  // even though printf's `*` accepts a BOOLEAN.
+  inspect(
+    fmt_test_format_outcome("{:.{}f}", [Scalar::Double(1.5), Scalar::Bool(true)]),
+    content="invalid_input",
+  )
+  inspect(
+    fmt_test_format_outcome("{:.{}f}", [
+      Scalar::Double(1.5),
+      Scalar::Double(3.9),
+    ]),
+    content="invalid_input",
+  )
+  inspect(
+    fmt_test_format_outcome("{:.{}f}", [
+      Scalar::Double(1.5),
+      Scalar::String("3"),
+    ]),
+    content="invalid_input",
+  )
+  // A value that does not fit fmt's `int` is too big rather than a wrapped precision.
+  inspect(
+    fmt_test_format_outcome("{:.{}f}", [
+      Scalar::Double(1.5),
+      Scalar::Int(2147483648L),
+    ]),
+    content="invalid_input",
+  )
+  // A missing precision argument, a mixed indexing style, and a malformed id.
+  inspect(
+    fmt_test_format_outcome("{:.{}f}", [Scalar::Double(1.5)]),
+    content="invalid_input",
+  )
+  inspect(
+    fmt_test_format_outcome("{:.{1}f}", [Scalar::Double(1.5), Scalar::Int(3L)]),
+    content="invalid_input",
+  )
+  inspect(
+    fmt_test_format_outcome("{1:.{}f}", [Scalar::Double(1.5), Scalar::Int(3L)]),
+    content="invalid_input",
+  )
+  inspect(
+    fmt_test_format_outcome("{:.{01}f}", [Scalar::Double(1.5), Scalar::Int(3L)]),
+    content="invalid_input",
+  )
+  // The dynamic width stays refused by name: it is a separate grammar path whose negative
+  // width and argument-order rules have not been measured here.
+  inspect(
+    fmt_test_format_outcome("{:{}d}", [Scalar::Int(5L), Scalar::Int(3L)]),
+    content="not_supported",
   )
 }
 

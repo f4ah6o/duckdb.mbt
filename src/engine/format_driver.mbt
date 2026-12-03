@@ -57,7 +57,7 @@ fn format_apply(
         )
       }
       let value = fmt_take_arg(args, cursor, manual)
-      let (specs, stop) = fmt_parse_specs(chars, spec_start)
+      let (specs, stop) = fmt_parse_specs(chars, spec_start, args, cursor)
       if stop >= n || chars[stop] != '}' {
         raise EngineError::InvalidInput(message="missing '}' in format string")
       }
