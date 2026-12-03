@@ -1911,7 +1911,16 @@ fn group_by_all_keys(
           feature="SELECT * with GROUP BY",
           detail="list the grouped columns explicitly",
         )
-      Item(expr~, ..) =>
+      Item(expr~, ..) => {
+        // An inferred UNNEST key is refused by name rather than expanded. `GROUP BY ALL`
+        // chooses its keys from the select list, so there is no written key to say whether the
+        // expansion belongs before or after the aggregate; DuckDB answers the same rejection
+        // (measured on 2.0.1), which makes this a query error, not a gap.
+        if contains_unnest(expr) {
+          raise EngineError::Binder(
+            message="Cannot group on an UNNEST or UNLIST clause",
+          )
+        }
         if expr_has_column_outside_aggregate(expr) {
           if expr_contains_aggregate_everywhere(expr) {
             raise EngineError::Binder(
@@ -1923,6 +1932,7 @@ fn group_by_all_keys(
           }
           groups.push(expr)
         }
+      }
     }
   }
   groups

@@ -11526,12 +11526,12 @@ fn slt_files_chunk_2(files : Array[SltFile]) -> Unit {
         [["as^/$df"]],
       ),
       Query(
-        "SELECT regexp_replace('hello world', '.*', 'x', 'sg')",
+        "SELECT regexp_replace('hello\nworld', '.*', 'x', 'sg')",
         "T",
         [["x"]],
       ),
       Query(
-        "SELECT COUNT(*) FROM (SELECT 'x x') t1(a) JOIN (SELECT regexp_replace('hello world', '.*', 'x', 'ng')) t2(a) USING (a)",
+        "SELECT COUNT(*) FROM (SELECT 'x\nx') t1(a) JOIN (SELECT regexp_replace('hello\nworld', '.*', 'x', 'ng')) t2(a) USING (a)",
         "T",
         [["1"]],
       ),
@@ -12951,17 +12951,17 @@ fn slt_files_chunk_2(files : Array[SltFile]) -> Unit {
         [["{'key_A': 2, 'key_B': hello world}"]],
       ),
       Query(
-        "SELECT '    {a:        {b:         DuckDB,    c:12  }, b:  900, c          :{a                     :   \"DuckParty  \"}       }    '::STRUCT(a STRUCT(b VARCHAR, c INT), b INT, c STRUCT(a VARCHAR));",
+        "SELECT '    {a:        {b:         DuckDB,    c:12  }, b:  900, c          :{a\n                    :   \"DuckParty  \"}       }    '::STRUCT(a STRUCT(b VARCHAR, c INT), b INT, c STRUCT(a VARCHAR));",
         "I",
         [["{'a': {'b': DuckDB, 'c': 12}, 'b': 900, 'c': {'a': 'DuckParty  '}}"]],
       ),
       Query(
-        "SELECT '{key_A     : [      [{      a: 5    , b  : 900          }, { a: 3, b:    34}],      [   {a:                 2, b: 0    }    ] ],     key_B: [Hello       , World]   }'::STRUCT(key_A STRUCT(a INT, b INT)[][], key_B VARCHAR[]);",
+        "SELECT '{key_A     : [      [{      a: 5    , b  : 900          }, { a: 3, b:    34}],      [   {a:\n                2, b: 0    }    ] ],     key_B: [Hello       , World]   }'::STRUCT(key_A STRUCT(a INT, b INT)[][], key_B VARCHAR[]);",
         "I",
         [["{'key_A': [[{'a': 5, 'b': 900}, {'a': 3, 'b': 34}], [{'a': 2, 'b': 0}]], 'key_B': [Hello, World]}"]],
       ),
       Query(
-        "SELECT '{a  :  {c   : 9000}, b    : NULL                                             , c:{ d: \"Ducky\", e:        NULL     }       }     '::STRUCT(a STRUCT(c INT), b VARCHAR, c STRUCT(d VARCHAR, e DOUBLE));",
+        "SELECT '{a  :  {c   : 9000}, b    : NULL\n                                            , c:{ d: \"Ducky\", e:        NULL     }       }     '::STRUCT(a STRUCT(c INT), b VARCHAR, c STRUCT(d VARCHAR, e DOUBLE));",
         "I",
         [["{'a': {'c': 9000}, 'b': NULL, 'c': {'d': Ducky, 'e': NULL}}"]],
       ),
@@ -13119,7 +13119,7 @@ fn slt_files_chunk_2(files : Array[SltFile]) -> Unit {
       ),
       Skipped("require"),
       StatementOk("CREATE TABLE json_tbl(col1 VARCHAR);"),
-      StatementOk("INSERT INTO json_tbl (VALUES ('{     \"id\": \"0001\",     \"type\": \"donut\",     \"name\": \"Cake\",     \"ppu\": 0.55,     \"batters\":         {             \"batter\":                 [                     { \"id\": \"1001\", \"type\": \"Regular\" },                     { \"id\": \"1002\", \"type\": \"Chocolate\" },                     { \"id\": \"1003\", \"type\": \"Blueberry\" },                     { \"id\": \"1004\", \"type\": \"Devil''s Food\" }                 ]         },     \"topping\":         [             { \"id\": \"5001\", \"type\": \"None\" },             { \"id\": \"5002\", \"type\": \"Glazed\" },             { \"id\": \"5005\", \"type\": \"Sugar\" },             { \"id\": \"5007\", \"type\": \"Powdered Sugar\" },             { \"id\": \"5006\", \"type\": \"Chocolate with Sprinkles\" },             { \"id\": \"5003\", \"type\": \"Chocolate\" },             { \"id\": \"5004\", \"type\": \"Maple\" }         ] }'));"),
+      StatementOk("INSERT INTO json_tbl (VALUES ('{\n    \"id\": \"0001\",\n    \"type\": \"donut\",\n    \"name\": \"Cake\",\n    \"ppu\": 0.55,\n    \"batters\":\n        {\n            \"batter\":\n                [\n                    { \"id\": \"1001\", \"type\": \"Regular\" },\n                    { \"id\": \"1002\", \"type\": \"Chocolate\" },\n                    { \"id\": \"1003\", \"type\": \"Blueberry\" },\n                    { \"id\": \"1004\", \"type\": \"Devil''s Food\" }\n                ]\n        },\n    \"topping\":\n        [\n            { \"id\": \"5001\", \"type\": \"None\" },\n            { \"id\": \"5002\", \"type\": \"Glazed\" },\n            { \"id\": \"5005\", \"type\": \"Sugar\" },\n            { \"id\": \"5007\", \"type\": \"Powdered Sugar\" },\n            { \"id\": \"5006\", \"type\": \"Chocolate with Sprinkles\" },\n            { \"id\": \"5003\", \"type\": \"Chocolate\" },\n            { \"id\": \"5004\", \"type\": \"Maple\" }\n        ]\n}'));"),
       Query(
         "SELECT col1::STRUCT( 	id VARCHAR, 	type VARCHAR, 	name VARCHAR, 	ppu FLOAT,     batters STRUCT( 		batter STRUCT( 			id VARCHAR, 			type VARCHAR 		)[] 	), 	topping STRUCT( 		id VARCHAR, 		type VARCHAR 	)[] ) FROM json_tbl;",
         "I",

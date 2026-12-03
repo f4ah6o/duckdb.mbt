@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=7819 pass=7135 mismatch=0 unsupported=684 skip=3038
+SQLLOGICTEST judged=7819 pass=7172 mismatch=0 unsupported=647 skip=3038
 SLTCORPUS files=366
 ```
 
@@ -20,24 +20,22 @@ SLTCORPUS files=366
 | `scalar function: jaro similarity` | 41 | 1 | `select jaro_winkler_similarity('CRATE', 'TRACE')` |
 | `table function in FROM: test_all_types()` | 41 | 4 | `SELECT to_hex(min(bignum)), to_hex(max(bignum)) FROM test_all_types()` |
 | `scalar function: list distance/cosine` | 26 | 2 | `SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);` |
+| `parse: expected )` | 25 | 6 | `WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;` |
 | `CAST to DECIMAL from this type` | 24 | 1 | `SELECT true::DECIMAL(1, 1)` |
-| `parse: expected )` | 24 | 5 | `WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;` |
-| `JOIN` | 23 | 12 | `SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v` |
 | `aggregate statistics: kurtosis/skewness` | 21 | 2 | `select kurtosis()` |
 | `scalar function: STATS over a non-constant expression` | 20 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
 | `SUM over non-numeric values` | 20 | 4 | `select sum(a) from t` |
 | `parse: unexpected character '^'` | 17 | 3 | `SELECT 0.0::float8 ^ -1.0::float8;` |
-| `unnest with GROUP BY or an aggregate` | 17 | 1 | `SELECT unnest(['a', 'b']) AS tag, count(*) FROM range(1) GROUP BY tag ORDER BY tag` |
 | `first/last without ORDER BY` | 15 | 4 | `SELECT FIRST(NULL::DECIMAL),        FIRST('0.1'::DECIMAL(4,1))::VARCHAR,        FIRST('4938245.1'::DECIMAL(9,1))::VARCHAR,        FIRST('45672564564938245.1'::D` |
 | `scalar subquery` | 15 | 8 | `SELECT * FROM range(5) LIMIT (SELECT 18446744073709551615);` |
 | `parse: expected NULL` | 14 | 1 | `select true is true` |
 | `aggregate statistics: var_pop/var_samp` | 13 | 1 | `SELECT var_samp(1)` |
 | `table function in FROM: test_vector_types()` | 13 | 2 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
 | `scalar function` | 12 | 6 | `select replacezxcv('a', 'b') from (values ('xxxx')) t("filename");` |
+| `scalar function: hash` | 12 | 2 | `SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)` |
 | `COLUMNS star expression` | 11 | 1 | `SELECT COLUMNS(* REPLACE a AS a) FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)` |
 | `list literal with mixed element types` | 11 | 5 | `SELECT [1.33, 10.0]` |
 | `prepared statement parameters` | 11 | 10 | `PREPARE implicit_cast_parameter AS SELECT can_cast_implicitly(?, NULL::BIGINT)` |
-| `scalar function: hash` | 10 | 2 | `SELECT count(DISTINCT v), count(DISTINCT hash(v)), count(DISTINCT hash(v, label = 'two')) FROM vals` |
 | `COLLATE` | 9 | 4 | `SELECT s COLLATE NOCASE AS s, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1` |
 | `statement: PRAGMA` | 9 | 9 | `PRAGMA disable_verification` |
 | `FILTER on a non-window aggregate` | 8 | 3 | `SELECT count(*) FILTER (WHERE list_contains(tags, needle)), count(*) FILTER (WHERE list_contains(tags, 1::DECIMAL(4,1)::VARIANT)) FROM t` |
@@ -140,7 +138,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=7819, of which 684 were refused. 3038 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=7819, of which 647 were refused. 3038 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

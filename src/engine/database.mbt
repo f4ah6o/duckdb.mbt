@@ -1144,6 +1144,29 @@ fn build_source(
       }
       (cross_relations(relations), origins)
     }
+    // An explicit join chain, folded left to right through the SAME `join_relations` the plan
+    // path calls: the reference path is only a witness if it reaches the identical row rules.
+    Some(JoinRef(base~, clauses~)) => {
+      let (base_relation, base_origins) = build_source(db, Some(base))
+      let mut relation = base_relation
+      let mut origins = base_origins
+      for clause in clauses {
+        let (right, right_origins) = build_source(db, Some(clause.right))
+        let (joined, joined_origins) = join_relations(
+          clause.kind,
+          clause.natural,
+          clause.using_columns,
+          clause.condition,
+          relation,
+          origins,
+          right,
+          right_origins,
+        )
+        relation = joined
+        origins = joined_origins
+      }
+      (relation, origins)
+    }
   }
 }
 
