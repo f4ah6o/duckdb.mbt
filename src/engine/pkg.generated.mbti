@@ -443,7 +443,7 @@ pub(all) enum FrameBound {
 pub(all) enum FromSource {
   TableRef(name~ : String, as_name~ : String?)
   ValuesRef(rows~ : Array[Array[Expr]], as_name~ : String?, column_names~ : Array[String])
-  RangeRef(start~ : Int64, step~ : Int64, count~ : Int32, as_name~ : String?, column_names~ : Array[String])
+  RangeRef(start~ : Int64, step~ : Int64, count~ : Int32, value_type~ : LogicalType, as_name~ : String?, column_names~ : Array[String])
   GenerateSeriesRef(start~ : Int64, step~ : Int64, count~ : Int32, as_name~ : String?, column_names~ : Array[String])
   TableFnRef(name~ : String, args~ : Array[Expr], named~ : Array[(String, Expr)], as_name~ : String?, column_names~ : Array[String])
   SubqueryRef(query~ : SelectStmt, as_name~ : String?, column_names~ : Array[String])
@@ -647,6 +647,7 @@ pub(all) struct RangeSource {
   start : Int64
   step : Int64
   count : Int32
+  value_type : LogicalType
   name : String
   base : String
 }
@@ -724,6 +725,7 @@ pub(all) struct SelectStmt {
 
 pub(all) struct Sequence {
   name : String
+  start : Int64
   mut last_value : Int64
   mut started : Bool
 }
@@ -771,7 +773,7 @@ pub(all) enum Statement {
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
   Update(table~ : String, table_alias~ : String?, assignments~ : Array[(String, Expr)], from~ : FromSource?, where_~ : Expr?)
   Delete(table~ : String, where_~ : Expr?)
-  CreateSequence(name~ : String)
+  CreateSequence(name~ : String, start~ : Int64)
   CreateEnum(name~ : String, labels~ : Array[String], or_replace~ : Bool)
   Set(name~ : String, value~ : Expr)
   Pragma(name~ : String, value~ : Expr?)

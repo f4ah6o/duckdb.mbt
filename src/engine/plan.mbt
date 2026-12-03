@@ -30,7 +30,7 @@ pub fn PlanSource::types(self : PlanSource) -> Array[LogicalType] {
   match self {
     SourceTable(table) => table.types + [BigInt]
     SourceRelation(relation) => relation.types
-    SourceRange(_) => [BigInt]
+    SourceRange(source) => [source.value_type]
   }
 }
 
@@ -1872,12 +1872,13 @@ pub fn build_plan_source(
     }
     // The range's schema is known without generating a row, which is what lets an empty range
     // bind its column and what makes a generated source cheaper than a VALUES desugaring.
-    Some(RangeRef(start~, step~, count~, as_name~, column_names~)) =>
+    Some(RangeRef(start~, step~, count~, value_type~, as_name~, column_names~)) =>
       (
         SourceRange({
           start,
           step,
           count,
+          value_type,
           name: range_column_name(as_name, column_names),
           base: "range",
         }),
@@ -1893,6 +1894,7 @@ pub fn build_plan_source(
           start,
           step,
           count,
+          value_type: BigInt,
           name: table_fn_column_name("generate_series", as_name, column_names),
           base: "generate_series",
         }),
@@ -2265,6 +2267,7 @@ pub fn materialise_source(
         start: source.start,
         step: source.step,
         count,
+        value_type: source.value_type,
         name: source.name,
         base: source.base,
       })

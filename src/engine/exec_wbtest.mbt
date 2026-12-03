@@ -483,6 +483,139 @@ test "range() yields integers" {
 }
 
 ///|
+/// `range(DATE, DATE, INTERVAL step)` is the measured temporal overload: TIMESTAMP rows, START
+/// inclusive, STOP exclusive, and `ceil(|stop - start| / |step|)` rows. The corpus's
+/// `test_avg.test` builds its timestamp table with it, and the two averages below were measured
+/// on 2.0.1 (30 rows averaging to 2024-11-15 12:00:00 and 206 rows averaging to 11:57:30).
+test "range() over DATE bounds with an INTERVAL step yields timestamps" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select * from range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY) t(ts) limit 2",
+      ),
+    ),
+    content="2024-11-01 00:00:00 ; 2024-11-02 00:00:00",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select count(*), min(ts), max(ts) from range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY) t(ts)",
+      ),
+    ),
+    content="30|2024-11-01 00:00:00|2024-11-30 00:00:00",
+  )
+  // A partial final step still counts: 24 hours by 5 gives 5 rows, and 24 by 25 gives 1 (the
+  // inclusive start), while a start EQUAL to the stop gives none.
+  inspect(
+    text_of(
+      run(
+        db, "select count(*) from range(DATE '2024-11-01', DATE '2024-11-02', INTERVAL 5 HOUR)",
+      ),
+    ),
+    content="5",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select count(*) from range(DATE '2024-11-01', DATE '2024-11-02', INTERVAL 25 HOUR)",
+      ),
+    ),
+    content="1",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select count(*) from range(DATE '2024-11-01', DATE '2024-11-01', INTERVAL 1 DAY)",
+      ),
+    ),
+    content="0",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select count(*) from range(DATE '2024-11-02', DATE '2024-11-01', INTERVAL '-1 day')",
+      ),
+    ),
+    content="1",
+  )
+  // The column is TIMESTAMP and keeps the range() naming rules.
+  inspect(
+    text_of(
+      run(
+        db, "select typeof(ts) from range(DATE '2024-11-01', DATE '2024-11-02', INTERVAL 1 HOUR) t(ts) limit 1",
+      ),
+    ),
+    content="TIMESTAMP",
+  )
+  inspect(
+    run(
+      db, "select * from range(DATE '2024-11-01', DATE '2024-11-01', INTERVAL 1 DAY)",
+    ).names.join(","),
+    content="range",
+  )
+  // The corpus's second table: one day by 7 minutes is 206 rows (the last is 23:55).
+  inspect(
+    text_of(
+      run(
+        db, "select count(*), max(ts) from range('2024-11-01'::DATE, '2024-11-02'::DATE, INTERVAL 7 MINUTES) t(ts)",
+      ),
+    ),
+    content="206|2024-11-01 23:55:00",
+  )
+  // Shapes whose row set is not a fixed number of microseconds or whose bounds are not
+  // constants are refused by name, never approximated.
+  inspect(
+    refusal_of(
+      db, "select * from range(DATE '2024-11-01', DATE '2024-12-01', INTERVAL 1 MONTH)",
+    ).contains("calendar interval step"),
+    content="true",
+  )
+  inspect(
+    refusal_of(
+      db, "select * from range(TIMESTAMP '2024-11-01', TIMESTAMP '2024-11-02', INTERVAL 1 HOUR)",
+    ).contains("TIMESTAMP bound"),
+    content="true",
+  )
+  // Measured on 2.0.1: a zero step is the Binder Error "interval cannot be 0!".
+  match
+    db.execute(
+      "select * from range(DATE '2024-11-01', DATE '2024-11-02', INTERVAL 0 DAY)",
+    ) {
+    Ok(_) => fail("a zero interval step must not be accepted")
+    Err(error) => inspect(error.category().name(), content="binder")
+  }
+  // A composite step whose fields point in opposite directions is DuckDB's Binder Error
+  // "RANGE with composite interval that has mixed signs is not supported"; summing the fields
+  // would answer rows for a statement DuckDB rejects.
+  match
+    db.execute(
+      "select * from range(DATE '2024-11-01', DATE '2024-11-03', INTERVAL '1 day -2 hours')",
+    ) {
+    Ok(_) => fail("a mixed-sign interval step must not be accepted")
+    Err(error) => {
+      inspect(error.category().name(), content="binder")
+      inspect(
+        error
+        .message()
+        .contains("RANGE with composite interval that has mixed signs"),
+        content="true",
+      )
+    }
+  }
+  // A same-sign composite step is a fixed length and does generate: 48 hours by 22 hours is 3
+  // rows (0, 22 and 44 hours) on 2.0.1.
+  inspect(
+    text_of(
+      run(
+        db, "select count(*) from range(DATE '2024-11-01', DATE '2024-11-03', INTERVAL '22 hours')",
+      ),
+    ),
+    content="3",
+  )
+}
+
+///|
 /// The generated source removed the parse-time 100000-row cap without raising it for a prefix.
 /// A consumer that needs a prefix streams; one that needs every row for a blocking operator
 /// gets the executor's measured bound, reported as a materialisation limit rather than a range
@@ -1214,10 +1347,31 @@ test "create sequence and nextval advance real state" {
     Ok(_) => fail("currval before nextval must not answer")
     Err(error) => inspect(error.category() is Catalog, content="true")
   }
-  // Options are refused rather than parsed and ignored: a sequence that starts at 1 when the
-  // statement asked for 10 is a plausible number with no basis.
-  match db.execute("create sequence g start with 10") {
-    Ok(_) => fail("CREATE SEQUENCE options must not be ignored")
+  // START is real state: DuckDB's `START 10` makes the FIRST nextval answer 10 (measured on
+  // 2.0.1), so parsing it and starting at 1 would be a plausible number with no basis.
+  ignore(run(db, "create sequence g start with 10"))
+  inspect(text_of(run(db, "select nextval('g')")), content="10")
+  inspect(text_of(run(db, "select nextval('g')")), content="11")
+  // The bare START spelling is the same statement.
+  ignore(run(db, "create sequence h start 4"))
+  inspect(text_of(run(db, "select nextval('h')")), content="4")
+  // Below the default MINVALUE of 1 is DuckDB's own Parser rejection, not a clamped start.
+  match db.execute("create sequence bad start 0") {
+    Ok(_) => fail("START below MINVALUE must not be accepted")
+    Err(error) => {
+      inspect(error.category().name(), content="parser")
+      inspect(
+        error
+        .message()
+        .contains("START value (0) cannot be less than MINVALUE (1)"),
+        content="true",
+      )
+    }
+  }
+  // The remaining options each change the values nextval answers, so they are refused by name
+  // instead of parsed and dropped.
+  match db.execute("create sequence g increment 2") {
+    Ok(_) => fail("unimplemented CREATE SEQUENCE options must not be ignored")
     Err(error) => inspect(error.category() is NotSupported, content="true")
   }
   // Registering the same name twice is a catalog error, not a silent reuse.

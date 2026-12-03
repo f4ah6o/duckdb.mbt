@@ -513,10 +513,18 @@ fn parse_clock(core : StringView, per_second : Int64, digits : Int32) -> Int64? 
 }
 
 ///|
-/// A UTC offset written as `[+-]HH[:MM[:SS]]`, in seconds.
+/// A UTC offset written as `[+-]HH[:MM[:SS]]` or `[+-]HHMM`, in seconds.
 ///
 /// Oracle-checked against 2.0.1: `+15:59` is accepted, `+16:00` is refused, and a fractional
 /// offset second is refused. The stored offset is int32 seconds, so the bound is explicit.
+///
+/// The colonless spelling writes the same HH:MM without separators, and DuckDB reads it the way
+/// its time parser reads a compact zone: the first two digits are the hours, the next two (when
+/// present) the minutes, and any digits after that are ignored. Measured on 2.0.1:
+/// `'02:30:00+1559'` is `+15:59`, `'02:30:00+1030'` is `+10:30`, `'02:30:00+100'` is `+10`,
+/// `'02:30:00+00159'` is `+00:15`, `'02:30:00+12345'` and `'02:30:00+123456'` are `+12:34`, while
+/// `+1600` (hours 16), `+1560` (minutes 60), `+9999` and a one-digit `+5` are refused. The
+/// corpus's TIMETZ insert uses `+1559`, `+1558`, `+1200` and their negatives.
 fn parse_zone(zone : StringView) -> Int32? {
   if zone.length() < 3 {
     return None
@@ -526,35 +534,55 @@ fn parse_zone(zone : StringView) -> Int32? {
     return None
   }
   let negative = first == '-'
-  let parts = split_on(zone[1:zone.length()], ':')
+  let body = zone[1:zone.length()]
+  let has_colon = body.find(":") is Some(_)
+  let parts = if has_colon { split_on(body, ':') } else { [body] }
   if parts.length() < 1 || parts.length() > 3 {
     return None
   }
-  if parts[0].length() < 1 || parts[0].length() > 2 {
-    return None
-  }
-  let hours = match parse_temporal_digits(parts[0]) {
-    Some(value) => value
-    None => return None
-  }
+  let mut hours = 0L
   let mut minutes = 0L
   let mut seconds = 0L
-  if parts.length() >= 2 {
-    if parts[1].length() != 2 {
+  if has_colon {
+    if parts[0].length() < 1 || parts[0].length() > 2 {
       return None
     }
-    minutes = match parse_temporal_digits(parts[1]) {
+    hours = match parse_temporal_digits(parts[0]) {
       Some(value) => value
       None => return None
     }
-  }
-  if parts.length() == 3 {
-    if parts[2].length() != 2 {
+    if parts.length() >= 2 {
+      if parts[1].length() != 2 {
+        return None
+      }
+      minutes = match parse_temporal_digits(parts[1]) {
+        Some(value) => value
+        None => return None
+      }
+    }
+    if parts.length() == 3 {
+      if parts[2].length() != 2 {
+        return None
+      }
+      seconds = match parse_temporal_digits(parts[2]) {
+        Some(value) => value
+        None => return None
+      }
+    }
+  } else {
+    // The compact spelling needs at least HH and ignores everything after HHMM.
+    if body.length() < 2 {
       return None
     }
-    seconds = match parse_temporal_digits(parts[2]) {
+    hours = match parse_temporal_digits(body[:2]) {
       Some(value) => value
       None => return None
+    }
+    if body.length() >= 4 {
+      minutes = match parse_temporal_digits(body[2:4]) {
+        Some(value) => value
+        None => return None
+      }
     }
   }
   if hours > 15L || minutes > 59L || seconds > 59L {

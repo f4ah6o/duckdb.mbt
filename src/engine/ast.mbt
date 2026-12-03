@@ -730,10 +730,17 @@ pub(all) enum FromSource {
   ///
   /// The row count is part of the node so an empty range still has a schema: `range(0) t(i)`
   /// has zero rows but column `i` of type BIGINT, and `SELECT i` must still bind.
+  ///
+  /// `start` and `step` are in the unit `value_type` names: BIGINT for the integer overloads,
+  /// TIMESTAMP (microseconds) for `range(DATE, DATE, INTERVAL step)`, whose rows DuckDB answers
+  /// as TIMESTAMP (`measured: typeof(range) over DATE bounds is TIMESTAMP`). Steps that are not
+  /// a fixed number of microseconds -- an interval with a MONTH field, or a bound that is not a
+  /// constant DATE -- are refused by the parser by name, so this node never has to know them.
   RangeRef(
     start~ : Int64,
     step~ : Int64,
     count~ : Int32,
+    value_type~ : LogicalType,
     as_name~ : String?,
     column_names~ : Array[String],
   )
@@ -1076,7 +1083,12 @@ pub(all) enum Statement {
   /// `DELETE FROM <table> [WHERE <expr>]`.
   Delete(table~ : String, where_~ : Expr?)
   /// CREATE SEQUENCE.
-  CreateSequence(name~ : String)
+  ///
+  /// `start` is the FIRST value `nextval` produces, not a counter already advanced. It defaults
+  /// to 1, which is DuckDB's default for an ascending sequence, and every other option is
+  /// refused by the parser rather than parsed and dropped: a sequence that silently starts at 1
+  /// when the statement asked for 10 would be a plausible number with no basis.
+  CreateSequence(name~ : String, start~ : Int64)
   /// `CREATE [OR REPLACE] TYPE <name> AS ENUM (<labels>)`.
   ///
   /// The labels are kept in DECLARATION order because that order is the value's comparison order,

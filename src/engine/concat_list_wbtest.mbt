@@ -50,4 +50,19 @@ test "concat: a LIST argument is a BINDER error" {
     concat_list_run(db, "select concat('hello number ', 100::HUGEINT)"),
     content="hello number 100",
   )
+  // An ARRAY is list-shaped: `concat` takes its LIST overload and the answer is a LIST
+  // (measured on 2.0.1: concat(NULL::INT[3], [1]) is [1] and typeof(...) is INTEGER[]). A
+  // scalar beside an ARRAY is rejected like a scalar beside a LIST.
+  inspect(
+    concat_list_run(db, "select concat(NULL::INT[3], [1])"),
+    content="[1]",
+  )
+  inspect(
+    concat_list_run(db, "select typeof(concat(NULL::INT[3], NULL::INT[2]))"),
+    content="INTEGER[]",
+  )
+  inspect(
+    concat_list_run(db, "select concat('a', NULL::INT[3])"),
+    content="ERROR[binder]",
+  )
 }

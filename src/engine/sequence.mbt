@@ -6,6 +6,8 @@
 /// statement observes. That is the difference between real sequence state and a plausible number.
 pub(all) struct Sequence {
   name : String
+  /// The FIRST value `nextval` produces. DuckDB's `START [WITH] n`; 1 when the option is absent.
+  start : Int64
   /// The last value `nextval` produced. The next call produces one more.
   mut last_value : Int64
   /// Whether `nextval` has produced anything yet. `currval` before that is an explicit error:
@@ -16,9 +18,27 @@ pub(all) struct Sequence {
 ///|
 /// Advance the sequence by one and return the new value.
 ///
+/// The FIRST call answers `start` rather than `start + 1`, which is what DuckDB's `START 5` means
+/// (measured on 2.0.1: `CREATE SEQUENCE s START 5; SELECT nextval('s')` is 5).
+///
 /// Overflow is refused rather than wrapped: a wrapped value would be a plausible number that
 /// silently went backwards.
 pub fn Sequence::next(self : Sequence) -> Int64 raise EngineError {
+  if !self.started {
+    // DuckDB pre-checks `start + increment` against MAXVALUE, so a sequence started AT the BIGINT
+    // maximum reports exhaustion on its first `nextval` instead of answering it. Reproduced here
+    // so the extreme start is the same rejection, not a value DuckDB never returns.
+    if self.start == 9223372036854775807L {
+      raise EngineError::InvalidInput(
+        message="nextval: sequence '" +
+          self.name +
+          "' is exhausted (BIGINT maximum)",
+      )
+    }
+    self.started = true
+    self.last_value = self.start
+    return self.start
+  }
   if self.last_value == 9223372036854775807L {
     raise EngineError::InvalidInput(
       message="nextval: sequence '" +
@@ -27,7 +47,6 @@ pub fn Sequence::next(self : Sequence) -> Int64 raise EngineError {
     )
   }
   self.last_value = self.last_value + 1L
-  self.started = true
   self.last_value
 }
 

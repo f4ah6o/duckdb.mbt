@@ -310,12 +310,23 @@ test "concat operator: strings, scalars, NULL, and lists" {
     text_of(run(db, "SELECT NULL || 'z', 1 || NULL, [1] || NULL")),
     content="NULL|NULL|NULL",
   )
-  // A LIST against a non-LIST is refused by name rather than coerced.
+  // A LIST against a non-LIST is DuckDB's BINDER rejection, with its own message: there is no
+  // query in which that concatenation has a value, and the corpus records the statement as a
+  // `statement error`, so a refusal by feature name would be the wrong classification.
+  inspect(named_arg_category(db, "SELECT 'x' || [1]"), content="binder")
   inspect(
-    grammar_refusal(db, "SELECT 'x' || [1]").contains(
-      "`||` between a LIST and a non-LIST",
+    grammar_refusal(db, "SELECT [1] || NULL::VARCHAR"),
+    content="Cannot concatenate types INTEGER[] and VARCHAR - an explicit cast is required",
+  )
+  // An ARRAY is the fixed-size spelling of a list: it concatenates with a LIST or another ARRAY
+  // and the answer is always a LIST (measured on 2.0.1).
+  inspect(
+    text_of(
+      run(
+        db, "SELECT typeof([1] || NULL::BIGINT[]), typeof(NULL::INT[3] || [2]), typeof(NULL::INT[3] || NULL::INT[2])",
+      ),
     ),
-    content="true",
+    content="BIGINT[]|INTEGER[]|INTEGER[]",
   )
 }
 

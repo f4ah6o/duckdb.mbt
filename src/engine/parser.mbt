@@ -2545,10 +2545,15 @@ fn parse_create_view(p : Parser) -> Statement {
 }
 
 ///|
-/// Parse `CREATE SEQUENCE name`.
+/// Parse `CREATE SEQUENCE name [START [WITH] n]`.
 ///
-/// Options are refused explicitly rather than parsed and dropped: a sequence that silently
-/// starts at 1 when the statement asked for 10 would be a plausible number with no basis.
+/// START is the one option measured and implemented: on 2.0.1 `CREATE SEQUENCE s START 5` makes
+/// the first `nextval('s')` answer 5 (and `START WITH 5` is the same statement), the default is 1,
+/// and a value below the default MINVALUE of 1 is DuckDB's Parser Error "START value (n) cannot be
+/// less than MINVALUE (1)". Every other option is refused explicitly rather than parsed and
+/// dropped: a sequence that silently starts at 1 when the statement asked for 10 would be a
+/// plausible number with no basis, and INCREMENT BY, MINVALUE/MAXVALUE, CYCLE and CACHE each
+/// change the values `nextval` answers.
 fn parse_create_sequence(p : Parser) -> Statement {
   p.expect_keyword("create")
   p.expect_keyword("sequence")
@@ -2562,16 +2567,59 @@ fn parse_create_sequence(p : Parser) -> Statement {
       ""
     }
   }
-  if !p.at_eof() && !p.at_kind(Semicolon) {
+  let mut start = 1L
+  let mut seen_start = false
+  while !p.failed() && !p.at_eof() && !p.at_kind(Semicolon) {
+    if p.eat_keyword("start") {
+      if seen_start {
+        // Measured on 2.0.1: a second START is the Parser Error "Start should be passed at most
+        // once", not "last one wins".
+        p.fail(
+          EngineError::parse_at(
+            "Start should be passed at most once",
+            p.peek().offset,
+          ),
+        )
+      } else {
+        seen_start = true
+        // `START WITH n` and `START n` are both accepted by DuckDB; WITH is optional.
+        ignore(p.eat_keyword("with"))
+        match folded_int_literal(parse_expr(p)) {
+          Some(value) => start = value
+          None =>
+            // DuckDB's own message for a non-integer value is "Expected an integer argument for
+            // START, got <text>"; the value's text is not reproduced here, only the rejection.
+            p.fail(
+              EngineError::parse_at(
+                "Expected an integer argument for START",
+                p.peek().offset,
+              ),
+            )
+        }
+      }
+    } else {
+      p.fail(
+        EngineError::NotSupported(
+          feature="CREATE SEQUENCE options",
+          detail="only START [WITH] <integer> is implemented; INCREMENT [BY], MINVALUE, MAXVALUE, " +
+            "CYCLE and CACHE are refused rather than ignored",
+        ),
+      )
+    }
+  }
+  if seen_start && start < 1L {
+    // The default MINVALUE is 1 for an ascending sequence, so a smaller START can never be
+    // reached. Measured on 2.0.1: "START value (-5) cannot be less than MINVALUE (1)".
     p.fail(
-      EngineError::NotSupported(
-        feature="CREATE SEQUENCE options",
-        detail="only `CREATE SEQUENCE <name>` is implemented; START WITH, INCREMENT BY, " +
-          "MINVALUE, MAXVALUE, CYCLE and CACHE are refused rather than ignored",
+      EngineError::parse_at(
+        "START value (" +
+        start.to_string() +
+        ") cannot be less than MINVALUE (1)",
+        p.peek().offset,
       ),
     )
   }
-  CreateSequence(name~)
+  CreateSequence(name~, start~)
 }
 
 ///|
@@ -7031,8 +7079,13 @@ fn parse_aggregate_count(p : Parser, name : String) -> Int32 {
 /// A negative step is a first-class case: `range(0, -1000, -1)` is the descending range DuckDB
 /// documents, and one of its own test files uses it to grow a table downwards.
 ///
-/// Only integer literals are accepted. A DATE/TIMESTAMP/INTERVAL argument is refused by name
-/// here because temporal columns are still P3, not because a range could not generate them.
+/// Two overloads are implemented: the integer one, whose bounds and step must be integer
+/// literals, and `range(DATE, DATE, INTERVAL step)`, whose rows are TIMESTAMP. The temporal
+/// shape is the one `test_avg.test` asks for and it is measured on 2.0.1: the interval addition
+/// is a fixed number of microseconds (day and sub-day fields), the bound is START-inclusive and
+/// STOP-exclusive, and the row count is `ceil(|stop - start| / |step|)`. Everything else -- a
+/// TIMESTAMP bound, an interval with a MONTH field, a non-constant argument -- is refused BY
+/// NAME instead of being approximated with a different type or a guessed count.
 fn parse_range_ref(p : Parser) -> FromSource {
   ignore(p.bump())
   let args : Array[Expr] = []
@@ -7049,17 +7102,15 @@ fn parse_range_ref(p : Parser) -> FromSource {
     column_names = parse_optional_column_list(p)
   }
   let ints : Array[Int64] = []
+  let mut all_integer = true
   for arg in args {
     match folded_int_literal(arg) {
       Some(value) => ints.push(value)
-      None =>
-        p.fail(
-          EngineError::NotSupported(
-            feature="range()",
-            detail="range arguments must be integer literals",
-          ),
-        )
+      None => all_integer = false
     }
+  }
+  if !all_integer {
+    return parse_temporal_range_ref(p, args, as_name, column_names)
   }
   if ints.length() == 0 || ints.length() > 3 {
     p.fail(
@@ -7090,7 +7141,240 @@ fn parse_range_ref(p : Parser) -> FromSource {
       ),
     )
   }
-  RangeRef(start~, step~, count=count.to_int(), as_name~, column_names~)
+  RangeRef(
+    start~,
+    step~,
+    count=count.to_int(),
+    value_type=BigInt,
+    as_name~,
+    column_names~,
+  )
+}
+
+///|
+/// The DATE a constant bound names, or `None` when the argument is not a constant DATE.
+///
+/// Both spellings DuckDB accepts are folded: the typed literal `DATE '2024-11-01'` and the cast
+/// `'2024-11-01'::DATE` (a string literal cast to DATE), which is how the corpus writes it.
+fn folded_date_days(expr : Expr) -> Int32? {
+  match expr {
+    Literal(value=Scalar::Date(days), ..) => Some(days)
+    Cast(expr=Literal(value=Scalar::String(text), ..), target=Date) =>
+      parse_date_literal(text)
+    Unary(op=Plus, operand~) => folded_date_days(operand)
+    _ => None
+  }
+}
+
+///|
+/// The INTERVAL a constant step names, or `None` when the argument is not a constant interval.
+///
+/// The typed literal, its cast spelling and a unary minus are folded. A negation that would
+/// overflow a field answers `None` and is refused by name with the other unsupported shapes.
+fn folded_interval_constant(expr : Expr) -> Interval? {
+  match expr {
+    Literal(value=Scalar::Interval(value), ..) => Some(value)
+    Cast(expr=Literal(value=Scalar::String(text), ..), target=Interval) =>
+      parse_interval_literal(text)
+    Unary(op=Plus, operand~) => folded_interval_constant(operand)
+    Unary(op=Negate, operand~) =>
+      match folded_interval_constant(operand) {
+        Some(value) => negate_interval_constant(value)
+        None => None
+      }
+    _ => None
+  }
+}
+
+///|
+/// Negate a constant INTERVAL exactly, or `None` when a field would overflow.
+fn negate_interval_constant(value : Interval) -> Interval? {
+  if value.months == -2147483647 - 1 || value.days == -2147483647 - 1 {
+    return None
+  }
+  if value.micros == -9223372036854775807L - 1L {
+    return None
+  }
+  Some({ months: -value.months, days: -value.days, micros: -value.micros, })
+}
+
+///|
+/// Parse the measured temporal overload `range(DATE start, DATE stop, INTERVAL step)`.
+///
+/// Called only when some argument is not an integer literal. It either builds the TIMESTAMP
+/// range or refuses the shape by name; it never falls back to an integer range, because a
+/// guessed bound would be a plausible wrong row set.
+fn parse_temporal_range_ref(
+  p : Parser,
+  args : Array[Expr],
+  as_name : String?,
+  column_names : Array[String],
+) -> FromSource {
+  if args.length() == 3 {
+    let start_days = folded_date_days(args[0])
+    let stop_days = folded_date_days(args[1])
+    let step = folded_interval_constant(args[2])
+    match (start_days, stop_days, step) {
+      (Some(start), Some(stop), Some(interval)) =>
+        return temporal_range_ref(
+          p, start, stop, interval, as_name, column_names,
+        )
+      _ => ()
+    }
+  }
+  // Name the temporal shapes DuckDB has but this engine does not implement, so the report keeps
+  // naming the missing construct instead of calling it a non-integer range.
+  let mut temporal = false
+  for arg in args {
+    if folded_date_days(arg) is Some(_) ||
+      folded_interval_constant(arg) is Some(_) ||
+      folded_timestamp_constant(arg) {
+      temporal = true
+    }
+  }
+  if temporal {
+    p.fail(
+      EngineError::NotSupported(
+        feature="range() over a TIMESTAMP bound or a calendar interval step",
+        detail="the implemented temporal overload is range(DATE, DATE, INTERVAL step) with a " +
+          "constant DATE start/stop and an interval whose months are zero; DuckDB also accepts " +
+          "TIMESTAMP bounds and month steps, which this engine does not implement",
+      ),
+    )
+  } else {
+    p.fail(
+      EngineError::NotSupported(
+        feature="range()",
+        detail="range arguments must be integer literals, or a constant DATE start/stop with a " +
+          "constant INTERVAL step",
+      ),
+    )
+  }
+  ValuesRef(rows=[], as_name=None, column_names=[])
+}
+
+///|
+/// Whether an argument is a constant TIMESTAMP, used only to NAME the refusal above.
+fn folded_timestamp_constant(expr : Expr) -> Bool {
+  match expr {
+    Literal(value=Scalar::Timestamp(_), ..) => true
+    Cast(expr=Literal(value=Scalar::String(_), ..), target=Timestamp) => true
+    Unary(op=Plus | Negate, operand~) => folded_timestamp_constant(operand)
+    _ => false
+  }
+}
+
+///|
+/// Build the TIMESTAMP range for constant DATE bounds and a fixed-length INTERVAL step.
+fn temporal_range_ref(
+  p : Parser,
+  start_days : Int32,
+  stop_days : Int32,
+  step : Interval,
+  as_name : String?,
+  column_names : Array[String],
+) -> FromSource {
+  // DuckDB rejects infinite bounds (measured on 2.0.1: the series functions answer the Invalid
+  // Input "Interval infinite bounds not supported").
+  if start_days == date_infinity_days ||
+    start_days == date_neg_infinity_days ||
+    stop_days == date_infinity_days ||
+    stop_days == date_neg_infinity_days {
+    p.fail(
+      EngineError::InvalidInput(
+        message="Interval infinite bounds not supported",
+      ),
+    )
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  // A MONTH step is calendar arithmetic, not a fixed number of microseconds: the count depends
+  // on which months the series crosses. Refused by name rather than guessed.
+  if step.months != 0 {
+    p.fail(
+      EngineError::NotSupported(
+        feature="range() over a calendar interval step",
+        detail="a step with a MONTH field advances by calendar months; this engine generates " +
+          "date ranges only for fixed-length (day and sub-day) intervals",
+      ),
+    )
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  // Measured on 2.0.1: a composite interval whose fields point in OPPOSITE directions is the
+  // Binder Error "RANGE with composite interval that has mixed signs is not supported". Summing
+  // the fields would answer a range DuckDB has no query for.
+  if (step.days > 0 && step.micros < 0) || (step.days < 0 && step.micros > 0) {
+    p.fail(
+      EngineError::Binder(
+        message="RANGE with composite interval that has mixed signs is not supported",
+      ),
+    )
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  let day_micros = @big.BigInt::from_int64(86400000000L)
+  let zero = @big.BigInt::from_int64(0L)
+  let start = @big.BigInt::from_int64(start_days.to_int64()).mul(day_micros)
+  let stop = @big.BigInt::from_int64(stop_days.to_int64()).mul(day_micros)
+  let fixed_step = @big.BigInt::from_int64(step.days.to_int64())
+    .mul(day_micros)
+    .add(@big.BigInt::from_int64(step.micros))
+  if !bigint_fits_int64(start) ||
+    !bigint_fits_int64(stop) ||
+    !bigint_fits_int64(fixed_step) {
+    p.fail(
+      EngineError::NotSupported(
+        feature="range() over a DATE outside the TIMESTAMP range",
+        detail="the DATE bounds and the interval step must convert to a TIMESTAMP, whose range " +
+          "is the signed 64-bit microsecond range",
+      ),
+    )
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  let start_micros = start.to_int64()
+  let step_micros = fixed_step.to_int64()
+  if step_micros == 0L {
+    // Measured on 2.0.1: a zero interval step is the Binder Error "interval cannot be 0!".
+    p.fail(EngineError::Binder(message="interval cannot be 0!"))
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  let distance = if step_micros > 0L {
+    stop.sub(start)
+  } else {
+    start.sub(stop)
+  }
+  let stride = if step_micros > 0L { fixed_step } else { fixed_step.abs() }
+  // `ceil(distance / stride)`: measured on 2.0.1, range(DATE '2024-11-01', DATE '2024-11-02',
+  // INTERVAL 5 HOUR) has 5 rows and range(DATE '2024-11-01', DATE '2024-11-02', INTERVAL 25
+  // HOUR) has 1, so a partial final step still counts and START is included.
+  let count = if distance.compare(zero) <= 0 {
+    zero
+  } else {
+    distance.add(stride.sub(@big.BigInt::from_int64(1L))).div(stride)
+  }
+  if count.compare(@big.BigInt::from_int64(2147483647L)) > 0 {
+    p.fail(
+      EngineError::NotSupported(
+        feature="range()",
+        detail="a range of more than 2147483647 rows exceeds the engine 32-bit row counter",
+      ),
+    )
+    return ValuesRef(rows=[], as_name=None, column_names=[])
+  }
+  RangeRef(
+    start=start_micros,
+    step=step_micros,
+    count=count.to_int(),
+    value_type=Timestamp,
+    as_name~,
+    column_names~,
+  )
+}
+
+///|
+/// Whether an exact integer fits the signed 64-bit range.
+fn bigint_fits_int64(value : @big.BigInt) -> Bool {
+  let max = @big.BigInt::from_int64(9223372036854775807L)
+  let min = max.neg().sub(@big.BigInt::from_int64(1L))
+  value.compare(max) <= 0 && value.compare(min) >= 0
 }
 
 ///|
@@ -7189,7 +7473,9 @@ fn parse_generate_series_ref(p : Parser) -> FromSource {
         p.fail(
           EngineError::NotSupported(
             feature="table function in FROM: generate_series()",
-            detail="the integer overloads take constant integer arguments; the TIMESTAMP overloads with an INTERVAL step need calendar increment arithmetic this engine does not implement",
+            detail="only the integer overloads are implemented; the TIMESTAMP overloads of " +
+              "generate_series in FROM position are not, even though range(DATE, DATE, " +
+              "INTERVAL step) is",
           ),
         )
     }
