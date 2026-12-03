@@ -774,6 +774,36 @@ fn parse_time_parts(
 }
 
 ///|
+/// `[YYYY-MM-DD ][H[H]:MM[:SS[.fraction]]][zone]` read as a time-of-day.
+///
+/// DuckDB's TIME and TIMETZ string parsers also accept a full date or timestamp and keep its
+/// time part (measured on 2.0.1: `CAST('2026-01-01' AS TIME)` is 00:00:00 and
+/// `CAST('1969-12-31 12:00:00' AS TIME)` is 12:00:00). The within-day part is the WRITTEN
+/// clock -- a written zone is returned separately for TIMETZ's rebasing -- and infinity is not
+/// a time: the oracle rejects `CAST('infinity' AS TIME)`, so it answers `None`.
+fn parse_time_from_datetime_parts(
+  text : String,
+  per_second : Int64,
+  digits : Int32,
+) -> (Int64, Int32)? {
+  match parse_timestamp_parts(text, per_second, digits) {
+    Some(parts) => {
+      let (total, offset) = parts
+      if total == temporal_infinity || total == temporal_neg_infinity {
+        return None
+      }
+      let per_day = per_second * 86400L
+      let mut within = total % per_day
+      if within < 0 {
+        within = within + per_day
+      }
+      Some((within, offset))
+    }
+    None => None
+  }
+}
+
+///|
 /// Parse a temporal text into the kind's storage value plus, for TIMETZ, the written offset.
 ///
 /// This is the single string-to-temporal rule the CAST path uses. A zone-aware instant is
@@ -863,17 +893,43 @@ fn parse_temporal_text(text : String, kind : TemporalKind) -> (Int64, Int32)? {
     TimeMicros =>
       match parse_time_parts(text, 1000000L, 6) {
         Some(parts) => Some((parts.0, 0))
-        None => None
+        None =>
+          match parse_time_from_datetime_parts(text, 1000000L, 6) {
+            Some(parts) => Some((parts.0, 0))
+            None => None
+          }
       }
     TimeNanos =>
       match parse_time_parts(text, 1000000000L, 9) {
         Some(parts) => Some((parts.0, 0))
-        None => None
+        None =>
+          match parse_time_from_datetime_parts(text, 1000000000L, 9) {
+            Some(parts) => Some((parts.0, 0))
+            None => None
+          }
       }
     TimeTzMicros =>
       match parse_time_parts(text, 1000000L, 6) {
         Some(parts) => Some(parts)
-        None => None
+        None =>
+          match parse_time_from_datetime_parts(text, 1000000L, 6) {
+            Some(parts) => {
+              let (within, offset) = parts
+              // The input names an instant. Rebase the written clock onto the session zone
+              // (fixed UTC here), which is what the oracle answers under
+              // `SET TimeZone='UTC'`: '2026-01-01 12:34:56+05' is 07:34:56+00.
+              let per_day = 1000000L * 86400L
+              let mut utc = within - offset.to_int64() * 1000000L
+              if utc < 0 {
+                utc = utc + per_day
+              }
+              if utc >= per_day {
+                utc = utc - per_day
+              }
+              Some((utc, session_time_zone_offset_seconds))
+            }
+            None => None
+          }
       }
   }
 }

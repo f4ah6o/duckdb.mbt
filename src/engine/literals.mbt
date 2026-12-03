@@ -14,9 +14,12 @@ pub fn logical_type_from_keyword(word : String) -> LogicalType? {
     "utinyint" | "uint8" => Some(UTinyInt)
     "smallint" | "int2" => Some(SmallInt)
     "usmallint" | "uint16" => Some(USmallInt)
-    "integer" | "int" | "int4" | "signed" => Some(Integer)
+    // The width-numbered aliases DuckDB ships: INT32 is INTEGER and INT64 is BIGINT, while
+    // INT8/INT16/INT128 keep their own rows below (INT8 is BIGINT, not TINYINT -- that is
+    // INT1). Measured on 2.0.1: typeof(NULL::INT32) is INTEGER, typeof(NULL::INT64) is BIGINT.
+    "integer" | "int" | "int4" | "int32" | "signed" => Some(Integer)
     "uinteger" | "uint32" => Some(UInteger)
-    "bigint" | "int8" | "long" => Some(BigInt)
+    "bigint" | "int8" | "int64" | "long" => Some(BigInt)
     "ubigint" | "uint64" => Some(UBigInt)
     "hugeint" | "int16" | "int128" => Some(HugeInt)
     // UHUGEINT is a real unsigned 128-bit type in DuckDB (as is UBIGINT at 64 bits). Only

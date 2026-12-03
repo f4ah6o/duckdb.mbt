@@ -155,6 +155,18 @@ pub fn tokenize_with_parameters(
 }
 
 ///|
+/// Whether `c` is a non-ASCII character that can appear in an unquoted identifier.
+///
+/// DuckDB's lexer treats every non-ASCII character as an identifier character, not just the
+/// Unicode letters: measured on 2.0.1, `SELECT 1 AS 🦆`, `SELECT 1 AS €` and `SELECT 1 AS →`
+/// all accept the character as a column name. The engine used an ASCII-only rule, which
+/// rejected the corpus's `STRUCT(🦆 VARCHAR, 🦤 VARCHAR)`. Non-ASCII whitespace is excluded so
+/// a stray non-breaking space still separates tokens.
+fn is_non_ascii_identifier_char(c : Char) -> Bool {
+  c.to_int() >= 0x80 && !c.is_whitespace()
+}
+
+///|
 /// Consume a run of decimal digits, where a SINGLE `_` between two digits is a separator.
 ///
 /// DuckDB's SQL numeric literals accept digit separators (`SELECT 1_000_000` is 1000000); the
@@ -319,13 +331,16 @@ fn tokenize_inner(
         return Err(EngineError::parse_at("unterminated string literal", start))
       }
       tokens.push({ kind: String(sb.to_string()), offset: start, })
-    } else if c.is_ascii_alphabetic() || c == '_' {
+    } else if c.is_ascii_alphabetic() ||
+      c == '_' ||
+      is_non_ascii_identifier_char(c) {
       let start = i
       while i < n &&
             (
               chars[i].is_ascii_alphabetic() ||
               chars[i].is_ascii_digit() ||
-              chars[i] == '_'
+              chars[i] == '_' ||
+              is_non_ascii_identifier_char(chars[i])
             ) {
         i = i + 1
       }
@@ -603,6 +618,12 @@ fn tokenize_inner(
           if i + 1 < n && chars[i + 1] == '=' {
             i = i + 2
             Eq
+          } else if i + 1 < n && chars[i + 1] == '>' {
+            // `=>` is DuckDB's other spelling of a named argument, accepted everywhere `:=` is
+            // (`struct_pack(a => 1)`, `histogram_values(t, i, bin_count => 10)`). It is the
+            // same token as `:=` because the parser must treat the two spellings identically.
+            i = i + 2
+            ColonEq
           } else {
             i = i + 1
             Eq

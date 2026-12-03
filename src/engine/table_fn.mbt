@@ -472,7 +472,12 @@ fn histogram_values_relation(
       minimum,
       maximum,
       Scalar::Int(bin_count),
-      Scalar::Bool(true),
+      // The nice-rounding flag follows the SPELLING of the technique, measured on 2.0.1: the
+      // implicit default rounds the boundaries (over rows 0 and 126 with bin_count 10 the
+      // bins are 10..130), while an explicit `technique := 'equi-width'` does not (12, 25,
+      // ..., 126). Passing `true` unconditionally gave the corpus's explicit-technique query
+      // thirteen bins where it expects ten.
+      Scalar::Bool(!technique_named),
     ]) {
     List(items) => items
     _ =>
