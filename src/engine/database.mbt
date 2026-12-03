@@ -715,17 +715,20 @@ fn execute_statement(
           },
         )
       }
-      let output = execute_select(db, query)
-      // The schema comes from the query, so no column list can disagree with the data.
-      let rows : Array[Array[Scalar]] = []
-      for chunk in output.chunks {
-        for r = 0; r < chunk.row_count; r = r + 1 {
-          let row : Array[Scalar] = []
-          for c = 0; c < output.names.length(); c = c + 1 {
-            row.push(chunk.value_at(r, c))
-          }
-          rows.push(row)
-        }
+      let result = execute_select_relation(db, query)
+      // The table stores the query's typed columns directly. Copying them into one
+      // `Array[Scalar]` per row first (the old route) boxed every value twice: once into the
+      // row and once into the typed storage the first read built. A CTAS over a materialised
+      // range is exactly the case where that copy is the dominant cost, so it is skipped.
+      //
+      // A zero-column query has no typed storage to point at, and `Table::row_count` reads the
+      // stored columns; those keep the row-wise route so their row count survives.
+      let stored = result.types.length() > 0
+      let empty_row : Array[Scalar] = []
+      let rows : Array[Array[Scalar]] = if stored {
+        []
+      } else {
+        Array::make(result.row_count, empty_row)
       }
       // DuckDB evaluates the query against the OLD table and replaces it afterwards, so
       // `CREATE OR REPLACE TABLE t AS SELECT ... FROM t` sees the rows it is replacing. The
@@ -733,18 +736,31 @@ fn execute_statement(
       if existing_table is Some(_) {
         ignore(forget_table_layer(db, name, temp))
       }
+      let rowids = Array::makei(result.row_count, fn(i) { i.to_int64() })
       db.tables.push({
         name,
         temp,
-        columns: output.names,
-        types: output.types,
-        rowids: [],
+        columns: result.names,
+        types: result.types,
+        rowids: if stored {
+          rowids
+        } else {
+          []
+        },
         pending: rows,
         // The rows were just appended into a fresh table, so they carry the first identities.
-        pending_rowids: Array::makei(rows.length(), fn(i) { i.to_int64() }),
-        typed: None,
-        typed_dirty: true,
-        next_rowid: rows.length().to_int64(),
+        pending_rowids: if stored {
+          []
+        } else {
+          Array::makei(rows.length(), fn(i) { i.to_int64() })
+        },
+        typed: if stored {
+          Some(result.columns)
+        } else {
+          None
+        },
+        typed_dirty: !stored,
+        next_rowid: result.row_count.to_int64(),
       })
       QueryOutput::empty()
     }
@@ -1742,15 +1758,29 @@ fn execute_select(
   db : Database,
   stmt : SelectStmt,
 ) -> QueryOutput raise EngineError {
-  let logical = plan_select(db, stmt)
-  let physical = compile_physical(logical)
-  let plan = if db.optimize { optimize_physical(physical) } else { physical }
-  let result = execute_physical(plan)
+  let result = execute_select_relation(db, stmt)
   {
     names: result.names,
     types: result.types,
     chunks: relation_to_chunks(result, db.vector_size),
   }
+}
+
+///|
+/// The SELECT body before it is cut into chunks.
+///
+/// `CREATE TABLE AS` stores the typed columns directly, so it needs the relation rather than
+/// the chunk views. Splitting the two here keeps the plan/optimise/execute sequence in one
+/// place: a caller that wanted columns and one that wanted chunks cannot disagree about which
+/// plan ran.
+fn execute_select_relation(
+  db : Database,
+  stmt : SelectStmt,
+) -> Relation raise EngineError {
+  let logical = plan_select(db, stmt)
+  let physical = compile_physical(logical)
+  let plan = if db.optimize { optimize_physical(physical) } else { physical }
+  execute_physical(plan)
 }
 
 ///|
