@@ -126,25 +126,31 @@ fn fmt_specs_new() -> FmtSpecs {
 ///|
 /// One `ch` repeated `count` times.
 fn fmt_repeat(ch : Char, count : Int32) -> String {
-  let mut out = ""
+  // A StringBuilder keeps this linear: on the wasm targets every `String` concatenation copies
+  // the whole accumulator, and a one-million-digit precision would otherwise become quadratic.
+  if count <= 0 {
+    return ""
+  }
+  let out = StringBuilder()
   let mut i = 0
   while i < count {
-    out = out + ch.to_string()
+    out.write_char(ch)
     i = i + 1
   }
-  out
+  out.to_string()
 }
 
 ///|
 /// `chars[start:end]` as a String.
 fn fmt_slice(chars : Array[Char], start : Int32, end : Int32) -> String {
-  let mut out = ""
+  // See fmt_repeat: the slices here can be a million characters long.
+  let out = StringBuilder()
   let mut i = start
   while i < end && i < chars.length() {
-    out = out + chars[i].to_string()
+    out.write_char(chars[i])
     i = i + 1
   }
-  out
+  out.to_string()
 }
 
 ///|
@@ -487,13 +493,9 @@ fn fmt_round_fixed(
 ) -> (String, Int32) {
   let shift = exp + places
   if shift >= 0 {
-    let mut text = digits
-    let mut i = 0
-    while i < shift {
-      text = text + "0"
-      i = i + 1
-    }
-    return (text, -places)
+    // Appending a million zeros one at a time is quadratic on the wasm targets; the whole run
+    // is one concatenation of a string that fmt_repeat builds linearly.
+    return (digits + fmt_repeat('0', shift), -places)
   }
   let divisor_exp = -shift
   let numerator = Some(@str.parse_bigint(digits)) catch { _ => None }
