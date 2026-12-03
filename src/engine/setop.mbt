@@ -96,10 +96,7 @@ fn exprs_equivalent(left : Expr, right : Expr) -> Bool {
       IsDistinct(expr=a, other=oa, negated=na),
       IsDistinct(expr=b, other=ob, negated=nb),
     ) => na == nb && exprs_equivalent(a, b) && exprs_equivalent(oa, ob)
-    (
-      Call(name=a, args=aa, named=na),
-      Call(name=b, args=ab, named=nb),
-    ) =>
+    (Call(name=a, args=aa, named=na), Call(name=b, args=ab, named=nb)) =>
       a.to_lower() == b.to_lower() &&
       expr_arrays_equivalent(aa, ab) &&
       named_arrays_equivalent(na, nb)

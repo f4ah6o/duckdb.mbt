@@ -195,7 +195,9 @@ fn contains_unnest(expr : Expr) -> Bool {
     Unnest(_) => true
     Call(args~, named~, ..) =>
       args.iter().any(fn(a) { contains_unnest(a) }) ||
-      named.iter().any(fn(entry) {
+      named
+      .iter()
+      .any(fn(entry) {
         let (_, value) = entry
         contains_unnest(value)
       })
@@ -1523,11 +1525,7 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
     FieldAccess(expr~, field~) =>
       FieldAccess(expr=expr_without_qualifiers(expr), field~)
     Unnest(operand~, recursive~, max_depth~) =>
-      Unnest(
-        operand=expr_without_qualifiers(operand),
-        recursive~,
-        max_depth~,
-      )
+      Unnest(operand=expr_without_qualifiers(operand), recursive~, max_depth~)
     Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
       Aggregate(
         func~,
@@ -1616,7 +1614,9 @@ fn expr_mentions_column(expr : Expr, name : String) -> Bool {
       expr_mentions_column(expr, name) || expr_mentions_column(other, name)
     Call(args~, named~, ..) =>
       args.iter().any(fn(arg) { expr_mentions_column(arg, name) }) ||
-      named.iter().any(fn(entry) {
+      named
+      .iter()
+      .any(fn(entry) {
         let (_, value) = entry
         expr_mentions_column(value, name)
       })

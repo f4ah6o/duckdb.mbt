@@ -1499,9 +1499,7 @@ fn project_expanding(
             names.push(name)
             let operand_type = infer_expr_type(rel, operand)
             let depth = unnest_expansion_depth(
-              operand_type,
-              recursive,
-              max_depth,
+              operand_type, recursive, max_depth,
             )
             types.push(unnest_type_at_depth(operand_type, depth))
             columns.push(eval_expr(rel, operand))
@@ -1559,7 +1557,11 @@ fn project_expanding(
           source_of.push(r)
           offsets.push(j)
           deep_values.push(
-            if j < group.length() { group[j.to_int()] } else { Scalar::Null },
+            if j < group.length() {
+              group[j.to_int()]
+            } else {
+              Scalar::Null
+            },
           )
         }
         expanded = expanded + count

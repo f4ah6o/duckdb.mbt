@@ -485,7 +485,7 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
         }
         for entry in additions {
           let (field_name, value) = entry
-          fields.push({ name: field_name, type_: value.bound_type() })
+          fields.push({ name: field_name, type_: value.bound_type(), })
         }
         return BStructInsert(base, additions, LogicalType::Struct(fields))
       }
@@ -990,7 +990,10 @@ fn unnest_list_depth(type_ : LogicalType) -> Int32 {
 
 ///|
 /// The LIST type reached by unwrapping `depth` levels, refusing when a level is not a LIST.
-fn unnest_type_at_depth(type_ : LogicalType, depth : Int32) -> LogicalType raise EngineError {
+fn unnest_type_at_depth(
+  type_ : LogicalType,
+  depth : Int32,
+) -> LogicalType raise EngineError {
   let mut current = type_
   for i = 0; i < depth; i = i + 1 {
     current = unnest_element_type(current)
@@ -1303,7 +1306,8 @@ fn aggregate_argument_type_valid(
     AggFunc::BitstringAgg =>
       match arg_type {
         Null | Unknown => true
-        _ => arg_type.is_integer() || arg_type == HugeInt || arg_type == UHugeInt
+        _ =>
+          arg_type.is_integer() || arg_type == HugeInt || arg_type == UHugeInt
       }
     AggFunc::Avg =>
       match arg_type {
@@ -2225,7 +2229,9 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
     BStructField(base, _, _) => base.contains_sequence()
     BStructInsert(base, additions, _) =>
       base.contains_sequence() ||
-      additions.iter().any(fn(entry) {
+      additions
+      .iter()
+      .any(fn(entry) {
         let (_, value) = entry
         value.contains_sequence()
       })

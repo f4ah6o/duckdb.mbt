@@ -143,33 +143,51 @@ test "interval comparison, arithmetic, casts and normalisation match duckdb" {
     ("SELECT INTERVAL '30' DAY > INTERVAL '1' MONTH", "false"),
     ("SELECT INTERVAL '31' DAY > INTERVAL '1' MONTH", "true"),
     ("SELECT INTERVAL '1' HOUR < INTERVAL '1' DAY", "true"),
-    ("SELECT INTERVAL '1' DAY - INTERVAL '1' HOUR = INTERVAL '23' HOURS", "true"),
-    ("SELECT (INTERVAL '1 month' - INTERVAL '4 days')::VARCHAR", "1 month -4 days"),
+    (
+      "SELECT INTERVAL '1' DAY - INTERVAL '1' HOUR = INTERVAL '23' HOURS", "true",
+    ),
+    (
+      "SELECT (INTERVAL '1 month' - INTERVAL '4 days')::VARCHAR", "1 month -4 days",
+    ),
     ("SELECT (INTERVAL '1 day' + INTERVAL '2 days')::VARCHAR", "3 days"),
-    ("SELECT (INTERVAL '2 months' - INTERVAL '40 days')::VARCHAR", "2 months -40 days"),
+    (
+      "SELECT (INTERVAL '2 months' - INTERVAL '40 days')::VARCHAR", "2 months -40 days",
+    ),
     // A VARCHAR beside an INTERVAL is cast to INTERVAL for the comparison.
     ("SELECT INTERVAL '30' DAY = '30 days'", "true"),
     // Days and months are only normalised by the explicit function.
     ("SELECT (INTERVAL '1 day 25 hours')::VARCHAR", "1 day 25:00:00"),
-    ("SELECT normalized_interval(INTERVAL '1 day 25 hours')::VARCHAR", "2 days 01:00:00"),
-    ("SELECT normalized_interval(INTERVAL '2147483647 days')::VARCHAR", "5965232 years 4 months 7 days"),
+    (
+      "SELECT normalized_interval(INTERVAL '1 day 25 hours')::VARCHAR", "2 days 01:00:00",
+    ),
+    (
+      "SELECT normalized_interval(INTERVAL '2147483647 days')::VARCHAR", "5965232 years 4 months 7 days",
+    ),
     (
       "SELECT normalized_interval(INTERVAL '-2147483648 months -2147483648 days -9223372036854775807 microseconds')::VARCHAR",
       "-178956970 years -8 months -2147483648 days -2562047788:00:54.775808",
     ),
     // DATE becomes TIMESTAMP; the month step clamps the day to the target month's length.
-    ("SELECT (DATE '2024-01-31' + INTERVAL 1 MONTH)::VARCHAR", "2024-02-29 00:00:00"),
-    ("SELECT (TIMESTAMP '2024-03-31 00:00:00' - INTERVAL 1 MONTH)::VARCHAR", "2024-02-29 00:00:00"),
-    ("SELECT (TIMESTAMP '2024-01-31 12:00:00' + INTERVAL '1 month 2 days 3 hours')::VARCHAR", "2024-03-02 15:00:00"),
+    (
+      "SELECT (DATE '2024-01-31' + INTERVAL 1 MONTH)::VARCHAR", "2024-02-29 00:00:00",
+    ),
+    (
+      "SELECT (TIMESTAMP '2024-03-31 00:00:00' - INTERVAL 1 MONTH)::VARCHAR", "2024-02-29 00:00:00",
+    ),
+    (
+      "SELECT (TIMESTAMP '2024-01-31 12:00:00' + INTERVAL '1 month 2 days 3 hours')::VARCHAR",
+      "2024-03-02 15:00:00",
+    ),
     // TIME arithmetic uses only the interval's time part and wraps modulo one day.
     ("SELECT (TIME '00:30:00' - INTERVAL '1 hour')::VARCHAR", "23:30:00"),
     ("SELECT (TIME '12:00:00' + INTERVAL '25 hours')::VARCHAR", "13:00:00"),
     ("SELECT (TIME '12:00:00' - INTERVAL '1 day')::VARCHAR", "12:00:00"),
     // The ten-digit-hour round trip, including INT64_MIN microseconds.
-    ("SELECT to_microseconds(9223372036854775807)::VARCHAR", "2562047788:00:54.775807"),
     (
-      "SELECT to_microseconds(-9223372036854775807 - 1)::VARCHAR",
-      "-2562047788:00:54.775808",
+      "SELECT to_microseconds(9223372036854775807)::VARCHAR", "2562047788:00:54.775807",
+    ),
+    (
+      "SELECT to_microseconds(-9223372036854775807 - 1)::VARCHAR", "-2562047788:00:54.775808",
     ),
     // DISTINCT keeps the RAW fields: 30 days and 1 month are different stored intervals even
     // though they compare equal for ordering.

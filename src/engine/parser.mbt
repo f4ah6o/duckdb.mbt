@@ -1715,23 +1715,27 @@ fn parse_regex_match(p : Parser, left : Expr) -> Expr {
     ignore(p.bump())
     let patterns = parse_expr(p)
     p.expect_kind(RParen, ")")
-    Call(name="regex quantifier operator", args=[
-      left,
-      patterns,
-      Literal(
-        value=Scalar::Bool(case_insensitive),
-        logical_type=LogicalType::Boolean,
-      ),
-      Literal(
-        value=Scalar::Bool(p.regex_full),
-        logical_type=LogicalType::Boolean,
-      ),
-      Literal(
-        value=Scalar::Bool(quantifier == "all"),
-        logical_type=LogicalType::Boolean,
-      ),
-      Literal(value=Scalar::Bool(negated), logical_type=LogicalType::Boolean),
-    ], named=[])
+    Call(
+      name="regex quantifier operator",
+      args=[
+        left,
+        patterns,
+        Literal(
+          value=Scalar::Bool(case_insensitive),
+          logical_type=LogicalType::Boolean,
+        ),
+        Literal(
+          value=Scalar::Bool(p.regex_full),
+          logical_type=LogicalType::Boolean,
+        ),
+        Literal(
+          value=Scalar::Bool(quantifier == "all"),
+          logical_type=LogicalType::Boolean,
+        ),
+        Literal(value=Scalar::Bool(negated), logical_type=LogicalType::Boolean),
+      ],
+      named=[],
+    )
   } else {
     let pattern = parse_concat(p)
     let name = if p.regex_full { "regexp_full_match" } else { "regexp_matches" }
@@ -2710,7 +2714,7 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
             }
             let (field_name, value) = entry
             match field_name.to_lower() {
-              "recursive" => {
+              "recursive" =>
                 // DuckDB's rule, measured on 2.0.1: a later `recursive := false` does NOT turn
                 // recursion back off, while `recursive := true` re-applies full depth. Only a
                 // true value changes the mode.
@@ -2718,7 +2722,6 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
                   recursive = true
                   max_depth = 0
                 }
-              }
               "max_depth" => {
                 let depth = parser_static_integer(p, value)
                 if p.failed() {
@@ -2745,7 +2748,7 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
                 max_depth = depth
                 recursive = false
               }
-              "keep_parent_names" => {
+              "keep_parent_names" =>
                 if parser_static_bool(p, value) {
                   p.fail(
                     EngineError::NotSupported(
@@ -2755,7 +2758,6 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
                   )
                   break
                 }
-              }
               _ => {
                 p.fail(
                   EngineError::Binder(
@@ -2771,11 +2773,7 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
           if p.failed() {
             return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
           }
-          return Unnest(
-            operand=args[0],
-            recursive~,
-            max_depth~,
-          )
+          return Unnest(operand=args[0], recursive~, max_depth~)
         }
         // A call may be a window function: `row_number() OVER (ORDER BY ...)`. The tail is
         // parsed here, after the argument list, because SQL places FILTER and OVER outside it.
@@ -3634,6 +3632,7 @@ fn parse_frame_bound(p : Parser) -> FrameBound {
 
 ///|
 /// Parse `func([DISTINCT] expr|*)`.
+
 ///|
 /// The parameter name DuckDB gives an aggregate's single argument, or `None` when the function
 /// does not accept a named argument. Measured on 2.0.1: `avg(x := 1)` and `sum(arg := 1)` bind,

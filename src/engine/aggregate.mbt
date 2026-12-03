@@ -5,7 +5,9 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
     Aggregate(..) => true
     Call(args~, named~, ..) =>
       args.iter().any(fn(a) { contains_aggregate(a) }) ||
-      named.iter().any(fn(entry) {
+      named
+      .iter()
+      .any(fn(entry) {
         let (_, value) = entry
         contains_aggregate(value)
       })
@@ -438,7 +440,11 @@ fn eval_aggregate(
       }
       let explicit = match key {
         Some(bounds) =>
-          if bounds.length > 0 { Some(bounds.value_at(0)) } else { None }
+          if bounds.length > 0 {
+            Some(bounds.value_at(0))
+          } else {
+            None
+          }
         None => None
       }
       bitstring_agg_text(values, explicit)
@@ -1980,11 +1986,7 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
     FieldAccess(expr~, field~) =>
       FieldAccess(expr=lift_aggregates(expr, found), field~)
     Unnest(operand~, recursive~, max_depth~) =>
-      Unnest(
-        operand=lift_aggregates(operand, found),
-        recursive~,
-        max_depth~,
-      )
+      Unnest(operand=lift_aggregates(operand, found), recursive~, max_depth~)
     // A window call is lifted by the planner, not here. Leaving the node in place means the
     // grouped path binds it and `bind_expr` refuses it by name, instead of this pass silently
     // rewriting it into a column reference the aggregate could not produce.

@@ -120,31 +120,19 @@ test "unnest: a non-list operand is refused by name" {
 test "unnest: recursive and max_depth expansion agrees on both routes" {
   let db = Database::new()
   let queries : Array[String] = [
-    "SELECT UNNEST([[1, 2, 3]], recursive := true)",
-    "SELECT UNNEST([[1, 2, 3], [4, 5]], recursive := true)",
-    "SELECT UNNEST([[[1, 2], [3, 4]], [[5]]], recursive := true)",
-    "SELECT UNNEST([[[1, 2], [3, 4]], [[5]]], RECURSIVE := true)",
+    "SELECT UNNEST([[1, 2, 3]], recursive := true)", "SELECT UNNEST([[1, 2, 3], [4, 5]], recursive := true)",
+    "SELECT UNNEST([[[1, 2], [3, 4]], [[5]]], recursive := true)", "SELECT UNNEST([[[1, 2], [3, 4]], [[5]]], RECURSIVE := true)",
     // A NULL at an intermediate level contributes no row; a NULL at the final level is a row.
-    "SELECT UNNEST([[1, 2], NULL, [3]], recursive := true)",
-    "SELECT UNNEST([1, 2, NULL], recursive := true)",
+     "SELECT UNNEST([[1, 2], NULL, [3]], recursive := true)", "SELECT UNNEST([1, 2, NULL], recursive := true)",
     // max_depth unwraps exactly k levels, and is clamped to the static nesting.
-    "SELECT UNNEST([[1, 2], [3, 4]], max_depth := 1)",
-    "SELECT UNNEST([[[1, 2], [3, 4]]], max_depth := 2)",
+     "SELECT UNNEST([[1, 2], [3, 4]], max_depth := 1)", "SELECT UNNEST([[[1, 2], [3, 4]]], max_depth := 2)",
     "SELECT UNNEST([[[1, 2], [3, 4]]], max_depth := 9999)",
     // A sibling UNNEST restarts at each final parent (oracle-checked zip rule).
-    "SELECT UNNEST([[1, 2, 3], [4, 5]], recursive := true) AS a, UNNEST([1, 2, 3]) AS b",
+     "SELECT UNNEST([[1, 2, 3], [4, 5]], recursive := true) AS a, UNNEST([1, 2, 3]) AS b",
   ]
   let expected : Array[String] = [
-    "1\n2\n3",
-    "1\n2\n3\n4\n5",
-    "1\n2\n3\n4\n5",
-    "1\n2\n3\n4\n5",
-    "1\n2\n3",
-    "1\n2\nNULL",
-    "[1, 2]\n[3, 4]",
-    "[1, 2]\n[3, 4]",
-    "1\n2\n3\n4",
-    "1 | 1\n2 | 2\n3 | 3\n4 | 1\n5 | 2\nNULL | 3",
+    "1\n2\n3", "1\n2\n3\n4\n5", "1\n2\n3\n4\n5", "1\n2\n3\n4\n5", "1\n2\n3", "1\n2\nNULL",
+    "[1, 2]\n[3, 4]", "[1, 2]\n[3, 4]", "1\n2\n3\n4", "1 | 1\n2 | 2\n3 | 3\n4 | 1\n5 | 2\nNULL | 3",
   ]
   for i = 0; i < queries.length(); i = i + 1 {
     let sql = queries[i]

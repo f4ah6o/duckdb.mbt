@@ -107,7 +107,9 @@ fn contains_window(expr : Expr) -> Bool {
       contains_window(expr) || contains_window(other)
     Call(args~, named~, ..) =>
       args.iter().any(fn(a) { contains_window(a) }) ||
-      named.iter().any(fn(entry) {
+      named
+      .iter()
+      .any(fn(entry) {
         let (_, value) = entry
         contains_window(value)
       })
@@ -1752,7 +1754,9 @@ fn expr_contains_aggregate_everywhere(expr : Expr) -> Bool {
       expr_contains_aggregate_everywhere(other)
     Call(args~, named~, ..) =>
       args.iter().any(fn(value) { expr_contains_aggregate_everywhere(value) }) ||
-      named.iter().any(fn(entry) {
+      named
+      .iter()
+      .any(fn(entry) {
         let (_, value) = entry
         expr_contains_aggregate_everywhere(value)
       })
@@ -1823,7 +1827,9 @@ fn expr_has_column_outside_aggregate(expr : Expr) -> Bool {
       expr_has_column_outside_aggregate(other)
     Call(args~, named~, ..) =>
       args.iter().any(fn(value) { expr_has_column_outside_aggregate(value) }) ||
-      named.iter().any(fn(entry) {
+      named
+      .iter()
+      .any(fn(entry) {
         let (_, value) = entry
         expr_has_column_outside_aggregate(value)
       })

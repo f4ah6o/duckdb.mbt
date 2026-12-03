@@ -12,6 +12,22 @@ pub fn binary_result_type(BinaryOp, LogicalType, LogicalType) -> LogicalType rai
 
 pub fn bind_expr(Schema, Expr) -> BoundExpr raise EngineError
 
+pub fn bit_binary_text(String, String, String) -> String raise EngineError
+
+pub fn bit_count_text(String) -> Int64
+
+pub fn bit_get(Scalar, Scalar) -> Scalar raise EngineError
+
+pub fn bit_text_canonical(String) -> String
+
+pub fn bit_to_blob(Scalar) -> Scalar raise EngineError
+
+pub fn bit_to_integer(Scalar, LogicalType) -> Scalar raise EngineError
+
+pub fn bit_value_text(Scalar) -> String raise EngineError
+
+pub fn bitstring_agg_text(Array[Scalar], Scalar?) -> Scalar raise EngineError
+
 pub fn blob_compare(Bytes, Bytes) -> Int32
 
 pub fn blob_from_varchar(String) -> Bytes raise EngineError
@@ -20,11 +36,17 @@ pub fn blob_text(Bytes) -> String
 
 pub fn build_plan_source(Database, FromSource?) -> (PlanSource, Array[String]) raise EngineError
 
+pub fn cast_blob_to_bit(Scalar) -> Scalar raise EngineError
+
 pub fn cast_scalar(Scalar, LogicalType, LogicalType) -> Scalar raise EngineError
+
+pub fn cast_varchar_to_bit(Scalar) -> Scalar raise EngineError
 
 pub fn civil_from_days(Int64) -> (Int32, Int32, Int32)
 
 pub fn column_from_scalars(LogicalType, Array[Scalar]) -> Column
+
+pub fn compare_intervals(Interval, Interval) -> Int32
 
 pub fn compile_physical(LogicalPlan) -> PhysicalPlan raise EngineError
 
@@ -51,6 +73,20 @@ pub fn execute_physical_bounded(PhysicalPlan, Int32) -> Relation raise EngineErr
 pub fn execute_plan(LogicalPlan) -> Relation raise EngineError
 
 pub fn infer_expr_type(Relation, Expr) -> LogicalType raise EngineError
+
+pub fn integer_to_bit(Scalar, LogicalType) -> Scalar raise EngineError
+
+pub fn interval_add(Interval, Interval) -> Interval raise EngineError
+
+pub fn interval_add_to_time(Int64, Interval, Int64) -> Int64 raise EngineError
+
+pub fn interval_add_to_timestamp(Int64, Interval, Int64) -> Int64 raise EngineError
+
+pub fn interval_negate(Interval) -> Interval raise EngineError
+
+pub fn interval_normalized(Interval) -> Interval
+
+pub fn interval_subtract(Interval, Interval) -> Interval raise EngineError
 
 pub fn logical_type_from_keyword(String) -> LogicalType?
 
@@ -139,6 +175,7 @@ pub(all) enum AggFunc {
   ArgMinNullsLastN(Int32)
   ApproxTopK
   List
+  BitstringAgg
   StddevSamp
   BitwiseAnd
   BitwiseOr
@@ -197,10 +234,11 @@ pub(all) enum BoundExpr {
   BCase(Array[BoundExpr], Array[BoundExpr], BoundExpr?, LogicalType)
   BList(Array[BoundExpr], LogicalType)
   BStruct(Array[(String, BoundExpr)], LogicalType)
+  BStructInsert(BoundExpr, Array[(String, BoundExpr)], LogicalType)
   BStructField(BoundExpr, Int32, LogicalType)
   BVariantField(BoundExpr, String, LogicalType)
   BCall(String, Array[BoundExpr], LogicalType)
-  BUnnest(BoundExpr, LogicalType)
+  BUnnest(BoundExpr, Int32, LogicalType)
   BSequenceNext(Sequence, LogicalType)
   BSequenceCurrent(Sequence, LogicalType)
   BAggregate(AggFunc, BoundExpr?, BoundExpr?, Bool, Array[PlanSortKey], LogicalType)
@@ -318,8 +356,8 @@ pub(all) enum Expr {
   TryCast(expr~ : Expr, target~ : LogicalType)
   IsNull(expr~ : Expr, negated~ : Bool)
   IsDistinct(expr~ : Expr, other~ : Expr, negated~ : Bool)
-  Call(name~ : String, args~ : Array[Expr])
-  Unnest(operand~ : Expr)
+  Call(name~ : String, args~ : Array[Expr], named~ : Array[(String, Expr)])
+  Unnest(operand~ : Expr, recursive~ : Bool, max_depth~ : Int32)
   Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
   ListLiteral(elements~ : Array[Expr])
   StructLiteral(fields~ : Array[(String, Expr)])
@@ -392,6 +430,7 @@ pub(all) enum LogicalType {
   Double
   Varchar
   Blob
+  Bit
   Date
   Timestamp
   TimestampS

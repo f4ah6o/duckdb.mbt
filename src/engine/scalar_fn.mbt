@@ -3077,8 +3077,7 @@ fn scalar_apply_typed(
     "to_microseconds" =>
       match args[0] {
         Null => Scalar::Null
-        Int(v) =>
-          Scalar::Interval({ months: 0, days: 0, micros: v })
+        Int(v) => Scalar::Interval({ months: 0, days: 0, micros: v, })
         _ =>
           raise EngineError::Internal(
             message="to_microseconds received a value that is not an integer",
@@ -3838,8 +3837,7 @@ fn scalar_apply_typed(
       if arg_types[0] == Bit {
         match args[0] {
           Scalar::Null => Scalar::Null
-          Scalar::String(text) =>
-            Scalar::Int(bit_count_text(text))
+          Scalar::String(text) => Scalar::Int(bit_count_text(text))
           _ =>
             raise EngineError::Internal(
               message="bit_count over BIT received a non-bit payload",

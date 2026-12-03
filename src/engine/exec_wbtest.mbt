@@ -1159,8 +1159,7 @@ test "interval values are stored, rendered and refused where unimplemented" {
   // The remaining operations still refuse by name, so a missing feature never becomes a
   // plausible value.
   let refused : Array[String] = [
-    "select cast(1 as interval)", "select interval '1 day' * 2",
-    "select sum(itvl) from intervals",
+    "select cast(1 as interval)", "select interval '1 day' * 2", "select sum(itvl) from intervals",
   ]
   for sql in refused {
     match db.execute(sql) {

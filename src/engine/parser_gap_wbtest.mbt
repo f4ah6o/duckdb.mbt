@@ -45,16 +45,25 @@ test "named arguments: parameter names, data names, and rejection categories" {
   )
   // struct_insert on a NULL struct answers NULL fields for the existing ones.
   inspect(
-    text_of(run(db, "SELECT struct_insert(NULL::STRUCT(x INT), a := 'a')::VARCHAR")),
+    text_of(
+      run(db, "SELECT struct_insert(NULL::STRUCT(x INT), a := 'a')::VARCHAR"),
+    ),
     content="{'x': NULL, 'a': a}",
   )
   // The measured parameter names: avg(x), sum(arg), count(arg), min/max(arg).
   inspect(
-    text_of(run(db, "SELECT typeof(avg(x := 1)), sum(arg := 1), count(arg := 1) FROM range(3) t(i)")),
+    text_of(
+      run(
+        db, "SELECT typeof(avg(x := 1)), sum(arg := 1), count(arg := 1) FROM range(3) t(i)",
+      ),
+    ),
     content="DOUBLE|3|3",
   )
   // A name that is not the function's parameter is DuckDB's BINDER error.
-  inspect(named_arg_category(db, "SELECT avg(arg := 1) FROM range(3) t(i)"), content="binder")
+  inspect(
+    named_arg_category(db, "SELECT avg(arg := 1) FROM range(3) t(i)"),
+    content="binder",
+  )
   inspect(
     named_arg_category(db, "SELECT struct_insert({'x': 1}, x := 2)"),
     content="binder",

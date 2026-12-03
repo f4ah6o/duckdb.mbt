@@ -389,11 +389,7 @@ pub(all) enum Expr {
   /// beside the positional arguments rather than appended to them because the two have different
   /// rules: a positional argument may not follow a named one, and a function binds a named one by
   /// its PARAMETER name, not by position.
-  Call(
-    name~ : String,
-    args~ : Array[Expr],
-    named~ : Array[(String, Expr)],
-  )
+  Call(name~ : String, args~ : Array[Expr], named~ : Array[(String, Expr)])
   /// `unnest(list)`: a set-returning function that expands a LIST into rows.
   ///
   /// It is its own node rather than a scalar `Call` because it changes the SHAPE of the result,

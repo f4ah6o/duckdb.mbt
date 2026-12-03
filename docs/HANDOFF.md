@@ -1255,3 +1255,92 @@ and the `parse: expected :` bucket disappearing.
 Mismatch stayed 0 on the 366-file corpus on js, wasm-gc, wasm and native, and the fixed
 regression corpus stayed 71/71 on all four.
 
+## Round 5: named arguments, INTERVAL and BIT (2026-12-03)
+
+Baseline `98ea3c1`: SQLLogicTest files 366, judged 7769, PASS 6978, MISMATCH 0,
+UNSUPPORTED 791, SKIP 3088; fixed regression corpus 71/71. This round moves PASS to 7064
+(+86), UNSUPPORTED to 728 (-63), SKIP to 3065 (-23), MISMATCH stays 0, and the fixed corpus
+stays 71/71 on js, wasm-gc, wasm and native. The SKIP drop is the interval file whose setup
+used to diverge (its later steps are now judged).
+
+### Named arguments (+19, one file also +3 from aggregate parameter names)
+
+DuckDB's `f(name := value)` is parsed into `Call(named~)` and bound by name. The three shapes
+whose parameter names were measured on 2.0.1 are implemented: `unnest(recursive := bool,
+max_depth := k)` (the parser reads the constant, the binder turns it into a STATIC expansion
+depth clamped to the list nesting, and both execution routes expand leaf GROUPS so a sibling
+UNNEST restarts at each final parent -- the oracle's zip rule, measured); `struct_insert(base,
+name := value)` (the names are DATA and become result struct fields); and the one-argument
+aggregates `avg(x := ...)`, `sum/count/min/max/list/any_value(arg := ...)`. A positional
+argument after a named one is a binder error, an unknown unnest parameter is DuckDB's binder
+error, and `max_depth := 0` is a binder error. Duplicate `unnest` named arguments are accepted
+with the last mode-setting argument winning (measured: `max_depth` then `recursive := true`
+unwraps fully).
+
+Five of the original 21 steps are NOT answered, by name: three are `unnest` over a STRUCT, which
+expands into multiple COLUMNS (a separate execution feature), and two are `union_value`, which
+needs the `UNION` type this engine still refuses to parse. They remain refusals, not values.
+
+### INTERVAL (+41)
+
+* Comparison normalises a month to 30 days and folds days with microseconds; storage and
+  rendering do not normalise, and DISTINCT/GROUP BY keep the raw fields. ORDER BY, MIN/MAX,
+  `list_contains` and `IS DISTINCT FROM` share the normalised key (the `list_contains` rule had
+  to change: it used fieldwise identity and the oracle uses normalised equality).
+* Addition and subtraction are fieldwise and overflow-checked. DATE/TIMESTAMP/TIME/TIMETZ
+  combine with INTERVAL in DuckDB's field order: the month step clamps the day to the target
+  month's length (`2024-01-31 + 1 MONTH` is `2024-02-29`), DATE becomes TIMESTAMP, and TIME uses
+  only the time part and wraps modulo a day.
+* `INTERVAL '30' DAY` (quoted amount + unit), the `microseconds` unit, fractional seconds
+  (truncated to six digits) and INT64_MIN microseconds parse; INT64_MIN renders and round-trips;
+  `normalized_interval` carries micros into days and days into 30-day months, saturating all
+  three fields at the sign's limit when the month carry does not fit (the corpus pins both
+  extremes). `to_microseconds` and unary minus over INTERVAL are implemented.
+* A trailing comma in a `VALUES` list is accepted. That also moved one `statement error` step in
+  `generate_series_timestamp.test` from PASS (it used to pass through a PARSE refusal) to a
+  named missing feature -- `generate_series` over TIMESTAMP -- which is the one recorded
+  `--allow-pass-drop` of this round.
+
+Still refused, by name and outside this round's three areas: `AVG(INTERVAL)` over
+`EXPORT_STATE` (aggregate state functions), INTERVAL JOIN steps (`JOIN`), scalar subqueries,
+`UPDATE`, multiplication/division over INTERVAL.
+
+### BIT (+26)
+
+`BIT` is a logical type whose payload is the bit TEXT stored in a VARCHAR column (a stated
+limit: not a packed bitmap). VARCHAR <-> BIT validates the digits (only 0/1; the empty string
+is the one-bit zero), BLOB -> BIT is eight bits per byte (an empty BLOB is a conversion error,
+which is what makes TRY_CAST answer NULL), BIT -> BLOB left-pads to a byte, and BIT <-> integers
+of the type's own width uses two's complement. Equality is length plus bits, order is
+lexicographic 0 < 1 with a shorter prefix first (both measured), and a VARCHAR beside a BIT is
+cast to BIT. `bit_count`/`bit_length` over BIT answer BIGINT, `get_bit` reads from the LEFT, and
+BIT_AND/OR/XOR fold equal-length bitstrings. `bitstring_agg(arg [, min, max])` uses the group's
+observed min/max when the range is not written, and a range longer than INT32_MAX is DuckDB's
+out-of-range error. 128-bit and floating BIT conversions are refused by name (not measured
+against the corpus, so not implemented).
+
+### The oracle facts that shaped the code
+
+**INTERVAL comparison is normalised, storage is not.** `INTERVAL '30' DAY = INTERVAL '1' MONTH`
+is true, `INTERVAL '1 DAY' - INTERVAL '1 HOUR' = INTERVAL '23' HOURS` is true, and
+`DISTINCT` still returns both spellings because two interval values differ in their fields.
+Using one equality for both would have made one of the two wrong.
+
+**A recursive UNNEST zips its sibling per parent list, not per input row.**
+`SELECT UNNEST([[1,2,3],[4,5]], recursive := true) AS a, UNNEST([1,2,3]) AS b` answers
+`(1,1) (2,2) (3,3) (4,1) (5,2) (NULL,3)`: the sibling restarts at each final parent. A
+whole-row zip would have answered `(4,NULL) (5,NULL)` and looked plausible.
+
+**BIT order is lexicographic, not numeric.** `'0' < '00'` is true and `'01' < '1'` is true,
+so the values are ordered by their bit text; equality still needs the same length
+(`'01' = '1'` is false). A numeric comparison would have disagreed with the oracle on both.
+
+### Verification for this round
+
+`moon check --deny-warn` clean on js, wasm-gc, wasm and native; `moon test` 671/671 (js),
+598/598 (wasm-gc), 566/566 (wasm), 772 with the four documented native header-mismatch
+failures (SUITE-STATUS.md says those four are environmental); `engine_demo` js release builds
+and `check_engine_isolation.mjs` passes; `scripts/conformance.mjs`, `unsupported_report.mjs`,
+`support_matrix.sh` and `moon info` regenerated; `check_handoffs.mjs` and
+`DUCKDB_MB_CACHE=/tmp/ddlib ./scripts/test_native_matched.sh` pass. The generated
+`slt_corpus.mbt` formatting churn from `moon fmt` is deliberately not committed.

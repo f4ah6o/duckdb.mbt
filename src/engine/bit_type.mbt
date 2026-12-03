@@ -183,7 +183,10 @@ fn bit_bigint_to_bits(value : @big.BigInt, width : Int32) -> String {
 ///|
 /// An integer scalar as a BIT of its own TYPE's width, in two's complement:
 /// `5::TINYINT::BIT` is `00000101` and `(-1)::TINYINT::BIT` is `11111111` (oracle-checked).
-pub fn integer_to_bit(value : Scalar, type_ : LogicalType) -> Scalar raise EngineError {
+pub fn integer_to_bit(
+  value : Scalar,
+  type_ : LogicalType,
+) -> Scalar raise EngineError {
   let width = bit_integer_width(type_)
   if width == 0 {
     raise EngineError::NotSupported(
@@ -203,8 +206,7 @@ pub fn integer_to_bit(value : Scalar, type_ : LogicalType) -> Scalar raise Engin
       Scalar::String(bit_bigint_to_bits(wide, width))
     }
     // UBigInt stores its payload as UHUGEINT, and its 64-bit pattern is the value itself.
-    Scalar::UHugeInt(v) =>
-      Scalar::String(bit_bigint_to_bits(v, width))
+    Scalar::UHugeInt(v) => Scalar::String(bit_bigint_to_bits(v, width))
     _ =>
       raise EngineError::Internal(
         message="an integer-to-BIT cast received a non-integer payload",
@@ -216,7 +218,10 @@ pub fn integer_to_bit(value : Scalar, type_ : LogicalType) -> Scalar raise Engin
 /// A BIT as an integer of the target type, or DuckDB's conversion error when the bits do not
 /// fit: `'11111111'::BIT::TINYINT` is -1 (the eight bits ARE the target width), `'1'::BIT` is 1
 /// (a shorter string is not sign-extended), and nine bits into TINYINT is out of range.
-pub fn bit_to_integer(value : Scalar, target : LogicalType) -> Scalar raise EngineError {
+pub fn bit_to_integer(
+  value : Scalar,
+  target : LogicalType,
+) -> Scalar raise EngineError {
   let width = bit_integer_width(target)
   if width == 0 {
     raise EngineError::NotSupported(
@@ -248,7 +253,8 @@ pub fn bit_to_integer(value : Scalar, target : LogicalType) -> Scalar raise Engi
       }
       match target {
         UBigInt =>
-          if magnitude.compare(@big.BigInt::from_int64(9223372036854775807L)) > 0 {
+          if magnitude.compare(@big.BigInt::from_int64(9223372036854775807L)) >
+            0 {
             Scalar::UHugeInt(magnitude)
           } else {
             Scalar::Int(bit_bigint_to_int64(magnitude))
@@ -288,7 +294,10 @@ pub fn bit_count_text(text : String) -> Int64 {
 ///|
 /// `get_bit(bitstring, index)`: the bit at `index`, counting from the LEFT (oracle: index 0 of
 /// `010110` is 0 and index 1 is 1). An index outside the string is an invalid-argument error.
-pub fn bit_get(value : Scalar, index_value : Scalar) -> Scalar raise EngineError {
+pub fn bit_get(
+  value : Scalar,
+  index_value : Scalar,
+) -> Scalar raise EngineError {
   match (value, index_value) {
     (Scalar::Null, _) | (_, Scalar::Null) => Scalar::Null
     (Scalar::String(text), Scalar::Int(index)) => {
@@ -315,14 +324,16 @@ pub fn bit_get(value : Scalar, index_value : Scalar) -> Scalar raise EngineError
 ///|
 /// `BIT_AND`/`BIT_OR`/`BIT_XOR` over two bitstrings. DuckDB requires EQUAL lengths (measured:
 /// OR of a 4-bit and a 5-bit string is `Cannot OR bit strings of different sizes`).
-pub fn bit_binary_text(op : String, left : String, right : String) -> String raise EngineError {
+pub fn bit_binary_text(
+  op : String,
+  left : String,
+  right : String,
+) -> String raise EngineError {
   let a = bit_text_canonical(left)
   let b = bit_text_canonical(right)
   if a.length() != b.length() {
     raise EngineError::InvalidInput(
-      message="Cannot " +
-        op +
-        " bit strings of different sizes",
+      message="Cannot " + op + " bit strings of different sizes",
     )
   }
   let sb = StringBuilder()
@@ -357,7 +368,7 @@ pub fn bitstring_agg_text(
   let mut found = false
   for value in values {
     match value {
-      Scalar::Int(v) => {
+      Scalar::Int(v) =>
         if !found {
           min_value = v
           max_value = v
@@ -370,7 +381,6 @@ pub fn bitstring_agg_text(
             max_value = v
           }
         }
-      }
       _ =>
         raise EngineError::NotSupported(
           feature="bitstring_agg over a non-integer value",
@@ -394,9 +404,9 @@ pub fn bitstring_agg_text(
       }
     _ => ()
   }
-  let span = @big.BigInt::from_int64(max_value).sub(
-    @big.BigInt::from_int64(min_value),
-  ).add(@big.BigInt::from_int64(1L))
+  let span = @big.BigInt::from_int64(max_value)
+    .sub(@big.BigInt::from_int64(min_value))
+    .add(@big.BigInt::from_int64(1L))
   let limit = @big.BigInt::from_int64(2147483647L)
   if span.compare(limit) > 0 {
     raise EngineError::Conversion(

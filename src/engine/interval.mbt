@@ -344,7 +344,8 @@ pub fn parse_interval_literal(text : String) -> Interval? {
           while padded.length() < 6 {
             padded = padded + "0"
           }
-          fraction_micros = match interval_try_parse_int64(padded[:6].to_owned()) {
+          fraction_micros = match
+            interval_try_parse_int64(padded[:6].to_owned()) {
             Some(parsed) => parsed
             None => return None
           }
@@ -377,9 +378,9 @@ pub fn parse_interval_literal(text : String) -> Interval? {
       // AFTER the sign is applied, so a positive Int64 accumulator would overflow first and
       // reject a value DuckDB accepts.
       let seconds_big = int64_bigint(with_seconds)
-      let micros_big = seconds_big.mul(int64_bigint(1000000L)).add(
-        int64_bigint(fraction_micros),
-      )
+      let micros_big = seconds_big
+        .mul(int64_bigint(1000000L))
+        .add(int64_bigint(fraction_micros))
       let signed_big = if sign < 0L { micros_big.neg() } else { micros_big }
       let time_micros = match interval_bigint_to_int64(signed_big) {
         Some(value) => value
@@ -691,7 +692,10 @@ fn interval_signed_field(
 /// Fieldwise interval addition. DuckDB adds months, days and microseconds INDEPENDENTLY and does
 /// not renormalise them: `INTERVAL '1 month' + INTERVAL '2 days'` is `1 month 2 days`, and
 /// subtraction can leave a negative field (`1 month - 4 days` is `1 month -4 days`).
-pub fn interval_add(left : Interval, right : Interval) -> Interval raise EngineError {
+pub fn interval_add(
+  left : Interval,
+  right : Interval,
+) -> Interval raise EngineError {
   {
     months: interval_int32_field_sum(left.months, right.months, "month"),
     days: interval_int32_field_sum(left.days, right.days, "day"),
@@ -701,7 +705,10 @@ pub fn interval_add(left : Interval, right : Interval) -> Interval raise EngineE
 
 ///|
 /// Fieldwise interval subtraction; see `interval_add` for the no-renormalisation rule.
-pub fn interval_subtract(left : Interval, right : Interval) -> Interval raise EngineError {
+pub fn interval_subtract(
+  left : Interval,
+  right : Interval,
+) -> Interval raise EngineError {
   interval_add(left, interval_negate(right))
 }
 
@@ -833,9 +840,7 @@ pub fn interval_add_to_timestamp(
     let whole_days = floor_div_int64(result, micros_per_day)
     let time_of_day = result - whole_days * micros_per_day
     let (year, month, day) = civil_from_days(whole_days)
-    let total_months = year.to_int64() * 12L +
-      (month - 1).to_int64() +
-      months
+    let total_months = year.to_int64() * 12L + (month - 1).to_int64() + months
     let new_year = floor_div_int64(total_months, 12L)
     let new_month = (total_months - new_year * 12L).to_int() + 1
     if new_year < -2147483648L || new_year > 2147483647L {
@@ -858,11 +863,7 @@ pub fn interval_add_to_timestamp(
           message="Out of Range Error: timestamp is out of range",
         )
     }
-    result = interval_int64_field_sum(
-      stepped_micros,
-      time_of_day,
-      "timestamp",
-    )
+    result = interval_int64_field_sum(stepped_micros, time_of_day, "timestamp")
   }
   if days != 0L {
     let day_micros = match interval_checked_mul(days, micros_per_day) {
@@ -929,9 +930,5 @@ pub fn interval_normalized(value : Interval) -> Interval {
       micros: -9223372036854775808L,
     }
   }
-  {
-    months: months.to_int(),
-    days: normalised_days.to_int(),
-    micros,
-  }
+  { months: months.to_int(), days: normalised_days.to_int(), micros, }
 }

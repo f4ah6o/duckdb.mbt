@@ -242,7 +242,11 @@ fn execute_physical_unnest(
           source_of.push(r)
           offset_in_row.push(j)
           deep_value_of.push(
-            if j < group.length() { group[j.to_int()] } else { Scalar::Null },
+            if j < group.length() {
+              group[j.to_int()]
+            } else {
+              Scalar::Null
+            },
           )
         }
         expanded = expanded + count
