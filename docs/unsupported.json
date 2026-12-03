@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8436,
-    "pass": 8038,
+    "judged": 8537,
+    "pass": 8144,
     "mismatch": 0,
-    "unsupported": 398,
-    "skip": 2426
+    "unsupported": 393,
+    "skip": 2325
   },
   "rootCauses": [
     {
@@ -1234,39 +1234,40 @@
       ]
     },
     {
-      "feature": "parse: expected )",
+      "feature": "range() materialisation",
       "casesUnlocked": 6,
       "files": [
-        "hash_func.test",
-        "mode_rewrite_memory.test",
-        "setseed_pinned_values.test",
-        "string_to_struct_cast.test",
-        "test_insert.test"
+        "approx_top_k.test",
+        "test_avg_timestamp_infinity.test",
+        "test_group_by_skip_lookups.test",
+        "test_kahan_precision.test",
+        "test_kurtosis.test",
+        "test_skewness.test"
       ],
       "cases": [
         {
-          "file": "hash_func.test",
-          "sql": "select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)"
+          "file": "approx_top_k.test",
+          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
         },
         {
-          "file": "mode_rewrite_memory.test",
-          "sql": "SELECT mode(i ORDER BY i DESC) = 999999, entropy(i ORDER BY i DESC) > 19 FROM range(1000000) t(i);"
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "CREATE TABLE many AS SELECT i % 3 AS g, CASE WHEN i = 1 THEN '-infinity'::TIMESTAMP WHEN i IN (399997, 399998) THEN 'infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) SECOND END AS ts FROM range(400000) t(i);"
         },
         {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
+          "file": "test_group_by_skip_lookups.test",
+          "sql": "SELECT count(*), sum(group_count) FROM (  SELECT CASE WHEN i < 1100000 THEN i ELSE i - 100000 END::HUGEINT AS group_key, count(*) AS group_count  FROM range(1200000) t(i)  GROUP BY group_key );"
         },
         {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
+          "file": "test_kahan_precision.test",
+          "sql": "CREATE TABLE big AS SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999999 THEN -1e16::DOUBLE ELSE 1.0 END AS v FROM range(1000000) r(i);"
         },
         {
-          "file": "string_to_struct_cast.test",
-          "sql": "INSERT INTO tbl1 (VALUES ('{a:1, b:3}'));"
+          "file": "test_kurtosis.test",
+          "sql": "CREATE TABLE kurt_groups AS SELECT n % 8 AS g,        (CASE WHEN n % 8 < 4 THEN 123456.78 ELSE 123456.78 + ((n * 7919) % 13) * ((n * 7919) % 13) END)::DOUBLE AS x FROM range(200000) r(n);"
         },
         {
-          "file": "test_insert.test",
-          "sql": "CREATE TABLE IF NOT EXISTS presentations(presentation_date Date NOT NULL UNIQUE, author VARCHAR NOT NULL, title VARCHAR NOT NULL, bio VARCHAR, abstract VARCHAR, zoom_link VARCHAR);"
+          "file": "test_skewness.test",
+          "sql": "CREATE TABLE skew_groups AS SELECT n % 8 AS g,        (CASE WHEN n % 8 < 4 THEN 123456.78 ELSE 123456.78 + ((n * 7919) % 13) * ((n * 7919) % 13) END)::DOUBLE AS x FROM range(200000) r(n);"
         }
       ]
     },
@@ -1329,6 +1330,38 @@
       ]
     },
     {
+      "feature": "parse: expected )",
+      "casesUnlocked": 5,
+      "files": [
+        "hash_func.test",
+        "mode_rewrite_memory.test",
+        "setseed_pinned_values.test",
+        "test_insert.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_func.test",
+          "sql": "select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)"
+        },
+        {
+          "file": "mode_rewrite_memory.test",
+          "sql": "SELECT mode(i ORDER BY i DESC) = 999999, entropy(i ORDER BY i DESC) > 19 FROM range(1000000) t(i);"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
+        },
+        {
+          "file": "test_insert.test",
+          "sql": "CREATE TABLE IF NOT EXISTS presentations(presentation_date Date NOT NULL UNIQUE, author VARCHAR NOT NULL, title VARCHAR NOT NULL, bio VARCHAR, abstract VARCHAR, zoom_link VARCHAR);"
+        }
+      ]
+    },
+    {
       "feature": "parse: unknown type name 'UNION'",
       "casesUnlocked": 5,
       "files": [
@@ -1359,90 +1392,12 @@
       ]
     },
     {
-      "feature": "INTERVAL arithmetic and comparison",
-      "casesUnlocked": 4,
-      "files": [
-        "test_division_by_zero.test"
-      ],
-      "cases": [
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT INTERVAL '1 day' / 0"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT INTERVAL '1 day' / i FROM numbers"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT INTERVAL '1 day' / 2"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT INTERVAL '1 day' / 0"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected VALUES",
-      "casesUnlocked": 4,
-      "files": [
-        "histogram_table_function.test",
-        "insert_by_name.test",
-        "test_count_all_types.test",
-        "test_insert_ignored_syntax.test"
-      ],
-      "cases": [
-        {
-          "file": "histogram_table_function.test",
-          "sql": "INSERT INTO integers FROM range(127)"
-        },
-        {
-          "file": "insert_by_name.test",
-          "sql": "INSERT INTO integers BY NAME SELECT 42 AS j"
-        },
-        {
-          "file": "test_count_all_types.test",
-          "sql": "INSERT INTO int FROM range(128); INSERT INTO int SELECT NULL FROM range(128); INSERT INTO int FROM range(77); INSERT INTO int SELECT NULL FROM range(61); INSERT INTO int FROM range(88); INSERT INTO int SELECT NULL FROM range(33); INSERT INTO int FROM range(44); INSERT INTO int SELECT NULL FROM range(11); INSERT INTO int FROM range(13); INSERT INTO int SELECT NULL FROM range(27);"
-        },
-        {
-          "file": "test_insert_ignored_syntax.test",
-          "sql": "INSERT INTO strings OVERRIDING SYSTEM VALUE VALUES (1);"
-        }
-      ]
-    },
-    {
-      "feature": "regex POSIX character class",
-      "casesUnlocked": 4,
-      "files": [
-        "regex_extract_all.test",
-        "regex_extract_all_struct.test"
-      ],
-      "cases": [
-        {
-          "file": "regex_extract_all.test",
-          "sql": "select regexp_extract_all('AbCdE', '([[:lower:]]+)C([[:lower:]]+)', 1);"
-        },
-        {
-          "file": "regex_extract_all.test",
-          "sql": "select regexp_extract_all('AbCdEfCg', '([[:lower:]]+)C([[:lower:]]+)', 1);"
-        },
-        {
-          "file": "regex_extract_all_struct.test",
-          "sql": "SELECT regexp_extract_all('AbCdE', '([[:lower:]]+)C([[:lower:]]+)', ['g1','g2']) AS res;"
-        },
-        {
-          "file": "regex_extract_all_struct.test",
-          "sql": "SELECT regexp_extract_all('AbCdEfCg', '([[:lower:]]+)C([[:lower:]]+)', ['g1','g2']) AS res;"
-        }
-      ]
-    },
-    {
       "feature": "statement: COPY",
-      "casesUnlocked": 4,
+      "casesUnlocked": 5,
       "files": [
         "expression_tree_depth.test",
         "string_to_list_cast.test",
+        "string_to_struct_cast.test",
         "tpcds_q14_topn.test",
         "tpcds_q59_topn.test"
       ],
@@ -1454,6 +1409,10 @@
         {
           "file": "string_to_list_cast.test",
           "sql": "COPY (SELECT [1,2,3]) TO '{TEST_DIR}/int_list.csv';"
+        },
+        {
+          "file": "string_to_struct_cast.test",
+          "sql": "COPY (SELECT '{a: 8, b: \"hello, DuckDB\"}') TO '{TEST_DIR}/assorted_structs.csv';"
         },
         {
           "file": "tpcds_q14_topn.test",
@@ -1491,29 +1450,6 @@
       ]
     },
     {
-      "feature": "CASE branches of different types",
-      "casesUnlocked": 3,
-      "files": [
-        "test_kahan_precision.test",
-        "test_kurtosis.test",
-        "test_skewness.test"
-      ],
-      "cases": [
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "CREATE TABLE big AS SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999999 THEN -1e16::DOUBLE ELSE 1.0 END AS v FROM range(1000000) r(i);"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "CREATE TABLE kurt_groups AS SELECT n % 8 AS g,        (CASE WHEN n % 8 < 4 THEN 123456.78 ELSE 123456.78 + ((n * 7919) % 13) * ((n * 7919) % 13) END)::DOUBLE AS x FROM range(200000) r(n);"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "CREATE TABLE skew_groups AS SELECT n % 8 AS g,        (CASE WHEN n % 8 < 4 THEN 123456.78 ELSE 123456.78 + ((n * 7919) % 13) * ((n * 7919) % 13) END)::DOUBLE AS x FROM range(200000) r(n);"
-        }
-      ]
-    },
-    {
       "feature": "date and timestamp literals",
       "casesUnlocked": 3,
       "files": [
@@ -1532,29 +1468,6 @@
         {
           "file": "test_order_by_aggregate.test",
           "sql": "SELECT     user_id,     list(DISTINCT cause ORDER BY \"date\" DESC) FILTER(cause IS NOT NULL) AS causes FROM user_causes GROUP BY user_id;"
-        }
-      ]
-    },
-    {
-      "feature": "range() materialisation",
-      "casesUnlocked": 3,
-      "files": [
-        "approx_top_k.test",
-        "test_avg_timestamp_infinity.test",
-        "test_group_by_skip_lookups.test"
-      ],
-      "cases": [
-        {
-          "file": "approx_top_k.test",
-          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "CREATE TABLE many AS SELECT i % 3 AS g, CASE WHEN i = 1 THEN '-infinity'::TIMESTAMP WHEN i IN (399997, 399998) THEN 'infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) SECOND END AS ts FROM range(400000) t(i);"
-        },
-        {
-          "file": "test_group_by_skip_lookups.test",
-          "sql": "SELECT count(*), sum(group_count) FROM (  SELECT CASE WHEN i < 1100000 THEN i ELSE i - 100000 END::HUGEINT AS group_key, count(*) AS group_count  FROM range(1200000) t(i)  GROUP BY group_key );"
         }
       ]
     },
@@ -1631,6 +1544,24 @@
         {
           "file": "format_large_precision.test",
           "sql": "SELECT format('{:.3f}', 1.5), printf('%.2f', 2.25), length(format('{:.{}f}', 1.5, 1000000))"
+        }
+      ]
+    },
+    {
+      "feature": "parse: expected an expression",
+      "casesUnlocked": 2,
+      "files": [
+        "histogram_table_function.test",
+        "test_ordered_aggregates.test"
+      ],
+      "cases": [
+        {
+          "file": "histogram_table_function.test",
+          "sql": "SELECT * FROM histogram_values(integers, i, bin_count => 10, technique => 'equi-width')"
+        },
+        {
+          "file": "test_ordered_aggregates.test",
+          "sql": "SELECT \"dest\", mode() WITHIN GROUP (ORDER BY \"arr_delay\") AS \"median_delay\" FROM \"flights\" GROUP BY \"dest\""
         }
       ]
     },
@@ -1776,6 +1707,40 @@
       ]
     },
     {
+      "feature": "table function in FROM: histogram_values() with technique 'equi-height'",
+      "casesUnlocked": 2,
+      "files": [
+        "histogram_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "histogram_table_function.test",
+          "sql": "SELECT COUNT(*), AVG(count) FROM histogram_values(integers, i, technique := 'equi-height')"
+        },
+        {
+          "file": "histogram_table_function.test",
+          "sql": "SELECT COUNT(*), AVG(count)  FROM histogram_values(integers, i::VARCHAR, technique := 'equi-height')"
+        }
+      ]
+    },
+    {
+      "feature": "table function in FROM: histogram()",
+      "casesUnlocked": 2,
+      "files": [
+        "histogram_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "histogram_table_function.test",
+          "sql": "SELECT bin, count FROM histogram(integers, i, bin_count := 10, technique := 'equi-width')"
+        },
+        {
+          "file": "histogram_table_function.test",
+          "sql": "SELECT COUNT(bin), AVG(count) FROM histogram(integers, i::VARCHAR, technique := 'equi-height')"
+        }
+      ]
+    },
+    {
       "feature": "a named window",
       "casesUnlocked": 1,
       "files": [
@@ -1837,6 +1802,19 @@
         {
           "file": "arg_min_max_n.test",
           "sql": "SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;"
+        }
+      ]
+    },
+    {
+      "feature": "CAST to DATE from this value",
+      "casesUnlocked": 1,
+      "files": [
+        "histogram_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "histogram_table_function.test",
+          "sql": "insert into dates select date '2020-01-01' + interval (r*7) day from range(20) t(r)"
         }
       ]
     },
@@ -1971,6 +1949,19 @@
       ]
     },
     {
+      "feature": "generated column in CREATE TABLE",
+      "casesUnlocked": 1,
+      "files": [
+        "insert_by_name.test"
+      ],
+      "cases": [
+        {
+          "file": "insert_by_name.test",
+          "sql": "CREATE TABLE tbl (  price INTEGER,  total_price AS ((price)::DATE) );"
+        }
+      ]
+    },
+    {
       "feature": "list literal with a decimal cast that drops digits",
       "casesUnlocked": 1,
       "files": [
@@ -1993,19 +1984,6 @@
         {
           "file": "string_to_struct_cast.test",
           "sql": "select (struct_pack(key_A=>'42'::double, key_B=>'DuckDB'::string)::VARCHAR)::STRUCT(key_A INT, key_B VARCHAR);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected an expression",
-      "casesUnlocked": 1,
-      "files": [
-        "test_ordered_aggregates.test"
-      ],
-      "cases": [
-        {
-          "file": "test_ordered_aggregates.test",
-          "sql": "SELECT \"dest\", mode() WITHIN GROUP (ORDER BY \"arr_delay\") AS \"median_delay\" FROM \"flights\" GROUP BY \"dest\""
         }
       ]
     },
@@ -2205,6 +2183,58 @@
       ]
     },
     {
+      "feature": "table function in FROM: histogram_values() default technique over VARCHAR",
+      "casesUnlocked": 1,
+      "files": [
+        "histogram_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "histogram_table_function.test",
+          "sql": "SELECT * FROM histogram_values(integers, (i%2)::VARCHAR)"
+        }
+      ]
+    },
+    {
+      "feature": "table function in FROM: histogram_values() over BOOLEAN",
+      "casesUnlocked": 1,
+      "files": [
+        "histogram_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "histogram_table_function.test",
+          "sql": "SELECT * FROM histogram_values(booleans, b) ORDER BY bin"
+        }
+      ]
+    },
+    {
+      "feature": "table function in FROM: histogram_values() over INTEGER[]",
+      "casesUnlocked": 1,
+      "files": [
+        "histogram_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "histogram_table_function.test",
+          "sql": "SELECT * FROM histogram_values(integers, [i%2]) ORDER BY bin"
+        }
+      ]
+    },
+    {
+      "feature": "table function in FROM: histogram_values() with technique 'sample'",
+      "casesUnlocked": 1,
+      "files": [
+        "histogram_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "histogram_table_function.test",
+          "sql": "SELECT * FROM histogram_values(integers, i%2, technique := 'sample')"
+        }
+      ]
+    },
+    {
       "feature": "table function in FROM: query()",
       "casesUnlocked": 1,
       "files": [
@@ -2227,19 +2257,6 @@
         {
           "file": "test_sleep.test",
           "sql": "CREATE OR REPLACE TABLE sleep_nested_profiling AS SELECT * FROM read_json('{TEST_DIR}/sleep_nested_profiling.json')"
-        }
-      ]
-    },
-    {
-      "feature": "window function any_value",
-      "casesUnlocked": 1,
-      "files": [
-        "test_any_value.test"
-      ],
-      "cases": [
-        {
-          "file": "test_any_value.test",
-          "sql": "SELECT ANY_VALUE(i) OVER (PARTITION BY i) AS a FROM generate_series(1, 5) t(i) ORDER BY ALL"
         }
       ]
     },
@@ -2270,19 +2287,6 @@
       ]
     },
     {
-      "feature": "window function fsum",
-      "casesUnlocked": 1,
-      "files": [
-        "test_kahan_precision.test"
-      ],
-      "cases": [
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "SELECT DISTINCT fsum(v) OVER (ORDER BY i ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) FROM (  SELECT i, CASE WHEN i = 999 THEN -1e308::DOUBLE ELSE 1e308::DOUBLE END AS v FROM range(1000) r(i) );"
-        }
-      ]
-    },
-    {
       "feature": "window function kurtosis",
       "casesUnlocked": 1,
       "files": [
@@ -2292,19 +2296,6 @@
         {
           "file": "test_kurtosis.test",
           "sql": "select kurtosis(v2) over (partition by v)     from aggr;"
-        }
-      ]
-    },
-    {
-      "feature": "window function product",
-      "casesUnlocked": 1,
-      "files": [
-        "test_product.test"
-      ],
-      "cases": [
-        {
-          "file": "test_product.test",
-          "sql": "select product(i) over (partition by i%2)     from integers;"
         }
       ]
     },
@@ -2435,19 +2426,6 @@
         {
           "file": "test_skewness.test",
           "sql": "select skewness(v2) over (partition by v)     from aggr order by v;"
-        }
-      ]
-    },
-    {
-      "feature": "window function stddev_pop",
-      "casesUnlocked": 1,
-      "files": [
-        "test_stddev.test"
-      ],
-      "cases": [
-        {
-          "file": "test_stddev.test",
-          "sql": "select stddev_pop(42) over () from range(3)"
         }
       ]
     }
