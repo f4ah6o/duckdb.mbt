@@ -1304,6 +1304,9 @@ fn scalar_type_for_call(
       list_search_result_type(name, arg_types, true)
     "list_position" | "array_position" =>
       list_search_result_type(name, arg_types, false)
+    // The MAP spelling of the same membership question; its rules live beside the list
+    // implementation in list_contains.mbt.
+    "map_contains" => map_contains_result_type(arg_types)
     // TRUNC over the integer and DECIMAL types: identity without a precision (DECIMAL still
     // drops its fraction, so its scale becomes 0), truncation toward zero at 10^-precision with
     // one. The FLOAT/DOUBLE forms are refused by name with the measured reason on
@@ -2394,18 +2397,26 @@ fn scalar_type_for_call(
           detail=name + " takes exactly two arguments: LIST, LIST",
         )
       }
-      match (arg_types[0], arg_types[1]) {
-        (Null | Unknown, _) | (_, Null | Unknown) => Null
-        (List(inner), List(Boolean)) | (List(inner), List(Null)) => List(inner)
-        (List(_), other) =>
-          raise EngineError::NotSupported(
-            feature="scalar function: list functions",
-            detail=name +
-              " takes a BOOLEAN mask; " +
-              other.sql_name() +
-              " is not one",
-          )
-        (other, _) =>
+      // A fixed-size ARRAY is the LIST family's other spelling: DuckDB casts it to a LIST for
+      // this call and reports a LIST result (measured on 2.0.1: typeof(list_where([1,2,3]::INT[3],
+      // [true,false,true]::BOOLEAN[3])) is INTEGER[]), so the element type is what the result
+      // keeps and the size plays no part in the answer.
+      match arg_types[0] {
+        Null | Unknown => Null
+        List(inner) | Array(inner, _) =>
+          match arg_types[1] {
+            Null | Unknown => Null
+            List(Boolean) | Array(Boolean, _) | List(Null) => List(inner)
+            other =>
+              raise EngineError::NotSupported(
+                feature="scalar function: list functions",
+                detail=name +
+                  " takes a BOOLEAN mask; " +
+                  other.sql_name() +
+                  " is not one",
+              )
+          }
+        other =>
           raise EngineError::NotSupported(
             feature="scalar function: list functions",
             detail=name +
@@ -3920,6 +3931,7 @@ fn scalar_apply_typed(
       list_search_apply(true, args, arg_types)
     "list_position" | "array_position" =>
       list_search_apply(false, args, arg_types)
+    "map_contains" => map_contains_apply(args, arg_types)
     // TRUNC: the one-argument integer form is the identity, the two-argument form truncates
     // toward zero at 10^-precision. Both keep the argument's type.
     "trunc" =>
@@ -4978,6 +4990,14 @@ fn vector_function_apply(
 /// of being refused, which is what makes `LIST_VALUE([1], [NULL])` INTEGER[][]. A pair with no
 /// common type is refused by name: DuckDB coerces (e.g. INTEGER and DECIMAL), and this engine
 /// would rather say so than silently store a value under a type it does not have.
+///
+/// The two refusal categories are kept apart. An element pair INSIDE a LIST, ARRAY or STRUCT is
+/// TYPED on both sides, so an incompatible pair is DuckDB's own Binder error "Cannot deduce
+/// template type 'T'" (measured: list_value over INTEGER[] and VARCHAR[]). A TOP-LEVEL pair may
+/// involve an untyped string literal, which DuckDB casts to the other argument's type
+/// (measured: list_value('1', 2) is [1, 2]), and this binder does not keep that untyped-ness
+/// here, so the pair stays a by-name refusal rather than being called a Binder error the oracle
+/// would not raise.
 fn list_value_element_type(
   types : Array[LogicalType],
 ) -> LogicalType raise EngineError {
@@ -4992,6 +5012,7 @@ fn list_value_element_type(
 fn unify_list_value_element(
   left : LogicalType,
   right : LogicalType,
+  nested~ : Bool = false,
 ) -> LogicalType raise EngineError {
   if left == LogicalType::Null {
     return right
@@ -5004,7 +5025,9 @@ fn unify_list_value_element(
   }
   match (left, right) {
     (List(left_inner), List(right_inner)) =>
-      LogicalType::List(unify_list_value_element(left_inner, right_inner))
+      LogicalType::List(
+        unify_list_value_element(left_inner, right_inner, nested=true),
+      )
     // Two ARRAYs need the same SIZE and a common element type; the size mismatch is the oracle's
     // Conversion error, and a non-numeric element mismatch is its Binder error "Cannot deduce
     // template type" (measured: list_value over INTEGER[2], VARCHAR[2], DOUBLE[2]).
@@ -5027,15 +5050,69 @@ fn unify_list_value_element(
       } else {
         raise EngineError::Binder(message="Cannot deduce template type")
       }
-    _ =>
+    // Two STRUCTs unify field by field (measured: STRUCT(a INTEGER, b VARCHAR) beside
+    // STRUCT(a "NULL", b VARCHAR) is STRUCT(a INTEGER, b VARCHAR), which is the corpus's
+    // list_value_structs step). The field NAMES must line up: DuckDB merges differently named
+    // structs into the union of their fields and this engine does not model that merge, so the
+    // pair is refused rather than given a guessed type.
+    (Struct(left_fields), Struct(right_fields)) => {
+      // Different field names are DuckDB's union-of-fields merge, which this engine does not
+      // model; refusing by name is honest, while a same-named field pair with incompatible
+      // types is the oracle's own Binder error.
+      if left_fields.length() != right_fields.length() {
+        raise EngineError::NotSupported(
+          feature="scalar function: list functions",
+          detail="LIST_VALUE over structs with different field sets needs DuckDB's field merge and this engine does not model it",
+        )
+      }
+      let unified : Array[StructField] = []
+      for i = 0; i < left_fields.length(); i = i + 1 {
+        if left_fields[i].name != right_fields[i].name {
+          raise EngineError::NotSupported(
+            feature="scalar function: list functions",
+            detail="LIST_VALUE over structs with different field sets needs DuckDB's field merge and this engine does not model it",
+          )
+        }
+        unified.push({
+          name: left_fields[i].name,
+          type_: unify_list_value_element(
+            left_fields[i].type_,
+            right_fields[i].type_,
+            nested=true,
+          ),
+        })
+      }
+      LogicalType::Struct(unified)
+    }
+    // DuckDB's template deduction coerces numeric pairs, but its DECIMAL width rule (measured:
+    // INTEGER beside DECIMAL(2,1) is DECIMAL(11,1), SMALLINT is DECIMAL(6,1), BIGINT is
+    // DECIMAL(20,1)) is not implemented here, so a DECIMAL pair is refused by name rather than
+    // given a narrower type that would still hold the same value under the wrong name.
+    (Decimal(_, _), _) | (_, Decimal(_, _)) =>
       raise EngineError::NotSupported(
         feature="scalar function: list functions",
-        detail="LIST_VALUE arguments must share one element type; DuckDB coerces " +
+        detail="LIST_VALUE over " +
           left.sql_name() +
           " and " +
           right.sql_name() +
-          " to a common type and this engine refuses rather than coerce",
+          " needs DuckDB's DECIMAL template width rule, which this engine does not model",
       )
+    // Every remaining numeric pair is an exact widening this engine already performs
+    // (measured: list_value(1::INTEGER, 2::BIGINT) is BIGINT[] and list_value(1::FLOAT,
+    // 2::INTEGER) is FLOAT[]). A typed non-numeric pair is the oracle's Binder error
+    // "Cannot deduce template type 'T'" (measured: INTEGER[] beside VARCHAR[] and
+    // VARCHAR beside INTEGER).
+    _ =>
+      if left.is_numeric() && right.is_numeric() {
+        promote_numeric(left, right)
+      } else if nested {
+        raise EngineError::Binder(message="Cannot deduce template type")
+      } else {
+        raise EngineError::NotSupported(
+          feature="scalar function: list functions",
+          detail="LIST_VALUE arguments must share one common type; DuckDB casts an untyped string literal to the other argument's type and this engine does not keep that distinction here",
+        )
+      }
   }
 }
 
