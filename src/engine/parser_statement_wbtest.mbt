@@ -308,24 +308,30 @@ test "FROM-clause shapes this engine does not implement are refused by name" {
 }
 
 ///|
-/// COLLATE, HAVING, a method call, and a non-integer interval multiplier. Each was trailing
-/// input; each is one missing feature and is named as one.
+/// The COLLATE and HAVING rows here moved from "not implemented" to implemented (the
+/// expression forms run; see the collation and HAVING whitebox tests). What stays refused is
+/// the shape the catalog cannot store -- a column collation -- and the two stage combinations
+/// HAVING does not implement. A method call and a non-integer interval multiplier are still
+/// trailing input refused by name.
 test "expression and clause shapes are refused by name" {
   let db = Database::new()
   ignore(run(db, "CREATE TABLE collated AS SELECT 'a' AS s"))
-  for
-    sql in [
-      "SELECT s COLLATE NOCASE FROM collated", "SELECT s COLLATE NOCASE.NFC FROM collated",
-      "SELECT s FROM collated GROUP BY s COLLATE NFC", "SELECT s FROM collated ORDER BY s COLLATE NOCASE",
-    ] {
-    inspect(statement_refusal_feature(db, sql), content="COLLATE")
-  }
-  for
-    sql in [
-      "SELECT s FROM collated GROUP BY s HAVING count(*) > 0", "SELECT s FROM collated GROUP BY ALL HAVING s > 'a'",
-    ] {
-    inspect(statement_refusal_feature(db, sql), content="HAVING")
-  }
+  inspect(
+    statement_refusal_feature(db, "CREATE TABLE c2 (s VARCHAR COLLATE NOCASE)"),
+    content="COLLATE in a column definition",
+  )
+  inspect(
+    statement_refusal_feature(
+      db, "SELECT unnest([1, 2]) AS u GROUP BY u HAVING true",
+    ),
+    content="HAVING with unnest in the select list",
+  )
+  inspect(
+    statement_refusal_feature(
+      db, "SELECT s, row_number() OVER () AS rn FROM collated GROUP BY s HAVING true",
+    ),
+    content="HAVING with a window function",
+  )
   inspect(
     statement_refusal_feature(db, "SELECT list_distinct([1, 1, 2]).list_sort()"),
     content="method-call syntax (x.f(args))",
@@ -351,7 +357,8 @@ test "every new refusal is NotSupported rather than a parse error" {
     sql in [
       "PRAGMA default_collation='nocase'", "UPDATE t SET a = 1", "DELETE FROM t",
       "BEGIN", "SELECT 1; SELECT 2", "WITH RECURSIVE t AS (SELECT 1) SELECT * FROM t",
-      "SELECT 'a' COLLATE NOCASE", "SELECT 1 GROUP BY ALL HAVING 1 > 0", "SELECT * FROM test_all_types()",
+      "CREATE TABLE c2 (s VARCHAR COLLATE NOCASE)", "SELECT unnest([1, 2]) AS u GROUP BY u HAVING true",
+      "SELECT * FROM test_all_types()",
       // The JOIN refusal this used to pin is retired: INNER joins are implemented. SEMI is the
       // same position with a row rule this engine still does not produce, so the property this
       // test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.

@@ -335,6 +335,10 @@ fn resolve_sequences_in_select(
     Some(predicate) => Some(resolve_sequence_expr(db, predicate))
     None => None
   }
+  let having = match stmt.having {
+    Some(predicate) => Some(resolve_sequence_expr(db, predicate))
+    None => None
+  }
   let limit = match stmt.limit {
     Some(expr) => Some(resolve_sequence_expr(db, expr))
     None => None
@@ -357,6 +361,7 @@ fn resolve_sequences_in_select(
     items,
     from,
     where_,
+    having,
     order_by,
     order_by_all: stmt.order_by_all,
     group_by,

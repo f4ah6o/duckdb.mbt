@@ -682,6 +682,19 @@ fn plan_resolved_select(
     order_by,
     db.order_by_non_integer_literal,
   )
+  // An ORDER BY key that names a collation sorts by its normalised value; the projected row
+  // keeps the original string.
+  let order_by = {
+    let normalised : Array[OrderKey] = []
+    for key in order_by {
+      normalised.push({
+        expr: collation_key_expr(key.expr),
+        descending: key.descending,
+        nulls_first: key.nulls_first,
+      })
+    }
+    normalised
+  }
   let sorted = if order_by.length() == 0 {
     shaped
   } else if stmt.set_ops.length() > 0 {
@@ -874,21 +887,56 @@ fn plan_select_body(
     source_schema.origins,
     stmt.items,
   )
+  // A grouped query expands a bare `*` here, where the source columns are known: the aggregate
+  // stage needs one expression per output column to match against the group keys.
+  let expanded_items = if stmt.group_by.length() > 0 ||
+    stmt.group_by_all ||
+    stmt.having is Some(_) {
+    expand_grouped_star(
+      source_schema.names,
+      source_schema.types,
+      source_schema.origins,
+      stmt.items,
+    )
+  } else {
+    expanded_items
+  }
   // Select-list aliases are expanded BEFORE the windows are lifted: a later item, and a
   // window's own ORDER BY, may name an earlier alias, and that name is only meaningful while
   // the expression is still an expression rather than a placeholder column.
   let aliased_items = resolve_select_aliases(expanded_items)
   let items = lift_windows(aliased_items, window_calls)
+  if stmt.distinct {
+    reject_collated_distinct(items)
+  }
   // An aggregate ANYWHERE forces grouping, including one inside a window argument:
   // `sum(sum(v)) OVER ()` is computed over the implicit single group, which is what DuckDB
   // answers (45 for range(10)), so it must not be treated as a window over input rows.
   let aggregated = stmt.group_by.length() > 0 ||
     stmt.group_by_all ||
     items_have_aggregate_everywhere(aliased_items)
+  // HAVING is grouped by definition: with no GROUP BY it sees the implicit single group, and
+  // with one it filters the groups. It therefore forces the aggregate stage as well.
+  let aggregated = aggregated || stmt.having is Some(_)
   // `unnest` changes the number of result rows, so it becomes its own node. In a grouped query
   // the expansion has TWO possible positions, and the GROUP BY decides which one an `unnest`
   // takes: a key's unnest expands BEFORE the aggregate, every other one expands AFTER it.
   let expanding = items_have_unnest(items)
+  match stmt.having {
+    Some(_) =>
+      if expanding {
+        raise EngineError::NotSupported(
+          feature="HAVING with unnest in the select list",
+          detail="HAVING filters groups after the aggregate, while this select list expands rows above it; the ordering between the two stages is not implemented",
+        )
+      } else if window_calls.length() > 0 {
+        raise EngineError::NotSupported(
+          feature="HAVING with a window function",
+          detail="HAVING filters groups before the window stage while this engine computes windows over the grouped rows; the two stages are not combined here",
+        )
+      }
+    None => ()
+  }
   if expanding && window_calls.length() > 0 {
     raise EngineError::NotSupported(
       feature="unnest with a window function",
@@ -904,21 +952,45 @@ fn plan_select_body(
     let groups = if stmt.group_by_all {
       // `GROUP BY ALL` infers its keys from the select list, and DuckDB refuses an inferred
       // UNNEST key by name instead of expanding it.
-      group_by_all_keys(aliased_items)
+      group_by_all_keys(aliased_items, stmt.having)
     } else {
-      resolve_group_aliases(items, stmt.group_by, source_schema.names)
+      collation_group_keys(
+        resolve_group_aliases(items, stmt.group_by, source_schema.names),
+      )
     }
     plan_grouped_unnest(filtered, source_schema, items, groups)
   } else if aggregated {
     let groups = if stmt.group_by_all {
-      group_by_all_keys(aliased_items)
+      group_by_all_keys(aliased_items, stmt.having)
     } else {
-      resolve_group_aliases(items, stmt.group_by, source_schema.names)
+      collation_group_keys(
+        resolve_group_aliases(items, stmt.group_by, source_schema.names),
+      )
     }
     // The group keys are validated BEFORE a starred select list is refused: `SELECT * FROM t
     // GROUP BY DEFAULT` and `... GROUP BY SUM(41)` are the GROUP BY rejection the corpus
     // records, not an unimplemented star.
     validate_group_keys(source_schema, groups)
+    // HAVING's scope is the grouped relation, so a raw input column it names must be a group
+    // key (the executor's per-group constant check enforces the rest). Two shapes are judged
+    // here rather than at execution: an UNNEST is DuckDB's Binder Error ("UNNEST not supported
+    // here"), and a predicate that is not boolean is a Binder Error like WHERE's.
+    match stmt.having {
+      Some(predicate) => {
+        if contains_unnest(predicate) {
+          raise EngineError::Binder(message="UNNEST not supported here")
+        }
+        let bound = bind_expr(source_schema, predicate)
+        match bound.bound_type() {
+          Boolean | Null => ()
+          _ =>
+            raise EngineError::Binder(
+              message="HAVING clause must be a boolean expression",
+            )
+        }
+      }
+      None => ()
+    }
     for item in items {
       match item {
         Star | StarExpr(..) =>
@@ -978,7 +1050,36 @@ fn plan_select_body(
       }
       PProject(windowed_groups, plan_items)
     } else {
-      PAggregate(filtered, items, groups)
+      match stmt.having {
+        None => PAggregate(filtered, items, groups)
+        Some(predicate) => {
+          // HAVING runs between the aggregate and the projection. The predicate rides as a
+          // hidden aggregate item (internal NUL-prefixed name), the filter keeps the groups
+          // it answers TRUE for, and a projection above it drops the hidden column so the
+          // output schema is exactly the select list.
+          let aggregate_items : Array[SelectItem] = []
+          for item in items {
+            aggregate_items.push(item)
+          }
+          aggregate_items.push(
+            Item(
+              expr=predicate,
+              as_name=Some(grouped_internal_name("having", 0)),
+            ),
+          )
+          let aggregated_plan = PAggregate(filtered, aggregate_items, groups)
+          let names = plan_output_names(aggregated_plan)
+          let types = plan_output_types(aggregated_plan)
+          let projected : Array[PlanItem] = []
+          for i = 0; i < items.length(); i = i + 1 {
+            projected.push({ bound: BColumn(i, types[i]), name: names[i], })
+          }
+          PProject(
+            PFilter(aggregated_plan, BColumn(items.length(), Boolean)),
+            projected,
+          )
+        }
+      }
     }
   } else {
     let window_specs = bind_windows(source_schema, window_calls)

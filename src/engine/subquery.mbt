@@ -57,6 +57,11 @@ fn resolve_subqueries_in_select(
       Some(resolve_subquery_expr(db, predicate, run, outer_has_source))
     None => None
   }
+  let having = match stmt.having {
+    Some(predicate) =>
+      Some(resolve_subquery_expr(db, predicate, run, outer_has_source))
+    None => None
+  }
   let group_by : Array[Expr] = []
   for group in stmt.group_by {
     group_by.push(resolve_subquery_expr(db, group, run, outer_has_source))
@@ -85,6 +90,7 @@ fn resolve_subqueries_in_select(
     items,
     from,
     where_,
+    having,
     order_by,
     order_by_all: stmt.order_by_all,
     group_by,

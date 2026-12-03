@@ -877,6 +877,13 @@ pub(all) struct SelectStmt {
   from : FromSource?
   /// Optional WHERE predicate.
   where_ : Expr?
+  /// Optional HAVING predicate, applied to grouped rows after the aggregate stage.
+  ///
+  /// It is kept on the SELECT rather than desugared because its scope is the GROUPED relation:
+  /// it may name group keys and aggregate calls but not raw input columns. The planner derives
+  /// the filter from it above the aggregate; `GROUP BY ALL` also adds the columns HAVING names
+  /// to its inferred grouping set, which is DuckDB's rule (measured on 2.0.1).
+  having : Expr?
   /// ORDER BY keys, in priority order.
   order_by : Array[OrderKey]
   /// `ORDER BY ALL`, when written. Mutually exclusive with `order_by`; the planner expands it

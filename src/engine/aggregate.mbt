@@ -2763,6 +2763,46 @@ pub fn execute_aggregate(
                   detail="EXPORT_STATE publishes an AGGREGATE's intermediate state; DuckDB's parser accepts the marker after any call and ignores it for a scalar, but this engine will not silently drop a marker that changes what the expression means",
                 )
             }
+          // A collated select item is the group key in disguise: the collation decides which
+          // rows share a group, and DuckDB's VALUE for that item is the first input value of
+          // the uncollated expression (measured: `s COLLATE NOCASE` over ('a'),('A') answers
+          // 'a', not the folded key). It is allowed only when the matching normalised key is
+          // actually one of the group keys; otherwise it is the ordinary ungrouped-column
+          // rejection rather than a plausible first row.
+          Call(name=call_name, args~, ..) if call_name == collate_node_name &&
+            args.length() == 2 => {
+            let inner = args[0]
+            let collation = match args[1] {
+              Literal(value=String(text), ..) => text
+              _ => ""
+            }
+            let key_expr = apply_collation(inner, collation)
+            let mut is_key = false
+            for group in group_by {
+              if select_exprs_equivalent(key_expr, group) {
+                is_key = true
+              }
+            }
+            if !is_key {
+              raise EngineError::Binder(
+                message="collated select item is not one of the GROUP BY keys",
+              )
+            }
+            let column = eval_bound(
+              rel,
+              bind_expr(
+                { names: rel.names, types: rel.types, origins: None, },
+                inner,
+              ),
+            )
+            let values : Array[Scalar] = []
+            for group in groups {
+              values.push(column.value_at(group.first_row))
+            }
+            names.push(name)
+            types.push(column.logical_type)
+            data.push(values)
+          }
           other => {
             let bound = bind_expr(
               { names: rel.names, types: rel.types, origins: None, },

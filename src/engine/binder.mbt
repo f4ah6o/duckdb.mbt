@@ -470,6 +470,13 @@ fn bind_higher_order_list(
 
 ///|
 pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
+  // A comparison (or LIKE) that names a collation is rewritten FIRST: the collation decides
+  // which operand values are compared, so both sides are normalised before the ordinary
+  // comparison rules bind them. After the rewrite no COLLATE is left on those operands.
+  match rewrite_collated_comparison(expr) {
+    Some(rewritten) => return bind_expr(schema, rewritten)
+    None => ()
+  }
   match expr {
     // A scalar subquery is folded into a literal by resolve_subqueries_in_select before anything
     // is bound. Reaching one here means that pass did not run on this route, which is an
@@ -641,7 +648,33 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
     ListLiteral(elements~) => {
       let bound = elements.map(e => bind_expr(schema, e))
       let inner = list_element_type(bound.map(b => b.bound_type()))
-      BList(bound, LogicalType::List(inner))
+      // Elements whose type the common type widens are CAST, so the value and the declared
+      // element type agree: `[1.33, 10.0]` must render 10.00, not 10.0. A NULL element and
+      // a STRUCT/LIST element that only absorbed NULL fields need no cast, and forcing one
+      // there would hit the separate STRUCT-cast refusal.
+      let casted : Array[BoundExpr] = []
+      for value in bound {
+        let value_type = value.bound_type()
+        if value_type == inner {
+          casted.push(value)
+        } else if value_type.is_numeric() && inner.is_numeric() {
+          match (value_type, inner) {
+            (Decimal(_, source_scale), Decimal(_, target_scale)) =>
+              if target_scale < source_scale {
+                raise EngineError::NotSupported(
+                  feature="list literal with a decimal cast that drops digits",
+                  detail="DuckDB rounds a decimal to the list's common scale; this engine refuses the dropped digits (the named 43-decimal-cast-rounding handoff) rather than answer a rounded value",
+                )
+              } else {
+                casted.push(BCast(value, inner))
+              }
+            _ => casted.push(BCast(value, inner))
+          }
+        } else {
+          casted.push(value)
+        }
+      }
+      BList(casted, LogicalType::List(inner))
     }
     StructLiteral(fields~) => {
       // Duplicate names are refused here, which is where DuckDB refuses them and with the same
@@ -690,6 +723,36 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       }
     }
     Call(name~, args~, named~) => {
+      // `expr COLLATE name`: the name is validated here (a Catalog error for a collation the
+      // oracle does not have) and the operand's VALUE is the unchanged VARCHAR. The clause
+      // itself is consumed by the comparison/grouping/ordering paths, which rewrite the
+      // expression before binding; a collated value projected on its own is the original
+      // string, which is exactly what 2.0.1 answers (`typeof` is still VARCHAR).
+      if name == collate_node_name {
+        let collation = if args.length() == 2 {
+          match args[1] {
+            Literal(value=String(text), ..) => text
+            _ =>
+              raise EngineError::Internal(
+                message="collate node without a collation name",
+              )
+          }
+        } else {
+          raise EngineError::Internal(
+            message="collate node without exactly two arguments",
+          )
+        }
+        ignore(collation_steps(collation))
+        let inner = bind_expr(schema, args[0])
+        match inner.bound_type() {
+          Varchar => ()
+          _ =>
+            raise EngineError::Binder(
+              message="collations are only supported for type varchar",
+            )
+        }
+        return inner
+      }
       // The aggregate-state functions are scalar-shaped but their result type is decided by the
       // STATE's type, not by a fixed signature, so they bind here before the scalar registry.
       match name.to_lower() {
@@ -1301,6 +1364,74 @@ fn case_branch_widening(
 }
 
 ///|
+/// The DECIMAL shape DuckDB gives an integer type when the two meet in one list literal:
+/// TINYINT is DECIMAL(3,0), SMALLINT DECIMAL(5,0), INTEGER DECIMAL(10,0), BIGINT
+/// DECIMAL(19,0) and HUGEINT DECIMAL(38,0). Measured on 2.0.1 through `[1, 2.5]`, which is
+/// DECIMAL(11,1)[]: INTEGER contributes 10 integer digits and DECIMAL(2,1) contributes the
+/// one fractional digit.
+fn integer_decimal_width(type_ : LogicalType) -> Int32? {
+  match type_ {
+    TinyInt | UTinyInt => Some(3)
+    SmallInt | USmallInt => Some(5)
+    Integer | UInteger => Some(10)
+    BigInt => Some(19)
+    UBigInt => Some(20)
+    HugeInt => Some(38)
+    UHugeInt => Some(39)
+    _ => None
+  }
+}
+
+///|
+/// The common DECIMAL type of two decimal-or-integer operand types, or `None` when the pair
+/// is not one. DuckDB takes the larger scale and the larger integer-digit count, caps the total
+/// at 38 digits, and reduces the scale to keep the integer digits: the corpus's
+/// `[99999999999999999999999999999999999.9, 9.99...9]` is DECIMAL(38,3) because 35 integer
+/// digits leave 3 fractional ones.
+fn decimal_common_type(left : LogicalType, right : LogicalType) -> LogicalType? {
+  let left_shape = match left {
+    Decimal(width, scale) => Some((width, scale))
+    _ =>
+      match integer_decimal_width(left) {
+        Some(width) => Some((width, 0))
+        None => None
+      }
+  }
+  let right_shape = match right {
+    Decimal(width, scale) => Some((width, scale))
+    _ =>
+      match integer_decimal_width(right) {
+        Some(width) => Some((width, 0))
+        None => None
+      }
+  }
+  match (left_shape, right_shape) {
+    (Some((left_width, left_scale)), Some((right_width, right_scale))) => {
+      let scale = if left_scale > right_scale {
+        left_scale
+      } else {
+        right_scale
+      }
+      let left_integer = left_width - left_scale
+      let right_integer = right_width - right_scale
+      let integer = if left_integer > right_integer {
+        left_integer
+      } else {
+        right_integer
+      }
+      let width = integer + scale
+      if width <= 38 {
+        Some(Decimal(width, scale))
+      } else {
+        let reduced = 38 - integer
+        Some(Decimal(38, if reduced < 0 { 0 } else { reduced }))
+      }
+    }
+    _ => None
+  }
+}
+
+///|
 /// The element type of a LIST literal, or an explicit refusal.
 ///
 /// DuckDB would coerce `[1, 2.5]` to a DECIMAL list. This engine has no coercion rule for list
@@ -1356,15 +1487,40 @@ fn list_element_type(
               left_size,
             )
           }
+        // Two STRUCTs unify field by field, with the same NULL-absorbs rule: a list whose
+        // rows differ only in a NULL field is one STRUCT list on 2.0.1, not a mixed list.
+        (Struct(left_fields), Struct(right_fields)) =>
+          found = unify_struct_types(left_fields, right_fields)
+        // A DECIMAL beside an INTEGER or another DECIMAL uses DuckDB's decimal-width rule,
+        // not the narrower `promote_numeric` one: `[1, 2.5]` is DECIMAL(11,1)[] on 2.0.1.
+        (Decimal(_, _), _) | (_, Decimal(_, _)) =>
+          match decimal_common_type(found, type_) {
+            Some(decimal) => found = decimal
+            None =>
+              raise EngineError::NotSupported(
+                feature="list literal with mixed element types",
+                detail="every element must have the same type; DuckDB coerces " +
+                  found.sql_name() +
+                  " and " +
+                  type_.sql_name() +
+                  " to a common type and this engine refuses rather than coerce",
+              )
+          }
+        // Two integer types widen to the wider one (INTEGER beside BIGINT is BIGINT), which is
+        // what `[1] || NULL::BIGINT[]` needs on the pinned lane.
         _ =>
-          raise EngineError::NotSupported(
-            feature="list literal with mixed element types",
-            detail="every element must have the same type; DuckDB coerces " +
-              found.sql_name() +
-              " and " +
-              type_.sql_name() +
-              " to a common type and this engine refuses rather than coerce",
-          )
+          if found.is_integer() && type_.is_integer() {
+            found = promote_numeric(found, type_)
+          } else {
+            raise EngineError::NotSupported(
+              feature="list literal with mixed element types",
+              detail="every element must have the same type; DuckDB coerces " +
+                found.sql_name() +
+                " and " +
+                type_.sql_name() +
+                " to a common type and this engine refuses rather than coerce",
+            )
+          }
       }
     }
   }

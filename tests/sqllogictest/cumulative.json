@@ -263,7 +263,7 @@
     },
     {
       "name": "hash_func.test",
-      "steps": 28,
+      "steps": 33,
       "queries": 10
     },
     {
