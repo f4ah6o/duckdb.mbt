@@ -502,13 +502,157 @@ test "regexp_split_to_table is the row-wise regexp_split_to_array" {
 }
 
 ///|
-test "unsupported regex class syntax is refused, never mis-parsed" {
+/// Whether `prog` full-matches the one-code-point text for `cp`.
+fn re_posix_member(prog : ReProgram, cp : Int32) -> Bool raise {
+  let bytes = re_utf8_bytes(cp.unsafe_to_char().to_string())
+  match re_full_match(prog, bytes) {
+    Some(_) => true
+    None => false
+  }
+}
+
+///|
+test "regex POSIX named classes: exact ASCII sets and negation" {
+  // RE2's posix_groups table (the engine DuckDB vendors), measured against the local
+  // DuckDB 2.0.0: fourteen case-sensitive names and no Unicode content.
+  let sets : Array[(String, Array[(Int32, Int32)])] = [
+    ("alnum", [(48, 57), (65, 90), (97, 122)]),
+    ("alpha", [(65, 90), (97, 122)]),
+    ("ascii", [(0, 127)]),
+    ("blank", [(9, 9), (32, 32)]),
+    ("cntrl", [(0, 31), (127, 127)]),
+    ("digit", [(48, 57)]),
+    ("graph", [(33, 126)]),
+    ("lower", [(97, 122)]),
+    ("print", [(32, 126)]),
+    ("punct", [(33, 47), (58, 64), (91, 96), (123, 126)]),
+    ("space", [(9, 13), (32, 32)]),
+    ("upper", [(65, 90)]),
+    ("word", [(48, 57), (65, 90), (95, 95), (97, 122)]),
+    ("xdigit", [(48, 57), (65, 70), (97, 102)]),
+  ]
+  let non_ascii : Array[Int32] = [128, 233, 128512]
+  for entry in sets {
+    let (name, ranges) = entry
+    let positive_prog = re_compile("[[:" + name + ":]]", false, false, false)
+    let negative_prog = re_compile("[[:^" + name + ":]]", false, false, false)
+    for cp = 0; cp < 128; cp = cp + 1 {
+      let mut expected = false
+      for range in ranges {
+        let (lo, hi) = range
+        if cp >= lo && cp <= hi {
+          expected = true
+        }
+      }
+      assert_eq(re_posix_member(positive_prog, cp), expected)
+      assert_eq(re_posix_member(negative_prog, cp), !expected)
+    }
+    // Every POSIX class is ASCII-only; its negation contains the rest of Unicode.
+    for cp in non_ascii {
+      assert_eq(re_posix_member(positive_prog, cp), false)
+      assert_eq(re_posix_member(negative_prog, cp), true)
+    }
+  }
+}
+
+///|
+test "regex POSIX classes: corpus cases, malformed forms and unknown names" {
   let db = Database::new()
-  // `[[:alpha:]]` must not be silently read as a class of `[ : a l p h a :` plus a literal `]`.
+  // The four judged corpus cases for this feature.
   inspect(
-    regex_call_category(db, "SELECT regexp_matches('a', '[[:alpha:]]')"),
+    text_of(
+      run(
+        db, "select regexp_extract_all('AbCdE', '([[:lower:]]+)C([[:lower:]]+)', 1)",
+      ),
+    ),
+    content="[b]",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select regexp_extract_all('AbCdEfCg', '([[:lower:]]+)C([[:lower:]]+)', 1)",
+      ),
+    ),
+    content="[b, f]",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT regexp_extract_all('AbCdE', '([[:lower:]]+)C([[:lower:]]+)', ['g1','g2'])",
+      ),
+    ),
+    content="[{'g1': b, 'g2': d}]",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT regexp_extract_all('AbCdEfCg', '([[:lower:]]+)C([[:lower:]]+)', ['g1','g2'])",
+      ),
+    ),
+    content="[{'g1': b, 'g2': d}, {'g1': f, 'g2': g}]",
+  )
+  // The class is ASCII-only, so `é` is not in `[[:alpha:]]`.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT regexp_matches('a', '[[:alpha:]]'), regexp_matches('5', '[[:alpha:]]'), regexp_matches('é', '[[:alpha:]]')",
+      ),
+    ),
+    content="true|false|false",
+  )
+  // `i` folds the class before a negated class element takes its complement.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT regexp_matches('A', '(?i)[[:lower:]]'), regexp_matches('a', '(?i)[[:upper:]]'), regexp_matches('a', '(?i)[[:^lower:]]'), regexp_matches('5', '(?i)[[:^lower:]]')",
+      ),
+    ),
+    content="true|true|false|true",
+  )
+  // Without the closing `:]` the `[` is a literal class character, not an error: `[[:lower]]`
+  // is the literal characters `[ : l o w e r` followed by a literal `]`.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT regexp_matches('l]', '[[:lower]]'), regexp_matches('a]', '[[:lower]]')",
+      ),
+    ),
+    content="true|false",
+  )
+  // An unknown or wrongly-cased name is DuckDB's invalid-input rejection, never a guess.
+  for
+    pattern in [
+      "[[:foo:]]", "[[:^foo:]]", "[[:LOWER:]]", "[[:Alpha:]]", "[[::]]",
+    ] {
+    assert_eq(
+      regex_call_category(db, "SELECT regexp_matches('a', '" + pattern + "')"),
+      "invalid_input",
+    )
+  }
+  // `[.x.]` / `[=x=]` are read by RE2 as ordinary literal characters, which this engine
+  // already does; only the nested `[[.x.]]` / `[[=x=]]` spelling is refused, because RE2
+  // reads that as a different class language and guessing a meaning would be wrong.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT regexp_matches('a', '[.a.]'), regexp_matches('a', '[=a=]')",
+      ),
+    ),
+    content="true|true",
+  )
+  inspect(
+    regex_call_category(db, "SELECT regexp_matches('a', '[[.a.]]')"),
     content="not_supported",
   )
+  inspect(
+    regex_call_category(db, "SELECT regexp_matches('a', '[[=a=]]')"),
+    content="not_supported",
+  )
+}
+
+///|
+test "unsupported regex class syntax is refused, never mis-parsed" {
+  let db = Database::new()
   // The one thing inline `i` cannot answer here is Unicode case folding: RE2 folds `é` and
   // `É` together, and this engine folds ASCII only, so it refuses the pattern rather than
   // shipping a near-miss.
