@@ -354,6 +354,7 @@ pub fn ColumnKind::row_count(Self) -> Int32
 
 pub(all) struct Database {
   tables : Array[Table]
+  views : Array[View]
   sequences : Array[Sequence]
   vector_size : Int32
   optimize : Bool
@@ -368,11 +369,13 @@ pub(all) struct Database {
   mut prepared : Array[PreparedStatement]
   mut recursive_frames : Array[(String, Relation)]
   mut macros : Array[Macro]
+  mut expanding_views : Array[String]
 }
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::find_sequence(Self, String) -> Sequence?
 pub fn Database::find_table(Self, String) -> Table?
+pub fn Database::find_view(Self, String) -> View?
 pub fn Database::new() -> Self
 pub fn Database::stream(Self, String) -> Result[ChunkStream, EngineError]
 pub fn Database::with_optimizer(Self, Bool) -> Self
@@ -747,10 +750,12 @@ pub(all) struct StarSpec {
 
 pub(all) enum Statement {
   Select(SelectStmt)
-  CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], if_not_exists~ : Bool, or_replace~ : Bool)
-  CreateTableAs(name~ : String, query~ : SelectStmt, or_replace~ : Bool)
+  CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], if_not_exists~ : Bool, or_replace~ : Bool, temp~ : Bool)
+  CreateTableAs(name~ : String, query~ : SelectStmt, or_replace~ : Bool, temp~ : Bool)
+  CreateView(name~ : String, columns~ : Array[String], query~ : SelectStmt, or_replace~ : Bool, if_not_exists~ : Bool, temp~ : Bool)
   InsertSelect(table~ : String, columns~ : Array[String], query~ : SelectStmt)
   DropTable(name~ : String, if_exists~ : Bool)
+  DropView(name~ : String, if_exists~ : Bool)
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
   CreateSequence(name~ : String)
   Set(name~ : String, value~ : Expr)
@@ -767,6 +772,7 @@ pub(all) struct StructField {
 
 pub(all) struct Table {
   name : String
+  temp : Bool
   columns : Array[String]
   types : Array[LogicalType]
   mut rowids : Array[Int64]
@@ -876,6 +882,13 @@ pub fn ValidityBitmap::is_valid(Self, Int32) -> Bool
 pub fn ValidityBitmap::new(Int32, Bool) -> Self
 pub fn ValidityBitmap::set(Self, Int32, Bool) -> Unit
 pub fn ValidityBitmap::set_all(Self, Bool) -> Unit
+
+pub(all) struct View {
+  name : String
+  columns : Array[String]
+  query : SelectStmt
+  temp : Bool
+}
 
 pub(all) struct WindowCall {
   func : WindowFunc

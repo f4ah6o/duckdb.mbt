@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8221,
-    "pass": 7752,
+    "judged": 8287,
+    "pass": 7814,
     "mismatch": 0,
-    "unsupported": 469,
-    "skip": 2641
+    "unsupported": 473,
+    "skip": 2575
   },
   "rootCauses": [
     {
@@ -1447,6 +1447,36 @@
       ]
     },
     {
+      "feature": "IS DISTINCT FROM between different types",
+      "casesUnlocked": 5,
+      "files": [
+        "list_distinct.test",
+        "test_comparison_function_call_types.test"
+      ],
+      "cases": [
+        {
+          "file": "list_distinct.test",
+          "sql": "SELECT [] IS NOT DISTINCT FROM [1, 2]"
+        },
+        {
+          "file": "list_distinct.test",
+          "sql": "SELECT [] IS DISTINCT FROM [1, 2]"
+        },
+        {
+          "file": "list_distinct.test",
+          "sql": "select CASE WHEN a < 4 THEN [a,a+1,a+2] ELSE NULL END IS NOT DISTINCT FROM [1,2,3] from range(5) tbl(a);"
+        },
+        {
+          "file": "list_distinct.test",
+          "sql": "select CASE WHEN a < 4 THEN [a,a+1,a+2] ELSE NULL END IS DISTINCT FROM [1,2,3] from range(5) tbl(a);"
+        },
+        {
+          "file": "test_comparison_function_call_types.test",
+          "sql": "SELECT \"IS DISTINCT FROM\"([1], 1)"
+        }
+      ]
+    },
+    {
       "feature": "mode with tied counts",
       "casesUnlocked": 5,
       "files": [
@@ -1650,34 +1680,6 @@
       ]
     },
     {
-      "feature": "parse: expected TABLE",
-      "casesUnlocked": 4,
-      "files": [
-        "limit_percent_view.test",
-        "list_distinct.test",
-        "null_constant_return_type.test",
-        "order_by_negative_zero.test"
-      ],
-      "cases": [
-        {
-          "file": "limit_percent_view.test",
-          "sql": "CREATE VIEW test_view AS SELECT a FROM test LIMIT 20 %"
-        },
-        {
-          "file": "list_distinct.test",
-          "sql": "CREATE VIEW list_int1 AS SELECT * FROM (VALUES  ([1], [1]),  ([1], [2]),  ([2], [1]),  (NULL, [1]),  ([2], NULL),  (NULL, NULL)  ) tbl(l, r);"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "CREATE VIEW v AS SELECT repeat(NULL::VARCHAR || 'z', 2) AS s"
-        },
-        {
-          "file": "order_by_negative_zero.test",
-          "sql": "CREATE TEMP TABLE srs_zero_probe(id INTEGER, v DOUBLE);"
-        }
-      ]
-    },
-    {
       "feature": "parse: expected VALUES",
       "casesUnlocked": 4,
       "files": [
@@ -1784,6 +1786,33 @@
         {
           "file": "tpcds_q59_topn.test",
           "sql": "COPY final FROM '{DATA_DIR}/csv/tpcds_59.csv' (FORMAT CSV, DELIMITER '|', HEADER);"
+        }
+      ]
+    },
+    {
+      "feature": "statement: FROM-first query",
+      "casesUnlocked": 4,
+      "files": [
+        "flatten.test",
+        "limit_percent_view.test",
+        "test_hugeint_conversion.test"
+      ],
+      "cases": [
+        {
+          "file": "flatten.test",
+          "sql": "FROM nested_lists"
+        },
+        {
+          "file": "limit_percent_view.test",
+          "sql": "FROM test_view"
+        },
+        {
+          "file": "limit_percent_view.test",
+          "sql": "FROM test_view2"
+        },
+        {
+          "file": "test_hugeint_conversion.test",
+          "sql": "FROM query('SELECT typeof(1' || repeat('0', 274) || '), typeof(1' || repeat('0', 294) || '), typeof(2' || repeat('0', 294) || '), (1' || repeat('0', 274) || ') = 1e274')"
         }
       ]
     },
@@ -1963,6 +1992,23 @@
         {
           "file": "mode_rewrite.test",
           "sql": "SELECT mode(v) OVER (), list_mode(list(v ORDER BY ord) OVER ()) FROM mode_rewrite WHERE g = 1 ORDER BY ord LIMIT 1;"
+        }
+      ]
+    },
+    {
+      "feature": "`||` between a LIST and a non-LIST",
+      "casesUnlocked": 2,
+      "files": [
+        "null_constant_return_type.test"
+      ],
+      "cases": [
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT typeof([1] || NULL::BIGINT[]), typeof(NULL::INT[3] || [2])"
+        },
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT [1] || NULL::VARCHAR"
         }
       ]
     },
@@ -2161,24 +2207,6 @@
       ]
     },
     {
-      "feature": "statement: FROM-first query",
-      "casesUnlocked": 2,
-      "files": [
-        "flatten.test",
-        "test_hugeint_conversion.test"
-      ],
-      "cases": [
-        {
-          "file": "flatten.test",
-          "sql": "FROM nested_lists"
-        },
-        {
-          "file": "test_hugeint_conversion.test",
-          "sql": "FROM query('SELECT typeof(1' || repeat('0', 274) || '), typeof(1' || repeat('0', 294) || '), typeof(2' || repeat('0', 294) || '), (1' || repeat('0', 274) || ') = 1e274')"
-        }
-      ]
-    },
-    {
       "feature": "unnest outside a top-level select-list item",
       "casesUnlocked": 2,
       "files": [
@@ -2210,19 +2238,6 @@
         {
           "file": "unnest_expand.test",
           "sql": "SELECT UNNEST(data) FROM tbl2 INTERSECT SELECT * FROM tbl1;"
-        }
-      ]
-    },
-    {
-      "feature": "`||` between a LIST and a non-LIST",
-      "casesUnlocked": 1,
-      "files": [
-        "null_constant_return_type.test"
-      ],
-      "cases": [
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof([1] || NULL::BIGINT[]), typeof(NULL::INT[3] || [2])"
         }
       ]
     },
@@ -2405,19 +2420,6 @@
         {
           "file": "mode_rewrite.test",
           "sql": "SELECT mode(DISTINCT v ORDER BY v), mode(DISTINCT v ORDER BY v DESC) FROM mode_rewrite WHERE g = 1;"
-        }
-      ]
-    },
-    {
-      "feature": "IS DISTINCT FROM between different types",
-      "casesUnlocked": 1,
-      "files": [
-        "test_comparison_function_call_types.test"
-      ],
-      "cases": [
-        {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT \"IS DISTINCT FROM\"([1], 1)"
         }
       ]
     },
@@ -2639,6 +2641,19 @@
         {
           "file": "test_lambda_with_struct_aliases.test",
           "sql": "ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));"
+        }
+      ]
+    },
+    {
+      "feature": "table function in FROM: duckdb_columns()",
+      "casesUnlocked": 1,
+      "files": [
+        "null_constant_return_type.test"
+      ],
+      "cases": [
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT data_type FROM duckdb_columns() WHERE table_name = 'v'"
         }
       ]
     },

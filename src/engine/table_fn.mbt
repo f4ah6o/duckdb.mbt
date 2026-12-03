@@ -61,6 +61,16 @@ fn refuse_table_fn(name : String) -> EngineError {
         feature="table function in FROM: duckdb_sequences()",
         detail="the view exposes catalog allocations this engine cannot reproduce (database_oid, schema_oid, sequence_oid) beside the canonical CREATE SEQUENCE text; answering those ids with this engine's own numbers would be a plausible wrong row set",
       )
+    "duckdb_columns" =>
+      EngineError::NotSupported(
+        feature="table function in FROM: duckdb_columns()",
+        detail="the view exposes DuckDB catalog allocations (database_oid, schema_oid, table_oid) and per-type storage metadata (data_type_id, character_maximum_length, numeric_precision) beside the declared type; this engine's catalog has no such ids, so answering them would be a plausible wrong row set",
+      )
+    "duckdb_views" =>
+      EngineError::NotSupported(
+        feature="table function in FROM: duckdb_views()",
+        detail="the view exposes view_oid and schema/database oids that are DuckDB catalog allocations, and its sql column is DuckDB's re-printed statement text; reproducing either from this engine's catalog would be a plausible wrong row set",
+      )
     "repeat" =>
       EngineError::NotSupported(
         feature="table function in FROM: repeat()",

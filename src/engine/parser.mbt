@@ -707,6 +707,7 @@ fn parse_statement(p : Parser) -> Statement {
     }
     let is_sequence = kind_word == "sequence"
     let is_macro = kind_word == "macro"
+    let is_view = kind_word == "view"
     let is_user_type = match p.peek_at(1).kind {
       Ident(word) => word.to_lower() == "type" || word.to_lower() == "domain"
       _ => false
@@ -729,11 +730,13 @@ fn parse_statement(p : Parser) -> Statement {
       parse_create_sequence(p)
     } else if is_macro {
       parse_create_macro(p)
+    } else if is_view {
+      parse_create_view(p)
     } else {
       parse_create_table(p)
     }
   } else if p.at_keyword("drop") {
-    parse_drop_table(p)
+    parse_drop_object(p)
   } else if p.at_keyword("insert") {
     parse_insert(p)
   } else if p.at_keyword("set") {
@@ -1687,6 +1690,13 @@ fn parse_create_table(p : Parser) -> Statement {
   } else {
     false
   }
+  // `CREATE TEMP TABLE` is the session-schema sibling of the persistent table. Which schema the
+  // name lives in is a catalog fact, so the flag travels with the statement.
+  let temp = if p.eat_keyword("temp") {
+    true
+  } else {
+    p.eat_keyword("temporary")
+  }
   p.expect_keyword("table")
   let if_not_exists = p.eat_keyword("if")
   if if_not_exists {
@@ -1720,7 +1730,7 @@ fn parse_create_table(p : Parser) -> Statement {
   if is_as {
     ignore(p.bump())
     let query = parse_select(p)
-    return CreateTableAs(name~, query~, or_replace~)
+    return CreateTableAs(name~, query~, or_replace~, temp~)
   }
   let columns : Array[(String, LogicalType)] = []
   p.expect_kind(LParen, "(")
@@ -1755,7 +1765,59 @@ fn parse_create_table(p : Parser) -> Statement {
     }
   }
   p.expect_kind(RParen, ")")
-  CreateTable(name~, columns~, if_not_exists~, or_replace~)
+  CreateTable(name~, columns~, if_not_exists~, or_replace~, temp~)
+}
+
+///|
+/// `CREATE [OR REPLACE] [TEMP] VIEW <name>[(<columns>)] AS <query>`.
+///
+/// The body is any query expression (`SELECT`, `VALUES` or `WITH ... SELECT`) and is kept as
+/// parsed. `IF NOT EXISTS` is part of duckdb's grammar for views: measured on 2.0.1 it succeeds
+/// and leaves the existing view alone, while `OR REPLACE ... IF NOT EXISTS` is rejected by the
+/// parser rather than resolved.
+fn parse_create_view(p : Parser) -> Statement {
+  p.expect_keyword("create")
+  let or_replace = if p.eat_keyword("or") {
+    p.expect_keyword("replace")
+    true
+  } else {
+    false
+  }
+  let temp = if p.eat_keyword("temp") {
+    true
+  } else {
+    p.eat_keyword("temporary")
+  }
+  p.expect_keyword("view")
+  let if_not_exists = p.eat_keyword("if")
+  if if_not_exists {
+    p.expect_keyword("not")
+    p.expect_keyword("exists")
+  }
+  if or_replace && if_not_exists {
+    p.fail(
+      EngineError::parse_at(
+        "cannot specify both OR REPLACE and IF NOT EXISTS within one create statement",
+        p.peek().offset,
+      ),
+    )
+  }
+  let name = match p.peek().kind {
+    Ident(n) => {
+      ignore(p.bump())
+      n
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected a view name", p.peek().offset))
+      ""
+    }
+  }
+  // `CREATE VIEW v()` is a syntax error in DuckDB (measured on 2.0.1), so the column list
+  // parser reports the empty list instead of treating it as "no aliases".
+  let columns = parse_optional_column_list(p)
+  p.expect_keyword("as")
+  let query = parse_query(p)
+  CreateView(name~, columns~, query~, or_replace~, if_not_exists~, temp~)
 }
 
 ///|
@@ -1789,9 +1851,42 @@ fn parse_create_sequence(p : Parser) -> Statement {
 }
 
 ///|
-fn parse_drop_table(p : Parser) -> Statement {
+/// `DROP TABLE ...`, `DROP VIEW ...`, and a by-name refusal for the other DROP forms.
+///
+/// The object KIND stays in the AST: dropping a view with `DROP TABLE` (or the reverse) is a
+/// Catalog error in DuckDB, measured on 2.0.1, so the spelling cannot mean "remove whatever has
+/// this name". The remaining DROP forms are valid statements this engine does not implement, so
+/// they are refused BY NAME rather than reported as a missing TABLE.
+fn parse_drop_object(p : Parser) -> Statement {
   p.expect_keyword("drop")
-  p.expect_keyword("table")
+  let is_view = p.eat_keyword("view")
+  if !is_view && !p.at_keyword("table") {
+    let word = match p.peek().kind {
+      Ident(text) => text.to_lower()
+      _ => ""
+    }
+    match word {
+      "sequence"
+      | "index"
+      | "schema"
+      | "macro"
+      | "secret"
+      | "database"
+      | "function" => {
+        p.fail(
+          EngineError::NotSupported(
+            feature="statement: DROP " + word.to_upper(),
+            detail="this engine removes tables and views only; the other DROP forms change catalog objects it does not model",
+          ),
+        )
+        return DropTable(name="", if_exists=false)
+      }
+      _ => ()
+    }
+  }
+  if !is_view {
+    p.expect_keyword("table")
+  }
   let if_exists = p.eat_keyword("if")
   if if_exists {
     p.expect_keyword("exists")
@@ -1802,11 +1897,15 @@ fn parse_drop_table(p : Parser) -> Statement {
       n
     }
     _ => {
-      p.fail(EngineError::parse_at("expected a table name", p.peek().offset))
+      p.fail(EngineError::parse_at("expected an object name", p.peek().offset))
       ""
     }
   }
-  DropTable(name~, if_exists~)
+  if is_view {
+    DropView(name~, if_exists~)
+  } else {
+    DropTable(name~, if_exists~)
+  }
 }
 
 ///|

@@ -68,18 +68,21 @@ fn integer_scalar_of(ty : LogicalType, value : @big.BigInt) -> Scalar {
 ///|
 /// Result type of `||`.
 ///
-/// Oracle-checked against 2.0.1: two VARCHARs (or any scalar pair) concatenate as VARCHAR,
-/// two LISTs concatenate into a LIST of their common element type, and NULL concatenated
-/// with a LIST stays a LIST. DuckDB refuses a LIST against a non-LIST without an explicit
-/// cast; the refusal is named here for the same reason.
+/// Oracle-checked against 2.0.1: two VARCHARs (or any scalar pair) concatenate as VARCHAR and
+/// two LISTs concatenate into a LIST of their common element type. An UNTYPED NULL beside any
+/// operand answers an untyped NULL instead of borrowing the other side's type: measured,
+/// typeof(NULL || 'z'), typeof([1] || NULL), typeof(1 || NULL) and typeof('z'::BLOB || NULL) are
+/// all NULL, while a TYPED null keeps the other side's type (typeof(NULL::VARCHAR || 'z') is
+/// VARCHAR and typeof([1] || NULL::INT[]) is INTEGER[]). DuckDB refuses a LIST against a
+/// non-LIST without an explicit cast; the refusal is named here for the same reason.
 fn concat_result_type(
   left : LogicalType,
   right : LogicalType,
 ) -> LogicalType raise EngineError {
   match (left, right) {
+    // Before every other rule: an untyped NULL is not a type to borrow from.
+    (Null, _) | (_, Null) => LogicalType::Null
     (List(a), List(b)) => List(list_element_type([a, b]))
-    (List(t), Null) | (Null, List(t)) => List(t)
-    (Null, Null) => LogicalType::Null
     (List(_), _) | (_, List(_)) =>
       raise EngineError::NotSupported(
         feature="`||` between a LIST and a non-LIST",
@@ -93,7 +96,6 @@ fn concat_result_type(
     // cast to make the pair one type, so it stays refused by name rather than rendered as text.
     (Blob, Blob) => Blob
     (Blob, Varchar) | (Varchar, Blob) => Varchar
-    (Blob, Null) | (Null, Blob) => Blob
     (Blob, _) | (_, Blob) =>
       raise EngineError::NotSupported(
         feature="`||` between BLOB and this type",
