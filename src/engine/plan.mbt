@@ -2392,6 +2392,8 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
       arg~,
       extra~,
       filter~,
+      distinct~,
+      aggregate_order_by~,
       partition_by~,
       order_by~,
       frame~,
@@ -2423,6 +2425,14 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
             nulls_first: key.nulls_first,
           }
         }),
+        aggregate_order_by=aggregate_order_by.map(fn(key) {
+          {
+            expr: expr_without_qualifiers(key.expr),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+        distinct~,
         frame~,
         offset=match offset {
           Some(value) => Some(expr_without_qualifiers(value))
@@ -2660,6 +2670,8 @@ fn substitute_select_aliases(
       arg~,
       extra~,
       filter~,
+      distinct~,
+      aggregate_order_by~,
       partition_by~,
       order_by~,
       frame~,
@@ -2691,6 +2703,14 @@ fn substitute_select_aliases(
             nulls_first: key.nulls_first,
           }
         }),
+        aggregate_order_by=aggregate_order_by.map(fn(key) {
+          {
+            expr: substitute_select_aliases(key.expr, aliases),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+        distinct~,
         frame~,
         offset=match offset {
           Some(value) => Some(substitute_select_aliases(value, aliases))

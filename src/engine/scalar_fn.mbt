@@ -2306,6 +2306,35 @@ fn scalar_type_for_call(
           )
       }
     }
+    // LIST_MODE(list): the most frequent non-NULL element, typed as the ELEMENT type (measured
+    // on 2.0.0: typeof(list_mode([1,2,2])) is INTEGER). The tie rule is first occurrence; see
+    // `list_mode_value`.
+    "list_mode" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)': " +
+            name +
+            " takes exactly one LIST argument",
+        )
+      }
+      match arg_types[0] {
+        List(inner) => inner
+        Array(inner, _) => inner
+        Null | Unknown => Null
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(" +
+              other.sql_name() +
+              ")': " +
+              other.sql_name() +
+              " is not a LIST",
+          )
+      }
+    }
     // LIST_DISTINCT takes one LIST or ARRAY and answers a LIST of the same element type.
     // Measured on 2.0.1: typeof(list_distinct([1,2]::INT[2])) is INTEGER[], a NULL ELEMENT is
     // DROPPED rather than kept once (`list_distinct([1, NULL])` is [1]), and an untyped NULL
@@ -4193,6 +4222,7 @@ fn scalar_apply_typed(
     "jaccard" => jaccard_value(args)
     "bar" => bar_value(args)
     "list_unique" | "array_unique" => list_unique_value(args)
+    "list_mode" => list_mode_value(args)
     "list_distinct" => list_distinct_value(args)
     "lpad" => pad_value(name, args, true)
     "rpad" => pad_value(name, args, false)

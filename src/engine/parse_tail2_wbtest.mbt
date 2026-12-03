@@ -157,8 +157,8 @@ test "parse tail2: WITHIN GROUP ordered-set aggregates" {
   )
   // `percentile_cont(fraction)` is the one other ordered-set aggregate this engine implements:
   // the ORDER BY expression is the aggregated value, so (1), (2) at 0.5 interpolates to 1.5.
-  // Its fraction-list form is still a named refusal (pinned in quantile_wbtest.mbt), never a
-  // parser rejection.
+  // Its fraction-list form (pinned in quantile_wbtest.mbt) parses to the LIST-returning
+  // aggregate, and `percentile_disc` shares the same clause.
   inspect(
     list_run(
       db, "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY x) FROM (VALUES (1), (2)) t(x)",
@@ -177,13 +177,30 @@ test "parse tail2: WITHIN GROUP ordered-set aggregates" {
     list_run(
       db, "SELECT percentile_cont([0.5]) WITHIN GROUP (ORDER BY x) FROM (VALUES (1), (2)) t(x)",
     ),
-    content="ERROR[not_supported]",
+    content="[1.5]",
   )
   inspect(
     list_run(
       db, "SELECT duck(0.5) WITHIN GROUP (ORDER BY x) FROM (VALUES (1)) t(x)",
     ),
     content="ERROR[parser]",
+  )
+}
+
+///|
+/// A leading-dot numeric literal is DuckDB's own spelling: `.5` is DECIMAL(1,1) because the
+/// leading zero is not written and so cannot be counted in the width, while `0.5` is
+/// DECIMAL(2,1). Measured on 2.0.0. The lexer accepts it only where a number can start, so a
+/// `.` field access is unaffected.
+test "parse tail2: leading-dot numeric literals" {
+  let db = Database::new()
+  inspect(
+    list_run(db, "SELECT typeof(.5), .5, typeof(.25), .25"),
+    content="DECIMAL(1,1) | 0.5 | DECIMAL(2,2) | 0.25",
+  )
+  inspect(
+    list_run(db, "SELECT typeof(.5 + .5), .5 + .5"),
+    content="DECIMAL(2,1) | 1.0",
   )
 }
 

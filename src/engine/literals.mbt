@@ -210,7 +210,10 @@ pub fn parse_numeric_literal(
     // A magnitude above DOUBLE's range is INFINITY, not an error: DuckDB answers `Infinity` for
     // `1e309` and for `1e1000`, and `typeof(1e1000)` is DOUBLE. `parse_double_text` applies that
     // rule; MoonBit's own parser raises, which used to turn a valid literal into a refusal.
-    match parse_double_text(text) {
+    // A leading-dot exponent literal (`.5e2`) is spelled with the zero DuckDB does not require;
+    // the numeric-value parser wants the zero even though the DECIMAL width must not count it.
+    let exponent_text = if text.has_prefix(".") { "0" + text } else { text }
+    match parse_double_text(exponent_text) {
       Some(value) => Ok((Scalar::Double(value), Double))
       None =>
         return Err(

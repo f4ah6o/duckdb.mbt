@@ -163,6 +163,8 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
       arg~,
       extra~,
       filter~,
+      distinct~,
+      aggregate_order_by~,
       partition_by~,
       order_by~,
       frame~,
@@ -190,6 +192,14 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
           nulls_first: key.nulls_first,
         })
       }
+      let resolved_aggregate_order : Array[OrderKey] = []
+      for key in aggregate_order_by {
+        resolved_aggregate_order.push({
+          expr: resolve_sequence_expr(db, key.expr),
+          descending: key.descending,
+          nulls_first: key.nulls_first,
+        })
+      }
       let resolved_partition : Array[Expr] = []
       for expr in partition_by {
         resolved_partition.push(resolve_sequence_expr(db, expr))
@@ -207,6 +217,8 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
         arg=resolved_arg,
         extra=resolved_extra,
         filter=resolved_filter,
+        distinct~,
+        aggregate_order_by=resolved_aggregate_order,
         partition_by=resolved_partition,
         order_by=resolved_order,
         frame~,

@@ -762,6 +762,8 @@ fn expand_unpack_star(
       arg~,
       extra~,
       filter~,
+      distinct~,
+      aggregate_order_by~,
       partition_by~,
       order_by~,
       frame~,
@@ -791,6 +793,12 @@ fn expand_unpack_star(
           descending: key.descending,
           nulls_first: key.nulls_first,
         }),
+        aggregate_order_by=aggregate_order_by.map(key => {
+          expr: expand_unpack_star(names, types, origins, key.expr),
+          descending: key.descending,
+          nulls_first: key.nulls_first,
+        }),
+        distinct~,
         frame~,
         offset=match offset {
           Some(value) => Some(expand_unpack_star(names, types, origins, value))

@@ -11,6 +11,11 @@ pub(all) struct WindowCall {
   /// `regr_count(x, y)`'s SECOND argument, when written. It is evaluated per input row as the
   /// frame aggregate's `key` column, exactly as the grouped aggregate path uses it.
   extra : Expr?
+  /// Whether the aggregate call wrote DISTINCT; applied per frame.
+  distinct : Bool
+  /// The aggregate's own `ORDER BY`: it orders this frame's rows for the aggregate, and has
+  /// nothing to do with the window's `order_by` below.
+  aggregate_order_by : Array[OrderKey]
   filter : Expr?
   partition_by : Array[Expr]
   order_by : Array[OrderKey]
@@ -33,6 +38,13 @@ pub(all) struct WindowSpec {
   /// The bound form of `WindowCall::extra`: the second value of a two-argument aggregate
   /// (`regr_count`'s pair), read per frame row by the aggregate executor.
   extra : BoundExpr?
+  /// DISTINCT inside the window aggregate: dedupe the frame's rows by the argument's value
+  /// before the aggregate reads them (NULL values are not values a DISTINCT aggregate counts).
+  distinct : Bool
+  /// The aggregate's own `ORDER BY`, already bound to whole columns: the frame's rows are
+  /// sorted by these before the aggregate reads them, for the aggregates whose answer depends
+  /// on the order (`list` above all).
+  aggregate_order_by : Array[PlanSortKey]
   filter : BoundExpr?
   /// The expressions that decide which rows share a window. Empty means one window over the
   /// whole input, which is the same code path with one partition.
@@ -68,6 +80,9 @@ fn aggregate_sql_name(func : AggFunc) -> String {
     AggFunc::MinN(_) => "min(v, n)"
     AggFunc::MaxN(_) => "max(v, n)"
     AggFunc::QuantileCont(_) => "quantile_cont"
+    AggFunc::QuantileContList(_) => "percentile_cont"
+    AggFunc::QuantileDisc(_) => "percentile_disc"
+    AggFunc::QuantileDiscList(_) => "percentile_disc"
     AggFunc::ApproxQuantile(_) => "approx_quantile"
     AggFunc::ApproxQuantileList(_) => "approx_quantile"
     AggFunc::ArgMax => "arg_max"
@@ -227,6 +242,8 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
       arg~,
       extra~,
       filter~,
+      distinct~,
+      aggregate_order_by~,
       partition_by~,
       order_by~,
       frame~,
@@ -239,6 +256,8 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
         arg,
         extra,
         filter,
+        distinct,
+        aggregate_order_by,
         partition_by,
         order_by,
         frame,
@@ -422,6 +441,8 @@ fn bind_window(
         func: WindowFunc::RowNumber,
         arg: None,
         extra: None,
+        distinct: false,
+        aggregate_order_by: [],
         filter: None,
         partition_by,
         order_by,
@@ -466,6 +487,8 @@ fn bind_window(
         func: WindowFunc::Ntile,
         arg: Some(bound_arg),
         extra: None,
+        distinct: false,
+        aggregate_order_by: [],
         filter: None,
         partition_by,
         order_by,
@@ -516,6 +539,8 @@ fn bind_window(
         func: call.func,
         arg: Some(bound_arg),
         extra: None,
+        distinct: false,
+        aggregate_order_by: [],
         filter: None,
         partition_by,
         order_by,
@@ -548,6 +573,8 @@ fn bind_window(
         func: WindowFunc::Fill,
         arg: Some(bound_arg),
         extra: None,
+        distinct: false,
+        aggregate_order_by: [],
         filter: None,
         partition_by,
         order_by,
@@ -678,6 +705,58 @@ fn bind_window(
         }
         None => None
       }
+      // DISTINCT inside a window aggregate applies to the FRAME, not to the partition: the
+      // executor deduplicates the frame's rows by the argument's value before the aggregate
+      // reads them. The rules below are the grouped path's, restated here because a window
+      // aggregate binds through this arm instead of `bind_aggregate`:
+      //   * `DISTINCT *` is DuckDB's Binder error;
+      //   * an ORDER BY combined with DISTINCT is only defined when the order IS the argument
+      //     (DuckDB's own "In a DISTINCT aggregate, ORDER BY expressions must appear in the
+      //     argument list"), which is what `list(DISTINCT x ORDER BY x)` needs;
+      //   * `list(DISTINCT x)` WITHOUT an order is DuckDB's hash-table order, which this engine
+      //     refuses by name rather than reproduce;
+      //   * DISTINCT over a two-argument aggregate would have to dedupe by the PAIR, which this
+      //     engine has not measured, so `regr_count(DISTINCT ...)` keeps a named refusal.
+      if call.distinct {
+        if call.arg is None {
+          raise EngineError::Binder(
+            message="DISTINCT is not supported with *, supply a column",
+          )
+        }
+        if func == AggFunc::RegrCount {
+          raise EngineError::NotSupported(
+            feature="DISTINCT inside regr_count over a window",
+            detail="a two-argument window aggregate deduplicates by its whole argument pair, a rule this engine has not measured; only one-argument frame aggregates accept DISTINCT here",
+          )
+        }
+        if call.aggregate_order_by.length() > 0 {
+          if func != AggFunc::List {
+            raise EngineError::NotSupported(
+              feature="DISTINCT with an aggregate ORDER BY",
+              detail="DISTINCT keeps rows by value in frame order; an aggregate ORDER BY would need a second order, and this engine will not silently drop one",
+            )
+          }
+          if !aggregate_order_by_is_argument(call.arg, call.aggregate_order_by) {
+            raise EngineError::Binder(
+              message="In a DISTINCT aggregate, ORDER BY expressions must appear in the argument list",
+            )
+          }
+        } else if func == AggFunc::List {
+          raise EngineError::NotSupported(
+            feature="list(DISTINCT x)",
+            detail="DuckDB returns the distinct values in its hash table's order, which is an artifact of that table rather than a defined ordering; with an aggregate ORDER BY the order is defined and that form is implemented",
+          )
+        }
+      }
+      // The aggregate's own ORDER BY is bound against the input schema like the window's, and
+      // honoured by the executor: the frame's rows are sorted by these keys before the
+      // aggregate reads them. `bind_aggregate_order_by` is the same function the grouped path
+      // uses, so the two paths accept and refuse the same clauses.
+      let aggregate_order_by = bind_aggregate_order_by(
+        schema,
+        func,
+        call.aggregate_order_by,
+      )
       // The result type is the aggregate's own rule, shared with the grouped path: `count` is
       // BIGINT, `sum` over an integer is HUGEINT, `avg` is DOUBLE. A second switch here is what
       // once made quantile_cont return a value its declared type could not hold.
@@ -692,6 +771,8 @@ fn bind_window(
         func: WindowFunc::FrameAggregate(func),
         arg: bound_arg,
         extra: bound_extra,
+        distinct: call.distinct,
+        aggregate_order_by,
         filter: bound_filter,
         partition_by,
         order_by,
@@ -771,6 +852,8 @@ fn bind_rank_window(
     func: call.func,
     arg: None,
     extra: None,
+    distinct: false,
+    aggregate_order_by: [],
     filter: None,
     partition_by,
     order_by,
@@ -1654,6 +1737,37 @@ fn compute_fill_partition(
 }
 
 ///|
+/// A frame's rows with DISTINCT applied: one row per distinct NON-NULL value of the
+/// aggregate's argument, in the frame's own order.
+///
+/// The keying is the grouped DISTINCT path's (`to_canonical_string`, the same equality GROUP BY
+/// uses), and NULL rows are dropped exactly as they are there: a DISTINCT aggregate does not
+/// count NULL as a value. Keeping the FIRST row of each value is enough because every supported
+/// frame aggregate but `list` is order-insensitive, and `list(DISTINCT x)` is only admitted when
+/// its ORDER BY key IS the argument (checked in `bind_window`), so the kept row and the sorted
+/// row agree on the value.
+fn distinct_frame_rows(argument : Column?, rows : Array[Int32]) -> Array[Int32] {
+  let column = match argument {
+    Some(value) => value
+    None => return rows
+  }
+  let seen : Map[String, Unit] = Map([])
+  let kept : Array[Int32] = []
+  for row in rows {
+    let value = column.value_at(row)
+    if value.is_null() {
+      continue
+    }
+    let key = value.to_canonical_string()
+    if !seen.contains(key) {
+      seen[key] = ()
+      kept.push(row)
+    }
+  }
+  kept
+}
+
+///|
 /// Compute one window column.
 ///
 /// The output is written back at each row's OWN index: a window function adds a column, it does
@@ -1708,6 +1822,14 @@ fn compute_window_column(
           }
         None => []
       }
+    _ => []
+  }
+  // The aggregate's OWN ORDER BY, as columns: the executor sorts each frame's rows by them
+  // before the aggregate reads the frame. Evaluated once for the whole relation, like every
+  // other key column, because the keys do not depend on the frame.
+  let aggregate_order_columns : Array[Column] = match spec.func {
+    WindowFunc::FrameAggregate(_) =>
+      spec.aggregate_order_by.map(key => eval_bound(rel, key.bound))
     _ => []
   }
   let offset_column = match spec.offset {
@@ -1847,7 +1969,7 @@ fn compute_window_column(
               None
             },
           )
-          let frame_row_indices = frame_rows(
+          let mut frame_row_indices = frame_rows(
             rows,
             first,
             last,
@@ -1855,13 +1977,31 @@ fn compute_window_column(
             frame.exclusion,
             keep,
           )
+          // DISTINCT is a per-FRAME modifier: one row per distinct non-NULL argument value,
+          // in the frame's order (which the aggregate's own ORDER BY then reorders when one is
+          // written). The rule is the grouped DISTINCT path's.
+          if spec.distinct {
+            frame_row_indices = distinct_frame_rows(argument, frame_row_indices)
+          }
+          // The aggregate's own ORDER BY orders the rows INSIDE the frame; it never changes
+          // which rows the frame holds (the window's ORDER BY and frame do that).
+          let group_order : GroupOrder? = if aggregate_order_columns.length() >
+            0 {
+            Some({
+              columns: aggregate_order_columns,
+              descending: spec.aggregate_order_by.map(key => key.descending),
+              nulls_first: spec.aggregate_order_by.map(key => key.nulls_first),
+            })
+          } else {
+            None
+          }
           values[row] = eval_aggregate(
             argument,
             extra_argument,
             func,
             frame_row_indices,
             frame_row_indices.length(),
-            None,
+            group_order,
           )
         }
         WindowFunc::Rank
@@ -2612,6 +2752,8 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
       arg~,
       extra~,
       filter~,
+      distinct~,
+      aggregate_order_by~,
       partition_by~,
       order_by~,
       frame~,
@@ -2643,6 +2785,14 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
             nulls_first: key.nulls_first,
           }
         }),
+        aggregate_order_by=aggregate_order_by.map(fn(key) {
+          {
+            expr: substitute_grouped_expr(key.expr, stage),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+        distinct~,
         frame~,
         offset=match offset {
           Some(value) => Some(substitute_grouped_expr(value, stage))
@@ -2674,6 +2824,14 @@ fn substitute_grouped_call(
       Some(value) => Some(substitute_grouped_expr(value, stage))
       None => None
     },
+    distinct: call.distinct,
+    aggregate_order_by: call.aggregate_order_by.map(fn(key) {
+      {
+        expr: substitute_grouped_expr(key.expr, stage),
+        descending: key.descending,
+        nulls_first: key.nulls_first,
+      }
+    }),
     filter: match call.filter {
       Some(value) => Some(substitute_grouped_expr(value, stage))
       None => None
