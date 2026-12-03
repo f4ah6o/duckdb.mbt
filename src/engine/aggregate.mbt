@@ -371,107 +371,58 @@ fn eval_aggregate(
     AggFunc::QuantileCont(percentile) =>
       match argument {
         None => Scalar::Null
-        Some(column) => {
-          // The aggregate's own ORDER BY gives the order the percentile is measured in, which
-          // DuckDB honours for BOTH spellings: `quantile_cont(i, 0.25 ORDER BY i DESC)` and
-          // `percentile_cont(0.25) WITHIN GROUP (ORDER BY i DESC)` over 0..100 are 75.0, while
-          // the ascending spelling is 25.0 (measured on 2.0.1). A two-argument call without the
-          // clause has no order and is measured in ascending order. NULLS FIRST/LAST cannot
-          // change the answer: NULL values are not part of the quantile at all.
-          let descending = match order {
-            Some(spec) => spec.descending.length() > 0 && spec.descending[0]
-            None => false
+        Some(column) =>
+          match
+            quantile_cont_values(
+              column,
+              rows,
+              [percentile],
+              order,
+              call="quantile_cont",
+            ) {
+            None => Scalar::Null
+            Some(values) => values[0]
           }
-          // A DECIMAL argument keeps its own exact type, which is what DuckDB returns, so it is
-          // answered by the exact-quantile path rather than by the DOUBLE one below. The
-          // interpolation rule is the same one `approx_quantile` uses: an interpolated percentile
-          // that the DECIMAL cannot hold is refused instead of rounded.
-          if column.logical_type is Decimal(_, _) {
-            let collected : Array[Scalar] = []
-            for row in rows {
-              if column.validity.is_valid(row) {
-                let value = column.value_at(row)
-                if !value.is_null() {
-                  collected.push(value)
-                }
-              }
-            }
-            return if collected.is_empty() {
-              Scalar::Null
-            } else {
-              exact_quantile_scalar(
-                collected,
-                percentile,
-                column.logical_type,
-                call="quantile_cont",
-                descending~,
-              )
-            }
+      }
+    // The list form of `percentile_cont`: one interpolated percentile per fraction, in the
+    // order the fractions were written. Same order rule and same exactness as the scalar form;
+    // the group is sorted ONCE and every fraction interpolated from that one order.
+    AggFunc::QuantileContList(percentiles) =>
+      match argument {
+        None => Scalar::Null
+        Some(column) =>
+          match
+            quantile_cont_values(
+              column,
+              rows,
+              percentiles,
+              order,
+              call="quantile_cont",
+            ) {
+            None => Scalar::Null
+            Some(values) => Scalar::List(values)
           }
-          // `quantile_cont` is declared to return DOUBLE, which is why the argument is converted to
-          // one. That is exact for FLOAT/DOUBLE and for integers up to 2^53; it cannot represent a
-          // DECIMAL(38,2), and collecting only the floating variants left
-          // `quantile_cont(decimal_col, 0.5)` returning NULL for a non-empty group -- a value that
-          // no computation produced, reported as an answer. The types this cannot convert exactly
-          // are refused by name instead; `approx_quantile` keeps the argument's exact type.
-          let convertible = match column.logical_type {
-            Null
-            | TinyInt
-            | SmallInt
-            | Integer
-            | BigInt
-            | HugeInt
-            | Float
-            | Double => true
-            _ => false
+      }
+    // `percentile_disc`: the value at the discrete rank `ceil(p * n) - 1` of the ordered group,
+    // at the argument's own type. See `AggFunc::QuantileDisc` in ast.mbt for the rule and how it
+    // was measured.
+    AggFunc::QuantileDisc(percentile) =>
+      match argument {
+        None => Scalar::Null
+        Some(column) =>
+          match quantile_disc_values(column, rows, [percentile], order) {
+            None => Scalar::Null
+            Some(values) => values[0]
           }
-          if !convertible {
-            raise EngineError::NotSupported(
-              feature="quantile_cont over " + column.logical_type.sql_name(),
-              detail="quantile_cont returns DOUBLE and does not convert this type to one; approx_quantile keeps the argument's exact type",
-            )
+      }
+    AggFunc::QuantileDiscList(percentiles) =>
+      match argument {
+        None => Scalar::Null
+        Some(column) =>
+          match quantile_disc_values(column, rows, percentiles, order) {
+            None => Scalar::Null
+            Some(values) => Scalar::List(values)
           }
-          let collected : Array[Double] = []
-          for row in rows {
-            if column.validity.is_valid(row) {
-              match column.value_at(row) {
-                Double(v) => collected.push(v)
-                Int(v) => collected.push(v.to_double())
-                Float(v) => collected.push(v.to_double())
-                _ => ()
-              }
-            }
-          }
-          let n = collected.length()
-          if n == 0 {
-            Scalar::Null
-          } else {
-            // Exact: sort the group, then interpolate between the two neighbouring values.
-            let sorted = collected.copy()
-            quick_sort(sorted, 0, n - 1)
-            let ordered = if descending {
-              // Descending order is the ascending order reversed; the interpolation rule is the
-              // same, applied to the order the clause names.
-              let reversed : Array[Double] = []
-              for i = n - 1; i >= 0; i = i - 1 {
-                reversed.push(sorted[i])
-              }
-              reversed
-            } else {
-              sorted
-            }
-            let position = percentile * (n - 1).to_double()
-            let low = position.to_int()
-            if low >= n - 1 {
-              Scalar::Double(ordered[n - 1])
-            } else {
-              let fraction = position - low.to_double()
-              Scalar::Double(
-                ordered[low] + fraction * (ordered[low + 1] - ordered[low]),
-              )
-            }
-          }
-        }
       }
     AggFunc::ApproxQuantile(percentile) =>
       match argument {
@@ -3574,6 +3525,194 @@ fn quick_sort(values : Array[Double], low : Int32, high : Int32) -> Unit {
   }
   quick_sort(values, low, j)
   quick_sort(values, i, high)
+}
+
+///|
+/// Whether the aggregate's own ORDER BY names a DESCENDING order.
+///
+/// The percentile family is measured in the direction the clause names: `quantile_cont` and
+/// `percentile_disc` over 0..100 at 0.25 answer 25.0 / 25 when ascending and 75.0 / 75 when the
+/// clause is DESC (measured on 2.0.1, and pinned by the corpus's "ORDER BY DESC" steps). A call
+/// without the clause has no order and is measured ascending. NULLS FIRST/LAST cannot change the
+/// answer: NULL values are not part of the quantile at all.
+fn aggregate_order_descending(order : GroupOrder?) -> Bool {
+  match order {
+    Some(spec) => spec.descending.length() > 0 && spec.descending[0]
+    None => false
+  }
+}
+
+///|
+/// The group's non-NULL values in the aggregate's own ORDER BY order, or `None` for an empty
+/// (or all-NULL) group.
+///
+/// One sort serves every fraction, which is why the percentile LIST forms share this helper with
+/// the scalar ones instead of re-sorting once per percentile.
+fn ordered_quantile_values(
+  column : Column,
+  rows : Array[Int32],
+  order : GroupOrder?,
+) -> Array[Scalar]? raise EngineError {
+  let collected : Array[Scalar] = []
+  for row in rows {
+    // A NULL cell's payload is unspecified, so its validity is checked before the value is read.
+    if column.validity.is_valid(row) {
+      let value = column.value_at(row)
+      if !value.is_null() {
+        collected.push(value)
+      }
+    }
+  }
+  if collected.is_empty() {
+    return None
+  }
+  let sorted = collected.copy()
+  scalar_sort(sorted)
+  if aggregate_order_descending(order) {
+    let reversed : Array[Scalar] = []
+    for i = sorted.length() - 1; i >= 0; i = i - 1 {
+      reversed.push(sorted[i])
+    }
+    Some(reversed)
+  } else {
+    Some(sorted)
+  }
+}
+
+///|
+/// The interpolating percentiles of `column` over `rows` in the aggregate's order, or `None` for
+/// an empty group.
+///
+/// This is the body `quantile_cont` and `percentile_cont`, scalar and list, share. A DECIMAL
+/// argument keeps its own exact type -- the exact-quantile path refuses a percentile the DECIMAL
+/// cannot hold rather than rounding it -- and every other convertible type is averaged in DOUBLE,
+/// which is what DuckDB declares for them. The types that cannot be converted exactly are refused
+/// by name: collecting only the floating variants once made `quantile_cont(decimal_col, 0.5)`
+/// return NULL for a non-empty group, a value no computation produced.
+fn quantile_cont_values(
+  column : Column,
+  rows : Array[Int32],
+  percentiles : Array[Double],
+  order : GroupOrder?,
+  call~ : String,
+) -> Array[Scalar]? raise EngineError {
+  let descending = aggregate_order_descending(order)
+  if column.logical_type is Decimal(_, _) {
+    let ordered = match ordered_quantile_values(column, rows, order) {
+      Some(values) => values
+      None => return None
+    }
+    let values : Array[Scalar] = []
+    for percentile in percentiles {
+      values.push(
+        exact_quantile_sorted(ordered, percentile, column.logical_type, call~),
+      )
+    }
+    return Some(values)
+  }
+  let convertible = match column.logical_type {
+    Null | TinyInt | SmallInt | Integer | BigInt | HugeInt | Float | Double =>
+      true
+    _ => false
+  }
+  if !convertible {
+    raise EngineError::NotSupported(
+      feature=call + " over " + column.logical_type.sql_name(),
+      detail=call +
+        " returns DOUBLE and does not convert this type to one; approx_quantile keeps the argument's exact type",
+    )
+  }
+  let collected : Array[Double] = []
+  for row in rows {
+    if column.validity.is_valid(row) {
+      match column.value_at(row) {
+        Double(v) => collected.push(v)
+        Int(v) => collected.push(v.to_double())
+        Float(v) => collected.push(v.to_double())
+        _ => ()
+      }
+    }
+  }
+  let n = collected.length()
+  if n == 0 {
+    return None
+  }
+  // Exact: sort the group, then interpolate between the two neighbouring values.
+  let sorted = collected.copy()
+  quick_sort(sorted, 0, n - 1)
+  let ordered = if descending {
+    // Descending order is the ascending order reversed; the interpolation rule is the same,
+    // applied to the order the clause names.
+    let reversed : Array[Double] = []
+    for i = n - 1; i >= 0; i = i - 1 {
+      reversed.push(sorted[i])
+    }
+    reversed
+  } else {
+    sorted
+  }
+  let values : Array[Scalar] = []
+  for percentile in percentiles {
+    let position = percentile * (n - 1).to_double()
+    let low = position.to_int()
+    if low >= n - 1 {
+      values.push(Scalar::Double(ordered[n - 1]))
+    } else {
+      let fraction = position - low.to_double()
+      values.push(
+        Scalar::Double(
+          ordered[low] + fraction * (ordered[low + 1] - ordered[low]),
+        ),
+      )
+    }
+  }
+  Some(values)
+}
+
+///|
+/// The discrete rank of `percentile` in a group of `n` values: `ceil(p * n) - 1`, clamped to the
+/// group's first and last positions.
+///
+/// Measured on DuckDB 2.0.0 for every `p` in 0.1..0.9 across n in 3..20, and pinned by the
+/// corpus's DESC boundary steps. The obvious alternative `floor(p * (n - 1))` is WRONG: for six
+/// values it answers 2800 at p = 0.5 where DuckDB answers 2900, and 2800 at p = 0.75 where DuckDB
+/// answers 2600.
+fn quantile_disc_index(percentile : Double, n : Int32) -> Int32 {
+  if n <= 0 {
+    return 0
+  }
+  let raw = (percentile * n.to_double()).ceil().to_int() - 1
+  if raw < 0 {
+    0
+  } else if raw >= n {
+    n - 1
+  } else {
+    raw
+  }
+}
+
+///|
+/// The discrete percentiles of `column` over `rows` in the aggregate's order, as the argument's
+/// own values, or `None` for an empty group.
+///
+/// Values are returned exactly as stored, so a BIGINT argument answers BIGINTs and a VARCHAR one
+/// answers strings, matching DuckDB's `percentile_disc` overloads.
+fn quantile_disc_values(
+  column : Column,
+  rows : Array[Int32],
+  percentiles : Array[Double],
+  order : GroupOrder?,
+) -> Array[Scalar]? raise EngineError {
+  let ordered = match ordered_quantile_values(column, rows, order) {
+    Some(values) => values
+    None => return None
+  }
+  let n = ordered.length()
+  let values : Array[Scalar] = []
+  for percentile in percentiles {
+    values.push(ordered[quantile_disc_index(percentile, n).to_int()])
+  }
+  Some(values)
 }
 
 ///|

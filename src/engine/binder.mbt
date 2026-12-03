@@ -2200,6 +2200,27 @@ fn aggregate_result_type_from(
         Some(Decimal(width, scale)) => Decimal(width, scale)
         _ => Double
       }
+    // The list form puts one scalar-form result per fraction into a LIST, so its element type is
+    // the scalar form's result type, not the argument's: measured on 2.0.0,
+    // `typeof(percentile_cont([0.25]) WITHIN GROUP (ORDER BY i))` is `DOUBLE[]` over a BIGINT
+    // argument and `DECIMAL(10,2)[]` over a DECIMAL(10,2) one.
+    AggFunc::QuantileContList(_) =>
+      match arg_type {
+        Some(Decimal(width, scale)) => List(Decimal(width, scale))
+        _ => List(Double)
+      }
+    // `percentile_disc` returns the selected input VALUE, so its type is the argument's own; the
+    // list form is a LIST of them (measured: `BIGINT[]` over a BIGINT argument).
+    AggFunc::QuantileDisc(_) =>
+      match arg_type {
+        Some(type_) => type_
+        None => BigInt
+      }
+    AggFunc::QuantileDiscList(_) =>
+      match arg_type {
+        Some(type_) => List(type_)
+        None => List(BigInt)
+      }
     // DuckDB's `approx_quantile` returns the argument's own type (a DECIMAL argument gives a
     // DECIMAL result), and this implementation keeps the exact value, so it does here too.
     AggFunc::ApproxQuantile(_) =>
@@ -2576,6 +2597,9 @@ fn bind_aggregate_order_by(
     | AggFunc::MinN(_)
     | AggFunc::MaxN(_)
     | AggFunc::QuantileCont(_)
+    | AggFunc::QuantileContList(_)
+    | AggFunc::QuantileDisc(_)
+    | AggFunc::QuantileDiscList(_)
     | AggFunc::ApproxQuantile(_)
     | AggFunc::ApproxQuantileList(_) => ()
     AggFunc::ArgMax | AggFunc::ArgMin =>

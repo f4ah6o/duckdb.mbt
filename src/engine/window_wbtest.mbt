@@ -445,9 +445,6 @@ test "window: the unimplemented surface is refused by name" {
      "select row_number() over () from t1", "select i, lag(i) over () from range(3) t(i)",
     // Functions that are not implemented as windows.
      "select arg_max(arg, arg) over (order by arg rows between 1 preceding and current row) from t1",
-    // Forms of a window aggregate this engine will not guess at.
-     "select count(distinct arg) over (order by arg rows between 1 preceding and current row) from t1",
-    "select sum(arg order by arg) over (order by arg rows between 1 preceding and current row) from t1",
     // FILTER still has one unimplemented position: a function that reads no rows has nothing to
     // filter, and this engine refuses the clause there by name instead of ignoring it.
      "select ntile(2) filter (where arg > 1) over (order by arg) from t1",
@@ -1366,5 +1363,100 @@ test "window: a window call in GROUP BY is a binder rejection" {
       db, "SELECT count(*) FROM range(3) t(i) GROUP BY row_number() OVER ()",
     ),
     content="ERROR[binder]",
+  )
+}
+
+///|
+/// An aggregate's own ORDER BY inside a window aggregate orders the rows INSIDE the frame; the
+/// window's ORDER BY still decides which rows the frame holds.
+///
+/// Measured on DuckDB 2.0.0: `list(v ORDER BY ord) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND
+/// CURRENT ROW)` over (b,2),(a,1),(c,3) answers [b], then [a, b], then [a, c] -- each frame's own
+/// rows sorted by ord, not the partition's.
+test "window: aggregate ORDER BY orders the frame" {
+  let db = Database::new()
+  inspect(
+    window_run(
+      db, "select i, list(v order by ord) over (order by i rows between 1 preceding and current row) from (values (1, 'b', 2), (2, 'a', 1), (3, 'c', 3)) t(i, v, ord) order by i",
+    ),
+    content="1 | [b]\n2 | [a, b]\n3 | [a, c]",
+  )
+  // The clause is honoured for the order-sensitive numeric aggregates too: the frame's rows are
+  // accumulated in `v` order (here the same as the frame order, so the values are the running
+  // sums 1, 3, 5).
+  inspect(
+    window_run(
+      db, "select i, sum(v order by v) over (order by i rows between 1 preceding and current row) from (values (1, 1.0), (2, 2.0), (3, 3.0)) t(i, v) order by i",
+    ),
+    content="1 | 1.0\n2 | 3.0\n3 | 5.0",
+  )
+}
+
+///|
+/// DISTINCT inside a window aggregate is applied PER FRAME: each frame's rows are deduplicated
+/// before the aggregate reads them.
+///
+/// Measured on DuckDB 2.0.0: over (1,1.0),(2,2.0),(3,2.0),(4,4.0) with a 2-PRECEDING frame, the
+/// third row's frame is {1.0, 2.0, 2.0}, whose DISTINCT average is 1.5 while the plain average is
+/// 1.666...; the fourth row's frame is {2.0, 2.0, 4.0}, whose DISTINCT average is 3.0.
+test "window: DISTINCT is applied per frame" {
+  let db = Database::new()
+  inspect(
+    window_run(
+      db, "select i, avg(distinct v) over (order by i rows between 2 preceding and current row) from (values (1, 1.0), (2, 2.0), (3, 2.0), (4, 4.0)) t(i, v) order by i",
+    ),
+    content="1 | 1\n2 | 1.5\n3 | 1.5\n4 | 3",
+  )
+  // A whole-partition frame deduplicates the partition; NULL rows are not values a DISTINCT
+  // aggregate counts (measured: count(DISTINCT v) is 2 and count(v) is 3).
+  inspect(
+    window_run(
+      db, "select count(distinct v) over (), count(v) over () from (values (1), (1), (2), (NULL)) t(v) limit 1",
+    ),
+    content="2 | 3",
+  )
+}
+
+///|
+/// The shapes of a DISTINCT window aggregate this engine cannot define are refused BY NAME, not
+/// answered with a guessed order.
+test "window: DISTINCT refusals are named" {
+  let db = Database::new()
+  // `list(DISTINCT x)` WITHOUT an aggregate ORDER BY is DuckDB's hash-table order.
+  inspect(
+    window_run(
+      db, "select list(distinct v) over () from (values (1), (1), (2)) t(v)",
+    ),
+    content="ERROR[not_supported]",
+  )
+  // DISTINCT plus an aggregate ORDER BY is only defined when the order IS the argument, as for
+  // the grouped form; any other aggregate keeps the named refusal.
+  inspect(
+    window_run(
+      db, "select avg(distinct v order by v) over () from (values (1), (1), (2)) t(v)",
+    ),
+    content="ERROR[not_supported]",
+  )
+}
+
+///|
+/// `list_mode(list)`: the most frequent non-NULL element, with ties broken by FIRST OCCURRENCE.
+///
+/// Measured on DuckDB 2.0.0: [1, 2] answers 1 and [2, 1] answers 2, so the tie is not DuckDB's
+/// hash order; an all-NULL or empty list answers NULL. The corpus's
+/// `list_mode(list(v ORDER BY ord) OVER ())` step needs exactly this rule on a LIST.
+test "list_mode: first-occurrence tie rule" {
+  let db = Database::new()
+  inspect(
+    window_run(
+      db, "select list_mode([1, 2]), list_mode([2, 1]), list_mode([1, 1, 2, 2]), list_mode([NULL, NULL, 1]), list_mode([NULL])",
+    ),
+    content="1 | 2 | 1 | 1 | NULL",
+  )
+  inspect(
+    window_run(
+      db, "select list_mode(list(v order by ord) over ()) from (values ('b', 1), ('a', 2), ('a', 3), ('b', 4), ('a', 5)) t(v, ord) limit 1",
+    ),
+    content="a",
   )
 }

@@ -324,24 +324,163 @@ test "percentile_cont ordered-set aggregate" {
 }
 
 ///|
-/// The `percentile_cont` shapes this engine does not implement are refused BY NAME: the fraction
-/// LIST form (DuckDB answers a LIST with one percentile per fraction) and a non-literal fraction
-/// (DuckDB folds a constant expression). A wrong arity, a NULL fraction and an out-of-range one
-/// are the oracle's own rejections, kept with its wording.
-test "percentile_cont: shapes refused by name and invalid fractions" {
+/// `percentile_cont([p1, p2, ...])` is the fraction LIST form: one interpolated percentile per
+/// fraction, in the order the fractions were written, as a LIST whose element type is the SCALAR
+/// form's result type. The element type is NOT the argument's: a BIGINT argument answers
+/// `DOUBLE[]` (measured on 2.0.0), the same way the scalar form answers DOUBLE.
+test "percentile_cont list form: one percentile per fraction" {
   let db = Database::new()
-  let list_message = refusal_of(
-    db, "SELECT percentile_cont([0.25, 0.5]) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+  // The corpus's own ORDER BY DESC step: the clause's direction applies to every fraction.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont([0.25, 0.5, 0.75]) WITHIN GROUP (ORDER BY i) FROM range(0, 101) t(i)",
+      ),
+    ),
+    content="[25.0, 50.0, 75.0]",
   )
-  inspect(list_message.contains("list of fractions"), content="true")
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont([0.25, 0.5, 0.75]) WITHIN GROUP (ORDER BY i DESC) FROM range(0, 101) t(i)",
+      ),
+    ),
+    content="[75.0, 50.0, 25.0]",
+  )
+  // The element type is the scalar form's: DOUBLE for a BIGINT argument, the argument's own
+  // DECIMAL for a DECIMAL one.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT typeof(percentile_cont([0.25]) WITHIN GROUP (ORDER BY i)) FROM range(3) t(i)",
+      ),
+    ),
+    content="DOUBLE[]",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont([0.5]) WITHIN GROUP (ORDER BY x), typeof(percentile_cont([0.5]) WITHIN GROUP (ORDER BY x)) FROM (VALUES (1.5::DECIMAL(10,2)), (2.5), (3.5)) v(x)",
+      ),
+    ),
+    content="[2.50]|DECIMAL(10,2)[]",
+  )
+  // A percentile that lands on a value is exact for DECIMAL; one that falls between two
+  // DISTINCT values at a scale the DECIMAL cannot hold is refused rather than rounded, exactly
+  // as the scalar form is.
+  inspect(
+    refusal_of(
+      db, "SELECT percentile_cont([0.25]) WITHIN GROUP (ORDER BY x) FROM (VALUES (1.5::DECIMAL(10,2)), (2.5), (3.5)) v(x)",
+    ).contains("between two distinct DECIMAL(10,2) values"),
+    content="true",
+  )
+  // An empty group is NULL, not an empty list.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont([0.25, 0.5]) WITHIN GROUP (ORDER BY i) FROM range(0) t(i)",
+      ),
+    ),
+    content="NULL",
+  )
+  // The named `quantile :=` spelling takes a list too.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_cont(quantile := [0.25, 0.5]) WITHIN GROUP (ORDER BY i) FROM range(0, 101) t(i)",
+      ),
+    ),
+    content="[25.0, 50.0]",
+  )
+}
+
+///|
+/// `percentile_disc(fraction)` answers the value at the discrete rank `ceil(p * n) - 1` of the
+/// ordered group (clamped to the first/last value), at the argument's own type.
+///
+/// The rank rule was measured on DuckDB 2.0.0 for every p in 0.1..0.9 across n in 3..20. The
+/// obvious `floor(p * (n - 1))` formula is WRONG: for six values it picks 2800 at p = 0.5 where
+/// DuckDB picks 2900, and 2800 at p = 0.75 where DuckDB picks 2600. Those two are the corpus's
+/// DESC-boundary step, pinned here.
+test "percentile_disc: discrete rank" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_disc(0.25) WITHIN GROUP (ORDER BY i) FROM range(0, 101) t(i)",
+      ),
+    ),
+    content="25",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_disc(0.25) WITHIN GROUP (ORDER BY i DESC) FROM range(0, 101) t(i)",
+      ),
+    ),
+    content="75",
+  )
+  // The rank rule's two non-obvious points: p = 0.7 of six values is the fifth (index 4), and
+  // the corpus boundary at DESC p = 0.5 / 0.75 answers 2900 / 2600.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_disc(0.7) WITHIN GROUP (ORDER BY i) FROM range(0, 6) t(i)",
+      ),
+    ),
+    content="4",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY col DESC), percentile_disc([0.25, 0.5, 0.75]) WITHIN GROUP (ORDER BY col DESC) FROM (VALUES (11000), (3100), (2900), (2800), (2600), (2500)) t(col)",
+      ),
+    ),
+    content="2900|[3100, 2900, 2600]",
+  )
+  // The LIST form answers the argument's own type, and an empty group is NULL.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_disc([0.25]) WITHIN GROUP (ORDER BY x), typeof(percentile_disc([0.25]) WITHIN GROUP (ORDER BY x)) FROM (VALUES (10), (20), (30)) v(x)",
+      ),
+    ),
+    content="[10]|INTEGER[]",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY i), percentile_disc([0.5]) WITHIN GROUP (ORDER BY i) FROM range(0) t(i)",
+      ),
+    ),
+    content="NULL|NULL",
+  )
+  // NULL values are not part of the order: (1, NULL, 3) at 0.5 has n = 2 and picks the FIRST
+  // value (ceil(0.5 * 2) - 1 = 0), which is 1.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY x) FROM (VALUES (1), (NULL), (3)) v(x)",
+      ),
+    ),
+    content="1",
+  )
+}
+
+///|
+/// The invalid fraction shapes are the oracle's own rejections, kept with its wording; a
+/// fraction that is not a literal at all (DuckDB folds a constant expression) is refused BY NAME,
+/// so a `statement error` step does not become a phantom pass.
+test "percentile fractions: rejections and named refusals" {
+  let db = Database::new()
   let computed = refusal_of(
     db, "SELECT percentile_cont(0.25 + 0.25) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
   )
   inspect(computed.contains("non-literal fraction"), content="true")
   inspect(
     refusal_of(
-      db, "SELECT percentile_cont() WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
-    ).contains("Wrong number of arguments for PERCENTILE_CONT"),
+      db, "SELECT percentile_disc() WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ).contains("Wrong number of arguments for PERCENTILE_DISC"),
     content="true",
   )
   inspect(
@@ -352,8 +491,22 @@ test "percentile_cont: shapes refused by name and invalid fractions" {
   )
   inspect(
     refusal_of(
-      db, "SELECT percentile_cont(-0.5) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+      db, "SELECT percentile_disc(-0.5) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
     ),
     content="PERCENTILEs can only take parameters in the range [0, 1]",
+  )
+  // A negative fraction in the LIST form is rejected by the same range rule, and an empty list
+  // is DuckDB's own Binder error.
+  inspect(
+    refusal_of(
+      db, "SELECT percentile_disc([-0.25, 0.5]) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="PERCENTILEs can only take parameters in the range [0, 1]",
+  )
+  inspect(
+    refusal_of(
+      db, "SELECT percentile_disc([]) WITHIN GROUP (ORDER BY i) FROM range(3) t(i)",
+    ),
+    content="Empty list in percentile not allowed",
   )
 }

@@ -96,6 +96,28 @@ pub(all) enum AggFunc {
   Histogram
   /// `quantile_cont(expr, p)`, exact: sort the group and interpolate at `p`.
   QuantileCont(Double)
+  /// `percentile_cont([p1, p2, ...]) WITHIN GROUP (ORDER BY x)`: one interpolated percentile
+  /// per fraction, as a LIST in the order the fractions were written.
+  ///
+  /// DuckDB returns `DOUBLE[]` for the scalar form's `DOUBLE` result -- the argument's own
+  /// DECIMAL type when it is a DECIMAL -- so the element type is the scalar form's result type,
+  /// not the argument's type. Measured on 2.0.0: `percentile_cont([0.25])` over a BIGINT
+  /// argument is `DOUBLE[]`, and over DECIMAL(10,2) it is `DECIMAL(10,2)[]`. An empty group
+  /// answers NULL, like every other aggregate.
+  QuantileContList(Array[Double])
+  /// `percentile_disc(expr, p) WITHIN GROUP (ORDER BY x)`: the value at the discrete rank
+  /// `ceil(p * n) - 1` of the ordered group (clamped to the first/last value), at the
+  /// argument's own type.
+  ///
+  /// The rank rule is DuckDB 2.0.0's, measured for every `p` in 0.1..0.9 across n in 3..20 and
+  /// checked against the corpus's `percentile_disc(0.25|0.5|0.75)` expected values. It is NOT
+  /// `floor(p * (n - 1))`: for six values that formula answers 2800 where DuckDB answers 2900
+  /// at p = 0.5 and 2600 at p = 0.75.
+  QuantileDisc(Double)
+  /// `percentile_disc([p1, p2, ...]) WITHIN GROUP (ORDER BY x)`: one discrete-rank value per
+  /// fraction, as a LIST whose element type is the argument's own type (measured: `BIGINT[]`
+  /// for a BIGINT argument).
+  QuantileDiscList(Array[Double])
   /// `approx_quantile(expr, p)`.
   ///
   /// DuckDB's `approx_quantile` is a t-digest sketch and returns an APPROXIMATE quantile. This
@@ -563,6 +585,15 @@ pub(all) enum Expr {
     /// implements.
     extra~ : Expr?,
     filter~ : Expr?,
+    /// Whether the aggregate call wrote DISTINCT. In a window aggregate DuckDB applies the
+    /// modifier PER FRAME: `avg(DISTINCT x) OVER (...)` averages the distinct values the
+    /// frame holds, not the distinct values of the whole partition.
+    distinct~ : Bool,
+    /// The aggregate's own `ORDER BY`, which is a DIFFERENT clause from the window's
+    /// `order_by`: the window's order decides the frame, this one orders the rows INSIDE the
+    /// frame before the aggregate reads them (`list(v ORDER BY ord) OVER ()` collects the
+    /// partition's values in `ord` order).
+    aggregate_order_by~ : Array[OrderKey],
     partition_by~ : Array[Expr],
     order_by~ : Array[OrderKey],
     frame~ : WindowFrame?,

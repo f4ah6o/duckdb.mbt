@@ -354,6 +354,51 @@ fn partial_block(remaining : Int32) -> String {
 }
 
 ///|
+/// LIST_MODE(list): the most frequent non-NULL element of the list.
+///
+/// Measured on DuckDB 2.0.0: ties are broken by FIRST OCCURRENCE in the list, not by DuckDB's
+/// hash table -- `list_mode([1, 2])` is 1 and `list_mode([2, 1])` is 2, `list_mode([1,1,2,2])`
+/// is 1, and with DOUBLE NaN the first element wins the tie (`[1.0, 1.0, NaN, NaN]` is 1.0).
+/// NULL elements never count, an all-NULL or empty list answers NULL, and a NULL list answers
+/// NULL. The element type is the result type, so the value is returned as stored.
+fn list_mode_value(args : Array[Scalar]) -> Scalar {
+  match args[0] {
+    Null => Scalar::Null
+    List(values) => {
+      let keys : Array[String] = []
+      let counts : Map[String, Int32] = Map([])
+      let first_value : Map[String, Scalar] = Map([])
+      for value in values {
+        if value.is_null() {
+          continue
+        }
+        let key = value.to_canonical_string()
+        if !counts.contains(key) {
+          keys.push(key)
+          first_value[key] = value
+        }
+        counts[key] = counts.get(key).unwrap_or(0) + 1
+      }
+      if keys.is_empty() {
+        return Scalar::Null
+      }
+      // Strict `>` keeps the EARLIEST key on a tie, which is the first-occurrence rule above.
+      let mut best = 0
+      let mut best_count = 0
+      for i = 0; i < keys.length(); i = i + 1 {
+        let seen = counts.get(keys[i]).unwrap()
+        if seen > best_count {
+          best = i
+          best_count = seen
+        }
+      }
+      first_value.get(keys[best]).unwrap()
+    }
+    _ => Scalar::Null
+  }
+}
+
+///|
 /// LIST_UNIQUE / ARRAY_UNIQUE: the number of DISTINCT non-NULL elements, as BIGINT.
 ///
 /// DuckDB 2.0.1 semantics, oracle-checked: a NULL list answers NULL; an empty list and a list

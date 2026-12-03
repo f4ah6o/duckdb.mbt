@@ -345,6 +345,28 @@ fn tokenize_inner(
         i = i + 1
       }
       tokens.push({ kind: Ident(slice_chars(chars, start, i)), offset: start, })
+    } else if c == '.' && i + 1 < n && chars[i + 1].is_ascii_digit() {
+      // `.5` is a numeric literal in DuckDB as well as `0.5`, and it types as DECIMAL(1,1):
+      // measured on 2.0.0, `typeof(.5)` is DECIMAL(1,1) while `typeof(0.5)` is DECIMAL(2,1),
+      // so the leading zero is NOT written and cannot be counted in the width. A qualified
+      // name can never start a component with a digit, which is what makes this unambiguous
+      // next to a `.` field access.
+      let start = i
+      i = scan_number_digits(chars, i + 1, n)
+      if i < n && (chars[i] == 'e' || chars[i] == 'E') {
+        let probe = if i + 1 < n && (chars[i + 1] == '+' || chars[i + 1] == '-') {
+          i + 2
+        } else {
+          i + 1
+        }
+        if probe < n && chars[probe].is_ascii_digit() {
+          i = scan_number_digits(chars, probe, n)
+        }
+      }
+      tokens.push({
+        kind: Number(slice_chars(chars, start, i).replace_all(old="_", new="")),
+        offset: start,
+      })
     } else if c.is_ascii_digit() {
       let start = i
       i = scan_number_digits(chars, i, n)

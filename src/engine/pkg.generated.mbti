@@ -180,6 +180,9 @@ pub(all) enum AggFunc {
   Geomean
   Histogram
   QuantileCont(Double)
+  QuantileContList(Array[Double])
+  QuantileDisc(Double)
+  QuantileDiscList(Array[Double])
   ApproxQuantile(Double)
   ApproxQuantileList(Array[Double])
   ArgMax
@@ -444,7 +447,7 @@ pub(all) enum Expr {
   FieldAccess(expr~ : Expr, field~ : String)
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool, order_by~ : Array[OrderKey], filter~ : Expr?)
   ExportState(expr~ : Expr)
-  Window(func~ : WindowFunc, arg~ : Expr?, extra~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?, offset~ : Expr?, default_value~ : Expr?, window_ref~ : WindowRef?)
+  Window(func~ : WindowFunc, arg~ : Expr?, extra~ : Expr?, filter~ : Expr?, distinct~ : Bool, aggregate_order_by~ : Array[OrderKey], partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?, offset~ : Expr?, default_value~ : Expr?, window_ref~ : WindowRef?)
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
   Lambda(params~ : Array[String], body~ : Expr)
   UnpackStar(spec~ : StarSpec)
@@ -937,6 +940,8 @@ pub(all) struct WindowCall {
   func : WindowFunc
   arg : Expr?
   extra : Expr?
+  distinct : Bool
+  aggregate_order_by : Array[OrderKey]
   filter : Expr?
   partition_by : Array[Expr]
   order_by : Array[OrderKey]
@@ -993,6 +998,8 @@ pub(all) struct WindowSpec {
   func : WindowFunc
   arg : BoundExpr?
   extra : BoundExpr?
+  distinct : Bool
+  aggregate_order_by : Array[PlanSortKey]
   filter : BoundExpr?
   partition_by : Array[BoundExpr]
   order_by : Array[PlanSortKey]
