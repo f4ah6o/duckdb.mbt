@@ -185,6 +185,12 @@ pub(all) enum AggFunc {
   /// `bit_xor(expr)`: the bitwise XOR of every non-NULL integer value in the group. Same type,
   /// NULL and empty-group rules as `BitwiseAnd`.
   BitwiseXor
+  /// `bool_and(expr)` / `bool_or(expr)`: the AND / OR reduction of the BOOLEAN
+  /// values in a group. NULLs are ignored (measured on 2.0.1: bool_and over true, true, NULL
+  /// is true), and an empty or all-NULL group answers NULL. The argument must be BOOLEAN:
+  /// DuckDB refuses an INTEGER argument rather than casting it.
+  BoolAnd
+  BoolOr
   /// `stddev_pop(expr)`: the population standard deviation, Welford's online recurrence over
   /// the non-NULL DOUBLE values divided by n. DOUBLE; a group with no non-NULL row is NULL and
   /// a one-row group is 0, because a population deviation needs only one observation.

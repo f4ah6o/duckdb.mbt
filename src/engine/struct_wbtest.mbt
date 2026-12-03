@@ -372,3 +372,30 @@ test "struct: unsupported operations are refused by name" {
     content="ERROR[binder]",
   )
 }
+
+///|
+/// A QUALIFIED field read inside an aggregate argument -- `sum(r.x)` -- resolves through the
+/// same rule a select-list `r.x` does.
+///
+/// It used to be a Binder error: the aggregate path asked the unbound evaluator for the
+/// argument's type and its column, and that lookup knew plain column names only. `SELECT r.x`
+/// worked while `SELECT sum(r.x)` did not.
+test "struct field inside an aggregate argument" {
+  let db = Database::new()
+  inspect(
+    struct_run(
+      db, "create table struct_agg as select i, {'x': i, 'y': i::VARCHAR} as r from range(6) t(i)",
+    ),
+    content="(no rows)",
+  )
+  inspect(
+    struct_run(db, "select sum(r.x), count(r.x), max(r.x) from struct_agg"),
+    content="15 | 6 | 5",
+  )
+  inspect(
+    struct_run(
+      db, "select count(*), bool_and(r.x >= 0), bool_or(r.x = 3) from struct_agg",
+    ),
+    content="6 | true | true",
+  )
+}

@@ -127,7 +127,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("path_join.test", 29, 0, 0, 14),
     ("perfect_hash_max_values.test", 4, 0, 0, 0),
     ("recursive_unnest.test", 19, 0, 1, 12),
-    ("reference_only_output.test", 3, 0, 3, 4),
+    ("reference_only_output.test", 5, 0, 1, 4),
     ("regex_extract.test", 37, 0, 0, 20),
     ("regex_extract_all.test", 89, 0, 2, 6),
     ("regex_extract_all_struct.test", 64, 0, 2, 18),

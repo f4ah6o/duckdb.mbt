@@ -3286,6 +3286,9 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "bit_and" => Some(AggFunc::BitwiseAnd)
     "bit_or" => Some(AggFunc::BitwiseOr)
     "bit_xor" => Some(AggFunc::BitwiseXor)
+    // BOOL_AND/BOOL_OR are the three-valued AND/OR reductions over a group of BOOLEANs.
+    "bool_and" => Some(AggFunc::BoolAnd)
+    "bool_or" => Some(AggFunc::BoolOr)
     // `bitstring_agg(arg [, min, max])`: a BIT built from a group of integers.
     "bitstring_agg" => Some(AggFunc::BitstringAgg)
     "stddev_pop" => Some(AggFunc::StddevPop)

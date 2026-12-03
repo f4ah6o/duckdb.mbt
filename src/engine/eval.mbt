@@ -1158,14 +1158,11 @@ pub fn infer_expr_type(
     Unnest(operand~, ..) => unnest_element_type(infer_expr_type(rel, operand))
     // A resolved sequence call is BIGINT, like DuckDB's `nextval` and `currval`.
     SequenceCall(..) => BigInt
-    Column(name~, ..) =>
-      match rel.find_column(name) {
-        Some(i) => rel.types[i]
-        None =>
-          raise EngineError::Binder(
-            message="column '" + name + "' does not exist in the current scope",
-          )
-      }
+    Column(..) =>
+      // The binder owns name resolution: a qualified name can be a STRUCT field read
+      // (`r.x`), which a plain column lookup cannot see. Reusing it keeps ONE resolution
+      // rule -- and `sum(r.x)` used to be a Binder error here while `SELECT r.x` worked.
+      bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr).bound_type()
     IsNull(..) => Boolean
     IsDistinct(..) => Boolean
     Cast(target~, ..) | TryCast(target~, ..) => target
@@ -1255,14 +1252,14 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
       }
       column_from_scalars(type_, Array::make(rel.row_count, value))
     }
-    Column(name~, ..) =>
-      match rel.find_column(name) {
-        Some(i) => rel.columns[i]
-        None =>
-          raise EngineError::Binder(
-            message="column '" + name + "' does not exist in the current scope",
-          )
-      }
+    // The binder owns name resolution: a qualified name can be a STRUCT field read (`r.x`),
+    // which a plain column lookup cannot see. Reusing it keeps ONE resolution rule -- and
+    // `sum(r.x)` used to be a Binder error here while `SELECT r.x` worked.
+    Column(..) =>
+      eval_bound(
+        rel,
+        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+      )
     IsNull(expr~, negated~) => {
       let inner = eval_expr(rel, expr)
       let values = Array::makei(rel.row_count, fn(i) {

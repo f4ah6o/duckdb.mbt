@@ -110,7 +110,7 @@ fn cross_join_row_count(counts : Array[Int32]) -> Int32 raise EngineError {
 /// SQL's comma-separated FROM means `a CROSS JOIN b`: every combination of one row from each
 /// item, with the columns concatenated in FROM order. A duplicated column name is kept twice, and
 /// a reference to it is then AMBIGUOUS: DuckDB answers "Binder Error: Ambiguous reference to
-/// column name", so `Relation::find_column` rejects it rather than picking a side. A qualified
+/// column name", so the binder rejects it rather than picking a side. A qualified
 /// reference is not represented in the schema at all, so `t1.i` cannot be silently read as
 /// `t2.i` either.
 ///
@@ -168,44 +168,6 @@ fn cross_relations(relations : Array[Relation]) -> Relation raise EngineError {
     }
   }
   { names, types, columns, row_count: count, }
-}
-
-///|
-/// Case-insensitive column lookup: the one column of that name, or a refusal.
-///
-/// A scope can hold the same name twice -- `FROM a, b` (a cross join) concatenates both sources'
-/// columns -- and DuckDB then rejects an unqualified reference with "Binder Error: Ambiguous
-/// reference to column name \"x\" (use: 't.x' or 'u.x')". Returning the leftmost match would
-/// answer a value no SQL named, so ambiguity is refused here. `binder.find_in_schema` applies the
-/// same rule on the bound path; the two routes must agree about which queries they answer.
-fn Relation::find_column(
-  self : Relation,
-  name : String,
-) -> Int32? raise EngineError {
-  let target = name.to_lower()
-  let mut found : Int32? = None
-  for i = 0; i < self.names.length(); i = i + 1 {
-    if self.names[i].to_lower() == target {
-      match found {
-        None => found = Some(i)
-        Some(_) =>
-          raise EngineError::Binder(
-            message="Ambiguous reference to column name \"" + name + "\"",
-          )
-      }
-    }
-  }
-  match found {
-    Some(_) => found
-    // The AST-walking reference path resolves `rowid` here, exactly as the binder's
-    // `find_in_schema` does, so both routes read the same stored identity.
-    None =>
-      if target == "rowid" {
-        hidden_rowid_index(self.names)
-      } else {
-        None
-      }
-  }
 }
 
 ///|

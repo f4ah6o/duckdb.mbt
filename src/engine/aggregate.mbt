@@ -574,6 +574,36 @@ fn eval_aggregate(
     // keeping the argument's width. An empty or all-NULL group answers NULL (oracle-checked:
     // `SELECT BIT_AND(i) ... WHERE i > 100` is NULL). 128-bit payloads are refused by name
     // rather than folded through a 64-bit truncation, which would be a wrong value.
+    // BOOL_AND/BOOL_OR: fold the non-NULL BOOLEAN values in the group. An empty or all-NULL
+    // group answers NULL, which is what 2.0.1 does (measured with a FILTER that keeps no row).
+    AggFunc::BoolAnd | AggFunc::BoolOr => {
+      let column = argument.unwrap()
+      let mut found = false
+      let mut accumulated = func == AggFunc::BoolAnd
+      for row in rows {
+        match column.value_at(row) {
+          Null => ()
+          Bool(value) =>
+            if !found {
+              accumulated = value
+              found = true
+            } else if func == AggFunc::BoolAnd {
+              accumulated = accumulated && value
+            } else {
+              accumulated = accumulated || value
+            }
+          _ =>
+            raise EngineError::Internal(
+              message="a boolean aggregate received a non-BOOLEAN payload",
+            )
+        }
+      }
+      if found {
+        Scalar::Bool(accumulated)
+      } else {
+        Scalar::Null
+      }
+    }
     AggFunc::BitwiseAnd | AggFunc::BitwiseOr | AggFunc::BitwiseXor => {
       let column = argument.unwrap()
       // Over BIT the same three functions fold the bitstrings, which must all have the same

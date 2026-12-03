@@ -1506,6 +1506,8 @@ fn aggregate_result_type_from(
     // (measured on 2.0.1, and deliberately not count's BIGINT).
     AggFunc::StddevPop | AggFunc::CovarPop | AggFunc::CovarSamp => Double
     AggFunc::RegrCount => UInteger
+    // The AND/OR reductions are declared BOOLEAN whatever the group holds.
+    AggFunc::BoolAnd | AggFunc::BoolOr => Boolean
     // The compensated sum and its average are DOUBLE, like DuckDB's.
     AggFunc::Fsum | AggFunc::Favg => Double
     // DuckDB declares product DOUBLE for every numeric argument, not the argument's width.
@@ -1561,6 +1563,12 @@ fn aggregate_argument_type_valid(
     // BIT_AND/BIT_OR/BIT_XOR have integer overloads in DuckDB (and a BIT one this engine's
     // type system does not have). A floating, DECIMAL or text argument is a binder error; the
     // 128-bit widths bind and are refused at execution, where the value's width is visible.
+    // BOOL_AND/BOOL_OR have only the BOOLEAN overload: an INTEGER argument is a binder error.
+    AggFunc::BoolAnd | AggFunc::BoolOr =>
+      match arg_type {
+        Boolean | Null | Unknown => true
+        _ => false
+      }
     AggFunc::BitwiseAnd | AggFunc::BitwiseOr | AggFunc::BitwiseXor =>
       match arg_type {
         // Over BIT the aggregate folds bitstrings instead of integers.
@@ -1792,6 +1800,8 @@ fn bind_aggregate_order_by(
     // A bitwise reduction is commutative and associative, so the clause cannot change the
     // answer; it is accepted as the no-op it is.
     AggFunc::BitwiseAnd | AggFunc::BitwiseOr | AggFunc::BitwiseXor => ()
+    // A boolean reduction is commutative and associative, so the clause cannot change the answer.
+    AggFunc::BoolAnd | AggFunc::BoolOr => ()
     // `list(x ORDER BY x)` changes the ELEMENT order, which is part of the answer, so the clause
     // is honoured exactly like SUM's: the group's rows are sorted before they are collected.
     AggFunc::List => ()

@@ -79,6 +79,8 @@ fn aggregate_sql_name(func : AggFunc) -> String {
     AggFunc::BitwiseAnd => "bit_and"
     AggFunc::BitwiseOr => "bit_or"
     AggFunc::BitwiseXor => "bit_xor"
+    AggFunc::BoolAnd => "bool_and"
+    AggFunc::BoolOr => "bool_or"
     AggFunc::StddevPop => "stddev_pop"
     AggFunc::CovarPop => "covar_pop"
     AggFunc::CovarSamp => "covar_samp"
