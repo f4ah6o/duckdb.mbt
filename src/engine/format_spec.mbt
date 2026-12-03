@@ -1202,6 +1202,9 @@ fn fmt_coerce(value : Scalar) -> FmtArg raise EngineError {
         _ => FmtArgDouble(0.0)
       }
     String(s) => FmtArgString(s)
+    // An ENUM formats as its LABEL text (measured on 2.0.1: format('{}', 'ok'::e) is ok), which
+    // is the same text CAST(value AS VARCHAR) produces.
+    Enum(labels~, index~) => FmtArgString(labels[index.to_int()])
     Date(d) => FmtArgString(date_string(d.to_int64()))
     Timestamp(t) => FmtArgString(timestamp_string(t))
     // Every unit-specific and zone-aware temporal kind formats as its own display text, the

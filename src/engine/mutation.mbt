@@ -1,0 +1,269 @@
+///|
+/// The `Scalar` cells of one row of a materialised relation.
+fn relation_row(rel : Relation, row : Int32) -> Array[Scalar] {
+  let values : Array[Scalar] = []
+  for c = 0; c < rel.columns.length(); c = c + 1 {
+    values.push(rel.columns[c].value_at(row))
+  }
+  values
+}
+
+///|
+/// Bind a DML predicate and hold it to the boolean rule DuckDB applies in a condition position.
+fn bind_dml_predicate(
+  schema : Schema,
+  predicate : Expr,
+) -> BoundExpr raise EngineError {
+  let bound = bind_expr(schema, predicate)
+  match bound.bound_type() {
+    Boolean | Null => ()
+    _ =>
+      raise EngineError::Binder(
+        message="WHERE clause must be a boolean expression",
+      )
+  }
+  bound
+}
+
+///|
+/// Whether a predicate cell asks for the row to be acted on. A NULL predicate is SQL's
+/// "unknown": DuckDB keeps the row (an UPDATE does not touch it, a DELETE does not remove it),
+/// which is exactly what a WHERE filter does for a query.
+fn predicate_is_true(column : Column, row : Int32) -> Bool {
+  match column.value_at(row) {
+    Bool(true) => true
+    _ => false
+  }
+}
+
+///|
+/// The result of a DML statement: DuckDB returns one BIGINT column named Count holding the
+/// number of rows the statement matched. The corpus reads it (a DELETE written as a `query I`
+/// step), and returning no rows would be a wrong answer.
+fn count_output(db : Database, count : Int32) -> QueryOutput raise EngineError {
+  let relation = Relation::from_rows(["Count"], [BigInt], [
+    [Scalar::Int(count.to_int64())],
+  ])
+  {
+    names: relation.names,
+    types: relation.types,
+    chunks: relation_to_chunks(relation, db.vector_size),
+  }
+}
+
+///|
+/// Execute `DELETE FROM <table> [WHERE <expr>]`.
+///
+/// The predicate is evaluated ONCE over the scanned relation, so it sees every row exactly as a
+/// SELECT's WHERE would; the survivors are staged and only then written back with their stored
+/// identities. A row that is removed takes its identity with it and the freed number is never
+/// handed out again (`next_rowid` is untouched), which is the oracle's rule.
+fn execute_delete(
+  db : Database,
+  table : String,
+  where_ : Expr?,
+) -> QueryOutput raise EngineError {
+  let target = match db.find_table(table) {
+    Some(found) => found
+    None =>
+      raise EngineError::Catalog(message="table '" + table + "' does not exist")
+  }
+  let (rel, origins) = build_source(
+    db,
+    Some(TableRef(name=table, as_name=None)),
+  )
+  let predicate = match where_ {
+    Some(condition) =>
+      Some(
+        eval_bound(
+          rel,
+          bind_dml_predicate(
+            schema_with_origins(rel.names, rel.types, origins),
+            condition,
+          ),
+        ),
+      )
+    None => None
+  }
+  let kept_rows : Array[Array[Scalar]] = []
+  let kept_rowids : Array[Int64] = []
+  for i = 0; i < rel.row_count; i = i + 1 {
+    let remove = match predicate {
+      Some(column) => predicate_is_true(column, i)
+      None => true
+    }
+    if !remove {
+      kept_rows.push(relation_row(rel, i))
+      kept_rowids.push(target.rowids[i])
+    }
+  }
+  let removed = rel.row_count - kept_rows.length()
+  target.replace_rows(kept_rows, kept_rowids)
+  // DuckDB's DELETE returns one row, one BIGINT column named Count, holding the number of rows
+  // removed. The corpus reads that cell (`query I` over a DELETE), so an empty result would be a
+  // wrong answer even though the table itself is right.
+  count_output(db, removed)
+}
+
+///|
+/// Execute `UPDATE <table> SET ... [FROM ...] [WHERE ...]`.
+///
+/// Every assignment reads the row's OLD values: DuckDB evaluates all right-hand sides against
+/// the row being replaced, so `SET a = b, b = a` swaps the pair rather than reading the value
+/// the previous assignment just wrote. Rows are staged first and written back only after every
+/// matched row has evaluated and cast, so a failure on one row cannot leave the earlier rows
+/// changed.
+fn execute_update(
+  db : Database,
+  table : String,
+  table_alias : String?,
+  assignments : Array[(String, Expr)],
+  from : FromSource?,
+  where_ : Expr?,
+) -> QueryOutput raise EngineError {
+  let target = match db.find_table(table) {
+    Some(found) => found
+    None =>
+      raise EngineError::Catalog(message="table '" + table + "' does not exist")
+  }
+  let (rel, origins) = build_source(
+    db,
+    Some(TableRef(name=table, as_name=table_alias)),
+  )
+  // `UPDATE ... FROM` is a join: the predicate and the right-hand sides see the target row and
+  // one source row at a time. The combined scope uses the same ORIGINS rule as a comma-FROM, so
+  // an unqualified name that both sides define is the same ambiguous reference DuckDB reports.
+  let (scope_names, scope_types, scope_origins, source) = match from {
+    Some(source) => {
+      let (source_rel, source_origins) = build_source(db, Some(source))
+      (
+        rel.names + source_rel.names,
+        rel.types + source_rel.types,
+        origins + source_origins,
+        Some(source_rel),
+      )
+    }
+    None => (rel.names, rel.types, origins, None)
+  }
+  let schema = schema_with_origins(scope_names, scope_types, scope_origins)
+  // Resolve every assignment before any row is read: an unknown column, a second assignment to
+  // the same column, or a non-boolean predicate is a statement that must not write anything.
+  let assigned : Array[(Int32, BoundExpr)] = []
+  for pair in assignments {
+    let (column, value) = pair
+    let index = match find_name(target.columns, column) {
+      Some(found) => found
+      None =>
+        raise EngineError::Binder(
+          message="Referenced update column " + column + " not found in table!",
+        )
+    }
+    for existing in assigned {
+      let (existing_index, _) = existing
+      if existing_index == index {
+        raise EngineError::Binder(
+          message="Multiple assignments to same column \"" +
+            target.columns[index] +
+            "\"",
+        )
+      }
+    }
+    assigned.push((index, bind_expr(schema, value)))
+  }
+  let bound_where = match where_ {
+    Some(condition) => Some(bind_dml_predicate(schema, condition))
+    None => None
+  }
+  let new_rows : Array[Array[Scalar]] = []
+  // DuckDB reports the number of rows the predicate MATCHED, not the number whose stored value
+  // differs: `UPDATE t SET b = b` still counts every matched row (measured on 2.0.1).
+  let mut matched = 0
+  match source {
+    None => {
+      let predicate = match bound_where {
+        Some(bound) => Some(eval_bound(rel, bound))
+        None => None
+      }
+      for i = 0; i < rel.row_count; i = i + 1 {
+        let old = relation_row(rel, i)
+        let matches = match predicate {
+          Some(column) => predicate_is_true(column, i)
+          None => true
+        }
+        if !matches {
+          new_rows.push(old)
+        } else {
+          matched = matched + 1
+          let one = Relation::from_rows(rel.names, rel.types, [old])
+          let updated = old.copy()
+          for pair in assigned {
+            let (index, bound) = pair
+            let value = eval_bound(one, bound).value_at(0)
+            updated[index] = cast_scalar(
+              value,
+              bound.bound_type(),
+              target.types[index],
+            )
+          }
+          new_rows.push(updated)
+        }
+      }
+    }
+    Some(source_rel) =>
+      for i = 0; i < rel.row_count; i = i + 1 {
+        let old = relation_row(rel, i)
+        let mut chosen : Array[Scalar]? = None
+        for j = 0; j < source_rel.row_count; j = j + 1 {
+          let combined = old + relation_row(source_rel, j)
+          let one = Relation::from_rows(scope_names, scope_types, [combined])
+          let matches = match bound_where {
+            Some(bound) => predicate_is_true(eval_bound(one, bound), 0)
+            None => true
+          }
+          if matches {
+            let updated = old.copy()
+            for pair in assigned {
+              let (index, bound) = pair
+              let value = eval_bound(one, bound).value_at(0)
+              updated[index] = cast_scalar(
+                value,
+                bound.bound_type(),
+                target.types[index],
+              )
+            }
+            match chosen {
+              None => chosen = Some(updated)
+              Some(first) => {
+                // DuckDB updates a target row once even when the join finds several source
+                // rows. Which of several DIFFERENT values it would keep is not a documented
+                // rule, so an agreeing set is accepted and a disagreeing one is refused by
+                // name: picking one would write a value the statement did not determine.
+                let mut agree = true
+                for pair in assigned {
+                  let (index, _) = pair
+                  if !values_identical(first[index], updated[index]) {
+                    agree = false
+                  }
+                }
+                if !agree {
+                  raise EngineError::NotSupported(
+                    feature="UPDATE ... FROM with several matching source rows",
+                    detail="the join finds more than one source row for the same target row with different assigned values; DuckDB's choice between them is not a documented rule and this engine refuses to invent one",
+                  )
+                }
+              }
+            }
+          }
+        }
+        match chosen {
+          Some(row) => {
+            matched = matched + 1
+            new_rows.push(row)
+          }
+          None => new_rows.push(old)
+        }
+      }
+  }
+  target.replace_rows(new_rows, target.rowids)
+  count_output(db, matched)
+}

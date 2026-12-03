@@ -482,7 +482,29 @@ test "is distinct from is a total comparison" {
     setop_text(setop_run(db, "select 1::tinyint is distinct from 1::bigint")),
     content="false",
   )
+  // The LIST family is the one cross-type pair accepted: an empty list has element type NULL,
+  // which is comparable with any element type, and the values compare structurally.
+  inspect(
+    setop_text(
+      setop_run(
+        db, "select [] is distinct from [1, 2], [] is not distinct from []",
+      ),
+    ),
+    content="true|true",
+  )
+  // A LIST beside a NON-list is invalid SQL in the oracle too (`Unimplemented type for cast`),
+  // so the two-argument call is a REJECTION, not a claim that the feature is missing.
+  match db.execute("select \"IS DISTINCT FROM\"([1], 1)") {
+    Ok(_) => fail("a list beside an integer has no equality")
+    Err(error) => inspect(error.category() is Binder, content="true")
+  }
+  // Outside that family a cross-type pair stays a NAMED refusal: DuckDB coerces it and this
+  // engine has no such rule, so answering with a rejection would be a hidden pass.
   setop_expect_refused(db, "select 1 is distinct from 'a'")
+  setop_expect_refused(db, "select [1] is distinct from ['1']")
+  setop_expect_refused(
+    db, "select date '2000-01-01' is distinct from timestamp '2000-01-01'",
+  )
 }
 
 ///|

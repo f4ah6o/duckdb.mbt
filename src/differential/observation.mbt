@@ -205,6 +205,16 @@ fn scalar_key(value : @engine.Scalar) -> String {
     // plain value it carries, because the two are different types with different typeof, and the
     // wrapped value's tagged key keeps two variants distinguishable.
     @engine.Scalar::Variant(inner) => "W{" + scalar_key(inner) + "}"
+    // An ENUM keys by its LABEL LIST and its INDEX: the same label text in two differently
+    // ordered enum types is a different value, and the index is the comparison order. Each label
+    // is length-prefixed, so a label containing the separator cannot collide with two labels.
+    @engine.Scalar::Enum(labels~, index~) =>
+      "Y" +
+      labels
+      .map(fn(label) { label.length().to_string() + ":" + label })
+      .join(";") +
+      ":" +
+      index.to_string()
   }
 }
 

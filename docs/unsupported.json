@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8287,
-    "pass": 7814,
+    "judged": 8349,
+    "pass": 7887,
     "mismatch": 0,
-    "unsupported": 473,
-    "skip": 2575
+    "unsupported": 462,
+    "skip": 2513
   },
   "rootCauses": [
     {
@@ -675,6 +675,112 @@
       ]
     },
     {
+      "feature": "scalar function",
+      "casesUnlocked": 22,
+      "files": [
+        "dot_function_missing_error.test",
+        "lambda_constant_null.test",
+        "list_contains.test",
+        "list_functions_constant_child.test",
+        "list_select_empty_child.test",
+        "list_zip.test",
+        "mode_rewrite.test",
+        "setseed_pinned_values.test",
+        "test_lambda_with_struct_aliases.test",
+        "test_stddev.test"
+      ],
+      "cases": [
+        {
+          "file": "dot_function_missing_error.test",
+          "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
+        },
+        {
+          "file": "lambda_constant_null.test",
+          "sql": "SELECT quantile(NULL, filter(NULL, (lambda c103: 'babea54a-2261-4b0c-b14b-1d0e9b794e1a')));"
+        },
+        {
+          "file": "list_contains.test",
+          "sql": "SELECT map_contains(map([]::INT[], []::INT[]), NULL::INT);"
+        },
+        {
+          "file": "list_contains.test",
+          "sql": "SELECT map_contains(empty_map, needle) FROM (VALUES (map([]::INT[], []::INT[]), NULL::INT)) inputs(empty_map, needle);"
+        },
+        {
+          "file": "list_contains.test",
+          "sql": "SELECT map_contains(empty_map, needle) FROM (VALUES (map([]::VARCHAR[], []::INT[]), NULL::VARCHAR COLLATE NOCASE)) inputs(empty_map, needle);"
+        },
+        {
+          "file": "list_contains.test",
+          "sql": "SELECT map_contains(m, NULL::INT) FROM (VALUES (map([1], [1]))) t(m);"
+        },
+        {
+          "file": "list_contains.test",
+          "sql": "SELECT map_contains(empty_map, needle) FROM (VALUES (map([]::INT[], []::INT[]), NULL::INT)) inputs(empty_map, needle);"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cosine_similarity(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cross_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_negative_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cosine_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_select_empty_child.test",
+          "sql": "UPDATE w SET c2 = list_select(list_distinct(c2), [1, 1]);"
+        },
+        {
+          "file": "list_zip.test",
+          "sql": "SELECT MAP_FROM_ENTRIES(LIST_ZIP(CAST(['123'] AS VARIANT[]), CAST([] AS VARIANT[])))"
+        },
+        {
+          "file": "mode_rewrite.test",
+          "sql": "WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v)::VARCHAR, round(entropy(v), 6)::VARCHAR FROM d;"
+        },
+        {
+          "file": "mode_rewrite.test",
+          "sql": "WITH d(v) AS (  VALUES ('nan'::FLOAT), ('nan'::FLOAT), ('nan'::FLOAT), (1.0), (1.0) ) SELECT mode(v)::VARCHAR, round(entropy(v), 6)::VARCHAR FROM d;"
+        },
+        {
+          "file": "mode_rewrite.test",
+          "sql": "SELECT g, mode(v), GROUPING(g) FROM mode_rewrite WHERE g IN (1, 3) GROUP BY CUBE(g) ORDER BY GROUPING(g), g;"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT random()"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT uuid()"
+        },
+        {
+          "file": "test_lambda_with_struct_aliases.test",
+          "sql": "SELECT i, sum(b) FROM addresses GROUP BY i HAVING sum(b) >= list_sum(list_transform([20], lambda x: {'title': x}.title + 30))"
+        },
+        {
+          "file": "test_stddev.test",
+          "sql": "select round(variance(val), 1) from stddev_test"
+        }
+      ]
+    },
+    {
       "feature": "scalar function: STATS over a non-constant expression",
       "casesUnlocked": 22,
       "files": [
@@ -868,98 +974,88 @@
       ]
     },
     {
-      "feature": "scalar function",
-      "casesUnlocked": 20,
+      "feature": "scalar function: hash",
+      "casesUnlocked": 19,
       "files": [
-        "dot_function_missing_error.test",
-        "lambda_constant_null.test",
-        "list_contains.test",
-        "list_functions_constant_child.test",
-        "mode_rewrite.test",
-        "setseed_pinned_values.test",
-        "test_lambda_with_struct_aliases.test",
-        "test_stddev.test"
+        "hash_comparison_keys.test",
+        "hash_func.test"
       ],
       "cases": [
         {
-          "file": "dot_function_missing_error.test",
-          "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)"
         },
         {
-          "file": "lambda_constant_null.test",
-          "sql": "SELECT quantile(NULL, filter(NULL, (lambda c103: 'babea54a-2261-4b0c-b14b-1d0e9b794e1a')));"
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON hash(a.v) = hash(b.v) WHERE a.v <> b.v"
         },
         {
-          "file": "list_contains.test",
-          "sql": "SELECT map_contains(map([]::INT[], []::INT[]), NULL::INT);"
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(DISTINCT v), count(DISTINCT hash(v)), count(DISTINCT hash(v, label = 'two')) FROM vals"
         },
         {
-          "file": "list_contains.test",
-          "sql": "SELECT map_contains(empty_map, needle) FROM (VALUES (map([]::INT[], []::INT[]), NULL::INT)) inputs(empty_map, needle);"
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT list(label ORDER BY label), count(*) FROM vals GROUP BY hash(v) ORDER BY ALL"
         },
         {
-          "file": "list_contains.test",
-          "sql": "SELECT map_contains(empty_map, needle) FROM (VALUES (map([]::VARCHAR[], []::INT[]), NULL::VARCHAR COLLATE NOCASE)) inputs(empty_map, needle);"
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT hash({'a': 1::TINYINT::VARIANT, 'b': 'x'}) = hash({'a': 1::BIGINT::VARIANT, 'b': 'x'}),        hash([1::TINYINT::VARIANT, NULL]) = hash([1.00::DECIMAL(5,2)::VARIANT, NULL]),        hash([1::UINTEGER::VARIANT, 2::INTEGER::VARIANT]::VARIANT[2]) = hash([1::BIGNUM::VARIANT, 2.0::DECIMAL(3,1)::VARIANT]::VARIANT[2])"
         },
         {
-          "file": "list_contains.test",
-          "sql": "SELECT map_contains(m, NULL::INT) FROM (VALUES (map([1], [1]))) t(m);"
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT hash({'a': 1::TINYINT, 'b': [2::SMALLINT]}::VARIANT) = hash({'b': [2::BIGINT], 'a': 1::INTEGER}::VARIANT),        hash({'a': 1}::VARIANT) = hash({'a': 2}::VARIANT)"
         },
         {
-          "file": "list_contains.test",
-          "sql": "SELECT map_contains(empty_map, needle) FROM (VALUES (map([]::INT[], []::INT[]), NULL::INT)) inputs(empty_map, needle);"
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT hash(1::TINYINT::VARIANT, 'x') = hash(1::BIGINT::VARIANT, 'x'), hash(0, 'x', 1::TINYINT::VARIANT) = hash(0, 'x', 1::BIGINT::VARIANT)"
         },
         {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT hash(NULL::VARIANT) = hash(NULL), hash({'a': NULL::VARIANT}) = hash({'a': NULL::INTEGER})"
         },
         {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+          "file": "hash_func.test",
+          "sql": "SELECT s, HASH(s) FROM structs"
         },
         {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cosine_similarity(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+          "file": "hash_func.test",
+          "sql": "SELECT li, HASH(li) FROM lists"
         },
         {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cross_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+          "file": "hash_func.test",
+          "sql": "SELECT lg, HASH(lg) FROM lists"
         },
         {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_negative_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+          "file": "hash_func.test",
+          "sql": "SELECT m, HASH(m) FROM maps"
         },
         {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cosine_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+          "file": "hash_func.test",
+          "sql": "SELECT r, HASH(r) FROM enums;"
         },
         {
-          "file": "mode_rewrite.test",
-          "sql": "WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v)::VARCHAR, round(entropy(v), 6)::VARCHAR FROM d;"
+          "file": "hash_func.test",
+          "sql": "SELECT HASH();"
         },
         {
-          "file": "mode_rewrite.test",
-          "sql": "WITH d(v) AS (  VALUES ('nan'::FLOAT), ('nan'::FLOAT), ('nan'::FLOAT), (1.0), (1.0) ) SELECT mode(v)::VARCHAR, round(entropy(v), 6)::VARCHAR FROM d;"
+          "file": "hash_func.test",
+          "sql": "SELECT r, HASH() FROM enums;"
         },
         {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT g, mode(v), GROUPING(g) FROM mode_rewrite WHERE g IN (1, 3) GROUP BY CUBE(g) ORDER BY GROUPING(g), g;"
+          "file": "hash_func.test",
+          "sql": "SELECT r, HASH(r, 'capacitor') FROM enums;"
         },
         {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT random()"
+          "file": "hash_func.test",
+          "sql": "SELECT r, HASH('2022-02-12'::DATE, r) FROM enums;"
         },
         {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT uuid()"
+          "file": "hash_func.test",
+          "sql": "SELECT r, HASH(r, r) FROM enums;"
         },
         {
-          "file": "test_lambda_with_struct_aliases.test",
-          "sql": "SELECT i, sum(b) FROM addresses GROUP BY i HAVING sum(b) >= list_sum(list_transform([20], lambda x: {'title': x}.title + 30))"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select round(variance(val), 1) from stddev_test"
+          "file": "hash_func.test",
+          "sql": "SELECT k, HASH(k) FROM issue2498"
         }
       ]
     },
@@ -1087,64 +1183,6 @@
       ]
     },
     {
-      "feature": "scalar function: hash",
-      "casesUnlocked": 12,
-      "files": [
-        "hash_comparison_keys.test",
-        "hash_func.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON hash(a.v) = hash(b.v) WHERE a.v <> b.v"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(DISTINCT v), count(DISTINCT hash(v)), count(DISTINCT hash(v, label = 'two')) FROM vals"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT list(label ORDER BY label), count(*) FROM vals GROUP BY hash(v) ORDER BY ALL"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash({'a': 1::TINYINT::VARIANT, 'b': 'x'}) = hash({'a': 1::BIGINT::VARIANT, 'b': 'x'}),        hash([1::TINYINT::VARIANT, NULL]) = hash([1.00::DECIMAL(5,2)::VARIANT, NULL]),        hash([1::UINTEGER::VARIANT, 2::INTEGER::VARIANT]::VARIANT[2]) = hash([1::BIGNUM::VARIANT, 2.0::DECIMAL(3,1)::VARIANT]::VARIANT[2])"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash({'a': 1::TINYINT, 'b': [2::SMALLINT]}::VARIANT) = hash({'b': [2::BIGINT], 'a': 1::INTEGER}::VARIANT),        hash({'a': 1}::VARIANT) = hash({'a': 2}::VARIANT)"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash(1::TINYINT::VARIANT, 'x') = hash(1::BIGINT::VARIANT, 'x'), hash(0, 'x', 1::TINYINT::VARIANT) = hash(0, 'x', 1::BIGINT::VARIANT)"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash(NULL::VARIANT) = hash(NULL), hash({'a': NULL::VARIANT}) = hash({'a': NULL::INTEGER})"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT s, HASH(s) FROM structs"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT li, HASH(li) FROM lists"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT lg, HASH(lg) FROM lists"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT m, HASH(m) FROM maps"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: trunc over a floating value",
       "casesUnlocked": 8,
       "files": [
@@ -1263,6 +1301,48 @@
       ]
     },
     {
+      "feature": "parse: expected )",
+      "casesUnlocked": 7,
+      "files": [
+        "hash_func.test",
+        "mode_rewrite_memory.test",
+        "setseed_pinned_values.test",
+        "string_to_struct_cast.test",
+        "test_insert.test",
+        "top_n_issue_21623.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_func.test",
+          "sql": "select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)"
+        },
+        {
+          "file": "mode_rewrite_memory.test",
+          "sql": "SELECT mode(i ORDER BY i DESC) = 999999, entropy(i ORDER BY i DESC) > 19 FROM range(1000000) t(i);"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
+        },
+        {
+          "file": "string_to_struct_cast.test",
+          "sql": "INSERT INTO tbl1 (VALUES ('{a:1, b:3}'));"
+        },
+        {
+          "file": "test_insert.test",
+          "sql": "CREATE TABLE IF NOT EXISTS presentations(presentation_date Date NOT NULL UNIQUE, author VARCHAR NOT NULL, title VARCHAR NOT NULL, bio VARCHAR, abstract VARCHAR, zoom_link VARCHAR);"
+        },
+        {
+          "file": "top_n_issue_21623.test",
+          "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
+        }
+      ]
+    },
+    {
       "feature": "statement: EXPLAIN",
       "casesUnlocked": 7,
       "files": [
@@ -1301,86 +1381,6 @@
         {
           "file": "transitive_filter_bounds.test",
           "sql": "EXPLAIN SELECT * FROM single_scan, range(1) u(j) WHERE i0 >= 5 AND i1 >= i0 AND i2 >= i1 AND i3 >= i2 AND i4 >= i3  AND i5 >= i4 AND i6 >= i5 AND i7 >= i6 AND i0 >= j;"
-        }
-      ]
-    },
-    {
-      "feature": "statement: UPDATE",
-      "casesUnlocked": 7,
-      "files": [
-        "expression_tree_depth.test",
-        "list_select_empty_child.test",
-        "list_update_with_many_matches.test",
-        "test_insert.test",
-        "test_interval_ops.test",
-        "test_row_id.test"
-      ],
-      "cases": [
-        {
-          "file": "expression_tree_depth.test",
-          "sql": "UPDATE idx_t SET x = abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(x))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))"
-        },
-        {
-          "file": "list_select_empty_child.test",
-          "sql": "UPDATE w SET c2 = list_select(list_distinct(c2), [1, 1]);"
-        },
-        {
-          "file": "list_update_with_many_matches.test",
-          "sql": "update lists set i=[5,6,7] from lists l2 where lists.id=1;"
-        },
-        {
-          "file": "test_insert.test",
-          "sql": "UPDATE i2 SET i=NULL"
-        },
-        {
-          "file": "test_interval_ops.test",
-          "sql": "UPDATE interval SET t=INTERVAL '1' MONTH WHERE t=INTERVAL '20' DAY;"
-        },
-        {
-          "file": "test_row_id.test",
-          "sql": "UPDATE a SET rowid=5"
-        },
-        {
-          "file": "test_row_id.test",
-          "sql": "UPDATE b SET rowid=5"
-        }
-      ]
-    },
-    {
-      "feature": "CREATE TYPE (ENUM and other user-defined types)",
-      "casesUnlocked": 6,
-      "files": [
-        "cast_error_logical_types.test",
-        "hash_func.test",
-        "list_unique.test",
-        "list_where.test",
-        "list_zip.test",
-        "type_constructors.test"
-      ],
-      "cases": [
-        {
-          "file": "cast_error_logical_types.test",
-          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy');"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "CREATE TYPE resistor AS ENUM (  'black',  'brown',  'red',  'orange',  'yellow',  'green',  'blue',  'violet',  'grey',  'white' );"
-        },
-        {
-          "file": "list_unique.test",
-          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
-        },
-        {
-          "file": "list_where.test",
-          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')"
-        },
-        {
-          "file": "type_constructors.test",
-          "sql": "CREATE TYPE no_modifiers AS INTEGER;"
         }
       ]
     },
@@ -1447,36 +1447,6 @@
       ]
     },
     {
-      "feature": "IS DISTINCT FROM between different types",
-      "casesUnlocked": 5,
-      "files": [
-        "list_distinct.test",
-        "test_comparison_function_call_types.test"
-      ],
-      "cases": [
-        {
-          "file": "list_distinct.test",
-          "sql": "SELECT [] IS NOT DISTINCT FROM [1, 2]"
-        },
-        {
-          "file": "list_distinct.test",
-          "sql": "SELECT [] IS DISTINCT FROM [1, 2]"
-        },
-        {
-          "file": "list_distinct.test",
-          "sql": "select CASE WHEN a < 4 THEN [a,a+1,a+2] ELSE NULL END IS NOT DISTINCT FROM [1,2,3] from range(5) tbl(a);"
-        },
-        {
-          "file": "list_distinct.test",
-          "sql": "select CASE WHEN a < 4 THEN [a,a+1,a+2] ELSE NULL END IS DISTINCT FROM [1,2,3] from range(5) tbl(a);"
-        },
-        {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT \"IS DISTINCT FROM\"([1], 1)"
-        }
-      ]
-    },
-    {
       "feature": "mode with tied counts",
       "casesUnlocked": 5,
       "files": [
@@ -1502,38 +1472,6 @@
         {
           "file": "mode_rewrite.test",
           "sql": "SELECT g, mode(v) AS m FROM mode_rewrite GROUP BY g HAVING mode(v) = 'a' ORDER BY mode(v);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected )",
-      "casesUnlocked": 5,
-      "files": [
-        "mode_rewrite_memory.test",
-        "setseed_pinned_values.test",
-        "string_to_struct_cast.test",
-        "top_n_issue_21623.test"
-      ],
-      "cases": [
-        {
-          "file": "mode_rewrite_memory.test",
-          "sql": "SELECT mode(i ORDER BY i DESC) = 999999, entropy(i ORDER BY i DESC) > 19 FROM range(1000000) t(i);"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
-        },
-        {
-          "file": "string_to_struct_cast.test",
-          "sql": "INSERT INTO tbl1 (VALUES ('{a:1, b:3}'));"
-        },
-        {
-          "file": "top_n_issue_21623.test",
-          "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
         }
       ]
     },
@@ -1568,6 +1506,37 @@
       ]
     },
     {
+      "feature": "scalar function: list functions",
+      "casesUnlocked": 5,
+      "files": [
+        "list_value_nested_lists.test",
+        "list_value_structs.test",
+        "list_where.test"
+      ],
+      "cases": [
+        {
+          "file": "list_value_nested_lists.test",
+          "sql": "SELECT LIST_VALUE([1, 1], ['a', 'a'], [ROW(2, 2), ROW(3, 3)]);"
+        },
+        {
+          "file": "list_value_structs.test",
+          "sql": "SELECT list_value({'a': 1, 'b': 'a'}, {'a': 2, 'b': 'b'}, {'a': NULL, 'b': 'c'});"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT list_where([1,2,3]::INT[3], [true, false, true]::BOOLEAN[3]);"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT LIST_WHERE(ARRAY_VALUE('1', NULL), [TRUE, TRUE, TRUE]);"
+        },
+        {
+          "file": "list_where.test",
+          "sql": "SELECT LIST_WHERE(ARRAY_VALUE('1', NULL), [TRUE, TRUE, FALSE]);"
+        }
+      ]
+    },
+    {
       "feature": "scalar function: nextafter over two integers",
       "casesUnlocked": 5,
       "files": [
@@ -1593,39 +1562,6 @@
         {
           "file": "test_nextafter.test",
           "sql": "select nextafter(nextafter(99.0::DOUBLE, 100.0::DOUBLE),0::DOUBLE)  = 99"
-        }
-      ]
-    },
-    {
-      "feature": "statement: DELETE",
-      "casesUnlocked": 5,
-      "files": [
-        "expression_tree_depth.test",
-        "list_test_many_deletes.test",
-        "lttb.test",
-        "regex_replace.test",
-        "test_decimal_ops.test"
-      ],
-      "cases": [
-        {
-          "file": "expression_tree_depth.test",
-          "sql": "DELETE FROM idx_t WHERE abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(x)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) > 0"
-        },
-        {
-          "file": "list_test_many_deletes.test",
-          "sql": "DELETE FROM lists WHERE i[1] <= 9995"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "DELETE FROM lttb_states;"
-        },
-        {
-          "file": "regex_replace.test",
-          "sql": "DELETE FROM t_repl_invalid;"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "DELETE FROM decimals WHERE d <> d::DECIMAL(9,1)"
         }
       ]
     },
@@ -1786,33 +1722,6 @@
         {
           "file": "tpcds_q59_topn.test",
           "sql": "COPY final FROM '{DATA_DIR}/csv/tpcds_59.csv' (FORMAT CSV, DELIMITER '|', HEADER);"
-        }
-      ]
-    },
-    {
-      "feature": "statement: FROM-first query",
-      "casesUnlocked": 4,
-      "files": [
-        "flatten.test",
-        "limit_percent_view.test",
-        "test_hugeint_conversion.test"
-      ],
-      "cases": [
-        {
-          "file": "flatten.test",
-          "sql": "FROM nested_lists"
-        },
-        {
-          "file": "limit_percent_view.test",
-          "sql": "FROM test_view"
-        },
-        {
-          "file": "limit_percent_view.test",
-          "sql": "FROM test_view2"
-        },
-        {
-          "file": "test_hugeint_conversion.test",
-          "sql": "FROM query('SELECT typeof(1' || repeat('0', 274) || '), typeof(1' || repeat('0', 294) || '), typeof(2' || repeat('0', 294) || '), (1' || repeat('0', 274) || ') = 1e274')"
         }
       ]
     },
@@ -2117,24 +2026,6 @@
       ]
     },
     {
-      "feature": "scalar function: list functions",
-      "casesUnlocked": 2,
-      "files": [
-        "list_value_nested_lists.test",
-        "list_value_structs.test"
-      ],
-      "cases": [
-        {
-          "file": "list_value_nested_lists.test",
-          "sql": "SELECT LIST_VALUE([1, 1], ['a', 'a'], [ROW(2, 2), ROW(3, 3)]);"
-        },
-        {
-          "file": "list_value_structs.test",
-          "sql": "SELECT list_value({'a': 1, 'b': 'a'}, {'a': 2, 'b': 'b'}, {'a': NULL, 'b': 'c'});"
-        }
-      ]
-    },
-    {
       "feature": "SET default_collation",
       "casesUnlocked": 2,
       "files": [
@@ -2307,6 +2198,19 @@
       ]
     },
     {
+      "feature": "CAST to or from LIST",
+      "casesUnlocked": 1,
+      "files": [
+        "lttb.test"
+      ],
+      "cases": [
+        {
+          "file": "lttb.test",
+          "sql": "INSERT INTO lttb_states VALUES ([{'x':0.0,'y':0.0}, NULL, NULL, {'x':3.0,'y':3.0}, {'x':4.0,'y':4.0},                                  {'x':5.0,'y':5.0}, {'x':6.0,'y':6.0}, {'x':7.0,'y':7.0}, {'x':8.0,'y':8.0},                                  {'x':9.0,'y':9.0}]);"
+        }
+      ]
+    },
+    {
       "feature": "CAST to or from TUPLE",
       "casesUnlocked": 1,
       "files": [
@@ -2381,6 +2285,19 @@
         {
           "file": "mode_rewrite.test",
           "sql": "CREATE SEQUENCE mode_rewrite_seq START 1;"
+        }
+      ]
+    },
+    {
+      "feature": "CREATE TYPE ... AS <non-ENUM> (user-defined alias types)",
+      "casesUnlocked": 1,
+      "files": [
+        "type_constructors.test"
+      ],
+      "cases": [
+        {
+          "file": "type_constructors.test",
+          "sql": "CREATE TYPE no_modifiers AS INTEGER;"
         }
       ]
     },
@@ -2541,19 +2458,6 @@
       ]
     },
     {
-      "feature": "parse: unknown type name 'ENUM'",
-      "casesUnlocked": 1,
-      "files": [
-        "test_comparison_function_call_types.test"
-      ],
-      "cases": [
-        {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT \"=\"('a' COLLATE nocase, 'A'), \"=\"(x, 'b') FROM (SELECT 'b'::ENUM('a','b') x)"
-        }
-      ]
-    },
-    {
       "feature": "parse: unknown type name 'main'",
       "casesUnlocked": 1,
       "files": [
@@ -2654,6 +2558,19 @@
         {
           "file": "null_constant_return_type.test",
           "sql": "SELECT data_type FROM duckdb_columns() WHERE table_name = 'v'"
+        }
+      ]
+    },
+    {
+      "feature": "table function in FROM: query()",
+      "casesUnlocked": 1,
+      "files": [
+        "test_hugeint_conversion.test"
+      ],
+      "cases": [
+        {
+          "file": "test_hugeint_conversion.test",
+          "sql": "FROM query('SELECT typeof(1' || repeat('0', 274) || '), typeof(1' || repeat('0', 294) || '), typeof(2' || repeat('0', 294) || '), (1' || repeat('0', 274) || ') = 1e274')"
         }
       ]
     },

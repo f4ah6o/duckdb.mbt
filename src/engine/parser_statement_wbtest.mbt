@@ -27,15 +27,17 @@ test "statement forms this engine does not implement are refused by name" {
       ("BEGIN TRANSACTION", "statement: BEGIN/COMMIT/ROLLBACK"),
       ("COMMIT", "statement: BEGIN/COMMIT/ROLLBACK"),
       ("ROLLBACK", "statement: BEGIN/COMMIT/ROLLBACK"),
-      ("UPDATE w SET c = 1", "statement: UPDATE"),
-      ("DELETE FROM w WHERE c = 1", "statement: DELETE"),
+      // UPDATE, DELETE and FROM-first queries are implemented now. Their old entries are moved
+      // to other still-refused statement forms so the by-name property keeps the same coverage.
+      ("SHOW TABLES", "statement: SHOW"),
+      ("VACUUM", "statement: VACUUM"),
       ("COPY (SELECT 1) TO 'x.csv'", "statement: COPY"),
       ("ATTACH 'x.duckdb' AS other", "statement: ATTACH/DETACH"),
       ("EXPLAIN SELECT 1", "statement: EXPLAIN"),
       ("CHECKPOINT", "statement: CHECKPOINT"),
       ("ALTER TABLE t ADD COLUMN c INTEGER", "statement: ALTER TABLE"),
       ("DESCRIBE SELECT 1", "statement: DESCRIBE"),
-      ("FROM t", "statement: FROM-first query"),
+      ("USE other", "statement: USE"),
     ] {
     let (sql, feature) = pair
     inspect(statement_refusal_feature(db, sql), content=feature)
@@ -359,8 +361,7 @@ test "every new refusal is NotSupported rather than a parse error" {
   let db = Database::new()
   for
     sql in [
-      "PRAGMA default_collation='nocase'", "UPDATE t SET a = 1", "DELETE FROM t",
-      "BEGIN", "SELECT 1; SELECT 2",
+      "PRAGMA default_collation='nocase'", "SHOW TABLES", "VACUUM", "BEGIN", "SELECT 1; SELECT 2",
       // The recursion itself is implemented now; a recursive body with no UNION shape is the
       // same position with a fixpoint rule this executor still does not have, so the property
       // this test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
@@ -370,12 +371,36 @@ test "every new refusal is NotSupported rather than a parse error" {
       // same position with a row rule this engine still does not produce, so the property this
       // test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
        "SELECT * FROM a SEMI JOIN b ON a.x = b.x", "SELECT list_distinct([1]).list_sort()",
-      "SELECT INTERVAL '1 day' * 2.5", "FROM (SELECT 1)",
+      "SELECT INTERVAL '1 day' * 2.5", "USE db",
     ] {
     let category = match db.execute(sql) {
       Ok(_) => "ok"
       Err(error) => error.category().name()
     }
     inspect(category, content="not_supported")
+  }
+}
+
+///|
+/// A FROM-first query is the same SELECT with its source written before the projection. The
+/// clause ORDER is the measured one: the WHERE belongs after the select list, so the FROM-first
+/// spelling `FROM t WHERE p SELECT x` is the parser error the oracle reports.
+test "from-first queries are selects with the source written first" {
+  let db = Database::new()
+  inspect(
+    text_of(run(db, "from range(3) t(a) select a order by a desc")),
+    content="2 ; 1 ; 0",
+  )
+  // The SELECT list is optional: `FROM t` is `SELECT * FROM t`.
+  inspect(text_of(run(db, "from range(2) t(a)")), content="0 ; 1")
+  ignore(run(db, "create table f (a integer, b varchar)"))
+  ignore(run(db, "insert into f values (1, 'x'), (2, 'y')"))
+  inspect(text_of(run(db, "from f select b where a > 1")), content="y")
+  // A parenthesised query is a FROM source here too.
+  inspect(text_of(run(db, "from (select 1 as x) select x")), content="1")
+  // The clauses keep their ordinary order: a WHERE before SELECT is not FROM-first syntax.
+  match db.execute("from f where a > 0 select a") {
+    Ok(_) => fail("a WHERE before SELECT is not a FROM-first query")
+    Err(error) => inspect(error.category() is Parser, content="true")
   }
 }

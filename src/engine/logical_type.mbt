@@ -185,6 +185,13 @@ pub(all) enum LogicalType {
     arg~ : LogicalType,
     result~ : LogicalType,
   )
+  /// SQL ENUM: a user-defined type whose values are drawn from a fixed, ORDERED label list.
+  ///
+  /// The LABEL ORDER is part of the type, not a rendering detail: DuckDB compares and sorts two
+  /// enum values by their label's INDEX, so `ENUM('sad','ok','happy')` orders sad < ok < happy
+  /// even though the labels are not in lexical order. Storing the labels as VARCHAR would sort
+  /// them wrongly, which is why the type carries the list and the value carries the index.
+  Enum(labels~ : Array[String])
   /// The type of the untyped NULL literal.
   Null
   /// A type the binder could not determine yet.
@@ -269,6 +276,14 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
     // DuckDB spells the dynamically typed value's type VARIANT, whatever it holds: typeof of a
     // VARIANT is VARIANT at every level of field extraction.
     Variant => "VARIANT"
+    // DuckDB spells an enum with its labels in declaration order, each single-quoted:
+    // typeof('sad'::mood) is ENUM('sad', 'ok', 'happy'). The index order is the printed order.
+    Enum(labels~) =>
+      "ENUM(" +
+      labels
+      .map(fn(label) { "'" + label.replace_all(old="'", new="''") + "'" })
+      .join(", ") +
+      ")"
     Null => "NULL"
     Unknown => "UNKNOWN"
   }

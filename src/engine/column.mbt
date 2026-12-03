@@ -151,6 +151,8 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
     Variant => ColumnData::Variant(Array::make(length, Scalar::Null))
     AggregateState(..) =>
       ColumnData::AggregateState(Array::make(length, Scalar::Null))
+    // An ENUM is stored as its label INDEX in Int32; the labels live in the logical type.
+    Enum(_) => ColumnData::Int32(FixedArray::make(length, 0))
     Null => ColumnData::Bool(FixedArray::make(length, false))
     Unknown => ColumnData::Bool(FixedArray::make(length, false))
   }
@@ -257,6 +259,9 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
         Int32(a) =>
           match self.logical_type {
             Date => Scalar::Date(a[self.offset + row])
+            // An ENUM's Int32 is the label index, and the labels come from the COLUMN TYPE so a
+            // value cannot disagree with its declared label list.
+            Enum(labels~) => Scalar::Enum(labels~, index=a[self.offset + row])
             _ => Scalar::Int(a[self.offset + row].to_int64())
           }
         Int64(a) =>
