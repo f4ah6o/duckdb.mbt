@@ -193,7 +193,12 @@ pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
 fn contains_unnest(expr : Expr) -> Bool {
   match expr {
     Unnest(_) => true
-    Call(args~, ..) => args.iter().any(fn(a) { contains_unnest(a) })
+    Call(args~, named~, ..) =>
+      args.iter().any(fn(a) { contains_unnest(a) }) ||
+      named.iter().any(fn(entry) {
+        let (_, value) = entry
+        contains_unnest(value)
+      })
     Case(conditions~, results~, else_~) => {
       let in_else = match else_ {
         Some(value) => contains_unnest(value)
@@ -1484,8 +1489,15 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
         other=expr_without_qualifiers(other),
         negated~,
       )
-    Call(name~, args~) =>
-      Call(name~, args=args.map(fn(arg) { expr_without_qualifiers(arg) }))
+    Call(name~, args~, named~) =>
+      Call(
+        name~,
+        args=args.map(fn(arg) { expr_without_qualifiers(arg) }),
+        named=named.map(fn(entry) {
+          let (field_name, value) = entry
+          (field_name, expr_without_qualifiers(value))
+        }),
+      )
     Case(conditions~, results~, else_~) =>
       Case(
         conditions=conditions.map(fn(condition) {
@@ -1510,7 +1522,12 @@ fn expr_without_qualifiers(expr : Expr) -> Expr {
       )
     FieldAccess(expr~, field~) =>
       FieldAccess(expr=expr_without_qualifiers(expr), field~)
-    Unnest(operand~) => Unnest(operand=expr_without_qualifiers(operand))
+    Unnest(operand~, recursive~, max_depth~) =>
+      Unnest(
+        operand=expr_without_qualifiers(operand),
+        recursive~,
+        max_depth~,
+      )
     Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
       Aggregate(
         func~,
@@ -1597,8 +1614,12 @@ fn expr_mentions_column(expr : Expr, name : String) -> Bool {
     IsNull(expr~, ..) => expr_mentions_column(expr, name)
     IsDistinct(expr~, other~, ..) =>
       expr_mentions_column(expr, name) || expr_mentions_column(other, name)
-    Call(args~, ..) =>
-      args.iter().any(fn(arg) { expr_mentions_column(arg, name) })
+    Call(args~, named~, ..) =>
+      args.iter().any(fn(arg) { expr_mentions_column(arg, name) }) ||
+      named.iter().any(fn(entry) {
+        let (_, value) = entry
+        expr_mentions_column(value, name)
+      })
     Case(conditions~, results~, else_~) => {
       let in_else = match else_ {
         Some(value) => expr_mentions_column(value, name)
@@ -1618,7 +1639,7 @@ fn expr_mentions_column(expr : Expr, name : String) -> Bool {
         expr_mentions_column(value, name)
       })
     FieldAccess(expr~, ..) => expr_mentions_column(expr, name)
-    Unnest(operand~) => expr_mentions_column(operand, name)
+    Unnest(operand~, ..) => expr_mentions_column(operand, name)
     Aggregate(arg~, extra~, order_by~, ..) => {
       let in_arg = match arg {
         Some(value) => expr_mentions_column(value, name)
@@ -1693,10 +1714,14 @@ fn substitute_select_aliases(
         other=substitute_select_aliases(other, aliases),
         negated~,
       )
-    Call(name~, args~) =>
+    Call(name~, args~, named~) =>
       Call(
         name~,
         args=args.map(fn(arg) { substitute_select_aliases(arg, aliases) }),
+        named=named.map(fn(entry) {
+          let (field_name, value) = entry
+          (field_name, substitute_select_aliases(value, aliases))
+        }),
       )
     Case(conditions~, results~, else_~) =>
       Case(
@@ -1726,8 +1751,12 @@ fn substitute_select_aliases(
       )
     FieldAccess(expr~, field~) =>
       FieldAccess(expr=substitute_select_aliases(expr, aliases), field~)
-    Unnest(operand~) =>
-      Unnest(operand=substitute_select_aliases(operand, aliases))
+    Unnest(operand~, recursive~, max_depth~) =>
+      Unnest(
+        operand=substitute_select_aliases(operand, aliases),
+        recursive~,
+        max_depth~,
+      )
     Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
       Aggregate(
         func~,

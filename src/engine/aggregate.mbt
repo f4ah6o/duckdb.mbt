@@ -3,7 +3,12 @@
 pub fn contains_aggregate(expr : Expr) -> Bool {
   match expr {
     Aggregate(..) => true
-    Call(args~, ..) => args.iter().any(fn(a) { contains_aggregate(a) })
+    Call(args~, named~, ..) =>
+      args.iter().any(fn(a) { contains_aggregate(a) }) ||
+      named.iter().any(fn(entry) {
+        let (_, value) = entry
+        contains_aggregate(value)
+      })
     Case(conditions~, results~, else_~) => {
       let in_else = match else_ {
         Some(value) => contains_aggregate(value)
@@ -30,7 +35,7 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
         contains_aggregate(value)
       })
     FieldAccess(expr~, ..) => contains_aggregate(expr)
-    Unnest(operand~) => contains_aggregate(operand)
+    Unnest(operand~, ..) => contains_aggregate(operand)
     // A window call is not an aggregate: it does not collapse the relation into groups, and the
     // planner lifts it into its own operator before this question is asked. An aggregate inside
     // a window's argument is refused at parse time, so there is nothing to find here.
@@ -1891,8 +1896,15 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
         other=lift_aggregates(other, found),
         negated~,
       )
-    Call(name~, args~) =>
-      Call(name~, args=args.map(fn(a) { lift_aggregates(a, found) }))
+    Call(name~, args~, named~) =>
+      Call(
+        name~,
+        args=args.map(fn(a) { lift_aggregates(a, found) }),
+        named=named.map(fn(entry) {
+          let (field_name, field_value) = entry
+          (field_name, lift_aggregates(field_value, found))
+        }),
+      )
     Case(conditions~, results~, else_~) => {
       let lifted_else = match else_ {
         Some(value) => Some(lift_aggregates(value, found))
@@ -1915,7 +1927,12 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
       )
     FieldAccess(expr~, field~) =>
       FieldAccess(expr=lift_aggregates(expr, found), field~)
-    Unnest(operand~) => Unnest(operand=lift_aggregates(operand, found))
+    Unnest(operand~, recursive~, max_depth~) =>
+      Unnest(
+        operand=lift_aggregates(operand, found),
+        recursive~,
+        max_depth~,
+      )
     // A window call is lifted by the planner, not here. Leaving the node in place means the
     // grouped path binds it and `bind_expr` refuses it by name, instead of this pass silently
     // rewriting it into a column reference the aggregate could not produce.

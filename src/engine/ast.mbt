@@ -380,7 +380,16 @@ pub(all) enum Expr {
   IsDistinct(expr~ : Expr, other~ : Expr, negated~ : Bool)
   /// A scalar function call. Names are resolved by the binder, so an unknown one is an explicit
   /// error rather than a column reference with a stray parenthesis.
-  Call(name~ : String, args~ : Array[Expr])
+  ///
+  /// `named` carries DuckDB's `f(name := value)` arguments in written order. They are kept
+  /// beside the positional arguments rather than appended to them because the two have different
+  /// rules: a positional argument may not follow a named one, and a function binds a named one by
+  /// its PARAMETER name, not by position.
+  Call(
+    name~ : String,
+    args~ : Array[Expr],
+    named~ : Array[(String, Expr)],
+  )
   /// `unnest(list)`: a set-returning function that expands a LIST into rows.
   ///
   /// It is its own node rather than a scalar `Call` because it changes the SHAPE of the result,
@@ -388,7 +397,12 @@ pub(all) enum Expr {
   /// returns one value per input row cannot express that, and pretending it can would be a
   /// plausible wrong answer. It is valid only as a top-level select-list item; anywhere else the
   /// binder refuses it by name, which is what DuckDB does too ("UNNEST not supported here").
-  Unnest(operand~ : Expr)
+  ///
+  /// `recursive` and `max_depth` are the two named arguments DuckDB's UNNEST takes. They are
+  /// resolved by the parser, which evaluates the literal they are written with: both must be
+  /// constants, so there is no per-row value to bind. A non-literal argument is refused by name
+  /// there rather than approximated here.
+  Unnest(operand~ : Expr, recursive~ : Bool, max_depth~ : Int32)
   /// `CASE WHEN cond THEN result ... [ELSE expr] END`, searched form.
   Case(conditions~ : Array[Expr], results~ : Array[Expr], else_~ : Expr?)
   /// `[a, b, c]`: a LIST literal.

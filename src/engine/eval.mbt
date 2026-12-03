@@ -975,10 +975,10 @@ pub fn infer_expr_type(
               other.sql_name(),
           )
       }
-    Call(name~, args~) =>
+    Call(name~, args~, ..) =>
       scalar_type_for_call(name, args.map(arg => expr_scalar_arg(rel, arg)))
     // `unnest` produces its list's element type, which is the type of one expanded row.
-    Unnest(operand~) => unnest_element_type(infer_expr_type(rel, operand))
+    Unnest(operand~, ..) => unnest_element_type(infer_expr_type(rel, operand))
     // A resolved sequence call is BIGINT, like DuckDB's `nextval` and `currval`.
     SequenceCall(..) => BigInt
     Column(name~, ..) =>

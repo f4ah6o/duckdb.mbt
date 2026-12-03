@@ -71,7 +71,7 @@ fn is_sequence_function(lower : String) -> Bool {
 /// here -- where a `Database` is in hand -- leaves the evaluator one object to advance.
 fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
   match expr {
-    Call(name~, args~) => {
+    Call(name~, args~, named~) => {
       let lower = name.to_lower()
       if is_sequence_function(lower) {
         return resolve_sequence_call(db, name, lower, args)
@@ -80,7 +80,12 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
       for arg in args {
         resolved.push(resolve_sequence_expr(db, arg))
       }
-      Call(name~, args=resolved)
+      let resolved_named : Array[(String, Expr)] = []
+      for entry in named {
+        let (field_name, value) = entry
+        resolved_named.push((field_name, resolve_sequence_expr(db, value)))
+      }
+      Call(name~, args=resolved, named=resolved_named)
     }
     Unary(op~, operand~) =>
       Unary(op~, operand=resolve_sequence_expr(db, operand))
@@ -116,7 +121,8 @@ fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
     }
     FieldAccess(expr~, field~) =>
       FieldAccess(expr=resolve_sequence_expr(db, expr), field~)
-    Unnest(operand~) => Unnest(operand=resolve_sequence_expr(db, operand))
+    Unnest(operand~, recursive~, max_depth~) =>
+      Unnest(operand=resolve_sequence_expr(db, operand), recursive~, max_depth~)
     // A window call holds expressions that are evaluated per input row (`arg`, `filter`) and a
     // list of ordering keys, so a sequence inside any of them resolves exactly as it would in a
     // projection. Leaving the node unresolved would turn a resolvable `nextval` into an unknown

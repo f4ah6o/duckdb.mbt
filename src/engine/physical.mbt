@@ -187,43 +187,90 @@ fn execute_physical_unnest(
   let types : Array[LogicalType] = []
   let columns : Array[Column] = []
   let expands : Array[Bool] = []
+  let depths : Array[Int32] = []
   for item in items {
     names.push(item.name)
     types.push(item.bound.bound_type())
     match item.bound {
-      BUnnest(operand, _) => {
+      BUnnest(operand, depth, _) => {
         columns.push(eval_bound(rel, operand))
         expands.push(true)
+        depths.push(depth)
       }
       other => {
         columns.push(eval_bound(rel, other))
         expands.push(false)
+        depths.push(1)
       }
+    }
+  }
+  // At most one recursive UNNEST is supported per select list. Two recursive expansions would
+  // interleave two independent leaf trees, and no measured query does that; refusing by name
+  // beats inventing a nesting order.
+  let mut deep : Int32 = -1
+  for c = 0; c < width; c = c + 1 {
+    if expands[c] && depths[c] > 1 {
+      if deep >= 0 {
+        raise EngineError::NotSupported(
+          feature="more than one recursive UNNEST in one select list",
+          detail="two recursive expansions would need a nesting order for their leaf groups; this engine expands one recursive UNNEST per projection",
+        )
+      }
+      deep = c
     }
   }
   let source_of : Array[Int32] = []
   let offset_in_row : Array[Int32] = []
+  // For a recursive expansion, the leaf value this output row takes from the deep item's group;
+  // unused otherwise.
+  let deep_value_of : Array[Scalar] = []
   let mut expanded = 0
   for r = 0; r < rel.row_count; r = r + 1 {
-    let mut count = 0
-    for c = 0; c < width; c = c + 1 {
-      if expands[c] {
-        let length = unnest_row_length(columns[c].value_at(r))
-        if length > count {
-          count = length
+    if deep >= 0 {
+      let groups = unnest_leaf_groups(columns[deep].value_at(r), depths[deep])
+      for group in groups {
+        let mut count = group.length()
+        for c = 0; c < width; c = c + 1 {
+          if expands[c] && c != deep {
+            let length = unnest_row_length(columns[c].value_at(r))
+            if length > count {
+              count = length
+            }
+          }
+        }
+        for j = 0; j < count; j = j + 1 {
+          source_of.push(r)
+          offset_in_row.push(j)
+          deep_value_of.push(
+            if j < group.length() { group[j.to_int()] } else { Scalar::Null },
+          )
+        }
+        expanded = expanded + count
+      }
+    } else {
+      let mut count = 0
+      for c = 0; c < width; c = c + 1 {
+        if expands[c] {
+          let length = unnest_row_length(columns[c].value_at(r))
+          if length > count {
+            count = length
+          }
         }
       }
+      for j = 0; j < count; j = j + 1 {
+        source_of.push(r)
+        offset_in_row.push(j)
+        deep_value_of.push(Scalar::Null)
+      }
+      expanded = expanded + count
     }
-    for j = 0; j < count; j = j + 1 {
-      source_of.push(r)
-      offset_in_row.push(j)
-    }
-    expanded = expanded + count
   }
   let out_columns : Array[Column] = []
   for c = 0; c < width; c = c + 1 {
     if !expands[c] {
       out_columns.push(columns[c].gather(source_of))
+    } else if c == deep {
+      out_columns.push(column_from_scalars(types[c], deep_value_of))
     } else {
       let values : Array[Scalar] = []
       for i = 0; i < expanded; i = i + 1 {

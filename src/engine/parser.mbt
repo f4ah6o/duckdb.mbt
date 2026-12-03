@@ -1666,7 +1666,7 @@ fn parse_like_operator(
   if allow_escape && keyword != "glob" && p.eat_keyword("escape") {
     args.push(parse_concat(p))
   }
-  let call = Call(name~, args~)
+  let call = Call(name~, args~, named=[])
   if negated {
     Unary(op=Not, operand=call)
   } else {
@@ -1684,7 +1684,7 @@ fn parse_similar_to(p : Parser, left : Expr, negated : Bool) -> Expr {
   ignore(p.bump())
   p.expect_keyword("to")
   let pattern = parse_concat(p)
-  let call = Call(name="regexp_full_match", args=[left, pattern])
+  let call = Call(name="regexp_full_match", args=[left, pattern], named=[])
   let expr = if negated { Unary(op=Not, operand=call) } else { call }
   parse_is_tail(p, expr)
 }
@@ -1724,7 +1724,7 @@ fn parse_regex_match(p : Parser, left : Expr) -> Expr {
         logical_type=LogicalType::Boolean,
       ),
       Literal(value=Scalar::Bool(negated), logical_type=LogicalType::Boolean),
-    ])
+    ], named=[])
   } else {
     let pattern = parse_concat(p)
     let name = if p.regex_full { "regexp_full_match" } else { "regexp_matches" }
@@ -1734,7 +1734,7 @@ fn parse_regex_match(p : Parser, left : Expr) -> Expr {
         Literal(value=Scalar::String("i"), logical_type=LogicalType::Varchar),
       )
     }
-    let call = Call(name~, args~)
+    let call = Call(name~, args~, named=[])
     if negated {
       Unary(op=Not, operand=call)
     } else {
@@ -1972,7 +1972,7 @@ fn parse_map_literal(p : Parser) -> Expr {
     }
   }
   p.expect_kind(RBrace, "}")
-  Call(name="map literal", args~)
+  Call(name="map literal", args~, named=[])
 }
 
 ///|
@@ -2073,7 +2073,7 @@ fn parse_subscript(p : Parser, base : Expr) -> Expr {
       // A single subscript. `base[index]` is `array_extract(base, index)`, including its
       // out-of-range answer (the empty string for VARCHAR, NULL for a LIST).
       return match begin {
-        Some(index) => Call(name="array_extract", args=[base, index])
+        Some(index) => Call(name="array_extract", args=[base, index], named=[])
         None => base
       }
     }
@@ -2104,8 +2104,9 @@ fn parse_subscript(p : Parser, base : Expr) -> Expr {
     None => Literal(value=Scalar::Int(1L), logical_type=LogicalType::Integer)
   }
   match end {
-    Some(stop) => Call(name="slice operator", args=[base, start, stop])
-    None => Call(name="slice operator", args=[base, start])
+    Some(stop) =>
+      Call(name="slice operator", args=[base, start, stop], named=[])
+    None => Call(name="slice operator", args=[base, start], named=[])
   }
 }
 
@@ -2609,6 +2610,7 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
         // parenthesis was trailing input, which refused every function query.
         ignore(p.bump())
         let args : Array[Expr] = []
+        let named : Array[(String, Expr)] = []
         while !p.failed() && !p.at_kind(RParen) {
           // `COALESCE(*COLUMNS(lambda c: ...))`: a COLUMNS star expression as a function
           // ARGUMENT. DuckDB expands it into the argument list, which needs the binder's star
@@ -2627,25 +2629,41 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
             )
             break
           }
-          args.push(parse_expr(p))
-          // `f(name := value)` is DuckDB's named-argument syntax. This engine's function
-          // registry has no parameter names to bind it to, so the form is refused by name
-          // instead of surfacing as `expected )`. struct_pack's `:=` is a different spelling of
-          // its literal and is parsed on its own path before this loop.
-          if p.at_kind(ColonEq) {
-            p.fail(
-              EngineError::NotSupported(
-                feature="named arguments",
-                detail="f(name := value) names a function parameter; this engine's functions have no parameter names to bind it to",
-              ),
-            )
-            break
+          // `f(name := value)` is DuckDB's named-argument syntax. The name is an identifier and
+          // the value is a full expression; both are kept, because whether the name is a
+          // parameter or data (struct_insert) is decided by the binder.
+          let named_name = match (p.peek().kind, p.peek_at(1).kind) {
+            (Ident(text), ColonEq) => Some(text)
+            _ => None
+          }
+          match named_name {
+            Some(field_name) => {
+              ignore(p.bump())
+              ignore(p.bump())
+              named.push((field_name, parse_expr(p)))
+            }
+            None => {
+              // DuckDB's binder rejects a positional argument written after a named one, and it
+              // is a BINDER error even though the parser is what sees it first.
+              if named.length() > 0 {
+                p.fail(
+                  EngineError::Binder(
+                    message="Positional argument cannot follow named arguments in function call.",
+                  ),
+                )
+                break
+              }
+              args.push(parse_expr(p))
+            }
           }
           if !p.eat_kind(Comma) {
             break
           }
         }
         p.expect_kind(RParen, ")")
+        if p.failed() {
+          return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+        }
         // `unnest` changes the shape of the result, not just the value in it, so it becomes its
         // own node. Left as a scalar call it would be a call the registry cannot type, and one
         // that the evaluator would have to answer one value per input row for.
@@ -2659,11 +2677,84 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
             )
             return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
           }
-          return Unnest(operand=args[0])
+          let mut recursive = false
+          let mut max_depth = 0
+          for entry in named {
+            if p.failed() {
+              break
+            }
+            let (field_name, value) = entry
+            match field_name.to_lower() {
+              "recursive" => {
+                // DuckDB's rule, measured on 2.0.1: a later `recursive := false` does NOT turn
+                // recursion back off, while `recursive := true` re-applies full depth. Only a
+                // true value changes the mode.
+                if parser_static_bool(p, value) {
+                  recursive = true
+                  max_depth = 0
+                }
+              }
+              "max_depth" => {
+                let depth = parser_static_integer(p, value)
+                if p.failed() {
+                  break
+                }
+                if depth == 0 {
+                  p.fail(
+                    EngineError::Binder(
+                      message="UNNEST cannot have a max depth of 0",
+                    ),
+                  )
+                  break
+                }
+                if depth < 0 {
+                  p.fail(
+                    EngineError::Conversion(
+                      message="Type INT32 with value " +
+                        depth.to_string() +
+                        " can't be cast because the value is out of range for the destination type UINT32",
+                    ),
+                  )
+                  break
+                }
+                max_depth = depth
+                recursive = false
+              }
+              "keep_parent_names" => {
+                if parser_static_bool(p, value) {
+                  p.fail(
+                    EngineError::NotSupported(
+                      feature="unnest keep_parent_names",
+                      detail="keep_parent_names changes the names of a STRUCT unnest's output columns; only the default naming is implemented",
+                    ),
+                  )
+                  break
+                }
+              }
+              _ => {
+                p.fail(
+                  EngineError::Binder(
+                    message="Unsupported parameter \"" +
+                      field_name +
+                      "\" for unnest",
+                  ),
+                )
+                break
+              }
+            }
+          }
+          if p.failed() {
+            return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+          }
+          return Unnest(
+            operand=args[0],
+            recursive~,
+            max_depth~,
+          )
         }
         // A call may be a window function: `row_number() OVER (ORDER BY ...)`. The tail is
         // parsed here, after the argument list, because SQL places FILTER and OVER outside it.
-        parse_window_tail(p, Call(name~, args~))
+        parse_window_tail(p, Call(name~, args~, named~))
       } else {
         Column(name~, qualifier=None)
       }
@@ -2696,7 +2787,7 @@ fn parse_standard_string_call(p : Parser, name : String) -> Expr {
     }
   }
   p.expect_kind(RParen, ")")
-  Call(name~, args~)
+  Call(name~, args~, named=[])
 }
 
 ///|
@@ -2967,7 +3058,7 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
     return base
   }
   match base {
-    Call(name~, args~) => {
+    Call(name~, args~, ..) => {
       let lower = name.to_lower()
       if lower == "ntile" {
         if args.length() != 1 {
@@ -3516,6 +3607,89 @@ fn parse_frame_bound(p : Parser) -> FrameBound {
 
 ///|
 /// Parse `func([DISTINCT] expr|*)`.
+///|
+/// The parameter name DuckDB gives an aggregate's single argument, or `None` when the function
+/// does not accept a named argument. Measured on 2.0.1: `avg(x := 1)` and `sum(arg := 1)` bind,
+/// while `sum(x := 1)` and `avg(arg := 1)` are binder errors.
+fn aggregate_parameter_name(func : AggFunc) -> String? {
+  match func {
+    AggFunc::Avg => Some("x")
+    AggFunc::Sum
+    | AggFunc::Count
+    | AggFunc::Min
+    | AggFunc::Max
+    | AggFunc::List
+    | AggFunc::AnyValue => Some("arg")
+    _ => None
+  }
+}
+
+///|
+/// Read a constant BOOLEAN written as a named-argument value. A string is a CONVERSION error
+/// (DuckDB: `UNNEST(x, recursive := 'hello')` fails converting the text), and an expression is
+/// refused by name rather than evaluated here.
+fn parser_static_bool(p : Parser, expr : Expr) -> Bool {
+  match expr {
+    Literal(value=Bool(b), ..) => b
+    Literal(value=Int(i), ..) => i != 0L
+    Literal(value=String(text), ..) => {
+      p.fail(
+        EngineError::Conversion(
+          message="Could not convert string '" + text + "' to BOOLEAN",
+        ),
+      )
+      false
+    }
+    _ => {
+      p.fail(
+        EngineError::NotSupported(
+          feature="unnest named argument that is not a constant",
+          detail="recursive and keep_parent_names are read once, so their value must be a literal; a computed value would need a per-row decision the unnest operator cannot make",
+        ),
+      )
+      false
+    }
+  }
+}
+
+///|
+/// Read a constant integer written as a named-argument value (`max_depth := 2`).
+fn parser_static_integer(p : Parser, expr : Expr) -> Int32 {
+  match expr {
+    Literal(value=Int(i), ..) =>
+      if i > 2147483647L || i < -2147483648L {
+        p.fail(
+          EngineError::Conversion(
+            message="Type BIGINT with value " +
+              i.to_string() +
+              " can't be cast because the value is out of range for the destination type INT32",
+          ),
+        )
+        0
+      } else {
+        i.to_int()
+      }
+    Literal(value=String(text), ..) => {
+      p.fail(
+        EngineError::Conversion(
+          message="Could not convert string '" + text + "' to INT32",
+        ),
+      )
+      0
+    }
+    _ => {
+      p.fail(
+        EngineError::NotSupported(
+          feature="unnest max_depth that is not a constant",
+          detail="max_depth decides the result TYPE, so it must be a literal; a computed depth would need a per-row type",
+        ),
+      )
+      0
+    }
+  }
+}
+
+///|
 fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
   p.expect_kind(LParen, "(")
   let distinct = p.eat_keyword("distinct")
@@ -3550,7 +3724,45 @@ fn parse_aggregate(p : Parser, func : AggFunc, name : String) -> Expr {
       Aggregate(func~, arg=None, extra=None, distinct~, order_by=[]),
     )
   }
+  // A named argument on an aggregate: DuckDB's parameter names, measured on 2.0.1, are `x` for
+  // avg and `arg` for sum/count/min/max/list/any_value. A name that is not the function's own
+  // parameter is the same binder error DuckDB reports, not a silent positional binding.
+  let named_parameter : String? = match (p.peek().kind, p.peek_at(1).kind) {
+    (Ident(text), ColonEq) => {
+      ignore(p.bump())
+      ignore(p.bump())
+      Some(text)
+    }
+    _ => None
+  }
+  match named_parameter {
+    Some(parameter) =>
+      match aggregate_parameter_name(func) {
+        Some(expected) =>
+          if parameter.to_lower() != expected {
+            p.fail(
+              EngineError::Binder(
+                message="No function matches the given name and argument types '" +
+                  name +
+                  "(...)'.",
+              ),
+            )
+          }
+        None =>
+          p.fail(
+            EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(...)'.",
+            ),
+          )
+      }
+    None => ()
+  }
   let arg = parse_expr(p)
+  if p.failed() {
+    return Aggregate(func~, arg=None, extra=None, distinct~, order_by=[])
+  }
   // `min(v, 2)` / `max(v, 2)` are DuckDB's n-argument forms: they return a LIST of the n
   // smallest (or largest) values. The count is parsed into the function itself, like
   // `quantile_cont`'s percentile, because DuckDB requires it to be a constant; that keeps one
