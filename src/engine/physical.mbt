@@ -53,6 +53,74 @@ pub(all) enum PhysicalPlan {
 }
 
 ///|
+/// The BOOLEAN column a WHERE predicate produces, evaluating a TOP-LEVEL `AND`/`OR` with
+/// DuckDB's per-row short-circuit.
+///
+/// DuckDB's conjunction executor evaluates the left side, then evaluates the right side only
+/// for the rows the left side has not decided. That is observable when the right side contains
+/// an expression that can throw: the corpus's guard step
+/// `WHERE g LIKE 'ke%' OR CAST(s AS STRUCT(...)) = ...` must answer the rows whose guard is
+/// already TRUE without raising the cast's conversion error. The pending rows are gathered into
+/// a sub-relation, the right side is evaluated on that sub-relation only, and the results are
+/// combined with the ordinary three-valued tables -- so a value can never change; only work (and
+/// an error the answer could not have depended on) is skipped.
+fn eval_filter_predicate(
+  rel : Relation,
+  predicate : BoundExpr,
+) -> Column raise EngineError {
+  match predicate {
+    BBinary(And, left, right, _) =>
+      eval_filter_short_circuit(rel, left, right, false)
+    BBinary(Or, left, right, _) =>
+      eval_filter_short_circuit(rel, left, right, true)
+    _ => eval_bound(rel, predicate)
+  }
+}
+
+///|
+fn eval_filter_short_circuit(
+  rel : Relation,
+  left_expr : BoundExpr,
+  right_expr : BoundExpr,
+  is_or : Bool,
+) -> Column raise EngineError {
+  let left = eval_bound(rel, left_expr)
+  let decided : Array[Int32] = []
+  let pending : Array[Int32] = []
+  for i = 0; i < rel.row_count; i = i + 1 {
+    match left.value_at(i) {
+      // TRUE decides an OR and FALSE decides an AND; NULL never decides.
+      Bool(true) => if is_or { decided.push(i) } else { pending.push(i) }
+      Bool(false) => if is_or { pending.push(i) } else { decided.push(i) }
+      _ => pending.push(i)
+    }
+  }
+  let values : Array[Scalar] = Array::make(rel.row_count, Scalar::Bool(is_or))
+  if pending.length() > 0 {
+    let columns : Array[Column] = rel.columns.map(fn(column) {
+      column.gather(pending)
+    })
+    let sub : Relation = {
+      names: rel.names,
+      types: rel.types,
+      columns,
+      row_count: pending.length(),
+    }
+    let right = eval_bound(sub, right_expr)
+    for i = 0; i < pending.length(); i = i + 1 {
+      let left_value = left.value_at(pending[i].to_int())
+      let right_value = right.value_at(i)
+      values[pending[i].to_int()] = if is_or {
+        or_scalar(left_value, right_value)
+      } else {
+        and_scalar(left_value, right_value)
+      }
+    }
+  }
+  column_from_scalars(LogicalType::Boolean, values)
+}
+
+///|
 /// Lower a logical plan to a physical one.
 ///
 /// The mapping is one-to-one today and that is deliberate: introducing a split purely so it can
@@ -86,7 +154,7 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
     PhysicalScan(source) => materialise_source(source, 2147483647)
     PhysicalFilter(input, predicate) => {
       let rel = execute_physical_full(input)
-      let mask = eval_bound(rel, predicate)
+      let mask = eval_filter_predicate(rel, predicate)
       let keep = keep_true_rows(mask)
       {
         names: rel.names,
@@ -446,7 +514,7 @@ pub fn execute_physical_bounded(
       let mut result : Relation? = None
       while result is None {
         let scanned = execute_physical_bounded(input, read)
-        let mask = eval_bound(scanned, predicate)
+        let mask = eval_filter_predicate(scanned, predicate)
         let keep = rows_where_true(mask)
         let exhausted = scanned.row_count < read
         if keep.length() >= budget || exhausted {

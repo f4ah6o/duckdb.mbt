@@ -2309,7 +2309,11 @@ fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError 
     bind_expr({ names: rel.names, types: rel.types, origins: None, }, predicate),
     "WHERE condition",
   )
-  let mask = eval_bound(rel, bound)
+  // A top-level AND/OR is evaluated with DuckDB's per-row short-circuit (see
+  // eval_filter_predicate): the right side is never evaluated for a row the left side already
+  // decides, which is what keeps a guard such as `g LIKE 'ke%' OR CAST(s AS ...)` from raising
+  // the cast error on a row the guard already accepted.
+  let mask = eval_filter_predicate(rel, bound)
   let keep : Array[Int32] = []
   for i = 0; i < rel.row_count; i = i + 1 {
     match mask.value_at(i) {

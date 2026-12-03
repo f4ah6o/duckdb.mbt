@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8352,
-    "pass": 7927,
+    "judged": 8396,
+    "pass": 7969,
     "mismatch": 0,
-    "unsupported": 425,
-    "skip": 2510
+    "unsupported": 427,
+    "skip": 2466
   },
   "rootCauses": [
     {
@@ -1439,6 +1439,35 @@
       ]
     },
     {
+      "feature": "unnest over STRUCT(a DECIMAL(2,1), b VARCHAR, c INTEGER[])",
+      "casesUnlocked": 5,
+      "files": [
+        "test_order_unnest.test"
+      ],
+      "cases": [
+        {
+          "file": "test_order_unnest.test",
+          "sql": "SELECT UNNEST(s1), s1.a AS id FROM tbl_structs ORDER BY id;"
+        },
+        {
+          "file": "test_order_unnest.test",
+          "sql": "SELECT UNNEST(s1), s1.a AS id FROM tbl_structs ORDER BY 1;"
+        },
+        {
+          "file": "test_order_unnest.test",
+          "sql": "SELECT UNNEST(s1), UNNEST(s2), i FROM tbl_structs ORDER BY i;"
+        },
+        {
+          "file": "test_order_unnest.test",
+          "sql": "SELECT UNNEST(s1), UNNEST(s2), i FROM tbl_structs ORDER BY 2 DESC;"
+        },
+        {
+          "file": "test_order_unnest.test",
+          "sql": "SELECT i, UNNEST(s1), UNNEST(s2) FROM tbl_structs ORDER BY 5 DESC;"
+        }
+      ]
+    },
+    {
       "feature": "INTERVAL arithmetic and comparison",
       "casesUnlocked": 4,
       "files": [
@@ -1618,29 +1647,6 @@
         {
           "file": "test_skewness.test",
           "sql": "CREATE TABLE skew_groups AS SELECT n % 8 AS g,        (CASE WHEN n % 8 < 4 THEN 123456.78 ELSE 123456.78 + ((n * 7919) % 13) * ((n * 7919) % 13) END)::DOUBLE AS x FROM range(200000) r(n);"
-        }
-      ]
-    },
-    {
-      "feature": "CAST between STRUCT types",
-      "casesUnlocked": 3,
-      "files": [
-        "decimal_automatic_cast.test",
-        "struct_cast_can_throw.test",
-        "test_order_unnest.test"
-      ],
-      "cases": [
-        {
-          "file": "decimal_automatic_cast.test",
-          "sql": "INSERT INTO foo VALUES   ([{'my_double': 1.33},     {'my_double': 10.0}]);"
-        },
-        {
-          "file": "struct_cast_can_throw.test",
-          "sql": "INSERT INTO structs VALUES ({'a': 100000, 'b': 1});"
-        },
-        {
-          "file": "test_order_unnest.test",
-          "sql": "INSERT INTO tbl_structs VALUES (  {'a': 1.0, 'b': 'yay', 'c': [10, 20]},  42,  {'k': 2, 'j': 1});"
         }
       ]
     },

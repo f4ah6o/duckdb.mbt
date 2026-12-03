@@ -344,11 +344,11 @@ test "struct: plan path and reference path agree" {
 /// Struct operations this engine does not implement are refused by NAME, not approximated.
 test "struct: unsupported operations are refused by name" {
   let db = Database::new()
-  // A struct cast would have to align fields or convert them; only the identity/NULL widening
-  // is implemented.
+  // A struct cast pairs fields BY NAME and converts each one, so INTEGER -> BIGINT is answered
+  // rather than refused (measured on 2.0.1: {'a': 1}::STRUCT(a BIGINT) is {'a': 1}).
   inspect(
     struct_run(db, "select cast({'a': 1} as struct(a bigint))"),
-    content="ERROR[not_supported]",
+    content="{'a': 1}",
   )
   // printf's argument coercion is a separate contract from the column renderer.
   inspect(
