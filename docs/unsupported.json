@@ -7,15 +7,15 @@
   "corpus": {
     "files": 366,
     "judged": 7718,
-    "pass": 6522,
+    "pass": 6481,
     "mismatch": 0,
-    "unsupported": 1196,
+    "unsupported": 1237,
     "skip": 3139
   },
   "rootCauses": [
     {
       "feature": "scalar function",
-      "casesUnlocked": 482,
+      "casesUnlocked": 488,
       "files": [
         "arg_min_max_nulls_last.test",
         "array_cross_product.test",
@@ -44,6 +44,7 @@
         "nfc_normalize.test",
         "null_constant_return_type.test",
         "order_by_negative_zero.test",
+        "reference_only_output.test",
         "setseed_pinned_values.test",
         "test_arithmetic_aliases.test",
         "test_ascii.test",
@@ -120,6 +121,22 @@
         {
           "file": "arg_min_max_nulls_last.test",
           "sql": "SELECT grp, arg_min_nulls_last(arg, val, 2) FROM tbl GROUP BY grp ORDER BY grp"
+        },
+        {
+          "file": "arg_min_max_nulls_last.test",
+          "sql": "WITH floating_values(id, val) AS (  VALUES (1, 0::FLOAT), (2, 'NaN'::FLOAT), (3, -1::FLOAT), (4, NULL::FLOAT) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_nulls_last(id, val, 4) FROM floating_values"
+        },
+        {
+          "file": "arg_min_max_nulls_last.test",
+          "sql": "WITH floating_values(id, val) AS (  VALUES (2, 'NaN'::FLOAT), (4, NULL::FLOAT), (3, -1::FLOAT), (1, 0::FLOAT) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_nulls_last(id, val, 4) FROM floating_values"
+        },
+        {
+          "file": "arg_min_max_nulls_last.test",
+          "sql": "WITH floating_values(id, val) AS (  VALUES (1, 0::DOUBLE), (2, 'NaN'::DOUBLE), (3, -1::DOUBLE), (4, NULL::DOUBLE) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_nulls_last(id, val, 4) FROM floating_values"
+        },
+        {
+          "file": "arg_min_max_nulls_last.test",
+          "sql": "WITH floating_values(id, val) AS (  VALUES (2, 'NaN'::DOUBLE), (4, NULL::DOUBLE), (3, -1::DOUBLE), (1, 0::DOUBLE) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_nulls_last(id, val, 4) FROM floating_values"
         },
         {
           "file": "array_cross_product.test",
@@ -880,6 +897,14 @@
         {
           "file": "order_by_negative_zero.test",
           "sql": "SELECT id, signbit(v), signbit(vf) FROM zero_probe ORDER BY v, id;"
+        },
+        {
+          "file": "reference_only_output.test",
+          "sql": "WITH p AS MATERIALIZED (     SELECT s, r, i AS j, l, i AS duplicate FROM projection_input WHERE i % 2 = 1 ) SELECT count(*), sum(j), count(s), bool_and(j = duplicate),        bool_and(l[1] = j AND l[2] IS NULL AND l[3] = j + 1),        bool_and(r.x = j AND r.y = j::VARCHAR AND (s IS NOT DISTINCT FROM            CASE WHEN j % 7 = 0 THEN NULL ELSE 'long value carried through a projection ' || j::VARCHAR END)) FROM p"
+        },
+        {
+          "file": "reference_only_output.test",
+          "sql": "WITH p AS MATERIALIZED (     SELECT s, r, i AS j, l, i AS duplicate FROM projection_input     WHERE i < 2 OR md5(i::VARCHAR) = '' ) SELECT count(*), sum(j) FROM p"
         },
         {
           "file": "setseed_pinned_values.test",
@@ -2012,76 +2037,29 @@
       ]
     },
     {
-      "feature": "parse: unexpected trailing input",
-      "casesUnlocked": 71,
+      "feature": "table function in FROM",
+      "casesUnlocked": 82,
       "files": [
-        "group_by_all_collation.test",
-        "group_by_all_having.test",
-        "hash_comparison_keys.test",
+        "array_to_string.test",
         "hex_bignum.test",
         "histogram_table_function.test",
-        "limit_full_outer_join.test",
         "limit_parameter.test",
-        "nested_comparison_validity.test",
-        "nfc_normalize.test",
-        "regex_replace.test",
-        "table_overflow.test",
-        "test_any_value.test",
+        "negative_offset.test",
         "test_bignum_boundaries.test",
+        "test_bignum_not_cast.test",
         "test_bignum_subtract.test",
         "test_bignum_sum.test",
-        "test_columns_replace_using.test",
         "test_count_all_types.test",
-        "test_decimal_2411.test",
         "test_geomean.test",
-        "test_hugeint_ops.test",
-        "test_lambda_with_struct_aliases.test",
-        "test_overflow.test",
-        "test_resolve_types.test",
-        "test_skewness.test",
         "test_split_empty_string.test",
         "test_sum_fastpath.test",
-        "test_table_star.test",
-        "test_uhugeint_ops.test",
         "transitive_filter_bounds.test",
         "unnest_table_function.test"
       ],
       "cases": [
         {
-          "file": "group_by_all_collation.test",
-          "sql": "SELECT s COLLATE NOCASE AS s, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1"
-        },
-        {
-          "file": "group_by_all_collation.test",
-          "sql": "SELECT s COLLATE NOCASE AS s, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY s COLLATE NOCASE ORDER BY 1"
-        },
-        {
-          "file": "group_by_all_collation.test",
-          "sql": "SELECT s COLLATE NOCASE AS s, upper(s) COLLATE NOCASE AS u, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1"
-        },
-        {
-          "file": "group_by_all_having.test",
-          "sql": "SELECT * FROM (SELECT 1) t0(c0) GROUP BY c0 HAVING c0>0"
-        },
-        {
-          "file": "group_by_all_having.test",
-          "sql": "SELECT c0 FROM (SELECT 1) t0(c0) GROUP BY ALL HAVING c0>0"
-        },
-        {
-          "file": "group_by_all_having.test",
-          "sql": "SELECT c0 FROM (SELECT 1, 1 UNION ALL SELECT 1, 2) t0(c0, c1) GROUP BY ALL HAVING c1>0 ORDER BY c0"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON hash(a.v) = hash(b.v) WHERE a.v <> b.v"
+          "file": "array_to_string.test",
+          "sql": "SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 5) t(k)"
         },
         {
           "file": "hex_bignum.test",
@@ -2096,8 +2074,8 @@
           "sql": "SELECT * FROM histogram_values(integers, i, bin_count := 2)"
         },
         {
-          "file": "limit_full_outer_join.test",
-          "sql": "SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k ORDER BY ALL LIMIT 2"
+          "file": "histogram_table_function.test",
+          "sql": "SELECT * FROM histogram_values(integers, k)"
         },
         {
           "file": "limit_parameter.test",
@@ -2112,40 +2090,24 @@
           "sql": "SELECT * FROM generate_series(0, 10000, 1) tbl(i) ORDER BY i DESC LIMIT (SELECT k FROM strings)"
         },
         {
-          "file": "nested_comparison_validity.test",
-          "sql": "SELECT p.id,q.id,p.x=q.y FROM nested_pairs p JOIN nested_pairs q ON p.id=q.id AND p.x=q.y ORDER BY p.id;"
+          "file": "negative_offset.test",
+          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT 3 OFFSET -1;"
         },
         {
-          "file": "nested_comparison_validity.test",
-          "sql": "SELECT p.id,q.id,p.x<>q.y FROM nested_pairs p JOIN nested_pairs q ON p.id=q.id AND p.x<>q.y ORDER BY p.id;"
+          "file": "negative_offset.test",
+          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT -3;"
         },
         {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT id FROM hangul WHERE s COLLATE NFC = chr(44032) ORDER BY id"
+          "file": "negative_offset.test",
+          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT -1%"
         },
         {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT id FROM hangul WHERE s COLLATE NOCASE.NFC = chr(44032) ORDER BY id"
+          "file": "negative_offset.test",
+          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT (SELECT k FROM integers);"
         },
         {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT count(*) AS n FROM hangul WHERE s IS NOT NULL GROUP BY s COLLATE NFC ORDER BY n"
-        },
-        {
-          "file": "nfc_normalize.test",
-          "sql": "SELECT id FROM hangul WHERE s COLLATE NOACCENT = chr(44032) ORDER BY id"
-        },
-        {
-          "file": "regex_replace.test",
-          "sql": "SELECT COUNT(*) FROM (SELECT 'x x') t1(a) JOIN (SELECT regexp_replace('hello world', '.*', 'x', 'ng')) t2(a) USING (a)"
-        },
-        {
-          "file": "table_overflow.test",
-          "sql": "SELECT i + j from smallints si_left LEFT JOIN smallints2 si_right ON (i = j);"
-        },
-        {
-          "file": "test_any_value.test",
-          "sql": "CREATE TABLE five_dates AS         SELECT 1 AS i,                NULL::DATE AS d,                NULL::TIMESTAMP AS dt,                NULL::TIME AS t,                NULL::INTERVAL AS s         UNION ALL  SELECT   i::integer AS i,   '2021-08-20'::DATE + i::INTEGER AS d,   '2021-08-20'::TIMESTAMP + INTERVAL (i) HOUR AS dt,   '14:59:37'::TIME + INTERVAL (i) MINUTE AS t,   INTERVAL (i) SECOND AS s  FROM range(1, 6, 1) t1(i)"
+          "file": "negative_offset.test",
+          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT 1 OFFSET (SELECT k FROM integers);"
         },
         {
           "file": "test_bignum_boundaries.test",
@@ -2156,16 +2118,156 @@
           "sql": "select tinyint::varchar = tinyint::bignum::varchar , smallint::varchar = smallint::bignum::varchar , int::varchar = int::bignum::varchar , bigint::varchar = bigint::bignum::varchar , hugeint::varchar = hugeint::bignum::varchar , uhugeint::varchar = uhugeint::bignum::varchar , utinyint::varchar = utinyint::bignum::varchar , usmallint::varchar = usmallint::bignum::varchar , uint::varchar = uint::bignum::varchar , ubigint::varchar::bignum = ubigint::bignum::varchar FROM test_all_types() where tinyint is not null;"
         },
         {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select bool::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select time::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select timestamp_s::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select timestamp_ms::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select timestamp_ns::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select time_tz::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select timestamp_tz::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select dec_4_1::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select dec_9_4::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select dec_18_6::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select dec38_10::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select uuid::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select interval::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select blob::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select bit::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select int_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select double_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select date_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select timestamp_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select timestamptz_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select varchar_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select nested_int_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select struct::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select struct_of_arrays::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select array_of_structs::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select map::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select fixed_int_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select fixed_varchar_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select fixed_nested_int_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select fixed_nested_varchar_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select fixed_struct_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select struct_of_fixed_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select fixed_array_of_int_list::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select list_of_fixed_int_array::bignum FROM test_all_types() limit 1;"
+        },
+        {
           "file": "test_bignum_subtract.test",
           "sql": "SELECT \"-\"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)"
         },
         {
           "file": "test_bignum_sum.test",
-          "sql": "create table bignum_underflow as select bignum from test_all_types(use_large_bignum = true) limit 1"
+          "sql": "select bignum + '-1'::bignum from test_all_types(use_large_bignum = true) limit 1"
         },
         {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT * FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)"
+          "file": "test_bignum_sum.test",
+          "sql": "select bignum + '1'::bignum from test_all_types(use_large_bignum = true) limit 1 offset 1"
+        },
+        {
+          "file": "test_bignum_sum.test",
+          "sql": "create table bignum_underflow as select bignum from test_all_types(use_large_bignum = true) limit 1"
         },
         {
           "file": "test_count_all_types.test",
@@ -2216,32 +2318,8 @@
           "sql": "SELECT n, COUNT(n) FROM test_vector_types(NULL::INT, all_flat=true) t(n) GROUP BY n ORDER BY ALL;"
         },
         {
-          "file": "test_decimal_2411.test",
-          "sql": "select count(*) from decimals inner join decimals2 on (decimals.i = decimals2.i)"
-        },
-        {
           "file": "test_geomean.test",
           "sql": "SELECT geomean(i) FROM generate_series(1000, 2000) tbl(i);"
-        },
-        {
-          "file": "test_hugeint_ops.test",
-          "sql": "CREATE TABLE hugeints2(h HUGEINT); INSERT INTO hugeints2 VALUES (42::HUGEINT);"
-        },
-        {
-          "file": "test_lambda_with_struct_aliases.test",
-          "sql": "SELECT i, sum(b) FROM addresses GROUP BY i HAVING sum(b) >= list_sum(list_transform([20], lambda x: {'title': x}.title + 30))"
-        },
-        {
-          "file": "test_overflow.test",
-          "sql": "SELECT ALL CAST ( - SUM ( DISTINCT - CAST ( NULL AS INTEGER ) ) AS INTEGER ) FROM test"
-        },
-        {
-          "file": "test_resolve_types.test",
-          "sql": "SELECT list_aggr([1, 2, 3]::INTEGER[3], 'sum'), list_distinct([1, 1, 2]::INTEGER[3]).list_sort(), list_resize([1, 2]::INTEGER[2], 3);"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "SELECT n, skewness(x) FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n) GROUP BY n HAVING n IN (3, 18, 19, 20, 100, 1000) ORDER BY n"
         },
         {
           "file": "test_split_empty_string.test",
@@ -2250,26 +2328,6 @@
         {
           "file": "test_sum_fastpath.test",
           "sql": "SELECT sum(i) FROM generate_series(9007199254738944, 9007199254740991) t(i);"
-        },
-        {
-          "file": "test_table_star.test",
-          "sql": "select t1.i, t1.j as a, t2.j as b from r4 t1 inner join r4 t2 using(i,j) ORDER BY a"
-        },
-        {
-          "file": "test_table_star.test",
-          "sql": "select t1.i, t1.j as a, t2.j as b from r4 t1 inner join r4 t2 on t1.i=t2.i and t1.j=t2.j ORDER BY a"
-        },
-        {
-          "file": "test_table_star.test",
-          "sql": "select t1.*, t2.j b from r4 t1 inner join r4 t2 using(i,j) ORDER BY t1.j"
-        },
-        {
-          "file": "test_table_star.test",
-          "sql": "select t1.*, t2.j b from r4 t1 inner join r4 t2 on t1.i=t2.i and t1.j=t2.j ORDER BY t1.j"
-        },
-        {
-          "file": "test_uhugeint_ops.test",
-          "sql": "CREATE TABLE uhugeints2(h UHUGEINT); INSERT INTO uhugeints2 VALUES (42::UHUGEINT);"
         },
         {
           "file": "transitive_filter_bounds.test",
@@ -2286,14 +2344,6 @@
         {
           "file": "transitive_filter_bounds.test",
           "sql": "SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_join_bound_calls';"
-        },
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT i,j FROM lhs LEFT JOIN rhs ON j >= i WHERE i >= 1;"
-        },
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT i,j FROM rhs RIGHT JOIN lhs ON j >= i WHERE i >= 1;"
         },
         {
           "file": "unnest_table_function.test",
@@ -2330,249 +2380,10 @@
         {
           "file": "unnest_table_function.test",
           "sql": "SELECT i FROM UNNEST([]::INT[]) AS tbl(i);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)",
-      "casesUnlocked": 50,
-      "files": [
-        "arg_min_max_nulls_last.test",
-        "array_inner_product.test",
-        "avg_interval_large_count.test",
-        "flatten.test",
-        "generate_series_timestamp.test",
-        "insert_rollback.test",
-        "list_contains.test",
-        "list_position.test",
-        "list_select_empty_child.test",
-        "list_test_many_deletes.test",
-        "list_update_with_many_matches.test",
-        "null_values.test",
-        "parse_path_separator.test",
-        "reference_only_output.test",
-        "regex_extract_all.test",
-        "regex_extract_all_struct.test",
-        "string_to_list_cast.test",
-        "test_conjunction.test",
-        "test_decimal_ops.test",
-        "test_hugeint_aggregates.test",
-        "test_hugeint_conversion.test",
-        "test_insert.test",
-        "test_kurtosis.test",
-        "test_lambda_with_struct_aliases.test",
-        "test_order_pragma.test",
-        "test_row_id.test",
-        "test_sleep.test",
-        "test_stats.test",
-        "test_table_param.test",
-        "test_throwing_filter_pushdown.test",
-        "test_uhugeint_aggregates.test",
-        "test_url_encode.test",
-        "top_n_issue_21623.test",
-        "tpcds_q14_topn.test",
-        "tpcds_q59_topn.test"
-      ],
-      "cases": [
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "WITH floating_values(id, val) AS (  VALUES (1, 0::FLOAT), (2, 'NaN'::FLOAT), (3, -1::FLOAT), (4, NULL::FLOAT) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_nulls_last(id, val, 4) FROM floating_values"
         },
         {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "WITH floating_values(id, val) AS (  VALUES (2, 'NaN'::FLOAT), (4, NULL::FLOAT), (3, -1::FLOAT), (1, 0::FLOAT) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_nulls_last(id, val, 4) FROM floating_values"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "WITH floating_values(id, val) AS (  VALUES (1, 0::DOUBLE), (2, 'NaN'::DOUBLE), (3, -1::DOUBLE), (4, NULL::DOUBLE) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_nulls_last(id, val, 4) FROM floating_values"
-        },
-        {
-          "file": "arg_min_max_nulls_last.test",
-          "sql": "WITH floating_values(id, val) AS (  VALUES (2, 'NaN'::DOUBLE), (4, NULL::DOUBLE), (3, -1::DOUBLE), (1, 0::DOUBLE) ) SELECT arg_min_nulls_last(id, val, 4), arg_max_nulls_last(id, val, 4) FROM floating_values"
-        },
-        {
-          "file": "array_inner_product.test",
-          "sql": "ATTACH '{TEST_DIR}/array_fold_validity.duckdb' AS array_fold_db (ROW_GROUP_SIZE 2048)"
-        },
-        {
-          "file": "avg_interval_large_count.test",
-          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;"
-        },
-        {
-          "file": "avg_interval_large_count.test",
-          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 100000000)) FROM s;"
-        },
-        {
-          "file": "avg_interval_large_count.test",
-          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL '-1' DAY), (INTERVAL 0 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 100000000)) FROM s;"
-        },
-        {
-          "file": "avg_interval_large_count.test",
-          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 MONTH), (INTERVAL 0 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 100000000)) FROM s;"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "FROM nested_lists"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "with v_data (col, list) as ( select * FROM (VALUES ('a', [1,2,3]), ('b', [4,5]), ('a', [2,6])) ),         v_list_of_lists ( col, list, list_of_lists ) as ( select v.*, array_agg(v.list) over (partition by v.col order by v.list) from v_data v ) select v.*, flatten(v.list_of_lists) from v_list_of_lists v;"
-        },
-        {
-          "file": "flatten.test",
-          "sql": "ATTACH '{TEST_DIR}/flatten_validity.duckdb' AS flatten_db (ROW_GROUP_SIZE 2048)"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "PRAGMA disable_verification"
-        },
-        {
-          "file": "insert_rollback.test",
-          "sql": "BEGIN TRANSACTION"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "PRAGMA debug_force_external=true"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "PRAGMA debug_force_external=true"
-        },
-        {
-          "file": "list_select_empty_child.test",
-          "sql": "UPDATE w SET c2 = list_select(list_distinct(c2), [1, 1]);"
-        },
-        {
-          "file": "list_test_many_deletes.test",
-          "sql": "DELETE FROM lists WHERE i[1] <= 9995"
-        },
-        {
-          "file": "list_update_with_many_matches.test",
-          "sql": "update lists set i=[5,6,7] from lists l2 where lists.id=1;"
-        },
-        {
-          "file": "null_values.test",
-          "sql": "BEGIN TRANSACTION"
-        },
-        {
-          "file": "parse_path_separator.test",
-          "sql": "PRAGMA disable_optimizer;"
-        },
-        {
-          "file": "reference_only_output.test",
-          "sql": "WITH p AS MATERIALIZED (     SELECT s, r, i AS j, l, i AS duplicate FROM projection_input WHERE i % 2 = 1 ) SELECT count(*), sum(j), count(s), bool_and(j = duplicate),        bool_and(l[1] = j AND l[2] IS NULL AND l[3] = j + 1),        bool_and(r.x = j AND r.y = j::VARCHAR AND (s IS NOT DISTINCT FROM            CASE WHEN j % 7 = 0 THEN NULL ELSE 'long value carried through a projection ' || j::VARCHAR END)) FROM p"
-        },
-        {
-          "file": "reference_only_output.test",
-          "sql": "WITH p AS MATERIALIZED (SELECT s, i, l, r FROM projection_input WHERE i < 0) SELECT count(*) FROM p"
-        },
-        {
-          "file": "reference_only_output.test",
-          "sql": "WITH p AS MATERIALIZED (     SELECT s, r, i AS j, l, i AS duplicate FROM projection_input     WHERE i < 2 OR md5(i::VARCHAR) = '' ) SELECT count(*), sum(j) FROM p"
-        },
-        {
-          "file": "regex_extract_all.test",
-          "sql": "WITH sample AS (   SELECT s FROM   (     VALUES     ('https://docs.fluentd.org/v0.12/articles/out_file'),     ('https://docs.fluentd.org/v0.12/articles/out_forward'),     ('https://www.fluentd.org/v0.12/articles/out_file'),     ('out_file/article/docs.fluentd.org/')   ) AS t(s) ) SELECT   s, REGEXP_EXTRACT_ALL(s,'docs.fluentd.org.*out_file') AS match_strs1,      REGEXP_EXTRACT_ALL(s,'docs.fluentd.org|out_file') AS match_strs2 FROM sample"
-        },
-        {
-          "file": "regex_extract_all.test",
-          "sql": "WITH t(pattern) AS (     VALUES   (NULL),   ('(a)'),   ('(a)(a)(a)'),   ('()'),   ('(a)(a)'),   (NULL),   ('(a)'),   ('(a)(b)?(a)'),   ('(a)(a)(a)(a)(a)(a)(a)'),   (NULL), ) select regexp_extract_all('aaaaaaaa', pattern) from t;"
-        },
-        {
-          "file": "regex_extract_all.test",
-          "sql": "WITH t(input, pattern, g) AS (     VALUES   (NULL, NULL, 0),   (NULL, NULL, 1),   ('aaaaaaaa', '(a)', 0),   ('aaaaaaaa', '(a)(a)(a)', 0),   ('aaaaaaaa', '()', 1),   ('aaaaaaaa', '(a)(a)', 0),   (NULL, NULL, NULL),   ('aaaaaaaa', '(a)', 0),   ('aaaaaaaa', '(a)(b)?(a)', NULL),   ('aaa', '(a)(a)(a)(a)(a)(a)(a)', 0),   ('aaaaaaaaaaa', '(a)(a)(a)(a)(a)(a)(a)', 0),   (NULL, '()', NULL) ) select regexp_extract_all(input, pattern, g) from t;"
-        },
-        {
-          "file": "regex_extract_all.test",
-          "sql": "WITH t(input, pattern, g) AS (     VALUES   (NULL, NULL, 0),   (NULL, NULL, 1),   ('aaaaaaaa', '(A)', 0),   ('aaaaaaaa', '(a)(A)(a)', 0),   ('aaaaaaaa', '()', 1),   ('aaaaaaaa', '(a)(A)', 0),   (NULL, NULL, NULL),   ('aaaaaaaa', '(a)', 0),   ('aaaaaaaa', '(a)(B)?(a)', NULL),   ('aaa', '(a)(a)(A)(A)(a)(A)(a)', 0),   ('aaaaaaaaaaa', '(a)(A)(a)(a)(a)(a)(a)', 0),   (NULL, '()', NULL) ) select regexp_extract_all(input, pattern, g, 'i') from t;"
-        },
-        {
-          "file": "regex_extract_all_struct.test",
-          "sql": "WITH t(s) AS (VALUES ('x1 y2'), ('a3'), ('no_digits')) SELECT s, regexp_extract_all(s, '(\\w)(\\d)', ['c','d']) AS res FROM t;"
-        },
-        {
-          "file": "regex_extract_all_struct.test",
-          "sql": "WITH t(s) AS (VALUES ('a1 b2'), ('c3'), ('z')) SELECT s, regexp_extract_all(s, '(\\w)(\\d)?', ['l','d']) AS res FROM t;"
-        },
-        {
-          "file": "regex_extract_all_struct.test",
-          "sql": "WITH t(s) AS (VALUES ('hi'), ('h'), ('')) SELECT s, regexp_extract_all(s, '(h|i)?', ['ch']) AS res FROM t;"
-        },
-        {
-          "file": "string_to_list_cast.test",
-          "sql": "COPY (SELECT [1,2,3]) TO '{TEST_DIR}/int_list.csv';"
-        },
-        {
-          "file": "test_conjunction.test",
-          "sql": "explain SELECT * FROM a WHERE (i > 3 AND j < 5) OR (i > 3 AND j > 5);"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "DELETE FROM decimals WHERE d <> d::DECIMAL(9,1)"
-        },
-        {
-          "file": "test_hugeint_aggregates.test",
-          "sql": "PRAGMA threads=1"
-        },
-        {
-          "file": "test_hugeint_conversion.test",
-          "sql": "FROM query('SELECT typeof(1' || repeat('0', 274) || '), typeof(1' || repeat('0', 294) || '), typeof(2' || repeat('0', 294) || '), (1' || repeat('0', 274) || ') = 1e274')"
-        },
-        {
-          "file": "test_insert.test",
-          "sql": "UPDATE i2 SET i=NULL"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "with onetwo as (select range::float as v from range(1,3)) select kurtosis_pop(v) from onetwo;"
-        },
-        {
-          "file": "test_lambda_with_struct_aliases.test",
-          "sql": "ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));"
-        },
-        {
-          "file": "test_order_pragma.test",
-          "sql": "PRAGMA default_order='DESCENDING'"
-        },
-        {
-          "file": "test_row_id.test",
-          "sql": "UPDATE b SET rowid=5"
-        },
-        {
-          "file": "test_sleep.test",
-          "sql": "PRAGMA enable_profiling = 'json'"
-        },
-        {
-          "file": "test_stats.test",
-          "sql": "PRAGMA disable_optimizer"
-        },
-        {
-          "file": "test_table_param.test",
-          "sql": "EXPLAIN SELECT * FROM summary((SELECT * FROM a))"
-        },
-        {
-          "file": "test_throwing_filter_pushdown.test",
-          "sql": "CHECKPOINT"
-        },
-        {
-          "file": "test_uhugeint_aggregates.test",
-          "sql": "PRAGMA threads=1"
-        },
-        {
-          "file": "test_url_encode.test",
-          "sql": "CHECKPOINT;"
-        },
-        {
-          "file": "top_n_issue_21623.test",
-          "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
-        },
-        {
-          "file": "tpcds_q14_topn.test",
-          "sql": "COPY final FROM '{DATA_DIR}/csv/tpcds_14.csv' (FORMAT CSV, DELIMITER '|', HEADER);"
-        },
-        {
-          "file": "tpcds_q59_topn.test",
-          "sql": "COPY final FROM '{DATA_DIR}/csv/tpcds_59.csv' (FORMAT CSV, DELIMITER '|', HEADER);"
+          "file": "unnest_table_function.test",
+          "sql": "SELECT * FROM UNNEST((SELECT ARRAY[1,2,3] UNION ALL SELECT ARRAY[1,2,3]));"
         }
       ]
     },
@@ -2771,32 +2582,42 @@
     },
     {
       "feature": "parse: expected )",
-      "casesUnlocked": 37,
+      "casesUnlocked": 38,
       "files": [
+        "avg_interval_large_count.test",
         "hash_comparison_keys.test",
-        "limit_full_outer_join.test",
         "list_sort_typed_null.test",
         "lttb.test",
         "regex_replace.test",
         "string_to_struct_cast.test",
         "test_columns_replace_using.test",
-        "test_comparison_function_call_types.test",
         "test_decimal_aggregate_named_argument.test",
         "test_lambda_with_struct_aliases.test",
         "test_resolve_types.test",
         "type_constructors.test",
         "type_literal.test",
-        "unnest_expand.test",
-        "unnest_types.test"
+        "unnest_expand.test"
       ],
       "cases": [
         {
-          "file": "hash_comparison_keys.test",
-          "sql": "CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x')),  (2, [1.00::DECIMAL(5,2)::VARIANT, NULL], {'a': 1::BIGINT::VARIANT, 'b': [2.0::DECIMAL(3,1)::VARIANT]}, (1::BIGNUM::VARIANT, 'x')),  (3, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (4, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (5, NULL, NULL, NULL),  (6, NULL, NULL, NULL) ) t(id, l, s, r);"
+          "file": "avg_interval_large_count.test",
+          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;"
         },
         {
-          "file": "limit_full_outer_join.test",
-          "sql": "SELECT COUNT(*) FROM (SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k LIMIT 2) tbl"
+          "file": "avg_interval_large_count.test",
+          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 100000000)) FROM s;"
+        },
+        {
+          "file": "avg_interval_large_count.test",
+          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL '-1' DAY), (INTERVAL 0 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 100000000)) FROM s;"
+        },
+        {
+          "file": "avg_interval_large_count.test",
+          "sql": "WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 MONTH), (INTERVAL 0 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 100000000)) FROM s;"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x')),  (2, [1.00::DECIMAL(5,2)::VARIANT, NULL], {'a': 1::BIGINT::VARIANT, 'b': [2.0::DECIMAL(3,1)::VARIANT]}, (1::BIGNUM::VARIANT, 'x')),  (3, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (4, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (5, NULL, NULL, NULL),  (6, NULL, NULL, NULL) ) t(id, l, s, r);"
         },
         {
           "file": "list_sort_typed_null.test",
@@ -2883,10 +2704,6 @@
           "sql": "SELECT * EXCLUDE (i1.i, i2.i) FROM integers i1 JOIN integers i2 USING (i)"
         },
         {
-          "file": "test_comparison_function_call_types.test",
-          "sql": "SELECT \"=\"('a' COLLATE nocase, 'A'), \"=\"(x, 'b') FROM (SELECT 'b'::ENUM('a','b') x)"
-        },
-        {
           "file": "test_decimal_aggregate_named_argument.test",
           "sql": "SELECT avg(x := 1), avg(x := i), sum(arg := 1) FROM range(3) t(i)"
         },
@@ -2933,10 +2750,6 @@
         {
           "file": "unnest_expand.test",
           "sql": "INSERT INTO tbl2 VALUES (('a', ['sunny', 'vibrant', 'day']));"
-        },
-        {
-          "file": "unnest_types.test",
-          "sql": "create table a as select list(interval (i) years) AS l from range(1, 6, 1) t1(i)"
         }
       ]
     },
@@ -3421,6 +3234,100 @@
       ]
     },
     {
+      "feature": "aggregate statistics: kurtosis/skewness",
+      "casesUnlocked": 21,
+      "files": [
+        "test_kurtosis.test",
+        "test_skewness.test"
+      ],
+      "cases": [
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis()"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(NULL)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(1)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(i) from (values (0), (0), (0), (0), (0), (0)) tbl(i)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(i) from (values (2e304), (2e305), (2e306), (2e307)) tbl(i)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(10) from range (5)"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(10) from range (5) where 1 == 0"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis(k), kurtosis(v), kurtosis(v2) from aggr;"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select kurtosis_pop(k), kurtosis_pop(v), kurtosis_pop(v2) from aggr;"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "with onetwo as (select range::float as v from range(1,3)) select kurtosis_pop(v) from onetwo;"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "select  kurtosis(v2) from aggr group by v ORDER BY ALL;"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "SELECT kurtosis(x), kurtosis_pop(x) FROM (VALUES (1000000.0), (1000000.0), (1000000.0), (1000000.001)) t(x)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness()"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(NULL)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(1)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness (10) from range (5)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness (10) from range (5) where 1 == 0"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(i) from (values (-2e307), (0), (2e307)) tbl(i)"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(k), skewness(v), skewness(v2) from aggr"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "select skewness(v2) from aggr group by v ORDER BY ALL"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "SELECT skewness(x) FROM (VALUES (1000000.0), (1000000.0), (1000000.001)) t(x)"
+        }
+      ]
+    },
+    {
       "feature": "named arguments",
       "casesUnlocked": 21,
       "files": [
@@ -3517,96 +3424,6 @@
       ]
     },
     {
-      "feature": "aggregate statistics: kurtosis/skewness",
-      "casesUnlocked": 20,
-      "files": [
-        "test_kurtosis.test",
-        "test_skewness.test"
-      ],
-      "cases": [
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis()"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(NULL)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(1)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(i) from (values (0), (0), (0), (0), (0), (0)) tbl(i)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(i) from (values (2e304), (2e305), (2e306), (2e307)) tbl(i)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(10) from range (5)"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(10) from range (5) where 1 == 0"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis(k), kurtosis(v), kurtosis(v2) from aggr;"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select kurtosis_pop(k), kurtosis_pop(v), kurtosis_pop(v2) from aggr;"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "select  kurtosis(v2) from aggr group by v ORDER BY ALL;"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "SELECT kurtosis(x), kurtosis_pop(x) FROM (VALUES (1000000.0), (1000000.0), (1000000.0), (1000000.001)) t(x)"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness()"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(NULL)"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(1)"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness (10) from range (5)"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness (10) from range (5) where 1 == 0"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(i) from (values (-2e307), (0), (2e307)) tbl(i)"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(k), skewness(v), skewness(v2) from aggr"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "select skewness(v2) from aggr group by v ORDER BY ALL"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "SELECT skewness(x) FROM (VALUES (1000000.0), (1000000.0), (1000000.001)) t(x)"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: STATS over a non-constant expression",
       "casesUnlocked": 20,
       "files": [
@@ -3694,6 +3511,100 @@
         {
           "file": "variant_cast_stats.test",
           "sql": "SELECT s.shredding_state FROM (SELECT stats(MAP {'k': n}::VARIANT) s FROM t LIMIT 1);"
+        }
+      ]
+    },
+    {
+      "feature": "JOIN",
+      "casesUnlocked": 19,
+      "files": [
+        "hash_comparison_keys.test",
+        "limit_full_outer_join.test",
+        "nested_comparison_validity.test",
+        "regex_replace.test",
+        "table_overflow.test",
+        "test_columns_replace_using.test",
+        "test_decimal_2411.test",
+        "test_table_star.test",
+        "top_n_issue_21623.test",
+        "transitive_filter_bounds.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON hash(a.v) = hash(b.v) WHERE a.v <> b.v"
+        },
+        {
+          "file": "limit_full_outer_join.test",
+          "sql": "SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k ORDER BY ALL LIMIT 2"
+        },
+        {
+          "file": "limit_full_outer_join.test",
+          "sql": "SELECT COUNT(*) FROM (SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k LIMIT 2) tbl"
+        },
+        {
+          "file": "nested_comparison_validity.test",
+          "sql": "SELECT p.id,q.id,p.x=q.y FROM nested_pairs p JOIN nested_pairs q ON p.id=q.id AND p.x=q.y ORDER BY p.id;"
+        },
+        {
+          "file": "nested_comparison_validity.test",
+          "sql": "SELECT p.id,q.id,p.x<>q.y FROM nested_pairs p JOIN nested_pairs q ON p.id=q.id AND p.x<>q.y ORDER BY p.id;"
+        },
+        {
+          "file": "regex_replace.test",
+          "sql": "SELECT COUNT(*) FROM (SELECT 'x x') t1(a) JOIN (SELECT regexp_replace('hello world', '.*', 'x', 'ng')) t2(a) USING (a)"
+        },
+        {
+          "file": "table_overflow.test",
+          "sql": "SELECT i + j from smallints si_left LEFT JOIN smallints2 si_right ON (i = j);"
+        },
+        {
+          "file": "table_overflow.test",
+          "sql": "SELECT i + j from smallints LEFT JOIN smallints2  ON (i = j);"
+        },
+        {
+          "file": "test_columns_replace_using.test",
+          "sql": "SELECT * FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)"
+        },
+        {
+          "file": "test_decimal_2411.test",
+          "sql": "select count(*) from decimals inner join decimals2 on (decimals.i = decimals2.i)"
+        },
+        {
+          "file": "test_table_star.test",
+          "sql": "select t1.i, t1.j as a, t2.j as b from r4 t1 inner join r4 t2 using(i,j) ORDER BY a"
+        },
+        {
+          "file": "test_table_star.test",
+          "sql": "select t1.i, t1.j as a, t2.j as b from r4 t1 inner join r4 t2 on t1.i=t2.i and t1.j=t2.j ORDER BY a"
+        },
+        {
+          "file": "test_table_star.test",
+          "sql": "select t1.*, t2.j b from r4 t1 inner join r4 t2 using(i,j) ORDER BY t1.j"
+        },
+        {
+          "file": "test_table_star.test",
+          "sql": "select t1.*, t2.j b from r4 t1 inner join r4 t2 on t1.i=t2.i and t1.j=t2.j ORDER BY t1.j"
+        },
+        {
+          "file": "top_n_issue_21623.test",
+          "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
+        },
+        {
+          "file": "transitive_filter_bounds.test",
+          "sql": "SELECT i,j FROM lhs LEFT JOIN rhs ON j >= i WHERE i >= 1;"
+        },
+        {
+          "file": "transitive_filter_bounds.test",
+          "sql": "SELECT i,j FROM rhs RIGHT JOIN lhs ON j >= i WHERE i >= 1;"
         }
       ]
     },
@@ -4362,6 +4273,54 @@
       ]
     },
     {
+      "feature": "COLLATE",
+      "casesUnlocked": 9,
+      "files": [
+        "group_by_all_collation.test",
+        "nfc_normalize.test",
+        "test_comparison_function_call_types.test",
+        "test_like.test"
+      ],
+      "cases": [
+        {
+          "file": "group_by_all_collation.test",
+          "sql": "SELECT s COLLATE NOCASE AS s, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1"
+        },
+        {
+          "file": "group_by_all_collation.test",
+          "sql": "SELECT s COLLATE NOCASE AS s, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY s COLLATE NOCASE ORDER BY 1"
+        },
+        {
+          "file": "group_by_all_collation.test",
+          "sql": "SELECT s COLLATE NOCASE AS s, upper(s) COLLATE NOCASE AS u, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1"
+        },
+        {
+          "file": "nfc_normalize.test",
+          "sql": "SELECT id FROM hangul WHERE s COLLATE NFC = chr(44032) ORDER BY id"
+        },
+        {
+          "file": "nfc_normalize.test",
+          "sql": "SELECT id FROM hangul WHERE s COLLATE NOCASE.NFC = chr(44032) ORDER BY id"
+        },
+        {
+          "file": "nfc_normalize.test",
+          "sql": "SELECT count(*) AS n FROM hangul WHERE s IS NOT NULL GROUP BY s COLLATE NFC ORDER BY n"
+        },
+        {
+          "file": "nfc_normalize.test",
+          "sql": "SELECT id FROM hangul WHERE s COLLATE NOACCENT = chr(44032) ORDER BY id"
+        },
+        {
+          "file": "test_comparison_function_call_types.test",
+          "sql": "SELECT \"=\"('a' COLLATE nocase, 'A'), \"=\"(x, 'b') FROM (SELECT 'b'::ENUM('a','b') x)"
+        },
+        {
+          "file": "test_like.test",
+          "sql": "SELECT 'hello' LIKE 'hê?llo' COLLATE idontexist;"
+        }
+      ]
+    },
+    {
       "feature": "prepared statement parameters",
       "casesUnlocked": 9,
       "files": [
@@ -4463,6 +4422,59 @@
       ]
     },
     {
+      "feature": "statement: PRAGMA",
+      "casesUnlocked": 9,
+      "files": [
+        "generate_series_timestamp.test",
+        "list_contains.test",
+        "list_position.test",
+        "parse_path_separator.test",
+        "test_hugeint_aggregates.test",
+        "test_order_pragma.test",
+        "test_sleep.test",
+        "test_stats.test",
+        "test_uhugeint_aggregates.test"
+      ],
+      "cases": [
+        {
+          "file": "generate_series_timestamp.test",
+          "sql": "PRAGMA disable_verification"
+        },
+        {
+          "file": "list_contains.test",
+          "sql": "PRAGMA debug_force_external=true"
+        },
+        {
+          "file": "list_position.test",
+          "sql": "PRAGMA debug_force_external=true"
+        },
+        {
+          "file": "parse_path_separator.test",
+          "sql": "PRAGMA disable_optimizer;"
+        },
+        {
+          "file": "test_hugeint_aggregates.test",
+          "sql": "PRAGMA threads=1"
+        },
+        {
+          "file": "test_order_pragma.test",
+          "sql": "PRAGMA default_order='DESCENDING'"
+        },
+        {
+          "file": "test_sleep.test",
+          "sql": "PRAGMA enable_profiling = 'json'"
+        },
+        {
+          "file": "test_stats.test",
+          "sql": "PRAGMA disable_optimizer"
+        },
+        {
+          "file": "test_uhugeint_aggregates.test",
+          "sql": "PRAGMA threads=1"
+        }
+      ]
+    },
+    {
       "feature": "FILTER on a non-window aggregate",
       "casesUnlocked": 8,
       "files": [
@@ -4502,6 +4514,51 @@
         {
           "file": "test_simple_filter.test",
           "sql": "SELECT  SUM(pay) FILTER (WHERE gender = 'male'),  SUM(pay),  SUM(pay) FILTER (WHERE gender = 'female') FROM issue3105;"
+        }
+      ]
+    },
+    {
+      "feature": "parse: expected (",
+      "casesUnlocked": 8,
+      "files": [
+        "regex_extract_all.test",
+        "test_instr.test",
+        "test_instr_utf8.test",
+        "test_interval_comparison.test",
+        "test_try_cast.test"
+      ],
+      "cases": [
+        {
+          "file": "regex_extract_all.test",
+          "sql": "WITH t(pattern) AS (     VALUES   (NULL),   ('(a)'),   ('(a)(a)(a)'),   ('()'),   ('(a)(a)'),   (NULL),   ('(a)'),   ('(a)(b)?(a)'),   ('(a)(a)(a)(a)(a)(a)(a)'),   (NULL), ) select regexp_extract_all('aaaaaaaa', pattern) from t;"
+        },
+        {
+          "file": "test_instr.test",
+          "sql": "SELECT position('h' in s) FROM strings"
+        },
+        {
+          "file": "test_instr.test",
+          "sql": "SELECT position('he' in s) FROM strings"
+        },
+        {
+          "file": "test_instr_utf8.test",
+          "sql": "SELECT POSITION('á' in s) FROM strings"
+        },
+        {
+          "file": "test_interval_comparison.test",
+          "sql": "INSERT INTO issue14384(i) VALUES  ('2 years 3 months'),  ('-1734799452 DAYS'),  ('2 DAYS'),  ('13 days'),  ('1 month'),  ('3 days'), ;"
+        },
+        {
+          "file": "test_try_cast.test",
+          "sql": "SELECT try_cast FROM try_cast;"
+        },
+        {
+          "file": "test_try_cast.test",
+          "sql": "SELECT try_cast(try_cast as bigint) FROM try_cast;"
+        },
+        {
+          "file": "test_try_cast.test",
+          "sql": "SELECT try_cast(try_cast(try_cast as integer) as integer) FROM try_cast;"
         }
       ]
     },
@@ -4587,6 +4644,47 @@
       ]
     },
     {
+      "feature": "HAVING",
+      "casesUnlocked": 7,
+      "files": [
+        "group_by_all_having.test",
+        "test_group_by_error.test",
+        "test_lambda_with_struct_aliases.test",
+        "test_skewness.test",
+        "unnest_having_qualify.test"
+      ],
+      "cases": [
+        {
+          "file": "group_by_all_having.test",
+          "sql": "SELECT * FROM (SELECT 1) t0(c0) GROUP BY c0 HAVING c0>0"
+        },
+        {
+          "file": "group_by_all_having.test",
+          "sql": "SELECT c0 FROM (SELECT 1) t0(c0) GROUP BY ALL HAVING c0>0"
+        },
+        {
+          "file": "group_by_all_having.test",
+          "sql": "SELECT c0 FROM (SELECT 1, 1 UNION ALL SELECT 1, 2) t0(c0, c1) GROUP BY ALL HAVING c1>0 ORDER BY c0"
+        },
+        {
+          "file": "test_group_by_error.test",
+          "sql": "SELECT     v4,     TRY(v5 / v5) AS result FROM v3 GROUP BY v4 HAVING (     SELECT SUM(v5)     FROM v3     WHERE v5 IS NOT NULL )"
+        },
+        {
+          "file": "test_lambda_with_struct_aliases.test",
+          "sql": "SELECT i, sum(b) FROM addresses GROUP BY i HAVING sum(b) >= list_sum(list_transform([20], lambda x: {'title': x}.title + 30))"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "SELECT n, skewness(x) FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n) GROUP BY n HAVING n IN (3, 18, 19, 20, 100, 1000) ORDER BY n"
+        },
+        {
+          "file": "unnest_having_qualify.test",
+          "sql": "select 42 having unnest([1,2,3]);"
+        }
+      ]
+    },
+    {
       "feature": "parenthesised FROM source",
       "casesUnlocked": 7,
       "files": [
@@ -4622,46 +4720,6 @@
         {
           "file": "test_setops.test",
           "sql": "select x, count(*) as c from ((select * from (values(1),(2),(2),(3),(3),(3),(4),(4),(4),(4)) s(x) except all select * from (values(1),(3),(3)) t(x)) intersect all select * from (values(2),(2),(2),(4),(3),(3)) u(x)) s group by x order by x"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected (",
-      "casesUnlocked": 7,
-      "files": [
-        "test_instr.test",
-        "test_instr_utf8.test",
-        "test_interval_comparison.test",
-        "test_try_cast.test"
-      ],
-      "cases": [
-        {
-          "file": "test_instr.test",
-          "sql": "SELECT position('h' in s) FROM strings"
-        },
-        {
-          "file": "test_instr.test",
-          "sql": "SELECT position('he' in s) FROM strings"
-        },
-        {
-          "file": "test_instr_utf8.test",
-          "sql": "SELECT POSITION('á' in s) FROM strings"
-        },
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "INSERT INTO issue14384(i) VALUES  ('2 years 3 months'),  ('-1734799452 DAYS'),  ('2 DAYS'),  ('13 days'),  ('1 month'),  ('3 days'), ;"
-        },
-        {
-          "file": "test_try_cast.test",
-          "sql": "SELECT try_cast FROM try_cast;"
-        },
-        {
-          "file": "test_try_cast.test",
-          "sql": "SELECT try_cast(try_cast as bigint) FROM try_cast;"
-        },
-        {
-          "file": "test_try_cast.test",
-          "sql": "SELECT try_cast(try_cast(try_cast as integer) as integer) FROM try_cast;"
         }
       ]
     },
@@ -4893,6 +4951,38 @@
       ]
     },
     {
+      "feature": "statement: UPDATE",
+      "casesUnlocked": 5,
+      "files": [
+        "list_select_empty_child.test",
+        "list_update_with_many_matches.test",
+        "test_insert.test",
+        "test_row_id.test"
+      ],
+      "cases": [
+        {
+          "file": "list_select_empty_child.test",
+          "sql": "UPDATE w SET c2 = list_select(list_distinct(c2), [1, 1]);"
+        },
+        {
+          "file": "list_update_with_many_matches.test",
+          "sql": "update lists set i=[5,6,7] from lists l2 where lists.id=1;"
+        },
+        {
+          "file": "test_insert.test",
+          "sql": "UPDATE i2 SET i=NULL"
+        },
+        {
+          "file": "test_row_id.test",
+          "sql": "UPDATE a SET rowid=5"
+        },
+        {
+          "file": "test_row_id.test",
+          "sql": "UPDATE b SET rowid=5"
+        }
+      ]
+    },
+    {
       "feature": "date and timestamp literals",
       "casesUnlocked": 4,
       "files": [
@@ -5097,6 +5187,52 @@
       ]
     },
     {
+      "feature": "INTERVAL with an expression amount",
+      "casesUnlocked": 3,
+      "files": [
+        "test_any_value.test",
+        "test_avg_timestamp_infinity.test",
+        "unnest_types.test"
+      ],
+      "cases": [
+        {
+          "file": "test_any_value.test",
+          "sql": "CREATE TABLE five_dates AS         SELECT 1 AS i,                NULL::DATE AS d,                NULL::TIMESTAMP AS dt,                NULL::TIME AS t,                NULL::INTERVAL AS s         UNION ALL  SELECT   i::integer AS i,   '2021-08-20'::DATE + i::INTEGER AS d,   '2021-08-20'::TIMESTAMP + INTERVAL (i) HOUR AS dt,   '14:59:37'::TIME + INTERVAL (i) MINUTE AS t,   INTERVAL (i) SECOND AS s  FROM range(1, 6, 1) t1(i)"
+        },
+        {
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "CREATE TABLE many AS SELECT i % 3 AS g, CASE WHEN i = 1 THEN '-infinity'::TIMESTAMP WHEN i IN (399997, 399998) THEN 'infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) SECOND END AS ts FROM range(400000) t(i);"
+        },
+        {
+          "file": "unnest_types.test",
+          "sql": "create table a as select list(interval (i) years) AS l from range(1, 6, 1) t1(i)"
+        }
+      ]
+    },
+    {
+      "feature": "statement: COPY",
+      "casesUnlocked": 3,
+      "files": [
+        "string_to_list_cast.test",
+        "tpcds_q14_topn.test",
+        "tpcds_q59_topn.test"
+      ],
+      "cases": [
+        {
+          "file": "string_to_list_cast.test",
+          "sql": "COPY (SELECT [1,2,3]) TO '{TEST_DIR}/int_list.csv';"
+        },
+        {
+          "file": "tpcds_q14_topn.test",
+          "sql": "COPY final FROM '{DATA_DIR}/csv/tpcds_14.csv' (FORMAT CSV, DELIMITER '|', HEADER);"
+        },
+        {
+          "file": "tpcds_q59_topn.test",
+          "sql": "COPY final FROM '{DATA_DIR}/csv/tpcds_59.csv' (FORMAT CSV, DELIMITER '|', HEADER);"
+        }
+      ]
+    },
+    {
       "feature": "`||` over BLOB",
       "casesUnlocked": 2,
       "files": [
@@ -5163,6 +5299,24 @@
         {
           "file": "union_order_by_expression.test",
           "sql": "SELECT s FROM t1 UNION ALL SELECT s FROM t2 ORDER BY s IN (SELECT s FROM t2 WHERE i = 2) DESC, s"
+        }
+      ]
+    },
+    {
+      "feature": "multiple statements in one command",
+      "casesUnlocked": 2,
+      "files": [
+        "test_hugeint_ops.test",
+        "test_uhugeint_ops.test"
+      ],
+      "cases": [
+        {
+          "file": "test_hugeint_ops.test",
+          "sql": "CREATE TABLE hugeints2(h HUGEINT); INSERT INTO hugeints2 VALUES (42::HUGEINT);"
+        },
+        {
+          "file": "test_uhugeint_ops.test",
+          "sql": "CREATE TABLE uhugeints2(h UHUGEINT); INSERT INTO uhugeints2 VALUES (42::UHUGEINT);"
         }
       ]
     },
@@ -5329,6 +5483,114 @@
       ]
     },
     {
+      "feature": "statement: ATTACH/DETACH",
+      "casesUnlocked": 2,
+      "files": [
+        "array_inner_product.test",
+        "flatten.test"
+      ],
+      "cases": [
+        {
+          "file": "array_inner_product.test",
+          "sql": "ATTACH '{TEST_DIR}/array_fold_validity.duckdb' AS array_fold_db (ROW_GROUP_SIZE 2048)"
+        },
+        {
+          "file": "flatten.test",
+          "sql": "ATTACH '{TEST_DIR}/flatten_validity.duckdb' AS flatten_db (ROW_GROUP_SIZE 2048)"
+        }
+      ]
+    },
+    {
+      "feature": "statement: BEGIN/COMMIT/ROLLBACK",
+      "casesUnlocked": 2,
+      "files": [
+        "insert_rollback.test",
+        "null_values.test"
+      ],
+      "cases": [
+        {
+          "file": "insert_rollback.test",
+          "sql": "BEGIN TRANSACTION"
+        },
+        {
+          "file": "null_values.test",
+          "sql": "BEGIN TRANSACTION"
+        }
+      ]
+    },
+    {
+      "feature": "statement: CHECKPOINT",
+      "casesUnlocked": 2,
+      "files": [
+        "test_throwing_filter_pushdown.test",
+        "test_url_encode.test"
+      ],
+      "cases": [
+        {
+          "file": "test_throwing_filter_pushdown.test",
+          "sql": "CHECKPOINT"
+        },
+        {
+          "file": "test_url_encode.test",
+          "sql": "CHECKPOINT;"
+        }
+      ]
+    },
+    {
+      "feature": "statement: DELETE",
+      "casesUnlocked": 2,
+      "files": [
+        "list_test_many_deletes.test",
+        "test_decimal_ops.test"
+      ],
+      "cases": [
+        {
+          "file": "list_test_many_deletes.test",
+          "sql": "DELETE FROM lists WHERE i[1] <= 9995"
+        },
+        {
+          "file": "test_decimal_ops.test",
+          "sql": "DELETE FROM decimals WHERE d <> d::DECIMAL(9,1)"
+        }
+      ]
+    },
+    {
+      "feature": "statement: EXPLAIN",
+      "casesUnlocked": 2,
+      "files": [
+        "test_conjunction.test",
+        "test_table_param.test"
+      ],
+      "cases": [
+        {
+          "file": "test_conjunction.test",
+          "sql": "explain SELECT * FROM a WHERE (i > 3 AND j < 5) OR (i > 3 AND j > 5);"
+        },
+        {
+          "file": "test_table_param.test",
+          "sql": "EXPLAIN SELECT * FROM summary((SELECT * FROM a))"
+        }
+      ]
+    },
+    {
+      "feature": "statement: FROM-first query",
+      "casesUnlocked": 2,
+      "files": [
+        "flatten.test",
+        "test_hugeint_conversion.test"
+      ],
+      "cases": [
+        {
+          "file": "flatten.test",
+          "sql": "FROM nested_lists"
+        },
+        {
+          "file": "test_hugeint_conversion.test",
+          "sql": "FROM query('SELECT typeof(1' || repeat('0', 274) || '), typeof(1' || repeat('0', 294) || '), typeof(2' || repeat('0', 294) || '), (1' || repeat('0', 274) || ') = 1e274')"
+        }
+      ]
+    },
+    {
       "feature": "unnest outside a top-level select-list item",
       "casesUnlocked": 2,
       "files": [
@@ -5438,6 +5700,19 @@
       ]
     },
     {
+      "feature": "method-call syntax (x.f(args))",
+      "casesUnlocked": 1,
+      "files": [
+        "test_resolve_types.test"
+      ],
+      "cases": [
+        {
+          "file": "test_resolve_types.test",
+          "sql": "SELECT list_aggr([1, 2, 3]::INTEGER[3], 'sum'), list_distinct([1, 1, 2]::INTEGER[3]).list_sort(), list_resize([1, 2]::INTEGER[2], 3);"
+        }
+      ]
+    },
+    {
       "feature": "parse: empty subscript '[]' is not allowed",
       "casesUnlocked": 1,
       "files": [
@@ -5473,19 +5748,6 @@
         {
           "file": "test_ordered_aggregates.test",
           "sql": "SELECT \"dest\", mode() WITHIN GROUP (ORDER BY \"arr_delay\") AS \"median_delay\" FROM \"flights\" GROUP BY \"dest\""
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected END",
-      "casesUnlocked": 1,
-      "files": [
-        "test_avg_timestamp_infinity.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "CREATE TABLE many AS SELECT i % 3 AS g, CASE WHEN i = 1 THEN '-infinity'::TIMESTAMP WHEN i IN (399997, 399998) THEN 'infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) SECOND END AS ts FROM range(400000) t(i);"
         }
       ]
     },
@@ -5737,6 +5999,19 @@
       ]
     },
     {
+      "feature": "statement: ALTER TABLE",
+      "casesUnlocked": 1,
+      "files": [
+        "test_lambda_with_struct_aliases.test"
+      ],
+      "cases": [
+        {
+          "file": "test_lambda_with_struct_aliases.test",
+          "sql": "ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));"
+        }
+      ]
+    },
+    {
       "feature": "unnest over STRUCT(a INTEGER, b INTEGER)",
       "casesUnlocked": 1,
       "files": [
@@ -5772,6 +6047,19 @@
         {
           "file": "unnest_group_by.test",
           "sql": "SELECT count(*) FROM range(1) GROUP BY lower(unnest({'a': 'x'}));"
+        }
+      ]
+    },
+    {
+      "feature": "window function array_agg",
+      "casesUnlocked": 1,
+      "files": [
+        "flatten.test"
+      ],
+      "cases": [
+        {
+          "file": "flatten.test",
+          "sql": "with v_data (col, list) as ( select * FROM (VALUES ('a', [1,2,3]), ('b', [4,5]), ('a', [2,6])) ),         v_list_of_lists ( col, list, list_of_lists ) as ( select v.*, array_agg(v.list) over (partition by v.col order by v.list) from v_data v ) select v.*, flatten(v.list_of_lists) from v_list_of_lists v;"
         }
       ]
     },

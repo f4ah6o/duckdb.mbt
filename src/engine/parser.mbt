@@ -15,11 +15,21 @@ pub(all) struct Parser {
   /// because `~` and `* ~` desugar to a regexp_matches / regexp_full_match call at that point;
   /// a statement is parsed at execution, so the value is never stale.
   regex_full : Bool
+  /// The CTEs in scope, innermost last. Each entry is (name, body, column names).
+  ///
+  /// A CTE is resolved while parsing the FROM clause by substituting the body, which is why the
+  /// scope lives in the parser rather than in the binder. Substitution is sound for the queries
+  /// this engine accepts: a CTE body here is a pure query over the sources it names, so
+  /// evaluating it once per reference returns the same rows as evaluating it once, and MATERIALIZED
+  /// only names that evaluation strategy. A CTE that could observe its own evaluation count (a
+  /// sequence, a volatile function) is not accepted anywhere in the language this engine
+  /// implements, so there is nothing for the substitution to change.
+  ctes : Array[(String, SelectStmt, Array[String])]
 }
 
 ///|
 fn Parser::new(tokens : Array[Token], regex_full~ : Bool = false) -> Parser {
-  { tokens, pos: Ref(0), err: Ref(None), regex_full, }
+  { tokens, pos: Ref(0), err: Ref(None), regex_full, ctes: [], }
 }
 
 ///|
@@ -192,17 +202,31 @@ pub fn parse_sql_with(
   let parser = Parser::new(tokens, regex_full~)
   let statement = parse_statement(parser)
   // Tolerate one trailing semicolon, then demand end of input.
-  ignore(parser.eat_kind(Semicolon))
+  let semicolon = parser.eat_kind(Semicolon)
   match parser.err.val {
     Some(error) => Err(error)
     None =>
       if !parser.at_eof() {
-        Err(
-          EngineError::parse_at(
-            "unexpected trailing input",
-            parser.peek().offset,
-          ),
-        )
+        if semicolon {
+          // A second statement after the terminator. DuckDB runs every statement in the string
+          // and returns the last result; this engine executes one statement per call. That is a
+          // statement FORM it does not implement, not a malformed statement, so it is refused
+          // by name: leaving it as a parse error would let a `statement error` step pass on a
+          // command DuckDB accepts.
+          Err(
+            EngineError::NotSupported(
+              feature="multiple statements in one command",
+              detail="a SQL string holds exactly one statement here; DuckDB executes every statement in the string and returns the last result, which this API cannot express",
+            ),
+          )
+        } else {
+          Err(
+            EngineError::parse_at(
+              "unexpected trailing input",
+              parser.peek().offset,
+            ),
+          )
+        }
       } else {
         Ok(statement)
       }
@@ -268,25 +292,187 @@ fn parse_reset(p : Parser) -> Statement {
 }
 
 ///|
+/// Statement forms DuckDB has and this engine does not implement.
+///
+/// Every one of them is valid SQL that the oracle accepts, so failing here as `parse: expected a
+/// statement` would be a defect the harness cannot see: a `statement error` step counts any
+/// parser failure as the rejection it asked for, and an unimplemented `UPDATE` would score a pass
+/// for the wrong reason. Each form is refused BY NAME instead, at its first token, so the refusal
+/// names the missing feature and `docs/UNSUPPORTED.md` can rank it.
+///
+/// What is deliberately NOT here: `WITH` (implemented), and anything whose semantics this engine
+/// does implement (`CREATE`, `DROP`, `INSERT`, `SET`, `RESET`). `SET`/`RESET` parse and are
+/// judged in the executor; a `PRAGMA` is not a `SET` -- several of them (`default_order`,
+/// `enable_profiling`) change what a query returns or emits, so accepting them as no-ops would
+/// answer a different question.
+fn unimplemented_statement_form(word : String) -> String? {
+  match word {
+    "pragma" => Some("statement: PRAGMA")
+    "begin" | "start" | "commit" | "rollback" | "abort" | "end" =>
+      Some("statement: BEGIN/COMMIT/ROLLBACK")
+    "update" => Some("statement: UPDATE")
+    "delete" => Some("statement: DELETE")
+    "copy" => Some("statement: COPY")
+    "attach" | "detach" => Some("statement: ATTACH/DETACH")
+    "explain" => Some("statement: EXPLAIN")
+    "checkpoint" => Some("statement: CHECKPOINT")
+    "alter" => Some("statement: ALTER TABLE")
+    "describe" | "summarize" => Some("statement: DESCRIBE")
+    "show" => Some("statement: SHOW")
+    "vacuum" => Some("statement: VACUUM")
+    "use" => Some("statement: USE")
+    "from" => Some("statement: FROM-first query")
+    _ => None
+  }
+}
+
+///|
+/// `VALUES (...), (...)` as a SELECT over an inline relation.
+fn values_as_select(p : Parser) -> SelectStmt {
+  let rows = parse_values_statement(p)
+  {
+    distinct: false,
+    items: [Star],
+    from: Some(ValuesRef(rows~, as_name=None, column_names=[])),
+    where_: None,
+    order_by: [],
+    order_by_all: None,
+    group_by: [],
+    group_by_all: false,
+    limit: None,
+    offset: None,
+    set_ops: [],
+  }
+}
+
+///|
+/// A query in a position that accepts any query expression: a CTE body, a derived table, or the
+/// query a WITH clause introduces. Three spellings reach here -- `WITH ...`, `VALUES ...`, and
+/// `SELECT ...` -- and all three are one SELECT after parsing.
+fn parse_query(p : Parser) -> SelectStmt {
+  if p.at_keyword("with") {
+    parse_with_query(p)
+  } else if p.at_keyword("values") {
+    values_as_select(p)
+  } else {
+    parse_select(p)
+  }
+}
+
+///|
+/// `WITH name [(columns)] AS [MATERIALIZED | NOT MATERIALIZED] (query), ... <query>`.
+///
+/// The definitions are pushed onto the parser's CTE scope as they are parsed, so a later CTE and
+/// the main query can name an earlier one (DuckDB's visibility rule) while a CTE body cannot name
+/// itself -- that is what RECURSIVE is for, and it is refused by name below rather than parsed
+/// into an infinite expansion.
+///
+/// MATERIALIZED / NOT MATERIALIZED are accepted and carry no flag: they choose whether the body
+/// is evaluated once or per reference, and every CTE body this engine can express is deterministic
+/// over the sources it names, so both spellings return the same rows.
+fn parse_with_query(p : Parser) -> SelectStmt {
+  p.expect_keyword("with")
+  if p.at_keyword("recursive") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="WITH RECURSIVE",
+        detail="a recursive CTE needs a fixpoint iteration operator, which the executor does not have",
+      ),
+    )
+    return empty_select()
+  }
+  let base = p.ctes.length()
+  let query = parse_with_body(p)
+  while p.ctes.length() > base {
+    ignore(p.ctes.pop())
+  }
+  query
+}
+
+///|
+/// The CTE list plus the query it introduces.
+fn parse_with_body(p : Parser) -> SelectStmt {
+  while !p.failed() {
+    let name = match p.peek().kind {
+      Ident(word) => {
+        ignore(p.bump())
+        word
+      }
+      _ => {
+        p.fail(
+          EngineError::parse_at(
+            "expected a CTE name after WITH",
+            p.peek().offset,
+          ),
+        )
+        ""
+      }
+    }
+    let columns = if p.at_kind(LParen) {
+      parse_optional_column_list(p)
+    } else {
+      []
+    }
+    p.expect_keyword("as")
+    if p.eat_keyword("not") {
+      p.expect_keyword("materialized")
+    } else {
+      ignore(p.eat_keyword("materialized"))
+    }
+    p.expect_kind(LParen, "(")
+    let body = parse_query(p)
+    p.expect_kind(RParen, ")")
+    p.ctes.push((name, body, columns))
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  if p.failed() {
+    return empty_select()
+  }
+  // DuckDB also allows INSERT / UPDATE / DELETE here. Those are statement forms this engine does
+  // not have at all, so the WITH prefix is refused by name rather than the query misparsed.
+  if !p.at_keyword("select") && !p.at_keyword("values") && !p.at_keyword("with") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="WITH introducing a non-SELECT statement",
+        detail="a CTE list here must introduce SELECT or VALUES; data-modifying WITH statements are not implemented",
+      ),
+    )
+    return empty_select()
+  }
+  parse_query(p)
+}
+
+///|
+/// An empty SELECT, used as the placeholder wherever a parse has already failed.
+fn empty_select() -> SelectStmt {
+  {
+    distinct: false,
+    items: [],
+    from: None,
+    where_: None,
+    order_by: [],
+    order_by_all: None,
+    group_by: [],
+    group_by_all: false,
+    limit: None,
+    offset: None,
+    set_ops: [],
+  }
+}
+
+///|
 fn parse_statement(p : Parser) -> Statement {
   if p.at_keyword("select") {
     Select(parse_select(p))
   } else if p.at_keyword("values") {
     // `VALUES (...), (...)` is a SELECT over an inline relation.
-    let rows = parse_values_statement(p)
-    Select({
-      distinct: false,
-      items: [Star],
-      from: Some(ValuesRef(rows~, as_name=None, column_names=[])),
-      where_: None,
-      order_by: [],
-      order_by_all: None,
-      group_by: [],
-      group_by_all: false,
-      limit: None,
-      offset: None,
-      set_ops: [],
-    })
+    Select(values_as_select(p))
+  } else if p.at_keyword("with") {
+    // A CTE list parsed here substitutes each named CTE into the FROM clauses that name it, so the
+    // statement that reaches the executor is an ordinary SELECT.
+    Select(parse_with_query(p))
   } else if p.at_keyword("create") {
     // `CREATE TABLE` and `CREATE SEQUENCE` share a prefix; the next token decides which
     // grammar applies.
@@ -326,25 +512,27 @@ fn parse_statement(p : Parser) -> Statement {
   } else if p.at_keyword("reset") {
     parse_reset(p)
   } else {
-    p.fail(
-      EngineError::parse_at(
-        "expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)",
-        p.peek().offset,
-      ),
-    )
-    Select({
-      distinct: false,
-      items: [],
-      from: None,
-      where_: None,
-      order_by: [],
-      order_by_all: None,
-      group_by: [],
-      group_by_all: false,
-      limit: None,
-      offset: None,
-      set_ops: [],
-    })
+    let refused = match p.peek().kind {
+      Ident(word) => unimplemented_statement_form(word.to_lower())
+      _ => None
+    }
+    match refused {
+      Some(feature) =>
+        p.fail(
+          EngineError::NotSupported(
+            feature~,
+            detail="a statement form DuckDB accepts and this engine does not implement; see docs/UNSUPPORTED.md for the ranking",
+          ),
+        )
+      None =>
+        p.fail(
+          EngineError::parse_at(
+            "expected a statement (SELECT, VALUES, CREATE, DROP, INSERT)",
+            p.peek().offset,
+          ),
+        )
+    }
+    Select(empty_select())
   }
 }
 
@@ -467,6 +655,11 @@ fn parse_intersect_chain(p : Parser) -> SelectStmt {
 fn parse_select_core(p : Parser) -> SelectStmt {
   p.expect_keyword("select")
   let distinct = p.eat_keyword("distinct")
+  // `SELECT ALL` is `SELECT`: the quantifier is the default spelled out. DuckDB accepts it and
+  // reserves the word, so it can never be a bare column reference.
+  if !distinct {
+    ignore(p.eat_keyword("all"))
+  }
   let items : Array[SelectItem] = []
   items.push(parse_select_item(p))
   while !p.failed() && p.eat_kind(Comma) {
@@ -475,6 +668,16 @@ fn parse_select_core(p : Parser) -> SelectStmt {
   let from = if p.eat_keyword("from") { Some(parse_from(p)) } else { None }
   let where_ = if p.eat_keyword("where") { Some(parse_expr(p)) } else { None }
   let (group_by, group_by_all) = parse_group_by(p)
+  // HAVING filters the grouped rows and needs the aggregate stage to expose them; this engine's
+  // projection stage is where the groups are formed, so there is no place to apply it yet.
+  if p.at_keyword("having") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="HAVING",
+        detail="HAVING filters after the aggregate stage; the planner has no stage between grouping and projection to apply it",
+      ),
+    )
+  }
   {
     distinct,
     items,
@@ -648,19 +851,111 @@ fn parse_star_alias(p : Parser) -> String? {
 /// `FROM a, b` is a CROSS JOIN: every combination of one row from each item, in this order. It
 /// is recorded as one `CrossRef` node so both execution routes join the SAME list, and a parser
 /// bug cannot make the plan and the reference path disagree about which sources are in scope.
-/// `JOIN ... ON` is a different construct: it is left to fail as trailing input rather than
-/// being accepted here without its condition (DuckDB's cross join and its join condition are not
-/// the same query, and answering one for the other would be a wrong answer).
+/// `JOIN ... ON` is a different construct: it is refused BY NAME rather than being accepted here
+/// without its condition (DuckDB's cross join and its join condition are not the same query, and
+/// answering one for the other would be a wrong answer). Naming it matters as much as refusing it:
+/// while it was trailing input, nineteen corpus steps in ten files reported one missing feature as
+/// ten unrelated syntax errors.
 fn parse_from(p : Parser) -> FromSource {
   let first = parse_from_item(p)
-  if !p.at_kind(Comma) {
-    return first
+  let source = if p.at_kind(Comma) {
+    let items : Array[FromSource] = [first]
+    while !p.failed() && p.eat_kind(Comma) {
+      items.push(parse_from_item(p))
+    }
+    CrossRef(items~)
+  } else {
+    first
   }
-  let items : Array[FromSource] = [first]
-  while !p.failed() && p.eat_kind(Comma) {
-    items.push(parse_from_item(p))
+  // A join operator after the FROM list. Nothing else may follow a FROM list but WHERE / GROUP /
+  // ORDER / LIMIT, so this token can only be a join, and refusing it by name is what keeps it
+  // from being reported as generic trailing input.
+  match p.at_join_operator() {
+    Some(feature) =>
+      p.fail(
+        EngineError::NotSupported(
+          feature~,
+          detail="FROM holds one source or a comma list (a cross join); a joined source needs its own execution path and is not implemented",
+        ),
+      )
+    None => ()
   }
-  CrossRef(items~)
+  source
+}
+
+///|
+/// The CTE in scope with this name, innermost first, with the column names it declares.
+fn Parser::cte_body(
+  self : Parser,
+  name : String,
+) -> (SelectStmt, Array[String])? {
+  let mut index = self.ctes.length() - 1
+  while index >= 0 {
+    let (candidate, body, columns) = self.ctes[index]
+    if candidate.to_lower() == name.to_lower() {
+      return Some((body, columns))
+    }
+    index = index - 1
+  }
+  None
+}
+
+///|
+/// The join operator at the current token, spelled the way the query wrote it.
+///
+/// `JOIN`, the `[INNER|LEFT|RIGHT|FULL] [OUTER] JOIN` spellings, and the special forms
+/// (`CROSS`, `NATURAL`, `SEMI`, `ANTI`, `ASOF`, `POSITIONAL`) are one missing feature: a FROM
+/// source with a join condition. Naming the operator the query used keeps the refusal legible
+/// without inventing one feature per spelling.
+fn Parser::at_join_operator(self : Parser) -> String? {
+  match self.upper_keyword() {
+    // Every one of these is a join operator in this position: a FROM item cannot be followed by
+    // one for any other reason.
+    Some(word) => if is_join_word(word) { Some("JOIN") } else { None }
+    None => None
+  }
+}
+
+///|
+/// Whether a word can spell a join: the operator itself, a join type, or `OUTER`.
+fn is_join_word(word : String) -> Bool {
+  match word {
+    "join"
+    | "inner"
+    | "left"
+    | "right"
+    | "full"
+    | "outer"
+    | "cross"
+    | "natural"
+    | "semi"
+    | "anti"
+    | "asof"
+    | "positional" => true
+    _ => false
+  }
+}
+
+///|
+/// An alias in FROM position, which must not swallow a join keyword.
+///
+/// `FROM t FULL OUTER JOIN u` is the reason: without this guard the alias parser takes `FULL`
+/// as the table alias and `OUTER` is then reported as trailing input, which is exactly the kind
+/// of misattribution the by-name refusals exist to remove. Rejecting a join word as an alias can
+/// only lose an alias literally spelled `left` / `full`, which no query in the corpus writes.
+fn parse_from_alias(p : Parser) -> String? {
+  if p.at_keyword("as") {
+    return parse_optional_alias(p)
+  }
+  match p.upper_keyword() {
+    Some(word) =>
+      if is_join_word(word) {
+        None
+      } else {
+        parse_optional_alias(p)
+      }
+    None => None
+  }
 }
 
 ///|
@@ -680,7 +975,7 @@ fn parse_from_item(p : Parser) -> FromSource {
   }
   if p.eat_keyword("values") {
     let rows = parse_values_body(p)
-    let as_name = parse_optional_alias(p)
+    let as_name = parse_from_alias(p)
     let column_names = parse_optional_column_list(p)
     ValuesRef(rows~, as_name~, column_names~)
   } else if p.at_kind(LParen) {
@@ -690,13 +985,20 @@ fn parse_from_item(p : Parser) -> FromSource {
       ignore(p.bump())
       let rows = parse_values_body(p)
       p.expect_kind(RParen, ")")
-      let as_name = parse_optional_alias(p)
+      let as_name = parse_from_alias(p)
       let column_names = parse_optional_column_list(p)
       ValuesRef(rows~, as_name~, column_names~)
     } else if p.at_keyword("select") {
       let query = parse_select(p)
       p.expect_kind(RParen, ")")
-      let as_name = parse_optional_alias(p)
+      let as_name = parse_from_alias(p)
+      let column_names = parse_optional_column_list(p)
+      SubqueryRef(query~, as_name~, column_names~)
+    } else if p.at_keyword("with") {
+      // A derived table may open with its own CTE list. The scope is restored by parse_with_query.
+      let query = parse_with_query(p)
+      p.expect_kind(RParen, ")")
+      let as_name = parse_from_alias(p)
       let column_names = parse_optional_column_list(p)
       SubqueryRef(query~, as_name~, column_names~)
     } else {
@@ -714,14 +1016,39 @@ fn parse_from_item(p : Parser) -> FromSource {
     match p.peek().kind {
       Ident(name) => {
         ignore(p.bump())
-        // `range(n)` / `range(start, stop[, step])` is desugared into a VALUES source with one
-        // column. Upstream's files use it inside CREATE TABLE AS SELECT and INSERT ... SELECT,
-        // where a setup step failing makes the harness skip every remaining step in the file.
-        if name.to_lower() == "range" && p.at_kind(LParen) {
-          parse_range_ref(p)
-        } else {
-          let as_name = parse_optional_alias(p)
-          TableRef(name~, as_name~)
+        match p.cte_body(name) {
+          // A CTE shadows a table of the same name, which is DuckDB's resolution order. Its own
+          // column list renames the body's output; a column list on the reference renames it too.
+          Some((body, cte_columns)) => {
+            let as_name = parse_from_alias(p)
+            let own = parse_optional_column_list(p)
+            let column_names = if own.length() > 0 { own } else { cte_columns }
+            SubqueryRef(query=body, as_name~, column_names~)
+          }
+          None =>
+            // `range(n)` / `range(start, stop[, step])` is desugared into a VALUES source with one
+            // column. Upstream's files use it inside CREATE TABLE AS SELECT and INSERT ... SELECT,
+            // where a setup step failing makes the harness skip every remaining step in the file.
+            if p.at_kind(LParen) {
+              if name.to_lower() == "range" {
+                parse_range_ref(p)
+              } else {
+                // Every other table function in FROM position. `UNNEST`, `generate_series`,
+                // `test_all_types()` and the rest are real FROM sources with their own row shapes,
+                // not tables, so leaving the parenthesis as trailing input would report one missing
+                // feature as a dozen unrelated syntax errors.
+                p.fail(
+                  EngineError::NotSupported(
+                    feature="table function in FROM",
+                    detail="only range(start, stop[, step]) is a FROM source here; every other table function needs its own row producer",
+                  ),
+                )
+                TableRef(name~, as_name=None)
+              }
+            } else {
+              let as_name = parse_from_alias(p)
+              TableRef(name~, as_name~)
+            }
         }
       }
       _ => {
@@ -1639,7 +1966,19 @@ fn parse_map_literal(p : Parser) -> Expr {
 fn parse_cast_tail(p : Parser, initial : Expr) -> Expr {
   let mut expr = initial
   while !p.failed() {
-    if p.eat_kind(Cast) {
+    if p.at_keyword("collate") {
+      // `expr COLLATE <collation>`. A collation is not a decoration on the expression: it changes
+      // which values compare equal, so GROUP BY / ORDER BY / DISTINCT over it answer a different
+      // question. There is no collation here, and dropping the clause would silently answer the
+      // binary-collation query instead, so it is refused by name.
+      p.fail(
+        EngineError::NotSupported(
+          feature="COLLATE",
+          detail="a collation changes which values compare equal; without one, dropping the clause would answer the binary-collation query instead",
+        ),
+      )
+      break
+    } else if p.eat_kind(Cast) {
       let target = parse_type(p)
       expr = Cast(expr~, target~)
     } else if p.eat_kind(LBracket) {
@@ -1665,6 +2004,19 @@ fn parse_cast_tail(p : Parser, initial : Expr) -> Expr {
           )
           ""
         }
+      }
+      if p.at_kind(LParen) {
+        // `expr.method(args)` is DuckDB's method-call spelling for a function whose first
+        // argument is the left-hand value. Field access is the only dot postfix here, so a
+        // parenthesis after the name is a call this parser cannot represent; naming it keeps the
+        // refusal from being reported as trailing input.
+        p.fail(
+          EngineError::NotSupported(
+            feature="method-call syntax (x.f(args))",
+            detail="the dot postfix here reads a STRUCT field; a method call needs the receiver prepended as the first argument",
+          ),
+        )
+        break
       }
       expr = FieldAccess(expr~, field~)
     } else {
@@ -1968,6 +2320,18 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
   if lower == "case" {
     ignore(p.bump())
     return parse_case(p)
+  }
+  // `INTERVAL (expr) unit` -- an interval amount computed at run time. The two literal spellings
+  // below cover a constant amount only; an expression amount needs the interval constructor to be
+  // evaluated per row, which this engine does not have.
+  if lower == "interval" && p.peek_at(1).kind == LParen {
+    p.fail(
+      EngineError::NotSupported(
+        feature="INTERVAL with an expression amount",
+        detail="only a literal amount (INTERVAL '1 day' / INTERVAL 1 DAY) is implemented; a computed amount needs the constructor to run per row",
+      ),
+    )
+    return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
   }
   // `INTERVAL '1 day'` and DuckDB's shorthand `INTERVAL 1 DAY`. As with DATE, the lookahead
   // keeps a column named `interval` working when no literal follows.
