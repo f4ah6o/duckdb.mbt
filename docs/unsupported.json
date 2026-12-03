@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8557,
-    "pass": 8167,
+    "judged": 8583,
+    "pass": 8191,
     "mismatch": 0,
-    "unsupported": 390,
-    "skip": 2305
+    "unsupported": 392,
+    "skip": 2279
   },
   "rootCauses": [
     {
@@ -885,9 +885,10 @@
     },
     {
       "feature": "scalar function",
-      "casesUnlocked": 19,
+      "casesUnlocked": 20,
       "files": [
         "dot_function_missing_error.test",
+        "hash_func.test",
         "lambda_constant_null.test",
         "list_functions_constant_child.test",
         "list_zip.test",
@@ -896,7 +897,8 @@
         "test_avg_timestamp_infinity.test",
         "test_lambda_with_struct_aliases.test",
         "test_stddev.test",
-        "top_n_issue_21623.test"
+        "top_n_issue_21623.test",
+        "unnest_table_function.test"
       ],
       "cases": [
         {
@@ -906,6 +908,10 @@
         {
           "file": "dot_function_missing_error.test",
           "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
+        },
+        {
+          "file": "hash_func.test",
+          "sql": "select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)"
         },
         {
           "file": "lambda_constant_null.test",
@@ -941,11 +947,7 @@
         },
         {
           "file": "mode_rewrite.test",
-          "sql": "WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v)::VARCHAR, round(entropy(v), 6)::VARCHAR FROM d;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "WITH d(v) AS (  VALUES ('nan'::FLOAT), ('nan'::FLOAT), ('nan'::FLOAT), (1.0), (1.0) ) SELECT mode(v)::VARCHAR, round(entropy(v), 6)::VARCHAR FROM d;"
+          "sql": "SELECT g, mode(v), GROUPING(g) FROM mode_rewrite WHERE g IN (1, 3) GROUP BY CUBE(g) ORDER BY GROUPING(g), g;"
         },
         {
           "file": "mode_rewrite.test",
@@ -974,6 +976,10 @@
         {
           "file": "top_n_issue_21623.test",
           "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
+        },
+        {
+          "file": "unnest_table_function.test",
+          "sql": "SELECT k, a, b,  list_sort(ARRAY(   SELECT DISTINCT ax    FROM UNNEST(a) ta(ax)    WHERE ax = any(b)    ORDER BY ALL  )) ab_intersect  FROM tbl  ORDER BY k;"
         }
       ]
     },
@@ -1101,6 +1107,61 @@
       ]
     },
     {
+      "feature": "statement: EXPLAIN",
+      "casesUnlocked": 10,
+      "files": [
+        "expression_tree_depth.test",
+        "mode_rewrite.test",
+        "regex_replace.test",
+        "test_conjunction.test",
+        "test_table_param.test",
+        "test_top_n.test",
+        "transitive_filter_bounds.test"
+      ],
+      "cases": [
+        {
+          "file": "expression_tree_depth.test",
+          "sql": "EXPLAIN SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))"
+        },
+        {
+          "file": "mode_rewrite.test",
+          "sql": "EXPLAIN (FORMAT JSON) SELECT g, mode(v), entropy(v) FROM mode_rewrite GROUP BY g;"
+        },
+        {
+          "file": "mode_rewrite.test",
+          "sql": "EXPLAIN (FORMAT JSON) SELECT mode(v), count(DISTINCT ord) FROM mode_rewrite;"
+        },
+        {
+          "file": "mode_rewrite.test",
+          "sql": "EXPLAIN (FORMAT JSON) SELECT mode(v), entropy(v), histogram(v) FROM mode_rewrite;"
+        },
+        {
+          "file": "regex_replace.test",
+          "sql": "EXPLAIN SELECT regexp_replace(s, '^(foo)-(.*)$', '\\2', 'i') FROM (VALUES ('FOO-bar')) t(s);"
+        },
+        {
+          "file": "test_conjunction.test",
+          "sql": "explain SELECT * FROM a WHERE (i > 3 AND j < 5) OR (i > 3 AND j > 5);"
+        },
+        {
+          "file": "test_table_param.test",
+          "sql": "EXPLAIN SELECT * FROM summary((SELECT * FROM a))"
+        },
+        {
+          "file": "test_top_n.test",
+          "sql": "EXPLAIN SELECT b FROM test ORDER BY b LIMIT 6000;"
+        },
+        {
+          "file": "transitive_filter_bounds.test",
+          "sql": "EXPLAIN SELECT * FROM single_scan WHERE i0 >= 5 AND i1 >= i0 AND i2 >= i1 AND i3 >= i2 AND i4 >= i3  AND i5 >= i4 AND i6 >= i5 AND i7 >= i6;"
+        },
+        {
+          "file": "transitive_filter_bounds.test",
+          "sql": "EXPLAIN SELECT * FROM single_scan, range(1) u(j) WHERE i0 >= 5 AND i1 >= i0 AND i2 >= i1 AND i3 >= i2 AND i4 >= i3  AND i5 >= i4 AND i6 >= i5 AND i7 >= i6 AND i0 >= j;"
+        }
+      ]
+    },
+    {
       "feature": "scalar function: trunc over a floating value",
       "casesUnlocked": 8,
       "files": [
@@ -1180,44 +1241,39 @@
       ]
     },
     {
-      "feature": "statement: EXPLAIN",
+      "feature": "mode with tied counts",
       "casesUnlocked": 7,
       "files": [
-        "expression_tree_depth.test",
-        "regex_replace.test",
-        "test_conjunction.test",
-        "test_table_param.test",
-        "test_top_n.test",
-        "transitive_filter_bounds.test"
+        "mode_rewrite.test"
       ],
       "cases": [
         {
-          "file": "expression_tree_depth.test",
-          "sql": "EXPLAIN SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))"
+          "file": "mode_rewrite.test",
+          "sql": "SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;"
         },
         {
-          "file": "regex_replace.test",
-          "sql": "EXPLAIN SELECT regexp_replace(s, '^(foo)-(.*)$', '\\2', 'i') FROM (VALUES ('FOO-bar')) t(s);"
+          "file": "mode_rewrite.test",
+          "sql": "SELECT mode(v) IN ('y', 'z'), count(*) FROM mode_rewrite WHERE g = 2;"
         },
         {
-          "file": "test_conjunction.test",
-          "sql": "explain SELECT * FROM a WHERE (i > 3 AND j < 5) OR (i > 3 AND j > 5);"
+          "file": "mode_rewrite.test",
+          "sql": "WITH d(v, ord) AS (  VALUES ('a', NULL), ('a', 4), ('b', 3), ('b', 5) ) SELECT mode(v ORDER BY ord ASC NULLS LAST),  mode(v ORDER BY ord DESC NULLS FIRST),  mode(v ORDER BY ord DESC NULLS LAST) FROM d;"
         },
         {
-          "file": "test_table_param.test",
-          "sql": "EXPLAIN SELECT * FROM summary((SELECT * FROM a))"
+          "file": "mode_rewrite.test",
+          "sql": "SELECT g,  mode(v ORDER BY ord) FILTER (WHERE keep),  mode(ord) FILTER (WHERE false) FROM mode_rewrite GROUP BY g ORDER BY g;"
         },
         {
-          "file": "test_top_n.test",
-          "sql": "EXPLAIN SELECT b FROM test ORDER BY b LIMIT 6000;"
+          "file": "mode_rewrite.test",
+          "sql": "SELECT g, mode(v) AS m FROM mode_rewrite GROUP BY g HAVING mode(v) = 'a' ORDER BY mode(v);"
         },
         {
-          "file": "transitive_filter_bounds.test",
-          "sql": "EXPLAIN SELECT * FROM single_scan WHERE i0 >= 5 AND i1 >= i0 AND i2 >= i1 AND i3 >= i2 AND i4 >= i3  AND i5 >= i4 AND i6 >= i5 AND i7 >= i6;"
+          "file": "mode_rewrite.test",
+          "sql": "SELECT m BETWEEN 1 AND 4, total FROM (  SELECT mode(nextval('mode_rewrite_seq')) AS m, sum(i) AS total  FROM range(4) tbl(i) );"
         },
         {
-          "file": "transitive_filter_bounds.test",
-          "sql": "EXPLAIN SELECT * FROM single_scan, range(1) u(j) WHERE i0 >= 5 AND i1 >= i0 AND i2 >= i1 AND i3 >= i2 AND i4 >= i3  AND i5 >= i4 AND i6 >= i5 AND i7 >= i6 AND i0 >= j;"
+          "file": "mode_rewrite.test",
+          "sql": "SELECT mode(v ORDER BY nextval('mode_rewrite_order_seq')) FROM (VALUES ('b'), ('a')) tbl(v);"
         }
       ]
     },
@@ -1284,63 +1340,32 @@
       ]
     },
     {
-      "feature": "mode with tied counts",
+      "feature": "aggregate: entropy",
       "casesUnlocked": 5,
       "files": [
-        "mode_rewrite.test"
+        "mode_rewrite.test",
+        "mode_rewrite_memory.test"
       ],
       "cases": [
         {
           "file": "mode_rewrite.test",
-          "sql": "SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;"
+          "sql": "SELECT mode(v), round(entropy(v), 6), round(entropy(DISTINCT v), 6) FROM mode_rewrite WHERE g = 1;"
         },
         {
           "file": "mode_rewrite.test",
-          "sql": "SELECT mode(v) IN ('y', 'z'), count(*) FROM mode_rewrite WHERE g = 2;"
+          "sql": "WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v)::VARCHAR, round(entropy(v), 6)::VARCHAR FROM d;"
         },
         {
           "file": "mode_rewrite.test",
-          "sql": "WITH d(v, ord) AS (  VALUES ('a', NULL), ('a', 4), ('b', 3), ('b', 5) ) SELECT mode(v ORDER BY ord ASC NULLS LAST),  mode(v ORDER BY ord DESC NULLS FIRST),  mode(v ORDER BY ord DESC NULLS LAST) FROM d;"
+          "sql": "WITH d(v) AS (  VALUES ('nan'::FLOAT), ('nan'::FLOAT), ('nan'::FLOAT), (1.0), (1.0) ) SELECT mode(v)::VARCHAR, round(entropy(v), 6)::VARCHAR FROM d;"
         },
         {
           "file": "mode_rewrite.test",
-          "sql": "SELECT g,  mode(v ORDER BY ord) FILTER (WHERE keep),  mode(ord) FILTER (WHERE false) FROM mode_rewrite GROUP BY g ORDER BY g;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT g, mode(v) AS m FROM mode_rewrite GROUP BY g HAVING mode(v) = 'a' ORDER BY mode(v);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected )",
-      "casesUnlocked": 5,
-      "files": [
-        "hash_func.test",
-        "mode_rewrite_memory.test",
-        "setseed_pinned_values.test",
-        "test_insert.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_func.test",
-          "sql": "select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)"
+          "sql": "WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v)::VARCHAR, round(entropy(v), 6)::VARCHAR FROM d;"
         },
         {
           "file": "mode_rewrite_memory.test",
           "sql": "SELECT mode(i ORDER BY i DESC) = 999999, entropy(i ORDER BY i DESC) > 19 FROM range(1000000) t(i);"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
-        },
-        {
-          "file": "test_insert.test",
-          "sql": "CREATE TABLE IF NOT EXISTS presentations(presentation_date Date NOT NULL UNIQUE, author VARCHAR NOT NULL, title VARCHAR NOT NULL, bio VARCHAR, abstract VARCHAR, zoom_link VARCHAR);"
         }
       ]
     },
@@ -1499,36 +1524,20 @@
       ]
     },
     {
-      "feature": "`||` between a LIST and a non-LIST",
+      "feature": "CAST to DATE from this value",
       "casesUnlocked": 2,
       "files": [
-        "null_constant_return_type.test"
+        "histogram_table_function.test",
+        "test_avg.test"
       ],
       "cases": [
         {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof([1] || NULL::BIGINT[]), typeof(NULL::INT[3] || [2])"
+          "file": "histogram_table_function.test",
+          "sql": "insert into dates select date '2020-01-01' + interval (r*7) day from range(20) t(r)"
         },
         {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT [1] || NULL::VARCHAR"
-        }
-      ]
-    },
-    {
-      "feature": "dynamic format precision",
-      "casesUnlocked": 2,
-      "files": [
-        "format_large_precision.test"
-      ],
-      "cases": [
-        {
-          "file": "format_large_precision.test",
-          "sql": "SELECT length(format('{:.{}f}', 1.5, 200000000))"
-        },
-        {
-          "file": "format_large_precision.test",
-          "sql": "SELECT format('{:.3f}', 1.5), printf('%.2f', 2.25), length(format('{:.{}f}', 1.5, 1000000))"
+          "file": "test_avg.test",
+          "sql": "SELECT AVG(ts::DATE) FROM timestamps"
         }
       ]
     },
@@ -1547,23 +1556,6 @@
         {
           "file": "test_ordered_aggregates.test",
           "sql": "SELECT \"dest\", mode() WITHIN GROUP (ORDER BY \"arr_delay\") AS \"median_delay\" FROM \"flights\" GROUP BY \"dest\""
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected keyword 'SELECT' where an expression was expected",
-      "casesUnlocked": 2,
-      "files": [
-        "unnest_table_function.test"
-      ],
-      "cases": [
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT list_sort(array(  SELECT list_contains(b, ax)  FROM UNNEST(a) ta(ax) )) ab_intersect FROM tbl ORDER BY ALL;"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT k, a, b,  list_sort(ARRAY(   SELECT DISTINCT ax    FROM UNNEST(a) ta(ax)    WHERE ax = any(b)    ORDER BY ALL  )) ab_intersect  FROM tbl  ORDER BY k;"
         }
       ]
     },
@@ -1708,6 +1700,23 @@
       ]
     },
     {
+      "feature": "USING SAMPLE",
+      "casesUnlocked": 2,
+      "files": [
+        "setseed_pinned_values.test"
+      ],
+      "cases": [
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
+        }
+      ]
+    },
+    {
       "feature": "a two-argument aggregate as a window function",
       "casesUnlocked": 1,
       "files": [
@@ -1760,15 +1769,15 @@
       ]
     },
     {
-      "feature": "CAST to DATE from this value",
+      "feature": "AVG over TIME WITH TIME ZONE",
       "casesUnlocked": 1,
       "files": [
-        "histogram_table_function.test"
+        "test_avg.test"
       ],
       "cases": [
         {
-          "file": "histogram_table_function.test",
-          "sql": "insert into dates select date '2020-01-01' + interval (r*7) day from range(20) t(r)"
+          "file": "test_avg.test",
+          "sql": "SELECT AVG(ttz) FROM timetzs;"
         }
       ]
     },
@@ -1799,28 +1808,15 @@
       ]
     },
     {
-      "feature": "correlated IN (subquery)",
+      "feature": "CAST to TIME from this value",
       "casesUnlocked": 1,
       "files": [
-        "list_contains_variant.test"
+        "test_avg.test"
       ],
       "cases": [
         {
-          "file": "list_contains_variant.test",
-          "sql": "SELECT count(*) FROM t WHERE list_contains(tags, needle) = (needle IN (SELECT unnest(tags)))"
-        }
-      ]
-    },
-    {
-      "feature": "CREATE SEQUENCE options",
-      "casesUnlocked": 1,
-      "files": [
-        "mode_rewrite.test"
-      ],
-      "cases": [
-        {
-          "file": "mode_rewrite.test",
-          "sql": "CREATE SEQUENCE mode_rewrite_seq START 1;"
+          "file": "test_avg.test",
+          "sql": "SELECT AVG(ts::TIME) FROM times"
         }
       ]
     },
@@ -1890,6 +1886,19 @@
       ]
     },
     {
+      "feature": "EXPORT_STATE over avg(TIMESTAMP)",
+      "casesUnlocked": 1,
+      "files": [
+        "test_avg.test"
+      ],
+      "cases": [
+        {
+          "file": "test_avg.test",
+          "sql": "SELECT  FINALIZE(AVG(NULL::SMALLINT) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::DOUBLE) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::TIMESTAMP) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::INTERVAL) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::TIMETZ) EXPORT_STATE) IS NULL;"
+        }
+      ]
+    },
+    {
       "feature": "generated column in CREATE TABLE",
       "casesUnlocked": 1,
       "files": [
@@ -1955,19 +1964,6 @@
       ]
     },
     {
-      "feature": "parse: unexpected keyword 'DISTINCT' where an expression was expected",
-      "casesUnlocked": 1,
-      "files": [
-        "mode_rewrite.test"
-      ],
-      "cases": [
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT mode(v), round(entropy(v), 6), round(entropy(DISTINCT v), 6) FROM mode_rewrite WHERE g = 1;"
-        }
-      ]
-    },
-    {
       "feature": "parse: unexpected keyword 'values' where an expression was expected",
       "casesUnlocked": 1,
       "files": [
@@ -2003,19 +1999,6 @@
         {
           "file": "test_qualified_type_cast.test",
           "sql": "select 'abc'::main.text;"
-        }
-      ]
-    },
-    {
-      "feature": "range()",
-      "casesUnlocked": 1,
-      "files": [
-        "test_avg.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg.test",
-          "sql": "CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)"
         }
       ]
     },
@@ -2094,6 +2077,19 @@
         {
           "file": "test_avg_timestamp_infinity.test",
           "sql": "SET debug_verify_aggregate_state_export=true"
+        }
+      ]
+    },
+    {
+      "feature": "SET debug_verify_serializer",
+      "casesUnlocked": 1,
+      "files": [
+        "mode_rewrite.test"
+      ],
+      "cases": [
+        {
+          "file": "mode_rewrite.test",
+          "sql": "SET debug_verify_serializer=true;"
         }
       ]
     },
@@ -2198,19 +2194,6 @@
         {
           "file": "histogram_table_function.test",
           "sql": "SELECT * FROM histogram_values(integers, i%2, technique := 'sample')"
-        }
-      ]
-    },
-    {
-      "feature": "table function in FROM: query()",
-      "casesUnlocked": 1,
-      "files": [
-        "test_hugeint_conversion.test"
-      ],
-      "cases": [
-        {
-          "file": "test_hugeint_conversion.test",
-          "sql": "FROM query('SELECT typeof(1' || repeat('0', 274) || '), typeof(1' || repeat('0', 294) || '), typeof(2' || repeat('0', 294) || '), (1' || repeat('0', 274) || ') = 1e274')"
         }
       ]
     },
