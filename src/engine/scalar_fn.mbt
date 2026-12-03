@@ -2128,10 +2128,14 @@ fn scalar_type_for_call(
           message="No function matches the given name and argument types 'concat()'. You might need to add explicit type casts.",
         )
       }
+      // An ARRAY is the fixed-size spelling of a list and selects the same LIST overload:
+      // measured on 2.0.1, concat(NULL::INT[3], [1]) is [1] and typeof(concat(NULL::INT[3], NULL::INT[2]))
+      // is INTEGER[]. Treating an ARRAY as a scalar answered `concat('a', NULL::INT[3])` with
+      // 'a' where DuckDB rejects the pair as "Cannot concatenate types VARCHAR and INTEGER[3]".
       let mut has_list = false
       for ty in arg_types {
         match ty {
-          List(_) => has_list = true
+          List(_) | Array(_, _) => has_list = true
           _ => ()
         }
       }
@@ -2140,6 +2144,7 @@ fn scalar_type_for_call(
         for ty in arg_types {
           match ty {
             List(element) => elements.push(element)
+            Array(element, _) => elements.push(element)
             Null => ()
             _ =>
               raise EngineError::Binder(

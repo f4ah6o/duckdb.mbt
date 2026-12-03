@@ -1092,7 +1092,7 @@ fn execute_statement(
       db.enums.push({ name, labels, })
       QueryOutput::empty()
     }
-    CreateSequence(name~) => {
+    CreateSequence(name~, start~) => {
       // A table and a sequence share one name space, as they do in DuckDB. Registering the
       // second object under an existing name would leave `FROM name` and `nextval('name')`
       // disagreeing about what the name means.
@@ -1108,7 +1108,8 @@ fn execute_statement(
       }
       db.sequences.push({
         name,
-        // The first `nextval` produces 1, so the state before it is 0.
+        start,
+        // The first `nextval` produces `start`; the counter is not advanced until then.
         last_value: 0L,
         started: false,
       })
@@ -2345,12 +2346,13 @@ fn build_source(
     }
     // The reference path materialises the whole source too, so it goes through the same
     // generator and the same named bound as the planned path.
-    Some(RangeRef(start~, step~, count~, as_name~, column_names~)) =>
+    Some(RangeRef(start~, step~, count~, value_type~, as_name~, column_names~)) =>
       (
         range_relation({
           start,
           step,
           count,
+          value_type,
           name: range_column_name(as_name, column_names),
           base: "range",
         }),
@@ -2362,6 +2364,7 @@ fn build_source(
           start,
           step,
           count,
+          value_type: BigInt,
           name: table_fn_column_name("generate_series", as_name, column_names),
           base: "generate_series",
         }),

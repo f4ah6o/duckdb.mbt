@@ -12,6 +12,10 @@ pub(all) struct RangeSource {
   start : Int64
   step : Int64
   count : Int32
+  /// The generated column's logical type: BIGINT for the integer overloads, TIMESTAMP for
+  /// `range(DATE, DATE, INTERVAL step)`. Both payloads are 8-byte integers, so `ColumnData::Int64`
+  /// holds either; the type is what makes the rows render as timestamps.
+  value_type : LogicalType
   /// The output column's name.
   name : String
   /// The function that generated the rows, `range` or `generate_series`.
@@ -91,8 +95,8 @@ pub fn range_relation(source : RangeSource) -> Relation raise EngineError {
   })
   {
     names: [source.name],
-    types: [BigInt],
-    columns: [Column::from_data(BigInt, ColumnData::Int64(values))],
+    types: [source.value_type],
+    columns: [Column::from_data(source.value_type, ColumnData::Int64(values))],
     row_count: source.count,
   }
 }

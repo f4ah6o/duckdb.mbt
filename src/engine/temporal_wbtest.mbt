@@ -207,6 +207,36 @@ test "temporal: TRY_CAST nulls, out-of-range refusals and multi-word types" {
     list_run(db, "select cast('14:59:37+02' as time with time zone)"),
     content="14:59:37+02",
   )
+  // The colonless zone spelling is the same HH:MM without separators, and everything after the
+  // minutes is ignored. Measured on 2.0.1: +1559 is +15:59, +1030 is +10:30, +100 is +10,
+  // +00159 is +00:15, and both +12345 and +123456 are +12:34. The corpus's TIMETZ insert uses
+  // +1559/+1558/+1200 and their negatives, so refusing the compact spelling lost its rows.
+  inspect(
+    list_run(db, "select '00:00:00+1559'::TIMETZ, '02:30:00+1030'::TIMETZ"),
+    content="00:00:00+15:59 | 02:30:00+10:30",
+  )
+  inspect(
+    list_run(db, "select '02:30:00+100'::TIMETZ, '02:30:00+00159'::TIMETZ"),
+    content="02:30:00+10 | 02:30:00+00:15",
+  )
+  inspect(
+    list_run(db, "select '02:30:00+12345'::TIMETZ, '02:30:00+123456'::TIMETZ"),
+    content="02:30:00+12:34 | 02:30:00+12:34",
+  )
+  inspect(
+    list_run(db, "select '24:00:00-1559'::TIMETZ"),
+    content="24:00:00-15:59",
+  )
+  // The bound is the same as the colon form: 16 hours, 60 minutes and a one-digit body are
+  // still Conversion errors, not a plausible offset.
+  inspect(
+    list_run(db, "select '02:30:00+1600'::TIMETZ"),
+    content="ERROR[conversion]",
+  )
+  inspect(
+    list_run(db, "select '02:30:00+5'::TIMETZ"),
+    content="ERROR[conversion]",
+  )
   // A malformed text is a CONVERSION error (never a value); a cross-type temporal cast is
   // refused BY NAME rather than approximated.
   inspect(
