@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=7819 pass=7125 mismatch=0 unsupported=694 skip=3038
+SQLLOGICTEST judged=7819 pass=7135 mismatch=0 unsupported=684 skip=3038
 SLTCORPUS files=366
 ```
 
@@ -19,14 +19,13 @@ SLTCORPUS files=366
 | `aggregate statistics: regr family` | 46 | 1 | `select regr_avgx(NULL,NULL)` |
 | `scalar function: jaro similarity` | 41 | 1 | `select jaro_winkler_similarity('CRATE', 'TRACE')` |
 | `table function in FROM: test_all_types()` | 41 | 4 | `SELECT to_hex(min(bignum)), to_hex(max(bignum)) FROM test_all_types()` |
-| `parse: expected )` | 29 | 10 | `WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;` |
 | `scalar function: list distance/cosine` | 26 | 2 | `SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);` |
 | `CAST to DECIMAL from this type` | 24 | 1 | `SELECT true::DECIMAL(1, 1)` |
+| `parse: expected )` | 24 | 5 | `WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;` |
 | `JOIN` | 23 | 12 | `SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v` |
 | `aggregate statistics: kurtosis/skewness` | 21 | 2 | `select kurtosis()` |
 | `scalar function: STATS over a non-constant expression` | 20 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
 | `SUM over non-numeric values` | 20 | 4 | `select sum(a) from t` |
-| `scalar function` | 18 | 7 | `select replacezxcv('a', 'b') from (values ('xxxx')) t("filename");` |
 | `parse: unexpected character '^'` | 17 | 3 | `SELECT 0.0::float8 ^ -1.0::float8;` |
 | `unnest with GROUP BY or an aggregate` | 17 | 1 | `SELECT unnest(['a', 'b']) AS tag, count(*) FROM range(1) GROUP BY tag ORDER BY tag` |
 | `first/last without ORDER BY` | 15 | 4 | `SELECT FIRST(NULL::DECIMAL),        FIRST('0.1'::DECIMAL(4,1))::VARCHAR,        FIRST('4938245.1'::DECIMAL(9,1))::VARCHAR,        FIRST('45672564564938245.1'::D` |
@@ -34,6 +33,7 @@ SLTCORPUS files=366
 | `parse: expected NULL` | 14 | 1 | `select true is true` |
 | `aggregate statistics: var_pop/var_samp` | 13 | 1 | `SELECT var_samp(1)` |
 | `table function in FROM: test_vector_types()` | 13 | 2 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
+| `scalar function` | 12 | 6 | `select replacezxcv('a', 'b') from (values ('xxxx')) t("filename");` |
 | `COLUMNS star expression` | 11 | 1 | `SELECT COLUMNS(* REPLACE a AS a) FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)` |
 | `list literal with mixed element types` | 11 | 5 | `SELECT [1.33, 10.0]` |
 | `prepared statement parameters` | 11 | 10 | `PREPARE implicit_cast_parameter AS SELECT can_cast_implicitly(?, NULL::BIGINT)` |
@@ -90,6 +90,7 @@ SLTCORPUS files=366
 | `a named window` | 1 | 1 | `SELECT DISTINCT printf('%.17g', fsum(v) OVER w), printf('%.17g', favg(v) OVER w) FROM (  SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999 THEN -1e16::DO` |
 | `a two-argument aggregate as a window function` | 1 | 1 | `select  regr_count(v, v2) over (partition by k)     from aggr;` |
 | `a window function in this position` | 1 | 1 | `SELECT count(*) FROM range(3) t(i) GROUP BY unnest([row_number() OVER ()]);` |
+| `aggregate function inside a lambda expression` | 1 | 1 | `SELECT list_transform([10], lambda x: sum(1) + {'title': x}.title)` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
 | `AVG over DATE` | 1 | 1 | `SELECT avg(d) FROM (VALUES ('-infinity'::DATE), (DATE '2000-01-01')) t(d);` |
 | `AVG over TIMESTAMP WITH TIME ZONE` | 1 | 1 | `SELECT avg(ts)::VARCHAR FROM (VALUES ('infinity'::TIMESTAMPTZ), (TIMESTAMPTZ '2000-01-01 00:00:00+00')) t(ts);` |
@@ -139,7 +140,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=7819, of which 694 were refused. 3038 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=7819, of which 684 were refused. 3038 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

@@ -13,6 +13,21 @@ pub(all) struct Schema {
 }
 
 ///|
+/// Which higher-order list function a `BHigherOrderList` node executes.
+#derive(Eq)
+pub(all) enum HigherOrderKind {
+  /// `list_transform(list, lambda)`: one output value per input element.
+  Transform
+  /// `list_filter(list, lambda)`: the elements whose predicate result is TRUE. A NULL or FALSE
+  /// predicate drops the element (measured on 2.0.1: `list_filter([1,2,3], lambda x: NULL)` is
+  /// the empty list), and a non-BOOLEAN predicate result is CAST to BOOLEAN first, which is why
+  /// `list_filter([1,2], lambda x: 1)` keeps both elements.
+  Filter
+  /// `list_reduce(list, lambda[, initial])`: left fold with the lambda.
+  Reduce
+}
+
+///|
 /// An expression that has been bound: every column reference is an index, and every node
 /// carries the type it will produce.
 ///
@@ -92,6 +107,25 @@ pub(all) enum BoundExpr {
     Array[PlanSortKey],
     LogicalType,
   )
+  /// A higher-order list function: `list_transform`, `list_filter`, or `list_reduce`.
+  ///
+  /// The lambda body is bound against the OUTER schema extended at the FRONT with the parameter
+  /// columns, so a parameter shadows an outer column of the same name (which is what DuckDB
+  /// does: measured `SELECT list_transform([10], lambda y: y) FROM t(x, y)` is `[10]`) while an
+  /// outer column the parameters do not name stays visible (capture). `outer_indices` maps each
+  /// surviving outer column in that extended schema back to its index in the input relation, so
+  /// execution rebuilds the per-element relation positionally instead of looking names up again.
+  ///
+  /// `initial` is `list_reduce`'s written initial value; it is `None` for the other two forms.
+  BHigherOrderList(
+    HigherOrderKind,
+    BoundExpr,
+    Int32,
+    BoundExpr,
+    Array[Int32],
+    BoundExpr?,
+    LogicalType,
+  )
 }
 
 ///|
@@ -119,6 +153,7 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BStructInsert(_, _, type_) => type_
     BSequenceNext(_, type_) => type_
     BSequenceCurrent(_, type_) => type_
+    BHigherOrderList(_, _, _, _, _, _, type_) => type_
   }
 }
 
@@ -232,6 +267,194 @@ fn bound_constant_value(
 
 ///|
 /// Resolve every name and decide every type, before anything executes.
+
+///|
+/// The operation a higher-order list function name stands for, or None for any other call.
+///
+/// DuckDB registers three spellings per operation: the `list_` form, the `array_` form, and a
+/// short generic one (`apply`, `filter`, `reduce`). They are the same function, so resolving the
+/// name here keeps one binder and one evaluator rule for all of them.
+fn higher_order_kind_of(name : String) -> HigherOrderKind? {
+  match name {
+    "list_transform" | "array_transform" | "list_apply" | "apply" =>
+      Some(HigherOrderKind::Transform)
+    "list_filter" | "array_filter" | "filter" => Some(HigherOrderKind::Filter)
+    "list_reduce" | "array_reduce" | "reduce" => Some(HigherOrderKind::Reduce)
+    _ => None
+  }
+}
+
+///|
+/// Bind `list_transform` / `list_filter` / `list_reduce` (and their `array_`/generic spellings).
+///
+/// The lambda is bound ONCE, against a schema whose FRONT columns are its parameters. Putting
+/// them first is what makes a parameter shadow an outer column of the same name -- DuckDB's rule
+/// -- while the columns the parameters do not name stay visible, which is the capture rule.
+///
+/// Refusals are by name where the pin's behaviour is not reproduced exactly: a reduce whose
+/// lambda changes the accumulator type is NOT guessed, because the pin casts the accumulated
+/// value into a parameter bound at the initial type and re-deriving that rule from one probe
+/// would be a guess.
+fn bind_higher_order_list(
+  schema : Schema,
+  name : String,
+  kind : HigherOrderKind,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+) -> BoundExpr raise EngineError {
+  let is_reduce = kind == HigherOrderKind::Reduce
+  let min_args = 2
+  let max_args = if is_reduce { 3 } else { 2 }
+  if named.length() > 0 || args.length() < min_args || args.length() > max_args {
+    raise EngineError::Binder(
+      message="No function matches the given name and argument types '" +
+        name +
+        "(...)'. You might need to add explicit type casts.",
+    )
+  }
+  let list_expr = bind_expr(schema, args[0])
+  let list_type = list_expr.bound_type()
+  let elem_type = match list_type {
+    List(inner) => inner
+    Null => LogicalType::Null
+    _ =>
+      raise EngineError::Binder(
+        message="Invalid LIST argument during lambda function binding!",
+      )
+  }
+  let (params, body_expr) = match args[1] {
+    Lambda(params~, body~) => (params, body)
+    _ => raise EngineError::Binder(message="Invalid lambda expression!")
+  }
+  if is_reduce {
+    if params.length() > 3 {
+      raise EngineError::Binder(
+        message="This lambda function only supports up to three lambda parameters!",
+      )
+    }
+    if params.length() < 2 {
+      raise EngineError::Binder(
+        message="list_reduce expects a function with 2 or 3 arguments",
+      )
+    }
+  } else if params.length() > 2 {
+    raise EngineError::Binder(
+      message="This lambda function only supports up to two lambda parameters!",
+    )
+  }
+  // `sum(1)` inside a lambda is an aggregate over the enclosing query's group, which the
+  // aggregate operator computes; a lambda body is evaluated per list element and has no group
+  // to reduce. Refused by name rather than answered from a one-row group.
+  if contains_aggregate(body_expr) {
+    raise EngineError::NotSupported(
+      feature="aggregate function inside a lambda expression",
+      detail="the body is evaluated once per list element, and this engine's aggregates run in the query's aggregate operator, which has no per-element entry point",
+    )
+  }
+  let initial : BoundExpr? = if is_reduce && args.length() == 3 {
+    Some(bind_expr(schema, args[2]))
+  } else {
+    None
+  }
+  // The accumulator's type: the written initial value's, or the element type when there is
+  // none (the first element seeds the fold, as DuckDB does).
+  let acc_type = match initial {
+    Some(init) => init.bound_type()
+    None => elem_type
+  }
+  let param_types : Array[LogicalType] = []
+  for k = 0; k < params.length(); k = k + 1 {
+    param_types.push(
+      if is_reduce {
+        if k == 0 {
+          acc_type
+        } else if k == 1 {
+          elem_type
+        } else {
+          LogicalType::BigInt
+        }
+      } else if k == 0 {
+        elem_type
+      } else {
+        LogicalType::BigInt
+      },
+    )
+  }
+  // The extended schema: lambda parameters first, then every outer column whose NAME the
+  // parameters do not shadow. A shadowed column is dropped rather than kept beside the
+  // parameter, because `find_in_schema` rejects a duplicate name as ambiguous.
+  let ext_names : Array[String] = []
+  let ext_types : Array[LogicalType] = []
+  for k = 0; k < params.length(); k = k + 1 {
+    ext_names.push(params[k])
+    ext_types.push(param_types[k])
+  }
+  let lower_params = params.map(fn(param) { param.to_lower() })
+  let outer_indices : Array[Int32] = []
+  for j = 0; j < schema.names.length(); j = j + 1 {
+    if !lower_params.contains(schema.names[j].to_lower()) {
+      outer_indices.push(j)
+    }
+  }
+  let ext_origins : Array[String]? = match schema.origins {
+    Some(origins) =>
+      if origins.length() == schema.names.length() {
+        let built : Array[String] = Array::make(params.length(), "")
+        for index in outer_indices {
+          built.push(origins[index])
+        }
+        Some(built)
+      } else {
+        None
+      }
+    None => None
+  }
+  for j in outer_indices {
+    ext_names.push(schema.names[j])
+    ext_types.push(schema.types[j])
+  }
+  let body = bind_expr(
+    { names: ext_names, types: ext_types, origins: ext_origins, },
+    body_expr,
+  )
+  let body_type = body.bound_type()
+  let result_type = if list_type == LogicalType::Null {
+    // The untyped NULL list: the pin answers a NULL of the NULL type whatever the body's type
+    // is (measured: `typeof(list_transform(NULL, lambda x: x::VARCHAR))` is NULL), so the
+    // body's type does not become the result type here.
+    LogicalType::Null
+  } else {
+    match kind {
+      // One output value per input element, so the result is a LIST of the body's type.
+      HigherOrderKind::Transform => LogicalType::List(body_type)
+      HigherOrderKind::Filter => LogicalType::List(elem_type)
+      HigherOrderKind::Reduce =>
+        if body_type != acc_type {
+          raise EngineError::NotSupported(
+            feature="list_reduce whose lambda returns a type different from its accumulator",
+            detail="the accumulator is bound at " +
+              acc_type.sql_name() +
+              " and this lambda returns " +
+              body_type.sql_name() +
+              "; the pin casts between them, and this engine would have to rebind the body",
+          )
+        } else {
+          body_type
+        }
+    }
+  }
+  BHigherOrderList(
+    kind,
+    list_expr,
+    params.length(),
+    body,
+    outer_indices,
+    initial,
+    result_type,
+  )
+}
+
+///|
 pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
   match expr {
     Literal(value~, logical_type~) =>
@@ -432,6 +655,11 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       }
     }
     Call(name~, args~, named~) => {
+      match higher_order_kind_of(name.to_lower()) {
+        Some(kind) =>
+          return bind_higher_order_list(schema, name, kind, args, named)
+        None => ()
+      }
       // `struct_insert(base, name := value, ...)` is the one function whose named arguments are
       // DATA (the field names to add), not parameter names. Duplicate names are rejected the way
       // DuckDB rejects them: an added name that already exists is a duplicate ENTRY, and the same
@@ -689,6 +917,10 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       BCall(name, bound, scalar_type_for_call(name, call_args))
     }
     // The call was already resolved against the catalog; binding only decides its type.
+    // A lambda is meaningful only as a higher-order function's argument, which the arm above
+    // handles before reaching here. Anywhere else the pin answers `invalid lambda expression`
+    // (measured on 2.0.1), which is what this is.
+    Lambda(..) => raise EngineError::Binder(message="invalid lambda expression")
     SequenceCall(sequence~, advance~) =>
       if advance {
         BSequenceNext(sequence, BigInt)
@@ -1274,6 +1506,8 @@ fn aggregate_result_type_from(
     // (measured on 2.0.1, and deliberately not count's BIGINT).
     AggFunc::StddevPop | AggFunc::CovarPop | AggFunc::CovarSamp => Double
     AggFunc::RegrCount => UInteger
+    // The AND/OR reductions are declared BOOLEAN whatever the group holds.
+    AggFunc::BoolAnd | AggFunc::BoolOr => Boolean
     // The compensated sum and its average are DOUBLE, like DuckDB's.
     AggFunc::Fsum | AggFunc::Favg => Double
     // DuckDB declares product DOUBLE for every numeric argument, not the argument's width.
@@ -1329,6 +1563,12 @@ fn aggregate_argument_type_valid(
     // BIT_AND/BIT_OR/BIT_XOR have integer overloads in DuckDB (and a BIT one this engine's
     // type system does not have). A floating, DECIMAL or text argument is a binder error; the
     // 128-bit widths bind and are refused at execution, where the value's width is visible.
+    // BOOL_AND/BOOL_OR have only the BOOLEAN overload: an INTEGER argument is a binder error.
+    AggFunc::BoolAnd | AggFunc::BoolOr =>
+      match arg_type {
+        Boolean | Null | Unknown => true
+        _ => false
+      }
     AggFunc::BitwiseAnd | AggFunc::BitwiseOr | AggFunc::BitwiseXor =>
       match arg_type {
         // Over BIT the aggregate folds bitstrings instead of integers.
@@ -1560,6 +1800,8 @@ fn bind_aggregate_order_by(
     // A bitwise reduction is commutative and associative, so the clause cannot change the
     // answer; it is accepted as the no-op it is.
     AggFunc::BitwiseAnd | AggFunc::BitwiseOr | AggFunc::BitwiseXor => ()
+    // A boolean reduction is commutative and associative, so the clause cannot change the answer.
+    AggFunc::BoolAnd | AggFunc::BoolOr => ()
     // `list(x ORDER BY x)` changes the ELEMENT order, which is part of the answer, so the clause
     // is honoured exactly like SUM's: the group's rows are sorted before they are collected.
     AggFunc::List => ()
@@ -1740,6 +1982,116 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
           values.push(c.value_at(i))
         }
         out[i] = scalar_apply_typed(name, values, type_, arg_types~)
+      }
+      column_from_scalars(type_, out)
+    }
+    BHigherOrderList(
+      kind,
+      list_expr,
+      param_count,
+      body,
+      outer_indices,
+      initial,
+      type_,
+    ) => {
+      let list_column = eval_bound(rel, list_expr)
+      let initial_column = match initial {
+        Some(expr) => Some(eval_bound(rel, expr))
+        None => None
+      }
+      let elem_type = match list_expr.bound_type() {
+        List(inner) => inner
+        _ => LogicalType::Null
+      }
+      let rows = rel.row_count
+      let out : Array[Scalar] = Array::make(rows, Scalar::Null)
+      for i = 0; i < rows; i = i + 1 {
+        match list_column.value_at(i) {
+          // A NULL list answers NULL, for all three operations. Measured on 2.0.1:
+          // list_reduce(NULL, lambda x, y: x + y, 5) is NULL, not the initial value.
+          Null => ()
+          List(items) => {
+            let n = items.length()
+            match kind {
+              Transform => {
+                let sub = higher_order_element_relation(
+                  rel, i, items, elem_type, param_count, outer_indices,
+                )
+                let result = eval_bound(sub, body)
+                out[i] = Scalar::List(
+                  Array::makei(n, fn(j) { result.value_at(j) }),
+                )
+              }
+              Filter => {
+                let sub = higher_order_element_relation(
+                  rel, i, items, elem_type, param_count, outer_indices,
+                )
+                let result = eval_bound(sub, body)
+                let kept : Array[Scalar] = []
+                for j = 0; j < n; j = j + 1 {
+                  // The predicate result is CAST to BOOLEAN before it is read, which is the
+                  // pin's rule: list_filter([1, 2], lambda x: 1) keeps both elements, while a
+                  // text that cannot convert raises the conversion error. NULL is not TRUE, so
+                  // the element is dropped.
+                  match
+                    cast_scalar(
+                      result.value_at(j),
+                      result.logical_type,
+                      Boolean,
+                    ) {
+                    Bool(true) => kept.push(items[j])
+                    _ => ()
+                  }
+                }
+                out[i] = Scalar::List(kept)
+              }
+              Reduce =>
+                if n == 0 {
+                  match initial_column {
+                    Some(column) => out[i] = column.value_at(i)
+                    None =>
+                      raise EngineError::InvalidInput(
+                        message="Cannot perform list_reduce on an empty input list",
+                      )
+                  }
+                } else {
+                  // Without an initial value the FIRST element seeds the fold; with one the
+                  // fold starts at the first element. The index parameter is the 1-based
+                  // position of the element being folded in (measured on 2.0.1).
+                  let acc_type = match initial_column {
+                    Some(column) => column.logical_type
+                    None => elem_type
+                  }
+                  let mut start = 0
+                  let mut acc = match initial_column {
+                    Some(column) => column.value_at(i)
+                    None => {
+                      start = 1
+                      items[0]
+                    }
+                  }
+                  let mut j = start
+                  while j < n {
+                    let sub = higher_order_fold_relation(
+                      rel,
+                      i,
+                      acc,
+                      acc_type,
+                      items[j],
+                      elem_type,
+                      j + 1,
+                      param_count,
+                      outer_indices,
+                    )
+                    acc = eval_bound(sub, body).value_at(0)
+                    j = j + 1
+                  }
+                  out[i] = acc
+                }
+            }
+          }
+          _ => ()
+        }
       }
       column_from_scalars(type_, out)
     }
@@ -2223,6 +2575,13 @@ fn window_validity(column : Column, n : Int32) -> ValidityBitmap {
 /// rows). Neither is wrong for a pure expression, and both are wrong for a volatile one.
 fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
   match self {
+    BHigherOrderList(_, list, _, body, _, initial, _) => {
+      let init_seq = match initial {
+        Some(inner) => inner.contains_sequence()
+        None => false
+      }
+      list.contains_sequence() || body.contains_sequence() || init_seq
+    }
     BSequenceNext(_, _) | BSequenceCurrent(_, _) => true
     BColumn(_, _) | BLiteral(_, _) => false
     BUnary(_, inner, _) => inner.contains_sequence()
@@ -2345,4 +2704,83 @@ fn qualify_struct_field(
       }
     _ => None
   }
+}
+
+///|
+/// One input row's per-element relation for `list_transform` / `list_filter`.
+///
+/// The columns are the lambda parameters FIRST, matching the schema its body was bound against,
+/// then the outer columns the parameters do not shadow, each broadcast to one row per element.
+/// Rebuilding the relation per input row is what lets the body read BOTH its parameters and the
+/// captured outer columns through the positional lookups the binder recorded.
+fn higher_order_element_relation(
+  rel : Relation,
+  row : Int32,
+  items : Array[Scalar],
+  elem_type : LogicalType,
+  param_count : Int32,
+  outer_indices : Array[Int32],
+) -> Relation {
+  let n = items.length()
+  let names : Array[String] = Array::make(param_count, "")
+  let types : Array[LogicalType] = [elem_type]
+  let columns : Array[Column] = [column_from_scalars(elem_type, items)]
+  if param_count > 1 {
+    types.push(BigInt)
+    columns.push(
+      column_from_scalars(
+        BigInt,
+        Array::makei(n, fn(j) { Scalar::Int((j + 1).to_int64()) }),
+      ),
+    )
+  }
+  for index in outer_indices {
+    names.push("")
+    types.push(rel.types[index])
+    columns.push(
+      column_from_scalars(
+        rel.types[index],
+        Array::make(n, rel.columns[index].value_at(row)),
+      ),
+    )
+  }
+  { names, types, columns, row_count: n, }
+}
+
+///|
+/// The one-row relation for ONE step of `list_reduce`: the accumulator, the element being folded
+/// in, and (when the lambda takes three parameters) the element's 1-based position.
+///
+/// A fold cannot be evaluated as one n-row column the way transform and filter are, because
+/// each step's first parameter is the PREVIOUS step's result; this builds the single row the
+/// ordinary evaluator then reads.
+fn higher_order_fold_relation(
+  rel : Relation,
+  row : Int32,
+  acc : Scalar,
+  acc_type : LogicalType,
+  item : Scalar,
+  elem_type : LogicalType,
+  index : Int32,
+  param_count : Int32,
+  outer_indices : Array[Int32],
+) -> Relation {
+  let names : Array[String] = Array::make(param_count, "")
+  let types : Array[LogicalType] = [acc_type, elem_type]
+  let columns : Array[Column] = [
+    column_from_scalars(acc_type, [acc]),
+    column_from_scalars(elem_type, [item]),
+  ]
+  if param_count > 2 {
+    types.push(BigInt)
+    columns.push(column_from_scalars(BigInt, [Scalar::Int(index.to_int64())]))
+  }
+  for outer in outer_indices {
+    names.push("")
+    types.push(rel.types[outer])
+    columns.push(
+      column_from_scalars(rel.types[outer], [rel.columns[outer].value_at(row)]),
+    )
+  }
+  { names, types, columns, row_count: 1, }
 }

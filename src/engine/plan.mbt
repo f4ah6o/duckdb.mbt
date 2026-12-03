@@ -192,6 +192,7 @@ pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
 /// items are already built.
 fn contains_unnest(expr : Expr) -> Bool {
   match expr {
+    Lambda(body~, ..) => contains_unnest(body)
     Unnest(_) => true
     Call(args~, named~, ..) =>
       args.iter().any(fn(a) { contains_unnest(a) }) ||
@@ -1472,6 +1473,8 @@ pub fn materialise_source(
 /// helper is only for the single-source SELECT path.
 fn expr_without_qualifiers(expr : Expr) -> Expr {
   match expr {
+    Lambda(params~, body~) =>
+      Lambda(params~, body=expr_without_qualifiers(body))
     Column(name~, ..) => Column(name~, qualifier=None)
     Unary(op~, operand~) => Unary(op~, operand=expr_without_qualifiers(operand))
     Binary(op~, left~, right~) =>
@@ -1604,6 +1607,8 @@ fn select_exprs_equivalent(left : Expr, right : Expr) -> Bool {
 fn expr_mentions_column(expr : Expr, name : String) -> Bool {
   let target = name.to_lower()
   match expr {
+    // A lambda body can capture an outer column, so a mention there is a mention here.
+    Lambda(body~, ..) => expr_mentions_column(body, name)
     Column(name=column_name, qualifier=None) => column_name.to_lower() == target
     Unary(operand~, ..) => expr_mentions_column(operand, name)
     Binary(left~, right~, ..) =>
@@ -1682,6 +1687,8 @@ fn substitute_select_aliases(
   aliases : Array[(String, Expr)],
 ) -> Expr {
   match expr {
+    Lambda(params~, body~) =>
+      Lambda(params~, body=substitute_select_aliases(body, aliases))
     Column(name~, qualifier=None) => {
       let target = name.to_lower()
       let mut i = aliases.length() - 1

@@ -71,6 +71,8 @@ fn is_sequence_function(lower : String) -> Bool {
 /// here -- where a `Database` is in hand -- leaves the evaluator one object to advance.
 fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
   match expr {
+    Lambda(params~, body~) =>
+      Lambda(params~, body=resolve_sequence_expr(db, body))
     Call(name~, args~, named~) => {
       let lower = name.to_lower()
       if is_sequence_function(lower) {
