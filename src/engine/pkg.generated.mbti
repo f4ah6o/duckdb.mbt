@@ -429,6 +429,7 @@ pub(all) struct Parser {
   pos : @ref.Ref[Int32]
   err : @ref.Ref[EngineError?]
   regex_full : Bool
+  ctes : Array[(String, SelectStmt, Array[String])]
 }
 
 pub(all) enum PhysicalPlan {
