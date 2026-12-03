@@ -103,7 +103,7 @@
     {"name": "list_zip.test", "pass": 86, "mismatch": 0, "unsupported": 1, "skip": 8},
     {"name": "lttb.test", "pass": 35, "mismatch": 0, "unsupported": 1, "skip": 10},
     {"name": "mix_aggregate_and_non_aggregate.test", "pass": 3, "mismatch": 0, "unsupported": 0, "skip": 2},
-    {"name": "mode_rewrite.test", "pass": 22, "mismatch": 0, "unsupported": 22, "skip": 6},
+    {"name": "mode_rewrite.test", "pass": 28, "mismatch": 0, "unsupported": 16, "skip": 6},
     {"name": "mode_rewrite_memory.test", "pass": 3, "mismatch": 0, "unsupported": 1, "skip": 2},
     {"name": "negative_offset.test", "pass": 6, "mismatch": 0, "unsupported": 0, "skip": 10},
     {"name": "nested_comparison_validity.test", "pass": 18, "mismatch": 0, "unsupported": 0, "skip": 0},

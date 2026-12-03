@@ -88,6 +88,7 @@ fn aggregate_sql_name(func : AggFunc) -> String {
     AggFunc::DecimalAverage => "decimal_average"
     AggFunc::AnyValue => "any_value"
     AggFunc::Mode => "mode"
+    AggFunc::Entropy => "entropy"
     AggFunc::Fsum => "fsum"
     AggFunc::Favg => "favg"
     AggFunc::Product => "product"

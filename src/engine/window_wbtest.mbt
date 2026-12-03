@@ -1007,8 +1007,9 @@ test "window: the newly windowed aggregates keep the same frame rules" {
     // A RANGE bound that offsets by a VALUE is not implemented; EXCLUDE GROUP needs peer groups.
      "select i, stddev_pop(x) over (order by i range between 1 preceding and current row) from (values (0, 1.0)) t(i, x)",
     "select i, any_value(x) over (order by i rows between 1 preceding and current row exclude group) from (values (0, 1.0)) t(i, x)",
-    // Aggregates this engine does not implement as windows.
-     "select mode(x) over () from (values (1)) t(x)",
+    // `mode` over a frame with a tie at the top is still refused by the GROUPED rule: the
+    // answer would be whatever the hash-table order produces, so the value is not guessed.
+     "select mode(x) over () from (values (1), (2)) t(x)",
   ]
   for sql in refused {
     inspect(window_run(db, sql), content="ERROR[not_supported]")
@@ -1029,6 +1030,34 @@ test "window: the newly windowed aggregates keep the same frame rules" {
     ] {
     inspect(window_run(db, sql), content="ERROR[binder]")
   }
+}
+
+///|
+/// MODE as a window aggregate reads the frame's frequencies, exactly as the grouped form reads
+/// a group's. Measured on 2.0.0, matching the `mode_rewrite.test` corpus step: a frame whose top
+/// count is unique answers that value, and a tie is still refused by name rather than guessed.
+test "window: mode reads the frame's frequency buckets" {
+  let db = Database::new()
+  inspect(
+    window_run(
+      db, "select i, mode(v) over (order by i rows between 2 preceding and current row)::varchar from (values (1, 'nan'::double), (2, 'nan'::double), (3, 1.0), (4, 1.0), (5, 'nan'::double)) t(i, v) order by i",
+    ),
+    content=(
+      #|1 | nan
+      #|2 | nan
+      #|3 | nan
+      #|4 | 1.0
+      #|5 | 1.0
+    ),
+  )
+  // The whole-partition default frame of `OVER ()` is the whole input, so the grouped answer
+  // is the windowed one.
+  inspect(
+    window_run(
+      db, "select mode(v) over (), mode(v) over () from (values ('a'), ('a'), ('a'), ('b'), ('b')) t(v) limit 1",
+    ),
+    content="a | a",
+  )
 }
 
 ///|

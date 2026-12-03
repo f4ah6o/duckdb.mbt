@@ -2290,6 +2290,9 @@ fn aggregate_result_type_from(
       }
     // DuckDB declares product DOUBLE for every numeric argument, not the argument's width.
     AggFunc::Product => Double
+    // `entropy` is declared DOUBLE for EVERY argument type (`entropy(x ANY) -> DOUBLE`,
+    // measured on 2.0.0), so the argument's own type must not be reported here.
+    AggFunc::Entropy => Double
     // GEOMEAN is DOUBLE for every numeric argument (measured: typeof(geomean(INTEGER)) is
     // DOUBLE), and HISTOGRAM is MAP(argument type, UBIGINT) -- the count is the 64-bit unsigned
     // width, not count's BIGINT (measured: typeof(histogram(INTEGER)) is MAP(INTEGER, UBIGINT)).
@@ -2598,6 +2601,10 @@ fn bind_aggregate_order_by(
     | AggFunc::CovarSamp
     | AggFunc::AnyValue
     | AggFunc::Mode => ()
+    // ENTROPY is decided by the multiset of values (the bucket counts), so an input ORDER BY
+    // cannot change its answer. Measured on 2.0.0: `entropy(v ORDER BY v DESC)` answers the
+    // same as `entropy(v)`.
+    AggFunc::Entropy => ()
     // Floating-point addition is not associative, so the compensated sum accumulates in the
     // clause's order exactly as SUM does.
     AggFunc::Fsum | AggFunc::Favg => ()

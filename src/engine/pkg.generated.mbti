@@ -207,6 +207,7 @@ pub(all) enum AggFunc {
   DecimalAverage
   AnyValue
   Mode
+  Entropy
   Fsum
   Favg
   Product

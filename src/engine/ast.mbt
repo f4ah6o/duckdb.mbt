@@ -235,6 +235,14 @@ pub(all) enum AggFunc {
   /// ('a'),('b') it answers 'b', and over ('b'),('a') also 'b'), so a tied group is REFUSED by
   /// name here instead of picking one.
   Mode
+  /// `entropy(expr)`: the base-2 Shannon entropy of the group's value frequencies,
+  /// `-sum(p * log2(p))` over the bucket probabilities `p = count / (number of non-NULL rows)`.
+  /// The buckets are the SAME frequency stage MODE uses (non-NULL values keyed by the engine's
+  /// canonical value text, so every NaN is one bucket and `-0.0` shares 0.0's), which is what
+  /// makes the two aggregates agree about what a distinct value is. Measured on 2.0.0: counts
+  /// {3,2} answer 0.9709505944546686, one distinct value answers 0, and an EMPTY or all-NULL
+  /// group answers 0 rather than NULL. Declared DOUBLE for every argument type (`entropy(x ANY)`).
+  Entropy
   /// `fsum(expr)` (aliases `kahan_sum`, `sumkahan`) and `favg(expr)`: a Kahan-Babuska-Neumaier
   /// compensated sum, which returns the correctly rounded sum of the group's DOUBLE values
   /// rather than the plain left-to-right sum. The compensation is added once at the end; an
