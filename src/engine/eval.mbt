@@ -1059,23 +1059,7 @@ fn eval_arith_scalar(
       // (HUGEINT beside UHUGEINT) and for every BIGNUM pair; DuckDB then performs ordinary
       // division, so `10::BIGNUM // 3::BIGNUM` is 3.3333333333333335 (measured on 2.0.1).
       IntDivide => a / b
-      Modulo => {
-        // DuckDB's `%` over DOUBLE is IEEE `fmod`, and fmod keeps the DIVIDEND's sign when
-        // the remainder is zero: `(-1.0) % 1.0` is `-0.0`, not `0.0` (measured on 2.0.1, where
-        // the text is "-0.0" and the value still compares equal to zero). Computing
-        // `a - trunc(a/b) * b` loses that sign because the subtraction of two equal values is
-        // +0.0 in round-to-nearest, so the zero case is restored from the dividend.
-        let remainder = a - (a / b).trunc() * b
-        if remainder == 0.0 {
-          if a < 0.0 || (a == 0.0 && 1.0 / a < 0.0) {
-            -0.0
-          } else {
-            0.0
-          }
-        } else {
-          remainder
-        }
-      }
+      Modulo => double_modulo(a, b)
       _ =>
         raise EngineError::Internal(message="unreachable arithmetic operator")
     }
@@ -2091,5 +2075,27 @@ fn decimal_operand_shape(type_ : LogicalType) -> (Int32, Int32)? {
     UBigInt => Some((20, 0))
     HugeInt | UHugeInt => Some((38, 0))
     _ => None
+  }
+}
+
+///|
+/// DuckDB's `%` over DOUBLE: IEEE fmod, with the DIVIDEND's sign kept when the remainder is
+/// zero.
+///
+/// Measured on 2.0.1: `(-1.0) % 1.0` is `-0.0`, not `0.0` (the text is "-0.0" and the value
+/// still compares equal to zero). Computing `a - trunc(a/b) * b` loses that sign because the
+/// subtraction of two equal values is +0.0 in round-to-nearest, so the zero case is restored
+/// from the dividend. A zero divisor answers NaN through the same expression, which is what
+/// `mod(1.0, 0.0)` is (measured; integer mod by zero raises instead).
+fn double_modulo(a : Double, b : Double) -> Double {
+  let remainder = a - (a / b).trunc() * b
+  if remainder == 0.0 {
+    if a < 0.0 || (a == 0.0 && 1.0 / a < 0.0) {
+      -0.0
+    } else {
+      0.0
+    }
+  } else {
+    remainder
   }
 }

@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=8352 pass=7921 mismatch=0 unsupported=431 skip=2510
+SQLLOGICTEST judged=8352 pass=7927 mismatch=0 unsupported=425 skip=2510
 SLTCORPUS files=366
 ```
 
@@ -35,7 +35,6 @@ SLTCORPUS files=366
 | `aggregate statistics: sem` | 5 | 1 | `select sem()` |
 | `mode with tied counts` | 5 | 1 | `SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;` |
 | `parse: unknown type name 'UNION'` | 5 | 2 | `SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))` |
-| `scalar function: nextafter over two integers` | 5 | 1 | `select nextafter(99, 1)` |
 | `INTERVAL arithmetic and comparison` | 4 | 1 | `SELECT INTERVAL '1 day' / 0` |
 | `parse: expected VALUES` | 4 | 4 | `INSERT INTO integers FROM range(127)` |
 | `regex POSIX character class` | 4 | 2 | `select regexp_extract_all('AbCdE', '([[:lower:]]+)C([[:lower:]]+)', 1);` |
@@ -46,7 +45,6 @@ SLTCORPUS files=366
 | `CAST between STRUCT types` | 3 | 3 | `INSERT INTO foo VALUES   ([{'my_double': 1.33},     {'my_double': 10.0}]);` |
 | `date and timestamp literals` | 3 | 2 | `select date::bignum FROM test_all_types() limit 1;` |
 | `range() materialisation` | 3 | 3 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
-| `scalar function: divide/mod over a non-integer` | 3 | 1 | `select mod(a, 40) from modme` |
 | `unnest over STRUCT(b STRUCT(c INTEGER, d INTEGER), c STRUCT(e INTEGER, f INTEGER))` | 3 | 1 | `select unnest(a, recursive:=true) from nested_struct limit 1` |
 | `window function mode` | 3 | 1 | `WITH d(v) AS (  VALUES ('nan'::DOUBLE), ('nan'::DOUBLE), ('nan'::DOUBLE), (1.0), (1.0) ) SELECT mode(v) OVER ()::VARCHAR, round(entropy(v) OVER (), 6)::VARCHAR ` |
 | ``\|\|` between a LIST and a non-LIST` | 2 | 1 | `SELECT typeof([1] \|\| NULL::BIGINT[]), typeof(NULL::INT[3] \|\| [2])` |
@@ -86,7 +84,9 @@ SLTCORPUS files=366
 | `parse: unknown type name 'main'` | 1 | 1 | `select 'abc'::main.text;` |
 | `range()` | 1 | 1 | `CREATE OR REPLACE TABLE timestamps AS  SELECT range AS ts  FROM range('2024-11-01'::DATE, '2024-12-01'::DATE, INTERVAL 1 DAY)` |
 | `regex inline flags or group syntax` | 1 | 1 | `SELECT COUNT(*) FROM (SELECT E'a\nb') t1(a)   JOIN (SELECT regexp_replace(s, '^(?m)(a).*$', '\1') FROM (VALUES (E'a\nb')) v(s)) t2(a) USING (a);` |
+| `scalar function: divide/mod over a non-integer` | 1 | 1 | `select mod(b, 2.1) from modme` |
 | `scalar function: list index over VARIANT` | 1 | 1 | `SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((l::VARIANT)[1]) s FROM obj LIMIT 1);` |
+| `scalar function: nextafter over two integers` | 1 | 1 | `select nextafter(99, 1)` |
 | `scalar function: STATS over a non-ASCII string` | 1 | 1 | `SELECT s.min, s.max, s.has_null, s.has_no_null, s.has_unicode, s.max_string_length FROM (SELECT STATS('1234567ü') s);` |
 | `scalar subquery over a WITH clause` | 1 | 1 | `WITH data AS (     SELECT i,            (CASE WHEN i = 37 THEN 1000 ELSE i % 7 END)::DOUBLE AS y,            make_timestamp_ns(1577836800000000000 + i) AS ts   ` |
 | `statement: ALTER TABLE` | 1 | 1 | `ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));` |
@@ -115,7 +115,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=8352, of which 431 were refused. 2510 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=8352, of which 425 were refused. 2510 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

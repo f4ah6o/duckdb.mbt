@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 8352,
-    "pass": 7921,
+    "pass": 7927,
     "mismatch": 0,
-    "unsupported": 431,
+    "unsupported": 425,
     "skip": 2510
   },
   "rootCauses": [
@@ -1439,35 +1439,6 @@
       ]
     },
     {
-      "feature": "scalar function: nextafter over two integers",
-      "casesUnlocked": 5,
-      "files": [
-        "test_nextafter.test"
-      ],
-      "cases": [
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(99, 1)"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(99.0::DOUBLE, 1.0::DOUBLE) < 99"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(99.0::DOUBLE, 99.0::DOUBLE) = 99"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(99.0::DOUBLE, 100.0::DOUBLE) > 99"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(nextafter(99.0::DOUBLE, 100.0::DOUBLE),0::DOUBLE)  = 99"
-        }
-      ]
-    },
-    {
       "feature": "INTERVAL arithmetic and comparison",
       "casesUnlocked": 4,
       "files": [
@@ -1715,27 +1686,6 @@
         {
           "file": "test_group_by_skip_lookups.test",
           "sql": "SELECT count(*), sum(group_count) FROM (  SELECT CASE WHEN i < 1100000 THEN i ELSE i - 100000 END::HUGEINT AS group_key, count(*) AS group_count  FROM range(1200000) t(i)  GROUP BY group_key );"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: divide/mod over a non-integer",
-      "casesUnlocked": 3,
-      "files": [
-        "test_mod.test"
-      ],
-      "cases": [
-        {
-          "file": "test_mod.test",
-          "sql": "select mod(a, 40) from modme"
-        },
-        {
-          "file": "test_mod.test",
-          "sql": "select mod(a, 2) from modme"
-        },
-        {
-          "file": "test_mod.test",
-          "sql": "select mod(b, 2.1) from modme"
         }
       ]
     },
@@ -2318,6 +2268,19 @@
       ]
     },
     {
+      "feature": "scalar function: divide/mod over a non-integer",
+      "casesUnlocked": 1,
+      "files": [
+        "test_mod.test"
+      ],
+      "cases": [
+        {
+          "file": "test_mod.test",
+          "sql": "select mod(b, 2.1) from modme"
+        }
+      ]
+    },
+    {
       "feature": "scalar function: list index over VARIANT",
       "casesUnlocked": 1,
       "files": [
@@ -2327,6 +2290,19 @@
         {
           "file": "variant_cast_stats.test",
           "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((l::VARIANT)[1]) s FROM obj LIMIT 1);"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: nextafter over two integers",
+      "casesUnlocked": 1,
+      "files": [
+        "test_nextafter.test"
+      ],
+      "cases": [
+        {
+          "file": "test_nextafter.test",
+          "sql": "select nextafter(99, 1)"
         }
       ]
     },
