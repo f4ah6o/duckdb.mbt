@@ -44,6 +44,28 @@ fn decimal_digit_count(value : @big.BigInt) -> Int32 {
 /// spelling: `1e30` is 1000000000000000019884624838656 as a double, and printing it as `1e30`
 /// would invent a value the user never had.
 fn bigint_of_double_rounded(value : Double) -> @big.BigInt raise EngineError {
+  bigint_of_double_rounding(value, false)
+}
+
+///|
+/// The exact value of a DOUBLE rounded to an integer, half AWAY from zero.
+///
+/// This is DECIMAL's rule and only DECIMAL's: `4.5::DOUBLE::DECIMAL(38,0)` is 5 while
+/// `4.5::DOUBLE::BIGINT` is 4 (oracle-checked on 2.0.1). The decomposition is shared with the
+/// half-to-even form so the two cannot disagree about the exact binary value, which is where
+/// `1e30` and `1e23` are decided.
+fn bigint_of_double_rounded_away(
+  value : Double,
+) -> @big.BigInt raise EngineError {
+  bigint_of_double_rounding(value, true)
+}
+
+///|
+/// The shared IEEE-754 decomposition behind both rounding rules.
+fn bigint_of_double_rounding(
+  value : Double,
+  ties_away : Bool,
+) -> @big.BigInt raise EngineError {
   if value != value || value == 1.0 / 0.0 || value == -1.0 / 0.0 {
     raise EngineError::Conversion(
       message="cannot cast a non-finite DOUBLE to an integer",
@@ -73,7 +95,7 @@ fn bigint_of_double_rounded(value : Double) -> @big.BigInt raise EngineError {
       // would drop the bit AT the half position and turn every tie into a down-round.
       let remainder = mantissa & ((1UL << shift) - 1UL)
       let rounded = if remainder > half ||
-        (remainder == half && (quotient & 1UL) == 1UL) {
+        (remainder == half && (ties_away || (quotient & 1UL) == 1UL)) {
         quotient + 1UL
       } else {
         quotient

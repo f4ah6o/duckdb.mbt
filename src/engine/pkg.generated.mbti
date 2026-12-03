@@ -653,6 +653,12 @@ pub(all) enum TokenKind {
   TildeStar
   NotTilde
   NotTildeStar
+  DoubleTilde
+  DoubleTildeStar
+  NotDoubleTilde
+  NotDoubleTildeStar
+  LtMinusGt
+  LtEqGt
   LtAt
   AtGt
   Arrow
