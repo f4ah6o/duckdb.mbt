@@ -62,7 +62,6 @@ fn missing_scalar_feature(name : String) -> String {
     // segmentation is measured from the oracle, so its row is gone rather than left claiming a
     // capability the engine does not have.
     "stats" => "scalar function: STATS (VARIANT)"
-<<<<<<< HEAD
     // FLATTEN itself is implemented; the two corpus statements that call it over a TABLE come
     // out differently here because the nested-list VALUE they feed it is built by a different
     // GROUP BY/list_sort result (one [0,4,8,12] instead of [[0,8],[4,12]]). Implementing
@@ -77,7 +76,6 @@ fn missing_scalar_feature(name : String) -> String {
     // the pinned oracle answers 1.0, and the FLOAT text for the DOUBLE spelling. A correct
     // implementation is a mismatch.
     "list_cosine_similarity" => "scalar function: list_cosine_similarity"
-=======
     // These aggregate names are refused BY NAME with a measurement, not for lack of an
     // implementation: their corpus expectations are rounded text that the pinned 2.0.1 oracle
     // does not produce, and the SQLLogicTest steps that read them are typed I (exact text)
@@ -96,7 +94,6 @@ fn missing_scalar_feature(name : String) -> String {
     "kurtosis" | "kurtosis_pop" | "skewness" =>
       "aggregate statistics: kurtosis/skewness"
     "sem" => "aggregate statistics: sem"
->>>>>>> origin/main
     // These four are not string/number scalar functions at all: a call is the syntax they are
     // written with, not their implementation cost, so they get their own root causes.
     "try" => "TRY(expr) error handling"
@@ -2741,38 +2738,6 @@ fn slice_function_apply(
       Scalar::List(selected)
     }
     _ => Scalar::Null
-  }
-}
-
-///|
-/// `flatten`: concatenate one nesting level. A NULL outer list is NULL; a NULL CHILD list
-/// contributes no elements (DuckDB's `flatten([NULL, [1], NULL])` is [1]); a child list's own
-/// NULL elements are kept. The binder guarantees the children are LISTs, so anything else
-/// here is an internal invariant violation rather than a SQL answer.
-fn flatten_apply(args : Array[Scalar]) -> Scalar raise EngineError {
-  match args[0] {
-    Null => Scalar::Null
-    List(values) => {
-      let flattened : Array[Scalar] = []
-      for value in values {
-        match value {
-          Null => ()
-          List(inner) =>
-            for element in inner {
-              flattened.push(element)
-            }
-          _ =>
-            raise EngineError::Internal(
-              message="flatten reached evaluation with a non-LIST child",
-            )
-        }
-      }
-      Scalar::List(flattened)
-    }
-    _ =>
-      raise EngineError::Internal(
-        message="flatten reached evaluation with a non-LIST argument",
-      )
   }
 }
 
