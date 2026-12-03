@@ -2279,21 +2279,30 @@ fn build_source(
     // `FROM a, b` is a CROSS JOIN: each item is materialised through this same route, then every
     // combination of rows is produced. `cross_relations` refuses a product above its named bound
     // instead of allocating it.
-    Some(CrossRef(items~)) => {
-      let built = items.map(fn(item) raise EngineError {
-        build_source(db, Some(item))
-      })
-      let relations : Array[Relation] = []
-      let origins : Array[String] = []
-      for pair in built {
-        let (relation, source_origins) = pair
-        relations.push(relation)
-        for origin in source_origins {
-          origins.push(origin)
+    //
+    // An `UNNEST` whose argument reads a column of an earlier item is DuckDB's implicit LATERAL,
+    // exactly as on the plan path: the fold below reads it once per row of the items to its
+    // left, through the same `cross_with_lateral_unnest` the planner calls.
+    Some(CrossRef(items~)) =>
+      if from_items_need_lateral_unnest(items) {
+        cross_with_lateral_unnest(items, fn(item) raise EngineError {
+          build_source(db, Some(item))
+        })
+      } else {
+        let built = items.map(fn(item) raise EngineError {
+          build_source(db, Some(item))
+        })
+        let relations : Array[Relation] = []
+        let origins : Array[String] = []
+        for pair in built {
+          let (relation, source_origins) = pair
+          relations.push(relation)
+          for origin in source_origins {
+            origins.push(origin)
+          }
         }
+        (cross_relations(relations), origins)
       }
-      (cross_relations(relations), origins)
-    }
     // An explicit join chain, folded left to right through the SAME `join_relations` the plan
     // path calls: the reference path is only a witness if it reaches the identical row rules.
     Some(JoinRef(base~, clauses~)) => {

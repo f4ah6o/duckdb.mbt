@@ -1938,33 +1938,48 @@ pub fn build_plan_source(
     // the product's row count is checked from the SOURCE SCHEMAS first, so a join that is too
     // large is refused before any item has been read. The cross product is not streamed even
     // when the sources are tables, because every output row depends on two input rows.
-    Some(CrossRef(items~)) => {
-      let built = items.map(fn(item) raise EngineError {
-        build_plan_source(db, Some(item))
-      })
-      let sources : Array[PlanSource] = []
-      let origins : Array[String] = []
-      for pair in built {
-        let (source, source_origins) = pair
-        sources.push(source)
-        for origin in source_origins {
-          origins.push(origin)
+    //
+    // An `UNNEST` whose argument reads a column of an earlier item is DuckDB's implicit LATERAL:
+    // it is read once per row of the items to its left, so the items cannot be built
+    // independently. That shape is folded left to right by `cross_with_lateral_unnest`, which
+    // shares its row rule with the reference path; every other comma list keeps the product
+    // below, whose guard runs against the schemas before anything is read.
+    Some(CrossRef(items~)) =>
+      if from_items_need_lateral_unnest(items) {
+        let (relation, origins) = cross_with_lateral_unnest(items, fn(
+          item,
+        ) raise EngineError {
+          let (source, item_origins) = build_plan_source(db, Some(item))
+          (materialise_source(source, 2147483647), item_origins)
+        })
+        (SourceRelation(relation), origins)
+      } else {
+        let built = items.map(fn(item) raise EngineError {
+          build_plan_source(db, Some(item))
+        })
+        let sources : Array[PlanSource] = []
+        let origins : Array[String] = []
+        for pair in built {
+          let (source, source_origins) = pair
+          sources.push(source)
+          for origin in source_origins {
+            origins.push(origin)
+          }
         }
-      }
-      ignore(
-        cross_join_row_count(sources.map(fn(source) { source.row_count() })),
-      )
-      (
-        SourceRelation(
-          cross_relations(
-            sources.map(fn(source) raise EngineError {
-              materialise_source(source, 2147483647)
-            }),
+        ignore(
+          cross_join_row_count(sources.map(fn(source) { source.row_count() })),
+        )
+        (
+          SourceRelation(
+            cross_relations(
+              sources.map(fn(source) raise EngineError {
+                materialise_source(source, 2147483647)
+              }),
+            ),
           ),
-        ),
-        origins,
-      )
-    }
+          origins,
+        )
+      }
     // An explicit join chain. Each clause's right-hand source is built and materialised exactly
     // like a comma item, and the chain is folded left to right, so a three-way join is
     // \`(a JOIN b) JOIN c\` by construction. The row rules and the output schema live in
