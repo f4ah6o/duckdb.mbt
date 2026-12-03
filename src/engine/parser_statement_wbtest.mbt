@@ -96,19 +96,30 @@ test "a PRAGMA is carried or refused by NAME, not by its form" {
 }
 
 ///|
-/// A second statement after the terminator. DuckDB runs both and returns the last result; this
-/// engine executes one statement per call, so the command is refused by name rather than parsed
-/// as `SELECT 1` with `INSERT` as trailing input.
-test "a second statement after the terminator is refused by name" {
+/// A second statement after the terminator. `Database::execute` splits the list and runs every
+/// statement, returning the last result (see batch_wbtest.mbt for the separator rules and the
+/// corpus shape). The ONE-STATEMENT parse entry still refuses a list by name: handing it one
+/// means the caller wants a single statement, and a parse error would let a `statement error`
+/// step pass on a command DuckDB accepts.
+test "execute runs a statement list; the single-statement parse entry refuses it by name" {
   let db = Database::new()
   inspect(
-    statement_refusal_feature(
-      db, "CREATE TABLE t AS SELECT 1 AS a; INSERT INTO t VALUES (2)",
+    text_of(
+      run(db, "CREATE TABLE t AS SELECT 1 AS a; INSERT INTO t VALUES (2)"),
     ),
-    content="multiple statements in one command",
+    content="",
   )
+  inspect(text_of(run(db, "SELECT a FROM t ORDER BY a")), content="1 ; 2")
   // One trailing semicolon is still the ordinary terminator.
   inspect(text_of(run(db, "SELECT 1;")), content="1")
+  match parse_sql("SELECT 1; SELECT 2") {
+    Ok(_) =>
+      fail("the single-statement parse entry must not accept a statement list")
+    Err(NotSupported(feature~, ..)) =>
+      inspect(feature, content="multiple statements in one command")
+    Err(error) =>
+      fail("a statement list must be refused by name, got " + error.message())
+  }
 }
 
 ///|
@@ -359,7 +370,7 @@ test "every new refusal is NotSupported rather than a parse error" {
   let db = Database::new()
   for
     sql in [
-      "PRAGMA default_collation='nocase'", "SHOW TABLES", "VACUUM", "BEGIN", "SELECT 1; SELECT 2",
+      "PRAGMA default_collation='nocase'", "SHOW TABLES", "VACUUM", "BEGIN",
       // The recursion itself is implemented now; a recursive body with no UNION shape is the
       // same position with a fixpoint rule this executor still does not have, so the property
       // this test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
