@@ -2088,9 +2088,9 @@ fn expr_contains_aggregate_everywhere(expr : Expr) -> Bool {
     InSubquery(..) => false
     ArraySubquery(..) => false
     UnpackStar(..) => false
-    // A lambda body is not the enclosing query's aggregate; an aggregate inside one is
-    // refused by name in the binder.
-    Lambda(..) => false
+    // A lambda body's aggregate is computed from the enclosing query's group, so it forces
+    // grouping exactly like an aggregate anywhere else in the select list.
+    Lambda(body~, ..) => expr_contains_aggregate_everywhere(body)
     Aggregate(..) => true
     ExportState(expr~) => expr_contains_aggregate_everywhere(expr)
     Window(arg~, filter~, partition_by~, order_by~, offset~, default_value~, ..) =>
@@ -2492,8 +2492,9 @@ fn collect_grouped_aggregates(expr : Expr, found : Array[Expr]) -> Unit {
     InSubquery(..) => ()
     ArraySubquery(..) => ()
     UnpackStar(..) => ()
-    // A lambda is not part of the grouping: an aggregate inside one is refused by name.
-    Lambda(..) => ()
+    // A lambda body's aggregate is computed from the enclosing grouped window stage, so it is
+    // collected and substituted like one anywhere else in the expression.
+    Lambda(body~, ..) => collect_grouped_aggregates(body, found)
     // The WRAPPER is collected, not the call inside it: the stage's item then computes the
     // state (execute_aggregate has an EXPORT_STATE arm), and substituting the expression finds
     // this exact node again.
@@ -2667,8 +2668,9 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
     InSubquery(..) => expr
     ArraySubquery(..) => expr
     UnpackStar(..) => expr
-    // A lambda body is rebuilt by the binder, not by the grouped rewrite.
-    Lambda(..) => expr
+    // The body's aggregates are stage aggregates too, so rebuild it with the substitution.
+    Lambda(params~, body~) =>
+      Lambda(params~, body=substitute_grouped_expr(body, stage))
     // An exported aggregate is a stage aggregate like any other: the collector records the
     // EXPORT_STATE expression itself, so the match below finds it and the stage's item computes
     // the state.

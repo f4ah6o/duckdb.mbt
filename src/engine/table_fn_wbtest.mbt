@@ -4,8 +4,10 @@
 /// Every expected value, result type, column name and error category below was measured on the
 /// pinned DuckDB 2.0.1 oracle (`/tmp/ddlib/2.0.1/libduckdb.dylib`) before it was written here.
 /// The row SHAPES are the point: `generate_series` INCLUDES its stop, `UNNEST` renames a
-/// single-column output after the table alias, and `histogram_values` bins are exactly
-/// `equi_width_bins(min, max, n, true)` with each bin counting values in (previous, boundary].
+/// single-column output after the table alias, `histogram_values` equi-width bins are exactly
+/// `equi_width_bins(min, max, n, true)` with each bin counting values in (previous, boundary],
+/// and equi-height bins are the nearest-rank quantiles at 1/n .. 1 with the same
+/// upper-inclusive count rule.
 
 ///|
 /// Run one statement and render either its rows or its refusal.
@@ -461,9 +463,101 @@ test "histogram_values: NULLs are ignored and a single value is one bin" {
 }
 
 ///|
+/// Equi-height bins are the nearest-rank quantiles at 1/n, 2/n, ..., 1 over the SORTED non-NULL
+/// values, with duplicate boundaries dropped and each bin counting values in
+/// (previous, boundary].
+///
+/// Every cell below was measured on the 2.0.1 oracle (and reproduced by the local v2.0.0 CLI):
+/// the corpus table (0..126 plus 42, 84 and 99999999) answers ten boundaries each with 13
+/// values; 1..7 with 3 bins answers 3, 5, 7 with counts 3, 2, 2; 1..10 with 3 bins answers 4, 7,
+/// 10 with counts 4, 3, 3; ten copies of 7 collapse to one bin; and three values with ten
+/// requested bins answer three bins.
+test "histogram_values: equi-height bins are nearest-rank quantiles" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE integers(i INT)"))
+  ignore(run(db, "INSERT INTO integers VALUES (42), (84)"))
+  ignore(run(db, "INSERT INTO integers FROM range(127)"))
+  ignore(run(db, "INSERT INTO integers VALUES (99999999)"))
+  // The corpus's own equi-height step: 130 values, 13 per quantile, no duplicate boundary.
+  inspect(
+    table_fn_case(
+      db, "SELECT * FROM histogram_values(integers, i, technique := 'equi-height')",
+    ),
+    content="12|13 ; 25|13 ; 38|13 ; 50|13 ; 63|13 ; 76|13 ; 88|13 ; 101|13 ; 114|13 ; 99999999|13",
+  )
+  // The bin keeps the column's own type, not equi_width_bins's widened element type.
+  inspect(
+    table_fn_case(
+      db, "SELECT typeof(bin), typeof(count) FROM histogram_values(integers, i, technique := 'equi-height') LIMIT 1",
+    ),
+    content="INTEGER|BIGINT",
+  )
+  // The VARCHAR path sorts lexicographically. The duplicated '42' and '84' straddle their
+  // boundaries, which the upper-inclusive count rule puts in the bin ENDING at that text:
+  // 14 values for the 42 bin and 12 for the next one.
+  inspect(
+    table_fn_case(
+      db, "SELECT * FROM histogram_values(integers, i::VARCHAR, technique := 'equi-height')",
+    ),
+    content="109|13 ; 120|13 ; 19|13 ; 30|13 ; 42|14 ; 53|12 ; 65|13 ; 77|13 ; 88|13 ; 99999999|13",
+  )
+  // The corpus aggregate cells: ten bins averaging 13 values each.
+  inspect(
+    table_fn_case(
+      db, "SELECT COUNT(*), AVG(count) FROM histogram_values(integers, i, technique := 'equi-height')",
+    ),
+    content="10|13",
+  )
+  ignore(run(db, "CREATE TABLE t7(i INT)"))
+  ignore(run(db, "INSERT INTO t7 FROM range(1, 8)"))
+  inspect(
+    table_fn_case(
+      db, "SELECT * FROM histogram_values(t7, i, bin_count := 3, technique := 'equi-height')",
+    ),
+    content="3|3 ; 5|2 ; 7|2",
+  )
+  ignore(run(db, "CREATE TABLE t10(i INT)"))
+  ignore(run(db, "INSERT INTO t10 FROM range(1, 11)"))
+  inspect(
+    table_fn_case(
+      db, "SELECT * FROM histogram_values(t10, i, bin_count := 3, technique := 'equi-height')",
+    ),
+    content="4|4 ; 7|3 ; 10|3",
+  )
+  ignore(run(db, "CREATE TABLE same(i INT)"))
+  ignore(
+    run(db, "INSERT INTO same VALUES (7),(7),(7),(7),(7),(7),(7),(7),(7),(7)"),
+  )
+  // Every quantile is the same value, so the duplicate boundaries are DROPPED: one bin, all 10.
+  inspect(
+    table_fn_case(
+      db, "SELECT * FROM histogram_values(same, i, bin_count := 10, technique := 'equi-height')",
+    ),
+    content="7|10",
+  )
+  ignore(run(db, "CREATE TABLE three(i INT)"))
+  ignore(run(db, "INSERT INTO three VALUES (1), (2), (3)"))
+  // Fewer values than requested bins: one bin per value.
+  inspect(
+    table_fn_case(
+      db, "SELECT * FROM histogram_values(three, i, bin_count := 10, technique := 'equi-height')",
+    ),
+    content="1|1 ; 2|1 ; 3|1",
+  )
+  // DuckDB's Invalid Input Error for bin_count below 1, not a division by zero.
+  inspect(
+    table_fn_case(
+      db, "SELECT * FROM histogram_values(three, i, bin_count := 0, technique := 'equi-height')",
+    ),
+    content="ERROR invalid input",
+  )
+}
+
+///|
 test "histogram_values: a missing column is a Binder rejection, other techniques refused" {
   let db = Database::new()
   ignore(run(db, "CREATE TABLE integers(i INT)"))
+  ignore(run(db, "INSERT INTO integers VALUES (1), (2)"))
   // `histogram_values(integers, k)` expects a Binder error in the corpus file.
   inspect(
     table_fn_case(db, "SELECT * FROM histogram_values(integers, k)"),
@@ -474,13 +568,13 @@ test "histogram_values: a missing column is a Binder rejection, other techniques
     table_fn_case(db, "SELECT * FROM histogram_values(integers, i, bogus := 1)"),
     content="ERROR binder",
   )
-  // The other techniques are real DuckDB features this engine does not port: refused by name
-  // rather than answered with equi-width bins, which would be a wrong row set.
+  // The sample technique is a real DuckDB feature this engine does not port: refused by name
+  // rather than answered with another rule's bins, which would be a wrong row set.
   inspect(
     table_fn_case(
-      db, "SELECT * FROM histogram_values(integers, i, technique := 'equi-height')",
+      db, "SELECT * FROM histogram_values(integers, i, technique := 'sample')",
     ),
-    content="NOT SUPPORTED table function in FROM: histogram_values() with technique 'equi-height'",
+    content="NOT SUPPORTED table function in FROM: histogram_values() with technique 'sample'",
   )
   // A non-constant bin_count is refused rather than evaluated per row.
   inspect(
@@ -915,6 +1009,41 @@ test "histogram(): the corpus equi-width ranges are exact" {
 }
 
 ///|
+/// `histogram()` over the same equi-height boundaries: the `bin` text is the two boundary texts
+/// joined, so the VARCHAR path prints ranges that are NOT in the string order the bins were
+/// computed in (`120 < x <= 19`).
+///
+/// Measured on 2.0.1 (and reproduced by the local v2.0.0 CLI) over the corpus table after the
+/// 99999999 insert.
+test "histogram(): equi-height ranges and counts" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE integers(i INT)"))
+  ignore(run(db, "INSERT INTO integers VALUES (42), (84)"))
+  ignore(run(db, "INSERT INTO integers FROM range(127)"))
+  ignore(run(db, "INSERT INTO integers VALUES (99999999)"))
+  inspect(
+    table_fn_case(
+      db, "SELECT bin, count FROM histogram(integers, i, technique := 'equi-height')",
+    ),
+    content="x <= 12|13 ; 12 < x <= 25|13 ; 25 < x <= 38|13 ; 38 < x <= 50|13 ; 50 < x <= 63|13 ; 63 < x <= 76|13 ; 76 < x <= 88|13 ; 88 < x <= 101|13 ; 101 < x <= 114|13 ; 114 < x <= 99999999|13",
+  )
+  // The corpus's histogram() equi-height step selects COUNT(bin), AVG(count) only.
+  inspect(
+    table_fn_case(
+      db, "SELECT COUNT(bin), AVG(count) FROM histogram(integers, i::VARCHAR, technique := 'equi-height')",
+    ),
+    content="10|13",
+  )
+  // The VARCHAR boundaries are printed as text, so their ranges read in the TEXT order.
+  inspect(
+    table_fn_case(
+      db, "SELECT bin FROM histogram(integers, i::VARCHAR, technique := 'equi-height')",
+    ),
+    content="x <= 109 ; 109 < x <= 120 ; 120 < x <= 19 ; 19 < x <= 30 ; 30 < x <= 42 ; 42 < x <= 53 ; 53 < x <= 65 ; 65 < x <= 77 ; 77 < x <= 88 ; 88 < x <= 99999999",
+  )
+}
+
+///|
 /// The `bin` text is DuckDB's value text, so a DECIMAL histogram labels with the decimal's own
 /// scale (measured on the local CLI v2.0.0: DECIMAL(4,1) bins read `x <= 2.0` and so on).
 test "histogram(): the range text follows the boundary value's type" {
@@ -936,12 +1065,6 @@ test "histogram(): unimplemented techniques are refused by name" {
   let db = Database::new()
   ignore(run(db, "CREATE TABLE integers(i INT)"))
   ignore(run(db, "INSERT INTO integers VALUES (1), (2)"))
-  inspect(
-    table_fn_case(
-      db, "SELECT * FROM histogram(integers, i::VARCHAR, technique := 'equi-height')",
-    ),
-    content="NOT SUPPORTED table function in FROM: histogram() with technique 'equi-height'",
-  )
   inspect(
     table_fn_case(
       db, "SELECT * FROM histogram(integers, i%2, technique := 'sample')",
