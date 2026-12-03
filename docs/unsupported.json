@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 7822,
-    "pass": 7301,
+    "judged": 7833,
+    "pass": 7329,
     "mismatch": 0,
-    "unsupported": 521,
-    "skip": 3035
+    "unsupported": 504,
+    "skip": 3024
   },
   "rootCauses": [
     {
@@ -764,98 +764,6 @@
       ]
     },
     {
-      "feature": "parse: expected )",
-      "casesUnlocked": 20,
-      "files": [
-        "lttb.test",
-        "setseed_pinned_values.test",
-        "string_to_struct_cast.test",
-        "top_n_issue_21623.test"
-      ],
-      "cases": [
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x) FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT p.x, p.y FROM (SELECT UNNEST(lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x)) AS p       FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(10) t(i)))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT len(l), l[1], l[len(l)] FROM (SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) AS l       FROM (SELECT i AS x, (i * i)::DOUBLE AS y FROM range(100) t(i)))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 100 ORDER BY x) FROM (SELECT i AS x, i::DOUBLE AS y FROM range(4) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 2 ORDER BY x) FROM (SELECT i AS x, i::DOUBLE AS y FROM range(10) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT len(lttb(x::DOUBLE, y, 5 ORDER BY x)) FROM (SELECT i AS x, CASE WHEN i % 2 = 0 THEN NULL ELSE i::DOUBLE END AS y FROM range(20) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x) FROM range(0) t(x), (SELECT 1.0 y) WHERE false"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(x::DOUBLE, NULL::DOUBLE, 5 ORDER BY x) FROM range(10) t(x)"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT g, len(lttb(x::DOUBLE, y::DOUBLE, 5 ORDER BY x)) AS l FROM (SELECT i % 3 AS g, i AS x, (i * 2)::DOUBLE AS y FROM range(20) t(i)) GROUP BY g ORDER BY g"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT g, len(l), l[1].x, l[len(l)].x FROM (     SELECT g, lttb(x::DOUBLE, y::DOUBLE, 4 ORDER BY x) AS l     FROM (SELECT CASE WHEN i < 100 THEN 0 WHEN i < 110 THEN 1 ELSE 2 END AS g,                  i AS x, (i * i) AS y FROM range(115) t(i))     GROUP BY g ) ORDER BY g"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT g, len(lttb(x::DOUBLE, y, 4 ORDER BY x)) FROM (SELECT CASE WHEN i < 100 THEN 0 WHEN i < 110 THEN 1 ELSE 2 END AS g,              i AS x, CASE WHEN i % 3 = 0 THEN NULL ELSE (i % 7)::DOUBLE END AS y FROM range(115) t(i)) GROUP BY g ORDER BY g"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT len(lttb(ts, v, 4 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, (i % 7)::DOUBLE AS v FROM range(50) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT len(lttb(ts::TIMESTAMP_S, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_MS, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_NS, v, 3 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, i::DOUBLE AS v FROM range(20) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(ts, v, 3 ORDER BY ts) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) DAY AS ts, (i * i)::DOUBLE AS v FROM range(5) t(i))"
-        },
-        {
-          "file": "lttb.test",
-          "sql": "SELECT lttb(ts, y, 3 ORDER BY ts) FROM (     VALUES         (TIMESTAMPTZ '2020-01-01 00:00:00+00', 0::DOUBLE),         (TIMESTAMPTZ '2020-01-01 01:00:00+00', 1::DOUBLE),         (TIMESTAMPTZ '2020-01-01 02:00:00+00', 2::DOUBLE),         (TIMESTAMPTZ '2020-01-01 03:00:00+00', 3::DOUBLE),         (TIMESTAMPTZ '2020-01-01 04:00:00+00', 4::DOUBLE) ) t(ts, y);"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
-        },
-        {
-          "file": "string_to_struct_cast.test",
-          "sql": "INSERT INTO tbl1 (VALUES ('{a:1, b:3}'));"
-        },
-        {
-          "file": "top_n_issue_21623.test",
-          "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: STATS over a non-constant expression",
       "casesUnlocked": 20,
       "files": [
@@ -1605,6 +1513,46 @@
       ]
     },
     {
+      "feature": "INTERVAL with an expression amount",
+      "casesUnlocked": 7,
+      "files": [
+        "lttb.test",
+        "test_any_value.test",
+        "test_avg_timestamp_infinity.test",
+        "unnest_types.test"
+      ],
+      "cases": [
+        {
+          "file": "lttb.test",
+          "sql": "SELECT len(lttb(ts, v, 4 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, (i % 7)::DOUBLE AS v FROM range(50) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT len(lttb(ts::TIMESTAMP_S, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_MS, v, 3 ORDER BY ts)),        len(lttb(ts::TIMESTAMP_NS, v, 3 ORDER BY ts)) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) HOUR AS ts, i::DOUBLE AS v FROM range(20) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(ts, v, 3 ORDER BY ts) FROM (SELECT TIMESTAMP '2020-01-01' + INTERVAL (i) DAY AS ts, (i * i)::DOUBLE AS v FROM range(5) t(i))"
+        },
+        {
+          "file": "lttb.test",
+          "sql": "SELECT lttb(x::DOUBLE, ts, 3 ORDER BY x) FROM (SELECT i AS x, TIMESTAMP '2020-01-01' + INTERVAL (i * i) DAY AS ts FROM range(5) t(i))"
+        },
+        {
+          "file": "test_any_value.test",
+          "sql": "CREATE TABLE five_dates AS         SELECT 1 AS i,                NULL::DATE AS d,                NULL::TIMESTAMP AS dt,                NULL::TIME AS t,                NULL::INTERVAL AS s         UNION ALL  SELECT   i::integer AS i,   '2021-08-20'::DATE + i::INTEGER AS d,   '2021-08-20'::TIMESTAMP + INTERVAL (i) HOUR AS dt,   '14:59:37'::TIME + INTERVAL (i) MINUTE AS t,   INTERVAL (i) SECOND AS s  FROM range(1, 6, 1) t1(i)"
+        },
+        {
+          "file": "test_avg_timestamp_infinity.test",
+          "sql": "CREATE TABLE many AS SELECT i % 3 AS g, CASE WHEN i = 1 THEN '-infinity'::TIMESTAMP WHEN i IN (399997, 399998) THEN 'infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) SECOND END AS ts FROM range(400000) t(i);"
+        },
+        {
+          "file": "unnest_types.test",
+          "sql": "create table a as select list(interval (i) years) AS l from range(1, 6, 1) t1(i)"
+        }
+      ]
+    },
+    {
       "feature": "parenthesised FROM source",
       "casesUnlocked": 7,
       "files": [
@@ -1673,41 +1621,6 @@
         {
           "file": "test_avg_timestamp_infinity.test",
           "sql": "SELECT avg('infinity'::TIMESTAMP), avg(TIMESTAMP '2000-01-01') FROM range(3000);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected (",
-      "casesUnlocked": 6,
-      "files": [
-        "test_instr.test",
-        "test_instr_utf8.test",
-        "test_try_cast.test"
-      ],
-      "cases": [
-        {
-          "file": "test_instr.test",
-          "sql": "SELECT position('h' in s) FROM strings"
-        },
-        {
-          "file": "test_instr.test",
-          "sql": "SELECT position('he' in s) FROM strings"
-        },
-        {
-          "file": "test_instr_utf8.test",
-          "sql": "SELECT POSITION('á' in s) FROM strings"
-        },
-        {
-          "file": "test_try_cast.test",
-          "sql": "SELECT try_cast FROM try_cast;"
-        },
-        {
-          "file": "test_try_cast.test",
-          "sql": "SELECT try_cast(try_cast as bigint) FROM try_cast;"
-        },
-        {
-          "file": "test_try_cast.test",
-          "sql": "SELECT try_cast(try_cast(try_cast as integer) as integer) FROM try_cast;"
         }
       ]
     },
@@ -1935,6 +1848,33 @@
       ]
     },
     {
+      "feature": "parse: expected )",
+      "casesUnlocked": 4,
+      "files": [
+        "setseed_pinned_values.test",
+        "string_to_struct_cast.test",
+        "top_n_issue_21623.test"
+      ],
+      "cases": [
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
+        },
+        {
+          "file": "string_to_struct_cast.test",
+          "sql": "INSERT INTO tbl1 (VALUES ('{a:1, b:3}'));"
+        },
+        {
+          "file": "top_n_issue_21623.test",
+          "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
+        }
+      ]
+    },
+    {
       "feature": "parse: expected TABLE",
       "casesUnlocked": 4,
       "files": [
@@ -2087,29 +2027,6 @@
       ]
     },
     {
-      "feature": "INTERVAL with an expression amount",
-      "casesUnlocked": 3,
-      "files": [
-        "test_any_value.test",
-        "test_avg_timestamp_infinity.test",
-        "unnest_types.test"
-      ],
-      "cases": [
-        {
-          "file": "test_any_value.test",
-          "sql": "CREATE TABLE five_dates AS         SELECT 1 AS i,                NULL::DATE AS d,                NULL::TIMESTAMP AS dt,                NULL::TIME AS t,                NULL::INTERVAL AS s         UNION ALL  SELECT   i::integer AS i,   '2021-08-20'::DATE + i::INTEGER AS d,   '2021-08-20'::TIMESTAMP + INTERVAL (i) HOUR AS dt,   '14:59:37'::TIME + INTERVAL (i) MINUTE AS t,   INTERVAL (i) SECOND AS s  FROM range(1, 6, 1) t1(i)"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "CREATE TABLE many AS SELECT i % 3 AS g, CASE WHEN i = 1 THEN '-infinity'::TIMESTAMP WHEN i IN (399997, 399998) THEN 'infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) SECOND END AS ts FROM range(400000) t(i);"
-        },
-        {
-          "file": "unnest_types.test",
-          "sql": "create table a as select list(interval (i) years) AS l from range(1, 6, 1) t1(i)"
-        }
-      ]
-    },
-    {
       "feature": "set operation with different column types",
       "casesUnlocked": 3,
       "files": [
@@ -2225,24 +2142,6 @@
         {
           "file": "format_large_precision.test",
           "sql": "SELECT format('{:.3f}', 1.5), printf('%.2f', 2.25), length(format('{:.{}f}', 1.5, 1000000))"
-        }
-      ]
-    },
-    {
-      "feature": "IN (subquery)",
-      "casesUnlocked": 2,
-      "files": [
-        "list_contains_variant.test",
-        "union_order_by_expression.test"
-      ],
-      "cases": [
-        {
-          "file": "list_contains_variant.test",
-          "sql": "SELECT count(*) FROM t WHERE list_contains(tags, needle) = (needle IN (SELECT unnest(tags)))"
-        },
-        {
-          "file": "union_order_by_expression.test",
-          "sql": "SELECT s FROM t1 UNION ALL SELECT s FROM t2 ORDER BY s IN (SELECT s FROM t2 WHERE i = 2) DESC, s"
         }
       ]
     },
@@ -2681,6 +2580,19 @@
       ]
     },
     {
+      "feature": "correlated IN (subquery)",
+      "casesUnlocked": 1,
+      "files": [
+        "list_contains_variant.test"
+      ],
+      "cases": [
+        {
+          "file": "list_contains_variant.test",
+          "sql": "SELECT count(*) FROM t WHERE list_contains(tags, needle) = (needle IN (SELECT unnest(tags)))"
+        }
+      ]
+    },
+    {
       "feature": "DECIMAL modulo whose exact result needs more than 38 digits",
       "casesUnlocked": 1,
       "files": [
@@ -2837,6 +2749,19 @@
       ]
     },
     {
+      "feature": "scalar subquery over a WITH clause",
+      "casesUnlocked": 1,
+      "files": [
+        "lttb.test"
+      ],
+      "cases": [
+        {
+          "file": "lttb.test",
+          "sql": "WITH data AS (     SELECT i,            (CASE WHEN i = 37 THEN 1000 ELSE i % 7 END)::DOUBLE AS y,            make_timestamp_ns(1577836800000000000 + i) AS ts     FROM range(100) t(i) ), num AS (     SELECT UNNEST(lttb(i::DOUBLE, y, 10 ORDER BY i)) AS p     FROM data ), ns AS (     SELECT UNNEST(lttb(ts, y, 10 ORDER BY ts)) AS p     FROM data ) SELECT (SELECT list(p.x ORDER BY p.x) FROM num)        = (SELECT list((epoch_ns(p.x) - 1577836800000000000)::DOUBLE ORDER BY epoch_ns(p.x)) FROM ns)"
+        }
+      ]
+    },
+    {
       "feature": "SET debug_disable_optimizer",
       "casesUnlocked": 1,
       "files": [
@@ -2898,6 +2823,19 @@
         {
           "file": "expression_tree_depth.test",
           "sql": "SET max_expression_depth=250"
+        }
+      ]
+    },
+    {
+      "feature": "SET memory_limit",
+      "casesUnlocked": 1,
+      "files": [
+        "lttb.test"
+      ],
+      "cases": [
+        {
+          "file": "lttb.test",
+          "sql": "SET memory_limit = '500MB'"
         }
       ]
     },

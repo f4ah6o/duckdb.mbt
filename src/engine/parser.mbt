@@ -25,6 +25,13 @@ pub(all) struct Parser {
   /// sequence, a volatile function) is not accepted anywhere in the language this engine
   /// implements, so there is nothing for the substitution to change.
   ctes : Array[(String, SelectStmt, Array[String])]
+  /// How many FROM items were resolved as a CTE so far.
+  ///
+  /// A scalar subquery is recorded as its own source TEXT and re-parsed by the resolver, where
+  /// the enclosing statement's WITH names are no longer in scope. A body that consumed a CTE
+  /// here would therefore re-parse as a missing table, so the count is the exact test for that
+  /// shape and `parse_primary` refuses it by name instead of letting a different error surface.
+  mut cte_refs : Int32
   /// Whether a `*COLUMNS(...)` unpack marker may be written at this point.
   ///
   /// Only a select item's own expression is expanded (`expand_star_items` runs on the select
@@ -52,6 +59,7 @@ fn Parser::new(
     err: Ref(None),
     regex_full,
     ctes: [],
+    cte_refs: 0,
     unpack_star_ok: Ref(false),
     chars,
   }
@@ -1175,6 +1183,7 @@ fn parse_from_item(p : Parser) -> FromSource {
           // A CTE shadows a table of the same name, which is DuckDB's resolution order. Its own
           // column list renames the body's output; a column list on the reference renames it too.
           Some((body, cte_columns)) => {
+            p.cte_refs = p.cte_refs + 1
             let as_name = parse_from_alias(p)
             let own = parse_optional_column_list(p)
             let column_names = if own.length() > 0 { own } else { cte_columns }
@@ -2767,7 +2776,21 @@ fn parse_primary(p : Parser) -> Expr {
       // is then guaranteed to re-parse, which is what the resolver relies on.
       if p.at_keyword("select") {
         let start = p.peek().offset
+        let cte_refs_before = p.cte_refs
         ignore(parse_select(p))
+        // The body is stored as TEXT and re-parsed by the resolver, which runs outside the
+        // statement's parse, so a body that named a CTE would re-parse as a missing table.
+        // The counter is the exact test: it counts the CTE substitutions this body performed.
+        // Refused by name rather than reported as `table '<name>' does not exist` later, which
+        // would be a wrong rejection of a column that does exist outside.
+        if p.cte_refs > cte_refs_before {
+          p.fail(
+            EngineError::NotSupported(
+              feature="scalar subquery over a WITH clause",
+              detail="a scalar subquery is recorded as its own source text and re-parsed by the resolver, which runs where the enclosing statement's WITH names are no longer in scope; carrying the CTE scope into that re-parse is not implemented",
+            ),
+          )
+        }
         let end = p.peek().offset
         let text = slice_chars(p.chars, start, end)
         p.expect_kind(RParen, ")")
@@ -3044,6 +3067,54 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
     ignore(p.bump())
     return parse_standard_string_call(p, lower)
   }
+  // `POSITION(substring IN string)` is spelled with the IN keyword, and its comma form
+  // `position(substring, string)` is the two-argument call. Both are DuckDB's aliases of
+  // strpos(string, substring), measured on 2.0.1 including the UTF-8 and empty-needle cases:
+  // position('á' IN 'xáy'), instr('xáy','á') and strpos('xáy','á') are all 2, and
+  // position('' IN 'abc') is 1. Desugaring onto strpos keeps one implementation of the search.
+  if lower == "position" && p.peek_at(1).kind == LParen {
+    ignore(p.bump())
+    ignore(p.bump())
+    // The needle binds at the starts-with level so the `IN` keyword is not read as the IN
+    // membership operator, which is what made this spelling a parse error.
+    let needle = parse_starts_with(p)
+    if !p.eat_keyword("in") && !p.eat_kind(Comma) {
+      p.fail(
+        EngineError::parse_at(
+          "expected IN or ',' in position(...)",
+          p.peek().offset,
+        ),
+      )
+      return needle
+    }
+    let haystack = parse_expr(p)
+    p.expect_kind(RParen, ")")
+    return Call(name="strpos", args=[haystack, needle], named=[])
+  }
+  // A BARE `try_cast` (no parenthesis) is an ordinary identifier, not cast syntax: measured on
+  // 2.0.1, `SELECT try_cast(try_cast AS BIGINT) FROM t` casts a column named try_cast, and a
+  // bare `cast` in the same position is a parser error there, so only try_cast takes this path.
+  if lower == "try_cast" && p.peek_at(1).kind != LParen {
+    ignore(p.bump())
+    if p.eat_kind(Dot) {
+      match p.peek().kind {
+        Ident(column) => {
+          ignore(p.bump())
+          return Column(name=column, qualifier=Some(word))
+        }
+        _ => {
+          p.fail(
+            EngineError::parse_at(
+              "expected a column name after '.'",
+              p.peek().offset,
+            ),
+          )
+          return Column(name="", qualifier=None)
+        }
+      }
+    }
+    return Column(name=word, qualifier=None)
+  }
   match lower {
     "true" => {
       ignore(p.bump())
@@ -3107,6 +3178,14 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
             }
           _ => ()
         }
+      }
+      // `lttb(x, y, n [ORDER BY ...])` is a three-argument aggregate whose third argument is a
+      // constant folded into the function, so it parses on a dedicated path: the generic call
+      // path has no slot for the count and would read the aggregate's own ORDER BY as trailing
+      // input.
+      if lower == "lttb" && p.peek_at(1).kind == LParen {
+        ignore(p.bump())
+        return parse_window_tail(p, parse_lttb(p))
       }
       // `arg_max`/`arg_min` take a second argument that is an expression, so they parse on a
       // dedicated path: the generic call path would turn the pair into a scalar call and lose
@@ -3536,13 +3615,25 @@ fn desugar_between(
 fn desugar_in(p : Parser, left : Expr, negated : Bool) -> Expr {
   p.expect_kind(LParen, "(")
   if p.at_keyword("select") {
-    p.fail(
-      EngineError::NotSupported(
-        feature="IN (subquery)",
-        detail="'x IN (SELECT ...)' needs the subquery tested PER OUTER ROW: DuckDB evaluates the correlated form 'needle IN (SELECT unnest(tags))' against each row's own columns, and this engine resolves a subquery once, before the outer statement is bound. Refused by name rather than answered from one arbitrary row",
-      ),
-    )
-    return left
+    // The body stays source text for the same reason a scalar subquery's does (Expr derives Eq
+    // and Debug, so a SelectStmt payload would ask for mutually recursive derives). The resolver
+    // runs it once and folds the result into an OR chain of equalities.
+    let start = p.peek().offset
+    let cte_refs_before = p.cte_refs
+    ignore(parse_select(p))
+    if p.cte_refs > cte_refs_before {
+      p.fail(
+        EngineError::NotSupported(
+          feature="IN (subquery) over a WITH clause",
+          detail="a subquery is recorded as its own source text and re-parsed by the resolver, which runs where the enclosing statement's WITH names are no longer in scope; carrying the CTE scope into that re-parse is not implemented",
+        ),
+      )
+      return left
+    }
+    let end = p.peek().offset
+    let text = slice_chars(p.chars, start, end)
+    p.expect_kind(RParen, ")")
+    return InSubquery(expr=left, text~, negated~)
   }
   let items : Array[Expr] = []
   while !p.failed() && !p.at_kind(RParen) {
@@ -4574,6 +4665,75 @@ fn parse_approx_top_k(p : Parser) -> Expr {
     func=AggFunc::ApproxTopK,
     arg=Some(value),
     extra=Some(k),
+    distinct=false,
+    order_by~,
+  )
+}
+
+///|
+/// Parse `lttb(x, y, n)`, `lttb(x, y, n ORDER BY x)` and the other aggregate spellings.
+///
+/// The third argument is DuckDB's target point count. It is folded into the function (like
+/// `arg_max`'s count) because DuckDB requires it to be a CONSTANT: `lttb(x, y, x::BIGINT)`
+/// is the binder error "the number of points (third argument) must be a constant", and
+/// `lttb(x, y, 1)` is "the number of points must be at least 2". Both are raised here, at
+/// parse time, as Binder errors -- the same rejection category DuckDB reports, so a
+/// `statement error` step sees a rejection rather than a refusal.
+///
+/// `DISTINCT` is refused by name: DuckDB's DISTINCT on a multi-argument aggregate
+/// deduplicates the whole argument tuple, while this engine's DISTINCT keeps one row per
+/// distinct first-argument value. Answering the latter for the former would be a different
+/// query.
+fn parse_lttb(p : Parser) -> Expr {
+  p.expect_kind(LParen, "(")
+  if p.eat_keyword("distinct") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="DISTINCT with lttb",
+        detail="DISTINCT on a multi-argument aggregate deduplicates the whole (x, y) tuple; this engine's DISTINCT keeps one row per distinct first argument, which is a different population of points",
+      ),
+    )
+  }
+  let x = parse_expr(p)
+  p.expect_kind(Comma, ",")
+  let y = parse_expr(p)
+  p.expect_kind(Comma, ",")
+  let count_expr = parse_expr(p)
+  let n : Int64 = match count_expr {
+    Literal(value=Scalar::Null, ..) => {
+      p.fail(
+        EngineError::Binder(
+          message="lttb: the number of points must not be NULL",
+        ),
+      )
+      2L
+    }
+    _ =>
+      match folded_int_literal(count_expr) {
+        Some(value) => value
+        None => {
+          p.fail(
+            EngineError::Binder(
+              message="lttb: the number of points (third argument) must be a constant",
+            ),
+          )
+          2L
+        }
+      }
+  }
+  if n < 2L {
+    p.fail(
+      EngineError::Binder(
+        message="lttb: the number of points must be at least 2",
+      ),
+    )
+  }
+  let order_by = parse_aggregate_order_by(p)
+  p.expect_kind(RParen, ")")
+  Aggregate(
+    func=AggFunc::Lttb(n),
+    arg=Some(x),
+    extra=Some(y),
     distinct=false,
     order_by~,
   )

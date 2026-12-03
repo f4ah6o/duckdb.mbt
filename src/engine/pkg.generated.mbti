@@ -187,6 +187,7 @@ pub(all) enum AggFunc {
   ArgMinNullsLastN(Int32)
   ApproxTopK
   List
+  Lttb(Int64)
   BitstringAgg
   StddevSamp
   BitwiseAnd
@@ -218,6 +219,7 @@ pub(all) enum AggregateKind {
   Max
   Fsum
   Favg
+  Lttb(Int64)
 }
 pub fn AggregateKind::field_names(Self) -> Array[String]
 pub fn AggregateKind::name(Self) -> String
@@ -404,6 +406,7 @@ pub(all) enum Expr {
   Lambda(params~ : Array[String], body~ : Expr)
   UnpackStar(spec~ : StarSpec)
   ScalarSubquery(text~ : String)
+  InSubquery(expr~ : Expr, text~ : String, negated~ : Bool)
 }
 
 #derive(Eq, @debug.Debug)
@@ -541,6 +544,7 @@ pub(all) struct Parser {
   err : @ref.Ref[EngineError?]
   regex_full : Bool
   ctes : Array[(String, SelectStmt, Array[String])]
+  mut cte_refs : Int32
   unpack_star_ok : @ref.Ref[Bool]
   chars : Array[Char]
 }

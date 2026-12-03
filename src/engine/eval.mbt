@@ -1117,6 +1117,12 @@ pub fn infer_expr_type(
         feature="unresolved scalar subquery",
         detail="a scalar subquery must be folded into a literal before binding; reaching this layer with one means that pass did not run on this route",
       )
+    // The same rule for `x IN (SELECT ...)`: the resolver folds it into a membership test.
+    InSubquery(..) =>
+      raise EngineError::NotSupported(
+        feature="unresolved IN subquery",
+        detail="x IN (SELECT ...) must be folded into a membership test before binding; reaching this layer with one means that pass did not run on this route",
+      )
     UnpackStar(..) =>
       raise EngineError::Binder(
         message="*COLUMNS not allowed at the root level, use COLUMNS instead",
@@ -1124,10 +1130,14 @@ pub fn infer_expr_type(
     Lambda(..) => raise EngineError::Binder(message="invalid lambda expression")
     ExportState(expr~) =>
       match expr {
-        Aggregate(func~, arg~, ..) => {
+        Aggregate(func~, arg~, extra~, ..) => {
           let arg_type = match arg {
             Some(inner) => infer_expr_type(rel, inner)
             None => LogicalType::Null
+          }
+          let extra_type = match extra {
+            Some(inner) => Some(infer_expr_type(rel, inner))
+            None => None
           }
           let kind = match aggregate_kind_of_func(func) {
             Some(kind) => kind
@@ -1141,7 +1151,7 @@ pub fn infer_expr_type(
           aggregate_state_type(
             kind,
             arg_type,
-            aggregate_result_type_from(func, Some(arg_type)),
+            aggregate_result_type_from(func, Some(arg_type), extra_type~),
           )
         }
         _ =>
@@ -1260,6 +1270,12 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
       raise EngineError::NotSupported(
         feature="unresolved scalar subquery",
         detail="a scalar subquery must be folded into a literal before binding; reaching this layer with one means that pass did not run on this route",
+      )
+    // The same rule for `x IN (SELECT ...)`: the resolver folds it into a membership test.
+    InSubquery(..) =>
+      raise EngineError::NotSupported(
+        feature="unresolved IN subquery",
+        detail="x IN (SELECT ...) must be folded into a membership test before binding; reaching this layer with one means that pass did not run on this route",
       )
     UnpackStar(..) =>
       raise EngineError::Binder(

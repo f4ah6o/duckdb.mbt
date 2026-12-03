@@ -626,6 +626,29 @@ pub fn cast_scalar(
   if from == Null && target is Struct(_) {
     return value
   }
+  // The one cast INTO an aggregate state that DuckDB accepts: a value of the state's own DATA
+  // type, which is what `INSERT INTO lttb_states VALUES ([{...}, NULL])` performs. lttb's
+  // state IS its buffered point list, so importing that list is the whole conversion. Every
+  // other AGGREGATE_STATE target keeps the refusal in the target dispatch below.
+  match target {
+    AggregateState(kind~, result~, ..) =>
+      match kind {
+        Lttb(_) =>
+          if from == Null {
+            return value
+          } else if from == result {
+            match value {
+              List(_) => return aggregate_state_value(kind, [("points", value)])
+              _ =>
+                raise EngineError::Internal(
+                  message="an lttb state cast received a value that is not a point list",
+                )
+            }
+          }
+        _ => ()
+      }
+    _ => ()
+  }
   // BIT conversions. The payload is bit TEXT, so every direction here PARSES or PRINTS the bits
   // rather than treating the value as VARCHAR; an unimplemented target is refused by name.
   if from == Bit || target == Bit {

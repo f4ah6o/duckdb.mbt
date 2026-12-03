@@ -240,6 +240,20 @@ fn resolve_subquery_expr(
       let query = parse_subquery_body(db, text)
       scalar_subquery_literal(db, run_subquery(query, run, outer_has_source))
     }
+    // `x IN (SELECT ...)`: run the inner query ONCE and fold the column it returned into
+    // membership tests. A correlated body cannot be folded, and `run_subquery` is what names
+    // that refusal, so the two subquery forms share one correlation rule.
+    InSubquery(expr~, text~, negated~) => {
+      let left = resolve(expr)
+      let query = parse_subquery_body(db, text)
+      let relation = run_subquery(
+        query,
+        run,
+        outer_has_source,
+        kind="IN (subquery)",
+      )
+      in_subquery_expr(left, relation, negated~)
+    }
     ExportState(expr~) => ExportState(expr=resolve(expr))
     Unary(op~, operand~) => Unary(op~, operand=resolve(operand))
     Binary(op~, left~, right~) =>
@@ -416,15 +430,18 @@ fn run_subquery(
   query : SelectStmt,
   run : (SelectStmt) -> Relation raise EngineError,
   outer_has_source : Bool,
+  kind~ : String = "scalar subquery",
 ) -> Relation raise EngineError {
   run(query) catch {
     EngineError::Binder(message~) =>
       if outer_has_source &&
         message.contains("does not exist in the current scope") {
         raise EngineError::NotSupported(
-          feature="correlated scalar subquery",
-          detail="DuckDB evaluates a scalar subquery that reads the outer row once per row; " +
-            "this engine resolves a scalar subquery once, before the outer statement is bound, " +
+          feature="correlated " + kind,
+          detail="DuckDB evaluates a subquery that reads the outer row once per row; " +
+            "this engine resolves one " +
+            kind +
+            " result before the outer statement is bound, " +
             "so it cannot produce that value (the inner binder reported: " +
             message +
             ")",
@@ -433,6 +450,63 @@ fn run_subquery(
         raise EngineError::Binder(message~)
       }
     error => raise error
+  }
+}
+
+///|
+/// Fold `x IN (SELECT ...)` into a membership test over the rows the inner query returned.
+///
+/// The subquery is executed ONCE here, before the outer statement is bound, so the fold is
+/// exact only for a body that does not read the outer row; `run_subquery` has already refused
+/// the correlated form by name before this runs.
+///
+/// The rules, all of them SQL's rather than this engine's inventions:
+///
+/// * the inner query must return exactly ONE column, which is DuckDB's "Subquery returns %d
+///   columns - expected 1" binder error;
+/// * zero rows make the test FALSE (`x IN (empty)`), and `NOT IN` of it TRUE -- note that this
+///   is FALSE even when `x` is NULL, because an empty ANY is false;
+/// * otherwise the test is `x = v1 OR x = v2 OR ...`, which reproduces NULL's three-valued
+///   behaviour without a special case: a NULL right-hand side makes that comparison NULL, a
+///   match makes the whole OR true, and no match with any NULL makes it NULL.
+fn in_subquery_expr(
+  left : Expr,
+  relation : Relation,
+  negated~ : Bool,
+) -> Expr raise EngineError {
+  if relation.types.length() != 1 {
+    raise EngineError::Binder(
+      message="Subquery returns " +
+        relation.types.length().to_string() +
+        " columns - expected 1",
+    )
+  }
+  let value_type = relation.types[0]
+  let mut combined : Expr? = None
+  for row = 0; row < relation.row_count; row = row + 1 {
+    let comparison = Binary(
+      op=Eq,
+      left~,
+      right=Literal(
+        value=relation.columns[0].value_at(row),
+        logical_type=value_type,
+      ),
+    )
+    combined = match combined {
+      None => Some(comparison)
+      Some(previous) => Some(Binary(op=Or, left=previous, right=comparison))
+    }
+  }
+  let membership = match combined {
+    Some(value) => value
+    // An empty set: `x IN (SELECT ... WHERE false)` is FALSE, whatever x is.
+    None =>
+      Literal(value=Scalar::Bool(false), logical_type=LogicalType::Boolean)
+  }
+  if negated {
+    Unary(op=Not, operand=membership)
+  } else {
+    membership
   }
 }
 
