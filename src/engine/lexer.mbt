@@ -66,6 +66,18 @@ pub(all) enum TokenKind {
   NotTilde
   /// `!~*`, negated case-insensitive regular-expression match.
   NotTildeStar
+  /// `~~`, DuckDB's symbolic spelling of LIKE.
+  DoubleTilde
+  /// `~~*`, DuckDB's symbolic spelling of ILIKE.
+  DoubleTildeStar
+  /// `!~~`, DuckDB's symbolic spelling of NOT LIKE.
+  NotDoubleTilde
+  /// `!~~*`, DuckDB's symbolic spelling of NOT ILIKE.
+  NotDoubleTildeStar
+  /// `<->`, DuckDB's list-distance (L2) operator.
+  LtMinusGt
+  /// `<=>`, DuckDB's list cosine-distance operator.
+  LtEqGt
   /// `<@`, LIST "is contained in".
   LtAt
   /// `@>`, LIST "contains".
@@ -311,20 +323,45 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
           i = i + 1
           Semicolon
         }
-        '=' => {
-          i = i + 1
-          Eq
-        }
-        '<' =>
+        '=' =>
+          // DuckDB's grammar has `a_expr EQUALS a_expr` alongside the plain `'='`, so `==` is
+          // an exact synonym for `=` and not two tokens. Reading it as two made the second
+          // one start an operand, which surfaced as the whole `parse: expected an expression`
+          // bucket's headline (`1 == 0`), when the operator itself is trivial.
           if i + 1 < n && chars[i + 1] == '=' {
             i = i + 2
-            LtEq
+            Eq
+          } else {
+            i = i + 1
+            Eq
+          }
+        '<' =>
+          if i + 1 < n && chars[i + 1] == '=' {
+            // `<=>` is the list cosine distance, a single operator rather than `<=` followed
+            // by `>`. It has to be read before the two-character `<=`.
+            if i + 2 < n && chars[i + 2] == '>' {
+              i = i + 3
+              LtEqGt
+            } else {
+              i = i + 2
+              LtEq
+            }
           } else if i + 1 < n && chars[i + 1] == '>' {
             i = i + 2
             NotEq
           } else if i + 1 < n && chars[i + 1] == '<' {
             i = i + 2
             ShiftLeft
+          } else if i + 1 < n && chars[i + 1] == '-' {
+            // `<->` is the list distance operator. `<-` cannot begin anything else: `a < -1`
+            // has a digit or a space at this position, and `x<-y` has an identifier.
+            if i + 2 < n && chars[i + 2] == '>' {
+              i = i + 3
+              LtMinusGt
+            } else {
+              i = i + 1
+              Lt
+            }
           } else if i + 1 < n && chars[i + 1] == '@' {
             i = i + 2
             LtAt
@@ -348,7 +385,18 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
             i = i + 2
             NotEq
           } else if i + 1 < n && chars[i + 1] == '~' {
-            if i + 2 < n && chars[i + 2] == '*' {
+            // `!~~` and `!~~*` are NOT LIKE and NOT ILIKE, which are LONGER tokens than the
+            // regex `!~`/`!~*` they share a first character with. Read longest first, or
+            // `!~~*` splits into `!~` and a stray `~*`.
+            if i + 2 < n && chars[i + 2] == '~' {
+              if i + 3 < n && chars[i + 3] == '*' {
+                i = i + 4
+                NotDoubleTildeStar
+              } else {
+                i = i + 3
+                NotDoubleTilde
+              }
+            } else if i + 2 < n && chars[i + 2] == '*' {
               i = i + 3
               NotTildeStar
             } else {
@@ -375,7 +423,15 @@ pub fn tokenize(input : String) -> Result[Array[Token], EngineError] {
             Amp
           }
         '~' =>
-          if i + 1 < n && chars[i + 1] == '*' {
+          if i + 1 < n && chars[i + 1] == '~' {
+            if i + 2 < n && chars[i + 2] == '*' {
+              i = i + 3
+              DoubleTildeStar
+            } else {
+              i = i + 2
+              DoubleTilde
+            }
+          } else if i + 1 < n && chars[i + 1] == '*' {
             i = i + 2
             TildeStar
           } else {

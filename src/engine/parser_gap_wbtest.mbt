@@ -585,3 +585,80 @@ test "nested star is a binder error and CREATE TYPE is refused by name" {
     content="true",
   )
 }
+
+///|
+/// `==` is DuckDB's second spelling of the equality operator, not two `=` tokens.
+///
+/// The lexer used to read it as two, and the second one then began an operand -- which surfaced
+/// as "expected an expression" and was the headline of the whole ~1690-case parse bucket.
+/// Measured on 2.0.1: `1 == 1` is true, `1 == 2` is false, `'a' == 'A'` is false, and a chained
+/// `1 == 1 == true` is rejected there as "Chained comparisons are not supported".
+test "the == operator is equality" {
+  let db = Database::new()
+  inspect(
+    text_of(run(db, "SELECT 1 == 1, 1 == 2, 'a' == 'a', NULL == 1, 1 = 1")),
+    content="true|false|true|NULL|true",
+  )
+  inspect(text_of(run(db, "SELECT typeof(1 == 1)")), content="BOOLEAN")
+  inspect(
+    match db.execute("SELECT 1 == 1 == true") {
+      Ok(_) => "ok"
+      Err(error) => error.category().name()
+    },
+    content="parser",
+  )
+}
+
+///|
+/// `<->` and `<=>` are `list_distance` and `list_cosine_distance`, neither of which this engine
+/// implements, so they are refused BY NAME instead of surfacing as "expected an expression" at
+/// the token after the operator.
+///
+/// The distance functions are NOT implemented on purpose, and this is the measurement behind
+/// that decision: the corpus's DOUBLE expectations in list_distance.test are the upstream file's
+/// float-rounded text ("10.392304" where DuckDB itself renders 10.392304845413264), because
+/// DuckDB's own runner compares doubles numerically while this harness compares an `I` column as
+/// exact text. A correct DOUBLE overload would therefore be scored as a mismatch. A refusal is
+/// the only honest answer until the corpus can express that step.
+test "list distance operators are refused by name" {
+  let db = Database::new()
+  for
+    sql in [
+      "SELECT [1.0, 2.0] <-> [2.0, 4.0]", "SELECT [1.0, 2.0]<->[2.0, 4.0]", "SELECT [1.0, 2.0] <=> [2.0, 4.0]",
+    ] {
+    inspect(
+      grammar_refusal(db, sql).contains("operator: list distance"),
+      content="true",
+    )
+  }
+  // `<-` without the closing `>` is still less-than applied to a negation, and `<=` without it
+  // is still less-than-or-equal: the new tokens must swallow neither.
+  inspect(
+    text_of(run(db, "SELECT 1 < -1, 1<-1, 1 <= -1, 1<=-1")),
+    content="false|false|false|false",
+  )
+}
+
+///|
+/// A COLUMNS star expression is legal as a function ARGUMENT in DuckDB --
+/// `COALESCE(*COLUMNS(lambda c: ...))` expands the star into the argument list -- and that
+/// expansion is the binder's. This engine refuses it by name. A BARE `*` argument is left as a
+/// rejection, because DuckDB rejects `upper(*)` and `corr(*)` at bind time as well; only the
+/// COLUMNS form is valid SQL in that position.
+test "columns star arguments are refused by name" {
+  let db = Database::new()
+  inspect(
+    grammar_refusal(
+      db, "SELECT COALESCE(*COLUMNS(lambda c: c = 'a')) FROM (SELECT 1 AS a) t",
+    ).contains("star expression as a function argument"),
+    content="true",
+  )
+  inspect(text_of(run(db, "SELECT count(*) FROM (SELECT 1) t")), content="1")
+  inspect(
+    match db.execute("SELECT upper(*)") {
+      Ok(_) => "ok"
+      Err(error) => error.category().name()
+    },
+    content="parser",
+  )
+}

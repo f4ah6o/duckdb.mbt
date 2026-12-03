@@ -313,3 +313,47 @@ test "chr and repeat" {
     content="ababab|||NULL|",
   )
 }
+
+///|
+/// DuckDB's symbolic LIKE family: `~~` is LIKE, `~~*` is ILIKE, `!~~` and `!~~*` negate them.
+///
+/// Oracle-checked on 2.0.1. Two asymmetries are load bearing and are not guessed:
+///   * the POSITIVE forms take ESCAPE (`'a%' ~~ 'a!%' ESCAPE '!'` is true), while the NEGATED
+///     ones have only the two-argument overload there, so an ESCAPE after `!~~` is its binder
+///     error and is left as a rejection here rather than swallowed as a third argument;
+///   * `!~` and `!~*` keep their REGEX meaning, which the longer `!~~`/`!~~*` tokens must not
+///     steal.
+test "the symbolic LIKE and ILIKE operators" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "SELECT 'a' ~~ 'a', 'a' ~~ 'A', 'a' ~~* 'A', 'abc' !~~ 'abd', 'a' !~~* 'A'",
+      ),
+    ),
+    content="true|false|true|true|false",
+  )
+  // ESCAPE reaches the symbolic spelling of LIKE and ILIKE.
+  inspect(
+    text_of(
+      run(db, "SELECT 'a%' ~~ 'a!%' ESCAPE '!', 'a%' ~~* 'a!%' ESCAPE '!'"),
+    ),
+    content="true|true",
+  )
+  // The regex negation operators are untouched.
+  inspect(
+    text_of(run(db, "SELECT 'abc' !~ 'b', 'abc' !~* 'B'")),
+    content="false|false",
+  )
+  // A non-VARCHAR operand is refused through the same LIKE operator as the keyword spelling
+  // (the corpus's own refusals carry that name; see the test above).
+  inspect(
+    grammar_refusal(db, "SELECT 1 ~~ 'a'").contains("operator: LIKE"),
+    content="true",
+  )
+  // NOT LIKE keeps its three-argument overload: NOT (x LIKE y ESCAPE e).
+  inspect(
+    text_of(run(db, "SELECT 'a%' NOT LIKE 'a!%' ESCAPE '!'")),
+    content="false",
+  )
+}

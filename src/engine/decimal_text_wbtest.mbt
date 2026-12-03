@@ -248,3 +248,87 @@ test "decimal: arithmetic result types follow duckdb" {
     content="ERROR[invalid_input]",
   )
 }
+
+///|
+/// A FLOATING source to DECIMAL: scaled in DOUBLE arithmetic, then rounded half away from zero.
+///
+/// Every expected value below was recorded from DuckDB 2.0.1. The first two cases are the ones
+/// that pin the RULE, because an exact reading of the source digits answers both of them the
+/// other way round:
+///   - 2.675 is below the tie as a binary value, but `2.675 * 100.0` is exactly 267.5, so the
+///     answer is 2.68 and not 2.67;
+///   - 1.005 is 1.005 in decimal, but `1.005 * 100.0` is 100.49999999999998, so the answer is
+///     1.00 and not 1.01.
+test "decimal from a floating source: scaled in double, then rounded" {
+  let db = Database::new()
+  inspect(dt_run(db, "select 2.675::DOUBLE::DECIMAL(38,2)"), content="2.68")
+  inspect(dt_run(db, "select 1.005::DOUBLE::DECIMAL(38,2)"), content="1.00")
+  inspect(dt_run(db, "select 2.665::DOUBLE::DECIMAL(38,2)"), content="2.67")
+  // Ties go AWAY from zero here, which is the DECIMAL rule; the integer cast of the same
+  // floating value goes half to EVEN. The two are deliberately not shared.
+  inspect(
+    dt_run(
+      db, "select 2.5::DOUBLE::DECIMAL(38,0), 4.5::DOUBLE::DECIMAL(38,0), -4.5::DOUBLE::DECIMAL(38,0)",
+    ),
+    content="3 | 5 | -5",
+  )
+  inspect(
+    dt_run(db, "select 2.5::DOUBLE::BIGINT, 4.5::DOUBLE::BIGINT"),
+    content="2 | 4",
+  )
+  // A value with no representable fractional part at the destination scale rounds the DOUBLE,
+  // not a decimal spelling of it: 1e23 is the adjacent double below 10^23.
+  inspect(
+    dt_run(db, "select 1e23::DOUBLE::DECIMAL(38,0)"),
+    content="99999999999999991611392",
+  )
+  inspect(
+    dt_run(db, "select 1e30::DOUBLE::DECIMAL(38,0)"),
+    content="1000000000000000019884624838656",
+  )
+  // The scaling product is a DOUBLE too, so a scale that lands on a different double is visible.
+  inspect(
+    dt_run(db, "select 1e30::DOUBLE::DECIMAL(38,1)"),
+    content="999999999999999963589629496524.8",
+  )
+  // Wide scales keep every bit of the source: these are the exact binary expansions.
+  inspect(
+    dt_run(db, "select 0.1::DOUBLE::DECIMAL(38,25)"),
+    content="0.1000000000000000117440512",
+  )
+  inspect(
+    dt_run(db, "select 1.1::DOUBLE::DECIMAL(38,20)"),
+    content="1.10000000000000016384",
+  )
+  inspect(
+    dt_run(db, "select 123456789.123456789::DOUBLE::DECIMAL(38,18)"),
+    content="123456789.123456791337762816",
+  )
+  // The same value at a scale that fits in 64 bits takes the narrower product, exactly as the
+  // oracle does: the two scales disagree in the last digits, and both are DuckDB's answer.
+  inspect(
+    dt_run(db, "select 123456789.123456789::DOUBLE::DECIMAL(18,9)"),
+    content="123456789.123456784",
+  )
+  // A FLOAT source is widened to DOUBLE first, so it carries the float's own value.
+  inspect(dt_run(db, "select 2.675e0::FLOAT::DECIMAL(38,2)"), content="2.67")
+  // The width check is on the SCALED integer: 1e30 fits DECIMAL(38,0) but needs 41 digits at
+  // scale 10.
+  inspect(
+    dt_run(db, "select 1e30::DOUBLE::DECIMAL(38,10)"),
+    content="ERROR[conversion]",
+  )
+  // A non-finite source is a conversion error, never a value.
+  inspect(
+    dt_run(db, "select 'nan'::DOUBLE::DECIMAL(38,0)"),
+    content="ERROR[conversion]",
+  )
+  inspect(
+    dt_run(db, "select 'inf'::DOUBLE::DECIMAL(38,0)"),
+    content="ERROR[conversion]",
+  )
+  inspect(
+    dt_run(db, "select '1e308'::DOUBLE::DECIMAL(38,10)"),
+    content="ERROR[conversion]",
+  )
+}
