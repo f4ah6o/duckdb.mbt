@@ -846,41 +846,151 @@ fn parse_star_alias(p : Parser) -> String? {
 }
 
 ///|
-/// Parse the FROM clause: one source, or SQL's comma-separated list of sources.
+/// Parse the FROM clause: a join chain per source, comma-separated.
 ///
 /// `FROM a, b` is a CROSS JOIN: every combination of one row from each item, in this order. It
 /// is recorded as one `CrossRef` node so both execution routes join the SAME list, and a parser
 /// bug cannot make the plan and the reference path disagree about which sources are in scope.
-/// `JOIN ... ON` is a different construct: it is refused BY NAME rather than being accepted here
-/// without its condition (DuckDB's cross join and its join condition are not the same query, and
-/// answering one for the other would be a wrong answer). Naming it matters as much as refusing it:
-/// while it was trailing input, nineteen corpus steps in ten files reported one missing feature as
-/// ten unrelated syntax errors.
+///
+/// JOIN binds TIGHTER than the comma, which is SQL's precedence: `FROM a, b JOIN c ON ...` is
+/// `a` cross `(b JOIN c)`, not `(a, b)` joined to `c`. A JOIN is therefore its own node
+/// inside the list, never folded into it.
 fn parse_from(p : Parser) -> FromSource {
-  let first = parse_from_item(p)
-  let source = if p.at_kind(Comma) {
+  let first = parse_join_chain(p)
+  if p.at_kind(Comma) {
     let items : Array[FromSource] = [first]
     while !p.failed() && p.eat_kind(Comma) {
-      items.push(parse_from_item(p))
+      items.push(parse_join_chain(p))
     }
     CrossRef(items~)
   } else {
     first
   }
-  // A join operator after the FROM list. Nothing else may follow a FROM list but WHERE / GROUP /
-  // ORDER / LIMIT, so this token can only be a join, and refusing it by name is what keeps it
-  // from being reported as generic trailing input.
-  match p.at_join_operator() {
-    Some(feature) =>
-      p.fail(
-        EngineError::NotSupported(
-          feature~,
-          detail="FROM holds one source or a comma list (a cross join); a joined source needs its own execution path and is not implemented",
-        ),
-      )
+}
+
+///|
+/// One FROM source with every JOIN clause that follows it, applied left to right.
+///
+/// SQL joins associate to the left, so the chain is kept flat: `a JOIN b JOIN c` is
+/// `(a JOIN b) JOIN c`, and the flat list IS that order rather than something the planner has
+/// to reconstruct from nesting.
+fn parse_join_chain(p : Parser) -> FromSource {
+  let base = parse_from_item(p)
+  let clauses : Array[JoinClause] = []
+  while !p.failed() && p.at_join_start() {
+    clauses.push(parse_join_clause(p))
+  }
+  if clauses.length() == 0 {
+    base
+  } else {
+    JoinRef(base~, clauses~)
+  }
+}
+
+///|
+/// Whether the next token begins a JOIN clause.
+///
+/// `OUTER` on its own cannot start one — it always follows LEFT / RIGHT / FULL — but treating
+/// it as a start only turns an already-invalid query into a parse error at the missing `JOIN`,
+/// which is the same rejection a query that spells `FROM a OUTER b` deserves.
+fn Parser::at_join_start(self : Parser) -> Bool {
+  match self.upper_keyword() {
+    Some(word) => is_join_word(word)
+    None => false
+  }
+}
+
+///|
+/// Parse one JOIN clause: the operator, the right-hand source, and at most one of `ON` / `USING`.
+fn parse_join_clause(p : Parser) -> JoinClause {
+  let mut natural = false
+  if p.eat_keyword("natural") {
+    natural = true
+  }
+  let mut kind = JoinInner
+  match p.upper_keyword() {
+    Some(word) =>
+      if word == "inner" {
+        ignore(p.bump())
+      } else if word == "left" {
+        ignore(p.bump())
+        ignore(p.eat_keyword("outer"))
+        kind = JoinLeft
+      } else if word == "right" {
+        ignore(p.bump())
+        ignore(p.eat_keyword("outer"))
+        kind = JoinRight
+      } else if word == "full" {
+        ignore(p.bump())
+        ignore(p.eat_keyword("outer"))
+        kind = JoinFull
+      } else if word == "cross" {
+        ignore(p.bump())
+        kind = JoinCross
+      } else if word == "positional" {
+        ignore(p.bump())
+        kind = JoinPositional
+      } else if word == "semi" || word == "anti" || word == "asof" {
+        // Real DuckDB operators with row rules none of the implemented kinds produces: SEMI
+        // projects only the left side, ANTI its complement, and ASOF takes the nearest match on
+        // an inequality. Refusing by name keeps them a task instead of a silently wrong inner
+        // join, which is what mapping them onto JoinInner would be.
+        p.fail(
+          EngineError::NotSupported(
+            feature="JOIN: " + word.to_upper(),
+            detail="SEMI, ANTI and ASOF joins have their own row rules (a projected side, or a nearest match on an inequality); this engine implements INNER, LEFT, RIGHT, FULL, CROSS and POSITIONAL joins",
+          ),
+        )
+      }
     None => ()
   }
-  source
+  p.expect_keyword("join")
+  let right = parse_from_item(p)
+  let using_columns : Array[String] = []
+  let mut condition : Expr? = None
+  if p.eat_keyword("using") {
+    p.expect_kind(LParen, "(")
+    let mut first_column = true
+    while !p.failed() && !p.at_kind(RParen) {
+      if !first_column {
+        if !p.eat_kind(Comma) {
+          break
+        }
+      }
+      first_column = false
+      match p.peek().kind {
+        Ident(name) => {
+          ignore(p.bump())
+          using_columns.push(name)
+        }
+        _ =>
+          p.fail(
+            EngineError::parse_at("expected a column name", p.peek().offset),
+          )
+      }
+    }
+    p.expect_kind(RParen, ")")
+  } else if p.eat_keyword("on") {
+    condition = Some(parse_expr(p))
+  }
+  // NATURAL, CROSS and POSITIONAL joins have no written condition: their rows are decided
+  // without one. Accepting an ON there would mean silently ignoring it, which is a wrong answer.
+  if natural && (condition is Some(_) || using_columns.length() > 0) {
+    p.fail(
+      EngineError::Binder(
+        message="NATURAL JOIN cannot have an ON or USING clause",
+      ),
+    )
+  }
+  if (kind == JoinCross || kind == JoinPositional) &&
+    (condition is Some(_) || using_columns.length() > 0) {
+    p.fail(
+      EngineError::Binder(
+        message="CROSS and POSITIONAL joins cannot have an ON or USING clause",
+      ),
+    )
+  }
+  { kind, natural, using_columns, condition, right, }
 }
 
 ///|
@@ -898,22 +1008,6 @@ fn Parser::cte_body(
     index = index - 1
   }
   None
-}
-
-///|
-/// The join operator at the current token, spelled the way the query wrote it.
-///
-/// `JOIN`, the `[INNER|LEFT|RIGHT|FULL] [OUTER] JOIN` spellings, and the special forms
-/// (`CROSS`, `NATURAL`, `SEMI`, `ANTI`, `ASOF`, `POSITIONAL`) are one missing feature: a FROM
-/// source with a join condition. Naming the operator the query used keeps the refusal legible
-/// without inventing one feature per spelling.
-fn Parser::at_join_operator(self : Parser) -> String? {
-  match self.upper_keyword() {
-    // Every one of these is a join operator in this position: a FROM item cannot be followed by
-    // one for any other reason.
-    Some(word) => if is_join_word(word) { Some("JOIN") } else { None }
-    None => None
-  }
 }
 
 ///|

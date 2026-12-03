@@ -644,6 +644,53 @@ pub(all) enum FromSource {
   /// `ON`/`USING` have no meaning here, so `JOIN ... ON` stays unimplemented and is not
   /// silently parsed as this.
   CrossRef(items~ : Array[FromSource])
+  /// `FROM a <join> b ...`: an explicit join chain.
+  ///
+  /// The chain is flat — the first source plus the clauses applied left to right — because SQL
+  /// joins associate to the left and a flat chain makes that order structural rather than
+  /// implied by nesting.
+  JoinRef(base~ : FromSource, clauses~ : Array[JoinClause])
+}
+
+///|
+/// The join operators this engine implements.
+///
+/// `SEMI`, `ANTI` and `ASOF` are not here: they are real DuckDB operators with their own row
+/// rules (a semi join projects only the left side, an ASOF join matches on an inequality with
+/// nearest-match semantics), and the parser refuses them by name rather than mapping them onto
+/// one of these.
+#derive(Eq)
+pub(all) enum JoinType {
+  /// `[INNER] JOIN`: matching pairs only.
+  JoinInner
+  /// `LEFT [OUTER] JOIN`: every left row, with NULLs where the right side has no match.
+  JoinLeft
+  /// `RIGHT [OUTER] JOIN`: every right row, with NULLs where the left side has no match.
+  JoinRight
+  /// `FULL [OUTER] JOIN`: every row from both sides, NULL-padded on the unmatched side.
+  JoinFull
+  /// `CROSS JOIN`: every pair, with no condition.
+  JoinCross
+  /// `POSITIONAL JOIN`: row `k` of the left against row `k` of the right, padded with NULL.
+  JoinPositional
+}
+
+///|
+/// One JOIN clause of a FROM source.
+///
+/// `condition` (the `ON` expression) and `using` (the `USING` column names) are mutually
+/// exclusive and both empty for `NATURAL`, `CROSS` and `POSITIONAL` joins; the parser
+/// enforces that, so the planner never has to choose between two written conditions.
+pub(all) struct JoinClause {
+  kind : JoinType
+  /// `NATURAL JOIN`: use the column names both sides share, in the left side's order.
+  natural : Bool
+  /// `USING (a, b, ...)` column names, in written order. Empty when the join has no USING.
+  using_columns : Array[String]
+  /// The `ON` condition, bound against the combined scope. `None` when the join has none.
+  condition : Expr?
+  /// The source on the right of this join.
+  right : FromSource
 }
 
 ///|

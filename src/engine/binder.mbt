@@ -1377,10 +1377,12 @@ fn find_in_scope(
   wanted : String,
 ) -> Int32? raise EngineError {
   let target = name.to_lower()
-  let qualifier = wanted.to_lower()
   let mut found : Int32? = None
   for i = 0; i < schema.names.length(); i = i + 1 {
-    if origins[i].to_lower() == qualifier &&
+    // A USING / NATURAL join MERGES its key columns, and a merged column belongs to both
+    // joined sources, so its origin records more than one qualifier. Matching is therefore a
+    // membership test rather than an equality test.
+    if origin_names_qualifier(origins[i], wanted) &&
       schema.names[i].to_lower() == target {
       match found {
         None => found = Some(i)

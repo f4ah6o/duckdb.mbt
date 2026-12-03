@@ -194,18 +194,49 @@ test "SELECT ALL is SELECT" {
 ///|
 /// The FROM-clause refusals. These were trailing input before: the FROM item ended and the next
 /// token was unparseable, so a JOIN and an UNNEST were reported as the same generic syntax error.
+///
+/// INNER / LEFT / RIGHT / FULL / CROSS / NATURAL / POSITIONAL joins are implemented now, so the
+/// by-name refusal this test used to pin moved to the three join operators that are still not:
+/// SEMI, ANTI and ASOF each change which side is projected or how a match is chosen, which is a
+/// different row rule rather than a different spelling.
 test "FROM-clause shapes this engine does not implement are refused by name" {
   let db = Database::new()
   ignore(run(db, "CREATE TABLE joined AS SELECT 1 AS a"))
   for
-    sql in [
-      "SELECT * FROM joined a JOIN joined b ON a.a = b.a", "SELECT * FROM joined a INNER JOIN joined b ON a.a = b.a",
-      "SELECT * FROM joined a LEFT JOIN joined b ON a.a = b.a", "SELECT * FROM joined a FULL OUTER JOIN joined b ON a.a = b.a",
-      "SELECT * FROM joined a CROSS JOIN joined b", "SELECT * FROM joined a NATURAL JOIN joined b",
-      "SELECT * FROM joined a, joined b JOIN joined c ON b.a = c.a",
+    pair in [
+      ("SELECT * FROM joined a SEMI JOIN joined b ON a.a = b.a", "JOIN: SEMI"),
+      ("SELECT * FROM joined a ANTI JOIN joined b ON a.a = b.a", "JOIN: ANTI"),
+      ("SELECT * FROM joined a ASOF JOIN joined b ON a.a = b.a", "JOIN: ASOF"),
     ] {
-    inspect(statement_refusal_feature(db, sql), content="JOIN")
+    inspect(statement_refusal_feature(db, pair.0), content=pair.1)
   }
+  // The implemented joins produce the rows they are supposed to, so the refusal above cannot be
+  // a blanket one: this is the witness that naming SEMI/ANTI/ASOF is not covering for a JOIN
+  // that also fails.
+  inspect(
+    text_of(run(db, "SELECT a.a, b.a FROM joined a JOIN joined b ON a.a = b.a")),
+    content="1|1",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT x.a, y.a FROM joined x LEFT JOIN joined y ON x.a = y.a + 1",
+      ),
+    ),
+    content="1|NULL",
+  )
+  inspect(
+    text_of(run(db, "SELECT count(*) FROM joined a CROSS JOIN joined b")),
+    content="1",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT count(*) FROM joined a FULL OUTER JOIN joined b ON a.a = b.a",
+      ),
+    ),
+    content="1",
+  )
   // `generate_series` and `UNNEST` are row producers now (see table_fn_wbtest.mbt); the
   // refusal this loop pins moved to the functions whose exact row set this engine cannot
   // reproduce, and each is named with its function so the report stays actionable.
@@ -270,8 +301,12 @@ test "every new refusal is NotSupported rather than a parse error" {
     sql in [
       "PRAGMA threads=1", "UPDATE t SET a = 1", "DELETE FROM t", "BEGIN", "SELECT 1; SELECT 2",
       "WITH RECURSIVE t AS (SELECT 1) SELECT * FROM t", "SELECT 'a' COLLATE NOCASE",
-      "SELECT 1 GROUP BY ALL HAVING 1 > 0", "SELECT * FROM test_all_types()", "SELECT * FROM a JOIN b ON a.x = b.x",
-      "SELECT list_distinct([1]).list_sort()", "SELECT INTERVAL (1) DAY", "FROM (SELECT 1)",
+      "SELECT 1 GROUP BY ALL HAVING 1 > 0", "SELECT * FROM test_all_types()",
+      // The JOIN refusal this used to pin is retired: INNER joins are implemented. SEMI is the
+      // same position with a row rule this engine still does not produce, so the property this
+      // test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
+       "SELECT * FROM a SEMI JOIN b ON a.x = b.x", "SELECT list_distinct([1]).list_sort()",
+      "SELECT INTERVAL (1) DAY", "FROM (SELECT 1)",
     ] {
     let category = match db.execute(sql) {
       Ok(_) => "ok"

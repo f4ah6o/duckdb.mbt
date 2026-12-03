@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 7820,
-    "pass": 7195,
+    "pass": 7232,
     "mismatch": 0,
-    "unsupported": 625,
+    "unsupported": 588,
     "skip": 3037
   },
   "rootCauses": [
@@ -671,13 +671,14 @@
     },
     {
       "feature": "parse: expected )",
-      "casesUnlocked": 24,
+      "casesUnlocked": 25,
       "files": [
         "avg_interval_large_count.test",
         "lttb.test",
         "setseed_pinned_values.test",
         "string_to_struct_cast.test",
-        "test_columns_replace_using.test"
+        "test_columns_replace_using.test",
+        "top_n_issue_21623.test"
       ],
       "cases": [
         {
@@ -775,118 +776,10 @@
         {
           "file": "test_columns_replace_using.test",
           "sql": "SELECT * EXCLUDE (i1.i, i2.i) FROM integers i1 JOIN integers i2 USING (i)"
-        }
-      ]
-    },
-    {
-      "feature": "JOIN",
-      "casesUnlocked": 23,
-      "files": [
-        "hash_comparison_keys.test",
-        "limit_full_outer_join.test",
-        "nested_comparison_validity.test",
-        "regex_replace.test",
-        "table_overflow.test",
-        "test_bignum_from_double_rounding.test",
-        "test_columns_replace_using.test",
-        "test_decimal_2411.test",
-        "test_interval_comparison.test",
-        "test_table_star.test",
-        "top_n_issue_21623.test",
-        "transitive_filter_bounds.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON hash(a.v) = hash(b.v) WHERE a.v <> b.v"
-        },
-        {
-          "file": "limit_full_outer_join.test",
-          "sql": "SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k ORDER BY ALL LIMIT 2"
-        },
-        {
-          "file": "limit_full_outer_join.test",
-          "sql": "SELECT COUNT(*) FROM (SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k LIMIT 2) tbl"
-        },
-        {
-          "file": "nested_comparison_validity.test",
-          "sql": "SELECT p.id,q.id,p.x=q.y FROM nested_pairs p JOIN nested_pairs q ON p.id=q.id AND p.x=q.y ORDER BY p.id;"
-        },
-        {
-          "file": "nested_comparison_validity.test",
-          "sql": "SELECT p.id,q.id,p.x<>q.y FROM nested_pairs p JOIN nested_pairs q ON p.id=q.id AND p.x<>q.y ORDER BY p.id;"
-        },
-        {
-          "file": "regex_replace.test",
-          "sql": "SELECT COUNT(*) FROM (SELECT 'x x') t1(a) JOIN (SELECT regexp_replace('hello world', '.*', 'x', 'ng')) t2(a) USING (a)"
-        },
-        {
-          "file": "regex_replace.test",
-          "sql": "SELECT COUNT(*) FROM (SELECT E'https://www.example.com/path\\nsecond-line') t1(a)   JOIN (SELECT regexp_replace(E'https://www.example.com/path\\nsecond-line',                               '^https?://(?:www\\.)?([^/]+)/.*$', '\\1')) t2(a) USING (a);"
-        },
-        {
-          "file": "table_overflow.test",
-          "sql": "SELECT i + j from smallints si_left LEFT JOIN smallints2 si_right ON (i = j);"
-        },
-        {
-          "file": "table_overflow.test",
-          "sql": "SELECT i + j from smallints LEFT JOIN smallints2  ON (i = j);"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT d.x::BIGNUM, b.x, d.x::HUGEINT FROM d POSITIONAL JOIN b"
-        },
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT * FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)"
-        },
-        {
-          "file": "test_decimal_2411.test",
-          "sql": "select count(*) from decimals inner join decimals2 on (decimals.i = decimals2.i)"
-        },
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "SELECT * FROM issue14384 INNER JOIN (  SELECT INTERVAL 1000 DAY AS col0  FROM issue14384) AS sub0  ON (issue14384.i < sub0.col0) ORDER BY ALL;"
-        },
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "SELECT * FROM issue14384 INNER  JOIN  (  SELECT  INTERVAL 1000 DAY AS col0 FROM issue14384) AS sub0  ON (issue14384.i < sub0.col0) WHERE (NOT (issue14384.i != issue14384.i)) ORDER BY ALL;"
-        },
-        {
-          "file": "test_table_star.test",
-          "sql": "select t1.i, t1.j as a, t2.j as b from r4 t1 inner join r4 t2 using(i,j) ORDER BY a"
-        },
-        {
-          "file": "test_table_star.test",
-          "sql": "select t1.i, t1.j as a, t2.j as b from r4 t1 inner join r4 t2 on t1.i=t2.i and t1.j=t2.j ORDER BY a"
-        },
-        {
-          "file": "test_table_star.test",
-          "sql": "select t1.*, t2.j b from r4 t1 inner join r4 t2 using(i,j) ORDER BY t1.j"
-        },
-        {
-          "file": "test_table_star.test",
-          "sql": "select t1.*, t2.j b from r4 t1 inner join r4 t2 on t1.i=t2.i and t1.j=t2.j ORDER BY t1.j"
         },
         {
           "file": "top_n_issue_21623.test",
           "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
-        },
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT i,j FROM lhs LEFT JOIN rhs ON j >= i WHERE i >= 1;"
-        },
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT i,j FROM rhs RIGHT JOIN lhs ON j >= i WHERE i >= 1;"
         }
       ]
     },
@@ -1153,83 +1046,6 @@
         {
           "file": "test_uhugeint_aggregates.test",
           "sql": "SELECT g, MIN(h), MAX(h), SUM(h), FIRST(h), LAST(h) FROM hugeints GROUP BY g ORDER BY 1;"
-        }
-      ]
-    },
-    {
-      "feature": "unnest with GROUP BY or an aggregate",
-      "casesUnlocked": 17,
-      "files": [
-        "unnest_group_by.test"
-      ],
-      "cases": [
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT unnest(['a', 'b']) AS tag, count(*) FROM range(1) GROUP BY tag ORDER BY tag"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT unnest(['a', 'b']) AS tag, count(*) FROM range(1) GROUP BY 1 ORDER BY 1"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT unnest(string_split(tags, '>')) AS tag, count(*) FROM grouped_unnest_strings GROUP BY tag ORDER BY tag"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT unnest(string_split(tags, '>')) AS tag, count(*) FROM grouped_unnest_strings GROUP BY unnest(string_split(tags, '>')) ORDER BY tag"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT trim(unnest(string_split(tags, '>'))) AS tag, count(*) FROM grouped_unnest_strings GROUP BY tag ORDER BY tag"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT upper(unnest(string_split(tags, '>'))) AS tag, count(*) FROM grouped_unnest_strings GROUP BY upper(unnest(string_split(tags, '>'))) ORDER BY tag"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT nullif(unnest([1, 2]), 0) AS tag, count(*) FROM range(1) GROUP BY tag ORDER BY tag"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT nullif(unnest([1, 2]), 0) AS tag, count(*) FROM range(1) GROUP BY nullif(unnest([1, 2]), 0) ORDER BY tag"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT unnest([1, 2]) AS a, unnest([10, 20]) AS b, count(*) FROM range(1) GROUP BY a, b ORDER BY a, b"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT unnest([1, 2]) AS g, unnest([10, 20]) AS s, count(*) FROM range(1) GROUP BY g ORDER BY g, s"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT unnest(['a', 'b']) AS tag, count(*) FROM range(1) GROUP BY ALL;"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT coalesce(unnest([1, 2]), 0) AS tag, count(*) FROM range(1) GROUP BY tag ORDER BY tag"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT coalesce(unnest([1, 2]), 0) AS tag, count(*) FROM range(1) GROUP BY coalesce(unnest([1, 2]), 0) ORDER BY tag"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT abs(coalesce(unnest([-1, -2]), 0)) AS tag, count(*) FROM range(1) GROUP BY tag ORDER BY tag"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT CASE WHEN true THEN unnest([1, 2]) ELSE 0 END AS tag, count(*) FROM range(1) GROUP BY tag ORDER BY tag"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT CASE WHEN true THEN unnest([1, 2]) ELSE 0 END AS tag, count(*) FROM range(1) GROUP BY CASE WHEN true THEN unnest([1, 2]) ELSE 0 END ORDER BY tag"
-        },
-        {
-          "file": "unnest_group_by.test",
-          "sql": "SELECT abs(CASE WHEN true THEN unnest([-1, -2]) ELSE 0 END) AS tag, count(*) FROM range(1) GROUP BY tag ORDER BY tag"
         }
       ]
     },
@@ -1560,6 +1376,64 @@
       ]
     },
     {
+      "feature": "scalar function: hash",
+      "casesUnlocked": 12,
+      "files": [
+        "hash_comparison_keys.test",
+        "hash_func.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON hash(a.v) = hash(b.v) WHERE a.v <> b.v"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(DISTINCT v), count(DISTINCT hash(v)), count(DISTINCT hash(v, label = 'two')) FROM vals"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT list(label ORDER BY label), count(*) FROM vals GROUP BY hash(v) ORDER BY ALL"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT hash({'a': 1::TINYINT::VARIANT, 'b': 'x'}) = hash({'a': 1::BIGINT::VARIANT, 'b': 'x'}),        hash([1::TINYINT::VARIANT, NULL]) = hash([1.00::DECIMAL(5,2)::VARIANT, NULL]),        hash([1::UINTEGER::VARIANT, 2::INTEGER::VARIANT]::VARIANT[2]) = hash([1::BIGNUM::VARIANT, 2.0::DECIMAL(3,1)::VARIANT]::VARIANT[2])"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT hash({'a': 1::TINYINT, 'b': [2::SMALLINT]}::VARIANT) = hash({'b': [2::BIGINT], 'a': 1::INTEGER}::VARIANT),        hash({'a': 1}::VARIANT) = hash({'a': 2}::VARIANT)"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT hash(1::TINYINT::VARIANT, 'x') = hash(1::BIGINT::VARIANT, 'x'), hash(0, 'x', 1::TINYINT::VARIANT) = hash(0, 'x', 1::BIGINT::VARIANT)"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT hash(NULL::VARIANT) = hash(NULL), hash({'a': NULL::VARIANT}) = hash({'a': NULL::INTEGER})"
+        },
+        {
+          "file": "hash_func.test",
+          "sql": "SELECT s, HASH(s) FROM structs"
+        },
+        {
+          "file": "hash_func.test",
+          "sql": "SELECT li, HASH(li) FROM lists"
+        },
+        {
+          "file": "hash_func.test",
+          "sql": "SELECT lg, HASH(lg) FROM lists"
+        },
+        {
+          "file": "hash_func.test",
+          "sql": "SELECT m, HASH(m) FROM maps"
+        }
+      ]
+    },
+    {
       "feature": "COLUMNS star expression",
       "casesUnlocked": 11,
       "files": [
@@ -1728,56 +1602,6 @@
         {
           "file": "test_limit_parameter.test",
           "sql": "PREPARE v1 AS SELECT 'Test' LIMIT ?"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: hash",
-      "casesUnlocked": 10,
-      "files": [
-        "hash_comparison_keys.test",
-        "hash_func.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(DISTINCT v), count(DISTINCT hash(v)), count(DISTINCT hash(v, label = 'two')) FROM vals"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT list(label ORDER BY label), count(*) FROM vals GROUP BY hash(v) ORDER BY ALL"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash({'a': 1::TINYINT::VARIANT, 'b': 'x'}) = hash({'a': 1::BIGINT::VARIANT, 'b': 'x'}),        hash([1::TINYINT::VARIANT, NULL]) = hash([1.00::DECIMAL(5,2)::VARIANT, NULL]),        hash([1::UINTEGER::VARIANT, 2::INTEGER::VARIANT]::VARIANT[2]) = hash([1::BIGNUM::VARIANT, 2.0::DECIMAL(3,1)::VARIANT]::VARIANT[2])"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash({'a': 1::TINYINT, 'b': [2::SMALLINT]}::VARIANT) = hash({'b': [2::BIGINT], 'a': 1::INTEGER}::VARIANT),        hash({'a': 1}::VARIANT) = hash({'a': 2}::VARIANT)"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash(1::TINYINT::VARIANT, 'x') = hash(1::BIGINT::VARIANT, 'x'), hash(0, 'x', 1::TINYINT::VARIANT) = hash(0, 'x', 1::BIGINT::VARIANT)"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash(NULL::VARIANT) = hash(NULL), hash({'a': NULL::VARIANT}) = hash({'a': NULL::INTEGER})"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT s, HASH(s) FROM structs"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT li, HASH(li) FROM lists"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT lg, HASH(lg) FROM lists"
-        },
-        {
-          "file": "hash_func.test",
-          "sql": "SELECT m, HASH(m) FROM maps"
         }
       ]
     },

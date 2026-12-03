@@ -250,6 +250,33 @@ def expand_steps(nodes, values, hold=None):
     return steps
 
 
+def join_sql_lines(sql_lines):
+    """Join a statement's lines the way DuckDB's runner accumulates them.
+
+    A newline INSIDE a string literal is part of the literal, not whitespace between tokens.
+    Joining every line with a space (the previous behaviour) silently rewrote `'x<newline>x'`
+    into `'x x'`, which changes the query's answer: regex_replace.test's JOIN cases compare two
+    values that contain newlines, and the recorded expectation is 1 while the space-joined text
+    answers 0. A line is therefore joined with a NEWLINE while a single-quoted literal is still
+    open, and with a space otherwise, so no other statement's text changes.
+    """
+    parts = []
+    in_literal = False
+    for index, text in enumerate(sql_lines):
+        if index > 0:
+            parts.append("\n" if in_literal else " ")
+        parts.append(text)
+        j = 0
+        while j < len(text):
+            if text[j] == "'":
+                if in_literal and j + 1 < len(text) and text[j + 1] == "'":
+                    j += 2
+                    continue
+                in_literal = not in_literal
+            j += 1
+    return "".join(parts)
+
+
 def parse_file(path):
     """Parse one .test file into the steps DuckDB's own runner would execute.
 
@@ -280,7 +307,7 @@ def parse_file(path):
             while i < len(lines) and lines[i].strip() and not lines[i].strip().startswith("----"):
                 sql_lines.append(lines[i].rstrip())
                 i += 1
-            add({"kind": "error" if kind.startswith("error") else "ok", "sql": " ".join(sql_lines)})
+            add({"kind": "error" if kind.startswith("error") else "ok", "sql": join_sql_lines(sql_lines)})
             continue
         if stripped.startswith("query "):
             types = stripped.split(maxsplit=1)[1].strip()
@@ -304,7 +331,7 @@ def parse_file(path):
                         break
                     expected.append(row)
                     i += 1
-            add({"kind": "query", "sql": " ".join(sql_lines), "types": types, "expected": expected})
+            add({"kind": "query", "sql": join_sql_lines(sql_lines), "types": types, "expected": expected})
             continue
         first = stripped.split(maxsplit=1)[0]
         if first in ("loop", "concurrentloop", "foreach", "concurrentforeach"):
@@ -351,7 +378,12 @@ def parse_file(path):
 
 
 def moonbit_string(value):
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    # A newline inside a statement becomes a real newline in the MoonBit literal, so it has to be
+    # written as an escape. It reached here at all only because `join_sql_lines` preserves a
+    # newline that is part of a string literal; a raw one would end the generated line.
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    escaped = escaped.replace("\n", "\\n").replace("\r", "\\r")
+    return '"' + escaped + '"'
 
 
 def load_overrides():
