@@ -25,6 +25,7 @@ fn table_fn_case(db : Database, sql : String) -> String {
             Catalog => "ERROR catalog"
             Conversion => "ERROR conversion"
             InvalidInput => "ERROR invalid input"
+            Constraint => "ERROR constraint"
             NotSupported => "ERROR not supported"
             Internal => "ERROR internal"
           }

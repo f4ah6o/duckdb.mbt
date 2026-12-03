@@ -1778,6 +1778,26 @@ fn parse_from(p : Parser) -> FromSource {
 /// to reconstruct from nesting.
 fn parse_join_chain(p : Parser) -> FromSource {
   let base = parse_from_item(p)
+  // `USING SAMPLE ...` is DuckDB's table-sampling clause. It is refused by name here, before
+  // the join loop, because the generic FROM-item path would otherwise reach the enclosing
+  // `)` with the clause still unread and report `expected )` -- a parse bucket that hid a
+  // real, measured gap. The sampling result is a function of DuckDB's PRNG and reservoir
+  // layout (the corpus file pins values after `setseed(0.42)` and says itself that they
+  // depend on the vector size), so answering with a different generator would answer a
+  // different question rather than an approximate one.
+  if !p.failed() &&
+    p.at_keyword("using") &&
+    (match p.peek_at(1).kind {
+      Ident(word) => word.to_lower() == "sample"
+      _ => false
+    }) {
+    p.fail(
+      EngineError::NotSupported(
+        feature="USING SAMPLE",
+        detail="a sample is a function of DuckDB's random generator and of its reservoir layout (the upstream file pins values after `setseed(0.42)` and states that they depend on the vector size); this engine has no compatible PRNG, so returning any sample would answer a different question",
+      ),
+    )
+  }
   let clauses : Array[JoinClause] = []
   while !p.failed() && p.at_join_start() {
     clauses.push(parse_join_clause(p))
@@ -2444,8 +2464,25 @@ fn parse_create_table(p : Parser) -> Statement {
     return CreateTableAs(name~, query~, or_replace~, temp~)
   }
   let columns : Array[(String, LogicalType)] = []
+  let constraints : Array[ColumnConstraint] = []
   p.expect_kind(LParen, "(")
   while !p.failed() && !p.at_kind(RParen) {
+    // A table-level constraint starts with a keyword where the next column's NAME would be.
+    // Catching it before the name is read keeps it from being parsed as a column named
+    // `UNIQUE` whose type is missing, which is not what the statement wrote.
+    if p.at_keyword("unique") ||
+      p.at_keyword("primary") ||
+      p.at_keyword("check") ||
+      p.at_keyword("foreign") ||
+      p.at_keyword("constraint") {
+      p.fail(
+        EngineError::NotSupported(
+          feature="table-level constraint in CREATE TABLE",
+          detail="a table-level UNIQUE/PRIMARY KEY/CHECK/FOREIGN KEY constraint applies to a column set or an expression; this engine records only the column-level NOT NULL and UNIQUE forms",
+        ),
+      )
+      break
+    }
     let column_name = match p.peek().kind {
       Ident(n) => {
         ignore(p.bump())
@@ -2483,13 +2520,63 @@ fn parse_create_table(p : Parser) -> Statement {
       )
       break
     }
+    // Column constraints. NOT NULL and UNIQUE are recorded on the column and enforced by the
+    // executor; `NULL` is DuckDB's explicit spelling of the default (nullable), so it is eaten
+    // and records nothing. Anything else is refused by name here instead of being read as the
+    // start of the next column, which would produce a confusing "expected )".
+    while !p.failed() {
+      if p.at_keyword("not") &&
+        (match p.peek_at(1).kind {
+          Ident(word) => word.to_lower() == "null"
+          _ => false
+        }) {
+        ignore(p.bump())
+        ignore(p.bump())
+        constraints.push({ column: column_name, kind: NotNull, })
+      } else if p.at_keyword("unique") {
+        ignore(p.bump())
+        constraints.push({ column: column_name, kind: Unique, })
+      } else if p.at_keyword("null") {
+        ignore(p.bump())
+      } else if p.at_keyword("primary") ||
+        p.at_keyword("default") ||
+        p.at_keyword("check") ||
+        p.at_keyword("references") ||
+        p.at_keyword("constraint") {
+        let word = p.upper_keyword().unwrap_or("")
+        p.fail(
+          EngineError::NotSupported(
+            feature="column constraint: " + word.to_upper(),
+            detail="only the column-level NOT NULL and UNIQUE constraints are implemented; this constraint is not recorded, and accepting it without honouring it would answer a different question",
+          ),
+        )
+        break
+      } else {
+        break
+      }
+    }
     columns.push((column_name, t))
     if !p.eat_kind(Comma) {
       break
     }
   }
+  // A table-level constraint names a column SET or an expression, not one column. The corpus
+  // writes only column-level NOT NULL/UNIQUE, so the other forms are named rather than misread
+  // as a malformed column list.
+  if p.at_keyword("unique") ||
+    p.at_keyword("primary") ||
+    p.at_keyword("check") ||
+    p.at_keyword("foreign") ||
+    p.at_keyword("constraint") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="table-level constraint in CREATE TABLE",
+        detail="a table-level UNIQUE/PRIMARY KEY/CHECK/FOREIGN KEY constraint applies to a column set or an expression; this engine records only the column-level NOT NULL and UNIQUE forms",
+      ),
+    )
+  }
   p.expect_kind(RParen, ")")
-  CreateTable(name~, columns~, if_not_exists~, or_replace~, temp~)
+  CreateTable(name~, columns~, constraints~, if_not_exists~, or_replace~, temp~)
 }
 
 ///|
@@ -5082,6 +5169,20 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
           }
           None => ()
         }
+      }
+      // `entropy(expr)` is DuckDB's Shannon-entropy AGGREGATE. The generic call path below is
+      // a scalar call and has no slot for an aggregate's own ORDER BY, so the clause surfaced
+      // as `expected )` instead of naming the missing aggregate. Recognising the name and
+      // refusing it here keeps the clause out of the parse bucket: the statement is understood,
+      // and the refusal says which aggregate is absent.
+      if lower == "entropy" && p.peek_at(1).kind == LParen {
+        p.fail(
+          EngineError::NotSupported(
+            feature="aggregate: entropy",
+            detail="entropy(expr) is the Shannon entropy of the group's value frequencies (-sum(p*log2(p))); it is a DuckDB aggregate and this engine does not implement it",
+          ),
+        )
+        return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
       }
       // A bare clause keyword is not a column reference. Reporting it here keeps
       // `select from` a parser error like DuckDB's, instead of a later catalog error

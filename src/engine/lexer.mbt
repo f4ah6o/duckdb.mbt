@@ -155,6 +155,27 @@ pub fn tokenize_with_parameters(
 }
 
 ///|
+/// Consume a run of decimal digits, where a SINGLE `_` between two digits is a separator.
+///
+/// DuckDB's SQL numeric literals accept digit separators (`SELECT 1_000_000` is 1000000); the
+/// string-to-number casts already share that grammar in `numeric_text.mbt`. The rule is the
+/// same one measured there: the underscore is ignored only when a digit precedes it and a
+/// digit follows it, so a leading, trailing or doubled underscore stops the run and leaves the
+/// rest to the next token (`1__0` is the literal 1 followed by the identifier `__0`, which the
+/// parser reads as an alias, exactly as DuckDB does).
+fn scan_number_digits(chars : Array[Char], start : Int32, end : Int32) -> Int32 {
+  let mut i = start
+  while i < end &&
+        (
+          chars[i].is_ascii_digit() ||
+          (chars[i] == '_' && i + 1 < end && chars[i + 1].is_ascii_digit())
+        ) {
+    i = i + 1
+  }
+  i
+}
+
+///|
 fn tokenize_inner(
   input : String,
   allow_parameters : Bool,
@@ -311,17 +332,12 @@ fn tokenize_inner(
       tokens.push({ kind: Ident(slice_chars(chars, start, i)), offset: start, })
     } else if c.is_ascii_digit() {
       let start = i
-      while i < n && chars[i].is_ascii_digit() {
-        i = i + 1
-      }
+      i = scan_number_digits(chars, i, n)
       // A decimal point followed by a digit belongs to the literal; a bare trailing
       // dot is punctuation (qualified names never start with a digit, so this is
       // unambiguous).
       if i + 1 < n && chars[i] == '.' && chars[i + 1].is_ascii_digit() {
-        i = i + 1
-        while i < n && chars[i].is_ascii_digit() {
-          i = i + 1
-        }
+        i = scan_number_digits(chars, i + 1, n)
       }
       // Exponent form: 1e10, 1.5E-3.
       if i < n && (chars[i] == 'e' || chars[i] == 'E') {
@@ -331,13 +347,16 @@ fn tokenize_inner(
           i + 1
         }
         if probe < n && chars[probe].is_ascii_digit() {
-          i = probe
-          while i < n && chars[i].is_ascii_digit() {
-            i = i + 1
-          }
+          i = scan_number_digits(chars, probe, n)
         }
       }
-      tokens.push({ kind: Number(slice_chars(chars, start, i)), offset: start, })
+      // The separators are spelling, not value: the token carries the canonical digits so
+      // every reader of a Number (literals, type modifiers, frame offsets, INTERVAL units)
+      // keeps parsing plain digits.
+      tokens.push({
+        kind: Number(slice_chars(chars, start, i).replace_all(old="_", new="")),
+        offset: start,
+      })
     } else if c == '"' {
       // A double-quoted identifier. DuckDB preserves the spelling and matches it
       // case-insensitively; `""` is an embedded double quote. The corpus uses one

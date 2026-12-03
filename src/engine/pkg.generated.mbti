@@ -159,6 +159,7 @@ pub suberror EngineError {
   Catalog(message~ : String)
   Conversion(message~ : String)
   InvalidInput(message~ : String)
+  Constraint(message~ : String)
   NotSupported(feature~ : String, detail~ : String)
   Internal(message~ : String)
 }
@@ -327,6 +328,18 @@ pub fn Column::row_count(Self) -> Int32
 pub fn Column::slice(Self, Int32, Int32) -> Self
 pub fn Column::value_at(Self, Int32) -> Scalar
 
+#derive(Eq)
+pub(all) struct ColumnConstraint {
+  column : String
+  kind : ColumnConstraintKind
+}
+
+#derive(Eq)
+pub(all) enum ColumnConstraintKind {
+  NotNull
+  Unique
+}
+
 pub(all) enum ColumnData {
   Bool(FixedArray[Bool])
   Int32(FixedArray[Int32])
@@ -401,6 +414,7 @@ pub(all) enum ErrorCategory {
   Catalog
   Conversion
   InvalidInput
+  Constraint
   NotSupported
   Internal
 }
@@ -764,7 +778,7 @@ pub(all) struct StarSpec {
 
 pub(all) enum Statement {
   Select(SelectStmt)
-  CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], if_not_exists~ : Bool, or_replace~ : Bool, temp~ : Bool)
+  CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], constraints~ : Array[ColumnConstraint], if_not_exists~ : Bool, or_replace~ : Bool, temp~ : Bool)
   CreateTableAs(name~ : String, query~ : SelectStmt, or_replace~ : Bool, temp~ : Bool)
   CreateView(name~ : String, columns~ : Array[String], query~ : SelectStmt, or_replace~ : Bool, if_not_exists~ : Bool, temp~ : Bool)
   InsertSelect(table~ : String, columns~ : Array[String], by_name~ : Bool, query~ : SelectStmt)
@@ -792,6 +806,7 @@ pub(all) struct Table {
   temp : Bool
   columns : Array[String]
   types : Array[LogicalType]
+  constraints : Array[ColumnConstraint]
   mut rowids : Array[Int64]
   mut pending : Array[Array[Scalar]]
   mut pending_rowids : Array[Int64]

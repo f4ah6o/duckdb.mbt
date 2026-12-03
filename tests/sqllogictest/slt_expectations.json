@@ -231,7 +231,7 @@
     {"name": "test_ilike_escape_constant_pattern.test", "pass": 37, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "test_illegal_filters.test", "pass": 3, "mismatch": 0, "unsupported": 0, "skip": 2},
     {"name": "test_incorrect_aggregate.test", "pass": 17, "mismatch": 0, "unsupported": 0, "skip": 34},
-    {"name": "test_insert.test", "pass": 6, "mismatch": 0, "unsupported": 1, "skip": 1},
+    {"name": "test_insert.test", "pass": 8, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "test_insert_ignored_syntax.test", "pass": 10, "mismatch": 0, "unsupported": 0, "skip": 6},
     {"name": "test_insert_invalid.test", "pass": 10, "mismatch": 0, "unsupported": 0, "skip": 10},
     {"name": "test_insert_query.test", "pass": 4, "mismatch": 0, "unsupported": 0, "skip": 0},
