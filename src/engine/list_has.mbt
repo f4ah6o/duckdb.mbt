@@ -44,7 +44,10 @@ fn list_has_element_equal(
     (Blob(_), Blob(_)) => values_identical(left, right)
     (Date(_), Date(_)) => values_identical(left, right)
     (Timestamp(_), Timestamp(_)) => values_identical(left, right)
-    (Interval(_), Interval(_)) => values_identical(left, right)
+    // INTERVAL equality is DuckDB's NORMALISED comparison (a month is 30 days), not fieldwise
+    // identity: measured on 2.0.1, `list_contains([INTERVAL 1 MONTH], INTERVAL 30 DAY)` agrees
+    // with `INTERVAL 1 MONTH = INTERVAL 30 DAY`, which is true.
+    (Interval(a), Interval(b)) => compare_intervals(a, b) == 0
     _ => compare_scalars(left, right) == 0
   }
 }

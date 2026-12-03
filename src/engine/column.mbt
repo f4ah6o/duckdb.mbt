@@ -123,6 +123,9 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
     Float => ColumnData::Float(FixedArray::make(length, 0.0F))
     Double => ColumnData::Double(FixedArray::make(length, 0.0))
     Varchar => ColumnData::Varchar(Array::make(length, ""))
+    // BIT's payload is its bit text (see LogicalType::Bit); the STORAGE is VARCHAR and the
+    // logical type is what keeps the two apart.
+    Bit => ColumnData::Varchar(Array::make(length, ""))
     Blob => ColumnData::Blob(Array::make(length, Bytes::make(length, b'\x00')))
     // UUID shares the 128-bit payload for the same reason UHUGEINT does: the logical type, not
     // the storage, says which range and rendering rule applies, and a UUID value is exactly a

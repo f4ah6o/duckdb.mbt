@@ -270,6 +270,51 @@ fn scalar_type_for_call(
   let arg_types = args.map(arg => arg.type_)
   let arity = arg_types.length()
   match name.to_lower() {
+    // `to_microseconds(BIGINT)` is DuckDB's interval constructor from a microsecond count. Its
+    // overload takes BIGINT (an integer literal is cast to it); HUGEINT, UHUGEINT and the
+    // non-integer types have no overload, which is DuckDB's binder error (measured on 2.0.1).
+    "to_microseconds" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'to_microseconds(...)': it takes exactly one BIGINT argument",
+        )
+      }
+      match arg_types[0] {
+        TinyInt
+        | UTinyInt
+        | SmallInt
+        | USmallInt
+        | Integer
+        | UInteger
+        | BigInt
+        | Null
+        | Unknown => Interval
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'to_microseconds(" +
+              other.sql_name() +
+              ")'.",
+          )
+      }
+    }
+    // `normalized_interval(INTERVAL)`: the same duration with the microsecond field carried into
+    // days and the day field carried into 30-day months, saturating at the storage limits.
+    "normalized_interval" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'normalized_interval(...)': it takes exactly one INTERVAL argument",
+        )
+      }
+      match arg_types[0] {
+        Interval | Null | Unknown => Interval
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'normalized_interval(" +
+              other.sql_name() +
+              ")'.",
+          )
+      }
+    }
     // `MAP {k: v, ...}`: the argument list alternates key and value expressions. Each side has
     // one type here (DuckDB unifies numerics across a side; this engine refuses a mixed side by
     // name rather than guessing a promotion it has not measured). A NULL key is a runtime
@@ -1143,14 +1188,27 @@ fn scalar_type_for_call(
       Integer
     }
     "bit_length" => {
-      if arity != 1 || !varchar_argument(arg_types[0]) {
+      // VARCHAR counts UTF-8 bytes times eight; BIT counts its bits. Both answer BIGINT.
+      if arity != 1 {
         raise EngineError::Binder(
           message="No function matches the given name and argument types '" +
             name +
             "(VARCHAR)'",
         )
       }
-      BigInt
+      if arg_types[0] == Bit {
+        BigInt
+      } else if varchar_argument(arg_types[0]) {
+        BigInt
+      } else {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(" +
+            arg_types[0].sql_name() +
+            ")'",
+        )
+      }
     }
     "reverse" => {
       if arity != 1 || !varchar_argument(arg_types[0]) {
@@ -2381,6 +2439,9 @@ fn scalar_type_for_call(
         )
       }
       match arg_types[0] {
+        // BIT counts its set bits and answers BIGINT (oracle: typeof(bit_count(BIT)) is
+        // BIGINT, unlike the integer overloads' TINYINT/SMALLINT).
+        Bit => BigInt
         HugeInt => SmallInt
         TinyInt
         | SmallInt
@@ -2399,6 +2460,36 @@ fn scalar_type_for_call(
               ")': " +
               other.sql_name() +
               " has no bit_count overload",
+          )
+      }
+    }
+    // get_bit(bitstring, index) reads one bit by position from the LEFT and answers INTEGER.
+    "get_bit" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'get_bit(...)': get_bit takes exactly two arguments",
+        )
+      }
+      match arg_types[0] {
+        Bit | Null | Unknown =>
+          match arg_types[1] {
+            Null | Unknown => Integer
+            _ =>
+              if integer_argument_type(arg_types[1]) {
+                Integer
+              } else {
+                raise EngineError::Binder(
+                  message="No function matches the given name and argument types 'get_bit(BIT, " +
+                    arg_types[1].sql_name() +
+                    ")'",
+                )
+              }
+          }
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'get_bit(" +
+              other.sql_name() +
+              ", ...)': the first argument must be a BIT value",
           )
       }
     }
@@ -2981,6 +3072,26 @@ fn scalar_apply_typed(
   arg_types~ : Array[LogicalType] = [],
 ) -> Scalar raise EngineError {
   match name.to_lower() {
+    // `to_microseconds(v)` builds the interval whose microseconds field is v. The binder has
+    // already restricted v to the integer types that implicitly cast to BIGINT.
+    "to_microseconds" =>
+      match args[0] {
+        Null => Scalar::Null
+        Int(v) => Scalar::Interval({ months: 0, days: 0, micros: v, })
+        _ =>
+          raise EngineError::Internal(
+            message="to_microseconds received a value that is not an integer",
+          )
+      }
+    "normalized_interval" =>
+      match args[0] {
+        Null => Scalar::Null
+        Interval(iv) => Scalar::Interval(interval_normalized(iv))
+        _ =>
+          raise EngineError::Internal(
+            message="normalized_interval received a value that is not an interval",
+          )
+      }
     // The regular-expression family: one implementation for every spelling, with the
     // binder-chosen result type passed through for the group-name STRUCT variants.
     "regexp_matches"
@@ -3353,7 +3464,20 @@ fn scalar_apply_typed(
     "left" => left_value(args)
     "ascii" => ascii_value(args)
     "unicode" => unicode_value(args)
-    "bit_length" => bit_length_value(args)
+    "bit_length" =>
+      if !arg_types.is_empty() && arg_types[0] == Bit {
+        match args[0] {
+          Scalar::Null => Scalar::Null
+          Scalar::String(text) =>
+            Scalar::Int(bit_text_canonical(text).length().to_int64())
+          _ =>
+            raise EngineError::Internal(
+              message="bit_length over BIT received a non-bit payload",
+            )
+        }
+      } else {
+        bit_length_value(args)
+      }
     "reverse" => reverse_value(args)
     "starts_with" => starts_with_value(args)
     // CONTAINS is overloaded: a LIST first argument is the membership spelling, a VARCHAR one
@@ -3710,8 +3834,20 @@ fn scalar_apply_typed(
           message="bit_count needs its bound argument type to know the source width",
         )
       }
-      bit_count_of(args[0], bit_count_width(arg_types[0]))
+      if arg_types[0] == Bit {
+        match args[0] {
+          Scalar::Null => Scalar::Null
+          Scalar::String(text) => Scalar::Int(bit_count_text(text))
+          _ =>
+            raise EngineError::Internal(
+              message="bit_count over BIT received a non-bit payload",
+            )
+        }
+      } else {
+        bit_count_of(args[0], bit_count_width(arg_types[0]))
+      }
     }
+    "get_bit" => bit_get(args[0], args[1])
     "xor" => xor_scalar(args[0], args[1], result_type)
     "make_timestamp" => make_timestamp_value(args)
     "try_strptime" => try_strptime_value(args)

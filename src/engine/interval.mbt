@@ -59,22 +59,37 @@ pub fn Interval::to_text(self : Interval) -> String {
     )
   }
   if self.micros != 0 {
-    // `abs` is avoided: the most negative Int64 has no positive counterpart. A parse that could
-    // produce it is rejected, and this subtraction keeps the renderer total.
+    // The magnitude is computed in exact BigInt because INT64_MIN has no Int64 counterpart:
+    // DuckDB stores `INTERVAL '-2562047788:00:54.775808'` as INT64_MIN microseconds and prints
+    // it back, so the renderer must not overflow on it.
     let negative = self.micros < 0L
-    let magnitude = if negative { 0L - self.micros } else { self.micros }
-    let hours = magnitude / 3600000000L
-    let minutes = magnitude % 3600000000L / 60000000L
-    let seconds = magnitude % 60000000L / 1000000L
-    let fraction = magnitude % 1000000L
-    // Hours are formatted as Int64: an interval may hold more hours than an Int32 can express,
-    // and converting first would wrap rather than print them.
+    let raw = @big.BigInt::from_int64(self.micros)
+    let magnitude = if negative { raw.neg() } else { raw }
+    let micros_per_hour = @big.BigInt::from_int64(3600000000L)
+    let micros_per_minute = @big.BigInt::from_int64(60000000L)
+    let micros_per_second = @big.BigInt::from_int64(1000000L)
+    let hours = magnitude.div(micros_per_hour)
+    let after_hours = magnitude.mod(micros_per_hour)
+    let minutes = after_hours.div(micros_per_minute)
+    let after_minutes = after_hours.mod(micros_per_minute)
+    let seconds = after_minutes.div(micros_per_second)
+    let fraction = interval_bigint_to_int64(
+      after_minutes.mod(micros_per_second),
+    ).unwrap_or(0L)
+    // Hours are formatted from the BigInt: an interval may hold more hours than an Int32 can
+    // express, and converting first would wrap rather than print them.
+    let hours_text = hours.to_string()
+    let padded_hours = if hours_text.length() < 2 {
+      "0" + hours_text
+    } else {
+      hours_text
+    }
     let mut time = (if negative { "-" } else { "" }) +
-      interval_two_digits(hours) +
+      padded_hours +
       ":" +
-      interval_two_digits(minutes) +
+      interval_two_digits(interval_bigint_to_int64(minutes).unwrap_or(0L)) +
       ":" +
-      interval_two_digits(seconds)
+      interval_two_digits(interval_bigint_to_int64(seconds).unwrap_or(0L))
     if fraction != 0L {
       time = time + "." + interval_fraction_text(fraction)
     }
@@ -300,6 +315,7 @@ pub fn parse_interval_literal(text : String) -> Interval? {
         None => return None
       }
       let mut second = 0L
+      let mut fraction_micros = 0L
       if i < n && text[i] == ':' {
         i = i + 1
         let second_start = i
@@ -311,9 +327,28 @@ pub fn parse_interval_literal(text : String) -> Interval? {
           Some(parsed) => parsed
           None => return None
         }
+        // Fractional seconds: DuckDB keeps microseconds and TRUNCATES the rest (oracle:
+        // '00:00:00.1234567' renders .123456). The digits are padded to six so the value is the
+        // written fraction, not a re-parsed Double.
         if i < n && text[i] == '.' {
-          // Fractional seconds are refused rather than truncated.
-          return None
+          i = i + 1
+          let fraction_start = i
+          while i < n && is_interval_digit(text[i]) {
+            i = i + 1
+          }
+          let digits = text[fraction_start:i].to_owned()
+          if digits.length() == 0 {
+            return None
+          }
+          let mut padded = digits
+          while padded.length() < 6 {
+            padded = padded + "0"
+          }
+          fraction_micros = match
+            interval_try_parse_int64(padded[:6].to_owned()) {
+            Some(parsed) => parsed
+            None => return None
+          }
         }
       }
       if minute < 0L || minute > 59L || second < 0L || second > 59L {
@@ -338,14 +373,18 @@ pub fn parse_interval_literal(text : String) -> Interval? {
         Some(total) => total
         None => return None
       }
-      let positive_micros = match interval_checked_mul(with_seconds, 1000000L) {
-        Some(total) => total
+      // The whole time term is accumulated in exact BigInt, because its magnitude may be
+      // exactly 2^63: '-2562047788:00:54.775808' is INT64_MIN and is representable only
+      // AFTER the sign is applied, so a positive Int64 accumulator would overflow first and
+      // reject a value DuckDB accepts.
+      let seconds_big = int64_bigint(with_seconds)
+      let micros_big = seconds_big
+        .mul(int64_bigint(1000000L))
+        .add(int64_bigint(fraction_micros))
+      let signed_big = if sign < 0L { micros_big.neg() } else { micros_big }
+      let time_micros = match interval_bigint_to_int64(signed_big) {
+        Some(value) => value
         None => return None
-      }
-      let time_micros = if sign < 0L {
-        0L - positive_micros
-      } else {
-        positive_micros
       }
 
       micros = match interval_checked_add(micros, time_micros) {
@@ -481,6 +520,15 @@ pub fn parse_interval_literal(text : String) -> Interval? {
             }
           None => return None
         }
+      MicrosecondUnit =>
+        match interval_scaled_rounded(quantity, 1L, scale) {
+          Some(delta) =>
+            micros = match interval_checked_add(micros, delta) {
+              Some(total) => total
+              None => return None
+            }
+          None => return None
+        }
     }
     components = components + 1
   }
@@ -489,15 +537,23 @@ pub fn parse_interval_literal(text : String) -> Interval? {
   }
   // `ago` negates the entire interval, including a time component.
   if ago {
-    months = 0L - months
-    days = 0L - days
-    micros = 0L - micros
+    months = match interval_checked_neg(months) {
+      Some(negated) => negated
+      None => return None
+    }
+    days = match interval_checked_neg(days) {
+      Some(negated) => negated
+      None => return None
+    }
+    micros = match interval_checked_neg(micros) {
+      Some(negated) => negated
+      None => return None
+    }
   }
   if months < -2147483648L ||
     months > 2147483647L ||
     days < -2147483648L ||
-    days > 2147483647L ||
-    micros == -9223372036854775808L {
+    days > 2147483647L {
     return None
   }
   Some(Interval::{ months: months.to_int(), days: days.to_int(), micros, })
@@ -514,6 +570,8 @@ priv enum IntervalUnit {
   HourUnit
   MinuteUnit
   SecondUnit
+  /// A literal microsecond amount: the one unit that maps onto the stored field exactly.
+  MicrosecondUnit
 }
 
 ///|
@@ -531,6 +589,7 @@ fn interval_unit_of(word : String) -> IntervalUnit? {
     "hour" | "hours" | "hr" | "hrs" | "h" => Some(HourUnit)
     "minute" | "minutes" | "min" | "mins" => Some(MinuteUnit)
     "second" | "seconds" | "sec" | "secs" | "s" => Some(SecondUnit)
+    "microsecond" | "microseconds" => Some(MicrosecondUnit)
     _ => None
   }
 }
@@ -595,9 +654,281 @@ fn interval_checked_add(left : Int64, right : Int64) -> Int64? {
 }
 
 ///|
+/// Overflow-checked Int64 negation. INT64_MIN has no positive counterpart, and DuckDB treats
+/// negating an interval that holds it as an out-of-range error rather than wrapping.
+fn interval_checked_neg(value : Int64) -> Int64? {
+  if value == -9223372036854775808L {
+    None
+  } else {
+    Some(0L - value)
+  }
+}
+
+///|
 /// Parse an integer, returning `None` instead of raising so the interval parser can refuse.
 fn interval_try_parse_int64(text : String) -> Int64? {
   Some(@str.parse_int64(text)) catch {
     _ => None
   }
+}
+
+///|
+/// One interval field multiplied by +1 or -1, refusing instead of wrapping.
+fn interval_signed_field(
+  value : Int64,
+  sign : Int64,
+  what : String,
+) -> Int64 raise EngineError {
+  match interval_checked_mul(value, sign) {
+    Some(scaled) => scaled
+    None =>
+      raise EngineError::Conversion(
+        message="Overflow in negation of the interval " + what + " field",
+      )
+  }
+}
+
+///|
+/// Fieldwise interval addition. DuckDB adds months, days and microseconds INDEPENDENTLY and does
+/// not renormalise them: `INTERVAL '1 month' + INTERVAL '2 days'` is `1 month 2 days`, and
+/// subtraction can leave a negative field (`1 month - 4 days` is `1 month -4 days`).
+pub fn interval_add(
+  left : Interval,
+  right : Interval,
+) -> Interval raise EngineError {
+  {
+    months: interval_int32_field_sum(left.months, right.months, "month"),
+    days: interval_int32_field_sum(left.days, right.days, "day"),
+    micros: interval_int64_field_sum(left.micros, right.micros, "microsecond"),
+  }
+}
+
+///|
+/// Fieldwise interval subtraction; see `interval_add` for the no-renormalisation rule.
+pub fn interval_subtract(
+  left : Interval,
+  right : Interval,
+) -> Interval raise EngineError {
+  interval_add(left, interval_negate(right))
+}
+
+///|
+/// Negate every interval field, refusing when a field cannot be negated (INT64_MIN micros).
+pub fn interval_negate(value : Interval) -> Interval raise EngineError {
+  {
+    months: interval_negate_field(value.months.to_int64()),
+    days: interval_negate_field(value.days.to_int64()),
+    micros: interval_negate_micros(value.micros),
+  }
+}
+
+///|
+/// Negate one Int32-stored field, refusing when the result does not fit.
+fn interval_negate_field(value : Int64) -> Int32 raise EngineError {
+  match interval_checked_neg(value) {
+    Some(negated) =>
+      if negated < -2147483648L || negated > 2147483647L {
+        raise EngineError::Conversion(
+          message="Out of Range Error: interval field is out of range after negation",
+        )
+      } else {
+        negated.to_int()
+      }
+    None =>
+      raise EngineError::Conversion(
+        message="Out of Range Error: Overflow in negation of INT64",
+      )
+  }
+}
+
+///|
+/// Negate the microsecond field; INT64_MIN has no positive counterpart, so it is refused.
+fn interval_negate_micros(value : Int64) -> Int64 raise EngineError {
+  match interval_checked_neg(value) {
+    Some(negated) => negated
+    None =>
+      raise EngineError::Conversion(
+        message="Out of Range Error: Overflow in negation of INT64",
+      )
+  }
+}
+
+///|
+/// Add two Int32-stored interval fields, refusing on overflow.
+fn interval_int32_field_sum(
+  left : Int32,
+  right : Int32,
+  what : String,
+) -> Int32 raise EngineError {
+  let sum = left.to_int64() + right.to_int64()
+  if sum < -2147483648L || sum > 2147483647L {
+    raise EngineError::Conversion(
+      message="Out of Range Error: Overflow in addition of the interval " +
+        what +
+        " field",
+    )
+  }
+  sum.to_int()
+}
+
+///|
+/// Add two Int64-stored interval fields, refusing on overflow.
+fn interval_int64_field_sum(
+  left : Int64,
+  right : Int64,
+  what : String,
+) -> Int64 raise EngineError {
+  match interval_checked_add(left, right) {
+    Some(sum) => sum
+    None =>
+      raise EngineError::Conversion(
+        message="Out of Range Error: Overflow in addition of INT64 (" +
+          left.to_string() +
+          " + " +
+          right.to_string() +
+          ")! (interval " +
+          what +
+          " field)",
+      )
+  }
+}
+
+///|
+/// DuckDB's INTERVAL comparison key: a month counts as 30 days, and days plus microseconds are
+/// normalised into one (days, microsecond-of-day) pair so INT64_MIN microseconds compares without
+/// overflow. Measured on 2.0.1: `INTERVAL '30' DAY = INTERVAL '1' MONTH` is true,
+/// `INTERVAL '1 month' < INTERVAL '31 days'` is true, and
+/// `INTERVAL '1 day' - INTERVAL '1 hour' = INTERVAL '23 hours'` is true (the fields are
+/// normalised for COMPARISON but not for storage).
+pub fn compare_intervals(left : Interval, right : Interval) -> Int32 {
+  let micros_per_day = 86400000000L
+  let left_days = left.months.to_int64() * 30L + left.days.to_int64()
+  let right_days = right.months.to_int64() * 30L + right.days.to_int64()
+  let left_carry = floor_div_int64(left.micros, micros_per_day)
+  let right_carry = floor_div_int64(right.micros, micros_per_day)
+  let left_normalised_days = left_days + left_carry
+  let right_normalised_days = right_days + right_carry
+  if left_normalised_days != right_normalised_days {
+    return if left_normalised_days < right_normalised_days { -1 } else { 1 }
+  }
+  let left_micros = left.micros - left_carry * micros_per_day
+  let right_micros = right.micros - right_carry * micros_per_day
+  if left_micros < right_micros {
+    -1
+  } else if left_micros > right_micros {
+    1
+  } else {
+    0
+  }
+}
+
+///|
+/// Add (or subtract) an interval to a TIMESTAMP, in DuckDB's field order: months step the
+/// calendar with the day CLAMPED to the target month's length (`2024-01-31 + 1 month` is
+/// `2024-02-29`, measured on 2.0.1), then days, then microseconds.
+pub fn interval_add_to_timestamp(
+  timestamp : Int64,
+  value : Interval,
+  sign : Int64,
+) -> Int64 raise EngineError {
+  let micros_per_day = 86400000000L
+  let months = interval_signed_field(value.months.to_int64(), sign, "month")
+  let days = interval_signed_field(value.days.to_int64(), sign, "day")
+  let micros = interval_signed_field(value.micros, sign, "microsecond")
+  let mut result = timestamp
+  if months != 0L {
+    let whole_days = floor_div_int64(result, micros_per_day)
+    let time_of_day = result - whole_days * micros_per_day
+    let (year, month, day) = civil_from_days(whole_days)
+    let total_months = year.to_int64() * 12L + (month - 1).to_int64() + months
+    let new_year = floor_div_int64(total_months, 12L)
+    let new_month = (total_months - new_year * 12L).to_int() + 1
+    if new_year < -2147483648L || new_year > 2147483647L {
+      raise EngineError::Conversion(
+        message="Out of Range Error: timestamp year is out of range",
+      )
+    }
+    let limit = days_in_month(new_year.to_int(), new_month)
+    let clamped_day = if day > limit { limit } else { day }
+    let stepped_days = days_from_civil(
+      new_year.to_int(),
+      new_month,
+      clamped_day,
+    )
+    let stepped_micros = match
+      interval_checked_mul(stepped_days, micros_per_day) {
+      Some(total) => total
+      None =>
+        raise EngineError::Conversion(
+          message="Out of Range Error: timestamp is out of range",
+        )
+    }
+    result = interval_int64_field_sum(stepped_micros, time_of_day, "timestamp")
+  }
+  if days != 0L {
+    let day_micros = match interval_checked_mul(days, micros_per_day) {
+      Some(total) => total
+      None =>
+        raise EngineError::Conversion(
+          message="Out of Range Error: timestamp is out of range",
+        )
+    }
+    result = interval_int64_field_sum(result, day_micros, "timestamp")
+  }
+  result = interval_int64_field_sum(result, micros, "timestamp")
+  result
+}
+
+///|
+/// Add (or subtract) an interval to a TIME, in microseconds since midnight.
+///
+/// DuckDB uses the interval's TIME part only, ignoring its months and days (measured:
+/// `TIME '12:00:00' - INTERVAL '1 day'` is `12:00:00`), and wraps modulo one day
+/// (`TIME '00:30:00' - INTERVAL '1 hour'` is `23:30:00`).
+pub fn interval_add_to_time(
+  time_micros : Int64,
+  value : Interval,
+  sign : Int64,
+) -> Int64 raise EngineError {
+  let micros_per_day = 86400000000L
+  let delta = interval_signed_field(value.micros, sign, "microsecond")
+  let mut result = (time_micros + delta) % micros_per_day
+  if result < 0L {
+    result = result + micros_per_day
+  }
+  result
+}
+
+///|
+/// DuckDB's `normalized_interval`: carry microseconds into days, then days into 30-day months.
+///
+/// Measured on 2.0.1: `INTERVAL '1 day 25 hours'` is `2 days 01:00:00`, and
+/// `INTERVAL '2147483647 days'` is `5965232 years 4 months 7 days` (the day field itself becomes
+/// months). When the carried month count does not fit the 32-bit field, DuckDB SATURATES all
+/// three fields at the sign's storage limit instead of wrapping -- the corpus pins both extremes:
+/// `-2147483648 months -2147483648 days -9223372036854775807 microseconds` becomes
+/// `-178956970 years -8 months -2147483648 days -2562047788:00:54.775808`.
+pub fn interval_normalized(value : Interval) -> Interval {
+  let micros_per_day = 86400000000L
+  let carry_days = floor_div_int64(value.micros, micros_per_day)
+  let micros = value.micros - carry_days * micros_per_day
+  let days = value.days.to_int64() + carry_days
+  let carry_months = floor_div_int64(days, 30L)
+  let normalised_days = days - carry_months * 30L
+  let months = value.months.to_int64() + carry_months
+  if months > 2147483647L {
+    return Interval::{
+      months: 2147483647,
+      days: 2147483647,
+      micros: 9223372036854775807L,
+    }
+  }
+  if months < -2147483648L {
+    return Interval::{
+      months: -2147483648,
+      days: -2147483648,
+      micros: -9223372036854775808L,
+    }
+  }
+  { months: months.to_int(), days: normalised_days.to_int(), micros, }
 }

@@ -112,3 +112,56 @@ test "unnest: a non-list operand is refused by name" {
   inspect(unnest_run(db, sql), content="ERROR[not_supported]")
   inspect(unnest_reference(db, sql), content="ERROR[not_supported]")
 }
+
+///|
+/// The recursive form: `recursive := true` unwraps every LIST level and `max_depth := k` unwraps
+/// k levels (clamped to the static nesting). Every value is oracle-checked on DuckDB 2.0.1, and
+/// both execution routes must agree.
+test "unnest: recursive and max_depth expansion agrees on both routes" {
+  let db = Database::new()
+  let queries : Array[String] = [
+    "SELECT UNNEST([[1, 2, 3]], recursive := true)", "SELECT UNNEST([[1, 2, 3], [4, 5]], recursive := true)",
+    "SELECT UNNEST([[[1, 2], [3, 4]], [[5]]], recursive := true)", "SELECT UNNEST([[[1, 2], [3, 4]], [[5]]], RECURSIVE := true)",
+    // A NULL at an intermediate level contributes no row; a NULL at the final level is a row.
+     "SELECT UNNEST([[1, 2], NULL, [3]], recursive := true)", "SELECT UNNEST([1, 2, NULL], recursive := true)",
+    // max_depth unwraps exactly k levels, and is clamped to the static nesting.
+     "SELECT UNNEST([[1, 2], [3, 4]], max_depth := 1)", "SELECT UNNEST([[[1, 2], [3, 4]]], max_depth := 2)",
+    "SELECT UNNEST([[[1, 2], [3, 4]]], max_depth := 9999)",
+    // A sibling UNNEST restarts at each final parent (oracle-checked zip rule).
+     "SELECT UNNEST([[1, 2, 3], [4, 5]], recursive := true) AS a, UNNEST([1, 2, 3]) AS b",
+  ]
+  let expected : Array[String] = [
+    "1\n2\n3", "1\n2\n3\n4\n5", "1\n2\n3\n4\n5", "1\n2\n3\n4\n5", "1\n2\n3", "1\n2\nNULL",
+    "[1, 2]\n[3, 4]", "[1, 2]\n[3, 4]", "1\n2\n3\n4", "1 | 1\n2 | 2\n3 | 3\n4 | 1\n5 | 2\nNULL | 3",
+  ]
+  for i = 0; i < queries.length(); i = i + 1 {
+    let sql = queries[i]
+    inspect(unnest_run(db, sql), content=expected[i])
+    inspect(unnest_reference(db, sql), content=expected[i])
+  }
+}
+
+///|
+/// The named arguments are constants read once by the parser, so a value that is not a constant,
+/// an unknown name, a depth of 0 and a non-BOOLEAN flag each fail with the category DuckDB uses.
+test "unnest: named-argument rejections keep DuckDB's error category" {
+  let db = Database::new()
+  let cases : Array[(String, String)] = [
+    ("SELECT UNNEST([1, 2, 3], rec := true)", "ERROR[binder]"),
+    ("SELECT UNNEST([1, 2, 3], max_depth := 0)", "ERROR[binder]"),
+    ("SELECT UNNEST([1, 2, 3], recursive := 'hello')", "ERROR[conversion]"),
+    ("SELECT UNNEST([1, 2, 3], max_depth := 'x')", "ERROR[conversion]"),
+    ("SELECT UNNEST([1, 2, 3], recursive := true, 5)", "ERROR[binder]"),
+  ]
+  for entry in cases {
+    let (sql, expected) = entry
+    inspect(unnest_run(db, sql), content=expected)
+    inspect(unnest_reference(db, sql), content=expected)
+  }
+  // Duplicate `recursive` arguments are accepted: DuckDB answers 1, 2, 3 for this query.
+  let duplicate = "SELECT UNNEST([1, 2, 3], recursive := true, recursive := true)"
+  inspect(unnest_run(db, duplicate), content="1\n2\n3")
+  // `max_depth` then `recursive := true`: the LAST mode-setting argument wins (oracle-checked).
+  let last_wins = "SELECT UNNEST([[1, 2], [3, 4]], max_depth := 1, recursive := true)"
+  inspect(unnest_run(db, last_wins), content="1\n2\n3\n4")
+}

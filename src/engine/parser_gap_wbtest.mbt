@@ -16,6 +16,73 @@ fn grammar_refusal(db : Database, sql : String) -> String raise {
 }
 
 ///|
+/// The error CATEGORY of a statement, or "ok" when it executed. The category is the part of the
+/// rejection contract the differential harness compares, so a test asserts on it rather than on
+/// message wording.
+fn named_arg_category(db : Database, sql : String) -> String {
+  match db.execute(sql) {
+    Ok(_) => "ok"
+    Err(error) => error.category().name()
+  }
+}
+
+///|
+/// Named arguments: `struct_insert`'s names are DATA (result field names), an aggregate's name
+/// is its PARAMETER (`avg` uses x, `sum` uses arg), and a positional argument after a named one
+/// is DuckDB's binder error. A function whose parameter names this registry does not know is
+/// refused by name instead of being bound by guesswork.
+test "named arguments: parameter names, data names, and rejection categories" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(db, "SELECT typeof(struct_insert(NULL::STRUCT(x INT), a := 'a'))"),
+    ),
+    content="STRUCT(x INTEGER, a VARCHAR)",
+  )
+  inspect(
+    text_of(run(db, "SELECT struct_insert({'x': 1}, y := 2)::VARCHAR")),
+    content="{'x': 1, 'y': 2}",
+  )
+  // struct_insert on a NULL struct answers NULL fields for the existing ones.
+  inspect(
+    text_of(
+      run(db, "SELECT struct_insert(NULL::STRUCT(x INT), a := 'a')::VARCHAR"),
+    ),
+    content="{'x': NULL, 'a': a}",
+  )
+  // The measured parameter names: avg(x), sum(arg), count(arg), min/max(arg).
+  inspect(
+    text_of(
+      run(
+        db, "SELECT typeof(avg(x := 1)), sum(arg := 1), count(arg := 1) FROM range(3) t(i)",
+      ),
+    ),
+    content="DOUBLE|3|3",
+  )
+  // A name that is not the function's parameter is DuckDB's BINDER error.
+  inspect(
+    named_arg_category(db, "SELECT avg(arg := 1) FROM range(3) t(i)"),
+    content="binder",
+  )
+  inspect(
+    named_arg_category(db, "SELECT struct_insert({'x': 1}, x := 2)"),
+    content="binder",
+  )
+  inspect(
+    named_arg_category(db, "SELECT struct_insert({'x': 1}, a := 2, a := 3)"),
+    content="binder",
+  )
+  // `abs(x := 3)` is valid DuckDB; this registry has no parameter names, so it is refused by
+  // name rather than bound to the first position.
+  inspect(named_arg_category(db, "SELECT abs(x := 3)"), content="not_supported")
+  // A positional argument after a named one is a BINDER error, as in DuckDB.
+  inspect(
+    named_arg_category(db, "SELECT substr('abc', start := 2, 1)"),
+    content="binder",
+  )
+}
+
+///|
 test "overlay: keyword form, comma form, and the oracle's character rules" {
   let db = Database::new()
   // The keyword spelling and the comma spelling are the same call.
@@ -503,14 +570,15 @@ test "type names: DuckDB types are refused by name, non-types stay parse errors"
 }
 
 ///|
-/// `f(name := value)` is DuckDB's named-argument syntax. The function registry here has no
-/// parameter names to bind it to (struct_pack's `:=` is a different spelling of its literal and
-/// has its own path), so the form is refused by name instead of surfacing as `expected )`.
+/// `f(name := value)` is DuckDB's named-argument syntax. The names of `unnest`, `struct_insert`
+/// and the one-argument aggregates are measured and bound; any other function still has no
+/// parameter names in this registry, so the form is refused BY NAME (naming the function)
+/// instead of being bound by guesswork.
 test "named arguments: refused by name" {
   let db = Database::new()
   inspect(
     grammar_refusal(db, "SELECT histogram(1, bin_count := 2)"),
-    content="named arguments is not supported: f(name := value) names a function parameter; this engine's functions have no parameter names to bind it to",
+    content="named arguments for histogram is not supported: f(name := value) names a function parameter; this engine's functions have no parameter names to bind it to",
   )
 }
 

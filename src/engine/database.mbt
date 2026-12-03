@@ -1471,6 +1471,7 @@ fn project_expanding(
   let types : Array[LogicalType] = []
   let columns : Array[Column] = []
   let expands : Array[Bool] = []
+  let depths : Array[Int32] = []
   let mut position = 0
   for item in items {
     match item {
@@ -1481,6 +1482,7 @@ fn project_expanding(
             types.push(rel.types[c])
             columns.push(rel.columns[c])
             expands.push(false)
+            depths.push(1)
           }
         }
       StarExpr(..) =>
@@ -1493,11 +1495,16 @@ fn project_expanding(
           None => default_output_name(expr, position)
         }
         match expr {
-          Unnest(operand~) => {
+          Unnest(operand~, recursive~, max_depth~) => {
             names.push(name)
-            types.push(unnest_element_type(infer_expr_type(rel, operand)))
+            let operand_type = infer_expr_type(rel, operand)
+            let depth = unnest_expansion_depth(
+              operand_type, recursive, max_depth,
+            )
+            types.push(unnest_type_at_depth(operand_type, depth))
             columns.push(eval_expr(rel, operand))
             expands.push(true)
+            depths.push(depth)
           }
           other => {
             let column = eval_bound(rel, bind_expr(schema, other))
@@ -1505,6 +1512,7 @@ fn project_expanding(
             types.push(column.logical_type)
             columns.push(column)
             expands.push(false)
+            depths.push(1)
           }
         }
       }
@@ -1513,31 +1521,79 @@ fn project_expanding(
   }
   // The output shape is decided in one pass over the input, then every output column is filled
   // from it. A plain item is a typed gather of the rows it repeats on.
+  let mut deep : Int32 = -1
+  for c = 0; c < expands.length(); c = c + 1 {
+    if expands[c] && depths[c] > 1 {
+      if deep >= 0 {
+        raise EngineError::NotSupported(
+          feature="more than one recursive UNNEST in one select list",
+          detail="two recursive expansions would need a nesting order for their leaf groups; this engine expands one recursive UNNEST per projection",
+        )
+      }
+      deep = c
+    }
+  }
   let source_of : Array[Int32] = []
   let offsets : Array[Int32] = []
+  let deep_values : Array[Scalar] = []
   let mut expanded = 0
   for r = 0; r < rel.row_count; r = r + 1 {
-    let mut count = 0
-    for c = 0; c < expands.length(); c = c + 1 {
-      if expands[c] {
-        match columns[c].value_at(r) {
-          List(elements) =>
-            if elements.length() > count {
-              count = elements.length()
+    if deep >= 0 {
+      let groups = unnest_leaf_groups(columns[deep].value_at(r), depths[deep])
+      for group in groups {
+        let mut count = group.length()
+        for c = 0; c < expands.length(); c = c + 1 {
+          if expands[c] && c != deep {
+            match columns[c].value_at(r) {
+              List(elements) =>
+                if elements.length() > count {
+                  count = elements.length()
+                }
+              _ => ()
             }
-          _ => ()
+          }
+        }
+        for j = 0; j < count; j = j + 1 {
+          source_of.push(r)
+          offsets.push(j)
+          deep_values.push(
+            if j < group.length() {
+              group[j.to_int()]
+            } else {
+              Scalar::Null
+            },
+          )
+        }
+        expanded = expanded + count
+      }
+    } else {
+      let mut count = 0
+      for c = 0; c < expands.length(); c = c + 1 {
+        if expands[c] {
+          match columns[c].value_at(r) {
+            List(elements) =>
+              if elements.length() > count {
+                count = elements.length()
+              }
+            _ => ()
+          }
         }
       }
+      for j = 0; j < count; j = j + 1 {
+        source_of.push(r)
+        offsets.push(j)
+        deep_values.push(Scalar::Null)
+      }
+      expanded = expanded + count
     }
-    for j = 0; j < count; j = j + 1 {
-      source_of.push(r)
-      offsets.push(j)
-    }
-    expanded = expanded + count
   }
   let out : Array[Column] = []
   for c = 0; c < expands.length(); c = c + 1 {
-    if expands[c] {
+    if !expands[c] {
+      out.push(columns[c].gather(source_of))
+    } else if c == deep {
+      out.push(column_from_scalars(types[c], deep_values))
+    } else {
       let values : Array[Scalar] = []
       for i = 0; i < expanded; i = i + 1 {
         // A shorter list is padded with NULL, which is what makes two unnests zip.
@@ -1555,8 +1611,6 @@ fn project_expanding(
         values.push(value)
       }
       out.push(column_from_scalars(types[c], values))
-    } else {
-      out.push(columns[c].gather(source_of))
     }
   }
   { names, types, columns: out, row_count: expanded, }

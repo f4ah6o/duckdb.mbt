@@ -96,8 +96,10 @@ fn exprs_equivalent(left : Expr, right : Expr) -> Bool {
       IsDistinct(expr=a, other=oa, negated=na),
       IsDistinct(expr=b, other=ob, negated=nb),
     ) => na == nb && exprs_equivalent(a, b) && exprs_equivalent(oa, ob)
-    (Call(name=a, args=aa), Call(name=b, args=ab)) =>
-      a.to_lower() == b.to_lower() && expr_arrays_equivalent(aa, ab)
+    (Call(name=a, args=aa, named=na), Call(name=b, args=ab, named=nb)) =>
+      a.to_lower() == b.to_lower() &&
+      expr_arrays_equivalent(aa, ab) &&
+      named_arrays_equivalent(na, nb)
     (
       Case(conditions=ca, results=ra, else_=ea),
       Case(conditions=cb, results=rb, else_=eb),
@@ -107,7 +109,10 @@ fn exprs_equivalent(left : Expr, right : Expr) -> Bool {
       optional_exprs_equivalent(ea, eb)
     (ListLiteral(elements=ea), ListLiteral(elements=eb)) =>
       expr_arrays_equivalent(ea, eb)
-    (Unnest(operand=a), Unnest(operand=b)) => exprs_equivalent(a, b)
+    (
+      Unnest(operand=a, recursive=ra, max_depth=ma),
+      Unnest(operand=b, recursive=rb, max_depth=mb),
+    ) => ra == rb && ma == mb && exprs_equivalent(a, b)
     (
       Aggregate(func=fa, arg=aa, extra=xa, distinct=da, order_by=oa),
       Aggregate(func=fb, arg=ab, extra=xb, distinct=db, order_by=ob),
@@ -137,6 +142,25 @@ fn expr_arrays_equivalent(a : Array[Expr], b : Array[Expr]) -> Bool {
   }
   for i = 0; i < a.length(); i = i + 1 {
     if !exprs_equivalent(a[i], b[i]) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Whether two named-argument lists are the same names in the same order with equivalent values.
+fn named_arrays_equivalent(
+  a : Array[(String, Expr)],
+  b : Array[(String, Expr)],
+) -> Bool {
+  if a.length() != b.length() {
+    return false
+  }
+  for i = 0; i < a.length(); i = i + 1 {
+    let (name_a, value_a) = a[i]
+    let (name_b, value_b) = b[i]
+    if name_a != name_b || !exprs_equivalent(value_a, value_b) {
       return false
     }
   }

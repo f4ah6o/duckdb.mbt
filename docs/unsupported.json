@@ -6,30 +6,29 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 7769,
-    "pass": 6978,
+    "judged": 7792,
+    "pass": 7064,
     "mismatch": 0,
-    "unsupported": 791,
-    "skip": 3088
+    "unsupported": 728,
+    "skip": 3065
   },
   "rootCauses": [
     {
       "feature": "scalar function",
-      "casesUnlocked": 47,
+      "casesUnlocked": 49,
       "files": [
         "can_cast_implicitly.test",
         "dot_function_missing_error.test",
         "generate_series_timestamp.test",
-        "interval_ten_digit_hours.test",
         "list_functions_constant_child.test",
         "list_intersect.test",
         "list_resize.test",
         "list_select_empty_child.test",
         "list_sort_typed_null.test",
         "nfc_normalize.test",
+        "null_constant_return_type.test",
         "reference_only_output.test",
         "setseed_pinned_values.test",
-        "test_bitstring_agg_small_types.test",
         "test_geomean.test",
         "test_histogram_3529.test",
         "test_resolve_types.test",
@@ -59,7 +58,47 @@
         },
         {
           "file": "generate_series_timestamp.test",
+          "sql": "SELECT generate_series(timestamp '2020-01-01', timestamp '2020-07-01', interval '3' month);"
+        },
+        {
+          "file": "generate_series_timestamp.test",
+          "sql": "SELECT range(timestamp '2020-01-01', timestamp '2020-07-01', interval '3' month);"
+        },
+        {
+          "file": "generate_series_timestamp.test",
+          "sql": "SELECT generate_series(timestamp '2020-06-01', timestamp '2020-01-01', -interval '3' month);"
+        },
+        {
+          "file": "generate_series_timestamp.test",
+          "sql": "SELECT generate_series(timestamp '2020-01-01', timestamp '2020-01-01', interval '1' day);"
+        },
+        {
+          "file": "generate_series_timestamp.test",
+          "sql": "SELECT range(timestamp '2020-01-01', timestamp '2020-01-01', interval '1' day);"
+        },
+        {
+          "file": "generate_series_timestamp.test",
+          "sql": "SELECT generate_series(timestamp '2020-06-01', timestamp '2020-01-01', interval '3' month);"
+        },
+        {
+          "file": "generate_series_timestamp.test",
+          "sql": "SELECT generate_series(timestamp '2020-01-01', timestamp '2020-06-01', -interval '3' month);"
+        },
+        {
+          "file": "generate_series_timestamp.test",
+          "sql": "SELECT generate_series(NULL, timestamp '2020-06-01', -interval '3' month);"
+        },
+        {
+          "file": "generate_series_timestamp.test",
+          "sql": "SELECT generate_series(timestamp '2020-01-01', NULL, -interval '3' month);"
+        },
+        {
+          "file": "generate_series_timestamp.test",
           "sql": "SELECT generate_series(timestamp '2020-01-01', timestamp '2020-06-01', NULL);"
+        },
+        {
+          "file": "generate_series_timestamp.test",
+          "sql": "SELECT generate_series(timestamp '2020-01-01', timestamp '2020-06-01', interval '3' month - interval '3' day);"
         },
         {
           "file": "generate_series_timestamp.test",
@@ -76,22 +115,6 @@
         {
           "file": "generate_series_timestamp.test",
           "sql": "SELECT range('-infinity'::TIMESTAMP, '290309-12-22 (BC) 00:00:00'::TIMESTAMP, INTERVAL '1 DAY');"
-        },
-        {
-          "file": "interval_ten_digit_hours.test",
-          "sql": "SELECT i::VARCHAR, i::VARCHAR::INTERVAL = i FROM (SELECT to_microseconds(3600000000 * 1000000000) AS i)"
-        },
-        {
-          "file": "interval_ten_digit_hours.test",
-          "sql": "SELECT i::VARCHAR, i::VARCHAR::INTERVAL = i FROM (SELECT to_microseconds(9223372036854775807) AS i)"
-        },
-        {
-          "file": "interval_ten_digit_hours.test",
-          "sql": "SELECT '-1000000000:00:00'::INTERVAL = -to_microseconds(3600000000 * 1000000000)"
-        },
-        {
-          "file": "interval_ten_digit_hours.test",
-          "sql": "SELECT i::VARCHAR, i::VARCHAR::INTERVAL = i FROM (SELECT to_microseconds(-9223372036854775807 - 1) AS i)"
         },
         {
           "file": "list_functions_constant_child.test",
@@ -162,6 +185,10 @@
           "sql": "SELECT id, hex(nfc_normalize(s)) FROM hangul ORDER BY id"
         },
         {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT typeof(list_extract(NULL::INT[], 1)), typeof(array_extract(NULL::DATE[3], 1)), typeof(list_aggr(NULL::INT[], 'sum')), typeof(struct_insert(NULL::STRUCT(x INT), a := 'a'))"
+        },
+        {
           "file": "reference_only_output.test",
           "sql": "WITH p AS MATERIALIZED (     SELECT s, r, i AS j, l, i AS duplicate FROM projection_input WHERE i % 2 = 1 ) SELECT count(*), sum(j), count(s), bool_and(j = duplicate),        bool_and(l[1] = j AND l[2] IS NULL AND l[3] = j + 1),        bool_and(r.x = j AND r.y = j::VARCHAR AND (s IS NOT DISTINCT FROM            CASE WHEN j % 7 = 0 THEN NULL ELSE 'long value carried through a projection ' || j::VARCHAR END)) FROM p"
         },
@@ -172,26 +199,6 @@
         {
           "file": "setseed_pinned_values.test",
           "sql": "SELECT setseed(0.42)"
-        },
-        {
-          "file": "test_bitstring_agg_small_types.test",
-          "sql": "SELECT bit_count(bitstring_agg(v)), bit_length(bitstring_agg(v)) FROM bt;"
-        },
-        {
-          "file": "test_bitstring_agg_small_types.test",
-          "sql": "SELECT bit_count(bitstring_agg(v)), bit_length(bitstring_agg(v)) FROM bs;"
-        },
-        {
-          "file": "test_bitstring_agg_small_types.test",
-          "sql": "SELECT bit_count(bitstring_agg(v)), bit_length(bitstring_agg(v)) FROM bt2;"
-        },
-        {
-          "file": "test_bitstring_agg_small_types.test",
-          "sql": "SELECT bit_length(bitstring_agg(v, (-128)::TINYINT, 127::TINYINT)) FROM bt;"
-        },
-        {
-          "file": "test_bitstring_agg_small_types.test",
-          "sql": "SELECT bitstring_agg(v) FROM bb;"
         },
         {
           "file": "test_geomean.test",
@@ -771,7 +778,7 @@
     },
     {
       "feature": "parse: expected )",
-      "casesUnlocked": 39,
+      "casesUnlocked": 36,
       "files": [
         "avg_interval_large_count.test",
         "hash_comparison_keys.test",
@@ -781,7 +788,6 @@
         "regex_replace.test",
         "string_to_struct_cast.test",
         "test_columns_replace_using.test",
-        "test_decimal_aggregate_named_argument.test",
         "test_lambda_with_struct_aliases.test",
         "test_resolve_types.test",
         "type_constructors.test",
@@ -896,18 +902,6 @@
         {
           "file": "test_columns_replace_using.test",
           "sql": "SELECT * EXCLUDE (i1.i, i2.i) FROM integers i1 JOIN integers i2 USING (i)"
-        },
-        {
-          "file": "test_decimal_aggregate_named_argument.test",
-          "sql": "SELECT avg(x := 1), avg(x := i), sum(arg := 1) FROM range(3) t(i)"
-        },
-        {
-          "file": "test_decimal_aggregate_named_argument.test",
-          "sql": "SELECT avg(x := 1::TINYINT), avg(x := 1::UBIGINT), sum(arg := i::HUGEINT) FROM range(3) t(i)"
-        },
-        {
-          "file": "test_decimal_aggregate_named_argument.test",
-          "sql": "SELECT avg(x := 1.5::DECIMAL(4,1)), sum(arg := 2.5), avg(i), sum(i) FROM range(3) t(i)"
         },
         {
           "file": "test_lambda_with_struct_aliases.test",
@@ -1167,6 +1161,114 @@
       ]
     },
     {
+      "feature": "JOIN",
+      "casesUnlocked": 22,
+      "files": [
+        "hash_comparison_keys.test",
+        "limit_full_outer_join.test",
+        "nested_comparison_validity.test",
+        "regex_replace.test",
+        "table_overflow.test",
+        "test_bignum_from_double_rounding.test",
+        "test_columns_replace_using.test",
+        "test_decimal_2411.test",
+        "test_interval_comparison.test",
+        "test_table_star.test",
+        "top_n_issue_21623.test",
+        "transitive_filter_bounds.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM vals a JOIN vals b ON hash(a.v) = hash(b.v) WHERE a.v <> b.v"
+        },
+        {
+          "file": "limit_full_outer_join.test",
+          "sql": "SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k ORDER BY ALL LIMIT 2"
+        },
+        {
+          "file": "limit_full_outer_join.test",
+          "sql": "SELECT COUNT(*) FROM (SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k LIMIT 2) tbl"
+        },
+        {
+          "file": "nested_comparison_validity.test",
+          "sql": "SELECT p.id,q.id,p.x=q.y FROM nested_pairs p JOIN nested_pairs q ON p.id=q.id AND p.x=q.y ORDER BY p.id;"
+        },
+        {
+          "file": "nested_comparison_validity.test",
+          "sql": "SELECT p.id,q.id,p.x<>q.y FROM nested_pairs p JOIN nested_pairs q ON p.id=q.id AND p.x<>q.y ORDER BY p.id;"
+        },
+        {
+          "file": "regex_replace.test",
+          "sql": "SELECT COUNT(*) FROM (SELECT 'x x') t1(a) JOIN (SELECT regexp_replace('hello world', '.*', 'x', 'ng')) t2(a) USING (a)"
+        },
+        {
+          "file": "table_overflow.test",
+          "sql": "SELECT i + j from smallints si_left LEFT JOIN smallints2 si_right ON (i = j);"
+        },
+        {
+          "file": "table_overflow.test",
+          "sql": "SELECT i + j from smallints LEFT JOIN smallints2  ON (i = j);"
+        },
+        {
+          "file": "test_bignum_from_double_rounding.test",
+          "sql": "SELECT d.x::BIGNUM, b.x, d.x::HUGEINT FROM d POSITIONAL JOIN b"
+        },
+        {
+          "file": "test_columns_replace_using.test",
+          "sql": "SELECT * FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)"
+        },
+        {
+          "file": "test_decimal_2411.test",
+          "sql": "select count(*) from decimals inner join decimals2 on (decimals.i = decimals2.i)"
+        },
+        {
+          "file": "test_interval_comparison.test",
+          "sql": "SELECT * FROM issue14384 INNER JOIN (  SELECT INTERVAL 1000 DAY AS col0  FROM issue14384) AS sub0  ON (issue14384.i < sub0.col0) ORDER BY ALL;"
+        },
+        {
+          "file": "test_interval_comparison.test",
+          "sql": "SELECT * FROM issue14384 INNER  JOIN  (  SELECT  INTERVAL 1000 DAY AS col0 FROM issue14384) AS sub0  ON (issue14384.i < sub0.col0) WHERE (NOT (issue14384.i != issue14384.i)) ORDER BY ALL;"
+        },
+        {
+          "file": "test_table_star.test",
+          "sql": "select t1.i, t1.j as a, t2.j as b from r4 t1 inner join r4 t2 using(i,j) ORDER BY a"
+        },
+        {
+          "file": "test_table_star.test",
+          "sql": "select t1.i, t1.j as a, t2.j as b from r4 t1 inner join r4 t2 on t1.i=t2.i and t1.j=t2.j ORDER BY a"
+        },
+        {
+          "file": "test_table_star.test",
+          "sql": "select t1.*, t2.j b from r4 t1 inner join r4 t2 using(i,j) ORDER BY t1.j"
+        },
+        {
+          "file": "test_table_star.test",
+          "sql": "select t1.*, t2.j b from r4 t1 inner join r4 t2 on t1.i=t2.i and t1.j=t2.j ORDER BY t1.j"
+        },
+        {
+          "file": "top_n_issue_21623.test",
+          "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
+        },
+        {
+          "file": "transitive_filter_bounds.test",
+          "sql": "SELECT i,j FROM lhs LEFT JOIN rhs ON j >= i WHERE i >= 1;"
+        },
+        {
+          "file": "transitive_filter_bounds.test",
+          "sql": "SELECT i,j FROM rhs RIGHT JOIN lhs ON j >= i WHERE i >= 1;"
+        }
+      ]
+    },
+    {
       "feature": "aggregate statistics: kurtosis/skewness",
       "casesUnlocked": 21,
       "files": [
@@ -1257,201 +1359,6 @@
         {
           "file": "test_skewness.test",
           "sql": "SELECT skewness(x) FROM (VALUES (1000000.0), (1000000.0), (1000000.001)) t(x)"
-        }
-      ]
-    },
-    {
-      "feature": "named arguments",
-      "casesUnlocked": 21,
-      "files": [
-        "null_constant_return_type.test",
-        "recursive_unnest.test",
-        "test_top_n_nested_struct.test",
-        "try_cast_union_impossible.test"
-      ],
-      "cases": [
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(list_extract(NULL::INT[], 1)), typeof(array_extract(NULL::DATE[3], 1)), typeof(list_aggr(NULL::INT[], 'sum')), typeof(struct_insert(NULL::STRUCT(x INT), a := 'a'))"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([[1, 2, 3]], recursive := true)"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([[[[[1, 2], [3, 4]], [[5]]], [[[]]]]], recursive := true)"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([[[[[1, 2], [3, 4]], [[5]]], [[[]]]]], RECURSIVE := true)"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([[[[[1, 2], [3, 4]], [[5]]], [[[]]]]], max_depth := 1)"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([[[[[1, 2], [3, 4]], [[5]]], [[[]]]]], max_depth := 2)"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([[[[[1, 2], [3, 4]], [[5]]], [[[]]]]], max_depth := 3)"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([[[[[1, 2], [3, 4]], [[5]]], [[[]]]]], max_depth := 4)"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([[[[[1, 2], [3, 4]], [[5]]], [[[]]]]], max_depth := 5)"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([[1, 2, 3], [4, 5]], recursive := true) AS a, UNNEST([1, 2, 3]) AS b ORDER BY a NULLS LAST"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([[1, 2, 3], [4, 5]], recursive := true) AS a, UNNEST([1, 2, 3]) AS b ORDER BY a NULLS LAST"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([1, 2, 3], recursive := 'hello');"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([1, 2, 3], rec := true);"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([1, 2, 3], recursive := true, recursive := true);"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([1, 2, 3], max_depth := 9999, recursive := true);"
-        },
-        {
-          "file": "recursive_unnest.test",
-          "sql": "SELECT UNNEST([1, 2, 3], max_depth := 0);"
-        },
-        {
-          "file": "test_top_n_nested_struct.test",
-          "sql": "select unnest(a, recursive:=true) from nested_struct limit 1"
-        },
-        {
-          "file": "test_top_n_nested_struct.test",
-          "sql": "SELECT unnest(a, recursive := true) FROM nested_struct ORDER BY a.b.c LIMIT 1"
-        },
-        {
-          "file": "test_top_n_nested_struct.test",
-          "sql": "SELECT unnest(a, recursive := true) FROM nested_struct ORDER BY a.b.c DESC LIMIT 1"
-        },
-        {
-          "file": "try_cast_union_impossible.test",
-          "sql": "SELECT TRY(CAST(union_value(a:=1) AS UNION(b INT)));"
-        },
-        {
-          "file": "try_cast_union_impossible.test",
-          "sql": "SELECT CAST(union_value(a:=1) AS UNION(b INT));"
-        }
-      ]
-    },
-    {
-      "feature": "JOIN",
-      "casesUnlocked": 20,
-      "files": [
-        "hash_comparison_keys.test",
-        "limit_full_outer_join.test",
-        "nested_comparison_validity.test",
-        "regex_replace.test",
-        "table_overflow.test",
-        "test_bignum_from_double_rounding.test",
-        "test_columns_replace_using.test",
-        "test_decimal_2411.test",
-        "test_table_star.test",
-        "top_n_issue_21623.test",
-        "transitive_filter_bounds.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(*) FROM vals a JOIN vals b ON hash(a.v) = hash(b.v) WHERE a.v <> b.v"
-        },
-        {
-          "file": "limit_full_outer_join.test",
-          "sql": "SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k ORDER BY ALL LIMIT 2"
-        },
-        {
-          "file": "limit_full_outer_join.test",
-          "sql": "SELECT COUNT(*) FROM (SELECT i, j, k, l FROM integers FULL OUTER JOIN integers2 ON integers.i=integers2.k LIMIT 2) tbl"
-        },
-        {
-          "file": "nested_comparison_validity.test",
-          "sql": "SELECT p.id,q.id,p.x=q.y FROM nested_pairs p JOIN nested_pairs q ON p.id=q.id AND p.x=q.y ORDER BY p.id;"
-        },
-        {
-          "file": "nested_comparison_validity.test",
-          "sql": "SELECT p.id,q.id,p.x<>q.y FROM nested_pairs p JOIN nested_pairs q ON p.id=q.id AND p.x<>q.y ORDER BY p.id;"
-        },
-        {
-          "file": "regex_replace.test",
-          "sql": "SELECT COUNT(*) FROM (SELECT 'x x') t1(a) JOIN (SELECT regexp_replace('hello world', '.*', 'x', 'ng')) t2(a) USING (a)"
-        },
-        {
-          "file": "table_overflow.test",
-          "sql": "SELECT i + j from smallints si_left LEFT JOIN smallints2 si_right ON (i = j);"
-        },
-        {
-          "file": "table_overflow.test",
-          "sql": "SELECT i + j from smallints LEFT JOIN smallints2  ON (i = j);"
-        },
-        {
-          "file": "test_bignum_from_double_rounding.test",
-          "sql": "SELECT d.x::BIGNUM, b.x, d.x::HUGEINT FROM d POSITIONAL JOIN b"
-        },
-        {
-          "file": "test_columns_replace_using.test",
-          "sql": "SELECT * FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)"
-        },
-        {
-          "file": "test_decimal_2411.test",
-          "sql": "select count(*) from decimals inner join decimals2 on (decimals.i = decimals2.i)"
-        },
-        {
-          "file": "test_table_star.test",
-          "sql": "select t1.i, t1.j as a, t2.j as b from r4 t1 inner join r4 t2 using(i,j) ORDER BY a"
-        },
-        {
-          "file": "test_table_star.test",
-          "sql": "select t1.i, t1.j as a, t2.j as b from r4 t1 inner join r4 t2 on t1.i=t2.i and t1.j=t2.j ORDER BY a"
-        },
-        {
-          "file": "test_table_star.test",
-          "sql": "select t1.*, t2.j b from r4 t1 inner join r4 t2 using(i,j) ORDER BY t1.j"
-        },
-        {
-          "file": "test_table_star.test",
-          "sql": "select t1.*, t2.j b from r4 t1 inner join r4 t2 on t1.i=t2.i and t1.j=t2.j ORDER BY t1.j"
-        },
-        {
-          "file": "top_n_issue_21623.test",
-          "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
-        },
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT i,j FROM lhs LEFT JOIN rhs ON j >= i WHERE i >= 1;"
-        },
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT i,j FROM rhs RIGHT JOIN lhs ON j >= i WHERE i >= 1;"
         }
       ]
     },
@@ -1863,77 +1770,6 @@
         {
           "file": "test_last_noninlined.test",
           "sql": "SELECT a, LAST(b) FROM tbl GROUP BY a ORDER BY a"
-        }
-      ]
-    },
-    {
-      "feature": "INTERVAL arithmetic and comparison",
-      "casesUnlocked": 15,
-      "files": [
-        "test_interval_comparison.test",
-        "test_interval_negation_overflow.test",
-        "test_interval_no_normalize_dedup.test"
-      ],
-      "cases": [
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "select interval '28 days 432000 seconds' = interval '1 month 3 days';"
-        },
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "select interval '1 month' - interval '4 days' = interval '26 days';"
-        },
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "select interval '26 days' < (interval '1 month' - interval '4 days');"
-        },
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "select interval '1 day' - interval '1 hour' = interval '23 hours';"
-        },
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "select interval '2 months' - interval '40 days' = interval '20 days';"
-        },
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "select interval '-1 month' + interval '4 days' = interval '-26 days';"
-        },
-        {
-          "file": "test_interval_negation_overflow.test",
-          "sql": "SELECT TIME '12:00:00' - INTERVAL '1 hour';"
-        },
-        {
-          "file": "test_interval_no_normalize_dedup.test",
-          "sql": "SELECT d + INTERVAL 30 DAY AS plus_30_days, d + INTERVAL 1 MONTH AS plus_1_month FROM t;"
-        },
-        {
-          "file": "test_interval_no_normalize_dedup.test",
-          "sql": "SELECT d + INTERVAL 1 MONTH AS plus_1_month, d + INTERVAL 30 DAY AS plus_30_days FROM t;"
-        },
-        {
-          "file": "test_interval_no_normalize_dedup.test",
-          "sql": "SELECT max(d + INTERVAL 30 DAY) AS plus_30_days, max(d + INTERVAL 1 MONTH) AS plus_1_month FROM t;"
-        },
-        {
-          "file": "test_interval_no_normalize_dedup.test",
-          "sql": "SELECT max(d + INTERVAL 1 MONTH) AS plus_1_month, max(d + INTERVAL 30 DAY) AS plus_30_days FROM t;"
-        },
-        {
-          "file": "test_interval_no_normalize_dedup.test",
-          "sql": "SELECT d + INTERVAL 360 DAY AS plus_360_days, d + INTERVAL 1 YEAR AS plus_1_year FROM t;"
-        },
-        {
-          "file": "test_interval_no_normalize_dedup.test",
-          "sql": "SELECT d + INTERVAL 1 DAY AS plus_1_day, d + INTERVAL 24 HOUR AS plus_24_hours FROM t;"
-        },
-        {
-          "file": "test_interval_no_normalize_dedup.test",
-          "sql": "SELECT d + INTERVAL 30 DAY AS a, d + INTERVAL 30 DAY AS b FROM t;"
-        },
-        {
-          "file": "test_interval_no_normalize_dedup.test",
-          "sql": "SELECT 11 WHERE INTERVAL 30 DAY = INTERVAL '1 month';"
         }
       ]
     },
@@ -2558,51 +2394,6 @@
       ]
     },
     {
-      "feature": "parse: expected (",
-      "casesUnlocked": 8,
-      "files": [
-        "regex_extract_all.test",
-        "test_instr.test",
-        "test_instr_utf8.test",
-        "test_interval_comparison.test",
-        "test_try_cast.test"
-      ],
-      "cases": [
-        {
-          "file": "regex_extract_all.test",
-          "sql": "WITH t(pattern) AS (     VALUES   (NULL),   ('(a)'),   ('(a)(a)(a)'),   ('()'),   ('(a)(a)'),   (NULL),   ('(a)'),   ('(a)(b)?(a)'),   ('(a)(a)(a)(a)(a)(a)(a)'),   (NULL), ) select regexp_extract_all('aaaaaaaa', pattern) from t;"
-        },
-        {
-          "file": "test_instr.test",
-          "sql": "SELECT position('h' in s) FROM strings"
-        },
-        {
-          "file": "test_instr.test",
-          "sql": "SELECT position('he' in s) FROM strings"
-        },
-        {
-          "file": "test_instr_utf8.test",
-          "sql": "SELECT POSITION('á' in s) FROM strings"
-        },
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "INSERT INTO issue14384(i) VALUES  ('2 years 3 months'),  ('-1734799452 DAYS'),  ('2 DAYS'),  ('13 days'),  ('1 month'),  ('3 days'), ;"
-        },
-        {
-          "file": "test_try_cast.test",
-          "sql": "SELECT try_cast FROM try_cast;"
-        },
-        {
-          "file": "test_try_cast.test",
-          "sql": "SELECT try_cast(try_cast as bigint) FROM try_cast;"
-        },
-        {
-          "file": "test_try_cast.test",
-          "sql": "SELECT try_cast(try_cast(try_cast as integer) as integer) FROM try_cast;"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: trunc over a floating value",
       "casesUnlocked": 8,
       "files": [
@@ -2641,50 +2432,6 @@
         {
           "file": "test_trunc_precision.test",
           "sql": "select  trunc('NAN'::FLOAT, -1),  trunc('infinity'::FLOAT, -1),  trunc('-infinity'::FLOAT, -1) ;"
-        }
-      ]
-    },
-    {
-      "feature": "type: BIT",
-      "casesUnlocked": 8,
-      "files": [
-        "test_bit_and.test",
-        "test_bit_or.test",
-        "test_bit_xor.test",
-        "try_cast_blob_to_bit.test"
-      ],
-      "cases": [
-        {
-          "file": "test_bit_and.test",
-          "sql": "CREATE TABLE bits(b BIT);"
-        },
-        {
-          "file": "test_bit_or.test",
-          "sql": "CREATE TABLE bits(b BIT);"
-        },
-        {
-          "file": "test_bit_xor.test",
-          "sql": "CREATE TABLE bits(b BIT);"
-        },
-        {
-          "file": "try_cast_blob_to_bit.test",
-          "sql": "SELECT TRY_CAST(''::BLOB AS BIT);"
-        },
-        {
-          "file": "try_cast_blob_to_bit.test",
-          "sql": "SELECT TRY_CAST([''::BLOB] AS BIT[]);"
-        },
-        {
-          "file": "try_cast_blob_to_bit.test",
-          "sql": "SELECT TRY_CAST(b AS BIT) IS NULL FROM t ORDER BY 1;"
-        },
-        {
-          "file": "try_cast_blob_to_bit.test",
-          "sql": "SELECT '\\x41'::BLOB::BIT;"
-        },
-        {
-          "file": "try_cast_blob_to_bit.test",
-          "sql": "SELECT ''::BLOB::BIT;"
         }
       ]
     },
@@ -2843,43 +2590,6 @@
       ]
     },
     {
-      "feature": "parse: malformed interval literal '3'",
-      "casesUnlocked": 7,
-      "files": [
-        "generate_series_timestamp.test"
-      ],
-      "cases": [
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(timestamp '2020-01-01', timestamp '2020-07-01', interval '3' month);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT range(timestamp '2020-01-01', timestamp '2020-07-01', interval '3' month);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(timestamp '2020-06-01', timestamp '2020-01-01', -interval '3' month);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(timestamp '2020-06-01', timestamp '2020-01-01', interval '3' month);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(timestamp '2020-01-01', timestamp '2020-06-01', -interval '3' month);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(NULL, timestamp '2020-06-01', -interval '3' month);"
-        },
-        {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(timestamp '2020-01-01', NULL, -interval '3' month);"
-        }
-      ]
-    },
-    {
       "feature": "AVG over TIMESTAMP",
       "casesUnlocked": 6,
       "files": [
@@ -2909,6 +2619,41 @@
         {
           "file": "test_avg_timestamp_infinity.test",
           "sql": "SELECT avg('infinity'::TIMESTAMP), avg(TIMESTAMP '2000-01-01') FROM range(3000);"
+        }
+      ]
+    },
+    {
+      "feature": "parse: expected (",
+      "casesUnlocked": 6,
+      "files": [
+        "test_instr.test",
+        "test_instr_utf8.test",
+        "test_try_cast.test"
+      ],
+      "cases": [
+        {
+          "file": "test_instr.test",
+          "sql": "SELECT position('h' in s) FROM strings"
+        },
+        {
+          "file": "test_instr.test",
+          "sql": "SELECT position('he' in s) FROM strings"
+        },
+        {
+          "file": "test_instr_utf8.test",
+          "sql": "SELECT POSITION('á' in s) FROM strings"
+        },
+        {
+          "file": "test_try_cast.test",
+          "sql": "SELECT try_cast FROM try_cast;"
+        },
+        {
+          "file": "test_try_cast.test",
+          "sql": "SELECT try_cast(try_cast as bigint) FROM try_cast;"
+        },
+        {
+          "file": "test_try_cast.test",
+          "sql": "SELECT try_cast(try_cast(try_cast as integer) as integer) FROM try_cast;"
         }
       ]
     },
@@ -2945,6 +2690,43 @@
         {
           "file": "test_simple_filter.test",
           "sql": "SELECT  SUM(pay) FILTER (gender = 'male'),  SUM(pay),  SUM(pay) FILTER (gender = 'female') FROM issue3105;"
+        }
+      ]
+    },
+    {
+      "feature": "statement: UPDATE",
+      "casesUnlocked": 6,
+      "files": [
+        "list_select_empty_child.test",
+        "list_update_with_many_matches.test",
+        "test_insert.test",
+        "test_interval_ops.test",
+        "test_row_id.test"
+      ],
+      "cases": [
+        {
+          "file": "list_select_empty_child.test",
+          "sql": "UPDATE w SET c2 = list_select(list_distinct(c2), [1, 1]);"
+        },
+        {
+          "file": "list_update_with_many_matches.test",
+          "sql": "update lists set i=[5,6,7] from lists l2 where lists.id=1;"
+        },
+        {
+          "file": "test_insert.test",
+          "sql": "UPDATE i2 SET i=NULL"
+        },
+        {
+          "file": "test_interval_ops.test",
+          "sql": "UPDATE interval SET t=INTERVAL '1' MONTH WHERE t=INTERVAL '20' DAY;"
+        },
+        {
+          "file": "test_row_id.test",
+          "sql": "UPDATE a SET rowid=5"
+        },
+        {
+          "file": "test_row_id.test",
+          "sql": "UPDATE b SET rowid=5"
         }
       ]
     },
@@ -3040,32 +2822,32 @@
       ]
     },
     {
-      "feature": "parse: malformed interval literal '1'",
+      "feature": "parse: unknown type name 'UNION'",
       "casesUnlocked": 5,
       "files": [
-        "generate_series_timestamp.test",
-        "test_interval_comparison.test"
+        "null_constant_return_type.test",
+        "try_cast_union_impossible.test"
       ],
       "cases": [
         {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT generate_series(timestamp '2020-01-01', timestamp '2020-01-01', interval '1' day);"
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))"
         },
         {
-          "file": "generate_series_timestamp.test",
-          "sql": "SELECT range(timestamp '2020-01-01', timestamp '2020-01-01', interval '1' day);"
+          "file": "try_cast_union_impossible.test",
+          "sql": "SELECT TRY_CAST(u AS UNION(b INT)) FROM (SELECT union_value(a:=1) u);"
         },
         {
-          "file": "test_interval_comparison.test",
-          "sql": "SELECT INTERVAL '1' HOUR < INTERVAL '1' DAY"
+          "file": "try_cast_union_impossible.test",
+          "sql": "SELECT TRY_CAST(1 AS UNION(b VARCHAR));"
         },
         {
-          "file": "test_interval_comparison.test",
-          "sql": "SELECT INTERVAL '1' HOUR = INTERVAL '1' HOUR"
+          "file": "try_cast_union_impossible.test",
+          "sql": "SELECT TRY(CAST(union_value(a:=1) AS UNION(b INT)));"
         },
         {
-          "file": "test_interval_comparison.test",
-          "sql": "SELECT INTERVAL '1' YEAR = INTERVAL '12' MONTH"
+          "file": "try_cast_union_impossible.test",
+          "sql": "SELECT TRY_CAST(NULL::INT AS UNION(b VARCHAR));"
         }
       ]
     },
@@ -3095,38 +2877,6 @@
         {
           "file": "test_nextafter.test",
           "sql": "select nextafter(nextafter(99.0::DOUBLE, 100.0::DOUBLE),0::DOUBLE)  = 99"
-        }
-      ]
-    },
-    {
-      "feature": "statement: UPDATE",
-      "casesUnlocked": 5,
-      "files": [
-        "list_select_empty_child.test",
-        "list_update_with_many_matches.test",
-        "test_insert.test",
-        "test_row_id.test"
-      ],
-      "cases": [
-        {
-          "file": "list_select_empty_child.test",
-          "sql": "UPDATE w SET c2 = list_select(list_distinct(c2), [1, 1]);"
-        },
-        {
-          "file": "list_update_with_many_matches.test",
-          "sql": "update lists set i=[5,6,7] from lists l2 where lists.id=1;"
-        },
-        {
-          "file": "test_insert.test",
-          "sql": "UPDATE i2 SET i=NULL"
-        },
-        {
-          "file": "test_row_id.test",
-          "sql": "UPDATE a SET rowid=5"
-        },
-        {
-          "file": "test_row_id.test",
-          "sql": "UPDATE b SET rowid=5"
         }
       ]
     },
@@ -3210,57 +2960,6 @@
         {
           "file": "test_insert_ignored_syntax.test",
           "sql": "INSERT INTO strings OVERRIDING SYSTEM VALUE VALUES (1);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: malformed interval literal '30'",
-      "casesUnlocked": 4,
-      "files": [
-        "test_interval_comparison.test"
-      ],
-      "cases": [
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "SELECT INTERVAL '30' DAY > INTERVAL '1' MONTH"
-        },
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "SELECT INTERVAL '30' DAY = INTERVAL '1' MONTH"
-        },
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "SELECT INTERVAL '30' DAY >= INTERVAL '1' MONTH"
-        },
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "SELECT INTERVAL '30' HOUR <= INTERVAL '1' DAY"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'UNION'",
-      "casesUnlocked": 4,
-      "files": [
-        "null_constant_return_type.test",
-        "try_cast_union_impossible.test"
-      ],
-      "cases": [
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))"
-        },
-        {
-          "file": "try_cast_union_impossible.test",
-          "sql": "SELECT TRY_CAST(u AS UNION(b INT)) FROM (SELECT union_value(a:=1) u);"
-        },
-        {
-          "file": "try_cast_union_impossible.test",
-          "sql": "SELECT TRY_CAST(1 AS UNION(b VARCHAR));"
-        },
-        {
-          "file": "try_cast_union_impossible.test",
-          "sql": "SELECT TRY_CAST(NULL::INT AS UNION(b VARCHAR));"
         }
       ]
     },
@@ -3406,6 +3105,27 @@
       ]
     },
     {
+      "feature": "unnest over STRUCT(b STRUCT(c INTEGER, d INTEGER), c STRUCT(e INTEGER, f INTEGER))",
+      "casesUnlocked": 3,
+      "files": [
+        "test_top_n_nested_struct.test"
+      ],
+      "cases": [
+        {
+          "file": "test_top_n_nested_struct.test",
+          "sql": "select unnest(a, recursive:=true) from nested_struct limit 1"
+        },
+        {
+          "file": "test_top_n_nested_struct.test",
+          "sql": "SELECT unnest(a, recursive := true) FROM nested_struct ORDER BY a.b.c LIMIT 1"
+        },
+        {
+          "file": "test_top_n_nested_struct.test",
+          "sql": "SELECT unnest(a, recursive := true) FROM nested_struct ORDER BY a.b.c DESC LIMIT 1"
+        }
+      ]
+    },
+    {
       "feature": "array_length of a list dimension other than 1",
       "casesUnlocked": 2,
       "files": [
@@ -3490,24 +3210,6 @@
         {
           "file": "test_uhugeint_ops.test",
           "sql": "CREATE TABLE uhugeints2(h UHUGEINT); INSERT INTO uhugeints2 VALUES (42::UHUGEINT);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: malformed interval literal '-2147483648 months -2147483648 days -9223372036854775807 microseconds'",
-      "casesUnlocked": 2,
-      "files": [
-        "list_contains_variant.test",
-        "test_interval_comparison.test"
-      ],
-      "cases": [
-        {
-          "file": "list_contains_variant.test",
-          "sql": "SELECT count(*) FROM (VALUES  (INTERVAL '-2147483648 months -2147483648 days -9223372036854775807 microseconds', INTERVAL '-2147483648 months -2147483648 days -9223372036854775806 microseconds'),  (INTERVAL '2147483647 months 2147483647 days 9223372036854775806 microseconds', INTERVAL '2147483647 months 2147483647 days 9223372036854775807 microseconds'),  (INTERVAL '1 month', INTERVAL '30 days'),  (INTERVAL '1 month', INTERVAL '31 days') ) t(a, b) WHERE list_contains([a], b) IS DISTINCT FROM (a = b)"
-        },
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "select normalized_interval(interval '-2147483648 months -2147483648 days -9223372036854775807 microseconds');"
         }
       ]
     },
@@ -3977,71 +3679,6 @@
         {
           "file": "test_ordered_aggregates.test",
           "sql": "SELECT \"dest\", mode() WITHIN GROUP (ORDER BY \"arr_delay\") AS \"median_delay\" FROM \"flights\" GROUP BY \"dest\""
-        }
-      ]
-    },
-    {
-      "feature": "parse: malformed interval literal '-9223372036854775807 microseconds -1 microseconds -00:00:00'",
-      "casesUnlocked": 1,
-      "files": [
-        "interval_colon_time_overflow.test"
-      ],
-      "cases": [
-        {
-          "file": "interval_colon_time_overflow.test",
-          "sql": "SELECT INTERVAL '-9223372036854775807 microseconds -1 microseconds -00:00:00';"
-        }
-      ]
-    },
-    {
-      "feature": "parse: malformed interval literal '0 months 30 days 00:00:00.000000'",
-      "casesUnlocked": 1,
-      "files": [
-        "test_interval_no_normalize_dedup.test"
-      ],
-      "cases": [
-        {
-          "file": "test_interval_no_normalize_dedup.test",
-          "sql": "SELECT d + INTERVAL 30 DAY AS a, d + INTERVAL '0 months 30 days 00:00:00.000000' AS b FROM t;"
-        }
-      ]
-    },
-    {
-      "feature": "parse: malformed interval literal '20'",
-      "casesUnlocked": 1,
-      "files": [
-        "test_interval_ops.test"
-      ],
-      "cases": [
-        {
-          "file": "test_interval_ops.test",
-          "sql": "INSERT INTO interval VALUES (INTERVAL '20' DAY), (INTERVAL '1' YEAR), (INTERVAL '1' MONTH);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: malformed interval literal '2147483647 months 2147483647 days 9223372036854775807 microseconds'",
-      "casesUnlocked": 1,
-      "files": [
-        "test_interval_comparison.test"
-      ],
-      "cases": [
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "select normalized_interval(interval '2147483647 months 2147483647 days 9223372036854775807 microseconds');"
-        }
-      ]
-    },
-    {
-      "feature": "parse: malformed interval literal '31'",
-      "casesUnlocked": 1,
-      "files": [
-        "test_interval_comparison.test"
-      ],
-      "cases": [
-        {
-          "file": "test_interval_comparison.test",
-          "sql": "SELECT INTERVAL '31' DAY > INTERVAL '1' MONTH"
         }
       ]
     },

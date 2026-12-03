@@ -74,6 +74,7 @@ fn aggregate_sql_name(func : AggFunc) -> String {
     AggFunc::ArgMinNullsLastN(_) => "arg_min_nulls_last(v, k, n)"
     AggFunc::ApproxTopK => "approx_top_k"
     AggFunc::List => "list"
+    AggFunc::BitstringAgg => "bitstring_agg"
     AggFunc::StddevSamp => "stddev_samp"
     AggFunc::BitwiseAnd => "bit_and"
     AggFunc::BitwiseOr => "bit_or"
@@ -104,7 +105,14 @@ fn contains_window(expr : Expr) -> Bool {
     IsNull(expr~, ..) => contains_window(expr)
     IsDistinct(expr~, other~, ..) =>
       contains_window(expr) || contains_window(other)
-    Call(args~, ..) => args.iter().any(fn(a) { contains_window(a) })
+    Call(args~, named~, ..) =>
+      args.iter().any(fn(a) { contains_window(a) }) ||
+      named
+      .iter()
+      .any(fn(entry) {
+        let (_, value) = entry
+        contains_window(value)
+      })
     Case(conditions~, results~, else_~) => {
       let in_else = match else_ {
         Some(value) => contains_window(value)
@@ -123,7 +131,7 @@ fn contains_window(expr : Expr) -> Bool {
         contains_window(value)
       })
     FieldAccess(expr~, ..) => contains_window(expr)
-    Unnest(operand~) => contains_window(operand)
+    Unnest(operand~, ..) => contains_window(operand)
     Aggregate(arg~, extra~, order_by~, ..) => {
       let in_arg = match arg {
         Some(inner) => contains_window(inner)
@@ -217,8 +225,15 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
         other=lift_window_expr(other, found),
         negated~,
       )
-    Call(name~, args~) =>
-      Call(name~, args=args.map(fn(a) { lift_window_expr(a, found) }))
+    Call(name~, args~, named~) =>
+      Call(
+        name~,
+        args=args.map(fn(a) { lift_window_expr(a, found) }),
+        named=named.map(fn(entry) {
+          let (field_name, value) = entry
+          (field_name, lift_window_expr(value, found))
+        }),
+      )
     Case(conditions~, results~, else_~) => {
       let lifted_else = match else_ {
         Some(value) => Some(lift_window_expr(value, found))
@@ -241,7 +256,8 @@ fn lift_window_expr(expr : Expr, found : Array[WindowCall]) -> Expr {
       )
     FieldAccess(expr~, field~) =>
       FieldAccess(expr=lift_window_expr(expr, found), field~)
-    Unnest(operand~) => Unnest(operand=lift_window_expr(operand, found))
+    Unnest(operand~, recursive~, max_depth~) =>
+      Unnest(operand=lift_window_expr(operand, found), recursive~, max_depth~)
     Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
       let lifted_arg = match arg {
         Some(inner) => Some(lift_window_expr(inner, found))
@@ -656,6 +672,7 @@ fn check_fill_type(ty : LogicalType, what : String) -> Unit raise EngineError {
     | Varchar
     | Blob
     | Interval
+    | Bit
     | Bignum
     | Uuid
     | Variant
@@ -1735,8 +1752,14 @@ fn expr_contains_aggregate_everywhere(expr : Expr) -> Bool {
     IsDistinct(expr~, other~, ..) =>
       expr_contains_aggregate_everywhere(expr) ||
       expr_contains_aggregate_everywhere(other)
-    Call(args~, ..) =>
-      args.iter().any(fn(value) { expr_contains_aggregate_everywhere(value) })
+    Call(args~, named~, ..) =>
+      args.iter().any(fn(value) { expr_contains_aggregate_everywhere(value) }) ||
+      named
+      .iter()
+      .any(fn(entry) {
+        let (_, value) = entry
+        expr_contains_aggregate_everywhere(value)
+      })
     Case(conditions~, results~, else_~) =>
       conditions
       .iter()
@@ -1757,7 +1780,7 @@ fn expr_contains_aggregate_everywhere(expr : Expr) -> Bool {
         expr_contains_aggregate_everywhere(value)
       })
     FieldAccess(expr~, ..) => expr_contains_aggregate_everywhere(expr)
-    Unnest(operand~) => expr_contains_aggregate_everywhere(operand)
+    Unnest(operand~, ..) => expr_contains_aggregate_everywhere(operand)
     Literal(..) | Column(..) | SequenceCall(..) => false
   }
 }
@@ -1802,8 +1825,14 @@ fn expr_has_column_outside_aggregate(expr : Expr) -> Bool {
     IsDistinct(expr~, other~, ..) =>
       expr_has_column_outside_aggregate(expr) ||
       expr_has_column_outside_aggregate(other)
-    Call(args~, ..) =>
-      args.iter().any(fn(value) { expr_has_column_outside_aggregate(value) })
+    Call(args~, named~, ..) =>
+      args.iter().any(fn(value) { expr_has_column_outside_aggregate(value) }) ||
+      named
+      .iter()
+      .any(fn(entry) {
+        let (_, value) = entry
+        expr_has_column_outside_aggregate(value)
+      })
     Case(conditions~, results~, else_~) =>
       conditions
       .iter()
@@ -1822,7 +1851,7 @@ fn expr_has_column_outside_aggregate(expr : Expr) -> Bool {
         expr_has_column_outside_aggregate(value)
       })
     FieldAccess(expr~, ..) => expr_has_column_outside_aggregate(expr)
-    Unnest(operand~) => expr_has_column_outside_aggregate(operand)
+    Unnest(operand~, ..) => expr_has_column_outside_aggregate(operand)
     Literal(..) | SequenceCall(..) => false
   }
 }
@@ -1977,8 +2006,13 @@ fn collect_grouped_aggregates(expr : Expr, found : Array[Expr]) -> Unit {
       collect_grouped_aggregates(expr, found)
       collect_grouped_aggregates(other, found)
     }
-    Call(args~, ..) =>
+    Call(args~, named~, ..) => {
       args.each(fn(value) { collect_grouped_aggregates(value, found) })
+      named.each(fn(entry) {
+        let (_, value) = entry
+        collect_grouped_aggregates(value, found)
+      })
+    }
     Case(conditions~, results~, else_~) => {
       conditions.each(fn(value) { collect_grouped_aggregates(value, found) })
       results.each(fn(value) { collect_grouped_aggregates(value, found) })
@@ -1995,7 +2029,7 @@ fn collect_grouped_aggregates(expr : Expr, found : Array[Expr]) -> Unit {
         collect_grouped_aggregates(value, found)
       })
     FieldAccess(expr~, ..) => collect_grouped_aggregates(expr, found)
-    Unnest(operand~) => collect_grouped_aggregates(operand, found)
+    Unnest(operand~, ..) => collect_grouped_aggregates(operand, found)
     Window(arg~, filter~, partition_by~, order_by~, offset~, default_value~, ..) => {
       match arg {
         Some(inner) => collect_grouped_aggregates(inner, found)
@@ -2123,8 +2157,15 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
         other=substitute_grouped_expr(other, stage),
         negated~,
       )
-    Call(name~, args~) =>
-      Call(name~, args=args.map(value => substitute_grouped_expr(value, stage)))
+    Call(name~, args~, named~) =>
+      Call(
+        name~,
+        args=args.map(value => substitute_grouped_expr(value, stage)),
+        named=named.map(fn(entry) {
+          let (field_name, value) = entry
+          (field_name, substitute_grouped_expr(value, stage))
+        }),
+      )
     Case(conditions~, results~, else_~) =>
       Case(
         conditions=conditions.map(value => substitute_grouped_expr(value, stage)),
@@ -2147,7 +2188,12 @@ fn substitute_grouped_expr(expr : Expr, stage : GroupedStage) -> Expr {
       )
     FieldAccess(expr~, field~) =>
       FieldAccess(expr=substitute_grouped_expr(expr, stage), field~)
-    Unnest(operand~) => Unnest(operand=substitute_grouped_expr(operand, stage))
+    Unnest(operand~, recursive~, max_depth~) =>
+      Unnest(
+        operand=substitute_grouped_expr(operand, stage),
+        recursive~,
+        max_depth~,
+      )
     Window(
       func~,
       arg~,

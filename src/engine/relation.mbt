@@ -305,6 +305,18 @@ pub fn column_from_scalars(
           }
         }),
       )
+    Bit =>
+      // The BIT payload is its bit text; the logical type is the distinction (see
+      // LogicalType::Bit). Anything but a text payload is stored as the one-bit zero rather than
+      // guessed at, the same contract the other arms keep.
+      ColumnData::Varchar(
+        Array::makei(n, fn(i) {
+          match values[i] {
+            String(s) => s
+            _ => "0"
+          }
+        }),
+      )
     Blob =>
       ColumnData::Blob(
         Array::makei(n, fn(i) {

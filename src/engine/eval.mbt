@@ -27,13 +27,32 @@ pub fn binary_result_type(
         _ => ()
       }
   }
-  // INTERVAL is stored and rendered, but no operator over it is implemented. Returning
-  // `Binder` here would hide a missing feature behind a type error, so the refusal is explicit.
+  // INTERVAL has ADD, SUBTRACT and the six comparisons. Its arithmetic is FIELDWISE (months,
+  // days and microseconds never renormalise into each other), and it combines with DATE,
+  // TIMESTAMP, TIME and TIMETZ, each measured on 2.0.1. Every other operator over an interval has
+  // no overload here; multiplication and division are real DuckDB features, so they are refused
+  // by name rather than reported as a type error.
   if left == Interval || right == Interval {
-    raise EngineError::NotSupported(
-      feature="INTERVAL arithmetic and comparison",
-      detail="intervals are parsed, stored and rendered; operators over them are not implemented",
-    )
+    match op {
+      Eq | NotEq | Lt | LtEq | Gt | GtEq =>
+        return if interval_comparison_operand(left) &&
+          interval_comparison_operand(right) {
+          Boolean
+        } else {
+          raise EngineError::Binder(
+            message="cannot compare " +
+              left.sql_name() +
+              " with " +
+              right.sql_name(),
+          )
+        }
+      Add | Subtract => return interval_arithmetic_result_type(op, left, right)
+      _ =>
+        raise EngineError::NotSupported(
+          feature="INTERVAL arithmetic and comparison",
+          detail="addition, subtraction and comparison over intervals are implemented; multiplication, division and the remaining operators are not",
+        )
+    }
   }
   match op {
     And | Or =>
@@ -316,6 +335,98 @@ fn bignum_arithmetic_type(
 }
 
 ///|
+/// Whether a type can be the non-INTERVAL side of an INTERVAL comparison. A VARCHAR is cast to
+/// INTERVAL first (DuckDB: `INTERVAL '1 day' = '1 day'` is true), and NULL is the ordinary
+/// three-valued comparison.
+fn interval_comparison_operand(type_ : LogicalType) -> Bool {
+  match type_ {
+    Interval | Varchar | Null | Unknown => true
+    _ => false
+  }
+}
+
+///|
+/// Result type of INTERVAL addition and subtraction, for the operand types DuckDB accepts.
+///
+/// `DATE` becomes `TIMESTAMP` (oracle: typeof(DATE '2024-01-01' + INTERVAL 1 DAY) is TIMESTAMP),
+/// while `TIME` and `TIMETZ` keep their type. Only ADD is commutative: `INTERVAL - DATE` is not a
+/// DuckDB operator and stays a binder error.
+fn interval_arithmetic_result_type(
+  op : BinaryOp,
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType raise EngineError {
+  let commutes = op == Add
+  match (left, right) {
+    (Interval, Interval) => Interval
+    (Date, Interval) => Timestamp
+    (Timestamp, Interval) => Timestamp
+    (Time, Interval) => Time
+    (TimeTz, Interval) => TimeTz
+    (Interval, Date) =>
+      if commutes {
+        Timestamp
+      } else {
+        interval_arithmetic_refusal(left, right)
+      }
+    (Interval, Timestamp) =>
+      if commutes {
+        Timestamp
+      } else {
+        interval_arithmetic_refusal(left, right)
+      }
+    (Interval, Time) =>
+      if commutes {
+        Time
+      } else {
+        interval_arithmetic_refusal(left, right)
+      }
+    (Interval, TimeTz) =>
+      if commutes {
+        TimeTz
+      } else {
+        interval_arithmetic_refusal(left, right)
+      }
+    (other, Interval) =>
+      // Other unit-specific temporal types (TIMESTAMP_S/MS/NS, TIMESTAMPTZ) DO support this
+      // operator in DuckDB, so a date-shaped refusal would be wrong; the missing feature is named.
+      if is_temporal_type(other) {
+        raise EngineError::NotSupported(
+          feature="INTERVAL arithmetic with " + other.sql_name(),
+          detail="only DATE, TIMESTAMP, TIME and TIMETZ are implemented for interval arithmetic",
+        )
+      } else {
+        interval_arithmetic_refusal(left, right)
+      }
+    (Interval, other) =>
+      if is_temporal_type(other) {
+        raise EngineError::NotSupported(
+          feature="INTERVAL arithmetic with " + other.sql_name(),
+          detail="only DATE, TIMESTAMP, TIME and TIMETZ are implemented for interval arithmetic",
+        )
+      } else {
+        interval_arithmetic_refusal(left, right)
+      }
+    (_, _) => interval_arithmetic_refusal(left, right)
+  }
+}
+
+///|
+/// The refusal for a pair DuckDB itself rejects with a binder error.
+fn interval_arithmetic_refusal(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType raise EngineError {
+  raise EngineError::Binder(
+    message="No function matches the given name and argument types '(" +
+      left.sql_name() +
+      ", " +
+      right.sql_name() +
+      ")'",
+  )
+}
+
+///|
 /// Result type of a binary operator, with the operand EXPRESSIONS available.
 ///
 /// It exists for one rule: DuckDB binds an untyped integer literal beside an UHUGEINT as
@@ -491,6 +602,15 @@ fn positioned_types_comparable(
 fn comparable_non_list(left : LogicalType, right : LogicalType) -> Bool {
   if left.is_numeric() && right.is_numeric() {
     true
+  } else if left == Bit && right == Bit {
+    // Two BITs compare by their bit text: equality is length plus bits, and order is the
+    // lexicographic 0 < 1 order with a shorter prefix first (both oracle-checked).
+    true
+  } else if (left == Bit && right == Varchar) ||
+    (right == Bit && left == Varchar) {
+    // DuckDB casts the VARCHAR side to BIT (validating its digits); coerce_pair inserts that
+    // cast, so the comparison itself is BIT against BIT.
+    true
   } else if left == Bignum || right == Bignum {
     // BIGNUM compares exactly with another BIGNUM or with any integer type: both sides are exact
     // integers, so the comparison is a BigInt comparison with no floating point in the path. A
@@ -624,6 +744,7 @@ fn eval_unary_scalar(op : UnaryOp, value : Scalar) -> Scalar raise EngineError {
         HugeInt(v) => HugeInt(v.neg())
         Decimal(unscaled, scale) => Decimal(unscaled.neg(), scale)
         Bignum(v) => Bignum(v.neg())
+        Interval(v) => Interval(interval_negate(v))
         Null => Null
         _ =>
           raise EngineError::Binder(message="cannot negate a non-numeric value")
@@ -715,6 +836,47 @@ fn eval_arith_scalar(
   right : Scalar,
   result_type : LogicalType,
 ) -> Scalar raise EngineError {
+  // INTERVAL arithmetic is fieldwise and is the only operator family that reaches here with an
+  // INTERVAL operand: the type rule admits ADD/SUBTRACT and nothing else. The temporal forms
+  // follow DuckDB's field order through `interval_add_to_timestamp`.
+  let sign = if op == Subtract { -1L } else { 1L }
+  match (left, right) {
+    (Interval(a), Interval(b)) =>
+      if op == Add {
+        return Interval(interval_add(a, b))
+      } else if op == Subtract {
+        return Interval(interval_subtract(a, b))
+      } else {
+        raise EngineError::Internal(
+          message="an unsupported operator reached INTERVAL arithmetic",
+        )
+      }
+    (Interval(value), Date(days)) => {
+      let micros = date_days_as_timestamp_micros(days)
+      return Scalar::Timestamp(interval_add_to_timestamp(micros, value, 1L))
+    }
+    (Date(days), Interval(value)) => {
+      let micros = date_days_as_timestamp_micros(days)
+      return Scalar::Timestamp(interval_add_to_timestamp(micros, value, sign))
+    }
+    (Timestamp(micros), Interval(value)) =>
+      return Scalar::Timestamp(interval_add_to_timestamp(micros, value, sign))
+    (Interval(value), Timestamp(micros)) =>
+      return Scalar::Timestamp(interval_add_to_timestamp(micros, value, 1L))
+    (Temporal(kind=TimeMicros, value=time, offset~), Interval(value)) =>
+      return Scalar::Temporal(
+        kind=TimeMicros,
+        value=interval_add_to_time(time, value, sign),
+        offset~,
+      )
+    (Temporal(kind=TimeTzMicros, value=time, offset~), Interval(value)) =>
+      return Scalar::Temporal(
+        kind=TimeTzMicros,
+        value=interval_add_to_time(time, value, sign),
+        offset~,
+      )
+    _ => ()
+  }
   if result_type == Double || result_type == Float {
     // DECIMAL `%` falls back to DOUBLE when the exact result type would need more than 38
     // digits (oracle-checked: DECIMAL(38,0) % DECIMAL(35,35) is DOUBLE in 2.0.1). DuckDB then
@@ -884,6 +1046,20 @@ fn eval_arith_scalar(
 }
 
 ///|
+/// A DATE's day count as TIMESTAMP microseconds, for the DATE + INTERVAL form. The multiplication
+/// is checked: DATE covers about 5.8 million years and its microsecond form does not fit Int64
+/// for the extremes, which DuckDB also rejects as out of range.
+fn date_days_as_timestamp_micros(days : Int32) -> Int64 raise EngineError {
+  match interval_checked_mul(days.to_int64(), 86400000000L) {
+    Some(micros) => micros
+    None =>
+      raise EngineError::Conversion(
+        message="Out of Range Error: DATE is out of the TIMESTAMP range",
+      )
+  }
+}
+
+///|
 /// One call argument plus the constant it contributes at bind time.
 ///
 /// `infer_expr_type` answers a call's type from the syntax, so it must see the same constant a
@@ -975,10 +1151,10 @@ pub fn infer_expr_type(
               other.sql_name(),
           )
       }
-    Call(name~, args~) =>
+    Call(name~, args~, ..) =>
       scalar_type_for_call(name, args.map(arg => expr_scalar_arg(rel, arg)))
     // `unnest` produces its list's element type, which is the type of one expanded row.
-    Unnest(operand~) => unnest_element_type(infer_expr_type(rel, operand))
+    Unnest(operand~, ..) => unnest_element_type(infer_expr_type(rel, operand))
     // A resolved sequence call is BIGINT, like DuckDB's `nextval` and `currval`.
     SequenceCall(..) => BigInt
     Column(name~, ..) =>

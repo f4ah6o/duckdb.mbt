@@ -48,6 +48,13 @@ pub(all) enum BoundExpr {
   /// Both `{'a': 1}` and `struct_pack(a := 1)` arrive here, so the two spellings cannot end up
   /// with different field order or different types.
   BStruct(Array[(String, BoundExpr)], LogicalType)
+  /// `struct_insert(base, name := value, ...)`: the base STRUCT value with the named fields
+  /// added (or replaced), in the order DuckDB builds them.
+  ///
+  /// A node of its own rather than a call because the field NAMES are part of the result type
+  /// and of the value: `scalar_type_for_call` sees only types, so a plain `BCall` could not
+  /// append a named field. The base is evaluated once.
+  BStructInsert(BoundExpr, Array[(String, BoundExpr)], LogicalType)
   /// A field read from a STRUCT value: the base expression, the field INDEX, and the field's
   /// type. The index is resolved here, so execution never searches by name.
   BStructField(BoundExpr, Int32, LogicalType)
@@ -64,7 +71,11 @@ pub(all) enum BoundExpr {
   /// `eval_bound`. The payload is the list expression and the ELEMENT type the expansion
   /// produces. This mirrors `BAggregate`, which is likewise bound for typing and executed by
   /// another operator: a node that changes the shape of its result is not a scalar.
-  BUnnest(BoundExpr, LogicalType)
+  ///
+  /// The Int32 is how many LIST levels one output row unwraps: 1 for an ordinary UNNEST, and
+  /// the `max_depth`/`recursive` count for DuckDB's recursive form. It is decided here from the
+  /// operand's static nesting, because that is the only place the type is known.
+  BUnnest(BoundExpr, Int32, LogicalType)
   /// `nextval('name')`: advance the sequence once per evaluated row. The payload is the catalog
   /// entry, so evaluation mutates the one state the next statement reads.
   BSequenceNext(Sequence, LogicalType)
@@ -104,7 +115,8 @@ pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
     BStructField(_, _, type_) => type_
     BVariantField(_, _, type_) => type_
     BAggregate(_, _, _, _, _, type_) => type_
-    BUnnest(_, type_) => type_
+    BUnnest(_, _, type_) => type_
+    BStructInsert(_, _, type_) => type_
     BSequenceNext(_, type_) => type_
     BSequenceCurrent(_, type_) => type_
   }
@@ -419,7 +431,74 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
           )
       }
     }
-    Call(name~, args~) => {
+    Call(name~, args~, named~) => {
+      // `struct_insert(base, name := value, ...)` is the one function whose named arguments are
+      // DATA (the field names to add), not parameter names. Duplicate names are rejected the way
+      // DuckDB rejects them: an added name that already exists is a duplicate ENTRY, and the same
+      // name written twice is a duplicate ARGUMENT. Both are binder errors.
+      if name.to_lower() == "struct_insert" {
+        if named.length() == 0 {
+          raise EngineError::InvalidInput(
+            message="Can't insert nothing into a STRUCT",
+          )
+        }
+        if args.length() != 1 {
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'struct_insert(...)': the first argument must be the STRUCT to insert into",
+          )
+        }
+        let base = bind_expr(schema, args[0])
+        let base_fields = match base.bound_type() {
+          Struct(fields) => fields
+          other =>
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types 'struct_insert(" +
+                other.sql_name() +
+                ", ...)': the first argument must be a STRUCT",
+            )
+        }
+        let additions : Array[(String, BoundExpr)] = []
+        for entry in named {
+          let (field_name, value_expr) = entry
+          for existing in base_fields {
+            if existing.name == field_name {
+              raise EngineError::Binder(
+                message="Duplicate struct entry name \"" + field_name + "\"",
+              )
+            }
+          }
+          for existing in additions {
+            let (seen, _) = existing
+            if seen == field_name {
+              raise EngineError::Binder(
+                message="Duplicate named argument \"" +
+                  field_name +
+                  "\" in function call to \"struct_insert\"",
+              )
+            }
+          }
+          additions.push((field_name, bind_expr(schema, value_expr)))
+        }
+        let fields : Array[StructField] = []
+        for field in base_fields {
+          fields.push(field)
+        }
+        for entry in additions {
+          let (field_name, value) = entry
+          fields.push({ name: field_name, type_: value.bound_type(), })
+        }
+        return BStructInsert(base, additions, LogicalType::Struct(fields))
+      }
+      if named.length() > 0 {
+        // A named argument on any other function: this engine's function registry has no
+        // parameter names to bind it to, and guessing a position would answer a different
+        // question than the one written. Refused by name rather than as a binder error, because
+        // DuckDB accepts several of these spellings (`abs(x := 3)`).
+        raise EngineError::NotSupported(
+          feature="named arguments for " + name,
+          detail="f(name := value) names a function parameter; this engine's functions have no parameter names to bind it to",
+        )
+      }
       // `TRY(expr)` is an error-to-NULL wrapper, not a scalar function: it needs the inner
       // expression's runtime failures, which only an execution node can intercept. Catching
       // here also keeps the refusal for an unimplemented inner construct honest -- TRY must
@@ -616,9 +695,11 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       } else {
         BSequenceCurrent(sequence, BigInt)
       }
-    Unnest(operand~) => {
+    Unnest(operand~, recursive~, max_depth~) => {
       let inner = bind_expr(schema, operand)
-      BUnnest(inner, unnest_element_type(inner.bound_type()))
+      let operand_type = inner.bound_type()
+      let depth = unnest_expansion_depth(operand_type, recursive, max_depth)
+      BUnnest(inner, depth, unnest_type_at_depth(operand_type, depth))
     }
     // A window call is computed over the whole relation, not per input row, so it cannot be
     // bound as a scalar over the row it appears in. The planner lifts every window out of a
@@ -898,6 +979,101 @@ fn unnest_element_type(operand : LogicalType) -> LogicalType raise EngineError {
 }
 
 ///|
+/// How many LIST levels a value of this type has, or 0 when it is not a LIST at the top.
+fn unnest_list_depth(type_ : LogicalType) -> Int32 {
+  match type_ {
+    List(inner) => 1 + unnest_list_depth(inner)
+    Array(inner, _) => 1 + unnest_list_depth(inner)
+    _ => 0
+  }
+}
+
+///|
+/// The LIST type reached by unwrapping `depth` levels, refusing when a level is not a LIST.
+fn unnest_type_at_depth(
+  type_ : LogicalType,
+  depth : Int32,
+) -> LogicalType raise EngineError {
+  let mut current = type_
+  for i = 0; i < depth; i = i + 1 {
+    current = unnest_element_type(current)
+  }
+  current
+}
+
+///|
+/// How many levels one `UNNEST` call unwraps, from its named arguments and the static type.
+///
+/// DuckDB's rule, measured on 2.0.1: an ordinary call unwraps exactly one level; `max_depth := k`
+/// unwraps k levels; `recursive := true` unwraps until the element is no longer a LIST. The
+/// static nesting is a ceiling, so `max_depth := 9999` over a two-level list unwraps two levels
+/// rather than erroring, and `recursive := true` over a flat list is an ordinary unnest.
+fn unnest_expansion_depth(
+  operand : LogicalType,
+  recursive : Bool,
+  max_depth : Int32,
+) -> Int32 raise EngineError {
+  // An untyped NULL has no nesting to read, and UNNEST(NULL) expands to zero rows whatever the
+  // named arguments say; one level is the identity here.
+  if operand == LogicalType::Null {
+    return 1
+  }
+  let static_depth = unnest_list_depth(operand)
+  let requested = if max_depth > 0 {
+    max_depth
+  } else if recursive {
+    static_depth
+  } else {
+    1
+  }
+  if static_depth == 0 {
+    // Keep the refusal (and its name) for a non-LIST operand; the depth argument cannot make a
+    // non-list expandable.
+    let _ = unnest_element_type(operand)
+  }
+  let depth = if requested > static_depth { static_depth } else { requested }
+  if depth < 1 {
+    raise EngineError::Binder(message="UNNEST cannot have a max depth of 0")
+  }
+  depth
+}
+
+///|
+/// The leaf groups one input value expands into under a recursive UNNEST.
+///
+/// A group is the list of values one FINAL parent unwraps. The grouping is what makes DuckDB's
+/// recursive unnest zip a sibling UNNEST per parent: measured on 2.0.1,
+/// `SELECT UNNEST([[1,2],[3]], recursive := true) AS a, UNNEST([10,20]) AS b` answers
+/// `(1,10) (2,20) (3,10) (NULL,20)`, so the sibling restarts at each parent list, not once for
+/// the whole input row. A NULL at an INTERMEDIATE level contributes no rows (oracle:
+/// `UNNEST([[1,2],NULL,[3]], recursive := true)` is 1, 2, 3), while a NULL at the FINAL level is
+/// an ordinary element.
+fn unnest_leaf_groups(value : Scalar, depth : Int32) -> Array[Array[Scalar]] {
+  let groups : Array[Array[Scalar]] = []
+  if depth <= 1 {
+    match value {
+      List(elements) => groups.push(elements)
+      _ => ()
+    }
+    return groups
+  }
+  match value {
+    List(elements) =>
+      for element in elements {
+        match element {
+          List(_) =>
+            for group in unnest_leaf_groups(element, depth - 1) {
+              groups.push(group)
+            }
+          _ => ()
+        }
+      }
+    _ => ()
+  }
+  groups
+}
+
+///|
 /// Resolve a column name in a scope, or refuse when more than one column has that name.
 ///
 /// `FROM a, b` concatenates both sources' columns, so the same name can appear twice; DuckDB
@@ -1029,6 +1205,8 @@ fn aggregate_result_type_from(
 ) -> LogicalType {
   match func {
     AggFunc::Count => BigInt
+    // bitstring_agg answers a BIT whose length is the range it was given (or observed).
+    AggFunc::BitstringAgg => Bit
     // DuckDB's `AVG` over an INTERVAL keeps the INTERVAL type, and so must this: the average
     // is DuckDB's fieldwise division (see `avg_interval`), not a DOUBLE the caller would then
     // have to reinterpret as months, days and microseconds.
@@ -1123,6 +1301,14 @@ fn aggregate_argument_type_valid(
   arg_type : LogicalType,
 ) -> Bool {
   match func {
+    // bitstring_agg aggregates a group of INTEGERS into a bitstring; the argument is the value
+    // whose position is set, so a non-integer is DuckDB's binder error.
+    AggFunc::BitstringAgg =>
+      match arg_type {
+        Null | Unknown => true
+        _ =>
+          arg_type.is_integer() || arg_type == HugeInt || arg_type == UHugeInt
+      }
     AggFunc::Avg =>
       match arg_type {
         Null | Unknown => true
@@ -1136,6 +1322,8 @@ fn aggregate_argument_type_valid(
     // 128-bit widths bind and are refused at execution, where the value's width is visible.
     AggFunc::BitwiseAnd | AggFunc::BitwiseOr | AggFunc::BitwiseXor =>
       match arg_type {
+        // Over BIT the aggregate folds bitstrings instead of integers.
+        Bit => true
         Null
         | Unknown
         | TinyInt
@@ -1295,6 +1483,7 @@ fn bind_aggregate_order_by(
   }
   match func {
     AggFunc::ApproxTopK => ()
+    AggFunc::BitstringAgg => ()
     AggFunc::Count
     | AggFunc::Min
     | AggFunc::Max
@@ -1466,6 +1655,36 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
             }
           _ => Scalar::Null
         }
+      })
+      column_from_scalars(type_, values)
+    }
+    BStructInsert(base, additions, type_) => {
+      let base_column = eval_bound(rel, base)
+      let base_names = match base.bound_type() {
+        Struct(fields) => fields.map(fn(field) { field.name })
+        _ => []
+      }
+      let value_columns = additions.map(fn(entry) raise EngineError {
+        let (_, expr) = entry
+        eval_bound(rel, expr)
+      })
+      let added_names = additions.map(fn(entry) {
+        let (name, _) = entry
+        name
+      })
+      let values : Array[Scalar] = Array::makei(rel.row_count, fn(i) {
+        let base_fields = match base_column.value_at(i) {
+          Struct(fields) => fields
+          _ => base_names.map(fn(name) { (name, Scalar::Null) })
+        }
+        let fields : Array[(String, Scalar)] = []
+        for field in base_fields {
+          fields.push(field)
+        }
+        for k = 0; k < added_names.length(); k = k + 1 {
+          fields.push((added_names[k], value_columns[k].value_at(i)))
+        }
+        Scalar::Struct(fields)
       })
       column_from_scalars(type_, values)
     }
@@ -1661,7 +1880,7 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       raise EngineError::Binder(
         message="aggregate functions are only allowed in the select list of an aggregated query",
       )
-    BUnnest(_, _) =>
+    BUnnest(_, _, _) =>
       raise EngineError::NotSupported(
         feature="unnest outside a top-level select-list item",
         detail="unnest changes the NUMBER of result rows, so it is implemented only as a select-list item of its own; DuckDB refuses it anywhere else too, and this engine refuses it rather than expanding rows in a predicate or an expression",
@@ -1738,6 +1957,14 @@ fn coerce_pair(
         if comparable(left_inner, right_inner) {
           return (l, BCast(r, lt))
         }
+      // DuckDB casts the VARCHAR side of an INTERVAL comparison to INTERVAL (measured:
+      // `INTERVAL '1 day' = '1 day'` is true). The cast is the ordinary VARCHAR-to-INTERVAL
+      // parse, so an unparseable text is the same conversion error it would be in a CAST.
+      (Interval, Varchar) => return (l, BCast(r, Interval))
+      (Varchar, Interval) => return (BCast(l, Interval), r)
+      // The same rule for BIT: DuckDB casts the VARCHAR side (validating its digits).
+      (Bit, Varchar) => return (l, BCast(r, Bit))
+      (Varchar, Bit) => return (BCast(l, Bit), r)
       _ => ()
     }
   }
@@ -2000,9 +2227,17 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
         value.contains_sequence()
       })
     BStructField(base, _, _) => base.contains_sequence()
+    BStructInsert(base, additions, _) =>
+      base.contains_sequence() ||
+      additions
+      .iter()
+      .any(fn(entry) {
+        let (_, value) = entry
+        value.contains_sequence()
+      })
     BVariantField(base, _, _) => base.contains_sequence()
     BCall(_, args, _) => args.iter().any(fn(a) { a.contains_sequence() })
-    BUnnest(operand, _) => operand.contains_sequence()
+    BUnnest(operand, _, _) => operand.contains_sequence()
     BAggregate(_, arg, extra, _, order_by, _) => {
       let in_arg = match arg {
         Some(value) => value.contains_sequence()
