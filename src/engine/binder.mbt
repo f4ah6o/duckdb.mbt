@@ -680,7 +680,29 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
           None => None
         },
       )
-      BCase(bound_conditions, bound_results, bound_else, result_type)
+      // DuckDB casts every arm to the CASE's common type, and a widened arithmetic arm is
+      // observable: the DECIMAL(2,1) arm 1.0 contributes 1.0 as a DOUBLE, and the INTEGER arm 1
+      // contributes 1.00 in a DECIMAL(11,1). The cast is the ordinary implicit cast, and only an
+      // arm whose type the rule accepted can differ, so no pair is coerced that `case_result_type`
+      // did not name. Without it `column_from_scalars` would keep the arm's payload under the
+      // widened type -- a DECIMAL unscaled integer in a DOUBLE column, which is a plausible wrong
+      // value rather than the oracle's cast.
+      let cast_arm = fn(arm : BoundExpr) {
+        if arm.bound_type() == result_type {
+          arm
+        } else {
+          BCast(arm, result_type)
+        }
+      }
+      BCase(
+        bound_conditions,
+        bound_results.map(cast_arm),
+        match bound_else {
+          Some(arm) => Some(cast_arm(arm))
+          None => None
+        },
+        result_type,
+      )
     }
     ListLiteral(elements~) => {
       let bound = elements.map(e => bind_expr(schema, e))
@@ -1384,16 +1406,33 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
 }
 
 ///|
-/// The result type of a `CASE`: all arms must agree, except that a NULL arm adopts the one
-/// concrete type the other arms produce.
+/// The result type of a `CASE`: the common type DuckDB gives the arms, or an explicit refusal.
 ///
-/// A pair of INTEGER types widens with the SAME promotion the arithmetic operators use, which
-/// is exact and is DuckDB's own implicit cast for the pair: `typeof(CASE WHEN c THEN 0 ELSE
-/// 100000::BIGINT END)` is `BIGINT` on 2.0.1, as are `TINYINT`/`SMALLINT` -> `SMALLINT` and
-/// `UINTEGER`/`INTEGER` -> `BIGINT`. That is the only widening here. `CASE WHEN c THEN 1 ELSE
-/// 2.5 END` is `DECIMAL(11,1)` on 2.0.1 and `... ELSE 2.5::DOUBLE` is `DOUBLE`; both change
-/// the values the arms contribute (the 1 becomes 1.0), so those mixtures stay refused by
-/// name. The NULL widening is exact because a NULL arm contributes no value.
+/// The untyped NULL adopts the one concrete type the other arms produce, which is exact because
+/// a NULL arm contributes no value. Two INTEGER types widen with the SAME promotion the
+/// arithmetic operators use, which is exact and is DuckDB's own implicit cast for the pair:
+/// `typeof(CASE WHEN c THEN 0 ELSE 100000::BIGINT END)` is `BIGINT` on 2.0.1, as are
+/// `TINYINT`/`SMALLINT` -> `SMALLINT` and `UINTEGER`/`INTEGER` -> `BIGINT`.
+///
+/// The other implemented pairs are the numeric common types the oracle was MEASURED to give
+/// (typeof over a CASE on the local `duckdb` CLI, v2.0.0; the corpus steps that needed them are
+/// the judged authority), and every arm is then cast to that type -- DuckDB does the same, and
+/// that cast is the whole point: the DECIMAL arm contributes its decimal value, not its unscaled
+/// integer, and the INTEGER arm contributes `1.00` in a DECIMAL:
+///
+/// - DOUBLE absorbs a DECIMAL, a FLOAT, or an integer of any width (signed or unsigned,
+///   HUGEINT and UHUGEINT included): `1e16::DOUBLE` beside `1.0` is DOUBLE, and so are
+///   DECIMAL(8,2), FLOAT, TINYINT, BIGINT and UHUGEINT beside DOUBLE.
+/// - DECIMAL beside DECIMAL or an integer takes `decimal_common_type`'s width and scale: the
+///   larger scale and the larger integer-digit count. Measured: DECIMAL(8,2) beside BIGINT is
+///   DECIMAL(21,2), DECIMAL(8,2) beside UTINYINT is DECIMAL(8,2), and DECIMAL(8,2) beside
+///   DECIMAL(22,2) is DECIMAL(22,2).
+///
+/// A pair whose DECIMAL width would exceed 38 digits stays refused by name. DuckDB's answer
+/// there depends on which side carries the digits -- `DECIMAL(38,0)` beside `DECIMAL(2,1)` is
+/// `DECIMAL(38,0)` (the scale is reduced), while `HUGEINT` beside `DECIMAL(2,1)` is
+/// `DECIMAL(38,1)` (the scale is kept and the integer digits are clamped) -- so the capped pair
+/// is not one rule this function can justify, and it refuses rather than pick one of the two.
 ///
 /// The ELSE arm is included, which the previous check omitted: without it, `CASE WHEN c THEN 1
 /// ELSE 'x' END` was labelled with the THEN type and the string was converted to 0 by
@@ -1420,11 +1459,15 @@ fn case_result_type(
         None =>
           raise EngineError::NotSupported(
             feature="CASE branches of different types",
-            detail="every branch must produce the same type; DuckDB would coerce " +
+            detail="every branch must produce the same type; the implemented common types are" +
+              " an untyped NULL over the other arm, integer widening, DOUBLE over a DECIMAL," +
+              " FLOAT or integer arm, and DECIMAL over a DECIMAL or integer arm within 38" +
+              " digits, and " +
               found.sql_name() +
               " and " +
               type_.sql_name() +
-              " to a common type, and this engine refuses rather than coerce values it would have to change",
+              " is not one of them, so the pair is refused rather than given an invented type" +
+              " (DuckDB either coerces the pair or rejects it as mixed values)",
           )
       }
     }
@@ -1434,25 +1477,56 @@ fn case_result_type(
 
 ///|
 /// The common type two `CASE` arms of different types widen to, or `None` when there is no
-/// widening that cannot change a value.
+/// common type this engine can justify.
 ///
-/// Only integer pairs widen, and only into the integer `promote_numeric` chooses: that is the
-/// same implicit cast DuckDB applies between the arms (oracle-verified above). The check that
-/// the promoted type is still an integer matters because `promote_numeric` answers a FLOATING
-/// type for a mixed signed/unsigned pair that has no exact integer home (`UHUGEINT` with
-/// `BIGINT` widens to `DOUBLE`); such a pair stays refused.
+/// The integer pair keeps `promote_numeric`'s result, which is the same implicit cast DuckDB
+/// applies between the arms (oracle-verified above). The check that the promoted type is still
+/// an integer matters because `promote_numeric` answers a FLOATING type for a mixed
+/// signed/unsigned pair that has no exact integer home (`UHUGEINT` with `BIGINT` widens to
+/// `DOUBLE`); such a pair stays refused rather than going through this integer arm.
+///
+/// The numeric pairs are then the measured ones: DOUBLE absorbs a numeric arm DuckDB calls
+/// DOUBLE, and two DECIMAL-or-integer arms take the common width and scale when it fits in 38
+/// digits. A capped decimal pair is refused by `case_result_type`'s rule above.
 fn case_branch_widening(
   left : LogicalType,
   right : LogicalType,
 ) -> LogicalType? {
-  if !left.is_integer() || !right.is_integer() {
-    return None
+  if left.is_integer() && right.is_integer() {
+    let promoted = promote_numeric(left, right)
+    return if promoted.is_integer() { Some(promoted) } else { None }
   }
-  let promoted = promote_numeric(left, right)
-  if promoted.is_integer() {
-    Some(promoted)
-  } else {
-    None
+  if left == Double && is_case_double_operand(right) {
+    return Some(Double)
+  }
+  if right == Double && is_case_double_operand(left) {
+    return Some(Double)
+  }
+  match decimal_common_shape(left, right) {
+    Some((width, scale)) =>
+      // The uncapped rule is the oracle's; the cap is not (see `case_result_type`).
+      if width <= 38 {
+        Some(Decimal(width, scale))
+      } else {
+        None
+      }
+    None => None
+  }
+}
+
+///|
+/// Whether DuckDB's common type for this type beside DOUBLE is DOUBLE, through a cast this
+/// engine already performs.
+///
+/// Every numeric width is included -- the signed and unsigned integers, HUGEINT/UHUGEINT, FLOAT
+/// and DECIMAL -- because the oracle was measured to answer DOUBLE for each of them beside
+/// DOUBLE. BOOLEAN is excluded: beside DOUBLE (and DECIMAL) DuckDB REFUSES the mix with a Binder
+/// error (`Cannot mix values of type BOOLEAN and DOUBLE in CASE expression`), and its BOOLEAN
+/// beside INTEGER rule (INTEGER, measured) is a different coercion this rule does not implement.
+fn is_case_double_operand(type_ : LogicalType) -> Bool {
+  match type_ {
+    Decimal(_, _) | Float => true
+    _ => type_.is_integer()
   }
 }
 
@@ -1476,12 +1550,13 @@ fn integer_decimal_width(type_ : LogicalType) -> Int32? {
 }
 
 ///|
-/// The common DECIMAL type of two decimal-or-integer operand types, or `None` when the pair
-/// is not one. DuckDB takes the larger scale and the larger integer-digit count, caps the total
-/// at 38 digits, and reduces the scale to keep the integer digits: the corpus's
-/// `[99999999999999999999999999999999999.9, 9.99...9]` is DECIMAL(38,3) because 35 integer
-/// digits leave 3 fractional ones.
-fn decimal_common_type(left : LogicalType, right : LogicalType) -> LogicalType? {
+/// The common DECIMAL width and scale of two decimal-or-integer operand types, or `None` when
+/// the pair is not one. DuckDB takes the larger scale and the larger integer-digit count, and
+/// the caller decides what to do when the total exceeds 38 digits.
+fn decimal_common_shape(
+  left : LogicalType,
+  right : LogicalType,
+) -> (Int32, Int32)? {
   let left_shape = match left {
     Decimal(width, scale) => Some((width, scale))
     _ =>
@@ -1512,15 +1587,27 @@ fn decimal_common_type(left : LogicalType, right : LogicalType) -> LogicalType? 
       } else {
         right_integer
       }
-      let width = integer + scale
+      Some((integer + scale, scale))
+    }
+    _ => None
+  }
+}
+
+///|
+/// The common DECIMAL type of two decimal-or-integer operand types, or `None` when the pair
+/// is not one. DuckDB caps the total at 38 digits and reduces the scale to keep the integer
+/// digits: the corpus's `[99999999999999999999999999999999999.9, 9.99...9]` is DECIMAL(38,3)
+/// because 35 integer digits leave 3 fractional ones.
+fn decimal_common_type(left : LogicalType, right : LogicalType) -> LogicalType? {
+  match decimal_common_shape(left, right) {
+    Some((width, scale)) =>
       if width <= 38 {
         Some(Decimal(width, scale))
       } else {
-        let reduced = 38 - integer
+        let reduced = 38 - (width - scale)
         Some(Decimal(38, if reduced < 0 { 0 } else { reduced }))
       }
-    }
-    _ => None
+    None => None
   }
 }
 

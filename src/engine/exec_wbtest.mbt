@@ -858,9 +858,9 @@ test "case when" {
 ///
 /// This is the widening the CTAS in DuckDB's own count_execution_paths.test needs:
 /// `CASE WHEN i < 64 THEN i WHEN i < 128 THEN NULL ... END`. It is exact because a NULL arm
-/// contributes no value. A pair of INTEGER types additionally widens with the arithmetic
-/// promotion (see the CASE branch tests below); every other mixture of two concrete types is
-/// still refused by name rather than coerced.
+/// contributes no value. Two concrete numeric arms additionally take the common type the
+/// oracle gives them (see the numeric-arms test below); a mixture of two concrete types the
+/// rules cannot justify is refused by name rather than coerced.
 test "case branches widen a NULL arm to the concrete branch type" {
   let db = Database::new()
   inspect(
@@ -1628,7 +1628,6 @@ test "CASE gives a NULL branch the other branches' type" {
     ),
     content="9|INTEGER",
   )
-  // Two non-NULL branches of different types are still refused: INTEGER and BIGINT need a
   // A pair of INTEGER types widens with the same promotion arithmetic uses. 2.0.1's typeof is
   // BIGINT for INTEGER with BIGINT and SMALLINT for TINYINT with SMALLINT, and no value changes
   // (0 stays 0), which is what makes this widening exact enough to perform.
@@ -1648,14 +1647,142 @@ test "CASE gives a NULL branch the other branches' type" {
     ),
     content="2|SMALLINT",
   )
-  // Anything else is refused by name, not coerced: 2.0.1 answers DECIMAL(11,1) for INTEGER
-  // with DECIMAL(2,1), which would change the 1 into 1.0, and a string arm would turn into 0.
+  // A string arm is still refused by name rather than turned into 0: no common type exists
+  // between INTEGER and VARCHAR in DuckDB's own rule either, and before this check the CASE
+  // was labelled INTEGER and the string stored as 0.
+  match db.execute("select case when true then 1 else 'x' end as a") {
+    Ok(_) => fail("a CASE with INTEGER and VARCHAR arms must not be answered")
+    Err(error) => {
+      inspect(error.category() is NotSupported, content="true")
+      inspect(
+        error.message().contains("CASE branches of different types"),
+        content="true",
+      )
+    }
+  }
+}
+
+///|
+/// The numeric common types a CASE gives arms of different types.
+///
+/// DuckDB casts every arm to the CASE's common type, and each type below was measured with
+/// `typeof` over the CASE on the local `duckdb` CLI (v2.0.0); the corpus steps that needed the
+/// rule are judged against the 2.0.1 oracle. The VALUES matter as much as the type: the DECIMAL
+/// arm in a DOUBLE CASE contributes its decimal value, and the INTEGER arm in a DECIMAL CASE
+/// contributes `1.00`, which is why the binder casts every arm to the result type.
+test "CASE unifies numeric arms with the oracle's common types" {
+  let db = Database::new()
+  // DOUBLE absorbs DECIMAL: the test_kahan_precision.test shape. The `1.0` ELSE is DECIMAL(2,1),
+  // the other arms are DOUBLE, and the result is DOUBLE with 1.0 as a DOUBLE.
+  inspect(
+    text_of(
+      run(
+        db, "select i, case when i = 0 then 1e16::double when i = 2 then -1e16::double else 1.0 end as v, typeof(case when i = 0 then 1e16::double when i = 2 then -1e16::double else 1.0 end) as t from range(4) r(i)",
+      ),
+    ),
+    content="0|10000000000000000|DOUBLE ; 1|1|DOUBLE ; 2|-10000000000000000|DOUBLE ; 3|1|DOUBLE",
+  )
+  // DOUBLE absorbs an integer arm at every width: TINYINT, UTINYINT, BIGINT and HUGEINT beside
+  // DOUBLE all answer DOUBLE, and the value is the widened one.
+  for arm in ["1::tinyint", "1::utinyint", "1::bigint", "1::hugeint"] {
+    let sql = "select case when true then " +
+      arm +
+      " else 2.0::double end as a, typeof(case when true then " +
+      arm +
+      " else 2.0::double end) as t"
+    inspect(text_of(run(db, sql)), content="1|DOUBLE")
+  }
+  // FLOAT widens into DOUBLE too, and the widened arm keeps the FLOAT value.
+  inspect(
+    text_of(
+      run(
+        db, "select case when true then 1.5::float else 2.0::double end as a, typeof(case when true then 1.5::float else 2.0::double end) as t",
+      ),
+    ),
+    content="1.5|DOUBLE",
+  )
+  // DECIMAL beside an integer takes decimal_common_type's width and scale: the larger
+  // integer-digit count with the decimal's scale. The INTEGER arm becomes 1.0 / 1.00, exactly
+  // the value the oracle prints.
+  inspect(
+    text_of(
+      run(
+        db, "select case when true then 1 else 2.5 end as a, typeof(case when true then 1 else 2.5 end) as t",
+      ),
+    ),
+    content="1.0|DECIMAL(11,1)",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select case when true then 1 else 2.55 end as a, typeof(case when true then 1 else 2.55 end) as t",
+      ),
+    ),
+    content="1.00|DECIMAL(12,2)",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select case when true then 123456.78 else 1::bigint end as a, typeof(case when true then 123456.78 else 1::bigint end) as t",
+      ),
+    ),
+    content="123456.78|DECIMAL(21,2)",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select case when true then 1.5 else 1::utinyint end as a, typeof(case when true then 1.5 else 1::utinyint end) as t",
+      ),
+    ),
+    content="1.5|DECIMAL(4,1)",
+  )
+  // DECIMAL beside DECIMAL is the test_kurtosis.test / test_skewness.test shape: the THEN arm
+  // is DECIMAL(8,2) and the ELSE arm's decimal arithmetic is DECIMAL(22,2), so the CASE is
+  // DECIMAL(22,2) and the outer `::DOUBLE` sees one double per row (123520.78 for n = 4:
+  // 123456.78 + 8 * 8).
+  inspect(
+    text_of(
+      run(
+        db, "select typeof(case when n % 8 < 4 then 123456.78 else 123456.78 + ((n * 7919) % 13)*((n * 7919) % 13) end) as t from range(1) r(n)",
+      ),
+    ),
+    content="DECIMAL(22,2)",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select (case when n % 8 < 4 then 123456.78 else 123456.78 + ((n * 7919) % 13)*((n * 7919) % 13) end)::double as d from range(5) r(n)",
+      ),
+    ),
+    content="123456.78 ; 123456.78 ; 123456.78 ; 123456.78 ; 123520.78",
+  )
+  // The END-TO-END shape both corpus files use: a CTAS whose column is the CASE, cast to
+  // DOUBLE. The type of the created column is the cast's, and the CASE no longer refuses.
+  ignore(
+    run(
+      db, "create table kurt_shape as select n % 8 as g, (case when n % 8 < 4 then 123456.78 else 123456.78 + ((n * 7919) % 13)*((n * 7919) % 13) end)::double as x from range(200) r(n)",
+    ),
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select typeof(x), count(*), count(distinct x) from kurt_shape group by 1",
+      ),
+    ),
+    content="DOUBLE|200|13",
+  )
+  // A capped decimal width stays refused by name. DuckDB's answer depends on which side
+  // carries the digits -- DECIMAL(38,0) beside DECIMAL(2,1) is DECIMAL(38,0), HUGEINT beside
+  // DECIMAL(2,1) is DECIMAL(38,1) -- so the pair is not one rule, and it is refused rather
+  // than guessed. FLOAT beside DECIMAL is a different refusal: the oracle answers FLOAT, whose
+  // display this engine has not settled, so that pair is not attempted either.
   for
     bad in [
-      "select case when true then 1 else 2.5 end as a", "select case when true then 1 else 'x' end as a",
+      "select case when true then 1::decimal(38,0) else 1.5 end", "select case when true then 1.5 else 1::hugeint end",
+      "select case when true then 1.5 else 2.5::float end",
     ] {
     match db.execute(bad) {
-      Ok(_) => fail(bad + " must be refused, not coerced")
+      Ok(_) => fail(bad + " must be refused, not given an invented common type")
       Err(error) => {
         inspect(error.category() is NotSupported, content="true")
         inspect(
