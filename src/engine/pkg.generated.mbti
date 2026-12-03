@@ -443,7 +443,7 @@ pub(all) enum Expr {
   FieldAccess(expr~ : Expr, field~ : String)
   Aggregate(func~ : AggFunc, arg~ : Expr?, extra~ : Expr?, distinct~ : Bool, order_by~ : Array[OrderKey], filter~ : Expr?)
   ExportState(expr~ : Expr)
-  Window(func~ : WindowFunc, arg~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?, offset~ : Expr?, default_value~ : Expr?, window_ref~ : WindowRef?)
+  Window(func~ : WindowFunc, arg~ : Expr?, extra~ : Expr?, filter~ : Expr?, partition_by~ : Array[Expr], order_by~ : Array[OrderKey], frame~ : WindowFrame?, offset~ : Expr?, default_value~ : Expr?, window_ref~ : WindowRef?)
   SequenceCall(sequence~ : Sequence, advance~ : Bool)
   Lambda(params~ : Array[String], body~ : Expr)
   UnpackStar(spec~ : StarSpec)
@@ -935,6 +935,7 @@ pub(all) struct View {
 pub(all) struct WindowCall {
   func : WindowFunc
   arg : Expr?
+  extra : Expr?
   filter : Expr?
   partition_by : Array[Expr]
   order_by : Array[OrderKey]
@@ -990,6 +991,7 @@ pub(all) struct WindowRef {
 pub(all) struct WindowSpec {
   func : WindowFunc
   arg : BoundExpr?
+  extra : BoundExpr?
   filter : BoundExpr?
   partition_by : Array[BoundExpr]
   order_by : Array[PlanSortKey]

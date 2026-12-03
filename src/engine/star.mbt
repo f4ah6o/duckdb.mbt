@@ -760,6 +760,7 @@ fn expand_unpack_star(
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
       partition_by~,
       order_by~,
@@ -771,6 +772,10 @@ fn expand_unpack_star(
       Window(
         func~,
         arg=match arg {
+          Some(value) => Some(expand_unpack_star(names, types, origins, value))
+          None => None
+        },
+        extra=match extra {
           Some(value) => Some(expand_unpack_star(names, types, origins, value))
           None => None
         },

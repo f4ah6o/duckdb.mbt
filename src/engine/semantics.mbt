@@ -2616,6 +2616,18 @@ fn values_identical(left : Scalar, right : Scalar) -> Bool raise EngineError {
         }
         same
       }
+    // A TUPLE is positional with no field names, so its identity is the same nested rule a
+    // STRUCT's field values follow: equal arity and every position identical. DuckDB compares a
+    // STRUCT with a TUPLE the same way, position by position (measured on the pinned 2.0.1
+    // oracle: {'a': 1} IS NOT DISTINCT FROM ROW(1) is true), so the two cross pairs take the
+    // positional rule instead of falling into the named refusal. The corpus witnesses this with
+    // hash_comparison_keys.test's nested TUPLE(VARIANT, VARCHAR) column, where every row's
+    // tuple reaches here as a runtime Tuple and used to raise.
+    (Tuple(a), Tuple(b)) => positional_values_identical(a, b)
+    (Struct(_), Tuple(b)) =>
+      positional_values_identical(left.struct_values(), b)
+    (Tuple(a), Struct(_)) =>
+      positional_values_identical(a, right.struct_values())
     (Int(a), Int(b)) => a == b
     // An ENUM's label compared with text, for the quoted-function `IS [NOT] DISTINCT FROM`
     // spelling, which evaluates the argument values without the binder's infix cast.
@@ -2662,6 +2674,30 @@ fn values_identical(left : Scalar, right : Scalar) -> Bool raise EngineError {
         detail="no exact equality rule for these two runtime values",
       )
   }
+}
+
+///|
+/// Whether two positional value sequences are identical: a TUPLE's elements, or a STRUCT's field
+/// values in declaration order.
+///
+/// This is the rule `values_identical` already applies to a STRUCT's fields, stated once so a
+/// TUPLE and a STRUCT cannot drift apart: equal arity, then every position identical with the
+/// same nested NULL rule.
+fn positional_values_identical(
+  left : Array[Scalar],
+  right : Array[Scalar],
+) -> Bool raise EngineError {
+  if left.length() != right.length() {
+    return false
+  }
+  let mut same = true
+  for i = 0; i < left.length(); i = i + 1 {
+    if !values_identical(left[i], right[i]) {
+      same = false
+      break
+    }
+  }
+  same
 }
 
 ///|

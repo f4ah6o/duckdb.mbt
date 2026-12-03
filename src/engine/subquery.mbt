@@ -366,6 +366,7 @@ fn resolve_subquery_expr(
     Window(
       func~,
       arg~,
+      extra~,
       filter~,
       partition_by~,
       order_by~,
@@ -375,6 +376,10 @@ fn resolve_subquery_expr(
       window_ref~,
     ) => {
       let resolved_arg = match arg {
+        Some(inner) => Some(resolve(inner))
+        None => None
+      }
+      let resolved_extra = match extra {
         Some(inner) => Some(resolve(inner))
         None => None
       }
@@ -405,6 +410,7 @@ fn resolve_subquery_expr(
       Window(
         func~,
         arg=resolved_arg,
+        extra=resolved_extra,
         filter=resolved_filter,
         partition_by=resolved_partition,
         order_by=resolved_order,
