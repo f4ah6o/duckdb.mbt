@@ -240,6 +240,7 @@ fn resolve_subquery_expr(
       let query = parse_subquery_body(db, text)
       scalar_subquery_literal(db, run_subquery(query, run, outer_has_source))
     }
+    ExportState(expr~) => ExportState(expr=resolve(expr))
     Unary(op~, operand~) => Unary(op~, operand=resolve(operand))
     Binary(op~, left~, right~) =>
       Binary(op~, left=resolve(left), right=resolve(right))

@@ -10,6 +10,7 @@ pub fn contains_aggregate(expr : Expr) -> Bool {
     // element, and the binder refuses an aggregate inside one by name.
     Lambda(..) => false
     Aggregate(..) => true
+    ExportState(expr~) => contains_aggregate(expr)
     UnpackStar(..) => false
     Call(args~, named~, ..) =>
       args.iter().any(fn(a) { contains_aggregate(a) }) ||
@@ -1070,6 +1071,39 @@ fn eval_aggregate(
       }
       Scalar::Map(entries)
     }
+    // combine_aggr: merge the group's STATES into one. key is the multiplicity column of the
+    AggFunc::CombineAggr => {
+      let column = argument.unwrap()
+      let mut merged = Scalar::Null
+      for row in rows {
+        let multiplicity = match key {
+          Some(multiplicities) =>
+            match multiplicities.value_at(row) {
+              Int(value) => value
+              HugeInt(value) =>
+                if value.compare(integer_min_value(LogicalType::BigInt)) < 0 ||
+                  value.compare(integer_max_value(LogicalType::BigInt)) > 0 {
+                  raise EngineError::InvalidInput(
+                    message="combine_aggr multiplicity must be non-negative",
+                  )
+                } else {
+                  value.to_int64()
+                }
+              Null => 0L
+              _ =>
+                raise EngineError::Binder(
+                  message="combine_aggr multiplicity must be an integer",
+                )
+            }
+          None => 1L
+        }
+        merged = combine_aggregate_state(
+          merged,
+          scale_aggregate_state(column.value_at(row), multiplicity),
+        )
+      }
+      merged
+    }
     AggFunc::Sum => {
       let column = argument.unwrap()
       if is_temporal_type(column.logical_type) {
@@ -1968,6 +2002,9 @@ priv struct LiftedAggregate {
   extra : Expr?
   distinct : Bool
   order_by : Array[OrderKey]
+  /// Whether the call was written with EXPORT_STATE, in which case the placeholder column holds
+  /// the aggregate's STATE rather than its final value.
+  exported : Bool
 }
 
 ///|
@@ -1992,6 +2029,9 @@ fn aggregate_values_over_groups(
   distinct : Bool,
   order_by : Array[OrderKey],
   groups : Array[GroupState],
+  /// Whether the call was written with EXPORT_STATE: each group then produces the aggregate's
+  /// STATE instead of its final value.
+  exported~ : Bool = false,
 ) -> Array[Scalar] raise EngineError {
   // The argument column is evaluated once per query, not once per group. It used to be
   // re-evaluated inside the group loop, so 97 groups over 100 000 rows evaluated the whole
@@ -2066,7 +2106,7 @@ fn aggregate_values_over_groups(
         None => ()
       }
       values.push(
-        eval_aggregate(
+        group_aggregate_value(
           argument_column,
           key_column,
           func,
@@ -2076,22 +2116,72 @@ fn aggregate_values_over_groups(
           // answer deduplication could change, so this is always None here; passing it anyway
           // would mean two rules to keep in step.
           None,
+          exported~,
         ),
       )
     } else {
       values.push(
-        eval_aggregate(
+        group_aggregate_value(
           argument_column,
           key_column,
           func,
           group.rows,
           group.size,
           order,
+          exported~,
         ),
       )
     }
   }
   values
+}
+
+///|
+/// The AGGREGATE_STATE type an EXPORT_STATE call produces.
+fn exported_state_type(
+  rel : Relation,
+  func : AggFunc,
+  arg : Expr?,
+) -> LogicalType raise EngineError {
+  let arg_type = match aggregate_argument_type(rel, arg) {
+    Some(type_) => type_
+    None => LogicalType::Null
+  }
+  let kind = match aggregate_kind_of_func(func) {
+    Some(kind) => kind
+    None =>
+      raise EngineError::NotSupported(
+        feature="EXPORT_STATE over " + aggregate_sql_name(func),
+        detail="this aggregate's state is a hash table, a sort buffer or a set of distinct values rather than a value this engine can publish; the aggregates with a measured state value are count, sum, min, max, avg, fsum and favg",
+      )
+  }
+  check_state_argument(kind, arg_type)
+  aggregate_state_type(
+    kind,
+    arg_type,
+    aggregate_result_type_from(func, Some(arg_type)),
+  )
+}
+
+///|
+/// One group's value for an aggregate: its final answer, or its exported STATE.
+///
+/// The two differ only in the last step (finalize vs intermediate), so routing them through one
+/// function keeps the DISTINCT handling, the ordering and the argument columns identical.
+fn group_aggregate_value(
+  argument : Column?,
+  key : Column?,
+  func : AggFunc,
+  rows : Array[Int32],
+  size : Int32,
+  order : GroupOrder?,
+  exported~ : Bool,
+) -> Scalar raise EngineError {
+  if exported {
+    aggregate_state_of_group(func, argument, rows, size, order)
+  } else {
+    eval_aggregate(argument, key, func, rows, size, order)
+  }
 }
 
 ///|
@@ -2162,9 +2252,19 @@ fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
     // construct the binder refuses by name.
     Lambda(..) => expr
     Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
-      found.push({ func, arg, extra, distinct, order_by, })
+      found.push({ func, arg, extra, distinct, order_by, exported: false, })
       Column(name=aggregate_placeholder(found.length() - 1), qualifier=None)
     }
+    // EXPORT_STATE is consumed here: the marker's MEANING is that the placeholder holds the
+    // state, which exported records, so the rewritten expression needs no marker of its own.
+    ExportState(expr~) =>
+      match expr {
+        Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
+          found.push({ func, arg, extra, distinct, order_by, exported: true, })
+          Column(name=aggregate_placeholder(found.length() - 1), qualifier=None)
+        }
+        _ => ExportState(expr=lift_aggregates(expr, found))
+      }
     Unary(op~, operand~) => Unary(op~, operand=lift_aggregates(operand, found))
     Binary(op~, left~, right~) =>
       Binary(
@@ -2314,6 +2414,32 @@ pub fn execute_aggregate(
                 )
             }
           }
+          // A bare `sum(x) EXPORT_STATE` select item: the column holds the state, at the state's
+          // own type. An EXPORT_STATE over anything but an aggregate call is refused by name.
+          ExportState(expr~) =>
+            match expr {
+              Aggregate(func~, arg~, extra~, distinct~, order_by~) => {
+                let type_ = exported_state_type(rel, func, arg)
+                let values = aggregate_values_over_groups(
+                  rel,
+                  func,
+                  arg,
+                  extra,
+                  distinct,
+                  order_by,
+                  groups,
+                  exported=true,
+                )
+                names.push(name)
+                types.push(type_)
+                data.push(values)
+              }
+              _ =>
+                raise EngineError::NotSupported(
+                  feature="EXPORT_STATE on a non-aggregate call",
+                  detail="EXPORT_STATE publishes an AGGREGATE's intermediate state; DuckDB's parser accepts the marker after any call and ignores it for a scalar, but this engine will not silently drop a marker that changes what the expression means",
+                )
+            }
           other => {
             let bound = bind_expr(
               { names: rel.names, types: rel.types, origins: None, },
@@ -2345,10 +2471,14 @@ pub fn execute_aggregate(
               for i = 0; i < lifted.length(); i = i + 1 {
                 lifted_names.push(aggregate_placeholder(i))
                 lifted_types.push(
-                  aggregate_result_type_from(
-                    lifted[i].func,
-                    aggregate_argument_type(rel, lifted[i].arg),
-                  ),
+                  if lifted[i].exported {
+                    exported_state_type(rel, lifted[i].func, lifted[i].arg)
+                  } else {
+                    aggregate_result_type_from(
+                      lifted[i].func,
+                      aggregate_argument_type(rel, lifted[i].arg),
+                    )
+                  },
                 )
                 per_group.push(
                   aggregate_values_over_groups(
@@ -2359,6 +2489,7 @@ pub fn execute_aggregate(
                     lifted[i].distinct,
                     lifted[i].order_by,
                     groups,
+                    exported=lifted[i].exported,
                   ),
                 )
               }
@@ -2669,18 +2800,26 @@ fn avg_int32(
   validity : ValidityBitmap,
   rows : Array[Int32],
 ) -> Scalar {
-  let mut total = 0.0
-  let mut count = 0
-  for row in rows {
-    if validity.is_valid(row) {
-      total = total + values[row.to_int()].to_double()
-      count = count + 1
+  // DuckDB accumulates the integer sum EXACTLY and converts once, at the end: its average state
+  // holds an INT128 value, and finalize is value/count in DOUBLE. Adding each row as a DOUBLE
+  // instead (the previous rule here) loses the low bits of a sum above 2^53, so
+  // avg over (9007199254740993, 1) came back one ULP low while the exported state's finalize
+  // -- and the oracle -- answer 4503599627370497.
+  match sum_int32_exact(values, validity, rows) {
+    Some(HugeInt(total)) => {
+      let mut count = 0L
+      for row in rows {
+        if validity.is_valid(row) {
+          count = count + 1L
+        }
+      }
+      if count == 0L {
+        Scalar::Null
+      } else {
+        Scalar::Double(total.to_double() / count.to_double())
+      }
     }
-  }
-  if count == 0 {
-    Scalar::Null
-  } else {
-    Scalar::Double(total / count.to_double())
+    _ => Scalar::Null
   }
 }
 
@@ -2690,18 +2829,22 @@ fn avg_int64(
   validity : ValidityBitmap,
   rows : Array[Int32],
 ) -> Scalar {
-  let mut total = 0.0
-  let mut count = 0
-  for row in rows {
-    if validity.is_valid(row) {
-      total = total + values[row.to_int()].to_double()
-      count = count + 1
+  // Same exact accumulation as avg_int32, and for the same measured reason.
+  match sum_int64_exact(values, validity, rows) {
+    Some(HugeInt(total)) => {
+      let mut count = 0L
+      for row in rows {
+        if validity.is_valid(row) {
+          count = count + 1L
+        }
+      }
+      if count == 0L {
+        Scalar::Null
+      } else {
+        Scalar::Double(total.to_double() / count.to_double())
+      }
     }
-  }
-  if count == 0 {
-    Scalar::Null
-  } else {
-    Scalar::Double(total / count.to_double())
+    _ => Scalar::Null
   }
 }
 

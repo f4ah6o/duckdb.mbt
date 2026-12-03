@@ -1122,6 +1122,34 @@ pub fn infer_expr_type(
         message="*COLUMNS not allowed at the root level, use COLUMNS instead",
       )
     Lambda(..) => raise EngineError::Binder(message="invalid lambda expression")
+    ExportState(expr~) =>
+      match expr {
+        Aggregate(func~, arg~, ..) => {
+          let arg_type = match arg {
+            Some(inner) => infer_expr_type(rel, inner)
+            None => LogicalType::Null
+          }
+          let kind = match aggregate_kind_of_func(func) {
+            Some(kind) => kind
+            None =>
+              raise EngineError::NotSupported(
+                feature="EXPORT_STATE over " + aggregate_sql_name(func),
+                detail="this aggregate has no state value this engine publishes",
+              )
+          }
+          check_state_argument(kind, arg_type)
+          aggregate_state_type(
+            kind,
+            arg_type,
+            aggregate_result_type_from(func, Some(arg_type)),
+          )
+        }
+        _ =>
+          raise EngineError::NotSupported(
+            feature="EXPORT_STATE on a non-aggregate call",
+            detail="EXPORT_STATE publishes an AGGREGATE's intermediate state",
+          )
+      }
     // The same rule the binder applies, not "the first arm's type": after a widening pair the
     // arms disagree, and answering the first arm's type here would make the type depend on
     // which path asked.
@@ -1238,6 +1266,13 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
         message="*COLUMNS not allowed at the root level, use COLUMNS instead",
       )
     Lambda(..) => raise EngineError::Binder(message="invalid lambda expression")
+    // A state is produced by the aggregate operator, one per group; this per-row evaluator has
+    // no group to export.
+    ExportState(..) =>
+      raise EngineError::NotSupported(
+        feature="EXPORT_STATE outside the aggregate operator",
+        detail="the aggregate operator produces a group's state; a per-row evaluator has no group to export",
+      )
     Call(..) =>
       eval_bound(
         rel,

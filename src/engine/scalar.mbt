@@ -107,6 +107,14 @@ pub(all) enum Scalar {
   /// displays it as `(1, 2)` and treats it as a distinct type from a STRUCT with the same
   /// fields, though the two cast to each other positionally.
   Tuple(Array[Scalar])
+  /// SQL AGGREGATE_STATE: one aggregate's intermediate state, produced by EXPORT_STATE, combined
+  /// by combine/combine_aggr and consumed by finalize.
+  ///
+  /// The fields are the accumulator itself, in DuckDB's own field order and with the storage the
+  /// aggregate uses (an exact HUGEINT for an integer sum, the UNSCALED integer for a DECIMAL sum,
+  /// a DOUBLE for fsum's value/err pair). The kind travels with the value so rendering and
+  /// finalize work wherever a state is handled, including inside a list or a boxed cell.
+  AggregateState(kind~ : AggregateKind, fields~ : Array[(String, Scalar)])
   /// SQL VARIANT: a dynamically typed value.
   ///
   /// The engine produces one from `STATS(expr)` (wrapping the statistics it computed for a
@@ -166,6 +174,9 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
     // declaration order, with the nested value rules of list_element_string. The canonical
     // form and the display form are the same text here because neither DOUBLE inside a
     // struct nor anything else has a second spelling.
+    // A state renders as its accumulator: bare when it is one value, as a struct when it is
+    // several. Measured on the pinned 2.0.1 oracle (see aggregate_state_text).
+    AggregateState(fields~, ..) => aggregate_state_text(fields)
     Struct(fields) =>
       "{" +
       fields
@@ -238,6 +249,9 @@ fn list_element_string(value : Scalar) -> String {
     // A VARIANT element renders as the value it carries, with the variant's own nested rule
     // (sorted keys, quoted temporal elements) applied by variant_nested_string.
     Variant(inner) => variant_nested_string(inner)
+    // A state element renders the same way it renders at the top level; its fields are already
+    // rendered with this nested rule, so there is no second spelling to keep in step.
+    AggregateState(fields~, ..) => aggregate_state_text(fields)
   }
 }
 

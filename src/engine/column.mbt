@@ -59,6 +59,12 @@ pub(all) enum ColumnData {
   /// struct column is not vectorised field-by-field, which is a performance limit, not a
   /// correctness one.
   Struct(Array[Array[Scalar]])
+  /// AGGREGATE_STATE, one boxed state value per row.
+  ///
+  /// Like VARIANT, the run-time type of a state is part of the VALUE (the kind and the
+  /// accumulator fields travel with it), so there is no per-column storage class to normalise it
+  /// into. This is the payload EXPORT_STATE produces and finalize/combine consume.
+  AggregateState(Array[Scalar])
   /// VARIANT, one boxed value per row.
   ///
   /// A VARIANT's run-time type is part of its VALUE, so unlike every other arm this payload
@@ -143,6 +149,8 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
     Map(_, _) => ColumnData::Map(Array::make(length, []))
     Struct(_) | Tuple(_) => ColumnData::Struct(Array::make(length, []))
     Variant => ColumnData::Variant(Array::make(length, Scalar::Null))
+    AggregateState(..) =>
+      ColumnData::AggregateState(Array::make(length, Scalar::Null))
     Null => ColumnData::Bool(FixedArray::make(length, false))
     Unknown => ColumnData::Bool(FixedArray::make(length, false))
   }
@@ -178,6 +186,7 @@ pub fn Column::from_data(
     Map(a) => a.length()
     Struct(a) => a.length()
     Variant(a) => a.length()
+    AggregateState(a) => a.length()
   }
   {
     logical_type,
@@ -226,6 +235,7 @@ pub fn ColumnKind::row_count(self : ColumnKind) -> Int32 {
         Map(a) => a.length()
         Struct(a) => a.length()
         Variant(a) => a.length()
+        AggregateState(a) => a.length()
       }
   }
 }
@@ -337,6 +347,8 @@ pub fn Column::value_at(self : Column, row : Int32) -> Scalar {
           }
         // The payload already holds the boxed variant; its run-time type travels with the value.
         Variant(a) => a[self.offset + row]
+        // A state is boxed the same way: its kind and fields travel with the value.
+        AggregateState(a) => a[self.offset + row]
       }
   }
 }
@@ -445,6 +457,10 @@ pub fn Column::gather(self : Column, indices : Array[Int32]) -> Column {
               )
             Variant(a) =>
               ColumnData::Variant(
+                Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
+              )
+            AggregateState(a) =>
+              ColumnData::AggregateState(
                 Array::makei(length, fn(i) { a[self.offset + indices[i]] }),
               )
           },
@@ -723,6 +739,19 @@ fn append_growable(
           } else {
             match values[i - old] {
               Variant(inner) => Scalar::Variant(inner)
+              _ => Scalar::Null
+            }
+          }
+        }),
+      )
+    AggregateState(a) =>
+      ColumnData::AggregateState(
+        Array::makei(total, fn(i) {
+          if i < old {
+            a[self.offset + i]
+          } else {
+            match values[i - old] {
+              AggregateState(..) as state => state
               _ => Scalar::Null
             }
           }

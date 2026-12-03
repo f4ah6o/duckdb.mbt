@@ -553,6 +553,11 @@ fn cast_to_double(value : Scalar) -> Scalar raise EngineError {
 /// CAST to VARCHAR.
 fn cast_to_varchar(value : Scalar) -> Scalar raise EngineError {
   match value {
+    // A state's text is exactly what the state cell displays: the accumulator, bare when it is
+    // one field and as a struct when it is several (measured on 2.0.1; see
+    // aggregate_state_text). It is NOT serialized bytes, and the pinned oracle prints the same
+    // text on every run.
+    AggregateState(fields~, ..) => String(aggregate_state_text(fields))
     String(s) => String(s)
     Bool(b) => String(if b { "true" } else { "false" })
     Int(i) => String(i.to_string())
@@ -1241,6 +1246,13 @@ pub fn cast_scalar(
       Uuid =>
         raise EngineError::Internal(
           message="a CAST to UUID bypassed the UUID cast rule",
+        )
+      // AGGREGATE_STATE is an internal type: it is produced by EXPORT_STATE and consumed by
+      // finalize/combine, and DuckDB does not even let the name be written in a CAST.
+      AggregateState(..) =>
+        raise EngineError::NotSupported(
+          feature="CAST to AGGREGATE_STATE",
+          detail="AGGREGATE_STATE is produced by EXPORT_STATE and consumed by finalize/combine; it has no cast target form",
         )
       UTinyInt | USmallInt | UInteger | UBigInt =>
         cast_to_unsigned(value, target)
@@ -2949,6 +2961,11 @@ fn cast_from_unsigned(
     HugeInt => HugeInt(checked_hugeint_size(exact))
     UHugeInt => UHugeInt(exact)
     Bignum => Bignum(exact)
+    AggregateState(..) =>
+      raise EngineError::NotSupported(
+        feature="CAST to AGGREGATE_STATE",
+        detail="AGGREGATE_STATE is produced by EXPORT_STATE and consumed by finalize/combine; it has no cast target form",
+      )
     UTinyInt | USmallInt | UInteger | UBigInt => cast_to_unsigned(value, target)
     Decimal(width, scale) =>
       Decimal(

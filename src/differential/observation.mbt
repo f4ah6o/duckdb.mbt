@@ -122,6 +122,10 @@ fn scalar_key(value : @engine.Scalar) -> String {
       offset.to_string()
     // Exact types get their own tags so 3 (INTEGER), 3 (HUGEINT) and 3.0 (DECIMAL(2,1))
     // never compare equal by accident.
+    // A state keys by its kind and rendered accumulator: two states are the same observation
+    // exactly when they print the same, which is the only equality this engine defines for one
+    // (comparing states is refused by name).
+    @engine.Scalar::AggregateState(..) => "G" + value.to_canonical_string()
     @engine.Scalar::HugeInt(h) => "H" + h.to_string()
     // UHUGEINT keeps its own tag for the same reason: 2^128-1 and a HUGEINT of the same digits
     // are different values in different types.

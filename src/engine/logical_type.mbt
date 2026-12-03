@@ -169,6 +169,22 @@ pub(all) enum LogicalType {
   /// variant of a LIST/STRUCT does not remember its children's SQL types and the casts that need
   /// them are refused by name.
   Variant
+  /// SQL AGGREGATE_STATE: the intermediate state of one aggregate, exported by EXPORT_STATE.
+  ///
+  /// It carries the aggregate KIND and BOTH types: `arg` is the aggregate's argument type, which
+  /// says how the accumulator is stored (a DECIMAL sum keeps the unscaled integer, an INTERVAL
+  /// average keeps months/days/micros), and `result` is what `finalize` returns. Both are needed
+  /// statically: the result type of `finalize(state)` is decided at bind time from this type.
+  ///
+  /// Measured on the pinned 2.0.1 oracle: `typeof(sum(x) EXPORT_STATE)` is AGGREGATE_STATE, and
+  /// the type is NOT spellable in SQL (`CAST(x AS AGGREGATE_STATE)` is "Type with name
+  /// AGGREGATE_STATE does not exist!"). Its value renders as the accumulator (a bare number for a
+  /// one-field state, a struct for a multi-field one), never as serialized bytes.
+  AggregateState(
+    kind~ : AggregateKind,
+    arg~ : LogicalType,
+    result~ : LogicalType,
+  )
   /// The type of the untyped NULL literal.
   Null
   /// A type the binder could not determine yet.
@@ -192,6 +208,9 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
     UHugeInt => "UHUGEINT"
     Uuid => "UUID"
     Bignum => "BIGNUM"
+    // DuckDB's own name for the type, and the only spelling it accepts in typeof output. Measured:
+    // `typeof(sum(x) EXPORT_STATE)` is AGGREGATE_STATE and the name is not a castable type.
+    AggregateState(..) => "AGGREGATE_STATE"
     Decimal(width, scale) =>
       "DECIMAL(" + width.to_string() + "," + scale.to_string() + ")"
     Float => "FLOAT"

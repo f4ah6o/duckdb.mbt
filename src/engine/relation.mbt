@@ -371,6 +371,16 @@ pub fn column_from_scalars(
     // A VARIANT keeps each row's boxed value: its run-time type is part of the value, so there
     // is no per-column storage class to normalise it into.
     Variant => ColumnData::Variant(values)
+    // A state is boxed per row like a VARIANT: its kind and fields are part of the value.
+    AggregateState(..) =>
+      ColumnData::AggregateState(
+        Array::makei(n, fn(i) {
+          match values[i] {
+            AggregateState(..) as state => state
+            _ => Scalar::Null
+          }
+        }),
+      )
     Null | Unknown => ColumnData::Bool(FixedArray::make(n, false))
   }
   Column::from_data_with_validity(logical_type, data, validity)
