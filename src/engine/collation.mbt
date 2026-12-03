@@ -145,6 +145,29 @@ fn collation_key_expr(expr : Expr) -> Expr raise EngineError {
 }
 
 ///|
+/// Whether any COLLATE clause appears anywhere in an expression.
+///
+/// HASH is the one scalar function whose VALUE would change under a collation: 2.0.1 pushes
+/// the collation into the argument and hashes the normalised text, so hash('A' COLLATE
+/// NOCASE) equals hash('a'). This engine does not push a collation into HASH, so a call with
+/// one is refused by name in the binder instead of answering hash('A') -- a different value
+/// under the same name.
+fn expr_contains_collation(expr : Expr) -> Bool {
+  match collation_top(expr) {
+    Some(_) => true
+    None => {
+      let mut found = false
+      for child in expression_children(expr) {
+        if expr_contains_collation(child) {
+          found = true
+        }
+      }
+      found
+    }
+  }
+}
+
+///|
 /// Whether a binary operator is a comparison whose operands share one collation.
 fn collation_comparison_op(op : BinaryOp) -> Bool {
   match op {

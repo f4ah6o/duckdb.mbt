@@ -626,6 +626,26 @@ pub fn cast_scalar(
   if from == Null && target is Struct(_) {
     return value
   }
+  // ENUM casts. An enum value IS its label: a VARCHAR converts by finding the label (exact and
+  // case-sensitive -- measured on 2.0.1: 'SAD' does not match 'sad'), an enum converts to VARCHAR
+  // as the label, and a cast between two DIFFERENT enum types is refused rather than re-indexed
+  // (measured: 'sad'::mood::ab is a Conversion error). A cast from an enum to any other target
+  // goes through the label text, which is what DuckDB does: `('ok'::e)::INTEGER` reports
+  // "Could not convert string 'ok' to INT32".
+  match target {
+    Enum(labels~) => return cast_to_enum(value, from, labels)
+    _ => ()
+  }
+  match from {
+    Enum(..) =>
+      match value {
+        Null => return Null
+        Enum(labels~, index~) =>
+          return cast_scalar(String(labels[index.to_int()]), Varchar, target)
+        _ => ()
+      }
+    _ => ()
+  }
   // The one cast INTO an aggregate state that DuckDB accepts: a value of the state's own DATA
   // type, which is what `INSERT INTO lttb_states VALUES ([{...}, NULL])` performs. lttb's
   // state IS its buffered point list, so importing that list is the whole conversion. Every
@@ -1323,6 +1343,12 @@ pub fn cast_scalar(
       Uuid =>
         raise EngineError::Internal(
           message="a CAST to UUID bypassed the UUID cast rule",
+        )
+      // Unreachable: a CAST to ENUM is decided by the enum rule above, before this dispatch.
+      // The arm keeps the dispatch total and fails loudly if that invariant breaks.
+      Enum(_) =>
+        raise EngineError::Internal(
+          message="a CAST to ENUM bypassed the enum cast rule",
         )
       // AGGREGATE_STATE is an internal type: it is produced by EXPORT_STATE and consumed by
       // finalize/combine, and DuckDB does not even let the name be written in a CAST.
@@ -2046,6 +2072,27 @@ fn compare_scalars(left : Scalar, right : Scalar) -> Int32 raise EngineError {
       }
     }
     (String(a), String(b)) => compare_strings(a, b)
+    // An ENUM beside a VARCHAR compares as TEXT. The binder's coercion inserts that cast for the
+    // infix spelling, but the quoted-function spelling (`"="(enum, 'b')`) evaluates the two
+    // argument VALUES directly, so the rule is stated here too; both spellings must agree.
+    (Enum(labels~, index~), String(b)) =>
+      compare_strings(labels[index.to_int()], b)
+    (String(a), Enum(labels~, index~)) =>
+      compare_strings(a, labels[index.to_int()])
+    // Two ENUM values order by LABEL INDEX, never by label text: ENUM('sad','ok','happy') sorts
+    // sad < ok < happy. The binder only admits two enums with the SAME label list, so the index is
+    // the value's position in the one order both sides share; a mixed pair here is a binder bug.
+    (
+      Enum(labels=left_labels, index=left_index),
+      Enum(labels=right_labels, index=right_index),
+    ) =>
+      if left_labels == right_labels {
+        left_index.compare(right_index)
+      } else {
+        raise EngineError::Internal(
+          message="two different ENUM types reached a comparison",
+        )
+      }
     // BLOBs order bytewise, which is DuckDB's memcmp order: order by payload, never by the
     // rendered text. The element rule is measured on 2.0.1 (see blob_compare).
     (Blob(a), Blob(b)) => blob_compare(a, b)
@@ -2341,6 +2388,18 @@ fn values_identical(left : Scalar, right : Scalar) -> Bool raise EngineError {
         same
       }
     (Int(a), Int(b)) => a == b
+    // An ENUM's label compared with text, for the quoted-function `IS [NOT] DISTINCT FROM`
+    // spelling, which evaluates the argument values without the binder's infix cast.
+    (Enum(labels~, index~), String(b)) => labels[index.to_int()] == b
+    (String(a), Enum(labels~, index~)) => a == labels[index.to_int()]
+    // Two ENUM values are the same value exactly when their label lists and indices agree; the
+    // index is the value, so two enums with the same label text but different orders are NOT
+    // identical (the binder keeps them apart before this point, and comparing the indices here
+    // would otherwise be a plausible wrong answer).
+    (
+      Enum(labels=left_labels, index=left_index),
+      Enum(labels=right_labels, index=right_index),
+    ) => left_labels == right_labels && left_index == right_index
     (Bool(a), Bool(b)) => a == b
     (String(a), String(b)) => a == b
     (Blob(a), Blob(b)) => a == b
@@ -2608,11 +2667,73 @@ fn cast_to_bignum(value : Scalar) -> Scalar raise EngineError {
 }
 
 ///|
+/// Cast a value to ENUM(labels): the label is the value.
+///
+/// The three accepted sources are the null, the same label list (identity) and a VARCHAR whose
+/// text is EXACTLY one of the labels. Everything else is DuckDB's own rejection: a cast between
+/// two different enum types, and a cast from a non-text type, are conversion errors there too
+/// (measured: (1::INTEGER)::ENUM('a','b') is "Unimplemented type for cast").
+fn cast_to_enum(
+  value : Scalar,
+  from : LogicalType,
+  labels : Array[String],
+) -> Scalar raise EngineError {
+  match value {
+    Null => Null
+    Enum(labels=value_labels, index~) =>
+      if value_labels == labels {
+        Enum(labels~, index~)
+      } else {
+        raise EngineError::Conversion(
+          message="Type " +
+            LogicalType::Enum(labels=value_labels).sql_name() +
+            " with value " +
+            value_labels[index.to_int()] +
+            " can't be cast to the destination type " +
+            LogicalType::Enum(labels~).sql_name(),
+        )
+      }
+    String(text) =>
+      match enum_label_index(labels, text) {
+        Some(index) => Enum(labels~, index~)
+        None =>
+          raise EngineError::Conversion(
+            message="Could not convert string '" +
+              text +
+              "' to " +
+              LogicalType::Enum(labels~).sql_name(),
+          )
+      }
+    _ =>
+      raise EngineError::Conversion(
+        message="Unimplemented type for cast (" +
+          from.sql_name() +
+          " -> " +
+          LogicalType::Enum(labels~).sql_name() +
+          ")",
+      )
+  }
+}
+
+///|
+/// The index of `label` in an enum's label list, or None.
+fn enum_label_index(labels : Array[String], label : String) -> Int32? {
+  for i = 0; i < labels.length(); i = i + 1 {
+    if labels[i] == label {
+      return Some(i)
+    }
+  }
+  None
+}
+
+///|
 /// Cast to DECIMAL(width, scale), exactly.
 ///
 /// An integer becomes `value * 10^scale`, which is exact by construction. A decimal is rescaled:
-/// multiplying is always exact, dividing is only accepted when nothing is dropped, because a
-/// silent rounding here would undo the reason decimal exists.
+/// multiplying is always exact, while an excess scale is dropped by DuckDB's own rule -- round
+/// half away from zero, then range-check (9.49::DECIMAL(1,0) is 9, 0.25::DECIMAL(2,1) is 0.3,
+/// 9.5::DECIMAL(1,0) is out of range). The rounding is the oracle's, not a convenience: the
+/// destination type has fewer fractional digits, so some value has to be chosen.
 fn cast_to_decimal(
   value : Scalar,
   width : Int32,
@@ -2658,23 +2779,23 @@ fn cast_to_decimal(
         let scaled = unscaled.mul(pow10_decimal(scale - from_scale))
         Decimal(checked_decimal_rescale(scaled, width, scale, text), scale)
       } else {
+        // DuckDB ROUNDS the digits an excess scale drops, half AWAY FROM ZERO, and only then
+        // range-checks: 9.49::DECIMAL(1,0) is 9, 0.25::DECIMAL(2,1) is 0.3, -0.15::DECIMAL(2,1)
+        // is -0.2, and 9.5::DECIMAL(1,0) is out of range rather than 9 (measured on 2.0.1).
+        // The magnitude is rounded so the sign cannot change the carry direction; the source
+        // text is what the out-of-range message quotes.
         let divisor = pow10_decimal(from_scale - scale)
-        let quotient = unscaled.div(divisor)
-        let remainder = unscaled.mod(divisor)
-        // DuckDB ROUNDS an excess scale here (9.49::DECIMAL(1,0) is 9) and only then
-        // range-checks. This engine refuses the dropped digit instead of rounding it, which
-        // is the documented handoff `43-decimal-cast-rounding`; the refusal is a conversion
-        // error, not a value, and the message says what is actually missing.
-        if !remainder.is_zero() {
-          raise EngineError::Conversion(
-            message="cannot cast DECIMAL(" +
-              width.to_string() +
-              "," +
-              scale.to_string() +
-              ") without dropping digits",
-          )
+        let zero = @big.BigInt::from_int64(0L)
+        let negative = unscaled.compare(zero) < 0
+        let magnitude = unscaled.abs()
+        let mut rounded = magnitude.div(divisor)
+        let remainder = magnitude.mod(divisor)
+        if !remainder.is_zero() &&
+          remainder.mul(@big.BigInt::from_int64(2L)).compare(divisor) >= 0 {
+          rounded = rounded.add(@big.BigInt::from_int64(1L))
         }
-        Decimal(checked_decimal_rescale(quotient, width, scale, text), scale)
+        let signed = if negative { rounded.neg() } else { rounded }
+        Decimal(checked_decimal_rescale(signed, width, scale, text), scale)
       }
     }
     // A text source parses DuckDB's numeric grammar and rounds half away from zero at the
@@ -3083,6 +3204,11 @@ fn cast_from_unsigned(
       raise EngineError::NotSupported(
         feature="CAST to AGGREGATE_STATE",
         detail="AGGREGATE_STATE is produced by EXPORT_STATE and consumed by finalize/combine; it has no cast target form",
+      )
+    // Unreachable: the enum target rule returns before an unsigned value reaches this dispatch.
+    Enum(_) =>
+      raise EngineError::Internal(
+        message="an unsigned value reached the enum target dispatch",
       )
     UTinyInt | USmallInt | UInteger | UBigInt => cast_to_unsigned(value, target)
     Decimal(width, scale) =>

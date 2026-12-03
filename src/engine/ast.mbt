@@ -995,8 +995,30 @@ pub(all) enum Statement {
   DropView(name~ : String, if_exists~ : Bool)
   /// INSERT INTO ... VALUES ....
   Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
+  /// `UPDATE <table> [AS <alias>] SET <column> = <expr> [, ...] [FROM <source>] [WHERE <expr>]`.
+  ///
+  /// The assignments are kept as written, in written order, so the executor can reject a second
+  /// assignment to the same column (DuckDB's Binder error) instead of silently letting the last
+  /// one win. A `FROM` source turns the statement into a join: the target row is paired with
+  /// every source row, and the predicate and the right-hand sides are evaluated over that pair.
+  Update(
+    table~ : String,
+    /// The table's alias, when written. Qualified names in the assignments and the predicate
+    /// resolve through it, exactly as they do in a SELECT's FROM item.
+    table_alias~ : String?,
+    assignments~ : Array[(String, Expr)],
+    from~ : FromSource?,
+    where_~ : Expr?,
+  )
+  /// `DELETE FROM <table> [WHERE <expr>]`.
+  Delete(table~ : String, where_~ : Expr?)
   /// CREATE SEQUENCE.
   CreateSequence(name~ : String)
+  /// `CREATE [OR REPLACE] TYPE <name> AS ENUM (<labels>)`.
+  ///
+  /// The labels are kept in DECLARATION order because that order is the value's comparison order,
+  /// not a display detail.
+  CreateEnum(name~ : String, labels~ : Array[String], or_replace~ : Bool)
   /// `SET <name> = <value>`.
   ///
   /// The name and value are kept rather than acted on here: which settings this engine

@@ -70,6 +70,11 @@ pub(all) struct Parser {
   /// The count is how the CTE parser decides whether the body it just parsed is recursive at
   /// all: `WITH RECURSIVE x AS (SELECT 1)` is legal and simply not recursive.
   mut recursive_refs : Int32
+  /// ENUM types visible to this parse, from the session's catalogue.
+  ///
+  /// A type name is resolved while the type is PARSED, before the executor runs, so the catalogue
+  /// has to be visible here. The list is the session's, in creation order.
+  enum_types : Array[EnumType]
 }
 
 ///|
@@ -79,6 +84,7 @@ fn Parser::new(
   regex_full~ : Bool = false,
   default_order_descending~ : Bool = false,
   max_expression_depth~ : Int32 = 1000,
+  enum_types~ : Array[EnumType] = [],
 ) -> Parser {
   {
     tokens,
@@ -94,6 +100,7 @@ fn Parser::new(
     chars,
     recursive_scope: [],
     recursive_refs: 0,
+    enum_types,
   }
 }
 
@@ -270,6 +277,7 @@ pub fn parse_sql_with(
   regex_full : Bool,
   default_order_descending~ : Bool = false,
   max_expression_depth~ : Int32 = 1000,
+  enum_types~ : Array[EnumType] = [],
 ) -> Result[Statement, EngineError] {
   let tokens = match tokenize(sql) {
     Ok(t) => t
@@ -285,6 +293,7 @@ pub fn parse_sql_with(
     regex_full~,
     default_order_descending~,
     max_expression_depth~,
+    enum_types~,
   )
   let statement = parse_statement(parser)
   // Tolerate one trailing semicolon, then demand end of input.
@@ -429,8 +438,6 @@ fn unimplemented_statement_form(word : String) -> String? {
   match word {
     "begin" | "start" | "commit" | "rollback" | "abort" | "end" =>
       Some("statement: BEGIN/COMMIT/ROLLBACK")
-    "update" => Some("statement: UPDATE")
-    "delete" => Some("statement: DELETE")
     "copy" => Some("statement: COPY")
     "attach" | "detach" => Some("statement: ATTACH/DETACH")
     "explain" => Some("statement: EXPLAIN")
@@ -440,7 +447,6 @@ fn unimplemented_statement_form(word : String) -> String? {
     "show" => Some("statement: SHOW")
     "vacuum" => Some("statement: VACUUM")
     "use" => Some("statement: USE")
-    "from" => Some("statement: FROM-first query")
     _ => None
   }
 }
@@ -708,24 +714,9 @@ fn parse_statement(p : Parser) -> Statement {
     let is_sequence = kind_word == "sequence"
     let is_macro = kind_word == "macro"
     let is_view = kind_word == "view"
-    let is_user_type = match p.peek_at(1).kind {
-      Ident(word) => word.to_lower() == "type" || word.to_lower() == "domain"
-      _ => false
-    }
+    let is_user_type = kind_word == "type" || kind_word == "domain"
     if is_user_type {
-      // DuckDB's `CREATE TYPE ... AS ENUM (...)` needs a catalogue of user-defined types AND
-      // an ENUM logical type with its own comparison order. Without both, accepting the
-      // statement would let the corpus's next steps (`CREATE TABLE enums (e mood[])` and
-      // `INSERT INTO enums VALUES (['happy', 'sad'])`) read a type that has no value rule.
-      // Refused BY NAME so docs/UNSUPPORTED.md can rank it; measured: 2 corpus steps
-      // (list_where.test and list_unique.test) open with it.
-      p.fail(
-        EngineError::NotSupported(
-          feature="CREATE TYPE (ENUM and other user-defined types)",
-          detail="a user-defined type needs a catalogue entry and an ENUM logical type with its own label order; neither exists here, so the CREATE TYPE statement is refused rather than accepted without defining anything",
-        ),
-      )
-      parse_create_table(p)
+      parse_create_type(p, kind_word == "domain")
     } else if is_sequence {
       parse_create_sequence(p)
     } else if is_macro {
@@ -739,6 +730,14 @@ fn parse_statement(p : Parser) -> Statement {
     parse_drop_object(p)
   } else if p.at_keyword("insert") {
     parse_insert(p)
+  } else if p.at_keyword("update") {
+    parse_update(p)
+  } else if p.at_keyword("delete") {
+    parse_delete(p)
+  } else if p.at_keyword("from") {
+    // A FROM-first query. The form is a SELECT with its source written first, so it produces the
+    // same AST; refusing it used to hide four corpus steps behind a statement-form refusal.
+    Select(parse_select(p))
   } else if p.at_keyword("set") {
     parse_set(p)
   } else if p.at_keyword("pragma") {
@@ -771,8 +770,68 @@ fn parse_statement(p : Parser) -> Statement {
 }
 
 ///|
+/// One query term: the ordinary `SELECT ...` form or DuckDB's FROM-first form.
+///
+/// A FROM-first query is the SAME select with its FROM written before the projection:
+/// `FROM t WHERE p SELECT x ORDER BY x` is `SELECT x FROM t WHERE p ORDER BY x`. The WHERE,
+/// GROUP BY and HAVING clauses still belong after the select list, which is why the projection
+/// is parsed here and the ordinary clause order is kept below (measured on 2.0.1: `FROM t WHERE p
+/// SELECT x` is a syntax error while `FROM t SELECT x WHERE p` is accepted).
+fn parse_select_term(p : Parser) -> SelectStmt {
+  if p.at_keyword("from") {
+    parse_from_first_select(p)
+  } else {
+    parse_select_core(p)
+  }
+}
+
+///|
+/// `FROM <source> [SELECT <list>] [WHERE ...] [GROUP BY ...] [HAVING ...]`, without the trailing
+/// ORDER BY / LIMIT / set operations, which `parse_select` applies to the whole expression.
+///
+/// The select list is optional: `FROM t` is `SELECT * FROM t`. A FROM-first term is also a
+/// set-operation operand, which is why this is reached through `parse_select_term`.
+fn parse_from_first_select(p : Parser) -> SelectStmt {
+  p.expect_keyword("from")
+  let from = parse_from(p)
+  let mut distinct = false
+  let items : Array[SelectItem] = []
+  if p.eat_keyword("select") {
+    distinct = p.eat_keyword("distinct")
+    if !distinct {
+      ignore(p.eat_keyword("all"))
+    }
+    items.push(parse_select_item(p))
+    while !p.failed() && p.eat_kind(Comma) {
+      items.push(parse_select_item(p))
+    }
+  } else {
+    // No projection: the query is `SELECT *`.
+    items.push(Star)
+  }
+  let where_ = if p.eat_keyword("where") { Some(parse_expr(p)) } else { None }
+  let (group_by, group_by_all) = parse_group_by(p)
+  let having = if p.eat_keyword("having") { Some(parse_expr(p)) } else { None }
+  {
+    distinct,
+    items,
+    from: Some(from),
+    where_,
+    having,
+    order_by: [],
+    order_by_all: None,
+    group_by,
+    group_by_all,
+    limit: None,
+    limit_percent: false,
+    offset: None,
+    set_ops: [],
+  }
+}
+
+///|
 fn parse_select(p : Parser) -> SelectStmt {
-  let body = parse_select_core(p)
+  let body = parse_select_term(p)
   // Set operations bind left to right and the combined result takes the ORDER BY and LIMIT that
   // follow the last term, so the body parsed above carries neither.
   //
@@ -786,7 +845,7 @@ fn parse_select(p : Parser) -> SelectStmt {
   // `(a INTERSECT b) UNION c`, so those terms go into the same flat list first.
   while !p.failed() && p.at_keyword("intersect") {
     let kind = parse_intersect_kind(p)
-    let right = parse_select_core(p)
+    let right = parse_select_term(p)
     set_ops.push({ kind, query: right, })
   }
   // The UNION / EXCEPT level. Each right operand is an INTERSECT chain of its own, which is how
@@ -938,11 +997,11 @@ fn parse_intersect_kind(p : Parser) -> SetOpKind {
 /// A chain of zero terms is the body unchanged, which is the common case; a chain of one or more
 /// becomes a nested SelectStmt so the flat outer list does not lose the grouping.
 fn parse_intersect_chain(p : Parser) -> SelectStmt {
-  let first = parse_select_core(p)
+  let first = parse_select_term(p)
   let ops : Array[SetOp] = []
   while !p.failed() && p.at_keyword("intersect") {
     let kind = parse_intersect_kind(p)
-    let right = parse_select_core(p)
+    let right = parse_select_term(p)
     ops.push({ kind, query: right, })
   }
   if ops.length() == 0 {
@@ -1361,7 +1420,63 @@ fn Parser::skip_create_modifiers(self : Parser) -> Int32? {
 }
 
 ///|
-/// `CREATE [OR REPLACE] [TEMP] MACRO <name>[(<params>)] AS [TABLE] <body>`.
+/// `CREATE [OR REPLACE] TYPE <name> AS ENUM (...)`, and the by-name refusal of every other
+/// user-defined type form.
+///
+/// `CREATE TYPE ... AS INTEGER` is DuckDB's alias/DISTINCT type (its casts have their own
+/// rules) and `CREATE DOMAIN` adds constraints; neither is modelled, so both are refused by
+/// name rather than creating a type whose casts would be guessed.
+fn parse_create_type(p : Parser, is_domain : Bool) -> Statement {
+  p.expect_keyword("create")
+  let mut or_replace = false
+  if p.at_keyword("or") {
+    ignore(p.bump())
+    p.expect_keyword("replace")
+    or_replace = true
+  }
+  if p.at_keyword("temp") || p.at_keyword("temporary") {
+    ignore(p.bump())
+  }
+  ignore(p.bump()) // TYPE or DOMAIN
+  let name = match p.peek().kind {
+    Ident(text) => {
+      ignore(p.bump())
+      text
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected a type name", p.peek().offset))
+      ""
+    }
+  }
+  if is_domain {
+    p.fail(
+      EngineError::NotSupported(
+        feature="CREATE DOMAIN",
+        detail="a domain adds constraints and its own cast rules; only CREATE TYPE ... AS ENUM is implemented",
+      ),
+    )
+    return CreateEnum(name~, labels=[], or_replace~)
+  }
+  if !p.eat_keyword("as") {
+    p.fail(EngineError::parse_at("expected AS", p.peek().offset))
+    return CreateEnum(name~, labels=[], or_replace~)
+  }
+  if !p.at_keyword("enum") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="CREATE TYPE ... AS <non-ENUM> (user-defined alias types)",
+        detail="DuckDB's non-ENUM CREATE TYPE builds an alias/DISTINCT type with its own cast rules; this engine implements ENUM only, so the statement is refused rather than creating a type it cannot cast to",
+      ),
+    )
+    return CreateEnum(name~, labels=[], or_replace~)
+  }
+  p.expect_keyword("enum")
+  let labels = parse_enum_labels(p)
+  CreateEnum(name~, labels~, or_replace~)
+}
+
+///|
+/// `CREATE [OR REPLACE] [TEMP] MACRO <name>[(<params>)] AS [TABLE] <body>.
 ///
 /// The body is recorded as its own source TEXT rather than as a parsed node, which is what makes
 /// macro expansion exact: the body is re-read with the argument expressions substituted into
@@ -1872,7 +1987,9 @@ fn parse_drop_object(p : Parser) -> Statement {
       | "macro"
       | "secret"
       | "database"
-      | "function" => {
+      | "function"
+      | "type"
+      | "domain" => {
         p.fail(
           EngineError::NotSupported(
             feature="statement: DROP " + word.to_upper(),
@@ -1936,6 +2053,145 @@ fn parse_insert(p : Parser) -> Statement {
   p.expect_keyword("values")
   let rows = parse_values_body(p)
   Insert(table~, columns~, rows~)
+}
+
+///|
+/// The target table of an UPDATE or DELETE statement.
+///
+/// One identifier, as in INSERT and DROP: this engine's catalog is a flat name space with a temp
+/// layer, so there is no qualified name to parse.
+fn parse_statement_table_name(p : Parser) -> String {
+  match p.peek().kind {
+    Ident(name) => {
+      ignore(p.bump())
+      name
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected a table name", p.peek().offset))
+      ""
+    }
+  }
+}
+
+///|
+/// `UPDATE <table> [[AS] <alias>] SET <column> = <expr> [, ...] [FROM <source>] [WHERE <expr>]`.
+///
+/// The shape only: which columns exist, whether an assignment reads the row being replaced, and
+/// whether the value casts to the column's type are all decided by the executor, against the
+/// catalog the statement will actually run on.
+fn parse_update(p : Parser) -> Statement {
+  p.expect_keyword("update")
+  let table = parse_statement_table_name(p)
+  let mut table_alias : String? = None
+  if p.eat_keyword("as") {
+    table_alias = Some(parse_required_alias(p))
+  } else if !p.at_keyword("set") {
+    match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        table_alias = Some(name)
+      }
+      _ => ()
+    }
+  }
+  p.expect_keyword("set")
+  let assignments : Array[(String, Expr)] = []
+  let mut more = true
+  while more && !p.failed() {
+    let first = match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        name
+      }
+      _ => {
+        p.fail(EngineError::parse_at("expected a column name", p.peek().offset))
+        ""
+      }
+    }
+    let mut column = first
+    let mut qualifier : String? = None
+    if p.eat_kind(Dot) {
+      qualifier = Some(first)
+      column = match p.peek().kind {
+        Ident(name) => {
+          ignore(p.bump())
+          name
+        }
+        _ => {
+          p.fail(
+            EngineError::parse_at("expected a column name", p.peek().offset),
+          )
+          ""
+        }
+      }
+    }
+    // A qualified assignment names the table being updated. A different table's column is not
+    // assignable, and answering as if it were would be a wrong STATE, so it is the Binder error
+    // DuckDB reports for the same statement.
+    match qualifier {
+      Some(name) => {
+        let wanted = match table_alias {
+          Some(value) => value
+          None => table
+        }
+        if name.to_lower() != wanted.to_lower() {
+          p.fail(
+            EngineError::Binder(
+              message="Referenced update column " +
+                name +
+                "." +
+                column +
+                " not found in table!",
+            ),
+          )
+        }
+      }
+      None => ()
+    }
+    p.expect_kind(Eq, "=")
+    let value = parse_expr(p)
+    assignments.push((column, value))
+    more = p.eat_kind(Comma)
+  }
+  let from = if p.eat_keyword("from") { Some(parse_from(p)) } else { None }
+  let where_ = if p.eat_keyword("where") { Some(parse_expr(p)) } else { None }
+  Update(table~, table_alias~, assignments~, from~, where_~)
+}
+
+///|
+/// `DELETE FROM <table> [WHERE <expr>]`.
+fn parse_delete(p : Parser) -> Statement {
+  p.expect_keyword("delete")
+  p.expect_keyword("from")
+  let table = parse_statement_table_name(p)
+  // DELETE ... USING pairs the target with another source. DuckDB accepts it; this engine has
+  // no rule for it yet, so it is refused by name rather than parsed as a DELETE with no WHERE
+  // (which would remove every row, a wrong STATE).
+  if p.at_keyword("using") {
+    p.fail(
+      EngineError::NotSupported(
+        feature="statement: DELETE ... USING",
+        detail="DELETE ... USING pairs each target row with another source, like UPDATE ... FROM; only the plain DELETE FROM <table> [WHERE ...] form is implemented",
+      ),
+    )
+  }
+  let where_ = if p.eat_keyword("where") { Some(parse_expr(p)) } else { None }
+  Delete(table~, where_~)
+}
+
+///|
+/// Parse a required alias after `AS`.
+fn parse_required_alias(p : Parser) -> String {
+  match p.peek().kind {
+    Ident(name) => {
+      ignore(p.bump())
+      name
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected an alias name", p.peek().offset))
+      ""
+    }
+  }
 }
 
 ///|
@@ -2136,36 +2392,47 @@ fn parse_base_type(p : Parser) -> LogicalType {
       if lower == "map" {
         return parse_map_type(p)
       }
+      // An inline ENUM type: ENUM('sad', 'ok'). DuckDB accepts it wherever a type name is
+      // allowed, and it is the same type CREATE TYPE builds.
+      if lower == "enum" {
+        return parse_inline_enum(p)
+      }
       match logical_type_from_keyword(word) {
         Some(t) => parse_time_zone_modifier(p, t)
         None =>
-          match unimplemented_duckdb_type_name(word) {
-            // A type DuckDB has and this engine does not. Refused by name, not as a syntax
-            // error: the SQL is valid DuckDB, so a `statement error` step that used it must not
-            // be scored as a correct rejection. A word that is NOT a DuckDB type -- including
-            // POINTER, HASH and ANY, which the oracle rejects itself -- still fails below.
-            Some(name) => {
-              p.fail(
-                EngineError::NotSupported(
-                  feature="type: " + name,
-                  detail="'" +
-                    word +
-                    "' names DuckDB's " +
-                    name +
-                    " type, which this engine does not implement",
-                ),
-              )
-              Unknown
-            }
-            None => {
-              p.fail(
-                EngineError::parse_at(
-                  "unknown type name '" + word + "'",
-                  p.peek().offset,
-                ),
-              )
-              Unknown
-            }
+          match p.enum_labels(word) {
+            // A user-defined ENUM. Its name is resolved HERE, while the type is parsed, because
+            // the executor that will run the statement has not seen it yet.
+            Some(labels) => parse_time_zone_modifier(p, Enum(labels~))
+            None =>
+              match unimplemented_duckdb_type_name(word) {
+                // A type DuckDB has and this engine does not. Refused by name, not as a syntax
+                // error: the SQL is valid DuckDB, so a `statement error` step that used it must not
+                // be scored as a correct rejection. A word that is NOT a DuckDB type -- including
+                // POINTER, HASH and ANY, which the oracle rejects itself -- still fails below.
+                Some(name) => {
+                  p.fail(
+                    EngineError::NotSupported(
+                      feature="type: " + name,
+                      detail="'" +
+                        word +
+                        "' names DuckDB's " +
+                        name +
+                        " type, which this engine does not implement",
+                    ),
+                  )
+                  Unknown
+                }
+                None => {
+                  p.fail(
+                    EngineError::parse_at(
+                      "unknown type name '" + word + "'",
+                      p.peek().offset,
+                    ),
+                  )
+                  Unknown
+                }
+              }
           }
       }
     }
@@ -2174,6 +2441,56 @@ fn parse_base_type(p : Parser) -> LogicalType {
       Unknown
     }
   }
+}
+
+///|
+/// The label list of a session ENUM type named `name`, or None when no such type exists.
+fn Parser::enum_labels(self : Parser, name : String) -> Array[String]? {
+  let target = name.to_lower()
+  for i = 0; i < self.enum_types.length(); i = i + 1 {
+    let enum_type = self.enum_types[i]
+    if enum_type.name.to_lower() == target {
+      return Some(enum_type.labels)
+    }
+  }
+  None
+}
+
+///|
+/// `ENUM('label', ...)`: the label list, with the parentheses consumed.
+///
+/// The caller has consumed the ENUM keyword. An empty list is legal: the oracle accepts
+/// `CREATE TYPE empty_enum AS ENUM ()`.
+fn parse_enum_labels(p : Parser) -> Array[String] {
+  // The ENUM keyword has already been consumed by the caller.
+  p.expect_kind(LParen, "(")
+  let labels : Array[String] = []
+  let mut first = true
+  while !p.failed() && !p.at_kind(RParen) {
+    if !first {
+      if !p.eat_kind(Comma) {
+        break
+      }
+    }
+    first = false
+    match p.peek().kind {
+      String(text) => {
+        ignore(p.bump())
+        labels.push(text)
+      }
+      _ =>
+        p.fail(EngineError::parse_at("expected an enum label", p.peek().offset))
+    }
+  }
+  p.expect_kind(RParen, ")")
+  labels
+}
+
+///|
+/// The inline type spelling `ENUM('a', 'b')`.
+fn parse_inline_enum(p : Parser) -> LogicalType {
+  let labels = parse_enum_labels(p)
+  Enum(labels~)
 }
 
 ///|

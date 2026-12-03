@@ -115,6 +115,14 @@ pub(all) enum Scalar {
   /// a DOUBLE for fsum's value/err pair). The kind travels with the value so rendering and
   /// finalize work wherever a state is handled, including inside a list or a boxed cell.
   AggregateState(kind~ : AggregateKind, fields~ : Array[(String, Scalar)])
+  /// SQL ENUM: the declared label list and the index of this value's label.
+  ///
+  /// The LABELS travel with the value because `Scalar` is the boundary type: rendering and
+  /// equality are decided without a logical type at hand (inside a list, a struct field, a
+  /// result cell). The INDEX is the value: DuckDB orders enum values by label index, and a
+  /// VARCHAR payload would sort them lexically instead, which is a different answer for
+  /// `ORDER BY` and for `MIN`/`MAX`.
+  Enum(labels~ : Array[String], index~ : Int32)
   /// SQL VARIANT: a dynamically typed value.
   ///
   /// The engine produces one from `STATS(expr)` (wrapping the statistics it computed for a
@@ -165,6 +173,9 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
     Uuid(bits) => uuid_text(bits)
     Decimal(u, scale) => decimal_canonical_string(u, scale)
     Bignum(v) => v.to_string()
+    // An ENUM renders as its LABEL, never as the index; the label list is part of the value so
+    // this needs no logical type.
+    Enum(labels~, index~) => labels[index.to_int()]
     List(values) =>
       "[" + values.map(fn(v) { list_element_string(v) }).join(", ") + "]"
     // A map is rendered the way DuckDB prints one: `{key=value, ...}` in insertion order, with
@@ -229,6 +240,9 @@ fn list_element_string(value : Scalar) -> String {
     Uuid(bits) => uuid_text(bits)
     Decimal(u, scale) => decimal_canonical_string(u, scale)
     Bignum(v) => v.to_string()
+    // Inside a list an ENUM is a VARCHAR-like element: unquoted unless the text would be
+    // misread, exactly like a VARCHAR element (the corpus renders [sad] and [(happy,), (sad,)]).
+    Enum(labels~, index~) => nested_string_text(labels[index.to_int()])
     List(values) =>
       "[" + values.map(fn(v) { list_element_string(v) }).join(", ") + "]"
     // A map element renders with the map display form, unquoted: measured on 2.0.1,

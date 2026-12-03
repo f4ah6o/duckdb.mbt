@@ -598,34 +598,62 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
     IsDistinct(expr~, other~, negated~) => {
       let l = bind_expr(schema, expr)
       let r = bind_expr(schema, other)
+      // The operands are compared FOR EQUALITY, so they obey exactly the equality operator's
+      // coercion and type rules -- including the LIST pair whose ELEMENT types differ, which is
+      // the pair DuckDB accepts (an empty list has element type NULL and [1, 2] has INTEGER; the
+      // answer only needs each side's length). Asking binary_result_type instead of inventing a
+      // rule keeps this one witness to the operator: a pair it rejects is DuckDB's own rejection
+      // (a Binder/Conversion error), not a missing feature, so a statement error step that writes
+      // such a pair stays a correct rejection.
+      let (l, r) = coerce_pair(BinaryOp::Eq, l, r)
       let lt = l.bound_type()
       let rt = r.bound_type()
-      // The operands are compared for equality, so they obey the comparison operators'
-      // coercion rule. A pair that cannot be brought to one type is refused by name rather
-      // than compared across types with an invented rule.
-      let (l, r) = if lt == rt || lt == Null || rt == Null {
-        (l, r)
-      } else if lt.is_numeric() && rt.is_numeric() {
-        coerce_pair(BinaryOp::Eq, l, r)
-      } else {
-        raise EngineError::NotSupported(
-          feature="IS DISTINCT FROM between different types",
-          detail=lt.sql_name() +
-            " and " +
-            rt.sql_name() +
-            " have no implemented comparison coercion",
-        )
-      }
-      let common_l = l.bound_type()
-      let common_r = r.bound_type()
-      if common_l != common_r && common_l != Null && common_r != Null {
-        raise EngineError::NotSupported(
-          feature="IS DISTINCT FROM between different types",
-          detail=common_l.sql_name() +
-            " and " +
-            common_r.sql_name() +
-            " have no implemented comparison coercion",
-        )
+      if lt != rt && lt != Null && rt != Null {
+        // The one cross-type pair this change accepts is the LIST family (LIST beside LIST, or
+        // ARRAY beside LIST): their values compare structurally with values_identical, and an
+        // empty list's NULL element type is comparable with any element type. That is the pair
+        // the corpus refuses today (`[]` IS [NOT] DISTINCT FROM [1, 2]). Every other different
+        // pair keeps the named refusal, because DuckDB would COERCE some of them (INTEGER
+        // beside a numeric string, DATE beside TIMESTAMP) and this engine has no such rule;
+        // turning those into rejections would be a hidden pass. A LIST beside a NON-list is the
+        // exception: the oracle rejects it too (`Unimplemented type for cast`), so it is a
+        // rejection here rather than a claim that the feature is missing.
+        let list_family = (
+            lt is List(_) ||
+            rt is List(_) ||
+            lt is Array(_, _) ||
+            rt is Array(_, _)
+          ) &&
+          comparable(lt, rt)
+        if !list_family {
+          // "A list beside a NON-list" is the pair the oracle rejects itself, with a
+          // conversion error; two LIST-family operands that got here are a different case
+          // (their ELEMENT types are not comparable) and DuckDB answers those by comparing
+          // the rendered lists, so they stay a named refusal.
+          let list_beside_non_list = match (lt, rt) {
+            (List(_), other) => !(other is List(_) || other is Array(_, _))
+            (other, List(_)) => !(other is List(_) || other is Array(_, _))
+            (Array(_, _), other) => !(other is List(_) || other is Array(_, _))
+            (other, Array(_, _)) => !(other is List(_) || other is Array(_, _))
+            _ => false
+          }
+          if list_beside_non_list {
+            raise EngineError::Binder(
+              message="cannot compare " +
+                lt.sql_name() +
+                " with " +
+                rt.sql_name(),
+            )
+          } else {
+            raise EngineError::NotSupported(
+              feature="IS DISTINCT FROM between different types",
+              detail=lt.sql_name() +
+                " and " +
+                rt.sql_name() +
+                " have no implemented comparison coercion",
+            )
+          }
+        }
       }
       BIsDistinct(l, r, negated)
     }
@@ -1050,6 +1078,20 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
               Some(BLiteral(Scalar::Null, Boolean)),
               Boolean,
             )
+        }
+      }
+      // HASH's value changes under a collation (2.0.1 hashes the normalised text), and this
+      // engine does not push a collation into it; refuse the call by name instead of hashing
+      // the raw text. A collated COLUMN loses its collation in this engine's type model, a
+      // limitation stated where collations are implemented.
+      if name.to_lower() == "hash" {
+        for arg in args {
+          if expr_contains_collation(arg) {
+            raise EngineError::NotSupported(
+              feature="scalar function: hash over a collated VARCHAR",
+              detail="2.0.1 pushes a COLLATE into HASH and hashes the normalised text; this engine does not push it, so hashing the raw text would be a different value",
+            )
+          }
         }
       }
       let bound = args.map(a => bind_expr(schema, a))
@@ -2859,6 +2901,11 @@ fn coerce_pair(
       // The same rule for BIT: DuckDB casts the VARCHAR side (validating its digits).
       (Bit, Varchar) => return (l, BCast(r, Bit))
       (Varchar, Bit) => return (BCast(l, Bit), r)
+      // An ENUM compared with a VARCHAR is compared as TEXT: DuckDB casts the ENUM to VARCHAR
+      // (measured on 2.0.1: 'ok'::ENUM('sad','ok') < 'sad' is true, which the label-index order
+      // would answer false). The cast renders the label.
+      (Enum(_), Varchar) => return (BCast(l, Varchar), r)
+      (Varchar, Enum(_)) => return (l, BCast(r, Varchar))
       _ => ()
     }
   }

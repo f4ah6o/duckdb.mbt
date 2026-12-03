@@ -203,6 +203,17 @@ pub fn column_from_scalars(
           }
         }),
       )
+    // An ENUM stores the label INDEX; the label list is part of the logical type. As with every
+    // other arm, a value of the wrong variant is stored as index 0 rather than relabelled.
+    Enum(_) =>
+      ColumnData::Int32(
+        FixedArray::makei(n, fn(i) {
+          match values[i] {
+            Enum(index~, ..) => index.to_int()
+            _ => 0
+          }
+        }),
+      )
     BigInt
     | UInteger
     | Timestamp

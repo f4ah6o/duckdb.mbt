@@ -253,6 +253,7 @@ fn parse_with_null_parameters(
     db.regex_match_operator_full,
     default_order_descending=db.default_order_descending,
     max_expression_depth=db.max_expression_depth,
+    enum_types=db.enums,
   )
 }
 
@@ -702,6 +703,7 @@ fn validate_execute_argument(
       db.regex_match_operator_full,
       default_order_descending=db.default_order_descending,
       max_expression_depth=db.max_expression_depth,
+      enum_types=db.enums,
     ) {
     Ok(statement) => statement
     Err(error) => raise error
@@ -784,6 +786,7 @@ fn execute_stored(
       db.regex_match_operator_full,
       default_order_descending=db.default_order_descending,
       max_expression_depth=db.max_expression_depth,
+      enum_types=db.enums,
     ) {
     Ok(statement) => statement
     Err(error) => raise error

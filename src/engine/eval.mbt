@@ -676,6 +676,18 @@ fn comparable_non_list(left : LogicalType, right : LogicalType) -> Bool {
     // implicitly casts the VARCHAR to BLOB (decoding its escapes), and this engine has no
     // implicit string-to-type coercion, so the pair is not compared as text.
     true
+  } else if left is Enum(_) && right is Enum(_) {
+    // Two enums compare when they declare the SAME label list: the index is then the shared
+    // order, which is exactly DuckDB's label-index ordering. Two DIFFERENT enum types have no
+    // common order this engine has derived, so the pair stays a named refusal rather than being
+    // compared by text (which would sort 'happy' before 'ok').
+    left == right
+  } else if (left is Enum(_) && right == Varchar) ||
+    (right is Enum(_) && left == Varchar) {
+    // DuckDB compares an enum with a VARCHAR as TEXT: measured on 2.0.1,
+    // 'ok'::ENUM('sad','ok') < 'sad' is true (lexical 'ok' < 'sad'), which the label-index order
+    // would answer false. coerce_pair casts the enum side to VARCHAR.
+    true
   } else if left == Uuid && right == Uuid {
     // A UUID orders by its natural unsigned 128-bit value, which is exactly what the stored
     // payload holds (see compare_scalars), so every comparison operator over two UUIDs is

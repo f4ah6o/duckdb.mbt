@@ -721,6 +721,7 @@ fn check_fill_type(ty : LogicalType, what : String) -> Unit raise EngineError {
     | Bignum
     | Uuid
     | Variant
+    | Enum(_)
     | AggregateState(..)
     | List(_)
     | Array(_, _)

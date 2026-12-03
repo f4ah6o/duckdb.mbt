@@ -929,7 +929,8 @@ test "sqllogictest: ingested files are classified" {
   //    pairs, only into an integer promotion, so no value changes -- and it is kept because
   //    `CASE WHEN c THEN 0 ELSE <bigint>` is an ordinary SQL idiom that used to be refused;
   //    DECIMAL and floating pairs still refuse by name (they would turn the 1 into 1.0).
-  //  - CREATE TYPE (ENUM) is NOT implemented and its two refusals stand unchanged. A faithful
+  //  - CREATE TYPE (ENUM) was NOT implemented at this point and its two refusals stood
+  //    unchanged (the ENUM round below implements it). A faithful
   //    ENUM needs a label-ordered value rule, and this engine compares type-erased scalars:
   //    storing the label as VARCHAR would make `ORDER BY e` sort lexically where DuckDB sorts
   //    by declaration index ('sad' < 'ok' < 'happy'), which is a plausible wrong answer rather
@@ -957,7 +958,8 @@ test "sqllogictest: ingested files are classified" {
   //    remaining SKIPs are the file's own `----`/`Cannot` directives, unchanged.
   //  - limit_percent_view.test 2/0/1/3 -> 4/0/2/0: both CREATE VIEWs pass (the percentage LIMIT
   //    inside a view is the same clause the engine already evaluates); the two queries are
-  //    `FROM test_view`, and the FROM-first query form is a separate named refusal.
+  //    `FROM test_view`, and the FROM-first query form was a separate named refusal at this
+  //    point (the statement-forms round below implements it).
   //  - order_by_negative_zero.test 5/0/1/3 -> 8/0/0/1: `CREATE TEMP TABLE` (the TEMP modifier
   //    alone) plus the INSERT and the MATERIALIZED-CTE query that followed it.
   //
@@ -990,6 +992,66 @@ test "sqllogictest: ingested files are classified" {
   // skips, skip fell 2641 -> 2575, and the recorder accepted the pin without an
   // --allow-pass-drop. `parse: expected TABLE` no longer appears in the corpus at all (0
   // refusals); the other CREATE/DROP forms are refused by name, e.g. DROP INDEX/SCHEMA/MACRO.
+  //
+  // THE MOVE TO 7887/8349 (pass 7887, mismatch 0, unsupported 462, skip 2513, total 10862) IS
+  // THE STATEMENT-FORMS + ENUM ROUND. It landed in four separately measured pieces:
+  //  - UPDATE and DELETE statements, with the atomicity and identity rules the oracle has. A
+  //    statement stages every new row and casts it BEFORE it writes anything, so a failed row
+  //    leaves the table unchanged; DELETE keeps each survivor's stored rowid and never reuses a
+  //    removed one; UPDATE evaluates every right-hand side against the OLD row (`SET a = b, b =
+  //    a` swaps). Both return DuckDB's one-row BIGINT `Count` result. UPDATE ... FROM pairs the
+  //    target with each source row; when several matches disagree on the assigned value the
+  //    statement is refused by name instead of inventing a choice.
+  //    expression_tree_depth 25/0/4/47 -> 27/0/2/47 (both statements pass; EXPLAIN/COPY remain),
+  //    test_insert 4/0/1/3 -> 6/0/1/1, test_interval_ops 3/0/1/4 -> 8/0/0/0, test_row_id
+  //    10/0/2/4 -> 14/0/0/2 (the hidden rowid is not assignable; a real `rowid` column is),
+  //    list_update_with_many_matches 3/0/1/1 -> 5/0/0/0, list_test_many_deletes 2/0/1/6 ->
+  //    9/0/0/0, list_select_empty_child keeps its refusal but it is now the real missing scalar
+  //    function (`list_select`), not the statement form. test_decimal_ops 48/0/1/6 ->
+  //    49/0/0/6 exposed the DECIMAL cast-rounding gap that the DELETE's predicate needs: a
+  //    narrower scale now rounds half AWAY FROM ZERO and then range-checks (handoff
+  //    43-decimal-cast-rounding now passes through the engine).
+  //  - FROM-first queries (`FROM t`, `FROM t SELECT x WHERE p`). The first FROM is the select's
+  //    own source and the ordinary clause order stays (a WHERE before SELECT is the parser error
+  //    the oracle reports). limit_percent_view 4/0/2/0 -> 6/0/0/0, flatten 26/0/3/8 -> 27/0/2/8,
+  //    test_hugeint_conversion keeps its refusal but it is now the missing `query()` table
+  //    function rather than the statement form.
+  //  - IS DISTINCT FROM over the LIST family: `[] IS [NOT] DISTINCT FROM [1, 2]` and the CASE
+  //    whose arm type differs from the literal's are values now (the empty list's element type
+  //    is NULL and compares with any element type). A LIST beside a NON-list stays the oracle's
+  //    own rejection, and every other cross-type pair keeps the NAMED refusal, because DuckDB
+  //    would coerce it (INTEGER beside a numeric string, DATE beside TIMESTAMP) and answering
+  //    a rejection there would be a hidden pass. test_comparison_function_call_types 5/0/5/11
+  //    -> 7/0/3/11, list_distinct 53/0/4/0 -> 57/0/0/0.
+  //  - CREATE TYPE ... AS ENUM, with the label INDEX as the value: the type carries the label
+  //    list, the value carries (labels, index), comparison and ORDER BY use the index ('sad' <
+  //    'ok' < 'happy', never lexical), rendering uses the label, a VARCHAR converts by exact
+  //    label lookup, an enum converts to VARCHAR as its label and to other types through that
+  //    text, and a cast between two DIFFERENT enum types is the oracle's refusal. The inline
+  //    spelling ENUM('a','b') is the same type. A NON-ENUM CREATE TYPE (DuckDB's alias/DISTINCT
+  //    type) is still refused by name. cast_error_logical_types 2/0/1/15 -> 8/0/0/10, list_unique
+  //    59/0/1/13 -> 65/0/0/8, list_where 55/0/1/15 -> 62/0/3/6 and list_zip 71/0/2/22 ->
+  //    85/0/2/8 (their remaining refusals are ARRAY-argument list functions and one list literal,
+  //    not the type), hash_func 7/0/5/21 -> 11/0/12/10 (the HASH calls over enum columns are now
+  //    judged and refused by the existing `hash` name), type_constructors keeps its
+  //    non-ENUM refusal. list_unique also accepts an ARRAY argument, which DuckDB casts to LIST
+  //    implicitly -- that step had been skipped behind the CREATE TYPE divergence and would
+  //    have been a mismatch without the rule.
+  // NO PASS BECAME UNSUPPORTED OR SKIP: every per-file PASS count rose or held, the recorder
+  // accepted the pin with no --allow-pass-drop, and mismatch is 0 on all four targets.
+  // HASH IS REPRODUCED FROM THE 2.0.1 SOURCE, MOVING 11 JUDGED STEPS FROM UNSUPPORTED TO PASS.
+  // The algorithm is not inferred: HashBytes, the per-type Hash<> specializations, NULL_HASH,
+  // CombineHashScalar and the LIST/STRUCT folds are copied from duckdb/duckdb v2.0.1
+  // (src/common/types/hash.cpp and src/common/vector_operations/vector_hash.cpp) into engine
+  // hash_value.mbt, and every corpus value is reproduced exactly. hash_func.test was
+  // 11/0/12/10; it is 22/0/1/10. Its one remaining unsupported step is
+  // approx_count_distinct((range, range)), a parser refusal, not HASH. hash_comparison_keys
+  // keeps 2/0/9/29: its eight HASH refusals are all over VARIANT and the ninth is the nested
+  // CTAS whose TUPLE cast is the blocker. VARIANT is refused BY NAME because 2.0.1 pushes
+  // variant_comparator into HASH, and this engine's variant representation cannot tell a BIT
+  // payload from a VARCHAR one (their comparator ranks are 13 and 4), so an exact value cannot
+  // be produced for every variant. BIGNUM and a COLLATE argument are likewise refused by name.
+  // pass 7887 -> 7898, unsupported 462 -> 451, judged 8349 and skip 2513 unchanged, mismatch 0.
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

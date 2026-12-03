@@ -42,6 +42,9 @@ fn variant_rank(value : Scalar) -> Int32 {
     Int(_) | HugeInt(_) | UHugeInt(_) | Bignum(_) | Decimal(_, _) => 2
     Float(_) | Double(_) => 3
     String(_) => 4
+    // An enum casts into a variant as its LABEL text, so a variant carrying one carries the
+    // STRING rank (measured on 2.0.1: (('ok'::e)::VARIANT)::VARCHAR is ok).
+    Enum(..) => 4
     Blob(_) => 5
     Uuid(_) => 6
     Date(_) | Timestamp(_) => 7
@@ -396,6 +399,9 @@ fn variant_inner_type(value : Scalar) -> LogicalType {
     Float(_) => Float
     Double(_) => Double
     String(_) => Varchar
+    // An enum reaches a variant as its label text (cast_scalar wraps the label), so its inner
+    // type is VARCHAR; the arm keeps this function total.
+    Enum(..) => Varchar
     Blob(_) => Blob
     Date(_) => Date
     Timestamp(_) => Timestamp

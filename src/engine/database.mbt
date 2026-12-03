@@ -33,6 +33,17 @@ pub(all) struct Table {
 }
 
 ///|
+/// An ENUM type created by `CREATE TYPE ... AS ENUM (...)`: its name and its label list in
+/// DECLARATION order.
+///
+/// The order is the comparison order, not a display detail (see LogicalType::Enum), so the list
+/// is stored exactly as written.
+pub(all) struct EnumType {
+  name : String
+  labels : Array[String]
+}
+
+///|
 /// A stored view: the parsed query plus the column aliases the CREATE wrote.
 ///
 /// The rows are NOT stored. DuckDB keeps the view and re-binds it on every reference (measured
@@ -129,6 +140,9 @@ pub(all) struct Database {
   /// bind view"). A view is expanded inline here, so the same statement would otherwise recurse
   /// until the stack dies; this stack is what turns it into that Binder error.
   mut expanding_views : Array[String]
+  /// ENUM types created by `CREATE TYPE`, in creation order. A type name is resolved while the
+  /// TYPE is parsed, so the parser sees this list; the executor is what adds to it.
+  mut enums : Array[EnumType]
 }
 
 ///|
@@ -159,6 +173,7 @@ pub fn Database::new() -> Database {
     recursive_frames: [],
     macros: [],
     expanding_views: [],
+    enums: [],
   }
 }
 
@@ -191,6 +206,7 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
     recursive_frames: [],
     macros: [],
     expanding_views: [],
+    enums: [],
   }
 }
 
@@ -218,6 +234,7 @@ pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
     recursive_frames: self.recursive_frames,
     macros: self.macros,
     expanding_views: self.expanding_views,
+    enums: self.enums,
   }
 }
 
@@ -459,6 +476,7 @@ fn execute_ordinary_statement(
       db.regex_match_operator_full,
       default_order_descending=db.default_order_descending,
       max_expression_depth=db.max_expression_depth,
+      enum_types=db.enums,
     ) {
     Err(error) => Err(error)
     Ok(statement) =>
@@ -485,6 +503,7 @@ pub fn Database::execute_reference(
       self.regex_match_operator_full,
       default_order_descending=self.default_order_descending,
       max_expression_depth=self.max_expression_depth,
+      enum_types=self.enums,
     ) {
     Err(error) => Err(error)
     Ok(statement) =>
@@ -522,6 +541,38 @@ fn forget_table_layer(db : Database, name : String, temp : Bool) -> Bool {
   db.tables.clear()
   for table in kept {
     db.tables.push(table)
+  }
+  found
+}
+
+///|
+/// The ENUM type of one schema layer, by case-insensitive name.
+fn find_enum(db : Database, name : String) -> EnumType? {
+  let target = name.to_lower()
+  for i = 0; i < db.enums.length(); i = i + 1 {
+    if db.enums[i].name.to_lower() == target {
+      return Some(db.enums[i])
+    }
+  }
+  None
+}
+
+///|
+/// Remove the ENUM type of a name, returning whether one was found. Creation order of the
+/// other types is preserved, like the other catalog removers.
+fn forget_enum(db : Database, name : String) -> Bool {
+  let kept : Array[EnumType] = []
+  let mut found = false
+  for enum_type in db.enums {
+    if !found && enum_type.name.to_lower() == name.to_lower() {
+      found = true
+    } else {
+      kept.push(enum_type)
+    }
+  }
+  db.enums.clear()
+  for enum_type in kept {
+    db.enums.push(enum_type)
   }
   found
 }
@@ -905,6 +956,37 @@ fn execute_statement(
       // Rebuilding here made every INSERT statement O(table), so a batched load was
       // quadratic. Mark it dirty instead and rebuild once, on the first read.
       target.typed_dirty = true
+      QueryOutput::empty()
+    }
+    Update(table~, table_alias~, assignments~, from~, where_~) =>
+      execute_update(db, table, table_alias, assignments, from, where_)
+    Delete(table~, where_~) => execute_delete(db, table, where_)
+    CreateEnum(name~, labels~, or_replace~) => {
+      // Duplicate labels are the oracle's Invalid Input error, measured on 2.0.1:
+      // "Attempted to create ENUM type with duplicate value sad".
+      for i = 0; i < labels.length(); i = i + 1 {
+        for j = i + 1; j < labels.length(); j = j + 1 {
+          if labels[i] == labels[j] {
+            raise EngineError::InvalidInput(
+              message="Attempted to create ENUM type with duplicate value " +
+                labels[i],
+            )
+          }
+        }
+      }
+      let existing = find_enum(db, name)
+      match existing {
+        Some(_) =>
+          if !or_replace {
+            raise EngineError::Catalog(
+              message="Type with name \"" + name + "\" already exists!",
+            )
+          } else {
+            ignore(forget_enum(db, name))
+          }
+        None => ()
+      }
+      db.enums.push({ name, labels, })
       QueryOutput::empty()
     }
     CreateSequence(name~) => {
@@ -1325,6 +1407,35 @@ pub fn Table::flush(self : Table) -> Unit {
   // Identities move with the rows they were given to, in the same order, so a flush can never
   // renumber a row that was already visible.
   self.rowids = self.rowids + self.pending_rowids
+  self.pending = []
+  self.pending_rowids = []
+  self.typed_dirty = false
+}
+
+///|
+/// Replace a table's stored rows and identities in one step.
+///
+/// DML stages every new row first and calls this only after the whole statement has evaluated
+/// and cast, so a failing row cannot leave the rows before it written. DuckDB leaves the table
+/// unchanged when a statement fails; a partial write here would be a wrong STATE that outlives
+/// the statement.
+fn Table::replace_rows(
+  self : Table,
+  rows : Array[Array[Scalar]],
+  rowids : Array[Int64],
+) -> Unit raise EngineError {
+  if rows.length() != rowids.length() {
+    raise EngineError::Internal(
+      message="a rewrite has " +
+        rows.length().to_string() +
+        " rows but " +
+        rowids.length().to_string() +
+        " identities",
+    )
+  }
+  let built = Relation::from_rows(self.columns, self.types, rows)
+  self.typed = Some(built.columns)
+  self.rowids = rowids
   self.pending = []
   self.pending_rowids = []
   self.typed_dirty = false
