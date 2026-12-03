@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=8349 pass=7898 mismatch=0 unsupported=451 skip=2513
+SQLLOGICTEST judged=8349 pass=7908 mismatch=0 unsupported=441 skip=2513
 SLTCORPUS files=366
 ```
 
@@ -20,9 +20,9 @@ SLTCORPUS files=366
 | `table function in FROM: test_all_types()` | 42 | 5 | `SELECT to_hex(min(bignum)), to_hex(max(bignum)) FROM test_all_types()` |
 | `scalar function: jaro similarity` | 41 | 1 | `select jaro_winkler_similarity('CRATE', 'TRACE')` |
 | `scalar function: list distance/cosine` | 26 | 2 | `SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);` |
-| `scalar function` | 22 | 10 | `select replacezxcv('a', 'b') from (values ('xxxx')) t("filename");` |
 | `scalar function: STATS over a non-constant expression` | 22 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
 | `aggregate statistics: kurtosis/skewness` | 21 | 2 | `select kurtosis()` |
+| `scalar function` | 17 | 9 | `select replacezxcv('a', 'b') from (values ('xxxx')) t("filename");` |
 | `aggregate statistics: var_pop/var_samp` | 13 | 1 | `SELECT var_samp(1)` |
 | `table function in FROM: test_vector_types()` | 13 | 2 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
 | `scalar function: hash over VARIANT` | 8 | 1 | `SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)` |
@@ -35,7 +35,6 @@ SLTCORPUS files=366
 | `aggregate statistics: sem` | 5 | 1 | `select sem()` |
 | `mode with tied counts` | 5 | 1 | `SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;` |
 | `parse: unknown type name 'UNION'` | 5 | 2 | `SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))` |
-| `scalar function: list functions` | 5 | 3 | `SELECT LIST_VALUE([1, 1], ['a', 'a'], [ROW(2, 2), ROW(3, 3)]);` |
 | `scalar function: nextafter over two integers` | 5 | 1 | `select nextafter(99, 1)` |
 | `CAST to TIMESTAMP WITH TIME ZONE from this value` | 4 | 1 | `SELECT ANY_VALUE(dt::TIMESTAMPTZ), ANY_VALUE(t::TIMETZ) FROM five_dates` |
 | `INTERVAL arithmetic and comparison` | 4 | 1 | `SELECT INTERVAL '1 day' / 0` |
@@ -122,7 +121,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=8349, of which 451 were refused. 2513 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=8349, of which 441 were refused. 2513 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

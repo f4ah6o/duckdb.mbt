@@ -165,3 +165,76 @@ test "list_where: mask semantics" {
     content="ERROR[not_supported]",
   )
 }
+
+///|
+/// list_where over fixed-size ARRAY arguments: an ARRAY is the LIST family's other spelling,
+/// so the result is a LIST of the element type (measured on 2.0.1: the corpus step
+/// `list_where([1,2,3]::INT[3], [true,false,true]::BOOLEAN[3])` is [1, 3] and its typeof is
+/// INTEGER[]).
+test "list_where: ARRAY arguments" {
+  let db = Database::new()
+  inspect(
+    list_value_where_run(
+      db, "select list_where([1, 2, 3]::INT[3], [true, false, true]::BOOLEAN[3])",
+    ),
+    content="[1, 3]",
+  )
+  inspect(
+    list_value_where_run(
+      db, "select typeof(list_where([1, 2, 3]::INT[3], [true, false, true]::BOOLEAN[3]))",
+    ),
+    content="INTEGER[]",
+  )
+  // The mask's length still decides the answer, and a mask position past the array's end
+  // contributes NULL (measured on 2.0.1: ARRAY_VALUE('1', NULL) with a length-3 mask is
+  // [1, NULL, NULL]).
+  inspect(
+    list_value_where_run(
+      db, "select LIST_WHERE(ARRAY_VALUE('1', NULL), [TRUE, TRUE, TRUE])",
+    ),
+    content="[1, NULL, NULL]",
+  )
+  inspect(
+    list_value_where_run(
+      db, "select LIST_WHERE(ARRAY_VALUE('1', NULL), [TRUE, TRUE, FALSE])",
+    ),
+    content="[1, NULL]",
+  )
+}
+
+///|
+/// LIST_VALUE's template deduction over STRUCTs: the fields unify pairwise and a NULL-typed
+/// field adopts the concrete type (measured on 2.0.1: the corpus step's result is
+/// STRUCT(a INTEGER, b VARCHAR)[]). A same-named incompatible field pair is the oracle's
+/// Binder error, and an untyped top-level string stays a by-name refusal.
+test "list_value: struct unification" {
+  let db = Database::new()
+  inspect(
+    list_value_where_run(
+      db, "select list_value({'a': 1, 'b': 'a'}, {'a': 2, 'b': 'b'}, {'a': NULL, 'b': 'c'})",
+    ),
+    content="[{'a': 1, 'b': a}, {'a': 2, 'b': b}, {'a': NULL, 'b': c}]",
+  )
+  inspect(
+    list_value_where_run(
+      db, "select typeof(list_value({'a': 1, 'b': 'a'}, {'a': NULL, 'b': 'c'}))",
+    ),
+    content="STRUCT(a INTEGER, b VARCHAR)[]",
+  )
+  inspect(
+    list_value_where_run(db, "select list_value({'a': 1}, {'a': 'x'})"),
+    content="ERROR[binder]",
+  )
+  // A LIST pair is typed on both sides, so its incompatible inner pair is the oracle's Binder
+  // error (the corpus's `LIST_VALUE([1, 1], ['a', 'a'], [ROW(2, 2), ROW(3, 3)])` step).
+  inspect(
+    list_value_where_run(db, "select list_value([1, 1], ['a', 'a'])"),
+    content="ERROR[binder]",
+  )
+  // A TOP-LEVEL string literal may be untyped in DuckDB; without that distinction the pair is
+  // a by-name refusal rather than a Binder error the oracle would not raise.
+  inspect(
+    list_value_where_run(db, "select list_value('1', 2)"),
+    content="ERROR[not_supported]",
+  )
+}
