@@ -1001,6 +1001,28 @@ pub(all) struct SelectStmt {
 }
 
 ///|
+/// The column constraints `CREATE TABLE` records.
+///
+/// Only the two the corpus writes are modelled. They are RECORDED rather than parsed and
+/// dropped: the executor enforces both on INSERT and on UPDATE, so a table created with them
+/// cannot later hold a row DuckDB would reject.
+#derive(Eq)
+pub(all) enum ColumnConstraintKind {
+  /// `NOT NULL`: a NULL in this column is a constraint violation.
+  NotNull
+  /// `UNIQUE`: no two non-NULL values in this column may be equal.
+  Unique
+}
+
+///|
+/// One constraint attached to one column of a created table.
+#derive(Eq)
+pub(all) struct ColumnConstraint {
+  column : String
+  kind : ColumnConstraintKind
+}
+
+///|
 /// A parsed statement.
 pub(all) enum Statement {
   /// SELECT.
@@ -1009,6 +1031,8 @@ pub(all) enum Statement {
   CreateTable(
     name~ : String,
     columns~ : Array[(String, LogicalType)],
+    /// Column constraints written in the definition, in written order.
+    constraints~ : Array[ColumnConstraint],
     if_not_exists~ : Bool,
     /// `OR REPLACE`: drop an existing table of the same name before creating this one.
     or_replace~ : Bool,

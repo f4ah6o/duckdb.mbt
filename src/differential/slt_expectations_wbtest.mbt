@@ -237,7 +237,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("test_ilike_escape_constant_pattern.test", 37, 0, 0, 0),
     ("test_illegal_filters.test", 3, 0, 0, 2),
     ("test_incorrect_aggregate.test", 17, 0, 0, 34),
-    ("test_insert.test", 6, 0, 1, 1),
+    ("test_insert.test", 8, 0, 0, 0),
     ("test_insert_ignored_syntax.test", 10, 0, 0, 6),
     ("test_insert_invalid.test", 10, 0, 0, 10),
     ("test_insert_query.test", 4, 0, 0, 0),

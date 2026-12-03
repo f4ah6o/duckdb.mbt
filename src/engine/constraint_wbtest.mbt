@@ -1,0 +1,172 @@
+///|
+/// `CREATE TABLE` column constraints: NOT NULL and UNIQUE are parsed, recorded on the table,
+/// and enforced on every stored row.
+///
+/// Measured on DuckDB 2.0.0: a NULL in a NOT NULL column is
+/// `NOT NULL constraint failed: <table>.<column>`, a duplicate value in a UNIQUE column is
+/// `Duplicate key "<column>: <value>" violates unique constraint.`, several NULLs are allowed
+/// in a UNIQUE column, and both checks apply to UPDATE as well as INSERT. Errors are compared
+/// by category, never by message text; the message is asserted here only to pin which
+/// constraint fired.
+
+///|
+/// Run one statement and render its rows, or the error category plus message.
+fn ct_run(db : Database, sql : String) -> String {
+  match db.execute(sql) {
+    Ok(output) => {
+      let rows : Array[String] = []
+      for chunk in output.chunks {
+        for r = 0; r < chunk.row_count; r = r + 1 {
+          let cells : Array[String] = []
+          for c = 0; c < chunk.columns.length(); c = c + 1 {
+            cells.push(chunk.value_at(r, c).to_duckdb_string())
+          }
+          rows.push(cells.join(" | "))
+        }
+      }
+      if rows.length() == 0 {
+        "(no rows)"
+      } else {
+        rows.join("\n")
+      }
+    }
+    Err(error) => "ERROR[" + error.category().name() + "] " + error.message()
+  }
+}
+
+///|
+/// The feature name of a named refusal, or the plain error category when it is not one.
+fn ct_refusal(db : Database, sql : String) -> String {
+  match db.execute(sql) {
+    Ok(_) => "PASSED"
+    Err(error) =>
+      match error {
+        NotSupported(feature~, ..) => feature
+        _ => "ERROR[" + error.category().name() + "] " + error.message()
+      }
+  }
+}
+
+///|
+fn ct_kind_text(kind : ColumnConstraintKind) -> String {
+  match kind {
+    NotNull => "NOT NULL"
+    Unique => "UNIQUE"
+  }
+}
+
+///|
+test "CREATE TABLE records column NOT NULL and UNIQUE and enforces them on INSERT" {
+  let db = Database::new()
+  inspect(
+    ct_run(
+      db, "CREATE TABLE IF NOT EXISTS presentations(presentation_date DATE NOT NULL UNIQUE, author VARCHAR NOT NULL, title VARCHAR NOT NULL, bio VARCHAR, abstract VARCHAR, zoom_link VARCHAR)",
+    ),
+    content="(no rows)",
+  )
+  // The constraints are recorded on the catalog entry, not parsed and dropped.
+  let recorded : Array[String] = []
+  for constraint in db.tables[0].constraints {
+    recorded.push(constraint.column + ":" + ct_kind_text(constraint.kind))
+  }
+  inspect(
+    recorded.join(", "),
+    content="presentation_date:NOT NULL, presentation_date:UNIQUE, author:NOT NULL, title:NOT NULL",
+  )
+  inspect(
+    ct_run(
+      db, "INSERT INTO presentations VALUES ('2020-05-29', 'Eduardo Pena', 'Analytical Query Processing', NULL, 'abstract', 'https://zoom.us/j/7845983526')",
+    ),
+    content="(no rows)",
+  )
+  // A NULL in a NOT NULL column is a constraint error, and the message names the column.
+  inspect(
+    ct_run(
+      db, "INSERT INTO presentations VALUES (NULL, 'x', 'y', NULL, NULL, NULL)",
+    ),
+    content="ERROR[constraint] NOT NULL constraint failed: presentations.presentation_date",
+  )
+  inspect(
+    ct_run(
+      db, "INSERT INTO presentations VALUES ('2020-05-30', NULL, 'y', NULL, NULL, NULL)",
+    ),
+    content="ERROR[constraint] NOT NULL constraint failed: presentations.author",
+  )
+  // A duplicate value in a UNIQUE column is a constraint error.
+  inspect(
+    ct_run(
+      db, "INSERT INTO presentations VALUES ('2020-05-29', 'Other', 'Other title', NULL, NULL, NULL)",
+    ),
+    content="ERROR[constraint] Duplicate key \"presentation_date: 2020-05-29\" violates unique constraint.",
+  )
+  // The failed inserts left the table unchanged.
+  inspect(ct_run(db, "SELECT count(*) FROM presentations"), content="1")
+}
+
+///|
+test "UNIQUE permits several NULLs but not two equal non-NULL values in one statement" {
+  let db = Database::new()
+  ignore(ct_run(db, "CREATE TABLE q(a INTEGER UNIQUE)"))
+  inspect(ct_run(db, "INSERT INTO q VALUES (NULL)"), content="(no rows)")
+  inspect(ct_run(db, "INSERT INTO q VALUES (NULL)"), content="(no rows)")
+  inspect(ct_run(db, "SELECT count(*) FROM q"), content="2")
+  inspect(
+    ct_run(db, "INSERT INTO q VALUES (1), (1)"),
+    content="ERROR[constraint] PRIMARY KEY or UNIQUE constraint violation: duplicate key \"1\"",
+  )
+  // A staged multi-row insert is all-or-nothing: the first row is not kept when the second fails.
+  inspect(ct_run(db, "SELECT count(*) FROM q"), content="2")
+  inspect(ct_run(db, "INSERT INTO q VALUES (1)"), content="(no rows)")
+  inspect(
+    ct_run(db, "INSERT INTO q SELECT 1 FROM range(1) t(i)"),
+    content="ERROR[constraint] Duplicate key \"a: 1\" violates unique constraint.",
+  )
+}
+
+///|
+test "UPDATE honours the same constraints; DELETE does not need to" {
+  let db = Database::new()
+  ignore(ct_run(db, "CREATE TABLE q(a INTEGER NOT NULL UNIQUE)"))
+  ignore(ct_run(db, "INSERT INTO q VALUES (1), (2)"))
+  inspect(
+    ct_run(db, "UPDATE q SET a = NULL WHERE a = 2"),
+    content="ERROR[constraint] NOT NULL constraint failed: q.a",
+  )
+  inspect(
+    ct_run(db, "UPDATE q SET a = 1 WHERE a = 2"),
+    content="ERROR[constraint] Duplicate key \"a: 1\" violates unique constraint.",
+  )
+  // A rewrite that keeps the rows distinct succeeds.
+  inspect(ct_run(db, "UPDATE q SET a = 3 WHERE a = 2"), content="1")
+  inspect(ct_run(db, "SELECT a FROM q ORDER BY a"), content="1\n3")
+  // DELETE removes rows and keeps the surviving state valid.
+  inspect(ct_run(db, "DELETE FROM q WHERE a = 1"), content="1")
+  inspect(ct_run(db, "SELECT a FROM q ORDER BY a"), content="3")
+  inspect(ct_run(db, "INSERT INTO q VALUES (1)"), content="(no rows)")
+}
+
+///|
+test "constraint forms this engine does not record are refused by name" {
+  let db = Database::new()
+  // DEFAULT and CHECK change what a later statement stores; parsing and dropping them would be
+  // a silent semantic difference, so they are named.
+  inspect(
+    ct_refusal(db, "CREATE TABLE p(a INTEGER DEFAULT 1)"),
+    content="column constraint: DEFAULT",
+  )
+  inspect(
+    ct_refusal(db, "CREATE TABLE p(a INTEGER CHECK (a > 0))"),
+    content="column constraint: CHECK",
+  )
+  inspect(
+    ct_refusal(db, "CREATE TABLE p(a INTEGER PRIMARY KEY)"),
+    content="column constraint: PRIMARY",
+  )
+  inspect(
+    ct_refusal(db, "CREATE TABLE p(a INTEGER, UNIQUE (a))"),
+    content="table-level constraint in CREATE TABLE",
+  )
+  // Explicit NULL is DuckDB's spelling of the default and records nothing.
+  inspect(ct_run(db, "CREATE TABLE p(a INTEGER NULL)"), content="(no rows)")
+  inspect(ct_run(db, "INSERT INTO p VALUES (NULL)"), content="(no rows)")
+}

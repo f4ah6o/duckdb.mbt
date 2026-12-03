@@ -19,6 +19,8 @@ pub(all) enum ErrorCategory {
   Conversion
   /// Invalid argument to an operation, including division by zero.
   InvalidInput
+  /// A stored row would violate a declared constraint (NOT NULL, UNIQUE).
+  Constraint
   /// The construct is valid SQL that this engine does not implement yet.
   NotSupported
   /// An internal invariant was violated. Always a bug.
@@ -42,6 +44,8 @@ pub suberror EngineError {
   Conversion(message~ : String)
   /// An argument was invalid for the operation.
   InvalidInput(message~ : String)
+  /// A row would violate a declared constraint.
+  Constraint(message~ : String)
   /// The feature is not implemented.
   NotSupported(feature~ : String, detail~ : String)
   /// An internal invariant was violated.
@@ -63,6 +67,7 @@ pub fn EngineError::category(self : EngineError) -> ErrorCategory {
     Catalog(..) => Catalog
     Conversion(..) => Conversion
     InvalidInput(..) => InvalidInput
+    Constraint(..) => Constraint
     NotSupported(..) => NotSupported
     Internal(..) => Internal
   }
@@ -77,6 +82,7 @@ pub fn ErrorCategory::name(self : ErrorCategory) -> String {
     Catalog => "catalog"
     Conversion => "conversion"
     InvalidInput => "invalid_input"
+    Constraint => "constraint"
     NotSupported => "not_supported"
     Internal => "internal"
   }
@@ -91,6 +97,7 @@ pub fn EngineError::message(self : EngineError) -> String {
     Catalog(message~) => message
     Conversion(message~) => message
     InvalidInput(message~) => message
+    Constraint(message~) => message
     NotSupported(feature~, detail~) => "\{feature} is not supported: \{detail}"
     Internal(message~) => "internal error: \{message}"
   }

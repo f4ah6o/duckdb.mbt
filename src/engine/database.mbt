@@ -7,6 +7,8 @@ pub(all) struct Table {
   temp : Bool
   columns : Array[String]
   types : Array[LogicalType]
+  /// Column constraints written in `CREATE TABLE`, enforced on every row this table stores.
+  constraints : Array[ColumnConstraint]
   /// Identity of each stored row, in the same order as `typed`: the value `rowid` reports.
   ///
   /// Stored WITH the row rather than derived from its position, because the two are not the
@@ -650,7 +652,14 @@ fn execute_statement(
 ) -> QueryOutput raise EngineError {
   match statement {
     Select(stmt) => execute_select(db, stmt)
-    CreateTable(name~, columns~, if_not_exists~, or_replace~, temp~) => {
+    CreateTable(
+      name~,
+      columns~,
+      constraints~,
+      if_not_exists~,
+      or_replace~,
+      temp~,
+    ) => {
       let existing_table = find_table_layer(db, name, temp)
       let existing_view = find_view_layer(db, name, temp)
       let mut create = true
@@ -704,6 +713,7 @@ fn execute_statement(
           temp,
           columns: names,
           types,
+          constraints,
           rowids: [],
           pending: [],
           pending_rowids: [],
@@ -759,6 +769,7 @@ fn execute_statement(
         temp,
         columns: result.names,
         types: result.types,
+        constraints: [],
         rowids: if stored {
           rowids
         } else {
@@ -936,9 +947,7 @@ fn execute_statement(
           staged.push(stored)
         }
       }
-      for row in staged {
-        target.append_row(row)
-      }
+      target.append_rows(staged)
       target.typed_dirty = true
       QueryOutput::empty()
     }
@@ -1053,9 +1062,7 @@ fn execute_statement(
         }
         staged.push(stored)
       }
-      for stored in staged {
-        target.append_row(stored)
-      }
+      target.append_rows(staged)
       // Rebuilding here made every INSERT statement O(table), so a batched load was
       // quadratic. Mark it dirty instead and rebuild once, on the first read.
       target.typed_dirty = true
@@ -1633,6 +1640,7 @@ fn Table::replace_rows(
         " identities",
     )
   }
+  self.check_replacement_rows(rows)
   let built = Relation::from_rows(self.columns, self.types, rows)
   self.typed = Some(built.columns)
   self.rowids = rowids
@@ -1642,16 +1650,169 @@ fn Table::replace_rows(
 }
 
 ///|
-/// Append one row and give it its identity.
+/// The index of a constraint's column, or -1 when the table no longer names it.
+fn Table::constraint_column_index(self : Table, name : String) -> Int32 {
+  for i = 0; i < self.columns.length(); i = i + 1 {
+    if self.columns[i] == name {
+      return i
+    }
+  }
+  -1
+}
+
+///|
+/// The constraint cell of a row, or NULL when the row is too short to carry it.
+fn constraint_cell(row : Array[Scalar], index : Int32) -> Scalar {
+  if index >= 0 && index < row.length() {
+    row[index]
+  } else {
+    Scalar::Null
+  }
+}
+
+///|
+/// DuckDB's NOT NULL message: `NOT NULL constraint failed: <table>.<column>`.
+fn not_null_violation(table_name : String, column : String) -> String {
+  "NOT NULL constraint failed: " + table_name + "." + column
+}
+
+///|
+/// DuckDB's UNIQUE message: `Duplicate key "<column>: <value>" violates unique constraint.`
+fn duplicate_key_violation(column : String, value : Scalar) -> String {
+  "Duplicate key \"" +
+  column +
+  ": " +
+  value.to_duckdb_string() +
+  "\" violates unique constraint."
+}
+
+///|
+/// Check a replacement row set as the table's WHOLE new state: NOT NULL per row and UNIQUE
+/// across the set. UPDATE and DELETE rewrite through `replace_rows`, and DuckDB applies the
+/// same constraints to an UPDATE (`UPDATE p SET d = NULL` on a NOT NULL column is a constraint
+/// error), so the check belongs to the rewrite rather than to INSERT alone.
+fn Table::check_replacement_rows(
+  self : Table,
+  rows : Array[Array[Scalar]],
+) -> Unit raise EngineError {
+  for constraint in self.constraints {
+    let index = self.constraint_column_index(constraint.column)
+    match constraint.kind {
+      NotNull =>
+        for row in rows {
+          let value = constraint_cell(row, index)
+          if value.is_null() {
+            raise EngineError::Constraint(
+              message=not_null_violation(self.name, constraint.column),
+            )
+          }
+        }
+      Unique => {
+        let seen : Map[String, Bool] = Map([])
+        for row in rows {
+          let value = constraint_cell(row, index)
+          if !value.is_null() {
+            let key = value.to_canonical_string()
+            if seen.contains(key) {
+              raise EngineError::Constraint(
+                message=duplicate_key_violation(constraint.column, value),
+              )
+            }
+            seen[key] = true
+          }
+        }
+      }
+    }
+  }
+}
+
+///|
+/// Append a BATCH of rows, each with its identity, after every constraint has passed.
+///
+/// The whole batch is validated before any row is stored, because DuckDB leaves the table
+/// unchanged when an INSERT fails: appending row by row and checking as it went would keep the
+/// rows before the first violation, a wrong state that outlives the statement.
+///
+/// `UNIQUE` skips NULLs: DuckDB's unique index permits any number of NULLs in a unique column
+/// (measured on 2.0.0: two `INSERT ... VALUES (NULL)` rows into an `INT UNIQUE` column both
+/// succeed), so a NULL is never a duplicate of another NULL. Values are compared by their
+/// canonical text, which is exact within a column's declared type. The check scans the stored
+/// rows; DuckDB keeps an index instead, which is a performance difference, not a value one.
 ///
 /// The identity comes from `next_rowid`, which only ever increases. It is stored with the row at
 /// INSERT time, so it is a property of the row and not of wherever the row happens to sit: a
 /// DELETE removes the number along with the row and never hands it out again, and an UPDATE
 /// rewrites values while the row keeps the number it already had.
-fn Table::append_row(self : Table, row : Array[Scalar]) -> Unit {
-  self.pending.push(row)
-  self.pending_rowids.push(self.next_rowid)
-  self.next_rowid = self.next_rowid + 1L
+fn Table::append_rows(
+  self : Table,
+  rows : Array[Array[Scalar]],
+) -> Unit raise EngineError {
+  for constraint in self.constraints {
+    let index = self.constraint_column_index(constraint.column)
+    match constraint.kind {
+      NotNull =>
+        for row in rows {
+          if constraint_cell(row, index).is_null() {
+            raise EngineError::Constraint(
+              message=not_null_violation(self.name, constraint.column),
+            )
+          }
+        }
+      Unique => {
+        // Existing keys first: rows inserted since the last read, then the typed storage they
+        // were merged from. The batch is checked against that set and against itself.
+        let stored_keys : Map[String, Bool] = Map([])
+        for existing in self.pending {
+          let value = constraint_cell(existing, index)
+          if !value.is_null() {
+            stored_keys[value.to_canonical_string()] = true
+          }
+        }
+        match self.typed {
+          Some(columns) =>
+            if index >= 0 && index < columns.length() {
+              let column = columns[index]
+              for r = 0; r < column.row_count(); r = r + 1 {
+                let value = column.value_at(r)
+                if !value.is_null() {
+                  stored_keys[value.to_canonical_string()] = true
+                }
+              }
+            }
+          None => ()
+        }
+        // DuckDB words the two conflicts differently (measured on 2.0.0): a duplicate against a
+        // STORED row is `Duplicate key "a: 1" violates unique constraint.`, while a duplicate
+        // inside one multi-row INSERT is `PRIMARY KEY or UNIQUE constraint violation: duplicate
+        // key "1"` (no column name, no trailing period).
+        let batch_keys : Map[String, Bool] = Map([])
+        for row in rows {
+          let value = constraint_cell(row, index)
+          if !value.is_null() {
+            let key = value.to_canonical_string()
+            if stored_keys.contains(key) {
+              raise EngineError::Constraint(
+                message=duplicate_key_violation(constraint.column, value),
+              )
+            }
+            if batch_keys.contains(key) {
+              raise EngineError::Constraint(
+                message="PRIMARY KEY or UNIQUE constraint violation: duplicate key \"" +
+                  value.to_duckdb_string() +
+                  "\"",
+              )
+            }
+            batch_keys[key] = true
+          }
+        }
+      }
+    }
+  }
+  for row in rows {
+    self.pending.push(row)
+    self.pending_rowids.push(self.next_rowid)
+    self.next_rowid = self.next_rowid + 1L
+  }
 }
 
 ///|

@@ -1493,3 +1493,76 @@ corpus 71/71 on all four targets; SQLLogicTest judged 8136 -> 8211, pass 7659 ->
 `slt_expectations.mjs --record`, `support_matrix.sh` and `moon info` regenerated;
 `check_handoffs.mjs` and `DUCKDB_MB_CACHE=/tmp/ddlib ./scripts/test_native_matched.sh` pass. The
 generated `slt_corpus.mbt` formatting churn from `moon fmt` is deliberately not committed.
+
+## Parse tail: separators, sampling, entropy, and CREATE TABLE constraints (2026-12-04)
+
+The five steps still refused as `parse: expected )` were measured one at a time before anything
+was written. Three of the five did not have the cause the bucket's label suggested.
+
+### What the measurements said
+
+* `hash_func.test`: `approx_count_distinct((range, range))` — the parenthesised TUPLE already
+  parsed (`SELECT (1, 2)` and `hash((1,2))` both ran), so the tuple was not the gap. The parse
+  error was the NUMERIC LITERAL: `range(1_000_000)` and `800_000` were lexed as `1`, `range(...)`
+  and `800`, and the `_000` remainder reached `)`. DuckDB accepts single digit separators in SQL
+  numeric literals (`SELECT 1_0.5` is 10.5, `1.5_0` is 1.50, `1e1_0` is 1e10, measured on 2.0.0),
+  and this package already had that grammar for string-to-number casts.
+* `mode_rewrite_memory.test`: `mode(i ORDER BY i DESC)` parsed; the clause that failed was
+  `entropy(i ORDER BY i DESC)`. `entropy` is a DuckDB AGGREGATE, but it was not in the aggregate
+  name table, so the generic scalar-call path read its `ORDER BY` as `expected )`.
+* `setseed_pinned_values.test` (2): the clause is `USING SAMPLE`. The upstream file pins
+  `[5, 23, 30, 56, 71]` and `[1, 6, 13, 21, 25, 28, 42, 68, 71, 94]` after `setseed(0.42)`; those
+  values reproduce on this machine's 2.0.0 only under the seed, differ without it, and the file
+  itself `require vector_size 2048` + `skip_reload`. The result is a function of DuckDB's PRNG
+  and reservoir layout, not of the SQL semantics, so it stays refused by name.
+* `test_insert.test`: the CREATE had BOTH `NOT NULL` and `UNIQUE`; neither was parsed, so the
+  setup failed and the INSERT behind it was skipped as a diverged state.
+
+### What landed
+
+* Numeric digit separators in the lexer: one `_` between two digits, canonicalised out of the
+  Number token so every literal reader (values, type modifiers, frame offsets, INTERVAL units)
+  continues to see plain digits. `1_` and `1__0` stay the literal 1 followed by an alias, as in
+  DuckDB.
+* `USING SAMPLE` is refused by name (feature `USING SAMPLE`) before the join loop, with the
+  PRNG/reservoir reason on the refusal. A JOIN's `USING (cols)` still runs.
+* `entropy(...)` is refused by name (feature `aggregate: entropy`), with and without an aggregate
+  ORDER BY. The name stays a column reference when no parenthesis follows.
+* `CREATE TABLE` records column-level `NOT NULL` and `UNIQUE`, and the executor enforces both:
+  INSERT validates the whole staged batch before storing anything (DuckDB leaves the table
+  unchanged when an INSERT fails), UPDATE validates the rewritten row set, UNIQUE permits any
+  number of NULLs, and `DELETE` simply keeps a valid subset. The engine's error categories gain
+  `Constraint` (DuckDB's own class), mapped from the oracle's `constraint` error type.
+  `DEFAULT`/`CHECK`/`PRIMARY KEY` column constraints and table-level constraints are refused by
+  name instead of parsed and dropped.
+
+### What could not pass, and why
+
+* `hash_func.test` now refuses a step later, as `scalar function ... approx_count_distinct`; even
+  with that aggregate implemented the query needs all 1,000,000 rows of `range()` in a blocking
+  aggregate, and this engine refuses above 400,000 materialised range rows by a measurement
+  recorded in `range_source.mbt` (1,000,000 costs +143% js time and +7% peak RSS; 1,600,000 is
+  4.2x and 1.48 GB). Raising the bound for a parse-tail task would trade the conformance run for
+  one step, so it was not raised.
+* `mode_rewrite_memory.test` now refuses by name at `aggregate: entropy`; the same 1,000,000-row
+  materialisation bound would be the next obstacle, and `mode`'s tie behaviour at that size is
+  DuckDB's hash-table artifact (the engine's existing refusal stays).
+* `setseed_pinned_values.test` keeps both sample steps as `USING SAMPLE` refusals; `random()` and
+  `uuid()` remain the pre-existing `scalar function` refusals.
+* `test_insert.test` passes both the CREATE and the long-string INSERT: 6 pass / 1 unsupported /
+  1 skip became 8 pass / 0 / 0.
+
+### Counters
+
+SQLLogicTest judged 8557 -> 8558, pass 8167 -> 8169, mismatch 0 -> 0, unsupported 390 -> 389,
+skip 2305 -> 2304. The `parse: expected )` bucket is gone (5 -> 0); `aggregate: entropy` (4) and
+`USING SAMPLE` (2) are the new named buckets, and `test_insert.test` is pinned at (8, 0, 0, 0).
+`node scripts/unsupported_report.mjs` reports 87 root causes; the generated docs are not
+committed, per the round's instructions.
+
+### Verification for this round
+
+`moon check --deny-warn --target js` clean; `moon test --target js` 898/898;
+`node scripts/slt_expectations.mjs --record` succeeded without `--allow-pass-drop`;
+`moon fmt src/engine src/differential` (the generated `slt_corpus.mbt` churn reverted);
+`moon info` regenerated. Commit `agent/parsetail`; no merge, rebase or push.
