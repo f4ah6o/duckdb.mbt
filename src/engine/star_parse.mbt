@@ -493,6 +493,86 @@ fn parse_star_modifiers(p : Parser, qualifier : String?) -> SelectItem {
 }
 
 ///|
+/// `regexp_matches(*, 'pattern')` / `regexp_full_match(*, 'pattern')`: a star expression whose
+/// FIRST ARGUMENT is the star.
+///
+/// DuckDB treats the star there as a column-NAME filter: the columns whose name the function
+/// matches are selected, and the selected columns keep their values (they are not booleans).
+/// Only these two functions accept a star argument -- every other `f(*)` is a binder error --
+/// so the shape is recognised by name rather than expanded generically. `regexp_matches` is the
+/// partial match and `regexp_full_match` the full match, which is exactly the `* ~` /
+/// `* SIMILAR TO` pair, so the parsed filter reuses `StarRegex`.
+///
+/// Returns None when the tokens are not this shape, leaving them to the ordinary expression
+/// parser (which reports the same rejection DuckDB's binder reports for other `f(*)` calls).
+fn parse_regexp_star_item(p : Parser) -> SelectItem? {
+  let (function_name, full) = match p.peek().kind {
+    Ident(word) =>
+      match word.to_lower() {
+        "regexp_matches" => ("regexp_matches", false)
+        "regexp_full_match" => ("regexp_full_match", true)
+        _ => return None
+      }
+    _ => return None
+  }
+  if p.peek_at(1).kind != LParen ||
+    p.peek_at(2).kind != Star ||
+    p.peek_at(3).kind != Comma {
+    return None
+  }
+  ignore(p.bump())
+  ignore(p.bump())
+  ignore(p.bump())
+  ignore(p.bump())
+  let pattern = parse_star_constant_string(p, function_name)
+  let mut case_insensitive = false
+  if p.eat_kind(Comma) {
+    // The optional third argument is a regular-expression option string. This engine's star
+    // filter carries only the case-insensitivity bit, so an option this engine cannot honour is
+    // refused by name instead of being dropped.
+    match p.peek().kind {
+      String(flags) => {
+        ignore(p.bump())
+        for flag in flags {
+          match flag {
+            'i' => case_insensitive = true
+            'c' => ()
+            _ =>
+              p.fail(
+                EngineError::NotSupported(
+                  feature="regular-expression option " +
+                    flag.to_string() +
+                    " in a star expression",
+                  detail="a star filter selects columns by NAME and carries only case-insensitivity; the other regexp options are not implemented there",
+                ),
+              )
+          }
+        }
+      }
+      _ =>
+        p.fail(
+          EngineError::parse_at(
+            "regexp option in a star expression must be a constant string",
+            p.peek().offset,
+          ),
+        )
+    }
+  }
+  p.expect_kind(RParen, ")")
+  let as_name = parse_star_alias(p)
+  Some(
+    StarExpr(spec={
+      qualifier: None,
+      filter: Some(StarRegex(pattern~, case_insensitive~, negated=false, full~)),
+      exclude: [],
+      replace: [],
+      rename: [],
+      as_name,
+    }),
+  )
+}
+
+///|
 /// The COLUMNS expression. Two spellings are implemented, both measured on DuckDB 2.0.1:
 ///
 /// * `COLUMNS(<star expression>)` -- `COLUMNS(*)`, `COLUMNS(t.*)` and either with the same

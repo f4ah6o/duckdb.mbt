@@ -446,6 +446,7 @@ pub(all) enum FromSource {
   GenerateSeriesRef(start~ : Int64, step~ : Int64, count~ : Int32, as_name~ : String?, column_names~ : Array[String])
   TableFnRef(name~ : String, args~ : Array[Expr], named~ : Array[(String, Expr)], as_name~ : String?, column_names~ : Array[String])
   SubqueryRef(query~ : SelectStmt, as_name~ : String?, column_names~ : Array[String])
+  DescribeRef(query~ : SelectStmt, as_name~ : String?, column_names~ : Array[String])
   CrossRef(items~ : Array[FromSource])
   JoinRef(base~ : FromSource, clauses~ : Array[JoinClause])
   RecursiveCteRef(name~ : String, columns~ : Array[String], seed~ : SelectStmt, step~ : SelectStmt, all~ : Bool, as_name~ : String?, column_names~ : Array[String])

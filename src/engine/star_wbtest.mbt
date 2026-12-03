@@ -517,3 +517,47 @@ test "star: *COLUMNS expands a call's argument list" {
     content="not_supported",
   )
 }
+
+///|
+/// `regexp_matches(*, pattern)` / `regexp_full_match(*, pattern)`: the star written as a
+/// FUNCTION's first argument. DuckDB measures this as a column-NAME filter that yields the
+/// selected columns' values -- the same relation as `* ~ pattern` (partial) and
+/// `* SIMILAR TO pattern` (full) -- and those are the only two functions that accept a star
+/// there. The corpus's `SELECT column_name FROM (DESCRIBE SELECT regexp_full_match(*, 'b') FROM
+/// t)` expects the column named `b`, so the full match and the naming must be exact.
+test "star: a regexp function's star argument filters column names" {
+  let db = star_fixture()
+  // The full match selects col1 and col2; the values are the columns' values, not booleans.
+  inspect(
+    text_of(run(db, "SELECT regexp_full_match(*, 'col\\d') FROM integers")),
+    content="1|2",
+  )
+  // regexp_matches is the PARTIAL match, so `col` selects the same two names here.
+  inspect(
+    text_of(run(db, "SELECT regexp_matches(*, 'col') FROM integers")),
+    content="1|2",
+  )
+  // A partial match on `k` selects only the k column.
+  inspect(
+    text_of(run(db, "SELECT regexp_matches(*, 'k') FROM integers")),
+    content="3",
+  )
+  // The star alias names every selected column, as it does for the other star filters.
+  let aliased = run(
+    db, "SELECT regexp_full_match(*, 'col\\d') AS x FROM integers",
+  )
+  inspect(aliased.names.join(","), content="x,x")
+  inspect(text_of(aliased), content="1|2")
+  // A full match that selects nothing is DuckDB's binder error, exactly like `* LIKE 'zzz%'`.
+  inspect(
+    star_error_category(db, "SELECT regexp_full_match(*, 'zzz') FROM integers"),
+    content="binder",
+  )
+  // An option this engine's name filter cannot honour is refused by NAME, not dropped.
+  inspect(
+    star_error_category(
+      db, "SELECT regexp_full_match(*, 'col', 'g') FROM integers",
+    ),
+    content="not_supported",
+  )
+}
