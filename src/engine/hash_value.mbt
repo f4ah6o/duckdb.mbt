@@ -26,6 +26,9 @@
 ///   * DATE is INT32 days; TIMESTAMP*/TIME* are their stored INT64 unit; TIMETZ hashes its
 ///     sort key (the collation 2.0.1 pushes into HASH); BIT hashes the byte-comparable
 ///     expansion of its bits; INTERVAL hashes its normalised month/day/microsecond fields.
+///   * VARIANT hashes HashBytes of the comparator's byte-comparable encoding (2.0.1 pushes
+///     variant_comparator into HASH); NULL-HASH applies to a NULL variant, and the encoding
+///     lives in variant_comparator.mbt.
 ///   * several arguments fold left with CombineHashScalar, exactly as DataChunk::Hash does.
 ///
 /// Measured against the corpus and against the 2.0.1 oracle: hash(1::TINYINT), hash([1]),
@@ -34,7 +37,7 @@
 ///
 /// A type whose mixing is not reproduced exactly is refused BY NAME in hash_check_type
 /// rather than answered with a different hash: BIGNUM (physical VARCHAR over the varint
-/// encoding, which is not modelled here), AGGREGATE_STATE, and VARIANT.
+/// encoding, which is not modelled here) and AGGREGATE_STATE.
 
 ///|
 /// MurmurHash64 from duckdb/common/types/hash.hpp.
@@ -450,10 +453,18 @@ fn hash_value(value : Scalar, type_ : LogicalType) -> UInt64 raise EngineError {
         Map(entries) => hash_map_entries(entries, key_type, value_type)
         _ => raise hash_shape_error(type_, value)
       }
+    // 2.0.1 pushes variant_comparator into HASH: a non-NULL variant hashes HashBytes of the
+    // comparator's byte-comparable encoding (variant_comparator.mbt), and a NULL variant is
+    // ordinary SQL NULL, so hash(NULL::VARIANT) = hash(NULL).
+    Variant =>
+      match value {
+        Null => hash_null
+        Variant(inner) => hash_variant_value(inner)
+        _ => raise hash_shape_error(type_, value)
+      }
     Null | Unknown => hash_null
     // Refused in hash_check_type; reaching this arm would be a binding bug.
-    Bignum | Variant | AggregateState(..) =>
-      raise hash_shape_error(type_, value)
+    Bignum | AggregateState(..) => raise hash_shape_error(type_, value)
   }
 }
 
@@ -605,15 +616,45 @@ fn hash_arguments(
 }
 
 ///|
+/// Whether a VARIANT sits anywhere below `type_`.
+fn hash_type_contains_variant(type_ : LogicalType) -> Bool {
+  match type_ {
+    Variant => true
+    List(inner) | Array(inner, _) => hash_type_contains_variant(inner)
+    Map(key, value) =>
+      hash_type_contains_variant(key) || hash_type_contains_variant(value)
+    Struct(fields) =>
+      fields.iter().any(fn(field) { hash_type_contains_variant(field.type_) })
+    Tuple(types) => types.iter().any(fn(t) { hash_type_contains_variant(t) })
+    _ => false
+  }
+}
+
+///|
+/// Whether a VARIANT sits anywhere below a MAP in `type_`.
+///
+/// Only a MAP changes the rule: 2.0.1 hashes a variant inside a MAP by its physical
+/// representation (see `hash_check_type`), so a variant under a map can never be answered with
+/// an exact hash until that representation is modelled.
+fn type_has_variant_under_map(type_ : LogicalType) -> Bool {
+  match type_ {
+    Map(key, value) =>
+      hash_type_contains_variant(key) || hash_type_contains_variant(value)
+    List(inner) | Array(inner, _) => type_has_variant_under_map(inner)
+    Struct(fields) =>
+      fields.iter().any(fn(field) { type_has_variant_under_map(field.type_) })
+    Tuple(types) => types.iter().any(fn(t) { type_has_variant_under_map(t) })
+    _ => false
+  }
+}
+
+///|
 /// Refuse by NAME a type whose HASH mixing is not reproduced exactly.
 ///
 /// BIGNUM is a VARCHAR physically, so its hash is over the varint BYTES rather than its
 /// decimal text; that encoding is not modelled here, and hashing the text would be a
 /// different number under the same name. AGGREGATE_STATE is a STRUCT physically but no
-/// corpus value and no measured shape pins it. VARIANT is likewise a STRUCT physically and
-/// 2.0.1 pushes variant_comparator into HASH first; the comparator's byte encoding for every
-/// variant payload is not modelled here, so a variant (at any depth) is refused rather than
-/// hashed by the physical struct.
+/// corpus value and no measured shape pins it.
 fn hash_check_type(type_ : LogicalType) -> Unit raise EngineError {
   match type_ {
     Bignum =>
@@ -626,13 +667,20 @@ fn hash_check_type(type_ : LogicalType) -> Unit raise EngineError {
         feature="scalar function: hash over AGGREGATE_STATE",
         detail="an aggregate state is physically a STRUCT but its field layout is the aggregate's own accumulator; hash over it is not measured here",
       )
-    Variant =>
-      raise EngineError::NotSupported(
-        feature="scalar function: hash over VARIANT",
-        detail="2.0.1 pushes variant_comparator into HASH and hashes its byte-comparable encoding; that encoding is not reproduced here, so a variant is refused by name instead of being hashed by its physical struct",
-      )
     List(inner) | Array(inner, _) => hash_check_type(inner)
     Map(key, value) => {
+      // 2.0.1's MAP hash does NOT push variant_comparator into the map's value vector: measured,
+      // hash(MAP {'k': 1::TINYINT::VARIANT}) and hash(MAP {'k': 1::BIGINT::VARIANT}) differ
+      // (16142597579826029915 vs 2259590311795617511) even though the maps compare EQUAL, while
+      // the same variant inside a LIST, STRUCT, TUPLE or ARRAY hashes by the comparator. The
+      // physical variant representation that MAP hashing sees is not modelled here, so a
+      // VARIANT under a MAP (at any depth) is refused by name rather than answered differently.
+      if type_has_variant_under_map(type_) {
+        raise EngineError::NotSupported(
+          feature="scalar function: hash over a MAP with a VARIANT",
+          detail="2.0.1 hashes a variant inside a MAP by the physical variant representation, not by variant_comparator, so equal maps can hash differently; that representation is not modelled here",
+        )
+      }
       hash_check_type(key)
       hash_check_type(value)
     }
