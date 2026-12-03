@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=8656 pass=8285 mismatch=0 unsupported=371 skip=2206
+SQLLOGICTEST judged=8659 pass=8302 mismatch=0 unsupported=357 skip=2203
 SLTCORPUS files=366
 ```
 
@@ -22,7 +22,7 @@ SLTCORPUS files=366
 | `scalar function: list distance/cosine` | 26 | 2 | `SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);` |
 | `aggregate statistics: kurtosis/skewness` | 25 | 2 | `select kurtosis()` |
 | `scalar function: STATS over a non-constant expression` | 23 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
-| `scalar function` | 20 | 12 | `select filename.replacezxcv('a', 'b') from (values ('xxxx')) t("filename");` |
+| `scalar function` | 18 | 11 | `select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)` |
 | `aggregate statistics: var_pop/var_samp` | 13 | 1 | `SELECT var_samp(1)` |
 | `table function in FROM: test_vector_types()` | 13 | 2 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
 | `statement: EXPLAIN` | 11 | 8 | `EXPLAIN SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(a` |
@@ -33,39 +33,33 @@ SLTCORPUS files=366
 | `parse: unknown type name 'UNION'` | 6 | 3 | `SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))` |
 | `aggregate statistics: sem` | 5 | 1 | `select sem()` |
 | `statement: COPY` | 5 | 5 | `COPY (SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs` |
-| `ordered-set aggregate: percentile_disc with a non-literal fraction` | 4 | 1 | `SELECT percentile_disc(CAST('NaN' AS REAL)) WITHIN GROUP (ORDER BY 1);` |
 | `range() materialisation` | 4 | 4 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `table function in FROM: duckdb_sequences()` | 4 | 1 | `SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_calls';` |
 | `date and timestamp literals` | 3 | 2 | `select date::bignum FROM test_all_types() limit 1;` |
-| `ordered-set aggregate: percentile_cont with a non-literal fraction` | 3 | 1 | `SELECT percentile_cont(NULL::DOUBLE[]) WITHIN GROUP (ORDER BY i ASC) FROM range(3) t(i);` |
 | `CAST to DATE from this value` | 2 | 2 | `insert into dates select date '2020-01-01' + interval (r*7) day from range(20) t(r)` |
 | `scalar function: ceil/floor over a 128-bit integer` | 2 | 1 | `select floor(1::HUGEINT), floor('-1329227995784915872903807060280344576'::HUGEINT), floor(0::HUGEINT)` |
 | `statement: ATTACH/DETACH` | 2 | 2 | `ATTACH '{TEST_DIR}/array_fold_validity.duckdb' AS array_fold_db (ROW_GROUP_SIZE 2048)` |
 | `statement: BEGIN/COMMIT/ROLLBACK` | 2 | 2 | `BEGIN TRANSACTION` |
 | `statement: CHECKPOINT` | 2 | 2 | `CHECKPOINT` |
-| `table function in FROM: histogram_values() with technique 'equi-height'` | 2 | 1 | `SELECT COUNT(*), AVG(count) FROM histogram_values(integers, i, technique := 'equi-height')` |
 | `USING SAMPLE` | 2 | 1 | `SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)` |
-| `aggregate function inside a lambda expression` | 1 | 1 | `SELECT list_transform([10], lambda x: sum(1) + {'title': x}.title)` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
-| `column constraint: PRIMARY` | 1 | 1 | `CREATE TABLE tbl2 (a INTEGER, b INTEGER PRIMARY KEY);` |
 | `cross join row count` | 1 | 1 | `SELECT n, skewness(x) FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n) GROUP BY n HAVING n IN (3, 18, 19, 20, ` |
 | `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
 | `DISTINCT with an aggregate ORDER BY` | 1 | 1 | `SELECT mode(DISTINCT v ORDER BY v), mode(DISTINCT v ORDER BY v DESC) FROM mode_rewrite WHERE g = 1;` |
 | `EXPORT_STATE over avg(TIMESTAMP)` | 1 | 1 | `SELECT  FINALIZE(AVG(NULL::SMALLINT) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::DOUBLE) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::TIMESTAMP) EXPORT_STATE) IS N` |
+| `INSERT OR REPLACE` | 1 | 1 | `INSERT OR REPLACE INTO tbl2 BY NAME (SELECT 22 AS b);` |
 | `list literal with a decimal cast that drops digits` | 1 | 1 | `SELECT [99999999999999999999999999999999999.9, 9.99999999999999999999999999999999999]` |
 | `scalar function: nextafter over two integers` | 1 | 1 | `select nextafter(99, 1)` |
 | `SET debug_verify_aggregate_state_export` | 1 | 1 | `SET debug_verify_aggregate_state_export=true` |
 | `SET debug_verify_serializer` | 1 | 1 | `SET debug_verify_serializer=true;` |
 | `SET variant_minimum_shredding_size` | 1 | 1 | `SET variant_minimum_shredding_size = 0;` |
 | `statement: DESCRIBE` | 1 | 1 | `SUMMARIZE inf_test;` |
-| `statement: QUALIFY` | 1 | 1 | `SELECT i, avg(ts) OVER (ORDER BY i ROWS BETWEEN 80 PRECEDING AND CURRENT ROW) AS a FROM (SELECT i, CASE WHEN i = 50 THEN 'infinity'::TIMESTAMP WHEN i = 120 THEN` |
 | `SUMMARIZE` | 1 | 1 | `SELECT column_name, avg FROM (SUMMARIZE (SELECT * FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP)) t(ts)));` |
 | `table function in FROM: duckdb_columns()` | 1 | 1 | `SELECT data_type FROM duckdb_columns() WHERE table_name = 'v'` |
 | `table function in FROM: histogram_values() default technique over VARCHAR` | 1 | 1 | `SELECT * FROM histogram_values(integers, (i%2)::VARCHAR)` |
 | `table function in FROM: histogram_values() over BOOLEAN` | 1 | 1 | `SELECT * FROM histogram_values(booleans, b) ORDER BY bin` |
 | `table function in FROM: histogram_values() over INTEGER[]` | 1 | 1 | `SELECT * FROM histogram_values(integers, [i%2]) ORDER BY bin` |
 | `table function in FROM: histogram_values() with technique 'sample'` | 1 | 1 | `SELECT * FROM histogram_values(integers, i%2, technique := 'sample')` |
-| `table function in FROM: histogram() with technique 'equi-height'` | 1 | 1 | `SELECT COUNT(bin), AVG(count) FROM histogram(integers, i::VARCHAR, technique := 'equi-height')` |
 | `table function in FROM: read_json()` | 1 | 1 | `CREATE OR REPLACE TABLE sleep_nested_profiling AS SELECT * FROM read_json('{TEST_DIR}/sleep_nested_profiling.json')` |
 | `window function corr` | 1 | 1 | `select  corr(v, v2) over (partition by k)     from aggr;` |
 | `window function kurtosis` | 1 | 1 | `select kurtosis(v2) over (partition by v)     from aggr;` |
@@ -82,7 +76,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=8656, of which 371 were refused. 2206 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=8659, of which 357 were refused. 2203 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several
