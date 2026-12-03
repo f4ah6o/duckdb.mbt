@@ -589,6 +589,14 @@ fn bind_window(
         Some(inner) => Some(bind_expr(schema, inner))
         None => None
       }
+      // DuckDB resolves an aggregate's argument against the same overload set whether the call
+      // is grouped or windowed, so a type the plain aggregate rejects is a Binder error here
+      // too. Without this check `product('x') OVER ()` answered NULL while the plain
+      // `product('x')` was refused, which is a value no computation produced.
+      match bound_arg {
+        Some(bound) => check_aggregate_argument_type(func, bound.bound_type())
+        None => ()
+      }
       let bound_filter = match call.filter {
         Some(predicate) => {
           let bound = bind_expr(schema, predicate)

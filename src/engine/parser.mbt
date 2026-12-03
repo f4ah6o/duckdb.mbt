@@ -5276,7 +5276,7 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
         p.fail(
           EngineError::NotSupported(
             feature="window function " + lower,
-            detail="the implemented window functions are row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, fill and the aggregates count/sum/min/max/avg",
+            detail="the implemented window functions are row_number, rank, dense_rank, percent_rank, cume_dist, ntile, lag, lead, fill and the aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum",
           ),
         )
         return base
@@ -5358,7 +5358,7 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
         p.fail(
           EngineError::NotSupported(
             feature="a two-argument aggregate as a window function",
-            detail="only the one-argument aggregates count/sum/min/max/avg are implemented over a window",
+            detail="only the one-argument aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum are implemented over a window",
           ),
         )
         return base
@@ -5368,12 +5368,16 @@ fn parse_window_tail(p : Parser, base : Expr) -> Expr {
         | AggFunc::Sum
         | AggFunc::Min
         | AggFunc::Max
-        | AggFunc::Avg => WindowFunc::FrameAggregate(func)
+        | AggFunc::Avg
+        | AggFunc::AnyValue
+        | AggFunc::StddevPop
+        | AggFunc::Product
+        | AggFunc::Fsum => WindowFunc::FrameAggregate(func)
         other => {
           p.fail(
             EngineError::NotSupported(
               feature="window function " + aggregate_sql_name(other),
-              detail="only row_number() and the aggregates count/sum/min/max/avg are implemented as window functions",
+              detail="only row_number() and the aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum are implemented as window functions",
             ),
           )
           return base
