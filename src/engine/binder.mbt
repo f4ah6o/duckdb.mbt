@@ -457,6 +457,14 @@ fn bind_higher_order_list(
 ///|
 pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
   match expr {
+    // A scalar subquery is folded into a literal by resolve_subqueries_in_select before anything
+    // is bound. Reaching one here means that pass did not run on this route, which is an
+    // invariant violation rather than a value this layer may invent.
+    ScalarSubquery(..) =>
+      raise EngineError::NotSupported(
+        feature="unresolved scalar subquery",
+        detail="a scalar subquery must be folded into a literal before binding; reaching this layer with one means that pass did not run on this route",
+      )
     // `*COLUMNS(<star>)` is expanded into its CALL's argument list before binding (`expand_star_items`).
     // Reaching here means it was written where no expansion runs, which is the root-level refusal
     // DuckDB reports for the same spelling.

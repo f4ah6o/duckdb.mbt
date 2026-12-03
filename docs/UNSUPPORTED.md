@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=7820 pass=7277 mismatch=0 unsupported=543 skip=3037
+SQLLOGICTEST judged=7822 pass=7293 mismatch=0 unsupported=529 skip=3035
 SLTCORPUS files=366
 ```
 
@@ -23,13 +23,12 @@ SLTCORPUS files=366
 | `parse: expected )` | 24 | 5 | `WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;` |
 | `aggregate statistics: kurtosis/skewness` | 21 | 2 | `select kurtosis()` |
 | `scalar function: STATS over a non-constant expression` | 20 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
-| `scalar subquery` | 15 | 8 | `SELECT * FROM range(5) LIMIT (SELECT 18446744073709551615);` |
 | `aggregate statistics: var_pop/var_samp` | 13 | 1 | `SELECT var_samp(1)` |
 | `table function in FROM: test_vector_types()` | 13 | 2 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
+| `scalar function` | 12 | 6 | `select replacezxcv('a', 'b') from (values ('xxxx')) t("filename");` |
 | `scalar function: hash` | 12 | 2 | `SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)` |
 | `list literal with mixed element types` | 11 | 5 | `SELECT [1.33, 10.0]` |
 | `prepared statement parameters` | 11 | 10 | `PREPARE implicit_cast_parameter AS SELECT can_cast_implicitly(?, NULL::BIGINT)` |
-| `scalar function` | 11 | 5 | `select replacezxcv('a', 'b') from (values ('xxxx')) t("filename");` |
 | `COLLATE` | 9 | 4 | `SELECT s COLLATE NOCASE AS s, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1` |
 | `statement: PRAGMA` | 9 | 9 | `PRAGMA disable_verification` |
 | `FILTER on a non-window aggregate` | 8 | 3 | `SELECT count(*) FILTER (WHERE list_contains(tags, needle)), count(*) FILTER (WHERE list_contains(tags, 1::DECIMAL(4,1)::VARIANT)) FROM t` |
@@ -55,6 +54,7 @@ SLTCORPUS files=366
 | `CASE branches of different types` | 3 | 3 | `CREATE TABLE big AS SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999999 THEN -1e16::DOUBLE ELSE 1.0 END AS v FROM range(1000000) r(i);` |
 | `date and timestamp literals` | 3 | 2 | `select date::bignum FROM test_all_types() limit 1;` |
 | `INTERVAL with an expression amount` | 3 | 3 | `CREATE TABLE five_dates AS         SELECT 1 AS i,                NULL::DATE AS d,                NULL::TIMESTAMP AS dt,                NULL::TIME AS t,         ` |
+| `set operation with different column types` | 3 | 3 | `CREATE TABLE inf_test AS SELECT 1.0/0.0 AS inf_col, 2.0 AS normal_col UNION ALL SELECT 2.0, 3.0;` |
 | `statement: COPY` | 3 | 3 | `COPY (SELECT [1,2,3]) TO '{TEST_DIR}/int_list.csv';` |
 | `unnest over STRUCT(b STRUCT(c INTEGER, d INTEGER), c STRUCT(e INTEGER, f INTEGER))` | 3 | 1 | `select unnest(a, recursive:=true) from nested_struct limit 1` |
 | `array_length of a list dimension other than 1` | 2 | 1 | `SELECT array_length(ARRAY[1, 2, 3], 2)` |
@@ -69,7 +69,6 @@ SLTCORPUS files=366
 | `SET debug_force_external` | 2 | 2 | `SET debug_force_external=true;` |
 | `SET default_collation` | 2 | 2 | `SET default_collation='nocase'` |
 | `SET ieee_floating_point_ops` | 2 | 2 | `SET ieee_floating_point_ops=false;` |
-| `set operation with different column types` | 2 | 2 | `CREATE TABLE inf_test AS SELECT 1.0/0.0 AS inf_col, 2.0 AS normal_col UNION ALL SELECT 2.0, 3.0;` |
 | `SET profiling_renderer_settings` | 2 | 2 | `SET profiling_renderer_settings = MAP {'operator_casing': 'upper'};` |
 | `statement: ATTACH/DETACH` | 2 | 2 | `ATTACH '{TEST_DIR}/array_fold_validity.duckdb' AS array_fold_db (ROW_GROUP_SIZE 2048)` |
 | `statement: BEGIN/COMMIT/ROLLBACK` | 2 | 2 | `BEGIN TRANSACTION` |
@@ -106,7 +105,6 @@ SLTCORPUS files=366
 | `SET error_on_division_by_zero` | 1 | 1 | `SET error_on_division_by_zero=false;` |
 | `SET integer_division` | 1 | 1 | `SET integer_division=true;` |
 | `SET max_expression_depth` | 1 | 1 | `SET max_expression_depth=250` |
-| `SET scalar_subquery_error_on_multiple_rows` | 1 | 1 | `SET scalar_subquery_error_on_multiple_rows=false` |
 | `statement: ALTER TABLE` | 1 | 1 | `ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));` |
 | `table function in FROM: repeat()` | 1 | 1 | `SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 5) t(k)` |
 | `unnest over STRUCT(a INTEGER, b INTEGER)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY unnest({'a': 1, 'b': 2});` |
@@ -131,7 +129,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=7820, of which 543 were refused. 3037 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=7822, of which 529 were refused. 3035 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

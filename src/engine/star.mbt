@@ -640,6 +640,10 @@ fn expand_unpack_star(
   expr : Expr,
 ) -> Expr raise EngineError {
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => expr
     UnpackStar(..) =>
       raise EngineError::Binder(
         message="*COLUMNS not allowed at the root level, use COLUMNS instead",
@@ -822,6 +826,10 @@ fn option_has_unpack_star(value : Expr?) -> Bool {
 /// into a call's argument list.
 fn expr_has_unpack_star(expr : Expr) -> Bool {
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => false
     UnpackStar(..) => true
     Call(args~, named~, ..) =>
       args.iter().any(fn(arg) { expr_has_unpack_star(arg) }) ||

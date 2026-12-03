@@ -2,6 +2,10 @@
 /// Whether an expression contains an aggregate call.
 pub fn contains_aggregate(expr : Expr) -> Bool {
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => false
     // A lambda body is not the enclosing query's aggregate: it is evaluated once per list
     // element, and the binder refuses an aggregate inside one by name.
     Lambda(..) => false
@@ -2150,6 +2154,10 @@ fn aggregate_argument_type(
 /// enclosing expression keeps running through `eval_expr`; only the interface between them is new.
 fn lift_aggregates(expr : Expr, found : Array[LiftedAggregate]) -> Expr {
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => expr
     // A lambda body is left untouched: lifting an aggregate out of it would hide the
     // construct the binder refuses by name.
     Lambda(..) => expr

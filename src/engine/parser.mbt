@@ -33,10 +33,19 @@ pub(all) struct Parser {
   /// WHERE and ORDER BY too, but this engine would have to walk those clauses against the source
   /// schema to answer them, so it refuses by name rather than dropping the expansion.
   unpack_star_ok : Ref[Bool]
+  /// The statement's characters, kept so a scalar subquery's body can be recorded as its own
+  /// source text. Token offsets index this array, which is why it is the characters and not the
+  /// string: the lexer works in characters, so a slice by token offset is exact even when the
+  /// statement contains multi-byte text.
+  chars : Array[Char]
 }
 
 ///|
-fn Parser::new(tokens : Array[Token], regex_full~ : Bool = false) -> Parser {
+fn Parser::new(
+  tokens : Array[Token],
+  chars : Array[Char],
+  regex_full~ : Bool = false,
+) -> Parser {
   {
     tokens,
     pos: Ref(0),
@@ -44,6 +53,7 @@ fn Parser::new(tokens : Array[Token], regex_full~ : Bool = false) -> Parser {
     regex_full,
     ctes: [],
     unpack_star_ok: Ref(false),
+    chars,
   }
 }
 
@@ -214,7 +224,11 @@ pub fn parse_sql_with(
     Ok(t) => t
     Err(e) => return Err(e)
   }
-  let parser = Parser::new(tokens, regex_full~)
+  let chars : Array[Char] = []
+  for c in sql {
+    chars.push(c)
+  }
+  let parser = Parser::new(tokens, chars, regex_full~)
   let statement = parse_statement(parser)
   // Tolerate one trailing semicolon, then demand end of input.
   let semicolon = parser.eat_kind(Semicolon)
@@ -2712,17 +2726,20 @@ fn parse_primary(p : Parser) -> Expr {
     }
     LParen => {
       ignore(p.bump())
-      // `(SELECT ...)` is a scalar subquery. It is legal SQL this engine does not execute, so
-      // it is refused by name instead of being reported as the keyword SELECT where an
-      // expression was expected.
+      // `(SELECT ...)` is a scalar subquery: its value is the single row the inner query
+      // returns. Which value that is needs the catalog, so the parser keeps the body as its own
+      // source text and the resolver that runs before binding executes it.
+      //
+      // The body is parsed HERE as well, for two reasons: an error inside it must be reported
+      // where it was written (with the statement's own offsets), and a body the parser accepts
+      // is then guaranteed to re-parse, which is what the resolver relies on.
       if p.at_keyword("select") {
-        p.fail(
-          EngineError::NotSupported(
-            feature="scalar subquery",
-            detail="(SELECT ...) used as an expression needs a subquery execution path, which this engine does not have",
-          ),
-        )
-        return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+        let start = p.peek().offset
+        ignore(parse_select(p))
+        let end = p.peek().offset
+        let text = slice_chars(p.chars, start, end)
+        p.expect_kind(RParen, ")")
+        return ScalarSubquery(text~)
       }
       let inner = parse_expr(p)
       // `(a, b)` is DuckDB's TUPLE literal, the same value ROW(a, b) builds: the fields are
@@ -3484,7 +3501,7 @@ fn desugar_in(p : Parser, left : Expr, negated : Bool) -> Expr {
     p.fail(
       EngineError::NotSupported(
         feature="IN (subquery)",
-        detail="subqueries are scheduled for P3",
+        detail="'x IN (SELECT ...)' needs the subquery tested PER OUTER ROW: DuckDB evaluates the correlated form 'needle IN (SELECT unnest(tags))' against each row's own columns, and this engine resolves a subquery once, before the outer statement is bound. Refused by name rather than answered from one arbitrary row",
       ),
     )
     return left

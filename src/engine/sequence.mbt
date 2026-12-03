@@ -71,6 +71,10 @@ fn is_sequence_function(lower : String) -> Bool {
 /// here -- where a `Database` is in hand -- leaves the evaluator one object to advance.
 fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
   match expr {
+    // A scalar subquery is a separate scope, and it has already been folded into a literal by
+    // resolve_subqueries_in_select. It is a leaf here so this walker can never reach into
+    // another query's scope, and so a construct inside it is judged by that query's own rules.
+    ScalarSubquery(..) => expr
     // The REPLACE expressions and the COLUMNS predicate inside the marker can hold sequence calls.
     UnpackStar(spec~) =>
       UnpackStar(spec=resolve_sequences_in_star_spec(db, spec))

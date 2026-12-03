@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 7820,
-    "pass": 7277,
+    "judged": 7822,
+    "pass": 7293,
     "mismatch": 0,
-    "unsupported": 543,
-    "skip": 3037
+    "unsupported": 529,
+    "skip": 3035
   },
   "rootCauses": [
     {
@@ -964,82 +964,6 @@
       ]
     },
     {
-      "feature": "scalar subquery",
-      "casesUnlocked": 15,
-      "files": [
-        "limit_invalid_index_value.test",
-        "limit_parameter.test",
-        "negative_offset.test",
-        "test_decimal_ops.test",
-        "test_interval_no_normalize_dedup.test",
-        "test_kahan_combine.test",
-        "test_null_if.test",
-        "unnest_table_function.test"
-      ],
-      "cases": [
-        {
-          "file": "limit_invalid_index_value.test",
-          "sql": "SELECT * FROM range(5) LIMIT (SELECT 18446744073709551615);"
-        },
-        {
-          "file": "limit_invalid_index_value.test",
-          "sql": "SELECT * FROM range(5) OFFSET (SELECT 18446744073709551615);"
-        },
-        {
-          "file": "limit_invalid_index_value.test",
-          "sql": "SELECT * FROM range(5) ORDER BY 1 LIMIT 2 OFFSET (SELECT 18446744073709551615);"
-        },
-        {
-          "file": "limit_invalid_index_value.test",
-          "sql": "SELECT * FROM range(5) LIMIT (SELECT 9223372036854775807::UBIGINT + 1);"
-        },
-        {
-          "file": "limit_invalid_index_value.test",
-          "sql": "SELECT * FROM range(5) LIMIT (SELECT 2) OFFSET (SELECT 1);"
-        },
-        {
-          "file": "limit_parameter.test",
-          "sql": "SELECT * FROM generate_series(0, 10000, 1) tbl(i) ORDER BY i DESC LIMIT (SELECT k FROM integers)"
-        },
-        {
-          "file": "limit_parameter.test",
-          "sql": "SELECT * FROM generate_series(0, 10000, 1) tbl(i) ORDER BY i DESC LIMIT (SELECT k FROM strings)"
-        },
-        {
-          "file": "negative_offset.test",
-          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT (SELECT k FROM integers);"
-        },
-        {
-          "file": "negative_offset.test",
-          "sql": "SELECT * FROM generate_series(0,10,1) LIMIT 1 OFFSET (SELECT k FROM integers);"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT (SELECT '1.0'::DECIMAL(2,1));"
-        },
-        {
-          "file": "test_interval_no_normalize_dedup.test",
-          "sql": "SELECT (SELECT d + INTERVAL 1 MONTH FROM t), (SELECT d + INTERVAL 30 DAY FROM t);"
-        },
-        {
-          "file": "test_kahan_combine.test",
-          "sql": "SELECT printf('%.17g', finalize(combine(   (SELECT fsum(x) EXPORT_STATE FROM doubles),   (SELECT fsum(x) EXPORT_STATE FROM doubles WHERE false)))),  printf('%.17g', finalize(combine(   (SELECT favg(x) EXPORT_STATE FROM doubles),   (SELECT favg(x) EXPORT_STATE FROM doubles WHERE false))));"
-        },
-        {
-          "file": "test_null_if.test",
-          "sql": "SELECT NULLIF(NULLIF ((SELECT a FROM test LIMIT 1 offset 1), a), b) FROM test2"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT COUNT(*) FROM UNNEST((SELECT LIST(range) FROM range(4000))) AS tbl(i);"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT * FROM UNNEST((SELECT ARRAY[1,2,3] UNION ALL SELECT ARRAY[1,2,3]));"
-        }
-      ]
-    },
-    {
       "feature": "aggregate statistics: var_pop/var_samp",
       "casesUnlocked": 13,
       "files": [
@@ -1159,6 +1083,68 @@
         {
           "file": "test_count_all_types.test",
           "sql": "SELECT n, COUNT(n) FROM test_vector_types(NULL::INT, all_flat=true) t(n) GROUP BY n ORDER BY ALL;"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function",
+      "casesUnlocked": 12,
+      "files": [
+        "dot_function_missing_error.test",
+        "lambda_constant_null.test",
+        "list_functions_constant_child.test",
+        "setseed_pinned_values.test",
+        "test_kahan_combine.test",
+        "test_stddev.test"
+      ],
+      "cases": [
+        {
+          "file": "dot_function_missing_error.test",
+          "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
+        },
+        {
+          "file": "lambda_constant_null.test",
+          "sql": "SELECT quantile(NULL, filter(NULL, (lambda c103: 'babea54a-2261-4b0c-b14b-1d0e9b794e1a')));"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cosine_similarity(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cross_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_negative_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "list_functions_constant_child.test",
+          "sql": "SELECT array_cosine_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT random()"
+        },
+        {
+          "file": "setseed_pinned_values.test",
+          "sql": "SELECT uuid()"
+        },
+        {
+          "file": "test_kahan_combine.test",
+          "sql": "SELECT printf('%.17g', finalize(combine(   (SELECT fsum(x) EXPORT_STATE FROM doubles),   (SELECT fsum(x) EXPORT_STATE FROM doubles WHERE false)))),  printf('%.17g', finalize(combine(   (SELECT favg(x) EXPORT_STATE FROM doubles),   (SELECT favg(x) EXPORT_STATE FROM doubles WHERE false))));"
+        },
+        {
+          "file": "test_stddev.test",
+          "sql": "select round(variance(val), 1) from stddev_test"
         }
       ]
     },
@@ -1336,63 +1322,6 @@
         {
           "file": "test_limit_parameter.test",
           "sql": "PREPARE v1 AS SELECT 'Test' LIMIT ?"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function",
-      "casesUnlocked": 11,
-      "files": [
-        "dot_function_missing_error.test",
-        "lambda_constant_null.test",
-        "list_functions_constant_child.test",
-        "setseed_pinned_values.test",
-        "test_stddev.test"
-      ],
-      "cases": [
-        {
-          "file": "dot_function_missing_error.test",
-          "sql": "select replacezxcv('a', 'b') from (values ('xxxx')) t(\"filename\");"
-        },
-        {
-          "file": "lambda_constant_null.test",
-          "sql": "SELECT quantile(NULL, filter(NULL, (lambda c103: 'babea54a-2261-4b0c-b14b-1d0e9b794e1a')));"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cosine_similarity(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cross_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_negative_inner_product(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_functions_constant_child.test",
-          "sql": "SELECT array_cosine_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT random()"
-        },
-        {
-          "file": "setseed_pinned_values.test",
-          "sql": "SELECT uuid()"
-        },
-        {
-          "file": "test_stddev.test",
-          "sql": "select round(variance(val), 1) from stddev_test"
         }
       ]
     },
@@ -2224,6 +2153,29 @@
       ]
     },
     {
+      "feature": "set operation with different column types",
+      "casesUnlocked": 3,
+      "files": [
+        "test_stddev.test",
+        "test_top_n_lists.test",
+        "unnest_table_function.test"
+      ],
+      "cases": [
+        {
+          "file": "test_stddev.test",
+          "sql": "CREATE TABLE inf_test AS SELECT 1.0/0.0 AS inf_col, 2.0 AS normal_col UNION ALL SELECT 2.0, 3.0;"
+        },
+        {
+          "file": "test_top_n_lists.test",
+          "sql": "CREATE TABLE tbl AS SELECT [i] l FROM range(1000) tbl(i) UNION ALL SELECT [NULL] l FROM range(3)"
+        },
+        {
+          "file": "unnest_table_function.test",
+          "sql": "CREATE TABLE lists AS SELECT [1,2,3] l UNION ALL SELECT [4,5] UNION ALL SELECT [] UNION ALL SELECT [NULL] UNION ALL SELECT [7, 8];"
+        }
+      ]
+    },
+    {
       "feature": "statement: COPY",
       "casesUnlocked": 3,
       "files": [
@@ -2477,24 +2429,6 @@
         {
           "file": "test_pow.test",
           "sql": "SET ieee_floating_point_ops = false;"
-        }
-      ]
-    },
-    {
-      "feature": "set operation with different column types",
-      "casesUnlocked": 2,
-      "files": [
-        "test_stddev.test",
-        "test_top_n_lists.test"
-      ],
-      "cases": [
-        {
-          "file": "test_stddev.test",
-          "sql": "CREATE TABLE inf_test AS SELECT 1.0/0.0 AS inf_col, 2.0 AS normal_col UNION ALL SELECT 2.0, 3.0;"
-        },
-        {
-          "file": "test_top_n_lists.test",
-          "sql": "CREATE TABLE tbl AS SELECT [i] l FROM range(1000) tbl(i) UNION ALL SELECT [NULL] l FROM range(3)"
         }
       ]
     },
@@ -3007,19 +2941,6 @@
         {
           "file": "expression_tree_depth.test",
           "sql": "SET max_expression_depth=250"
-        }
-      ]
-    },
-    {
-      "feature": "SET scalar_subquery_error_on_multiple_rows",
-      "casesUnlocked": 1,
-      "files": [
-        "unnest_table_function.test"
-      ],
-      "cases": [
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SET scalar_subquery_error_on_multiple_rows=false"
         }
       ]
     },
