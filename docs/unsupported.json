@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8583,
-    "pass": 8191,
+    "judged": 8613,
+    "pass": 8227,
     "mismatch": 0,
-    "unsupported": 392,
-    "skip": 2279
+    "unsupported": 386,
+    "skip": 2249
   },
   "rootCauses": [
     {
@@ -786,7 +786,7 @@
     },
     {
       "feature": "scalar function: STATS over a non-constant expression",
-      "casesUnlocked": 22,
+      "casesUnlocked": 23,
       "files": [
         "list_stats.test",
         "test_stats.test",
@@ -876,6 +876,10 @@
         {
           "file": "variant_cast_stats.test",
           "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((o::VARIANT).b) s FROM obj LIMIT 1);"
+        },
+        {
+          "file": "variant_cast_stats.test",
+          "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((l::VARIANT)[1]) s FROM obj LIMIT 1);"
         },
         {
           "file": "variant_cast_stats.test",
@@ -1311,6 +1315,41 @@
       ]
     },
     {
+      "feature": "parse: unknown type name 'UNION'",
+      "casesUnlocked": 6,
+      "files": [
+        "null_constant_return_type.test",
+        "try_cast_union_impossible.test",
+        "type_constructors.test"
+      ],
+      "cases": [
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))"
+        },
+        {
+          "file": "try_cast_union_impossible.test",
+          "sql": "SELECT TRY_CAST(u AS UNION(b INT)) FROM (SELECT union_value(a:=1) u);"
+        },
+        {
+          "file": "try_cast_union_impossible.test",
+          "sql": "SELECT TRY_CAST(1 AS UNION(b VARCHAR));"
+        },
+        {
+          "file": "try_cast_union_impossible.test",
+          "sql": "SELECT TRY(CAST(union_value(a:=1) AS UNION(b INT)));"
+        },
+        {
+          "file": "try_cast_union_impossible.test",
+          "sql": "SELECT TRY_CAST(NULL::INT AS UNION(b VARCHAR));"
+        },
+        {
+          "file": "type_constructors.test",
+          "sql": "SELECT typeof(NULL::STRUCT(a INT, b VARCHAR)), typeof(NULL::ENUM('x', 'y')), typeof(NULL::UNION(u INT));"
+        }
+      ]
+    },
+    {
       "feature": "aggregate statistics: sem",
       "casesUnlocked": 5,
       "files": [
@@ -1366,36 +1405,6 @@
         {
           "file": "mode_rewrite_memory.test",
           "sql": "SELECT mode(i ORDER BY i DESC) = 999999, entropy(i ORDER BY i DESC) > 19 FROM range(1000000) t(i);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'UNION'",
-      "casesUnlocked": 5,
-      "files": [
-        "null_constant_return_type.test",
-        "try_cast_union_impossible.test"
-      ],
-      "cases": [
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))"
-        },
-        {
-          "file": "try_cast_union_impossible.test",
-          "sql": "SELECT TRY_CAST(u AS UNION(b INT)) FROM (SELECT union_value(a:=1) u);"
-        },
-        {
-          "file": "try_cast_union_impossible.test",
-          "sql": "SELECT TRY_CAST(1 AS UNION(b VARCHAR));"
-        },
-        {
-          "file": "try_cast_union_impossible.test",
-          "sql": "SELECT TRY(CAST(union_value(a:=1) AS UNION(b INT)));"
-        },
-        {
-          "file": "try_cast_union_impossible.test",
-          "sql": "SELECT TRY_CAST(NULL::INT AS UNION(b VARCHAR));"
         }
       ]
     },
@@ -1503,6 +1512,27 @@
       ]
     },
     {
+      "feature": "table function in FROM: duckdb_types()",
+      "casesUnlocked": 3,
+      "files": [
+        "type_constructors.test"
+      ],
+      "cases": [
+        {
+          "file": "type_constructors.test",
+          "sql": "SELECT DISTINCT parameters, parameter_types, varargs FROM duckdb_types() WHERE type_name = 'decimal' ORDER BY 1;"
+        },
+        {
+          "file": "type_constructors.test",
+          "sql": "SELECT DISTINCT parameters, parameter_types, varargs FROM duckdb_types() WHERE type_name = 'struct';"
+        },
+        {
+          "file": "type_constructors.test",
+          "sql": "SELECT DISTINCT parameters, parameter_types, varargs FROM duckdb_types() WHERE type_name = 'integer';"
+        }
+      ]
+    },
+    {
       "feature": "window function mode",
       "casesUnlocked": 3,
       "files": [
@@ -1538,42 +1568,6 @@
         {
           "file": "test_avg.test",
           "sql": "SELECT AVG(ts::DATE) FROM timestamps"
-        }
-      ]
-    },
-    {
-      "feature": "parse: expected an expression",
-      "casesUnlocked": 2,
-      "files": [
-        "histogram_table_function.test",
-        "test_ordered_aggregates.test"
-      ],
-      "cases": [
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT * FROM histogram_values(integers, i, bin_count => 10, technique => 'equi-width')"
-        },
-        {
-          "file": "test_ordered_aggregates.test",
-          "sql": "SELECT \"dest\", mode() WITHIN GROUP (ORDER BY \"arr_delay\") AS \"median_delay\" FROM \"flights\" GROUP BY \"dest\""
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'INT32'",
-      "casesUnlocked": 2,
-      "files": [
-        "test_any_value_noninlined.test",
-        "test_last_noninlined.test"
-      ],
-      "cases": [
-        {
-          "file": "test_any_value_noninlined.test",
-          "sql": "SELECT ANY_VALUE(i) FROM (VALUES (NULL::INT32)) tbl(i)"
-        },
-        {
-          "file": "test_last_noninlined.test",
-          "sql": "SELECT LAST(i) FROM (VALUES (NULL::INT32)) tbl(i)"
         }
       ]
     },
@@ -1717,6 +1711,23 @@
       ]
     },
     {
+      "feature": "value equality between different types",
+      "casesUnlocked": 2,
+      "files": [
+        "hash_comparison_keys.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM nested a JOIN nested b ON a.l IS NOT DISTINCT FROM b.l AND a.s IS NOT DISTINCT FROM b.s AND a.r IS NOT DISTINCT FROM b.r"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(*) FROM nested a JOIN nested b ON a.l IS NOT DISTINCT FROM b.l AND a.s IS NOT DISTINCT FROM b.s AND a.r IS NOT DISTINCT FROM b.r WHERE hash(a.l, a.s, a.r) <> hash(b.l, b.s, b.r)"
+        }
+      ]
+    },
+    {
       "feature": "a two-argument aggregate as a window function",
       "casesUnlocked": 1,
       "files": [
@@ -1782,32 +1793,6 @@
       ]
     },
     {
-      "feature": "CAST to or from LIST",
-      "casesUnlocked": 1,
-      "files": [
-        "lttb.test"
-      ],
-      "cases": [
-        {
-          "file": "lttb.test",
-          "sql": "INSERT INTO lttb_states VALUES ([{'x':0.0,'y':0.0}, NULL, NULL, {'x':3.0,'y':3.0}, {'x':4.0,'y':4.0},                                  {'x':5.0,'y':5.0}, {'x':6.0,'y':6.0}, {'x':7.0,'y':7.0}, {'x':8.0,'y':8.0},                                  {'x':9.0,'y':9.0}]);"
-        }
-      ]
-    },
-    {
-      "feature": "CAST to or from TUPLE",
-      "casesUnlocked": 1,
-      "files": [
-        "hash_comparison_keys.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x')),  (2, [1.00::DECIMAL(5,2)::VARIANT, NULL], {'a': 1::BIGINT::VARIANT, 'b': [2.0::DECIMAL(3,1)::VARIANT]}, (1::BIGNUM::VARIANT, 'x')),  (3, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (4, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (5, NULL, NULL, NULL),  (6, NULL, NULL, NULL) ) t(id, l, s, r);"
-        }
-      ]
-    },
-    {
       "feature": "CAST to TIME from this value",
       "casesUnlocked": 1,
       "files": [
@@ -1817,19 +1802,6 @@
         {
           "file": "test_avg.test",
           "sql": "SELECT AVG(ts::TIME) FROM times"
-        }
-      ]
-    },
-    {
-      "feature": "CREATE TYPE ... AS <non-ENUM> (user-defined alias types)",
-      "casesUnlocked": 1,
-      "files": [
-        "type_constructors.test"
-      ],
-      "cases": [
-        {
-          "file": "type_constructors.test",
-          "sql": "CREATE TYPE no_modifiers AS INTEGER;"
         }
       ]
     },
@@ -1925,46 +1897,7 @@
       ]
     },
     {
-      "feature": "parse: expected :=",
-      "casesUnlocked": 1,
-      "files": [
-        "string_to_struct_cast.test"
-      ],
-      "cases": [
-        {
-          "file": "string_to_struct_cast.test",
-          "sql": "select (struct_pack(key_A=>'42'::double, key_B=>'DuckDB'::string)::VARCHAR)::STRUCT(key_A INT, key_B VARCHAR);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: malformed temporal literal '290309-12-22 (BC) 00:00:00'",
-      "casesUnlocked": 1,
-      "files": [
-        "test_avg_timestamp_infinity.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT avg(ts)::VARCHAR FROM (VALUES ('-infinity'::TIMESTAMP), (TIMESTAMP '290309-12-22 (BC) 00:00:00')) t(ts);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected character '🦆'",
-      "casesUnlocked": 1,
-      "files": [
-        "string_to_struct_cast.test"
-      ],
-      "cases": [
-        {
-          "file": "string_to_struct_cast.test",
-          "sql": "SELECT '{🦆: Quack, 🦤: ....}'::STRUCT(🦆 VARCHAR, 🦤 VARCHAR);"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unexpected keyword 'values' where an expression was expected",
+      "feature": "list literal with mixed element types",
       "casesUnlocked": 1,
       "files": [
         "mode_rewrite.test"
@@ -1973,6 +1906,19 @@
         {
           "file": "mode_rewrite.test",
           "sql": "SELECT list_mode(values)::VARCHAR, round(list_entropy(values), 6)::VARCHAR FROM (VALUES (['nan'::DOUBLE, 'nan'::DOUBLE, 'nan'::DOUBLE, 1.0, 1.0])) t(values);"
+        }
+      ]
+    },
+    {
+      "feature": "ordered-set aggregate: percentile_cont",
+      "casesUnlocked": 1,
+      "files": [
+        "test_ordered_aggregates.test"
+      ],
+      "cases": [
+        {
+          "file": "test_ordered_aggregates.test",
+          "sql": "SELECT \"dest\", percentile_cont(0.5) WITHIN GROUP (ORDER BY \"arr_delay\") AS \"median_delay\" FROM \"flights\" GROUP BY \"dest\""
         }
       ]
     },
@@ -1990,19 +1936,6 @@
       ]
     },
     {
-      "feature": "parse: unknown type name 'main'",
-      "casesUnlocked": 1,
-      "files": [
-        "test_qualified_type_cast.test"
-      ],
-      "cases": [
-        {
-          "file": "test_qualified_type_cast.test",
-          "sql": "select 'abc'::main.text;"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: divide/mod over a non-integer",
       "casesUnlocked": 1,
       "files": [
@@ -2016,19 +1949,6 @@
       ]
     },
     {
-      "feature": "scalar function: list index over VARIANT",
-      "casesUnlocked": 1,
-      "files": [
-        "variant_cast_stats.test"
-      ],
-      "cases": [
-        {
-          "file": "variant_cast_stats.test",
-          "sql": "SELECT s.fully_shredded.type, s.fully_shredded.stats.min, s.fully_shredded.stats.max FROM (SELECT stats((l::VARIANT)[1]) s FROM obj LIMIT 1);"
-        }
-      ]
-    },
-    {
       "feature": "scalar function: nextafter over two integers",
       "casesUnlocked": 1,
       "files": [
@@ -2038,19 +1958,6 @@
         {
           "file": "test_nextafter.test",
           "sql": "select nextafter(99, 1)"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: STATS over a non-ASCII string",
-      "casesUnlocked": 1,
-      "files": [
-        "test_stats.test"
-      ],
-      "cases": [
-        {
-          "file": "test_stats.test",
-          "sql": "SELECT s.min, s.max, s.has_null, s.has_no_null, s.has_unicode, s.max_string_length FROM (SELECT STATS('1234567ü') s);"
         }
       ]
     },
@@ -2094,15 +2001,15 @@
       ]
     },
     {
-      "feature": "statement: ALTER TABLE",
+      "feature": "SET variant_minimum_shredding_size",
       "casesUnlocked": 1,
       "files": [
-        "test_lambda_with_struct_aliases.test"
+        "hash_comparison_keys.test"
       ],
       "cases": [
         {
-          "file": "test_lambda_with_struct_aliases.test",
-          "sql": "ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));"
+          "file": "hash_comparison_keys.test",
+          "sql": "SET variant_minimum_shredding_size = 0;"
         }
       ]
     },
@@ -2207,19 +2114,6 @@
         {
           "file": "test_sleep.test",
           "sql": "CREATE OR REPLACE TABLE sleep_nested_profiling AS SELECT * FROM read_json('{TEST_DIR}/sleep_nested_profiling.json')"
-        }
-      ]
-    },
-    {
-      "feature": "window function array_agg",
-      "casesUnlocked": 1,
-      "files": [
-        "flatten.test"
-      ],
-      "cases": [
-        {
-          "file": "flatten.test",
-          "sql": "with v_data (col, list) as ( select * FROM (VALUES ('a', [1,2,3]), ('b', [4,5]), ('a', [2,6])) ),         v_list_of_lists ( col, list, list_of_lists ) as ( select v.*, array_agg(v.list) over (partition by v.col order by v.list) from v_data v ) select v.*, flatten(v.list_of_lists) from v_list_of_lists v;"
         }
       ]
     },
