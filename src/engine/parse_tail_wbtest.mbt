@@ -1,6 +1,7 @@
 ///|
 /// Parser-tail forms measured on DuckDB 2.0.0: SQL numeric digit separators, the `USING
-/// SAMPLE` clause, and the `entropy` aggregate.
+/// SAMPLE` clause, and the `entropy` aggregate (which used to be one of the named refusals
+/// these tests were built to classify).
 ///
 /// The point of these tests is the CLASSIFICATION, not only the text: a construct this engine
 /// does not implement must come back as a named refusal, never as `parse: expected )`, because
@@ -103,24 +104,24 @@ test "USING SAMPLE is refused by name, not as a parse error" {
 }
 
 ///|
-test "entropy is refused by name as an aggregate, with and without ORDER BY" {
+test "entropy is the aggregate its spelling names, with and without ORDER BY" {
   let db = Database::new()
-  // Without the clause the generic scalar path already named the missing function; WITH the
-  // aggregate's ORDER BY it used to stop at `expected )`. Both forms now report the same
-  // named gap, and the statement is understood as an aggregate.
+  // Four distinct values: -sum(p*log2(p)) over four buckets of 1/4 is exactly 2, and DuckDB
+  // prints the DOUBLE as `2.0` (measured on 2.0.0).
+  inspect(pt_run(db, "SELECT entropy(i) FROM range(4) t(i)"), content="2.0")
+  // An aggregate ORDER BY on ENTROPY is a no-op: the answer is decided by the bucket counts.
+  // Before the aggregate existed this spelling stopped at `expected )`, which the harness would
+  // have scored as DuckDB's own parse rejection.
   inspect(
-    pt_refusal(db, "SELECT entropy(i) FROM range(4) t(i)"),
-    content="aggregate: entropy",
+    pt_run(db, "SELECT entropy(i ORDER BY i DESC) FROM range(4) t(i)"),
+    content="2.0",
   )
+  // DISTINCT is part of the aggregate's spelling and leaves one bucket per distinct value.
   inspect(
-    pt_refusal(db, "SELECT entropy(i ORDER BY i DESC) FROM range(4) t(i)"),
-    content="aggregate: entropy",
-  )
-  inspect(
-    pt_refusal(
+    pt_run(
       db, "SELECT round(entropy(DISTINCT v), 6) FROM (VALUES ('a'), ('b')) t(v)",
     ),
-    content="aggregate: entropy",
+    content="1.0",
   )
   // The name is still a column when no parenthesis follows it.
   inspect(

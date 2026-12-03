@@ -79,6 +79,50 @@ priv struct GroupOrder {
 }
 
 ///|
+/// The frequency buckets MODE and ENTROPY share.
+///
+/// A bucket is one distinct NON-NULL value, keyed by the engine's canonical value text -- the
+/// same equality the GROUP BY and DISTINCT paths use. That keying is the rule both aggregates
+/// follow, measured on 2.0.0: every NaN is ONE bucket, `-0.0` shares 0.0's bucket, and NULL rows
+/// are not counted at all (an empty or all-NULL group has `total == 0`).
+///
+/// `keys` keeps the buckets in first-seen order so MODE's tie report and ENTROPY's summation are
+/// a function of the input rows rather than of a hash table's iteration order.
+priv struct FrequencyBuckets {
+  keys : Array[String]
+  counts : Map[String, Int32]
+  values : Map[String, Scalar]
+  total : Int32
+}
+
+///|
+/// Count the non-NULL values of `column` among `rows` into their frequency buckets.
+fn frequency_buckets(column : Column, rows : Array[Int32]) -> FrequencyBuckets {
+  let counts : Map[String, Int32] = Map([])
+  let values : Map[String, Scalar] = Map([])
+  let keys : Array[String] = []
+  let mut total = 0
+  for row in rows {
+    let value = column.value_at(row)
+    if value.is_null() {
+      continue
+    }
+    let key = value.to_canonical_string()
+    if !counts.contains(key) {
+      keys.push(key)
+      values[key] = value
+    }
+    let current = match counts.get(key) {
+      Some(seen) => seen
+      None => 0
+    }
+    counts[key] = current + 1
+    total = total + 1
+  }
+  { keys, counts, values, total, }
+}
+
+///|
 /// One group's rows in the aggregate's own `ORDER BY` order, or unchanged when it has none.
 ///
 /// The clause orders the aggregate's INPUT, and for a floating-point SUM or AVG that changes
@@ -1086,34 +1130,16 @@ fn eval_aggregate(
     AggFunc::Mode => {
       let column = argument.unwrap()
       let ordered = ordered_group_rows(rows, order)
-      let counts : Map[String, Int32] = Map([])
-      let values : Map[String, Scalar] = Map([])
-      let keys : Array[String] = []
-      for row in ordered {
-        let value = column.value_at(row)
-        if value.is_null() {
-          continue
-        }
-        let key = value.to_canonical_string()
-        if !counts.contains(key) {
-          keys.push(key)
-          values[key] = value
-        }
-        let current = match counts.get(key) {
-          Some(seen) => seen
-          None => 0
-        }
-        counts[key] = current + 1
-      }
-      if keys.is_empty() {
+      let buckets = frequency_buckets(column, ordered)
+      if buckets.keys.is_empty() {
         Scalar::Null
       } else {
         let mut best = 0
         let mut best_count = 0
         let mut tied = false
         let mut i = 0
-        while i < keys.length() {
-          let seen = counts.get(keys[i]).unwrap()
+        while i < buckets.keys.length() {
+          let seen = buckets.counts.get(buckets.keys[i]).unwrap()
           if seen > best_count {
             best = i
             best_count = seen
@@ -1129,7 +1155,37 @@ fn eval_aggregate(
             detail="DuckDB breaks the tie by its hash table's order, which is an artifact rather than a rule; this engine refuses instead of guessing",
           )
         }
-        values.get(keys[best]).unwrap()
+        buckets.values.get(buckets.keys[best]).unwrap()
+      }
+    }
+    // ENTROPY: the base-2 Shannon entropy of the group's value frequencies,
+    // `-sum(p * log2(p))` over `p = count / total`. The buckets are the SAME frequency stage
+    // MODE uses, so a value that MODE counts once (one NaN, one 0.0 for -0.0) is one bucket
+    // here too. Measured on 2.0.0: counts {3,2} answer 0.9709505944546686 and two distinct
+    // values answer 1.0 (base 2, not nats); an EMPTY or all-NULL group answers 0 rather than
+    // NULL, which is why `total == 0` is the 0.0 branch. The group's own ORDER BY cannot change
+    // the answer, so the rows are read in the order they arrived.
+    //
+    // The arithmetic is DuckDB's OWN arrangement of the identity, not the textbook
+    // `-sum(p * log2(p))`: it sums `p * log2(count)` per bucket and subtracts that from
+    // `log2(total)`. The two are equal in exact arithmetic and differ in the last bit, and the
+    // measured 2.0.0 answers follow THIS arrangement -- counts {2,1} are
+    // 0.91829583405448945 (the textbook arrangement gives ...56), while the textbook form only
+    // agrees for {3,2} by luck. The counts {5,3,2}, {3,3,1}, {6,5,4,3,2,1} and the single-bucket
+    // cases were measured too, and all follow the same rule.
+    AggFunc::Entropy => {
+      let column = argument.unwrap()
+      let buckets = frequency_buckets(column, rows)
+      if buckets.total == 0 {
+        Scalar::Double(0.0)
+      } else {
+        let total = buckets.total.to_double()
+        let mut weighted = 0.0
+        for key in buckets.keys {
+          let count = buckets.counts.get(key).unwrap().to_double()
+          weighted = weighted + count / total * @math.log2(count)
+        }
+        Scalar::Double(@math.log2(total) - weighted)
       }
     }
     // FSUM/FAVG: the Kahan-Babuska-Neumaier compensated sum, which is what DuckDB's `fsum`

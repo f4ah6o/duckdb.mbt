@@ -561,7 +561,10 @@ fn cast_to_varchar(value : Scalar) -> Scalar raise EngineError {
     String(s) => String(s)
     Bool(b) => String(if b { "true" } else { "false" })
     Int(i) => String(i.to_string())
-    Float(f) => String(f.to_string())
+    // A FLOAT renders through DuckDB's own display rule, like a DOUBLE below: MoonBit's
+    // `Float::to_string` writes `NaN` and `9` where DuckDB writes `nan` and `9.0`, and a
+    // TEXT cast is compared as text (measured on 2.0.0: `'nan'::FLOAT::VARCHAR` is `nan`).
+    Float(f) => String(duckdb_float_string(f))
     // A DOUBLE renders through DuckDB's own display rule, not `Double::to_string`: the two
     // differ in notation threshold and in the always-present fractional digit, so
     // `CAST(-1.8014398509481988e16 AS VARCHAR)` is `-1.8014398509481988e+16` and not the plain

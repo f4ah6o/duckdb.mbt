@@ -5477,20 +5477,6 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
           None => ()
         }
       }
-      // `entropy(expr)` is DuckDB's Shannon-entropy AGGREGATE. The generic call path below is
-      // a scalar call and has no slot for an aggregate's own ORDER BY, so the clause surfaced
-      // as `expected )` instead of naming the missing aggregate. Recognising the name and
-      // refusing it here keeps the clause out of the parse bucket: the statement is understood,
-      // and the refusal says which aggregate is absent.
-      if lower == "entropy" && p.peek_at(1).kind == LParen {
-        p.fail(
-          EngineError::NotSupported(
-            feature="aggregate: entropy",
-            detail="entropy(expr) is the Shannon entropy of the group's value frequencies (-sum(p*log2(p))); it is a DuckDB aggregate and this engine does not implement it",
-          ),
-        )
-        return Literal(value=Scalar::Null, logical_type=LogicalType::Null)
-      }
       // A bare clause keyword is not a column reference. Reporting it here keeps
       // `select from` a parser error like DuckDB's, instead of a later catalog error
       // about a column literally named "from".
@@ -6038,6 +6024,9 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "decimal_average" => Some(AggFunc::DecimalAverage)
     "any_value" => Some(AggFunc::AnyValue)
     "mode" => Some(AggFunc::Mode)
+    // `entropy(expr)` is the base-2 Shannon entropy of the group's value frequencies; it shares
+    // MODE's frequency buckets and declares DOUBLE for every argument type (`entropy(x ANY)`).
+    "entropy" => Some(AggFunc::Entropy)
     "fsum" | "kahan_sum" | "sumkahan" => Some(AggFunc::Fsum)
     "favg" => Some(AggFunc::Favg)
     "product" => Some(AggFunc::Product)
@@ -6551,7 +6540,7 @@ fn window_node_from_base(
           p.fail(
             EngineError::NotSupported(
               feature="a two-argument aggregate as a window function",
-              detail="only the one-argument aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/list are implemented over a window",
+              detail="only the one-argument aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/favg/list/mode/entropy are implemented over a window",
             ),
           )
           return base
@@ -6570,12 +6559,17 @@ fn window_node_from_base(
         | AggFunc::Fsum
         | AggFunc::List
         | AggFunc::Favg
+        // MODE and ENTROPY read only the frame's value frequencies, exactly as their grouped
+        // forms read the group's, so the same per-frame evaluator answers them. MODE still
+        // refuses a frame whose top count is tied (its grouped rule), never guessing a value.
+        | AggFunc::Mode
+        | AggFunc::Entropy
         | AggFunc::RegrCount => WindowFunc::FrameAggregate(func)
         other => {
           p.fail(
             EngineError::NotSupported(
               feature="window function " + aggregate_sql_name(other),
-              detail="only row_number() and the aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/favg/list are implemented as window functions",
+              detail="only row_number() and the aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/favg/list/mode/entropy are implemented as window functions",
             ),
           )
           return base
@@ -6929,7 +6923,9 @@ fn parse_frame_bound(p : Parser) -> FrameBound {
 /// while `sum(x := 1)` and `avg(arg := 1)` are binder errors.
 fn aggregate_parameter_name(func : AggFunc) -> String? {
   match func {
-    AggFunc::Avg => Some("x")
+    // Measured on 2.0.0, DuckDB's candidates are `avg(x)` and `entropy(x ANY)`, so `x := v`
+    // names the parameter for both.
+    AggFunc::Avg | AggFunc::Entropy => Some("x")
     AggFunc::Sum
     | AggFunc::Count
     | AggFunc::Min
