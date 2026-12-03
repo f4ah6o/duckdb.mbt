@@ -224,7 +224,9 @@ fn star_column_origin(origins : Array[String]?, index : Int32) -> String? {
     Some(qualifiers) =>
       if index.to_int() < qualifiers.length() &&
         qualifiers[index.to_int()] != "" {
-        Some(qualifiers[index.to_int()])
+        // A merged USING column records every qualifier it belongs to; the expansion attaches
+        // the first one, which resolves back to this same column.
+        origin_first_qualifier(qualifiers[index.to_int()])
       } else {
         None
       }
@@ -273,7 +275,9 @@ fn star_candidates(
       let lower = wanted.to_lower()
       let mut found_source = false
       for i = 0; i < names.length(); i = i + 1 {
-        if quals[i].to_lower() == lower {
+        // Membership, not equality: a USING / NATURAL merged column belongs to BOTH sources,
+        // and DuckDB reports it from `t1.*` and from `t2.*` alike.
+        if origin_names_qualifier(quals[i], lower) {
           found_source = true
           if !is_hidden_column(names[i]) {
             indices.push(i)

@@ -88,6 +88,8 @@ pub fn interval_normalized(Interval) -> Interval
 
 pub fn interval_subtract(Interval, Interval) -> Interval raise EngineError
 
+pub fn join_relations(JoinType, Bool, Array[String], Expr?, Relation, Array[String], Relation, Array[String]) -> (Relation, Array[String]) raise EngineError
+
 pub fn logical_type_from_keyword(String) -> LogicalType?
 
 pub fn logical_type_is_supported(LogicalType) -> Bool
@@ -390,6 +392,7 @@ pub(all) enum FromSource {
   TableFnRef(name~ : String, args~ : Array[Expr], named~ : Array[(String, Expr)], as_name~ : String?, column_names~ : Array[String])
   SubqueryRef(query~ : SelectStmt, as_name~ : String?, column_names~ : Array[String])
   CrossRef(items~ : Array[FromSource])
+  JoinRef(base~ : FromSource, clauses~ : Array[JoinClause])
 }
 
 #derive(Eq)
@@ -408,6 +411,24 @@ pub(all) struct Interval {
 pub fn Interval::is_zero(Self) -> Bool
 pub fn Interval::to_text(Self) -> String
 pub fn Interval::zero() -> Self
+
+pub(all) struct JoinClause {
+  kind : JoinType
+  natural : Bool
+  using_columns : Array[String]
+  condition : Expr?
+  right : FromSource
+}
+
+#derive(Eq)
+pub(all) enum JoinType {
+  JoinInner
+  JoinLeft
+  JoinRight
+  JoinFull
+  JoinCross
+  JoinPositional
+}
 
 pub(all) enum LogicalPlan {
   PScan(PlanSource)

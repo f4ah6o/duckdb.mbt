@@ -260,6 +260,193 @@ fn items_have_unnest(items : Array[SelectItem]) -> Bool {
 }
 
 ///|
+/// Collect every `unnest` call in an expression, in first-appearance order and without
+/// duplicates.
+///
+/// Deduplication is what makes `SELECT unnest(l) ... GROUP BY unnest(l)` expand ONCE. Two
+/// separately named columns for the same call would zip against each other, which is a
+/// different (and wrong) row count.
+fn collect_unnest_exprs(expr : Expr, found : Array[Expr]) -> Unit {
+  match expr {
+    // An unnest inside a lambda body belongs to that lambda's own higher-order call, never to
+    // the enclosing query's expansion.
+    Lambda(..) => ()
+    Unnest(..) =>
+      if !found
+        .iter()
+        .any(fn(existing) { select_exprs_equivalent(existing, expr) }) {
+        found.push(expr)
+      }
+    Unary(operand~, ..) => collect_unnest_exprs(operand, found)
+    Binary(left~, right~, ..) => {
+      collect_unnest_exprs(left, found)
+      collect_unnest_exprs(right, found)
+    }
+    Cast(expr~, ..) | TryCast(expr~, ..) => collect_unnest_exprs(expr, found)
+    IsNull(expr~, ..) => collect_unnest_exprs(expr, found)
+    IsDistinct(expr~, other~, ..) => {
+      collect_unnest_exprs(expr, found)
+      collect_unnest_exprs(other, found)
+    }
+    Call(args~, named~, ..) => {
+      for arg in args {
+        collect_unnest_exprs(arg, found)
+      }
+      for entry in named {
+        let (_, value) = entry
+        collect_unnest_exprs(value, found)
+      }
+    }
+    Case(conditions~, results~, else_~) => {
+      for condition in conditions {
+        collect_unnest_exprs(condition, found)
+      }
+      for result in results {
+        collect_unnest_exprs(result, found)
+      }
+      match else_ {
+        Some(value) => collect_unnest_exprs(value, found)
+        None => ()
+      }
+    }
+    ListLiteral(elements~) =>
+      for element in elements {
+        collect_unnest_exprs(element, found)
+      }
+    StructLiteral(fields~) =>
+      for field in fields {
+        let (_, value) = field
+        collect_unnest_exprs(value, found)
+      }
+    FieldAccess(expr~, ..) => collect_unnest_exprs(expr, found)
+    Aggregate(arg~, extra~, order_by~, ..) => {
+      match arg {
+        Some(value) => collect_unnest_exprs(value, found)
+        None => ()
+      }
+      match extra {
+        Some(value) => collect_unnest_exprs(value, found)
+        None => ()
+      }
+      for key in order_by {
+        collect_unnest_exprs(key.expr, found)
+      }
+    }
+    Window(..) => ()
+    Literal(..) | Column(..) | SequenceCall(..) => ()
+  }
+}
+
+///|
+/// Replace each collected `unnest` call with the column the pre-aggregate expansion put it in.
+///
+/// The rewrite happens before binding because the binder refuses an `unnest` anywhere but a
+/// bare select-list item: `trim(unnest(l))` is a valid DuckDB group key, and the only way to
+/// make it bindable is to resolve the expansion first and leave an ordinary column reference.
+fn substitute_unnest_columns(
+  expr : Expr,
+  bindings : Array[(Expr, String)],
+) -> Expr {
+  for binding in bindings {
+    let (target, name) = binding
+    if select_exprs_equivalent(target, expr) {
+      return Column(name~, qualifier=None)
+    }
+  }
+  match expr {
+    Lambda(params~, body~) =>
+      Lambda(params~, body=substitute_unnest_columns(body, bindings))
+    Unary(op~, operand~) =>
+      Unary(op~, operand=substitute_unnest_columns(operand, bindings))
+    Binary(op~, left~, right~) =>
+      Binary(
+        op~,
+        left=substitute_unnest_columns(left, bindings),
+        right=substitute_unnest_columns(right, bindings),
+      )
+    Cast(expr~, target~) =>
+      Cast(expr=substitute_unnest_columns(expr, bindings), target~)
+    TryCast(expr~, target~) =>
+      TryCast(expr=substitute_unnest_columns(expr, bindings), target~)
+    IsNull(expr~, negated~) =>
+      IsNull(expr=substitute_unnest_columns(expr, bindings), negated~)
+    IsDistinct(expr~, other~, negated~) =>
+      IsDistinct(
+        expr=substitute_unnest_columns(expr, bindings),
+        other=substitute_unnest_columns(other, bindings),
+        negated~,
+      )
+    Call(name~, args~, named~) =>
+      Call(
+        name~,
+        args=args.map(fn(arg) { substitute_unnest_columns(arg, bindings) }),
+        named=named.map(fn(entry) {
+          let (field_name, value) = entry
+          (field_name, substitute_unnest_columns(value, bindings))
+        }),
+      )
+    Case(conditions~, results~, else_~) =>
+      Case(
+        conditions=conditions.map(fn(condition) {
+          substitute_unnest_columns(condition, bindings)
+        }),
+        results=results.map(fn(result) {
+          substitute_unnest_columns(result, bindings)
+        }),
+        else_=match else_ {
+          Some(value) => Some(substitute_unnest_columns(value, bindings))
+          None => None
+        },
+      )
+    ListLiteral(elements~) =>
+      ListLiteral(
+        elements=elements.map(fn(element) {
+          substitute_unnest_columns(element, bindings)
+        }),
+      )
+    StructLiteral(fields~) =>
+      StructLiteral(
+        fields=fields.map(fn(field) {
+          let (field_name, value) = field
+          (field_name, substitute_unnest_columns(value, bindings))
+        }),
+      )
+    FieldAccess(expr~, field~) =>
+      FieldAccess(expr=substitute_unnest_columns(expr, bindings), field~)
+    Unnest(operand~, recursive~, max_depth~) =>
+      Unnest(
+        operand=substitute_unnest_columns(operand, bindings),
+        recursive~,
+        max_depth~,
+      )
+    Aggregate(func~, arg~, extra~, distinct~, order_by~) =>
+      Aggregate(
+        func~,
+        arg=match arg {
+          Some(value) => Some(substitute_unnest_columns(value, bindings))
+          None => None
+        },
+        extra=match extra {
+          Some(value) => Some(substitute_unnest_columns(value, bindings))
+          None => None
+        },
+        distinct~,
+        order_by=order_by.map(fn(key) {
+          {
+            expr: substitute_unnest_columns(key.expr, bindings),
+            descending: key.descending,
+            nulls_first: key.nulls_first,
+          }
+        }),
+      )
+    // A window call is lifted out of a grouped select list before this runs, so there is
+    // nothing below it to rewrite; keeping the node as-is is what lets the grouped+window path
+    // share this helper.
+    Window(..) | Literal(..) | Column(..) | SequenceCall(..) => expr
+  }
+}
+
+///|
 /// A hidden output name for a GROUP BY key that only ORDER BY needs.
 fn hidden_group_order_name(names : Array[String], index : Int32) -> String {
   let mut name = "__order_key_" + index.to_string()
@@ -653,16 +840,10 @@ fn plan_select_body(
   let aggregated = stmt.group_by.length() > 0 ||
     stmt.group_by_all ||
     items_have_aggregate_everywhere(aliased_items)
-  // `unnest` changes the number of result rows, so it becomes its own node. DuckDB expands
-  // AFTER the grouping step; this engine does not implement that combination, so it refuses it
-  // by name instead of dropping the expansion or expanding before the aggregate.
+  // `unnest` changes the number of result rows, so it becomes its own node. In a grouped query
+  // the expansion has TWO possible positions, and the GROUP BY decides which one an `unnest`
+  // takes: a key's unnest expands BEFORE the aggregate, every other one expands AFTER it.
   let expanding = items_have_unnest(items)
-  if aggregated && expanding {
-    raise EngineError::NotSupported(
-      feature="unnest with GROUP BY or an aggregate",
-      detail="unnest expands rows after the grouping step, which this engine does not implement; it is implemented only in a plain select list",
-    )
-  }
   if expanding && window_calls.length() > 0 {
     raise EngineError::NotSupported(
       feature="unnest with a window function",
@@ -674,7 +855,16 @@ fn plan_select_body(
   // is what stops a key the output lost from silently reading a pre-grouping column index.
   let mut sortable : LogicalPlan = filtered
   let mut order_source_schema : Schema = source_schema
-  let plan = if aggregated {
+  let plan = if aggregated && expanding {
+    let groups = if stmt.group_by_all {
+      // `GROUP BY ALL` infers its keys from the select list, and DuckDB refuses an inferred
+      // UNNEST key by name instead of expanding it.
+      group_by_all_keys(aliased_items)
+    } else {
+      resolve_group_aliases(items, stmt.group_by, source_schema.names)
+    }
+    plan_grouped_unnest(filtered, source_schema, items, groups)
+  } else if aggregated {
     let groups = if stmt.group_by_all {
       group_by_all_keys(aliased_items)
     } else {
@@ -805,6 +995,155 @@ fn plan_select_body(
     source_schema: order_source_schema,
     distinct: stmt.distinct,
   }
+}
+
+///|
+/// Plan a grouped query where `unnest` appears in the select list, the GROUP BY, or both.
+///
+/// DuckDB's two positions, measured on 2.0.1 rather than inferred:
+///
+/// - an `unnest` that a GROUP BY key needs expands BEFORE the aggregate, so the group key IS
+///   the unnested value, and several of them zip exactly as in a plain select list;
+/// - an `unnest` the GROUP BY does not need expands AFTER the aggregate, once per group row.
+///
+/// That difference is the whole reason `SELECT unnest([1,2]) a, unnest([10,20]) b ... GROUP BY
+/// a, b` is two rows while the same query grouped by `a` alone is four: `b` then expands
+/// each of the two group rows.
+fn plan_grouped_unnest(
+  input : LogicalPlan,
+  source_schema : Schema,
+  items : Array[SelectItem],
+  groups : Array[Expr],
+) -> LogicalPlan raise EngineError {
+  // The same rejections the non-unnest grouped path makes, in the same order. BINDING the keys
+  // is deliberately not done here: a key such as `trim(unnest(l))` contains an unnest the
+  // binder refuses anywhere but a bare select-list item, and the rewrite below is what makes
+  // it bindable at all.
+  for group in groups {
+    if contains_aggregate(group) {
+      raise EngineError::Binder(
+        message="GROUP BY clause cannot contain aggregates",
+      )
+    }
+    // A window in a group key is DuckDB's rejection. It is raised here rather than left to the
+    // binder because the binder's answer for a window outside the select list is a NOT_SUPPORTED
+    // refusal, and this position is a query error, not an unimplemented one.
+    if contains_window(group) {
+      raise EngineError::Binder(
+        message="GROUP BY clause cannot contain window functions",
+      )
+    }
+  }
+  for item in items {
+    match item {
+      Star | StarExpr(..) =>
+        raise EngineError::NotSupported(
+          feature="SELECT * with GROUP BY",
+          detail="list the grouped columns explicitly in P2",
+        )
+      Item(..) => ()
+    }
+  }
+  // Every unnest a group key needs, in first-appearance order and deduplicated.
+  let pre : Array[Expr] = []
+  for group in groups {
+    collect_unnest_exprs(group, pre)
+  }
+  // The pre-aggregate expansion. Internal names start with NUL, which no SQL identifier can
+  // spell, so a user column can never be mistaken for one of these.
+  let bindings : Array[(Expr, String)] = []
+  let mut expanded = input
+  if pre.length() > 0 {
+    let pre_items : Array[PlanItem] = []
+    for i = 0; i < pre.length(); i = i + 1 {
+      let name = grouped_internal_name("unnest", i)
+      bindings.push((pre[i], name))
+      pre_items.push({ bound: bind_expr(source_schema, pre[i]), name, })
+    }
+    // The input's own columns ride along, so an aggregate argument such as `sum(v)` still
+    // refers to the same column above the expansion.
+    for c = 0; c < source_schema.names.length(); c = c + 1 {
+      pre_items.push({
+        bound: BColumn(c, source_schema.types[c]),
+        name: source_schema.names[c],
+      })
+    }
+    expanded = PUnnest(input, pre_items)
+  }
+  let new_groups = groups.map(fn(group) {
+    substitute_unnest_columns(group, bindings)
+  })
+  // An item that still contains an unnest after the rewrite is one the GROUP BY did not need,
+  // so it expands after the aggregate and is not part of the aggregate's item list.
+  let agg_items : Array[SelectItem] = []
+  let agg_slot : Array[Int32] = []
+  let mut position = 0
+  for item in items {
+    match item {
+      Star | StarExpr(..) => agg_slot.push(-1)
+      Item(expr~, as_name~) => {
+        let rewritten = substitute_unnest_columns(expr, bindings)
+        if contains_unnest(rewritten) {
+          agg_slot.push(-1)
+        } else {
+          // The output name is pinned as an ALIAS because the item list the aggregate sees is
+          // a subsequence: without it the positional placeholder would be numbered by a
+          // position that no longer matches the query.
+          let name = match as_name {
+            Some(value) => value
+            None => default_output_name(expr, position)
+          }
+          agg_slot.push(agg_items.length())
+          agg_items.push(Item(expr=rewritten, as_name=Some(name)))
+        }
+      }
+    }
+    position = position + 1
+  }
+  let aggregated_plan : LogicalPlan = PAggregate(
+    expanded, agg_items, new_groups,
+  )
+  if !agg_slot.contains(-1) {
+    return aggregated_plan
+  }
+  let agg_names = plan_output_names(aggregated_plan)
+  let agg_types = plan_output_types(aggregated_plan)
+  let agg_schema : Schema = {
+    names: agg_names,
+    types: agg_types,
+    origins: None,
+  }
+  let final_items : Array[PlanItem] = []
+  let mut position = 0
+  for item in items {
+    match item {
+      Star | StarExpr(..) => ()
+      Item(expr~, as_name~) => {
+        let slot = agg_slot[position]
+        if slot >= 0 {
+          let index = slot.to_int()
+          final_items.push({
+            bound: BColumn(slot, agg_types[index]),
+            name: agg_names[index],
+          })
+        } else {
+          let name = match as_name {
+            Some(value) => value
+            None => default_output_name(expr, position)
+          }
+          final_items.push({
+            bound: bind_expr(
+              agg_schema,
+              substitute_unnest_columns(expr, bindings),
+            ),
+            name,
+          })
+        }
+      }
+    }
+    position = position + 1
+  }
+  PUnnest(aggregated_plan, final_items)
 }
 
 ///|
@@ -1323,6 +1662,35 @@ pub fn build_plan_source(
         ),
         origins,
       )
+    }
+    // An explicit join chain. Each clause's right-hand source is built and materialised exactly
+    // like a comma item, and the chain is folded left to right, so a three-way join is
+    // \`(a JOIN b) JOIN c\` by construction. The row rules and the output schema live in
+    // \`join_relations\`, which the reference path calls too: one implementation, not two.
+    Some(JoinRef(base~, clauses~)) => {
+      let (base_source, base_origins) = build_plan_source(db, Some(base))
+      let mut relation = materialise_source(base_source, 2147483647)
+      let mut origins = base_origins
+      for clause in clauses {
+        let (right_source, right_origins) = build_plan_source(
+          db,
+          Some(clause.right),
+        )
+        let right = materialise_source(right_source, 2147483647)
+        let (joined, joined_origins) = join_relations(
+          clause.kind,
+          clause.natural,
+          clause.using_columns,
+          clause.condition,
+          relation,
+          origins,
+          right,
+          right_origins,
+        )
+        relation = joined
+        origins = joined_origins
+      }
+      (SourceRelation(relation), origins)
     }
   }
 }

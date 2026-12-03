@@ -188,6 +188,10 @@ pub fn Database::stream(
       // `execute` would return.
       let from_needs_plan = stmt.from is Some(SubqueryRef(..)) ||
         stmt.from is Some(CrossRef(..)) ||
+        // A join is a blocking operator for the same reason a comma list is: it pairs rows of
+        // two sources, which the pull-based path cannot interleave. Computing it once through
+        // the plan and emitting it in chunks returns exactly the rows `execute` would return.
+        stmt.from is Some(JoinRef(..)) ||
         // A table function with a row producer is built by the planner: `UNNEST` expands a
         // list and `histogram_values` reads a whole column, neither of which this pull-based
         // path can scan. `generate_series` joins them because its rows are generated, not
@@ -226,6 +230,8 @@ pub fn Database::stream(
         Some(GenerateSeriesRef(..)) => ""
         // Never read for the same reason: a cross join is computed through the plan path above.
         Some(CrossRef(..)) => ""
+        // Never read for the same reason: a join forces `blocking` above.
+        Some(JoinRef(..)) => ""
         Some(ValuesRef(..)) =>
           return Err(
             EngineError::NotSupported(
