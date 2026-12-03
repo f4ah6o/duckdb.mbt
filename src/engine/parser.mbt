@@ -3424,8 +3424,9 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     "fsum" | "kahan_sum" | "sumkahan" => Some(AggFunc::Fsum)
     "favg" => Some(AggFunc::Favg)
     "product" => Some(AggFunc::Product)
-    // FIRST/LAST are DuckDB's order-sensitive aggregates. They parse here and the binder
-    // requires (and honours) the aggregate's own ORDER BY; see AggFunc::First.
+    // FIRST/LAST are DuckDB's order-sensitive aggregates. They parse here; the binder binds
+    // and the executor honours the aggregate's own ORDER BY, falling back to input order when
+    // it is absent. See AggFunc::First.
     "first" => Some(AggFunc::First)
     "last" => Some(AggFunc::Last)
     _ => None

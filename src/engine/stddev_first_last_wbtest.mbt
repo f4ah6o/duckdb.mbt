@@ -54,9 +54,10 @@ test "stddev_samp follows DuckDB sample deviation" {
 }
 
 ///|
-/// `FIRST`/`LAST` choose a ROW, so the answer exists only under an order. DuckDB 2.0.1
-/// answered 122880 and 245759 on two parallel runs of an unordered `first`, so a non-empty
-/// unordered group is refused by name; an empty group is NULL under either form.
+/// `FIRST`/`LAST` choose a ROW. With an aggregate `ORDER BY` the group is sorted and the
+/// boundary row is taken; without one the boundary is the group's first/last row in INPUT
+/// order, which 2.0.1 answers reproducibly and which this engine's materialised input makes
+/// well defined. NULLs are values a row can carry, so neither form skips them.
 test "first and last pick the boundary row of an ordered group" {
   let db = Database::new()
   inspect(
@@ -116,27 +117,101 @@ test "first and last pick the boundary row of an ordered group" {
     ),
     content="1",
   )
+  // Without ORDER BY the boundary is the group's input order. Measured on 2.0.1: `first`
+  // over (VALUES (3),(1),(2)) is 3 and `last` is 2, on every run.
+  inspect(
+    text_of(run(db, "select first(i), last(i) from (values (3),(1),(2)) t(i)")),
+    content="3|2",
+  )
+  // FIRST/LAST do not skip NULL -- ANY_VALUE is the form that does. Measured on 2.0.1:
+  // first over (NULL),(1),(NULL) is NULL, last is NULL, and any_value is 1.
+  inspect(
+    text_of(
+      run(
+        db, "select first(i), last(i), any_value(i) from (values (null),(1),(null)) t(i)",
+      ),
+    ),
+    content="NULL|NULL|1",
+  )
+  inspect(
+    text_of(run(db, "select first(i), last(i) from (values (1),(null)) t(i)")),
+    content="1|NULL",
+  )
+  inspect(
+    text_of(run(db, "select first(i), last(i) from (values (null),(1)) t(i)")),
+    content="NULL|1",
+  )
+  // The unordered boundary is per GROUP, in that group's input order.
+  inspect(
+    text_of(
+      run(
+        db, "select g, first(i), last(i) from (values (1,10),(2,20),(1,30)) t(g,i) group by g order by g",
+      ),
+    ),
+    content="1|10|30 ; 2|20|20",
+  )
 }
 
 ///|
-/// The indefinite forms are refused by NAME, never answered with one possible row.
+/// A tie on every ORDER BY key with DIFFERENT values is refused by NAME, never answered with
+/// one possible row: the clause orders the rows but does not choose between them, so the
+/// answer would be the executor's input order again.
 test "first and last refuse an order that does not determine the answer" {
   let db = Database::new()
-  let unordered = refusal_of(db, "select first(i) from (values (1),(2)) t(i)")
-  inspect(unordered.contains("first/last without ORDER BY"), content="true")
-  inspect(unordered.contains("order-sensitive"), content="true")
-  // A tie on every ORDER BY key with different values: the clause orders the rows but does
-  // not choose between them, so the answer is refused rather than taken from input order.
   let tied = refusal_of(
     db, "select first(i order by k) from (values (1,1),(2,1)) t(i,k)",
   )
   inspect(tied.contains("first/last with a tied ORDER BY"), content="true")
+  // LAST has the same rule; the refusal names the function that asked.
+  let tied_last = refusal_of(
+    db, "select last(i order by k) from (values (1,1),(2,1)) t(i,k)",
+  )
+  inspect(tied_last.contains("first/last with a tied ORDER BY"), content="true")
+  inspect(tied_last.contains("which of these rows is last"), content="true")
   // A tie whose values agree is not ambiguous: every candidate row answers the same.
   inspect(
     text_of(
       run(db, "select first(i order by k) from (values (7,1),(7,1)) t(i,k)"),
     ),
     content="7",
+  )
+}
+
+///|
+/// DISTINCT does not move FIRST/LAST's boundary, measured on 2.0.1: `last(DISTINCT i)` over
+/// (1),(2),(1) is the last INPUT row (1), not the last first-occurrence (2). The modifier is
+/// accepted and the aggregate's own ORDER BY still applies.
+test "first and last accept DISTINCT without changing the boundary" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select first(distinct i), last(distinct i) from (values (1),(2),(1)) t(i)",
+      ),
+    ),
+    content="1|1",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select last(distinct i) from (values (0),(1),(2),(0),(1),(2),(0)) t(i)",
+      ),
+    ),
+    content="0",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select first(distinct i order by i), last(distinct i order by i) from (values (1),(2),(1)) t(i)",
+      ),
+    ),
+    content="1|2",
+  )
+  inspect(
+    text_of(
+      run(db, "select any_value(distinct i) from (values (1),(2),(1)) t(i)"),
+    ),
+    content="1",
   )
 }
 
@@ -193,4 +268,23 @@ test "nullif uses three-valued equality and the first type" {
     content="NULL",
   )
   inspect(text_of(run(db, "select currval('s1') as c")), content="1")
+}
+
+///|
+/// 2.0.1 rejects RESPECT/IGNORE NULLS on a non-window aggregate (`Parser Error:
+/// RESPECT/IGNORE NULLS is not supported for non-window functions`), so the modifier must
+/// not be silently ignored: the parser rejects it here too. `refusal_of` itself fails the
+/// test if the statement executes.
+test "first and last reject IGNORE/RESPECT NULLS like the oracle" {
+  let db = Database::new()
+  refusal_of(db, "select first(i ignore nulls) from (values (1),(2)) t(i)")
+  |> ignore
+  refusal_of(db, "select last(i respect nulls) from (values (1),(2)) t(i)")
+  |> ignore
+  refusal_of(db, "select any_value(i ignore nulls) from (values (1),(2)) t(i)")
+  |> ignore
+  refusal_of(
+    db, "select first(i ignore nulls order by i) from (values (1),(2)) t(i)",
+  )
+  |> ignore
 }

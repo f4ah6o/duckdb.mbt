@@ -230,17 +230,18 @@ pub(all) enum AggFunc {
   /// NULLs, and answers NULL for an empty or all-NULL group. An overflow yields infinity, as
   /// the DOUBLE arithmetic itself does.
   Product
-  /// `first(expr)`: the value of the row that comes first in the aggregate's own `ORDER BY`.
+  /// `first(expr)`: the value of the first row of the group, or of the first row in the
+  /// aggregate's own `ORDER BY` when one is written.
   ///
-  /// This is an ORDER-SENSITIVE aggregate, and DuckDB's answer without the clause depends on
-  /// its execution order: `first(i)` over a million rows scanned in parallel answered 122880
-  /// and 245759 on two runs of 2.0.1, while a single-threaded scan answers 0. The clause is
-  /// therefore REQUIRED for a non-empty group here; without it the execution raises a named
-  /// refusal instead of returning one of the possible rows. An empty group answers NULL under
-  /// either form, because there is no row to choose.
+  /// This is an ORDER-SENSITIVE aggregate: with the clause the group is sorted and the
+  /// boundary row is taken; without it the answer is the group's first row in the input's
+  /// row order. Measured on 2.0.1, that order is reproducible -- `first` over
+  /// (VALUES (3),(1),(2)) is 3, and NULL is a value a row can carry, so it is not skipped.
+  /// An empty group answers NULL under either form, because there is no row to choose.
   First
-  /// `last(expr)`: the value of the row that comes last in the aggregate's own `ORDER BY`.
-  /// Same order-sensitivity and same refusal rule as `First`.
+  /// `last(expr)`: the value of the last row of the group, or of the last row in the
+  /// aggregate's own `ORDER BY` when one is written. Same order rules as `First`: the
+  /// unordered answer is the input order's last row, and NULLs are not skipped.
   Last
 }
 

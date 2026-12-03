@@ -962,7 +962,12 @@ pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
       // The DISTINCT path keeps a row per distinct value and then aggregates the kept rows in
       // scan order; combining that with an input ORDER BY would need the two orders to be the
       // same, so the combination is refused rather than silently ignoring one of them.
-      if distinct && order_by.length() > 0 {
+      // FIRST/LAST are the exception: DISTINCT provably does not move their boundary (see
+      // `aggregate_values_over_groups`), so the two orders cannot disagree and both are kept.
+      if distinct &&
+        order_by.length() > 0 &&
+        func != AggFunc::First &&
+        func != AggFunc::Last {
         raise EngineError::NotSupported(
           feature="DISTINCT with an aggregate ORDER BY",
           detail="DISTINCT keeps rows by value in scan order; an aggregate ORDER BY would need a second order, and this engine will not silently drop one",
@@ -1828,9 +1833,9 @@ fn bind_aggregate_order_by(
     // accumulates in the clause's order exactly as SUM does. Without the clause the input's
     // order is used, which is the order DuckDB's own single-threaded aggregate sees.
     AggFunc::StddevSamp => ()
-    // FIRST/LAST REQUIRE the clause to be deterministic; the absence is refused at execution,
-    // where the group's size is known. When present the clause is honoured by sorting the
-    // group's rows before the boundary row is chosen.
+    // FIRST/LAST honour the clause by sorting the group's rows before the boundary row is
+    // chosen. Without it the boundary is the group's first/last row in input order; a tie
+    // the clause does not break is refused at execution, where the rows are known.
     AggFunc::First | AggFunc::Last => ()
   }
   let keys : Array[PlanSortKey] = []
