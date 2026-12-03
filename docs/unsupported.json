@@ -6,78 +6,50 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 7718,
-    "pass": 6505,
+    "judged": 7758,
+    "pass": 6825,
     "mismatch": 0,
-    "unsupported": 1213,
-    "skip": 3139
+    "unsupported": 933,
+    "skip": 3099
   },
   "rootCauses": [
     {
       "feature": "scalar function",
-      "casesUnlocked": 479,
+      "casesUnlocked": 112,
       "files": [
         "arg_min_max_nulls_last.test",
         "array_cross_product.test",
-        "array_to_string.test",
         "can_cast_implicitly.test",
         "cardinality_list.test",
         "dot_function_missing_error.test",
         "generate_series_timestamp.test",
         "hex_bignum.test",
         "interval_ten_digit_hours.test",
-        "list_contains.test",
-        "list_contains_variant.test",
-        "list_cosine_similarity.test",
-        "list_distance.test",
         "list_functions_constant_child.test",
         "list_intersect.test",
-        "list_position.test",
-        "list_position_null_needle.test",
         "list_resize.test",
         "list_select_empty_child.test",
         "list_sort_typed_null.test",
-        "list_value_arrays.test",
         "list_value_nested_lists.test",
         "list_value_structs.test",
         "nfc_normalize.test",
         "null_constant_return_type.test",
-        "order_by_negative_zero.test",
         "reference_only_output.test",
         "setseed_pinned_values.test",
         "test_arithmetic_aliases.test",
         "test_ascii.test",
         "test_bignum_from_double_rounding.test",
-        "test_bignum_hugeint.test",
-        "test_bit_length.test",
         "test_bitstring_agg_small_types.test",
         "test_comparison_function_call_types.test",
         "test_complex_expressions.test",
-        "test_contains.test",
-        "test_contains_long_almost_matching_needle.test",
-        "test_contains_utf8.test",
-        "test_decimal_ops.test",
         "test_geomean.test",
         "test_histogram_3529.test",
         "test_hugeint_functions.test",
-        "test_jaro_winkler.test",
-        "test_kahan_precision.test",
-        "test_left.test",
         "test_like_many_wildcards.test",
-        "test_nextafter.test",
-        "test_pow.test",
         "test_repeat.test",
         "test_resolve_types.test",
-        "test_reverse.test",
-        "test_sleep.test",
         "test_split_empty_string.test",
-        "test_starts_with_function.test",
-        "test_starts_with_function_utf8.test",
-        "test_stddev.test",
-        "test_trunc.test",
-        "test_trunc_precision.test",
-        "test_unicode.test",
-        "test_url_encode.test"
+        "test_stddev.test"
       ],
       "cases": [
         {
@@ -143,30 +115,6 @@
         {
           "file": "array_cross_product.test",
           "sql": "SELECT array_cross_product(array_value(1,2,3), array_value(1.0,5.0,7.0)::FLOAT[3]);"
-        },
-        {
-          "file": "array_to_string.test",
-          "sql": "SELECT array_to_string([1,2,3], '')"
-        },
-        {
-          "file": "array_to_string.test",
-          "sql": "SELECT array_to_string([1,2,3], '-')"
-        },
-        {
-          "file": "array_to_string.test",
-          "sql": "SELECT array_to_string(NULL, '-')"
-        },
-        {
-          "file": "array_to_string.test",
-          "sql": "SELECT array_to_string([1, 2, 3], NULL)"
-        },
-        {
-          "file": "array_to_string.test",
-          "sql": "SELECT array_to_string([], '-')"
-        },
-        {
-          "file": "array_to_string.test",
-          "sql": "SELECT array_to_string([i, i + 1], '-') FROM range(6) t(i) WHERE i<=2 OR i>4"
         },
         {
           "file": "can_cast_implicitly.test",
@@ -261,282 +209,6 @@
           "sql": "SELECT i::VARCHAR, i::VARCHAR::INTERVAL = i FROM (SELECT to_microseconds(-9223372036854775807 - 1) AS i)"
         },
         {
-          "file": "list_contains.test",
-          "sql": "select list_contains(i, j) from TEST2"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT i, list_contains(i,1) from TEST;"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT i, list_contains(i,4.0) from TEST;"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT i, list_contains(i,'a') from STR_TEST;"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT i, list_contains(i,'aaaaaaaaaaaaaaaaaaaaaaaa') from STR_TEST;"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT i, list_contains(i, '0') from STR_TEST;"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT i, list_contains(i,NULL) from STR_TEST;"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([7,2,5], 7)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([], 7)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([1,2,3],1.0)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([1.0,2.0,3.0,4.0],1)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([1,2,3],4.0)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([1.0,2.0,3.0],4)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([1.0,2.0,3.0], 'a')"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains('a', 'a')"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains(NULL,NULL)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([7], 5)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([1,2,3,4],4)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([1,2,3,4],5)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([1.0,2.0,3.0,4.0],5.0)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([1.0,2.0,3.0,4.0],4.0)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([true, false],true)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([true, true],false)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains(['test', 'notest'],'notest')"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains(['test', 'notest'],'a')"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains(NULL,1)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([1],NULL)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([NULL],NULL)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([NULL, 1],NULL)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([NULL, 1],1)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([NULL, 0],1)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([],NULL)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT contains([], NULL), list_contains([]::VARCHAR[], NULL), list_contains([1], NULL), list_contains(NULL::INT[], NULL)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains(l, x) FROM (VALUES ([]::INT[], NULL::INT), ([1], NULL), (NULL, 1), ([], 1)) t(l, x)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT x, list_contains([]::INT[], x), list_contains([NULL]::INT[], x) FROM (SELECT CASE WHEN i = 0 THEN NULL ELSE i END AS x FROM range(2) t(i)) ORDER BY x NULLS FIRST"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([NULL,7], 7)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains([[1,2,3],[1],[1,2,3]])"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains(1)"
-        },
-        {
-          "file": "list_contains.test",
-          "sql": "SELECT list_contains(1,1)"
-        },
-        {
-          "file": "list_contains_variant.test",
-          "sql": "SELECT 1::TINYINT::VARIANT = 1::BIGINT::VARIANT,        list_contains([1::TINYINT::VARIANT], 1::BIGINT::VARIANT),        list_position([1::TINYINT::VARIANT], 1::BIGINT::VARIANT),        list_contains([[1::TINYINT::VARIANT]], [1::BIGINT::VARIANT]),        list_contains([{'a': 1::TINYINT::VARIANT}], {'a': 1::BIGINT::VARIANT})"
-        },
-        {
-          "file": "list_contains_variant.test",
-          "sql": "SELECT list_contains([1.00::DECIMAL(5,2)::VARIANT], 1::INTEGER::VARIANT),        list_contains([1.5::FLOAT::VARIANT], 1.5::DOUBLE::VARIANT),        list_contains([1::UBIGINT::VARIANT], 1::BIGINT::VARIANT),        list_contains([1::TINYINT::VARIANT]::VARIANT[1], 1::BIGINT::VARIANT),        list_position([2::INTEGER::VARIANT, 'x'::VARIANT, 1::TINYINT::VARIANT], 1::HUGEINT::VARIANT)"
-        },
-        {
-          "file": "list_contains_variant.test",
-          "sql": "SELECT list_contains([1::TINYINT::VARIANT], 2::BIGINT::VARIANT), list_contains([1::TINYINT::VARIANT], '1'::VARIANT),        list_position([1::TINYINT::VARIANT, NULL], NULL::VARIANT)"
-        },
-        {
-          "file": "list_contains_variant.test",
-          "sql": "SELECT array_contains([1::TINYINT::VARIANT], 1::BIGINT::VARIANT), list_has([1::TINYINT::VARIANT], 1::BIGINT::VARIANT),        contains([1::TINYINT::VARIANT], 1::BIGINT::VARIANT), array_position([1::TINYINT::VARIANT], 1::BIGINT::VARIANT)"
-        },
-        {
-          "file": "list_cosine_similarity.test",
-          "sql": "SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);"
-        },
-        {
-          "file": "list_cosine_similarity.test",
-          "sql": "SELECT list_cosine_similarity(l, [1, 2, 3]) FROM lists;"
-        },
-        {
-          "file": "list_cosine_similarity.test",
-          "sql": "SELECT list_cosine_similarity([1, NULL, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);"
-        },
-        {
-          "file": "list_cosine_similarity.test",
-          "sql": "SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, NULL, 3]::FLOAT[]);"
-        },
-        {
-          "file": "list_cosine_similarity.test",
-          "sql": "SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3, 4]::FLOAT[]);"
-        },
-        {
-          "file": "list_cosine_similarity.test",
-          "sql": "SELECT list_cosine_similarity([], []);"
-        },
-        {
-          "file": "list_cosine_similarity.test",
-          "sql": "SELECT list_cosine_distance([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]) = 1 - list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);"
-        },
-        {
-          "file": "list_cosine_similarity.test",
-          "sql": "SELECT list_cosine_similarity([1, 2, 3]::DOUBLE[], [1, 2, 3]::DOUBLE[]);"
-        },
-        {
-          "file": "list_cosine_similarity.test",
-          "sql": "SELECT list_cosine_similarity(l, [1, 2, 3]) FROM lists;"
-        },
-        {
-          "file": "list_cosine_similarity.test",
-          "sql": "SELECT list_cosine_similarity([1, NULL, 3]::DOUBLE[], [1, 2, 3]::DOUBLE[]);"
-        },
-        {
-          "file": "list_cosine_similarity.test",
-          "sql": "SELECT list_cosine_similarity([1, 2, 3]::DOUBLE[], [1, NULL, 3]::DOUBLE[]);"
-        },
-        {
-          "file": "list_cosine_similarity.test",
-          "sql": "SELECT list_cosine_similarity([1, 2, 3]::DOUBLE[], [1, 2, 3, 4]::DOUBLE[]);"
-        },
-        {
-          "file": "list_cosine_similarity.test",
-          "sql": "SELECT list_cosine_similarity([], []);"
-        },
-        {
-          "file": "list_cosine_similarity.test",
-          "sql": "SELECT list_cosine_distance([1, 2, 3]::DOUBLE[], [1, 2, 3]::DOUBLE[]) = 1 - list_cosine_similarity([1, 2, 3]::DOUBLE[], [1, 2, 3]::DOUBLE[]);"
-        },
-        {
-          "file": "list_distance.test",
-          "sql": "SELECT list_distance([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);"
-        },
-        {
-          "file": "list_distance.test",
-          "sql": "SELECT list_distance(l, [1, 2, 3]) FROM lists;"
-        },
-        {
-          "file": "list_distance.test",
-          "sql": "SELECT list_distance([1, NULL, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);"
-        },
-        {
-          "file": "list_distance.test",
-          "sql": "SELECT list_distance([1, 2, 3]::FLOAT[], [1, NULL, 3]::FLOAT[]);"
-        },
-        {
-          "file": "list_distance.test",
-          "sql": "SELECT list_distance([1, 2, 3]::FLOAT[], [1, 2, 3, 4]::FLOAT[]);"
-        },
-        {
-          "file": "list_distance.test",
-          "sql": "SELECT list_distance([], []);"
-        },
-        {
-          "file": "list_distance.test",
-          "sql": "SELECT list_distance([1, 2, 3]::DOUBLE[], [1, 2, 3]::DOUBLE[]);"
-        },
-        {
-          "file": "list_distance.test",
-          "sql": "SELECT list_distance(l, [1, 2, 3]) FROM lists;"
-        },
-        {
-          "file": "list_distance.test",
-          "sql": "SELECT list_distance([1, NULL, 3]::DOUBLE[], [1, 2, 3]::DOUBLE[]);"
-        },
-        {
-          "file": "list_distance.test",
-          "sql": "SELECT list_distance([1, 2, 3]::DOUBLE[], [1, NULL, 3]::DOUBLE[]);"
-        },
-        {
-          "file": "list_distance.test",
-          "sql": "SELECT list_distance([1, 2, 3]::DOUBLE[], [1, 2, 3, 4]::DOUBLE[]);"
-        },
-        {
-          "file": "list_distance.test",
-          "sql": "SELECT list_distance([], []);"
-        },
-        {
           "file": "list_functions_constant_child.test",
           "sql": "SELECT list_select(TRY_CAST(l AS UUID[]), [2, 1]), list_where(TRY_CAST(l AS UUID[]), [true, false]) FROM (SELECT [1, 2, 3] l)"
         },
@@ -569,236 +241,8 @@
           "sql": "insert into large_lists values (range(1, 3000), range(2000, 3000));"
         },
         {
-          "file": "list_position.test",
-          "sql": "select list_position(i, j) from TEST2"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT i, list_position(i,1) from TEST;"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT i, list_position(i,4.0) from TEST;"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT i, j, list_position(i,j) from TEST;"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_contains(n, i) FROM NULL_TABLE;"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT i, list_position(i,'a') from STR_TEST;"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT i, list_position(i,'aaaaaaaaaaaaaaaaaaaaaaaa') from STR_TEST;"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT i, list_position(i, '0') from STR_TEST;"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT i, list_position(i,NULL) from STR_TEST;"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT i, j, list_position(i,j) from STR_TEST;"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([7,2,5], 7)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([], 7)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([1,2,3],1.0)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([1.0,2.0,3.0,4.0],1)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([1,2,3],4.0)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([1.0,2.0,3.0],4)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([1.0,2.0,3.0], 'a')"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([1.0,2.0,3.0]::varchar[], 'a')"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position('a', 'a')"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position(NULL,NULL)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([7], 5)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([1,2,3,4],4)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([1,2,3,4],5)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([1.0,2.0,3.0,4.0],5.0)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([1.0,2.0,3.0,4.0],4.0)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([true, false],true)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([true, true],false)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position(['test', 'notest'],'notest')"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position(['test', 'notest'],'a')"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position(NULL,1)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([1],NULL)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([NULL],NULL)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([NULL, 1],NULL)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([NULL, 1],1)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([NULL, 0],1)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([],NULL)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([NULL,7], 7)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position([[1,2,3],[1],[1,2,3]])"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position(1)"
-        },
-        {
-          "file": "list_position.test",
-          "sql": "SELECT list_position(1,1)"
-        },
-        {
-          "file": "list_position_null_needle.test",
-          "sql": "SELECT a, list_position(a, NULL) IS NOT NULL FROM VALUES ([2, 2, 3, NULL, NULL]), (NULL), ([]::INTEGER[]), ([NULL]) df(a)"
-        },
-        {
-          "file": "list_position_null_needle.test",
-          "sql": "SELECT a, list_position(a, NULL) FROM VALUES ([2, 2, 3, NULL, NULL]), (NULL), ([]::INTEGER[]), ([NULL]) df(a)"
-        },
-        {
-          "file": "list_position_null_needle.test",
-          "sql": "SELECT a, list_position(a, NULL) FROM lists"
-        },
-        {
-          "file": "list_position_null_needle.test",
-          "sql": "SELECT count(*) FROM lists WHERE list_position(a, NULL) IS NOT NULL"
-        },
-        {
-          "file": "list_position_null_needle.test",
-          "sql": "SELECT a, list_position(a, NULL) FROM no_null_elements"
-        },
-        {
-          "file": "list_position_null_needle.test",
-          "sql": "SELECT count(*) FROM no_null_elements WHERE list_position(a, NULL) IS NOT NULL"
-        },
-        {
-          "file": "list_position_null_needle.test",
-          "sql": "SELECT a, list_position(a, NULL), list_position(a, 42) FROM only_null_elements"
-        },
-        {
-          "file": "list_position_null_needle.test",
-          "sql": "SELECT list_position(a, NULL), list_position(a, 42) FROM null_lists"
-        },
-        {
-          "file": "list_position_null_needle.test",
-          "sql": "SELECT a, list_contains(a, NULL) FROM lists"
-        },
-        {
-          "file": "list_position_null_needle.test",
-          "sql": "SELECT a, list_position(a, b) FROM VALUES ([1, NULL], NULL), ([1, NULL], 1), ([1, 2], NULL) df(a, b)"
-        },
-        {
           "file": "list_resize.test",
-          "sql": "SELECT list_resize([1, 2, 4], 2);"
-        },
-        {
-          "file": "list_resize.test",
-          "sql": "select list_resize(a, b) from tbl;"
-        },
-        {
-          "file": "list_resize.test",
-          "sql": "SELECT list_resize([], 2);"
-        },
-        {
-          "file": "list_resize.test",
-          "sql": "select list_resize(a, b) from string_tbl;"
-        },
-        {
-          "file": "list_resize.test",
-          "sql": "SELECT list_resize(NULL, 1, 1);"
-        },
-        {
-          "file": "list_resize.test",
-          "sql": "SELECT list_resize(NULL, 2, NULL);"
-        },
-        {
-          "file": "list_resize.test",
-          "sql": "SELECT list_resize(NULL, NULL, NULL);"
-        },
-        {
-          "file": "list_resize.test",
-          "sql": "SELECT list_resize([1,2,3], NULL);"
+          "sql": "SELECT list_resize(range(10000), 4000);"
         },
         {
           "file": "list_select_empty_child.test",
@@ -815,14 +259,6 @@
         {
           "file": "list_sort_typed_null.test",
           "sql": "CREATE TABLE t2 AS SELECT list_sort(NULL::INT[]) l, list_grade_up(NULL::INT[]) g;"
-        },
-        {
-          "file": "list_value_arrays.test",
-          "sql": "SELECT list_contains(list_value([1, 2]::INTEGER[2], [3, 4]::INTEGER[2]), [1, 2]::INTEGER[2]);"
-        },
-        {
-          "file": "list_value_arrays.test",
-          "sql": "SELECT list_contains(list_value([1, 2]::INTEGER[2], [3, 4]::INTEGER[2]), [5, 6]::INTEGER[2]);"
         },
         {
           "file": "list_value_nested_lists.test",
@@ -862,23 +298,11 @@
         },
         {
           "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(constant_or_null(true, 1)), typeof(constant_or_null(true, NULL::INT)), typeof(constant_or_null(1::BIGINT, 2, NULL::VARCHAR)), typeof(constant_or_null(NULL::DATE, 1)), typeof(constant_or_null([1, 2], NULL::INT[]))"
+          "sql": "SELECT typeof(list_concat(NULL::INT[], [1::BIGINT])), typeof(array_slice(NULL::INT[3], 1, 2)), typeof(map_extract(NULL::MAP(INT, DATE), 1))"
         },
         {
           "file": "null_constant_return_type.test",
-          "sql": "SELECT constant_or_null(true, NULL::INT), constant_or_null(NULL::DATE, 1)"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "CREATE TABLE folded_constant_or_null AS SELECT constant_or_null(1::BIGINT, NULL::INT) AS c, constant_or_null({'a': 'x'}, NULL::INT) AS s"
-        },
-        {
-          "file": "order_by_negative_zero.test",
-          "sql": "SELECT id, signbit(v), signbit(vf) FROM zero_probe ORDER BY id;"
-        },
-        {
-          "file": "order_by_negative_zero.test",
-          "sql": "SELECT id, signbit(v), signbit(vf) FROM zero_probe ORDER BY v, id;"
+          "sql": "SELECT typeof(repeat('z', 2)), typeof(repeat(NULL::VARCHAR || 'z', 2)), typeof(repeat('z'::BLOB, 2)), typeof(repeat(NULL::BLOB || 'z'::BLOB, 2))"
         },
         {
           "file": "reference_only_output.test",
@@ -906,42 +330,6 @@
         },
         {
           "file": "test_ascii.test",
-          "sql": "SELECT ascii('x')"
-        },
-        {
-          "file": "test_ascii.test",
-          "sql": "SELECT ASCII('a')"
-        },
-        {
-          "file": "test_ascii.test",
-          "sql": "SELECT ASCII('ABC')"
-        },
-        {
-          "file": "test_ascii.test",
-          "sql": "SELECT ASCII('Ω')"
-        },
-        {
-          "file": "test_ascii.test",
-          "sql": "SELECT ASCII('ΩΩ')"
-        },
-        {
-          "file": "test_ascii.test",
-          "sql": "SELECT ASCII('Ä')"
-        },
-        {
-          "file": "test_ascii.test",
-          "sql": "SELECT ASCII('5')"
-        },
-        {
-          "file": "test_ascii.test",
-          "sql": "SELECT ASCII(NULL)"
-        },
-        {
-          "file": "test_ascii.test",
-          "sql": "SELECT ASCII()"
-        },
-        {
-          "file": "test_ascii.test",
           "sql": "SELECT CHR()"
         },
         {
@@ -951,34 +339,6 @@
         {
           "file": "test_bignum_from_double_rounding.test",
           "sql": "SELECT x::BIGNUM, x::BIGNUM = 0::BIGNUM, hex(x::BIGNUM) = hex(0::BIGNUM), x::FLOAT::BIGNUM = 0::BIGNUM FROM (VALUES (1e-10::DOUBLE), (-1e-10), (-0.3), (-0.5), ('-0.0'::DOUBLE)) t(x)"
-        },
-        {
-          "file": "test_bignum_hugeint.test",
-          "sql": "create table t as select (10 * power(10,i))::hugeint as i from range (0,38) t(i)"
-        },
-        {
-          "file": "test_bit_length.test",
-          "sql": "select BIT_LENGTH(NULL), BIT_LENGTH(''), BIT_LENGTH('$'), BIT_LENGTH('¢'), BIT_LENGTH('€'), BIT_LENGTH('𐍈')"
-        },
-        {
-          "file": "test_bit_length.test",
-          "sql": "select BIT_LENGTH(a) FROM strings"
-        },
-        {
-          "file": "test_bit_length.test",
-          "sql": "select BIT_LENGTH(b) FROM strings"
-        },
-        {
-          "file": "test_bit_length.test",
-          "sql": "select BIT_LENGTH(a) FROM strings WHERE b IS NOT NULL"
-        },
-        {
-          "file": "test_bit_length.test",
-          "sql": "select BIT_LENGTH()"
-        },
-        {
-          "file": "test_bit_length.test",
-          "sql": "select BIT_LENGTH(1, 2)"
         },
         {
           "file": "test_bitstring_agg_small_types.test",
@@ -1037,146 +397,6 @@
           "sql": "SELECT ABS(1), ABS(-1), ABS(NULL)"
         },
         {
-          "file": "test_contains.test",
-          "sql": "SELECT CONTAINS('hello world', 'h'),        CONTAINS('hello world', 'he'),        CONTAINS('hello world', 'hel'),        CONTAINS('hello world', 'hell'),        CONTAINS('hello world', 'hello'),        CONTAINS('hello world', 'hello '),        CONTAINS('hello world', 'hello w'),        CONTAINS('hello world', 'hello wo'),        CONTAINS('hello world', 'hello wor'),        CONTAINS('hello world', 'hello worl')"
-        },
-        {
-          "file": "test_contains.test",
-          "sql": "SELECT CONTAINS('hello world', 'a'),        CONTAINS('hello world', 'ha'),        CONTAINS('hello world', 'hea'),        CONTAINS('hello world', 'hela'),        CONTAINS('hello world', 'hella'),        CONTAINS('hello world', 'helloa'),        CONTAINS('hello world', 'hello a'),        CONTAINS('hello world', 'hello wa'),        CONTAINS('hello world', 'hello woa'),        CONTAINS('hello world', 'hello wora')"
-        },
-        {
-          "file": "test_contains.test",
-          "sql": "select contains('hello', ''), contains('', ''), contains(NULL, '')"
-        },
-        {
-          "file": "test_contains.test",
-          "sql": "SELECT contains(s,'h') FROM strings"
-        },
-        {
-          "file": "test_contains.test",
-          "sql": "SELECT contains(s,'e') FROM strings"
-        },
-        {
-          "file": "test_contains.test",
-          "sql": "SELECT contains(s,'d') FROM strings"
-        },
-        {
-          "file": "test_contains.test",
-          "sql": "SELECT contains(s,'he') FROM strings"
-        },
-        {
-          "file": "test_contains.test",
-          "sql": "SELECT contains(s,'ello') FROM strings"
-        },
-        {
-          "file": "test_contains.test",
-          "sql": "SELECT contains(s,'lo') FROM strings"
-        },
-        {
-          "file": "test_contains.test",
-          "sql": "SELECT contains(s,'he-man') FROM strings"
-        },
-        {
-          "file": "test_contains.test",
-          "sql": "SELECT contains(s,'o') FROM strings"
-        },
-        {
-          "file": "test_contains.test",
-          "sql": "SELECT contains(NULL,'o') FROM strings"
-        },
-        {
-          "file": "test_contains.test",
-          "sql": "SELECT contains(s,NULL) FROM strings"
-        },
-        {
-          "file": "test_contains.test",
-          "sql": "SELECT contains(NULL,NULL) FROM strings"
-        },
-        {
-          "file": "test_contains.test",
-          "sql": "SELECT contains(s,'') FROM strings"
-        },
-        {
-          "file": "test_contains_long_almost_matching_needle.test",
-          "sql": "SELECT contains(repeat('a', 2000000), repeat('a', 50000) || 'b'), strpos(repeat('a', 2000000) || 'b', repeat('a', 50000) || 'b'), instr(repeat('a', 2000000), repeat('a', 50000));"
-        },
-        {
-          "file": "test_contains_long_almost_matching_needle.test",
-          "sql": "SELECT strpos('aaaaaaaaabaaaaaaaaaab', 'aaaaaaaaaab'), contains('xyzxyzxyzxyzxyz', 'zxyzxyzxyzx');"
-        },
-        {
-          "file": "test_contains_long_almost_matching_needle.test",
-          "sql": "SELECT strpos(repeat('abc', 1000) || 'abd', repeat('abc', 100) || 'abd');"
-        },
-        {
-          "file": "test_contains_utf8.test",
-          "sql": "SELECT contains(s,'á') FROM strings"
-        },
-        {
-          "file": "test_contains_utf8.test",
-          "sql": "SELECT contains(s,'olá mundo') FROM strings"
-        },
-        {
-          "file": "test_contains_utf8.test",
-          "sql": "SELECT contains(s,'你好世界') FROM strings"
-        },
-        {
-          "file": "test_contains_utf8.test",
-          "sql": "SELECT contains(s,'two ñ thr') FROM strings"
-        },
-        {
-          "file": "test_contains_utf8.test",
-          "sql": "SELECT contains(s,'ñ') FROM strings"
-        },
-        {
-          "file": "test_contains_utf8.test",
-          "sql": "SELECT contains(s,'₡ four 🦆 e') FROM strings"
-        },
-        {
-          "file": "test_contains_utf8.test",
-          "sql": "SELECT contains(s,'🦆 end') FROM strings"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT CEIL('0.0'::DECIMAL), CEIL('0.1'::DECIMAL), CEIL('-0.1'::DECIMAL), CEIL(NULL::DECIMAL)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT CEIL('100.3'::DECIMAL), CEIL('-127012.3'::DECIMAL)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT CEIL('10.5'::DECIMAL), CEIL('-10.5'::DECIMAL)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT CEIL('999.9'::DECIMAL(4,1)), CEIL('99999999.9'::DECIMAL(9,1)), CEIL('99999999999999999.9'::DECIMAL(18,1)), CEIL('9999999999999999999999999999999999999.9'::DECIMAL(38,1))"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT CEIL('-999.9'::DECIMAL(4,1)), CEIL('-99999999.9'::DECIMAL(9,1)), CEIL('-99999999999999999.9'::DECIMAL(18,1)), CEIL('-9999999999999999999999999999999999999.9'::DECIMAL(38,1))"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT FLOOR('0.1'::DECIMAL), FLOOR('-0.1'::DECIMAL), FLOOR(NULL::DECIMAL)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT FLOOR('100.3'::DECIMAL), FLOOR('-127012.3'::DECIMAL)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT FLOOR('10.5'::DECIMAL), FLOOR('-10.5'::DECIMAL)"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT FLOOR('999.9'::DECIMAL(4,1)), FLOOR('99999999.9'::DECIMAL(9,1)), FLOOR('99999999999999999.9'::DECIMAL(18,1)), FLOOR('9999999999999999999999999999999999999.9'::DECIMAL(38,1))"
-        },
-        {
-          "file": "test_decimal_ops.test",
-          "sql": "SELECT FLOOR('-999.9'::DECIMAL(4,1)), FLOOR('-99999999.9'::DECIMAL(9,1)), FLOOR('-99999999999999999.9'::DECIMAL(18,1)), FLOOR('-9999999999999999999999999999999999999.9'::DECIMAL(38,1))"
-        },
-        {
           "file": "test_geomean.test",
           "sql": "SELECT geomean(x) FROM numbers"
         },
@@ -1195,222 +415,6 @@
         {
           "file": "test_hugeint_functions.test",
           "sql": "select sign(1::HUGEINT), sign('-1329227995784915872903807060280344576'::HUGEINT), sign(0::HUGEINT)"
-        },
-        {
-          "file": "test_hugeint_functions.test",
-          "sql": "select floor(1::HUGEINT), floor('-1329227995784915872903807060280344576'::HUGEINT), floor(0::HUGEINT)"
-        },
-        {
-          "file": "test_hugeint_functions.test",
-          "sql": "select ceil(1::HUGEINT), ceil('-1329227995784915872903807060280344576'::HUGEINT), ceil(0::HUGEINT)"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('CRATE', 'TRACE')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('DwAyNE', 'DuANE')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('0', '0')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('00', '00')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('0', '00')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('00000000000000000000000000000000000000000000000000000000000000000', '00000000000000000000000000000000000000000000000000000000000000000')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('0000000000000000000000000000000000000000000000000000000000000000', '00000000000000000000000000000000000000000000000000000000000000000')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('000000000000000000000000000000000000000000000000000000000000000', '00000000000000000000000000000000000000000000000000000000000000000')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('10000000000000000000000000000000000000000000000000000000000000020', '00000000000000000000000000000000000000000000000000000000000000000')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('0000000000000000000000000000000000000000000000000000000000000000000000000000001', '00000000000000100000000000000000000000010000000000000000000000000')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000', '00000000000000000000000000000000000000000000000000000000000000000')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity(null, null)"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('foo', null)"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity(null, 'foo')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('', '')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('foo', 'foo')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('foo', 'foo ')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('foo', 'foo  ')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('foo', ' foo ')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('foo', '  foo')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('', 'a')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('aaapppp', '')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('frog', 'fog')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('fly', 'ant')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('elephant', 'hippo')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('hippo', 'elephant')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('hippo', 'zzzzzzzz')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('hello', 'hallo')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('ABC Corporation', 'ABC Corp')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('D N H Enterprises Inc', 'D &amp; H Enterprises, Inc.')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('My Gym Children''s Fitness Center', 'My Gym. Childrens Fitness')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('PENNSYLVANIA', 'PENNCISYLVNIA')"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('CRATE', 'TRACE', 0.6)"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('CRATE', 'TRACE', 0.8)"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('000000000000000000000000000000000000000000000000000000000000000', '00000000000000000000000000000000000000000000000000000000000000000', 0.9)"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select jaro_winkler_similarity('000000000000000000000000000000000000000000000000000000000000000', '00000000000000000000000000000000000000000000000000000000000000000', 0.995)"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select avg(jaro_winkler_similarity('00000000', s)) from test;"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "select avg(jaro_winkler_similarity(s, '00000000')) from test;"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "SELECT jaro_similarity(a, b), jaro_similarity(a, b, cutoff) FROM (VALUES ('CRATE', 'TRACE', 0.6), ('fly', 'ant', 0.8)) strings(a, b, cutoff);"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "SELECT jaro_similarity('CRATE', other, cutoff) FROM (VALUES ('TRACE', 0.6), ('TRACE', 0.8)) strings(other, cutoff);"
-        },
-        {
-          "file": "test_jaro_winkler.test",
-          "sql": "SELECT jaro_similarity(NULL, other) FROM (VALUES ('duck'), ('db')) strings(other);"
-        },
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "SELECT isnan(fsum(v)), isnan(favg(v)) FROM (VALUES ('inf'::DOUBLE), ('-inf'::DOUBLE)) t(v);"
-        },
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "SELECT isnan(fsum(v)), isnan(favg(v)) FROM (VALUES (1.0::DOUBLE), ('nan'::DOUBLE)) t(v);"
-        },
-        {
-          "file": "test_left.test",
-          "sql": "SELECT LEFT('abcd', 0), LEFT('abc', 1), LEFT('abc', 2), LEFT('abc', 3), LEFT('abc', 4)"
-        },
-        {
-          "file": "test_left.test",
-          "sql": "SELECT LEFT('🦆ab', 0), LEFT('🦆ab', 1), LEFT('🦆ab', 2), LEFT('🦆ab', 3), LEFT('🦆ab', 4)"
-        },
-        {
-          "file": "test_left.test",
-          "sql": "SELECT LEFT('abcd', 0), LEFT('abc', -1), LEFT('abc', -2), LEFT('abc', -3), LEFT('abc', -4)"
-        },
-        {
-          "file": "test_left.test",
-          "sql": "SELECT LEFT('🦆ab', 0), LEFT('🦆ab', -1), LEFT('🦆ab', -2), LEFT('🦆ab', -3), LEFT('🦆ab', -4)"
-        },
-        {
-          "file": "test_left.test",
-          "sql": "SELECT LEFT(NULL, 0), LEFT('abc', NULL), LEFT(NULL, NULL)"
-        },
-        {
-          "file": "test_left.test",
-          "sql": "SELECT LEFT(NULL, 0), LEFT('🦆ab', NULL), LEFT(NULL, NULL)"
-        },
-        {
-          "file": "test_left.test",
-          "sql": "SELECT LEFT(a, b) FROM strings"
-        },
-        {
-          "file": "test_left.test",
-          "sql": "SELECT LEFT(a, b) FROM strings"
-        },
-        {
-          "file": "test_left.test",
-          "sql": "SELECT LEFT(a, b) FROM strings"
         },
         {
           "file": "test_like_many_wildcards.test",
@@ -1435,86 +439,6 @@
         {
           "file": "test_like_many_wildcards.test",
           "sql": "SELECT like_escape('x%y%z', '%\\%%\\%%\\%%', '\\');"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter()"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter('bla','bla')"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(NULL,1)"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(1,NULL)"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(99, 1)"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(99.0::DOUBLE, 1.0::DOUBLE) < 99"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(99.0::DOUBLE, 99.0::DOUBLE) = 99"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(99.0::DOUBLE, 100.0::DOUBLE) > 99"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(nextafter(99.0::DOUBLE, 100.0::DOUBLE),0::DOUBLE)  = 99"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(99.0::FLOAT, 1.0::FLOAT) < 99"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(99.0::FLOAT, 100.0::FLOAT) > 99"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(nextafter(99.0::FLOAT, 100.0::FLOAT),0::FLOAT)  = 99"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(a, 0::FLOAT) from test"
-        },
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(a, b) from test_twoc"
-        },
-        {
-          "file": "test_pow.test",
-          "sql": "select pow(a, 0) from powerme"
-        },
-        {
-          "file": "test_pow.test",
-          "sql": "select pow(b, -2) from powerme"
-        },
-        {
-          "file": "test_pow.test",
-          "sql": "select pow(a, b) from powerme"
-        },
-        {
-          "file": "test_pow.test",
-          "sql": "select pow(b, a) from powerme"
-        },
-        {
-          "file": "test_pow.test",
-          "sql": "select power(b, a) from powerme"
-        },
-        {
-          "file": "test_pow.test",
-          "sql": "SELECT power(0.0::float8, -2.0::float8);"
         },
         {
           "file": "test_repeat.test",
@@ -1549,148 +473,8 @@
           "sql": "SELECT SWITCH(2, MAP {1: 'a', 2: 'b'}, 'c');"
         },
         {
-          "file": "test_reverse.test",
-          "sql": "select REVERSE(''), REVERSE('Hello'), REVERSE('MotörHead'), REVERSE(NULL)"
-        },
-        {
-          "file": "test_reverse.test",
-          "sql": "select REVERSE(a) FROM strings"
-        },
-        {
-          "file": "test_reverse.test",
-          "sql": "select REVERSE(b) FROM strings"
-        },
-        {
-          "file": "test_reverse.test",
-          "sql": "select REVERSE(a) FROM strings WHERE b IS NOT NULL"
-        },
-        {
-          "file": "test_reverse.test",
-          "sql": "select REVERSE()"
-        },
-        {
-          "file": "test_reverse.test",
-          "sql": "select REVERSE(1, 2)"
-        },
-        {
-          "file": "test_reverse.test",
-          "sql": "select REVERSE('hello', 'world')"
-        },
-        {
-          "file": "test_sleep.test",
-          "sql": "SELECT sleep_ms(1)"
-        },
-        {
-          "file": "test_sleep.test",
-          "sql": "SELECT sleep_ms(0)"
-        },
-        {
-          "file": "test_sleep.test",
-          "sql": "SELECT sleep_ms(NULL)"
-        },
-        {
-          "file": "test_sleep.test",
-          "sql": "SELECT 1, sleep_ms(1), 2"
-        },
-        {
-          "file": "test_sleep.test",
-          "sql": "SELECT sleep_ms(1)"
-        },
-        {
-          "file": "test_sleep.test",
-          "sql": "SELECT 42 WHERE sleep_ms(1) IS NULL"
-        },
-        {
-          "file": "test_sleep.test",
-          "sql": "SELECT sleep_ms(1) FROM range(3)"
-        },
-        {
-          "file": "test_sleep.test",
-          "sql": "SELECT sleep_ms(1 + 1)"
-        },
-        {
-          "file": "test_sleep.test",
-          "sql": "SELECT sleep_ms(-10)"
-        },
-        {
-          "file": "test_sleep.test",
-          "sql": "SELECT id, sleep_ms(1) FROM test_sleep_table ORDER BY id"
-        },
-        {
-          "file": "test_sleep.test",
-          "sql": "SELECT id, sleep_ms(1) FROM test_sleep_table WHERE id < 3 ORDER BY id"
-        },
-        {
-          "file": "test_sleep.test",
-          "sql": "SELECT sleep_ms(sleep_ms(1))"
-        },
-        {
           "file": "test_split_empty_string.test",
           "sql": "SELECT count(*) FROM (SELECT regexp_split_to_table('', ''));"
-        },
-        {
-          "file": "test_starts_with_function.test",
-          "sql": "SELECT STARTS_WITH('hello world', 'h'),        STARTS_WITH('hello world', 'he'),        STARTS_WITH('hello world', 'hel'),        STARTS_WITH('hello world', 'hell'),        STARTS_WITH('hello world', 'hello'),        STARTS_WITH('hello world', 'hello '),        STARTS_WITH('hello world', 'hello w'),        STARTS_WITH('hello world', 'hello wo'),        STARTS_WITH('hello world', 'hello wor'),        STARTS_WITH('hello world', 'hello worl')"
-        },
-        {
-          "file": "test_starts_with_function.test",
-          "sql": "SELECT STARTS_WITH('hello world', 'a'),        STARTS_WITH('hello world', 'ha'),        STARTS_WITH('hello world', 'hea'),        STARTS_WITH('hello world', 'hela'),        STARTS_WITH('hello world', 'hella'),        STARTS_WITH('hello world', 'helloa'),        STARTS_WITH('hello world', 'hello a'),        STARTS_WITH('hello world', 'hello wa'),        STARTS_WITH('hello world', 'hello woa'),        STARTS_WITH('hello world', 'hello wora')"
-        },
-        {
-          "file": "test_starts_with_function.test",
-          "sql": "select starts_with('hello', ''), starts_with('', ''), starts_with(NULL, '')"
-        },
-        {
-          "file": "test_starts_with_function.test",
-          "sql": "SELECT starts_with(s,'h') FROM strings"
-        },
-        {
-          "file": "test_starts_with_function.test",
-          "sql": "SELECT starts_with(s,'he') FROM strings"
-        },
-        {
-          "file": "test_starts_with_function.test",
-          "sql": "SELECT starts_with(s,'he-man') FROM strings"
-        },
-        {
-          "file": "test_starts_with_function.test",
-          "sql": "SELECT starts_with(NULL,'h') FROM strings"
-        },
-        {
-          "file": "test_starts_with_function.test",
-          "sql": "SELECT starts_with(s,NULL) FROM strings"
-        },
-        {
-          "file": "test_starts_with_function.test",
-          "sql": "SELECT starts_with(NULL,NULL) FROM strings"
-        },
-        {
-          "file": "test_starts_with_function.test",
-          "sql": "SELECT starts_with(s,'') FROM strings"
-        },
-        {
-          "file": "test_starts_with_function_utf8.test",
-          "sql": "SELECT starts_with(s,'á') FROM strings"
-        },
-        {
-          "file": "test_starts_with_function_utf8.test",
-          "sql": "SELECT starts_with(s,'olá mundo') FROM strings"
-        },
-        {
-          "file": "test_starts_with_function_utf8.test",
-          "sql": "SELECT starts_with(s,'你好世界') FROM strings"
-        },
-        {
-          "file": "test_starts_with_function_utf8.test",
-          "sql": "SELECT starts_with(s,'two ñ thr') FROM strings"
-        },
-        {
-          "file": "test_starts_with_function_utf8.test",
-          "sql": "SELECT starts_with(s,'ñ') FROM strings"
-        },
-        {
-          "file": "test_starts_with_function_utf8.test",
-          "sql": "SELECT starts_with(s,'₡ four 🦆 e') FROM strings"
         },
         {
           "file": "test_stddev.test",
@@ -1715,286 +499,6 @@
         {
           "file": "test_stddev.test",
           "sql": "select stddev(a) from (values (-1.0/0.0), (2.0)) tbl(a)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(54::TINYINT)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(-27::TINYINT)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(b::TINYINT) from truncme"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(54::SMALLINT)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(-27::SMALLINT)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(b::SMALLINT) from truncme"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(54::INTEGER)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(-27::INTEGER)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(b::INTEGER) from truncme"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(54::BIGINT)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(-27::BIGINT)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(b::BIGINT) from truncme"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(54::HUGEINT)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(-27::HUGEINT)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(b::HUGEINT) from truncme"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(15::UTINYINT)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(c::UTINYINT) from truncme"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(15::USMALLINT)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(c::USMALLINT) from truncme"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(15::UINTEGER)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(c::UINTEGER) from truncme"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(15::UBIGINT)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(c::UBIGINT) from truncme"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(15::UHUGEINT)"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc(c::UHUGEINT) from truncme"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc('NAN'::DOUBLE), trunc('infinity'::DOUBLE), trunc('-infinity'::DOUBLE);"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc('NAN'::FLOAT), trunc('infinity'::FLOAT), trunc('-infinity'::FLOAT);"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(54::TINYINT, 2), trunc(54::TINYINT, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(-27::TINYINT, 2), trunc(-27::TINYINT, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(b::TINYINT, 2), trunc(b::TINYINT, -1) from truncme"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(54::SMALLINT, 2), trunc(54::SMALLINT, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(-27::SMALLINT, 2), trunc(-27::SMALLINT, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(b::SMALLINT, 2), trunc(b::SMALLINT, -1) from truncme"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(54::INTEGER, 2), trunc(54::INTEGER, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(-27::INTEGER, 2), trunc(-27::INTEGER, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(b::INTEGER, 2), trunc(b::INTEGER, -1) from truncme"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(54::BIGINT, 2), trunc(54::BIGINT, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(-27::BIGINT, 2), trunc(-27::BIGINT, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(b::BIGINT, 2), trunc(b::BIGINT, -1) from truncme"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(54::HUGEINT, 2), trunc(54::HUGEINT, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(-27::HUGEINT, 2), trunc(-27::HUGEINT, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(b::HUGEINT, 2), trunc(b::HUGEINT, -1) from truncme"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(15::UTINYINT, 2), trunc(15::UTINYINT, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(c::UTINYINT, 2), trunc(c::UTINYINT, -1) from truncme"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(15::USMALLINT, 2), trunc(15::USMALLINT, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(c::USMALLINT, 2), trunc(c::USMALLINT, -1) from truncme"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(15::UINTEGER, 2), trunc(15::UINTEGER, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(c::UINTEGER, 2), trunc(c::UINTEGER, -1) from truncme"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(15::UBIGINT, 2), trunc(15::UBIGINT, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(c::UBIGINT, 2), trunc(c::UBIGINT, -1) from truncme"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(15::UHUGEINT, 2), trunc(15::UHUGEINT, -1)"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select trunc(c::UHUGEINT, 2), trunc(c::UHUGEINT, -1) from truncme"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select  trunc('NAN'::DOUBLE, 2),  trunc('infinity'::DOUBLE, 2),  trunc('-infinity'::DOUBLE, 2) ;"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select  trunc('NAN'::DOUBLE, 0),  trunc('infinity'::DOUBLE, 0),  trunc('-infinity'::DOUBLE, 0) ;"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select  trunc('NAN'::DOUBLE, -1),  trunc('infinity'::DOUBLE, -1),  trunc('-infinity'::DOUBLE, -1) ;"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select  trunc('NAN'::FLOAT, 2),  trunc('infinity'::FLOAT, 2),  trunc('-infinity'::FLOAT, 2) ;"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select  trunc('NAN'::FLOAT, 0),  trunc('infinity'::FLOAT, 0),  trunc('-infinity'::FLOAT, 0) ;"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select  trunc('NAN'::FLOAT, -1),  trunc('infinity'::FLOAT, -1),  trunc('-infinity'::FLOAT, -1) ;"
-        },
-        {
-          "file": "test_unicode.test",
-          "sql": "select UNICODE(NULL), UNICODE(''), UNICODE('$'), UNICODE('¢'), UNICODE('€'), UNICODE('𐍈')"
-        },
-        {
-          "file": "test_unicode.test",
-          "sql": "select UNICODE(a) FROM strings"
-        },
-        {
-          "file": "test_unicode.test",
-          "sql": "select UNICODE(b) FROM strings"
-        },
-        {
-          "file": "test_unicode.test",
-          "sql": "select UNICODE(a) FROM strings WHERE b IS NOT NULL"
-        },
-        {
-          "file": "test_unicode.test",
-          "sql": "select UNICODE()"
-        },
-        {
-          "file": "test_unicode.test",
-          "sql": "select UNICODE(1, 2)"
-        },
-        {
-          "file": "test_url_encode.test",
-          "sql": "SELECT url_encode(''), url_decode('')"
-        },
-        {
-          "file": "test_url_encode.test",
-          "sql": "SELECT url_encode(NULL), url_decode(NULL)"
-        },
-        {
-          "file": "test_url_encode.test",
-          "sql": "SELECT url_decode(url_encode('http://www.google.com/this is a long url'))"
-        },
-        {
-          "file": "test_url_encode.test",
-          "sql": "SELECT COUNT(*) from range(1000) t(n) WHERE url_decode(url_encode(chr(n::INT))) = chr(n::INT)"
-        },
-        {
-          "file": "test_url_encode.test",
-          "sql": "SELECT url_decode('%'), url_decode('%5'), url_decode('%X'), url_decode('%%')"
-        },
-        {
-          "file": "test_url_encode.test",
-          "sql": "select url_decode('%FF%FF%FF');"
         }
       ]
     },
@@ -2192,6 +696,179 @@
       ]
     },
     {
+      "feature": "scalar function: jaro similarity",
+      "casesUnlocked": 41,
+      "files": [
+        "test_jaro_winkler.test"
+      ],
+      "cases": [
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('CRATE', 'TRACE')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('DwAyNE', 'DuANE')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('0', '0')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('00', '00')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('0', '00')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('00000000000000000000000000000000000000000000000000000000000000000', '00000000000000000000000000000000000000000000000000000000000000000')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('0000000000000000000000000000000000000000000000000000000000000000', '00000000000000000000000000000000000000000000000000000000000000000')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('000000000000000000000000000000000000000000000000000000000000000', '00000000000000000000000000000000000000000000000000000000000000000')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('10000000000000000000000000000000000000000000000000000000000000020', '00000000000000000000000000000000000000000000000000000000000000000')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('0000000000000000000000000000000000000000000000000000000000000000000000000000001', '00000000000000100000000000000000000000010000000000000000000000000')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000', '00000000000000000000000000000000000000000000000000000000000000000')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity(null, null)"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('foo', null)"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity(null, 'foo')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('', '')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('foo', 'foo')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('foo', 'foo ')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('foo', 'foo  ')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('foo', ' foo ')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('foo', '  foo')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('', 'a')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('aaapppp', '')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('frog', 'fog')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('fly', 'ant')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('elephant', 'hippo')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('hippo', 'elephant')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('hippo', 'zzzzzzzz')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('hello', 'hallo')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('ABC Corporation', 'ABC Corp')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('D N H Enterprises Inc', 'D &amp; H Enterprises, Inc.')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('My Gym Children''s Fitness Center', 'My Gym. Childrens Fitness')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('PENNSYLVANIA', 'PENNCISYLVNIA')"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('CRATE', 'TRACE', 0.6)"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('CRATE', 'TRACE', 0.8)"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('000000000000000000000000000000000000000000000000000000000000000', '00000000000000000000000000000000000000000000000000000000000000000', 0.9)"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select jaro_winkler_similarity('000000000000000000000000000000000000000000000000000000000000000', '00000000000000000000000000000000000000000000000000000000000000000', 0.995)"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select avg(jaro_winkler_similarity('00000000', s)) from test;"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "select avg(jaro_winkler_similarity(s, '00000000')) from test;"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "SELECT jaro_similarity(a, b), jaro_similarity(a, b, cutoff) FROM (VALUES ('CRATE', 'TRACE', 0.6), ('fly', 'ant', 0.8)) strings(a, b, cutoff);"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "SELECT jaro_similarity('CRATE', other, cutoff) FROM (VALUES ('TRACE', 0.6), ('TRACE', 0.8)) strings(other, cutoff);"
+        },
+        {
+          "file": "test_jaro_winkler.test",
+          "sql": "SELECT jaro_similarity(NULL, other) FROM (VALUES ('duck'), ('db')) strings(other);"
+        }
+      ]
+    },
+    {
       "feature": "table function in FROM: test_all_types()",
       "casesUnlocked": 41,
       "files": [
@@ -2369,10 +1046,11 @@
     },
     {
       "feature": "parse: expected )",
-      "casesUnlocked": 38,
+      "casesUnlocked": 39,
       "files": [
         "avg_interval_large_count.test",
         "hash_comparison_keys.test",
+        "list_resize.test",
         "list_sort_typed_null.test",
         "lttb.test",
         "regex_replace.test",
@@ -2405,6 +1083,10 @@
         {
           "file": "hash_comparison_keys.test",
           "sql": "CREATE TABLE nested AS SELECT * FROM (VALUES  (1, [1::TINYINT::VARIANT, NULL], {'a': 1::TINYINT::VARIANT, 'b': [2::SMALLINT::VARIANT]}, (1::TINYINT::VARIANT, 'x')),  (2, [1.00::DECIMAL(5,2)::VARIANT, NULL], {'a': 1::BIGINT::VARIANT, 'b': [2.0::DECIMAL(3,1)::VARIANT]}, (1::BIGNUM::VARIANT, 'x')),  (3, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (4, [], {'a': NULL, 'b': []}, (NULL, NULL)),  (5, NULL, NULL, NULL),  (6, NULL, NULL, NULL) ) t(id, l, s, r);"
+        },
+        {
+          "file": "list_resize.test",
+          "sql": "select list_resize(list_filter([1, 2, 3, 4, 5, 6], lambda x: x > 1), 4);"
         },
         {
           "file": "list_sort_typed_null.test",
@@ -2799,6 +1481,120 @@
         {
           "file": "test_resolve_types.test",
           "sql": "SELECT round(99999999999999999999999999999999999999::DECIMAL(38,0), -1);"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: list distance/cosine",
+      "casesUnlocked": 26,
+      "files": [
+        "list_cosine_similarity.test",
+        "list_distance.test"
+      ],
+      "cases": [
+        {
+          "file": "list_cosine_similarity.test",
+          "sql": "SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);"
+        },
+        {
+          "file": "list_cosine_similarity.test",
+          "sql": "SELECT list_cosine_similarity(l, [1, 2, 3]) FROM lists;"
+        },
+        {
+          "file": "list_cosine_similarity.test",
+          "sql": "SELECT list_cosine_similarity([1, NULL, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);"
+        },
+        {
+          "file": "list_cosine_similarity.test",
+          "sql": "SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, NULL, 3]::FLOAT[]);"
+        },
+        {
+          "file": "list_cosine_similarity.test",
+          "sql": "SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3, 4]::FLOAT[]);"
+        },
+        {
+          "file": "list_cosine_similarity.test",
+          "sql": "SELECT list_cosine_similarity([], []);"
+        },
+        {
+          "file": "list_cosine_similarity.test",
+          "sql": "SELECT list_cosine_distance([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]) = 1 - list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);"
+        },
+        {
+          "file": "list_cosine_similarity.test",
+          "sql": "SELECT list_cosine_similarity([1, 2, 3]::DOUBLE[], [1, 2, 3]::DOUBLE[]);"
+        },
+        {
+          "file": "list_cosine_similarity.test",
+          "sql": "SELECT list_cosine_similarity(l, [1, 2, 3]) FROM lists;"
+        },
+        {
+          "file": "list_cosine_similarity.test",
+          "sql": "SELECT list_cosine_similarity([1, NULL, 3]::DOUBLE[], [1, 2, 3]::DOUBLE[]);"
+        },
+        {
+          "file": "list_cosine_similarity.test",
+          "sql": "SELECT list_cosine_similarity([1, 2, 3]::DOUBLE[], [1, NULL, 3]::DOUBLE[]);"
+        },
+        {
+          "file": "list_cosine_similarity.test",
+          "sql": "SELECT list_cosine_similarity([1, 2, 3]::DOUBLE[], [1, 2, 3, 4]::DOUBLE[]);"
+        },
+        {
+          "file": "list_cosine_similarity.test",
+          "sql": "SELECT list_cosine_similarity([], []);"
+        },
+        {
+          "file": "list_cosine_similarity.test",
+          "sql": "SELECT list_cosine_distance([1, 2, 3]::DOUBLE[], [1, 2, 3]::DOUBLE[]) = 1 - list_cosine_similarity([1, 2, 3]::DOUBLE[], [1, 2, 3]::DOUBLE[]);"
+        },
+        {
+          "file": "list_distance.test",
+          "sql": "SELECT list_distance([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);"
+        },
+        {
+          "file": "list_distance.test",
+          "sql": "SELECT list_distance(l, [1, 2, 3]) FROM lists;"
+        },
+        {
+          "file": "list_distance.test",
+          "sql": "SELECT list_distance([1, NULL, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);"
+        },
+        {
+          "file": "list_distance.test",
+          "sql": "SELECT list_distance([1, 2, 3]::FLOAT[], [1, NULL, 3]::FLOAT[]);"
+        },
+        {
+          "file": "list_distance.test",
+          "sql": "SELECT list_distance([1, 2, 3]::FLOAT[], [1, 2, 3, 4]::FLOAT[]);"
+        },
+        {
+          "file": "list_distance.test",
+          "sql": "SELECT list_distance([], []);"
+        },
+        {
+          "file": "list_distance.test",
+          "sql": "SELECT list_distance([1, 2, 3]::DOUBLE[], [1, 2, 3]::DOUBLE[]);"
+        },
+        {
+          "file": "list_distance.test",
+          "sql": "SELECT list_distance(l, [1, 2, 3]) FROM lists;"
+        },
+        {
+          "file": "list_distance.test",
+          "sql": "SELECT list_distance([1, NULL, 3]::DOUBLE[], [1, 2, 3]::DOUBLE[]);"
+        },
+        {
+          "file": "list_distance.test",
+          "sql": "SELECT list_distance([1, 2, 3]::DOUBLE[], [1, NULL, 3]::DOUBLE[]);"
+        },
+        {
+          "file": "list_distance.test",
+          "sql": "SELECT list_distance([1, 2, 3]::DOUBLE[], [1, 2, 3, 4]::DOUBLE[]);"
+        },
+        {
+          "file": "list_distance.test",
+          "sql": "SELECT list_distance([], []);"
         }
       ]
     },
@@ -4439,6 +3235,48 @@
       ]
     },
     {
+      "feature": "scalar function: trunc over a floating value",
+      "casesUnlocked": 8,
+      "files": [
+        "test_trunc.test",
+        "test_trunc_precision.test"
+      ],
+      "cases": [
+        {
+          "file": "test_trunc.test",
+          "sql": "select trunc('NAN'::DOUBLE), trunc('infinity'::DOUBLE), trunc('-infinity'::DOUBLE);"
+        },
+        {
+          "file": "test_trunc.test",
+          "sql": "select trunc('NAN'::FLOAT), trunc('infinity'::FLOAT), trunc('-infinity'::FLOAT);"
+        },
+        {
+          "file": "test_trunc_precision.test",
+          "sql": "select  trunc('NAN'::DOUBLE, 2),  trunc('infinity'::DOUBLE, 2),  trunc('-infinity'::DOUBLE, 2) ;"
+        },
+        {
+          "file": "test_trunc_precision.test",
+          "sql": "select  trunc('NAN'::DOUBLE, 0),  trunc('infinity'::DOUBLE, 0),  trunc('-infinity'::DOUBLE, 0) ;"
+        },
+        {
+          "file": "test_trunc_precision.test",
+          "sql": "select  trunc('NAN'::DOUBLE, -1),  trunc('infinity'::DOUBLE, -1),  trunc('-infinity'::DOUBLE, -1) ;"
+        },
+        {
+          "file": "test_trunc_precision.test",
+          "sql": "select  trunc('NAN'::FLOAT, 2),  trunc('infinity'::FLOAT, 2),  trunc('-infinity'::FLOAT, 2) ;"
+        },
+        {
+          "file": "test_trunc_precision.test",
+          "sql": "select  trunc('NAN'::FLOAT, 0),  trunc('infinity'::FLOAT, 0),  trunc('-infinity'::FLOAT, 0) ;"
+        },
+        {
+          "file": "test_trunc_precision.test",
+          "sql": "select  trunc('NAN'::FLOAT, -1),  trunc('infinity'::FLOAT, -1),  trunc('-infinity'::FLOAT, -1) ;"
+        }
+      ]
+    },
+    {
       "feature": "type: BIT",
       "casesUnlocked": 8,
       "files": [
@@ -4637,6 +3475,39 @@
       ]
     },
     {
+      "feature": "`||` over BLOB",
+      "casesUnlocked": 6,
+      "files": [
+        "null_constant_return_type.test"
+      ],
+      "cases": [
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT typeof(NULL::BLOB || 'z'::BLOB), typeof('z'::BLOB || NULL::BLOB), typeof(NULL::BLOB || NULL::BLOB)"
+        },
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT typeof(NULL::BLOB || 'z'), typeof('z'::BLOB || 'z')"
+        },
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT NULL::VARCHAR || 'z', [1] || NULL::INT[], NULL::BLOB || 'z'::BLOB, list_extract(NULL::INT[], 1)"
+        },
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT typeof(struct_pack(a := NULL::VARCHAR || 'z')), typeof([NULL::VARCHAR || 'z']), typeof(coalesce(NULL::BLOB || 'z'::BLOB, 'q'::BLOB))"
+        },
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "SELECT typeof(repeat(NULL::BLOB || 'z'::BLOB, 2)), typeof(length(NULL::VARCHAR || 'z')), typeof(list_extract([NULL::INT[] || [1]], 1))"
+        },
+        {
+          "file": "null_constant_return_type.test",
+          "sql": "CREATE TABLE tbl AS SELECT NULL::VARCHAR || 'z' AS s, NULL::INT[] || [1] AS l, NULL::BLOB || 'z'::BLOB AS b"
+        }
+      ]
+    },
+    {
       "feature": "AVG over TIMESTAMP",
       "casesUnlocked": 6,
       "files": [
@@ -4823,6 +3694,35 @@
         {
           "file": "test_interval_comparison.test",
           "sql": "SELECT INTERVAL '1' YEAR = INTERVAL '12' MONTH"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: nextafter over two integers",
+      "casesUnlocked": 5,
+      "files": [
+        "test_nextafter.test"
+      ],
+      "cases": [
+        {
+          "file": "test_nextafter.test",
+          "sql": "select nextafter(99, 1)"
+        },
+        {
+          "file": "test_nextafter.test",
+          "sql": "select nextafter(99.0::DOUBLE, 1.0::DOUBLE) < 99"
+        },
+        {
+          "file": "test_nextafter.test",
+          "sql": "select nextafter(99.0::DOUBLE, 99.0::DOUBLE) = 99"
+        },
+        {
+          "file": "test_nextafter.test",
+          "sql": "select nextafter(99.0::DOUBLE, 100.0::DOUBLE) > 99"
+        },
+        {
+          "file": "test_nextafter.test",
+          "sql": "select nextafter(nextafter(99.0::DOUBLE, 100.0::DOUBLE),0::DOUBLE)  = 99"
         }
       ]
     },
@@ -5134,23 +4034,6 @@
       ]
     },
     {
-      "feature": "`||` over BLOB",
-      "casesUnlocked": 2,
-      "files": [
-        "null_constant_return_type.test"
-      ],
-      "cases": [
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(NULL::BLOB || 'z'::BLOB), typeof('z'::BLOB || NULL::BLOB), typeof(NULL::BLOB || NULL::BLOB)"
-        },
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(NULL::BLOB || 'z'), typeof('z'::BLOB || 'z')"
-        }
-      ]
-    },
-    {
       "feature": "array_length of a list dimension other than 1",
       "casesUnlocked": 2,
       "files": [
@@ -5289,6 +4172,23 @@
         {
           "file": "test_group_by_skip_lookups.test",
           "sql": "SELECT count(*), sum(group_count) FROM (  SELECT CASE WHEN i < 1100000 THEN i ELSE i - 100000 END::HUGEINT AS group_key, count(*) AS group_count  FROM range(1200000) t(i)  GROUP BY group_key );"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: ceil/floor over a 128-bit integer",
+      "casesUnlocked": 2,
+      "files": [
+        "test_hugeint_functions.test"
+      ],
+      "cases": [
+        {
+          "file": "test_hugeint_functions.test",
+          "sql": "select floor(1::HUGEINT), floor('-1329227995784915872903807060280344576'::HUGEINT), floor(0::HUGEINT)"
+        },
+        {
+          "file": "test_hugeint_functions.test",
+          "sql": "select ceil(1::HUGEINT), ceil('-1329227995784915872903807060280344576'::HUGEINT), ceil(0::HUGEINT)"
         }
       ]
     },
