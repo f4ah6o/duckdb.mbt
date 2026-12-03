@@ -371,6 +371,7 @@ pub(all) struct Database {
   mut macros : Array[Macro]
   mut expanding_views : Array[String]
 }
+pub fn Database::append_chunk(Self, String, Array[String], Chunk) -> Result[Int32, String]
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::find_sequence(Self, String) -> Sequence?
