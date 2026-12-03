@@ -125,6 +125,27 @@ def apply_platform_require(steps):
     return steps
 
 
+DIRECTIVE_WORDS = {
+    "statement",
+    "query",
+    "loop",
+    "concurrentloop",
+    "foreach",
+    "concurrentforeach",
+    "endloop",
+    "require",
+    "skipif",
+    "onlyif",
+    "mode",
+    "halt",
+    "restart",
+}
+
+
+def starts_directive(stripped):
+    """Whether a non-empty line opens a new directive rather than continuing a statement."""
+    return stripped.split(maxsplit=1)[0] in DIRECTIVE_WORDS
+
 def parse_loop_directive(stripped):
     """Parse a `loop`/`foreach` line into iterations, or explain why it cannot be expanded.
 
@@ -313,11 +334,20 @@ def parse_file(path):
             types = stripped.split(maxsplit=1)[1].strip()
             sql_lines = []
             i += 1
-            while i < len(lines) and lines[i].strip() != "----":
+            # A query's SQL ends at `----`, but a LABELLED query may deliberately omit it
+            # (hash_func.test's `query I nosort map_hashes`): there is then no expected
+            # result to compare. Stop at a blank line or the next directive so the following
+            # statements are not swallowed into this SQL, and record the query as a skip
+            # rather than executing it against an empty expectation.
+            while i < len(lines):
+                current = lines[i].strip()
+                if current == "----" or current == "" or starts_directive(current):
+                    break
                 sql_lines.append(lines[i].rstrip())
                 i += 1
             expected = []
-            if i < len(lines) and lines[i].strip() == "----":
+            has_expectation = i < len(lines) and lines[i].strip() == "----"
+            if has_expectation:
                 i += 1
                 while i < len(lines):
                     # Keep the row verbatim: a trailing space is part of the value, not padding.
@@ -331,6 +361,9 @@ def parse_file(path):
                         break
                     expected.append(row)
                     i += 1
+            if not has_expectation or not sql_lines:
+                add({"kind": "skip", "reason": "query without expected result"})
+                continue
             add({"kind": "query", "sql": join_sql_lines(sql_lines), "types": types, "expected": expected})
             continue
         first = stripped.split(maxsplit=1)[0]

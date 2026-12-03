@@ -372,7 +372,7 @@
       "name": "hash_func.test",
       "upstream": "test/sql/function/generic/hash_func.test",
       "sha256": "01afe27fe34828d7d42a993cc7fcd7a48be21004358b89126814871f47deb74b",
-      "steps": 28,
+      "steps": 33,
       "queries": 10
     },
     {

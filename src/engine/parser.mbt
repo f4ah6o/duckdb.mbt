@@ -432,6 +432,7 @@ fn values_as_select(p : Parser) -> SelectStmt {
     items: [Star],
     from: Some(ValuesRef(rows~, as_name=None, column_names=[])),
     where_: None,
+    having: None,
     order_by: [],
     order_by_all: None,
     group_by: [],
@@ -549,6 +550,7 @@ fn empty_select() -> SelectStmt {
     items: [],
     from: None,
     where_: None,
+    having: None,
     order_by: [],
     order_by_all: None,
     group_by: [],
@@ -692,6 +694,7 @@ fn parse_select(p : Parser) -> SelectStmt {
     items: body.items,
     from: body.from,
     where_: body.where_,
+    having: body.having,
     order_by,
     order_by_all,
     group_by: body.group_by,
@@ -736,6 +739,7 @@ fn parse_intersect_chain(p : Parser) -> SelectStmt {
       items: first.items,
       from: first.from,
       where_: first.where_,
+      having: first.having,
       order_by: [],
       order_by_all: None,
       group_by: first.group_by,
@@ -767,21 +771,16 @@ fn parse_select_core(p : Parser) -> SelectStmt {
   let from = if p.eat_keyword("from") { Some(parse_from(p)) } else { None }
   let where_ = if p.eat_keyword("where") { Some(parse_expr(p)) } else { None }
   let (group_by, group_by_all) = parse_group_by(p)
-  // HAVING filters the grouped rows and needs the aggregate stage to expose them; this engine's
-  // projection stage is where the groups are formed, so there is no place to apply it yet.
-  if p.at_keyword("having") {
-    p.fail(
-      EngineError::NotSupported(
-        feature="HAVING",
-        detail="HAVING filters after the aggregate stage; the planner has no stage between grouping and projection to apply it",
-      ),
-    )
-  }
+  // HAVING filters the grouped rows. It is parsed here, after GROUP BY and before ORDER BY,
+  // and its scope is the grouped relation; the planner applies it above the aggregate and
+  // `GROUP BY ALL` adds the columns it names to the inferred grouping set.
+  let having = if p.eat_keyword("having") { Some(parse_expr(p)) } else { None }
   {
     distinct,
     items,
     from,
     where_,
+    having,
     order_by: [],
     order_by_all: None,
     group_by,
@@ -1409,6 +1408,19 @@ fn parse_create_table(p : Parser) -> Statement {
       }
     }
     let t = parse_type(p)
+    // `VARCHAR COLLATE NOCASE` in a column definition makes the collation a property of the
+    // stored type: it changes every later comparison, grouping and ordering of that column.
+    // This engine's catalog stores a type, not a collation, so the clause is refused BY NAME
+    // rather than dropped; dropping it would silently answer the binary-collation query.
+    if p.at_keyword("collate") {
+      p.fail(
+        EngineError::NotSupported(
+          feature="COLLATE in a column definition",
+          detail="a column collation is part of the stored type and changes which values compare equal; this engine's catalog stores a type, not a collation",
+        ),
+      )
+      break
+    }
     columns.push((column_name, t))
     if !p.eat_kind(Comma) {
       break
@@ -2617,17 +2629,28 @@ fn parse_cast_tail(p : Parser, initial : Expr) -> Expr {
   let mut expr = initial
   while !p.failed() {
     if p.at_keyword("collate") {
-      // `expr COLLATE <collation>`. A collation is not a decoration on the expression: it changes
-      // which values compare equal, so GROUP BY / ORDER BY / DISTINCT over it answer a different
-      // question. There is no collation here, and dropping the clause would silently answer the
-      // binary-collation query instead, so it is refused by name.
-      p.fail(
-        EngineError::NotSupported(
-          feature="COLLATE",
-          detail="a collation changes which values compare equal; without one, dropping the clause would answer the binary-collation query instead",
-        ),
-      )
-      break
+      // `expr COLLATE <collation>`. The clause is parsed as an internal call node so every
+      // existing walker keeps seeing an ordinary expression: the binder validates the name and
+      // the operand type, and the planner turns it into the comparison/normalisation key the
+      // collation means. The collation name is DATA on the right, not an expression evaluated
+      // per row.
+      ignore(p.bump())
+      let collation = parse_collation_name(p)
+      if !p.failed() {
+        expr = Call(
+          name=collate_node_name,
+          args=[
+            expr,
+            Literal(
+              value=Scalar::String(collation),
+              logical_type=LogicalType::Varchar,
+            ),
+          ],
+          named=[],
+        )
+      } else {
+        break
+      }
     } else if p.eat_kind(Cast) {
       let target = parse_type(p)
       expr = Cast(expr~, target~)
@@ -2674,6 +2697,41 @@ fn parse_cast_tail(p : Parser, initial : Expr) -> Expr {
     }
   }
   expr
+}
+
+///|
+/// The dotted collation name after `COLLATE`: one identifier, then any number of `.name`
+/// segments (`NOCASE.NFC`). The segments are kept in written order; the binder decides which
+/// names exist and the planner applies them in that order.
+fn parse_collation_name(p : Parser) -> String {
+  let mut text = match p.peek().kind {
+    Ident(name) => {
+      ignore(p.bump())
+      name
+    }
+    _ => {
+      p.fail(
+        EngineError::parse_at("expected a collation name", p.peek().offset),
+      )
+      ""
+    }
+  }
+  while !p.failed() && p.eat_kind(Dot) {
+    match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        text = text + "." + name
+      }
+      _ =>
+        p.fail(
+          EngineError::parse_at(
+            "expected a collation name after '.'",
+            p.peek().offset,
+          ),
+        )
+    }
+  }
+  text
 }
 
 ///|

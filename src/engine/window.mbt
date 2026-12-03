@@ -1955,6 +1955,7 @@ fn items_have_aggregate_everywhere(items : Array[SelectItem]) -> Bool {
 /// not a key, so `SELECT 1, count(*) ... GROUP BY ALL` answers one row.
 fn group_by_all_keys(
   select_items : Array[SelectItem],
+  having : Expr?,
 ) -> Array[Expr] raise EngineError {
   let groups : Array[Expr] = []
   for item in select_items {
@@ -1983,12 +1984,120 @@ fn group_by_all_keys(
           if contains_window(expr) {
             raise EngineError::Binder(message="Cannot group on a window clause")
           }
-          groups.push(expr)
+          // A collated item is its normalised expression that becomes the key; the select
+          // item itself keeps the original value for the projection.
+          groups.push(collation_key_expr(expr))
         }
       }
     }
   }
+  // DuckDB also adds every input column HAVING names to the inferred grouping set: `SELECT c0
+  // ... GROUP BY ALL HAVING c1 > 0` groups by both c0 and c1 (measured on 2.0.1, which says so
+  // in the corpus comment). A column already present as a key is not added twice.
+  match having {
+    Some(predicate) => {
+      let columns : Array[Expr] = []
+      collect_ungrouped_columns(predicate, columns)
+      for column in columns {
+        let mut present = false
+        for group in groups {
+          if select_exprs_equivalent(column, group) {
+            present = true
+          }
+        }
+        if !present {
+          groups.push(column)
+        }
+      }
+    }
+    None => ()
+  }
   groups
+}
+
+///|
+/// Collect the input columns an expression names OUTSIDE any aggregate, in first-appearance
+/// order. An aggregate's arguments are read before grouping, so a column inside one is not a
+/// grouping key; a scalar subquery is a separate scope and is left alone.
+fn collect_ungrouped_columns(expr : Expr, found : Array[Expr]) -> Unit {
+  match expr {
+    Column(..) => found.push(expr)
+    Aggregate(..) => ()
+    ScalarSubquery(..) => ()
+    InSubquery(..) => ()
+    UnpackStar(..) => ()
+    Literal(..) | SequenceCall(..) => ()
+    Lambda(body~, ..) => collect_ungrouped_columns(body, found)
+    ExportState(expr~) => collect_ungrouped_columns(expr, found)
+    Unary(operand~, ..) => collect_ungrouped_columns(operand, found)
+    Binary(left~, right~, ..) => {
+      collect_ungrouped_columns(left, found)
+      collect_ungrouped_columns(right, found)
+    }
+    Cast(expr~, ..) | TryCast(expr~, ..) =>
+      collect_ungrouped_columns(expr, found)
+    IsNull(expr~, ..) => collect_ungrouped_columns(expr, found)
+    IsDistinct(expr~, other~, ..) => {
+      collect_ungrouped_columns(expr, found)
+      collect_ungrouped_columns(other, found)
+    }
+    Call(args~, named~, ..) => {
+      for arg in args {
+        collect_ungrouped_columns(arg, found)
+      }
+      for entry in named {
+        let (_, value) = entry
+        collect_ungrouped_columns(value, found)
+      }
+    }
+    Unnest(operand~, ..) => collect_ungrouped_columns(operand, found)
+    Case(conditions~, results~, else_~) => {
+      for condition in conditions {
+        collect_ungrouped_columns(condition, found)
+      }
+      for result in results {
+        collect_ungrouped_columns(result, found)
+      }
+      match else_ {
+        Some(value) => collect_ungrouped_columns(value, found)
+        None => ()
+      }
+    }
+    ListLiteral(elements~) =>
+      for element in elements {
+        collect_ungrouped_columns(element, found)
+      }
+    StructLiteral(fields~) =>
+      for field in fields {
+        let (_, value) = field
+        collect_ungrouped_columns(value, found)
+      }
+    FieldAccess(expr~, ..) => collect_ungrouped_columns(expr, found)
+    Window(arg~, filter~, partition_by~, order_by~, offset~, default_value~, ..) => {
+      match arg {
+        Some(value) => collect_ungrouped_columns(value, found)
+        None => ()
+      }
+      match filter {
+        Some(value) => collect_ungrouped_columns(value, found)
+        None => ()
+      }
+      for value in partition_by {
+        collect_ungrouped_columns(value, found)
+      }
+      for key in order_by {
+        collect_ungrouped_columns(key.expr, found)
+      }
+      match offset {
+        Some(value) => collect_ungrouped_columns(value, found)
+        None => ()
+      }
+      match default_value {
+        Some(value) => collect_ungrouped_columns(value, found)
+        None => ()
+      }
+    }
+  }
 }
 
 ///|

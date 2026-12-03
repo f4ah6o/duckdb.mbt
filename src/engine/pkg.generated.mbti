@@ -667,6 +667,7 @@ pub(all) struct SelectStmt {
   items : Array[SelectItem]
   from : FromSource?
   where_ : Expr?
+  having : Expr?
   order_by : Array[OrderKey]
   order_by_all : OrderAll?
   group_by : Array[Expr]

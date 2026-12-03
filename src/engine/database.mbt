@@ -1177,10 +1177,25 @@ fn execute_reference_relation(
     Some(source_origins),
     stmt.items,
   )
+  let expanded_items = if stmt.group_by.length() > 0 ||
+    stmt.group_by_all ||
+    stmt.having is Some(_) {
+    expand_grouped_star(
+      source.names,
+      source.types,
+      Some(source_origins),
+      stmt.items,
+    )
+  } else {
+    expanded_items
+  }
   // Aliases are expanded before the lift, as the planner does it, so an earlier alias may be
   // named by a later item and by a window clause.
   let aliased_items = resolve_select_aliases(expanded_items)
   let items = lift_windows(aliased_items, window_calls)
+  if stmt.distinct {
+    reject_collated_distinct(items)
+  }
   let filtered = match stmt.where_ {
     Some(predicate) => apply_filter(source, predicate)
     None => source
@@ -1190,7 +1205,23 @@ fn execute_reference_relation(
   let aggregated = stmt.group_by.length() > 0 ||
     stmt.group_by_all ||
     items_have_aggregate_everywhere(aliased_items)
+  let aggregated = aggregated || stmt.having is Some(_)
   let expanding = items_have_unnest(items)
+  match stmt.having {
+    Some(_) =>
+      if expanding {
+        raise EngineError::NotSupported(
+          feature="HAVING with unnest in the select list",
+          detail="HAVING filters groups after the aggregate, while this select list expands rows above it; the ordering between the two stages is not implemented",
+        )
+      } else if window_calls.length() > 0 {
+        raise EngineError::NotSupported(
+          feature="HAVING with a window function",
+          detail="HAVING filters groups before the window stage while this engine computes windows over the grouped rows; the two stages are not combined here",
+        )
+      }
+    None => ()
+  }
   // The same refusal the planner makes, for the same reason: DuckDB expands after grouping and
   // this engine does not implement that combination, so the two routes must not disagree
   // about it.
@@ -1218,11 +1249,29 @@ fn execute_reference_relation(
       source_origins,
     )
     let groups = if stmt.group_by_all {
-      group_by_all_keys(aliased_items)
+      group_by_all_keys(aliased_items, stmt.having)
     } else {
-      resolve_group_aliases(items, stmt.group_by, source_schema.names)
+      collation_group_keys(
+        resolve_group_aliases(items, stmt.group_by, source_schema.names),
+      )
     }
     validate_group_keys(source_schema, groups)
+    match stmt.having {
+      Some(predicate) => {
+        if contains_unnest(predicate) {
+          raise EngineError::Binder(message="UNNEST not supported here")
+        }
+        let bound = bind_expr(source_schema, predicate)
+        match bound.bound_type() {
+          Boolean | Null => ()
+          _ =>
+            raise EngineError::Binder(
+              message="HAVING clause must be a boolean expression",
+            )
+        }
+      }
+      None => ()
+    }
     for item in items {
       match item {
         Star | StarExpr(..) =>
@@ -1246,7 +1295,36 @@ fn execute_reference_relation(
       windowed = with_windows
       project(with_windows, substitute_grouped_items(items, stage))
     } else {
-      execute_aggregate(filtered, items, groups)
+      match stmt.having {
+        None => execute_aggregate(filtered, items, groups)
+        Some(predicate) => {
+          let aggregate_items : Array[SelectItem] = []
+          for item in items {
+            aggregate_items.push(item)
+          }
+          let hidden_name = grouped_internal_name("having", 0)
+          aggregate_items.push(Item(expr=predicate, as_name=Some(hidden_name)))
+          let aggregated_relation = execute_aggregate(
+            filtered, aggregate_items, groups,
+          )
+          // The hidden predicate column is last; filtering by it keeps the groups it answers
+          // TRUE for, and the copy below drops the column so the reference route publishes
+          // exactly the select list's schema, like the plan route.
+          let filtered_relation = apply_filter(
+            aggregated_relation,
+            Column(name=hidden_name, qualifier=None),
+          )
+          let names : Array[String] = []
+          let types : Array[LogicalType] = []
+          let columns : Array[Column] = []
+          for i = 0; i < items.length(); i = i + 1 {
+            names.push(filtered_relation.names[i])
+            types.push(filtered_relation.types[i])
+            columns.push(filtered_relation.columns[i])
+          }
+          { names, types, columns, row_count: filtered_relation.row_count, }
+        }
+      }
     }
   } else if expanding {
     project_expanding(windowed, items, origins=Some(source_origins))

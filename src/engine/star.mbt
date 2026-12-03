@@ -1006,3 +1006,36 @@ fn star_alias_substitute(template : String, captures : Array[String]) -> String 
   }
   sb.to_string()
 }
+
+///|
+/// Expand a BARE `*` into one column item per source column when the query is grouped.
+///
+/// A plain projection keeps `*` as a star so the planner can share the source columns; a
+/// grouped query cannot, because the aggregate stage needs one expression per output column to
+/// match against the GROUP BY keys (and to reject an ungrouped column the way DuckDB does).
+/// Measured on 2.0.1: `SELECT * FROM (SELECT 1) t(c0) GROUP BY c0` answers 1, while
+/// `SELECT * FROM t(a, b) GROUP BY a` is the ordinary "must appear in the GROUP BY" binder
+/// error -- which is exactly what the expanded items produce here.
+fn expand_grouped_star(
+  names : Array[String],
+  types : Array[LogicalType],
+  origins : Array[String]?,
+  items : Array[SelectItem],
+) -> Array[SelectItem] raise EngineError {
+  let expanded = expand_star_items(names, types, origins, items)
+  let out : Array[SelectItem] = []
+  for item in expanded {
+    match item {
+      Star =>
+        for c = 0; c < names.length(); c = c + 1 {
+          if !is_hidden_column(names[c]) {
+            out.push(
+              Item(expr=Column(name=names[c], qualifier=None), as_name=None),
+            )
+          }
+        }
+      other => out.push(other)
+    }
+  }
+  out
+}

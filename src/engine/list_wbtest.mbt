@@ -60,10 +60,33 @@ test "list literals render like duckdb" {
 }
 
 ///|
-/// A LIST literal is not coerced: a mixture of non-NULL element types is refused by name.
+/// A LIST literal coerces the pairs DuckDB's implicit-cast rule resolves: two DECIMALs take the
+/// common width/scale (rounding is the named 43-decimal-cast-rounding handoff, so a scale
+/// reduction is refused rather than rounded), INTEGER beside DECIMAL becomes DECIMAL, and two
+/// STRUCTs unify field by field with NULL absorbing. A pair with no rule is still refused.
 test "list literals refuse mixed element types" {
   let db = Database::new()
-  inspect(list_run(db, "select [1, 2.5]"), content="ERROR[not_supported]")
+  inspect(list_run(db, "select [1, 2.5]"), content="[1.0, 2.5]")
+  inspect(list_run(db, "select typeof([1, 2.5])"), content="DECIMAL(11,1)[]")
+  inspect(list_run(db, "select [1.33, 10.0]"), content="[1.33, 10.00]")
+  inspect(list_run(db, "select typeof([1.33, 10.0])"), content="DECIMAL(4,2)[]")
+  inspect(
+    list_run(db, "select [{'a': 12, 'b': 3}, NULL, {'a': NULL, 'b': NULL}]"),
+    content="[{'a': 12, 'b': 3}, NULL, {'a': NULL, 'b': NULL}]",
+  )
+  inspect(
+    list_run(
+      db, "select typeof([{'a': 12, 'b': 3}, NULL, {'a': NULL, 'b': NULL}])",
+    ),
+    content="STRUCT(a INTEGER, b INTEGER)[]",
+  )
+  // The scale-reducing decimal cast is the named rounding handoff: refused, never rounded.
+  inspect(
+    list_run(
+      db, "select [99999999999999999999999999999999999.9, 9.99999999999999999999999999999999999]",
+    ),
+    content="ERROR[not_supported]",
+  )
   inspect(list_run(db, "select [1, 'a']"), content="ERROR[not_supported]")
   inspect(list_run(db, "select [1, true]"), content="ERROR[not_supported]")
 }
