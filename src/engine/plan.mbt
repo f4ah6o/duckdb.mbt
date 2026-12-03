@@ -192,6 +192,7 @@ pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
 /// items are already built.
 fn contains_unnest(expr : Expr) -> Bool {
   match expr {
+    UnpackStar(..) => false
     Lambda(body~, ..) => contains_unnest(body)
     Unnest(_) => true
     Call(args~, named~, ..) =>
@@ -268,6 +269,7 @@ fn items_have_unnest(items : Array[SelectItem]) -> Bool {
 /// different (and wrong) row count.
 fn collect_unnest_exprs(expr : Expr, found : Array[Expr]) -> Unit {
   match expr {
+    UnpackStar(..) => ()
     // An unnest inside a lambda body belongs to that lambda's own higher-order call, never to
     // the enclosing query's expansion.
     Lambda(..) => ()
@@ -354,6 +356,7 @@ fn substitute_unnest_columns(
     }
   }
   match expr {
+    UnpackStar(..) => expr
     Lambda(params~, body~) =>
       Lambda(params~, body=substitute_unnest_columns(body, bindings))
     Unary(op~, operand~) =>
@@ -1841,6 +1844,7 @@ pub fn materialise_source(
 /// helper is only for the single-source SELECT path.
 fn expr_without_qualifiers(expr : Expr) -> Expr {
   match expr {
+    UnpackStar(..) => expr
     Lambda(params~, body~) =>
       Lambda(params~, body=expr_without_qualifiers(body))
     Column(name~, ..) => Column(name~, qualifier=None)
@@ -1975,6 +1979,7 @@ fn select_exprs_equivalent(left : Expr, right : Expr) -> Bool {
 fn expr_mentions_column(expr : Expr, name : String) -> Bool {
   let target = name.to_lower()
   match expr {
+    UnpackStar(..) => false
     // A lambda body can capture an outer column, so a mention there is a mention here.
     Lambda(body~, ..) => expr_mentions_column(body, name)
     Column(name=column_name, qualifier=None) => column_name.to_lower() == target
@@ -2055,6 +2060,7 @@ fn substitute_select_aliases(
   aliases : Array[(String, Expr)],
 ) -> Expr {
   match expr {
+    UnpackStar(..) => expr
     Lambda(params~, body~) =>
       Lambda(params~, body=substitute_select_aliases(body, aliases))
     Column(name~, qualifier=None) => {

@@ -10,7 +10,7 @@ UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking 
 from the corpus on every run. All cases are listed in `docs/unsupported.json`.
 
 ```
-SQLLOGICTEST judged=7820 pass=7232 mismatch=0 unsupported=588 skip=3037
+SQLLOGICTEST judged=7820 pass=7245 mismatch=0 unsupported=575 skip=3037
 SLTCORPUS files=366
 ```
 
@@ -20,7 +20,7 @@ SLTCORPUS files=366
 | `scalar function: jaro similarity` | 41 | 1 | `select jaro_winkler_similarity('CRATE', 'TRACE')` |
 | `table function in FROM: test_all_types()` | 41 | 4 | `SELECT to_hex(min(bignum)), to_hex(max(bignum)) FROM test_all_types()` |
 | `scalar function: list distance/cosine` | 26 | 2 | `SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);` |
-| `parse: expected )` | 25 | 6 | `WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;` |
+| `parse: expected )` | 24 | 5 | `WITH s AS (SELECT avg(x) EXPORT_STATE st FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 0 DAY)) v(x)) SELECT finalize(combine_aggr(st, 200000000)) FROM s;` |
 | `aggregate statistics: kurtosis/skewness` | 21 | 2 | `select kurtosis()` |
 | `scalar function: STATS over a non-constant expression` | 20 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
 | `first/last without ORDER BY` | 17 | 5 | `SELECT FIRST(NULL::DECIMAL),        FIRST('0.1'::DECIMAL(4,1))::VARCHAR,        FIRST('4938245.1'::DECIMAL(9,1))::VARCHAR,        FIRST('45672564564938245.1'::D` |
@@ -30,7 +30,6 @@ SLTCORPUS files=366
 | `table function in FROM: test_vector_types()` | 13 | 2 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
 | `scalar function` | 12 | 6 | `select replacezxcv('a', 'b') from (values ('xxxx')) t("filename");` |
 | `scalar function: hash` | 12 | 2 | `SELECT count(*) FROM vals a JOIN vals b ON a.v = b.v WHERE hash(a.v) <> hash(b.v)` |
-| `COLUMNS star expression` | 11 | 1 | `SELECT COLUMNS(* REPLACE a AS a) FROM range(1) t1(a) NATURAL JOIN range(1) t2(a)` |
 | `list literal with mixed element types` | 11 | 5 | `SELECT [1.33, 10.0]` |
 | `prepared statement parameters` | 11 | 10 | `PREPARE implicit_cast_parameter AS SELECT can_cast_implicitly(?, NULL::BIGINT)` |
 | `COLLATE` | 9 | 4 | `SELECT s COLLATE NOCASE AS s, count(*) FROM (VALUES ('a'), ('A'), ('b')) v(s) GROUP BY ALL ORDER BY 1` |
@@ -110,7 +109,6 @@ SLTCORPUS files=366
 | `SET integer_division` | 1 | 1 | `SET integer_division=true;` |
 | `SET max_expression_depth` | 1 | 1 | `SET max_expression_depth=250` |
 | `SET scalar_subquery_error_on_multiple_rows` | 1 | 1 | `SET scalar_subquery_error_on_multiple_rows=false` |
-| `star expression as a function argument` | 1 | 1 | `SELECT COALESCE(*COLUMNS(lambda c: {'title': c}.title IN ('a', 'c'))) FROM (SELECT NULL, 2, 3) t(a, b, c);` |
 | `statement: ALTER TABLE` | 1 | 1 | `ALTER TABLE test ALTER COLUMN a TYPE STRUCT(title VARCHAR)[] USING (list_transform(a, lambda x: {'title': x}));` |
 | `table function in FROM: repeat()` | 1 | 1 | `SELECT array_to_string([1, 2, 3], k) FROM repeat(',', 5) t(k)` |
 | `unnest over STRUCT(a INTEGER, b INTEGER)` | 1 | 1 | `SELECT count(*) FROM range(1) GROUP BY unnest({'a': 1, 'b': 2});` |
@@ -135,7 +133,7 @@ SLTCORPUS files=366
 
 ## How to read this
 
-judged=7820, of which 588 were refused. 3037 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
+judged=7820, of which 575 were refused. 3037 steps were skipped because this harness does not implement the directive or the query type they need -- they are not evidence in either direction and are excluded from
 the ratio, not hidden inside it.
 
 A large `parse:` cluster usually means one missing construct, not many separate gaps: several

@@ -71,6 +71,9 @@ fn is_sequence_function(lower : String) -> Bool {
 /// here -- where a `Database` is in hand -- leaves the evaluator one object to advance.
 fn resolve_sequence_expr(db : Database, expr : Expr) -> Expr raise EngineError {
   match expr {
+    // The REPLACE expressions and the COLUMNS predicate inside the marker can hold sequence calls.
+    UnpackStar(spec~) =>
+      UnpackStar(spec=resolve_sequences_in_star_spec(db, spec))
     Lambda(params~, body~) =>
       Lambda(params~, body=resolve_sequence_expr(db, body))
     Call(name~, args~, named~) => {

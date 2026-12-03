@@ -25,11 +25,26 @@ pub(all) struct Parser {
   /// sequence, a volatile function) is not accepted anywhere in the language this engine
   /// implements, so there is nothing for the substitution to change.
   ctes : Array[(String, SelectStmt, Array[String])]
+  /// Whether a `*COLUMNS(...)` unpack marker may be written at this point.
+  ///
+  /// Only a select item's own expression is expanded (`expand_star_items` runs on the select
+  /// list), so the marker is accepted only there; everywhere else the existing named refusal is
+  /// kept instead of parsing a construct that cannot be expanded. DuckDB accepts the marker in
+  /// WHERE and ORDER BY too, but this engine would have to walk those clauses against the source
+  /// schema to answer them, so it refuses by name rather than dropping the expansion.
+  unpack_star_ok : Ref[Bool]
 }
 
 ///|
 fn Parser::new(tokens : Array[Token], regex_full~ : Bool = false) -> Parser {
-  { tokens, pos: Ref(0), err: Ref(None), regex_full, ctes: [], }
+  {
+    tokens,
+    pos: Ref(0),
+    err: Ref(None),
+    regex_full,
+    ctes: [],
+    unpack_star_ok: Ref(false),
+  }
 }
 
 ///|
@@ -713,6 +728,23 @@ fn parse_group_by(p : Parser) -> (Array[Expr], Bool) {
 
 ///|
 fn parse_select_item(p : Parser) -> SelectItem {
+  // `SELECT *COLUMNS(*)`: the unpack marker is only legal INSIDE a call's argument list. DuckDB
+  // answers `Binder Error: *COLUMNS not allowed at the root level, use COLUMNS instead`, which is
+  // what this raises rather than letting the `*` become a star with `COLUMNS` as its alias.
+  if p.at_kind(Star) {
+    match (p.peek_at(1).kind, p.peek_at(2).kind) {
+      (Ident(word), LParen) =>
+        if word.to_lower() == "columns" {
+          p.fail(
+            EngineError::Binder(
+              message="*COLUMNS not allowed at the root level, use COLUMNS instead",
+            ),
+          )
+          return Star
+        }
+      _ => ()
+    }
+  }
   if p.at_kind(Star) {
     ignore(p.bump())
     return parse_star_modifiers(p, None)
@@ -743,13 +775,28 @@ fn parse_select_item(p : Parser) -> SelectItem {
     (Ident(name), Colon) => {
       ignore(p.bump())
       ignore(p.bump())
-      return Item(expr=parse_expr(p), as_name=Some(name))
+      let expr = parse_select_item_expr(p)
+      return Item(expr~, as_name=Some(name))
     }
     _ => ()
   }
-  let expr = parse_expr(p)
+  let expr = parse_select_item_expr(p)
   let as_name = parse_optional_alias(p)
   Item(expr~, as_name~)
+}
+
+///|
+/// A select item's expression, where `*COLUMNS(...)` unpack markers are accepted.
+///
+/// The flag is saved and restored so a marker inside a nested construct that is parsed with the
+/// same Parser (a FROM-clause subquery body, a CTE body) does not inherit permission it cannot
+/// use: only THIS select list is expanded.
+fn parse_select_item_expr(p : Parser) -> Expr {
+  let saved = p.unpack_star_ok.val
+  p.unpack_star_ok.val = true
+  let expr = parse_expr(p)
+  p.unpack_star_ok.val = saved
+  expr
 }
 
 ///|
@@ -3063,61 +3110,90 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
         let named : Array[(String, Expr)] = []
         while !p.failed() && !p.at_kind(RParen) {
           // `COALESCE(*COLUMNS(lambda c: ...))`: a COLUMNS star expression as a function
-          // ARGUMENT. DuckDB expands it into the argument list, which needs the binder's star
-          // expansion; this parser only expands a star at the root of a select item. Refusing by
-          // NAME keeps the construct from surfacing as "expected an expression" at the '`*`.
+          // ARGUMENT. DuckDB expands the selected columns into the CALL's argument list, which is
+          // what `UnpackStar` records; the select list is expanded against the FROM schema in
+          // `expand_star_items`. Outside a select item's own expression it cannot be expanded
+          // here, so the existing refusal by NAME is kept rather than parsing a construct that
+          // would reach the binder.
           //
           // A BARE `*` argument (`corr(*)`) is deliberately NOT covered: DuckDB rejects that
           // call at bind time, so the parse error here is the same rejection and the harness
           // must keep scoring it as one. Only the COLUMNS form is legal SQL there.
           if at_columns_star_argument(p) {
-            p.fail(
-              EngineError::NotSupported(
-                feature="star expression as a function argument",
-                detail="a star expression must be the root of a select item; expanding one inside a call needs the binder's star expansion",
-              ),
-            )
-            break
-          }
-          // `f(name := value)` is DuckDB's named-argument syntax. The name is an identifier and
-          // the value is a full expression; both are kept, because whether the name is a
-          // parameter or data (struct_insert) is decided by the binder.
-          // A higher-order list function's lambda argument written in the DEPRECATED arrow
-          // spelling: 2.0.1 refuses it with a Binder error naming the replacement syntax, so the
-          // parser raises that rejection here rather than letting `->` become JSON extraction,
-          // which would answer a different question than the one written.
-          if args.length() == 1 &&
-            at_lambda_argument(name.to_lower()) &&
-            arrow_lambda_here(p) {
-            p.fail(
-              EngineError::Binder(
-                message="Deprecated lambda arrow (->) detected. Please transition to the new lambda syntax, i.e.., lambda x, i: x + i, before DuckDB's next release.",
-              ),
-            )
-            break
-          }
-          let named_name = match (p.peek().kind, p.peek_at(1).kind) {
-            (Ident(text), ColonEq) => Some(text)
-            _ => None
-          }
-          match named_name {
-            Some(field_name) => {
+            if p.at_kind(Star) && p.unpack_star_ok.val {
               ignore(p.bump())
-              ignore(p.bump())
-              named.push((field_name, parse_expr(p)))
-            }
-            None => {
-              // DuckDB's binder rejects a positional argument written after a named one, and it
-              // is a BINDER error even though the parser is what sees it first.
-              if named.length() > 0 {
+              let marker = parse_columns_star(p)
+              match marker {
+                StarExpr(spec~) => args.push(UnpackStar(spec~))
+                _ =>
+                  p.fail(
+                    EngineError::Internal(
+                      message="a COLUMNS expression did not parse to a star spec",
+                    ),
+                  )
+              }
+              // DuckDB desugars an operator over a COLUMNS expansion into a CALL, so
+              // `f(*COLUMNS(*) + 1)` becomes `f(+(cols..., 1))`. This engine's operators are
+              // their own nodes, not calls, so an expansion followed by an operator is refused
+              // by NAME instead of silently dropping the operator.
+              if !p.failed() && !p.at_kind(Comma) && !p.at_kind(RParen) {
                 p.fail(
-                  EngineError::Binder(
-                    message="Positional argument cannot follow named arguments in function call.",
+                  EngineError::NotSupported(
+                    feature="star expression as a function argument",
+                    detail="a COLUMNS expansion followed by an operator is not implemented; a star argument must fill the call's whole argument list",
                   ),
                 )
-                break
               }
-              args.push(parse_expr(p))
+            } else {
+              p.fail(
+                EngineError::NotSupported(
+                  feature="star expression as a function argument",
+                  detail="a star expression must be the root of a select item; expanding one inside a call needs the binder's star expansion",
+                ),
+              )
+              break
+            }
+          } else {
+            // `f(name := value)` is DuckDB's named-argument syntax. The name is an identifier and
+            // the value is a full expression; both are kept, because whether the name is a
+            // parameter or data (struct_insert) is decided by the binder.
+            // A higher-order list function's lambda argument written in the DEPRECATED arrow
+            // spelling: 2.0.1 refuses it with a Binder error naming the replacement syntax, so the
+            // parser raises that rejection here rather than letting `->` become JSON extraction,
+            // which would answer a different question than the one written.
+            if args.length() == 1 &&
+              at_lambda_argument(name.to_lower()) &&
+              arrow_lambda_here(p) {
+              p.fail(
+                EngineError::Binder(
+                  message="Deprecated lambda arrow (->) detected. Please transition to the new lambda syntax, i.e.., lambda x, i: x + i, before DuckDB's next release.",
+                ),
+              )
+              break
+            }
+            let named_name = match (p.peek().kind, p.peek_at(1).kind) {
+              (Ident(text), ColonEq) => Some(text)
+              _ => None
+            }
+            match named_name {
+              Some(field_name) => {
+                ignore(p.bump())
+                ignore(p.bump())
+                named.push((field_name, parse_expr(p)))
+              }
+              None => {
+                // DuckDB's binder rejects a positional argument written after a named one, and it
+                // is a BINDER error even though the parser is what sees it first.
+                if named.length() > 0 {
+                  p.fail(
+                    EngineError::Binder(
+                      message="Positional argument cannot follow named arguments in function call.",
+                    ),
+                  )
+                  break
+                }
+                args.push(parse_expr(p))
+              }
             }
           }
           if !p.eat_kind(Comma) {

@@ -257,6 +257,11 @@ test "star: the plan path and the reference path agree" {
      "SELECT t1.* LIKE 'col%' FROM t1, t2", "SELECT t2.* LIKE 'col%' FROM t1, t2",
     "SELECT t1.* FROM t1, t2", "SELECT * LIKE 'col%' FROM t1, t2", "SELECT t1.* EXCLUDE (col2) FROM t1, t2",
     "SELECT t1.* LIKE 'col%' AS x FROM t1, t2",
+    // The COLUMNS spellings, the bare modifier spellings and a `*COLUMNS` argument expansion all
+    // go through the same `expand_star_items` on both routes.
+     "SELECT COLUMNS(* EXCLUDE (col1)) FROM integers", "SELECT COLUMNS(* REPLACE (col1 + 1 AS col1)) FROM integers",
+    "SELECT * EXCLUDE col1 FROM integers", "SELECT * REPLACE col1 + 1 AS col1 FROM integers",
+    "SELECT COALESCE(*COLUMNS(*)) FROM integers",
   ]
   for sql in queries {
     let planned = match db.execute(sql) {
@@ -333,5 +338,182 @@ test "star: SIMILAR TO alias capture groups" {
   inspect(
     run(db, "SELECT * AS 'c\\0' FROM numbers").names.join(","),
     content="c\\0,c\\0,c\\0",
+  )
+}
+
+///|
+/// `COLUMNS(<star>)` is the star expression written inside the COLUMNS wrapper: at the root of a
+/// select list it expands to exactly the same columns, in the same order, with the same
+/// modifiers. Every expectation was recorded from DuckDB 2.0.1.
+test "star: COLUMNS(<star>) expands like the star it wraps" {
+  let db = star_fixture()
+  inspect(
+    run(db, "SELECT COLUMNS(*) FROM integers").names.join(","),
+    content="col1,col2,k",
+  )
+  inspect(text_of(run(db, "SELECT COLUMNS(*) FROM integers")), content="1|2|3")
+  inspect(
+    run(db, "SELECT COLUMNS(* EXCLUDE (col2)) FROM integers").names.join(","),
+    content="col1,k",
+  )
+  // REPLACE reports the replacement's value under the replaced column's name. Measured on
+  // 2.0.1: the qualifier inside COLUMNS is a FROM item, exactly as `t1.*` is.
+  inspect(
+    text_of(
+      run(db, "SELECT COLUMNS(t1.* REPLACE (col1 + 40 AS col1)) FROM t1, t2"),
+    ),
+    content="1|50|20",
+  )
+  inspect(
+    run(db, "SELECT COLUMNS(* RENAME col1 AS first) FROM integers").names.join(
+      ",",
+    ),
+    content="first,col2,k",
+  )
+  // A comma join reports every source's columns in source order, exactly as `*` does.
+  inspect(
+    run(db, "SELECT COLUMNS(*) FROM t1, t2").names.join(","),
+    content="id,col1,col2,name,category,col2",
+  )
+  // Every other COLUMNS form is refused by name rather than parsed as something else.
+  inspect(
+    star_error_category(db, "SELECT COLUMNS('col') FROM integers"),
+    content="not_supported",
+  )
+}
+
+///|
+/// DuckDB accepts each star modifier in two spellings: the parenthesised LIST, and one bare
+/// entry. Both are implemented; a bare entry takes exactly ONE name, so the comma that follows
+/// starts another select item (measured on 2.0.1: `SELECT * EXCLUDE a, b FROM t(a, b, c)`
+/// reports the three columns b, c, b).
+test "star: bare EXCLUDE, REPLACE and RENAME take one entry" {
+  let db = star_fixture()
+  inspect(
+    run(db, "SELECT * EXCLUDE col1 FROM integers").names.join(","),
+    content="col2,k",
+  )
+  inspect(
+    text_of(run(db, "SELECT * REPLACE col1 + 40 AS col1 FROM integers")),
+    content="41|2|3",
+  )
+  inspect(
+    run(db, "SELECT * RENAME col1 AS first FROM integers").names.join(","),
+    content="first,col2,k",
+  )
+  // `REPLACE (expr) AS name` is the SAME single entry with a parenthesised expression; the
+  // parenthesised LIST spelling `REPLACE (expr AS name)` replaces the same column.
+  inspect(
+    text_of(run(db, "SELECT * REPLACE (col1 + 40) AS col1 FROM integers")),
+    content="41|2|3",
+  )
+  inspect(
+    text_of(run(db, "SELECT * REPLACE (col1 + 40 AS col1) FROM integers")),
+    content="41|2|3",
+  )
+  // The duplicate check is on the (qualifier, name) pair, and DuckDB quotes the written spelling.
+  inspect(
+    star_error_category(db, "SELECT * EXCLUDE (col1, col1) FROM integers"),
+    content="parser",
+  )
+}
+
+///|
+/// A qualified EXCLUDE entry names the column that belongs to ONE FROM item. On a USING join the
+/// key column is the one both qualifiers name, so naming BOTH removes it once. Recorded from 2.0.1.
+test "star: a qualified EXCLUDE names one source's column" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE integers(i INTEGER, j INTEGER, k INTEGER)"))
+  ignore(run(db, "INSERT INTO integers VALUES (1, 2, 3)"))
+  inspect(
+    run(db, "SELECT * FROM integers i1 JOIN integers i2 USING (i)").names.join(
+      ",",
+    ),
+    content="i,j,k,j,k",
+  )
+  // Naming every qualifier of the merged key removes it, leaving the two sources' own columns
+  // in source order.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT * EXCLUDE (i1.i, i2.i) FROM integers i1 JOIN integers i2 USING (i)",
+      ),
+    ),
+    content="2|3|2|3",
+  )
+  // A non-merged column is addressed by its own qualifier and only that copy goes.
+  inspect(
+    text_of(
+      run(
+        db, "SELECT * EXCLUDE (i1.j) FROM integers i1 JOIN integers i2 USING (i)",
+      ),
+    ),
+    content="1|3|2|3",
+  )
+  // Removing only ONE side of the merged key leaves the other side visible in DuckDB (five
+  // columns, not four). This engine stores the key as ONE merged column, so it cannot leave
+  // that side behind: refused by NAME, never answered with the wrong shape.
+  inspect(
+    star_error_category(
+      db, "SELECT * EXCLUDE (i1.i) FROM integers i1 JOIN integers i2 USING (i)",
+    ),
+    content="not_supported",
+  )
+  // A qualified REPLACE/RENAME target is the same one-sided shape and is refused too.
+  inspect(
+    star_error_category(
+      db, "SELECT * REPLACE (i1.j + 1 AS i1.j) FROM integers i1 JOIN integers i2 USING (i)",
+    ),
+    content="not_supported",
+  )
+  // A qualified name that matches nothing is the binder error DuckDB reports.
+  inspect(
+    star_error_category(
+      db, "SELECT * EXCLUDE (i1.nope) FROM integers i1 JOIN integers i2 USING (i)",
+    ),
+    content="binder",
+  )
+}
+
+///|
+/// `*COLUMNS(<star>)` inside a call splices the selected columns into that call's argument
+/// list. Measured on 2.0.1: `COALESCE(*COLUMNS(lambda c: ...))` over a relation whose a and c
+/// are the matching columns answers 3, i.e. COALESCE(a, c).
+test "star: *COLUMNS expands a call's argument list" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE t(a INTEGER, b INTEGER, c INTEGER)"))
+  ignore(run(db, "INSERT INTO t VALUES (NULL, 2, 3)"))
+  inspect(text_of(run(db, "SELECT COALESCE(*COLUMNS(*)) FROM t")), content="2")
+  inspect(
+    text_of(run(db, "SELECT COALESCE(*COLUMNS(* EXCLUDE (b))) FROM t")),
+    content="3",
+  )
+  // The lambda form selects by column NAME, and the nested call is expanded where it sits.
+  inspect(
+    text_of(
+      run(db, "SELECT COALESCE(*COLUMNS(lambda c: c = 'a' OR c = 'c')) FROM t"),
+    ),
+    content="3",
+  )
+  inspect(
+    text_of(run(db, "SELECT abs(COALESCE(*COLUMNS(*))) FROM t")),
+    content="2",
+  )
+  // At the root of a select list the marker is DuckDB's own binder error.
+  inspect(
+    star_error_category(db, "SELECT *COLUMNS(*) FROM t"),
+    content="binder",
+  )
+  // An expansion followed by an operator has no call argument list to fill, and a marker
+  // outside a select item's expression cannot be expanded either: both are refused by NAME.
+  inspect(
+    star_error_category(db, "SELECT COALESCE(*COLUMNS(*) + 1) FROM t"),
+    content="not_supported",
+  )
+  inspect(
+    star_error_category(
+      db, "SELECT a FROM t WHERE COALESCE(*COLUMNS(*)) IS NULL",
+    ),
+    content="not_supported",
   )
 }
