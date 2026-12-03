@@ -46,6 +46,7 @@ fn table_fn_relation(
       histogram_values_relation(db, args, named, column_names)
     "repeat" => repeat_table_relation(args, column_names)
     "query" => query_table_relation(db, args, as_name, column_names, run~)
+    "duckdb_types" => duckdb_types_relation(args, named, column_names)
     _ => raise refuse_table_fn(name)
   }
 }
@@ -82,7 +83,7 @@ fn refuse_table_fn(name : String) -> EngineError {
     _ =>
       EngineError::NotSupported(
         feature="table function in FROM: " + name + "()",
-        detail="this engine has no exact row producer for this table function; implemented here: generate_series(), unnest() and histogram_values() (equi-width only)",
+        detail="this engine has no exact row producer for this table function; implemented here: generate_series(), unnest(), histogram_values() (equi-width only), repeat(), query() and duckdb_types()",
       )
   }
 }

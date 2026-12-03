@@ -353,7 +353,7 @@
     {"name": "transitive_filter_bounds.test", "pass": 29, "mismatch": 0, "unsupported": 6, "skip": 2},
     {"name": "try_cast_blob_to_bit.test", "pass": 7, "mismatch": 0, "unsupported": 0, "skip": 2},
     {"name": "try_cast_union_impossible.test", "pass": 2, "mismatch": 0, "unsupported": 4, "skip": 4},
-    {"name": "type_constructors.test", "pass": 12, "mismatch": 0, "unsupported": 4, "skip": 18},
+    {"name": "type_constructors.test", "pass": 15, "mismatch": 0, "unsupported": 1, "skip": 18},
     {"name": "type_literal.test", "pass": 11, "mismatch": 0, "unsupported": 0, "skip": 2},
     {"name": "uhugeint_literal.test", "pass": 4, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "uhugeint_multiply.test", "pass": 31, "mismatch": 0, "unsupported": 0, "skip": 34},
