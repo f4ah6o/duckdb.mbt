@@ -643,6 +643,101 @@ fn RePatternParser::parse_atom(
 }
 
 ///|
+/// The ASCII range set of one POSIX named character class, or `None` for a name RE2 does not
+/// define. These are RE2's `posix_groups` (the engine DuckDB vendors), measured against the
+/// local DuckDB 2.0.0: exactly these fourteen names, matched case-sensitively, and every set is
+/// ASCII-only.
+fn re_posix_class_ranges(name : String) -> Array[(Int32, Int32)]? {
+  match name {
+    "alnum" => Some([(48, 57), (65, 90), (97, 122)])
+    "alpha" => Some([(65, 90), (97, 122)])
+    "ascii" => Some([(0, 127)])
+    "blank" => Some([(9, 9), (32, 32)])
+    "cntrl" => Some([(0, 31), (127, 127)])
+    "digit" => Some([(48, 57)])
+    "graph" => Some([(33, 126)])
+    "lower" => Some([(97, 122)])
+    "print" => Some([(32, 126)])
+    "punct" => Some([(33, 47), (58, 64), (91, 96), (123, 126)])
+    "space" => Some([(9, 13), (32, 32)])
+    "upper" => Some([(65, 90)])
+    "word" => Some([(48, 57), (65, 90), (95, 95), (97, 122)])
+    "xdigit" => Some([(48, 57), (65, 70), (97, 102)])
+    _ => None
+  }
+}
+
+///|
+/// Try to parse a `[:name:]` / `[:^name:]` POSIX class whose `[` is at `self.pos`. On success
+/// the returned ranges are pushed by the caller and `self.pos` moves past the closing `:]`.
+///
+/// Two RE2 rules matter here:
+/// - without a closing `:]` this is not an error; the `[` is an ordinary class character, so
+///   `[[:lower]]` means the literal characters `[ : l o w e r` (and a following literal `]`);
+/// - an unknown name (including the wrong case, `[[:LOWER:]]`) is the InvalidInput error RE2
+///   reports as `invalid character class range: [:name:]`.
+fn RePatternParser::parse_posix_class(
+  self : RePatternParser,
+) -> Array[(Int32, Int32)]? raise EngineError {
+  // self.chars[self.pos] == '[' and self.chars[self.pos + 1] == ':'
+  let mut name_end = self.pos + 2
+  while name_end + 1 < self.chars.length() &&
+        !(self.chars[name_end] == ':' && self.chars[name_end + 1] == ']') {
+    name_end = name_end + 1
+  }
+  if name_end + 1 >= self.chars.length() {
+    return None
+  }
+  let mut name_start = self.pos + 2
+  let mut element_negated = false
+  if name_start < name_end && self.chars[name_start] == '^' {
+    element_negated = true
+    name_start = name_start + 1
+  }
+  let sb = StringBuilder()
+  for i = name_start; i < name_end; i = i + 1 {
+    sb.write_char(self.chars[i])
+  }
+  let name = sb.to_string()
+  match re_posix_class_ranges(name) {
+    None => {
+      let caret = if element_negated { "^" } else { "" }
+      re_fail("invalid character class range: [:" + caret + name + ":]")
+      None
+    }
+    Some(base) => {
+      self.pos = name_end + 2
+      // RE2 resolves a negated class against the FOLDED set (`(?i)[[:^lower:]]` does not
+      // match `a` or `A`), so the complement has to be taken after folding.
+      let ranges = if element_negated {
+        let positive = if self.case_insensitive {
+          re_fold_ranges(base)
+        } else {
+          base
+        }
+        re_complement_ranges(positive)
+      } else {
+        base
+      }
+      if self.case_insensitive {
+        self.saw_insensitive = true
+        // A negated element is already resolved against the folded set; only a positive
+        // element can need the ASCII-only folding/refusal bookkeeping.
+        if !element_negated {
+          if re_range_has_non_ascii(ranges) {
+            self.has_non_ascii = true
+          }
+          if re_range_has_ascii_letter(ranges) {
+            self.fold_ascii = true
+          }
+        }
+      }
+      Some(ranges)
+    }
+  }
+}
+
+///|
 /// Parse one character class. `]` immediately after `[` or `[^` is a literal `]`.
 fn RePatternParser::parse_class(
   self : RePatternParser,
@@ -664,19 +759,29 @@ fn RePatternParser::parse_class(
       break
     }
     first = false
-    // A POSIX bracket expression ([[:alpha:]], [.x.], [=x=]) is a different class language.
-    // Without this check `[[:alpha:]]` would compile as a class of the literal characters
-    // `[:alpha:` followed by a literal `]`, which is a plausible but WRONG match.
+    // A POSIX named class ([[:alpha:]], [[:^digit:]]) is a different class language.
     if c == '[' &&
       self.pos + 1 < self.chars.length() &&
-      (
-        self.chars[self.pos + 1] == ':' ||
-        self.chars[self.pos + 1] == '.' ||
-        self.chars[self.pos + 1] == '='
-      ) {
+      self.chars[self.pos + 1] == ':' {
+      match self.parse_posix_class() {
+        Some(items) => {
+          for entry in items {
+            ranges.push(entry)
+          }
+          continue
+        }
+        None => ()
+      }
+    }
+    // A nested collating element ([[.x.]]) or equivalence class ([[=x=]]) is a different class
+    // language. Reading it as literal characters would be a plausible but WRONG match, and it
+    // is unrelated to the POSIX named classes, so it stays refused.
+    if c == '[' &&
+      self.pos + 1 < self.chars.length() &&
+      (self.chars[self.pos + 1] == '.' || self.chars[self.pos + 1] == '=') {
       raise EngineError::NotSupported(
-        feature="regex POSIX character class",
-        detail="[[:name:]], [.name.] and [=name=] class syntax is not implemented; only ordinary ranges and the Perl \\d/\\s/\\w classes are",
+        feature="regex POSIX collating element syntax",
+        detail="[.name.] and [=name=] class syntax is not implemented; ordinary ranges, the POSIX named classes ([[:name:]], [[:^name:]]) and the Perl \\d/\\s/\\w classes are",
       )
     }
     let item = if c == '\\' {
