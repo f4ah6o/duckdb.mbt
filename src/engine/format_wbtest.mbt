@@ -46,6 +46,7 @@ fn fmt_test_format_outcome(format : String, args : Array[Scalar]) -> String {
     Some(EngineError::Constraint(_)) => "constraint"
     Some(EngineError::Internal(_)) => "internal"
     Some(EngineError::Interrupted(_)) => "interrupted"
+    Some(EngineError::Transaction(_)) => "transaction"
   }
 }
 

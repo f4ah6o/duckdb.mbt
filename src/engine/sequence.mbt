@@ -6,6 +6,8 @@
 /// statement observes. That is the difference between real sequence state and a plausible number.
 pub(all) struct Sequence {
   name : String
+  /// `TEMP`/`TEMPORARY`: the sequence lives in the connection's own temp scope.
+  temp : Bool
   /// The FIRST value `nextval` produces. DuckDB's `START [WITH] n`; 1 when the option is absent.
   start : Int64
   /// The last value `nextval` produced. The next call produces one more.
@@ -64,15 +66,24 @@ pub fn Sequence::current(self : Sequence) -> Int64 raise EngineError {
 }
 
 ///|
-/// Case-insensitive sequence lookup in the catalog.
-pub fn Database::find_sequence(self : Database, name : String) -> Sequence? {
+/// Case-insensitive sequence lookup in one schema layer.
+fn find_sequence_layer(db : Database, name : String, temp : Bool) -> Sequence? {
   let target = name.to_lower()
-  for i = 0; i < self.sequences.length(); i = i + 1 {
-    if self.sequences[i].name.to_lower() == target {
-      return Some(self.sequences[i])
+  for i = 0; i < db.sequences.length(); i = i + 1 {
+    if db.sequences[i].temp == temp && db.sequences[i].name.to_lower() == target {
+      return Some(db.sequences[i])
     }
   }
   None
+}
+
+///|
+/// Case-insensitive sequence lookup in the catalog (TEMP shadows persistent).
+pub fn Database::find_sequence(self : Database, name : String) -> Sequence? {
+  match find_sequence_layer(self, name, true) {
+    Some(seq) => Some(seq)
+    None => find_sequence_layer(self, name, false)
+  }
 }
 
 ///|

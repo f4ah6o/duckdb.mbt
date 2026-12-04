@@ -1170,6 +1170,7 @@ pub(all) enum Statement {
     /// the statement named no columns; DuckDB allows FEWER aliases than columns.
     columns~ : Array[String],
     query~ : SelectStmt,
+    query_sql~ : String,
     or_replace~ : Bool,
     if_not_exists~ : Bool,
     temp~ : Bool,
@@ -1216,7 +1217,13 @@ pub(all) enum Statement {
   /// to 1, which is DuckDB's default for an ascending sequence, and every other option is
   /// refused by the parser rather than parsed and dropped: a sequence that silently starts at 1
   /// when the statement asked for 10 would be a plausible number with no basis.
-  CreateSequence(name~ : String, start~ : Int64)
+  CreateSequence(name~ : String, start~ : Int64, temp~ : Bool)
+  /// `BEGIN [TRANSACTION]` / `START [TRANSACTION]`.
+  BeginTransaction
+  /// `COMMIT [TRANSACTION]` / `END [TRANSACTION]`.
+  CommitTransaction
+  /// `ROLLBACK [TRANSACTION]` / `ABORT [TRANSACTION]`.
+  RollbackTransaction
   /// `CREATE [OR REPLACE] TYPE <name> AS ENUM (<labels>)`.
   ///
   /// The labels are kept in DECLARATION order because that order is the value's comparison order,

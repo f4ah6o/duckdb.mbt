@@ -3,6 +3,18 @@
 priv enum LazyScanSource {
   TableSource(Table)
   RangeSource(RangeSource)
+  ExternalSource(ExternalTable, ScanPushdown)
+}
+
+///|
+/// Mutable cursor pulling sliced batches from an `ExternalTable::scan` result.
+priv struct ExternalStreamCursor {
+  ext : ExternalTable
+  pushdown : ScanPushdown
+  mut loaded : Bool
+  mut chunks : Array[Chunk]
+  mut chunk_idx : Int32
+  mut row_offset : Int32
 }
 
 ///|
@@ -19,6 +31,7 @@ priv struct LazyScanPlan {
 priv enum QueryStreamState {
   LazyTable(Table, BoundExpr?, Array[PlanItem], Int32, Int32)
   LazyRange(RangeSource, BoundExpr?, Array[PlanItem], Int32)
+  LazyExternal(ExternalStreamCursor, BoundExpr?, Array[PlanItem], Int32)
   BufferedRelation(Relation)
   BufferedOutput(QueryOutput)
   EmptyStream
@@ -27,11 +40,13 @@ priv enum QueryStreamState {
 ///|
 /// Pull-based, cooperatively cancellable query execution stream.
 ///
-/// Created by `Database::open_query`. Direct table scans and `range()`/`generate_series()` scans
-/// without blocking operators produce at most `vector_size` rows per `next_chunk()` pull; blocking
-/// operators and DDL/DML execute under cooperative cancellation and emit slices incrementally.
+/// Created by `Database::open_query` / `Connection::open_query`. Direct table scans,
+/// `ExternalTable` scans, and `range()`/`generate_series()` scans without blocking operators
+/// produce at most `vector_size` rows per `next_chunk()` pull; blocking operators and DDL/DML
+/// execute under cooperative cancellation and emit slices incrementally.
 pub struct QueryStream {
   priv db : Database
+  priv conn : Connection?
   priv stream_names : Array[String]
   priv stream_types : Array[LogicalType]
   priv cancel_token : CancelToken?
@@ -51,10 +66,14 @@ fn extract_scan_and_filter(
   match plan {
     PhysicalScan(SourceTable(table)) => Some((TableSource(table), None))
     PhysicalScan(SourceRange(source)) => Some((RangeSource(source), None))
+    PhysicalScan(SourceExternal(ext, pushdown)) =>
+      Some((ExternalSource(ext, pushdown), None))
     PhysicalFilter(PhysicalScan(SourceTable(table)), predicate) =>
       Some((TableSource(table), Some(predicate)))
     PhysicalFilter(PhysicalScan(SourceRange(source)), predicate) =>
       Some((RangeSource(source), Some(predicate)))
+    PhysicalFilter(PhysicalScan(SourceExternal(ext, pushdown)), predicate) =>
+      Some((ExternalSource(ext, pushdown), Some(predicate)))
     _ => None
   }
 }
@@ -101,29 +120,42 @@ fn extract_lazy_scan(plan : PhysicalPlan) -> LazyScanPlan? {
 }
 
 ///|
-/// Open a SQL query or command as a pull-based `QueryStream`.
-///
-/// Multi-statement inputs execute all statements prior to the final statement first (with
-/// cooperative cancellation checks), and expose the final statement's schema and rows through the
-/// returned `QueryStream`.
+/// Open a SQL query or command as a pull-based `QueryStream` using the database's default
+/// connection context.
 pub fn Database::open_query(
   self : Database,
   sql : String,
   cancel~ : CancelToken? = None,
 ) -> Result[QueryStream, EngineError] {
+  self.default_connection().open_query(sql, cancel~)
+}
+
+///|
+/// Open a SQL query or command on `self` as a pull-based `QueryStream`.
+///
+/// Multi-statement inputs execute all statements prior to the final statement first (with
+/// cooperative cancellation checks), and expose the final statement's schema and rows through the
+/// returned `QueryStream`.
+pub fn Connection::open_query(
+  self : Connection,
+  sql : String,
+  cancel~ : CancelToken? = None,
+) -> Result[QueryStream, EngineError] {
+  if self.closed {
+    return Err(EngineError::Transaction(message="connection is closed"))
+  }
   with_cancel_token_result(cancel, fn() {
     check_active_cancel() catch {
       error => return Err(error)
     }
-    install_session_arithmetic(self)
-    install_session_collation(self)
     let statements = match split_sql_statements(sql) {
       Ok(statements) => statements
       Err(error) => return Err(error)
     }
     if statements.length() == 0 {
       return Ok({
-        db: self,
+        db: self.db,
+        conn: Some(self),
         stream_names: [],
         stream_types: [],
         cancel_token: cancel,
@@ -140,7 +172,7 @@ pub fn Database::open_query(
       check_active_cancel() catch {
         error => return Err(error)
       }
-      match execute_one_statement(self, statements[i]) {
+      match self.execute_one_statement(statements[i]) {
         Ok(_) => ()
         Err(error) => return Err(error)
       }
@@ -150,12 +182,14 @@ pub fn Database::open_query(
     }
     let last_sql = statements[last_index]
     match prepared_command(last_sql) {
-      Some(command) => {
-        let output = execute_prepared_command(self, last_sql, command) catch {
-          error => return Err(error)
+      Some(_) => {
+        let output = match self.execute_one_statement(last_sql) {
+          Ok(out) => out
+          Err(error) => return Err(error)
         }
         return Ok({
-          db: self,
+          db: self.db,
+          conn: Some(self),
           stream_names: output.names,
           stream_types: output.types,
           cancel_token: cancel,
@@ -169,97 +203,117 @@ pub fn Database::open_query(
       }
       None => ()
     }
-    let expanded = expand_macro_calls(self, last_sql) catch {
+    let statement = self.parse_ordinary_statement(last_sql) catch {
       error => return Err(error)
     }
-    let statement = match
-      parse_sql_with(
-        expanded,
-        self.regex_match_operator_full,
-        default_order_descending=self.default_order_descending,
-        max_expression_depth=self.max_expression_depth,
-        enum_types=self.enums,
-        alias_types=self.alias_types,
-      ) {
-      Ok(parsed) => parsed
-      Err(error) => return Err(error)
+    match self.tx {
+      Some(tx) =>
+        if tx.aborted {
+          match statement {
+            CommitTransaction | RollbackTransaction => ()
+            _ =>
+              return Err(
+                EngineError::Transaction(
+                  message="Current transaction is aborted (please ROLLBACK)",
+                ),
+              )
+          }
+        }
+      None => ()
     }
     match statement {
       Select(stmt) => {
-        let logical = plan_select(self, stmt) catch {
-          error => return Err(error)
-        }
-        let names = plan_output_names(logical) catch {
-          error => return Err(error)
-        }
-        let types = plan_output_types(logical) catch {
-          error => return Err(error)
-        }
-        let physical = compile_physical(logical) catch {
-          error => return Err(error)
-        }
-        let plan = if self.optimize {
-          optimize_physical(physical)
-        } else {
-          physical
-        }
-        match extract_lazy_scan(plan) {
-          Some(lazy_plan) => {
-            let state = match lazy_plan.source {
-              TableSource(table) =>
-                LazyTable(
-                  table,
-                  lazy_plan.predicate,
-                  lazy_plan.items,
-                  lazy_plan.limit,
-                  table.row_count(),
-                )
-              RangeSource(source) =>
-                LazyRange(
-                  source,
-                  lazy_plan.predicate,
-                  lazy_plan.items,
-                  lazy_plan.limit,
-                )
+        let opened = Ok(
+          self.run_in_context(false, () => {
+            let logical = plan_select(self.db, stmt)
+            let names = plan_output_names(logical)
+            let types = plan_output_types(logical)
+            let physical = compile_physical(logical)
+            let plan = if self.db.optimize {
+              optimize_physical(physical)
+            } else {
+              physical
             }
-            Ok({
-              db: self,
-              stream_names: names,
-              stream_types: types,
-              cancel_token: cancel,
-              stream_token: CancelToken::new(),
-              state,
-              cursor: 0,
-              emitted: 0,
-              closed: false,
-              finished: false,
-            })
-          }
-          None => {
-            let rel = execute_physical(plan) catch {
-              error => return Err(error)
+            match extract_lazy_scan(plan) {
+              Some(lazy_plan) => {
+                let state = match lazy_plan.source {
+                  TableSource(table) =>
+                    LazyTable(
+                      table,
+                      lazy_plan.predicate,
+                      lazy_plan.items,
+                      lazy_plan.limit,
+                      table.row_count(),
+                    )
+                  RangeSource(source) =>
+                    LazyRange(
+                      source,
+                      lazy_plan.predicate,
+                      lazy_plan.items,
+                      lazy_plan.limit,
+                    )
+                  ExternalSource(ext, pushdown) =>
+                    LazyExternal(
+                      {
+                        ext,
+                        pushdown,
+                        loaded: false,
+                        chunks: [],
+                        chunk_idx: 0,
+                        row_offset: 0,
+                      },
+                      lazy_plan.predicate,
+                      lazy_plan.items,
+                      lazy_plan.limit,
+                    )
+                }
+                {
+                  db: self.db,
+                  conn: Some(self),
+                  stream_names: names,
+                  stream_types: types,
+                  cancel_token: cancel,
+                  stream_token: CancelToken::new(),
+                  state,
+                  cursor: 0,
+                  emitted: 0,
+                  closed: false,
+                  finished: false,
+                }
+              }
+              None => {
+                let rel = execute_physical(plan)
+                {
+                  db: self.db,
+                  conn: Some(self),
+                  stream_names: rel.names,
+                  stream_types: rel.types,
+                  cancel_token: cancel,
+                  stream_token: CancelToken::new(),
+                  state: BufferedRelation(rel),
+                  cursor: 0,
+                  emitted: 0,
+                  closed: false,
+                  finished: false,
+                }
+              }
             }
-            Ok({
-              db: self,
-              stream_names: rel.names,
-              stream_types: rel.types,
-              cancel_token: cancel,
-              stream_token: CancelToken::new(),
-              state: BufferedRelation(rel),
-              cursor: 0,
-              emitted: 0,
-              closed: false,
-              finished: false,
-            })
-          }
+          }),
+        ) catch {
+          error => Err(error)
         }
+        opened
       }
       _ => {
-        let output = execute_statement(self, statement) catch {
-          error => return Err(error)
+        let output = self.execute_parsed_statement(statement) catch {
+          error => {
+            self.mark_tx_aborted()
+            return Err(error)
+          }
         }
         Ok({
-          db: self,
+          db: self.db,
+          conn: Some(self),
           stream_names: output.names,
           stream_types: output.types,
           cancel_token: cancel,
@@ -340,7 +394,7 @@ pub fn QueryStream::next_chunk(self : QueryStream) -> Chunk? raise EngineError {
   }
   with_cancel_tokens(self.cancel_token, Some(self.stream_token), () => {
     check_active_cancel()
-    self.pull_next_chunk()
+    with_connection_runtime(self.conn, () => self.pull_next_chunk())
   })
 }
 
@@ -385,6 +439,8 @@ fn QueryStream::pull_next_chunk(self : QueryStream) -> Chunk? raise EngineError 
       self.pull_lazy_table_chunk(table, predicate, items, limit, snapshot_total)
     LazyRange(source, predicate, items, limit) =>
       self.pull_lazy_range_chunk(source, predicate, items, limit)
+    LazyExternal(cursor, predicate, items, limit) =>
+      self.pull_lazy_external_chunk(cursor, predicate, items, limit)
   }
 }
 
@@ -481,6 +537,70 @@ fn QueryStream::pull_lazy_range_chunk(
       None => continue
     }
   }
+  None
+}
+
+///|
+fn QueryStream::pull_lazy_external_chunk(
+  self : QueryStream,
+  cursor : ExternalStreamCursor,
+  predicate : BoundExpr?,
+  items : Array[PlanItem],
+  limit : Int32,
+) -> Chunk? raise EngineError {
+  if self.emitted >= limit || items.length() == 0 {
+    self.finished = true
+    return None
+  }
+  if !cursor.loaded {
+    check_active_cancel()
+    notify_external_catalog_used(cursor.ext.catalog)
+    let raw_chunks = match (cursor.ext.scan)(cursor.pushdown) {
+      Ok(chunks) => chunks
+      Err(error) => raise error
+    }
+    cursor.chunks = raw_chunks
+    cursor.loaded = true
+  }
+  while cursor.chunk_idx < cursor.chunks.length() {
+    check_active_cancel()
+    if self.emitted >= limit {
+      self.finished = true
+      return None
+    }
+    let raw = cursor.chunks[cursor.chunk_idx]
+    let total_in_chunk = raw.row_count
+    if cursor.row_offset >= total_in_chunk {
+      cursor.chunk_idx = cursor.chunk_idx + 1
+      cursor.row_offset = 0
+      continue
+    }
+    let batch = self.next_batch_size(predicate is Some(_), limit)
+    let remaining_in_chunk = total_in_chunk - cursor.row_offset
+    let take = if batch < remaining_in_chunk {
+      batch
+    } else {
+      remaining_in_chunk
+    }
+    let start = cursor.row_offset
+    cursor.row_offset = cursor.row_offset + take
+    if cursor.row_offset >= total_in_chunk {
+      cursor.chunk_idx = cursor.chunk_idx + 1
+      cursor.row_offset = 0
+    }
+    let scanned = external_chunk_slice_to_relation(
+      cursor.ext,
+      cursor.pushdown,
+      raw,
+      start,
+      take,
+    )
+    match self.filter_and_project_batch(scanned, predicate, items, limit) {
+      Some(chunk) => return Some(chunk)
+      None => continue
+    }
+  }
+  self.finished = true
   None
 }
 

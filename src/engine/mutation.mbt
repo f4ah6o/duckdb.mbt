@@ -52,6 +52,34 @@ fn count_output(db : Database, count : Int32) -> QueryOutput raise EngineError {
 }
 
 ///|
+/// Resolve a mutable local table for `DELETE`/`UPDATE`/`ALTER`, rejecting views and external tables.
+fn resolve_mutable_local_table(
+  db : Database,
+  table : String,
+  op : String,
+) -> Table raise EngineError {
+  match resolve_table_target(db, table) {
+    LocalTable(found) => found
+    LocalView(_) =>
+      raise EngineError::Catalog(
+        message="cannot " + op + " view '" + table + "'",
+      )
+    External(ext) =>
+      raise EngineError::NotSupported(
+        feature=op +
+          " on external table '" +
+          ext.catalog +
+          "." +
+          ext.schema +
+          "." +
+          ext.name +
+          "'",
+        detail="external catalogs support scan and insert only",
+      )
+  }
+}
+
+///|
 /// Execute `DELETE FROM <table> [WHERE <expr>]`.
 ///
 /// The predicate is evaluated ONCE over the scanned relation, so it sees every row exactly as a
@@ -63,11 +91,7 @@ fn execute_delete(
   table : String,
   where_ : Expr?,
 ) -> QueryOutput raise EngineError {
-  let target = match db.find_table(table) {
-    Some(found) => found
-    None =>
-      raise EngineError::Catalog(message="table '" + table + "' does not exist")
-  }
+  let target = resolve_mutable_local_table(db, table, "DELETE")
   let (rel, origins) = build_source(
     db,
     Some(TableRef(name=table, as_name=None)),
@@ -124,11 +148,7 @@ fn execute_update(
   from : FromSource?,
   where_ : Expr?,
 ) -> QueryOutput raise EngineError {
-  let target = match db.find_table(table) {
-    Some(found) => found
-    None =>
-      raise EngineError::Catalog(message="table '" + table + "' does not exist")
-  }
+  let target = resolve_mutable_local_table(db, table, "UPDATE")
   let (rel, origins) = build_source(
     db,
     Some(TableRef(name=table, as_name=table_alias)),
@@ -295,11 +315,7 @@ fn execute_alter_column_type_using(
   type_ : LogicalType,
   using_ : Expr,
 ) -> QueryOutput raise EngineError {
-  let target = match db.find_table(table) {
-    Some(found) => found
-    None =>
-      raise EngineError::Catalog(message="table '" + table + "' does not exist")
-  }
+  let target = resolve_mutable_local_table(db, table, "ALTER")
   let index = match find_name(target.columns, column) {
     Some(found) => found
     None =>

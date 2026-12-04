@@ -45,6 +45,28 @@ pub(all) struct Table {
   /// makes the identity survive an UPDATE (the row keeps the number it was given) and what
   /// keeps a deleted row's number from being reused for a different row.
   mut next_rowid : Int64
+  /// Monotonic commit version of the database at the last committed modification to this table.
+  mut version : Int64
+}
+
+///|
+/// Deep-clone table metadata and copy-on-write column slices for snapshot isolation.
+fn Table::clone_snapshot(self : Table) -> Table {
+  {
+    name: self.name,
+    temp: self.temp,
+    columns: self.columns.copy(),
+    types: self.types.copy(),
+    generated: self.generated.copy(),
+    constraints: self.constraints.copy(),
+    rowids: self.rowids.copy(),
+    pending: self.pending.map(fn(row) { row.copy() }),
+    pending_rowids: self.pending_rowids.copy(),
+    typed: self.typed.map(fn(cols) { cols.copy() }),
+    typed_dirty: self.typed_dirty,
+    next_rowid: self.next_rowid,
+    version: self.version,
+  }
 }
 
 ///|
@@ -84,7 +106,21 @@ pub(all) struct View {
   /// statement named none.
   columns : Array[String]
   query : SelectStmt
+  query_sql : String
   temp : Bool
+  mut version : Int64
+}
+
+///|
+fn View::clone_snapshot(self : View) -> View {
+  {
+    name: self.name,
+    columns: self.columns.copy(),
+    query: self.query,
+    query_sql: self.query_sql,
+    temp: self.temp,
+    version: self.version,
+  }
 }
 
 ///|
@@ -188,6 +224,12 @@ pub(all) struct Database {
   /// mixing the two lists would lose which rule applies. A CREATE TYPE name may not collide with
   /// a name in EITHER list.
   mut alias_types : Array[AliasType]
+  /// Attached external catalogs registered via `Database::attach_catalog`.
+  external_catalogs : Array[ExternalCatalog]
+  /// Monotonic commit counter incremented on each committed persistent catalog/data write.
+  mut commit_version : Int64
+  /// Default connection context used by `Database::execute` / `execute_cancellable` / `open_query`.
+  mut default_conn : Connection?
 }
 
 ///|
@@ -221,6 +263,9 @@ pub fn Database::new() -> Database {
     expanding_views: [],
     enums: [],
     alias_types: [],
+    external_catalogs: [],
+    commit_version: 0L,
+    default_conn: None,
   }
 }
 
@@ -256,6 +301,9 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
     expanding_views: [],
     enums: [],
     alias_types: [],
+    external_catalogs: [],
+    commit_version: 0L,
+    default_conn: None,
   }
 }
 
@@ -265,7 +313,7 @@ pub fn Database::with_vector_size(vector_size : Int32) -> Database {
 /// The unoptimized path is not a debugging leftover: it is the other half of
 /// optimized-vs-unoptimized verification, and a rewrite nobody can turn off cannot be falsified.
 pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
-  {
+  let db = {
     tables: self.tables,
     views: self.views,
     sequences: self.sequences,
@@ -286,7 +334,12 @@ pub fn Database::with_optimizer(self : Database, enabled : Bool) -> Database {
     expanding_views: self.expanding_views,
     enums: self.enums,
     alias_types: self.alias_types,
+    external_catalogs: self.external_catalogs,
+    commit_version: self.commit_version,
+    default_conn: None,
   }
+  db.default_conn = clone_default_connection_for_db(self.default_conn, db)
+  db
 }
 
 ///|
@@ -501,7 +554,7 @@ pub fn Database::execute(
   self : Database,
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
-  execute_sql_with_cancel(self, sql, None)
+  self.default_connection().execute(sql)
 }
 
 ///|
@@ -511,90 +564,7 @@ pub fn Database::execute_cancellable(
   sql : String,
   cancel : CancelToken,
 ) -> Result[QueryOutput, EngineError] {
-  execute_sql_with_cancel(self, sql, Some(cancel))
-}
-
-///|
-fn execute_sql_with_cancel(
-  db : Database,
-  sql : String,
-  cancel : CancelToken?,
-) -> Result[QueryOutput, EngineError] {
-  with_cancel_token_result(cancel, fn() {
-    check_active_cancel() catch {
-      error => return Err(error)
-    }
-    install_session_arithmetic(db)
-    install_session_collation(db)
-    // The list is scanned WHOLE before any of it runs: an unterminated literal or comment rejects
-    // the command instead of leaving the statements before it applied, which is DuckDB's rule
-    // (measured: `CREATE TABLE x ...; SELECT 'unterminated` creates nothing).
-    let statements = match split_sql_statements(sql) {
-      Ok(statements) => statements
-      Err(error) => return Err(error)
-    }
-    let mut last = QueryOutput::empty()
-    for statement in statements {
-      check_active_cancel() catch {
-        error => return Err(error)
-      }
-      match execute_one_statement(db, statement) {
-        Ok(output) => last = output
-        Err(error) => return Err(error)
-      }
-    }
-    Ok(last)
-  })
-}
-
-///|
-/// Execute one statement of a command: the dispatch that used to be the whole of `execute`.
-fn execute_one_statement(
-  db : Database,
-  sql : String,
-) -> Result[QueryOutput, EngineError] {
-  // PREPARE, EXECUTE and DEALLOCATE are statement FORMS whose argument is not an expression this
-  // engine's grammar can hold: a prepared body is kept as TEXT and re-parsed with the EXECUTE
-  // arguments spliced into its parameter positions (see `prepared.mbt` for why, and for the
-  // oracle-measured rules it reproduces). They are therefore dispatched before the ordinary
-  // parser, which cannot see a statement parameter at all.
-  match prepared_command(sql) {
-    Some(command) =>
-      Ok(execute_prepared_command(db, sql, command)) catch {
-        error => Err(error)
-      }
-    None => execute_ordinary_statement(db, sql)
-  }
-}
-
-///|
-/// Execute one ordinary statement: parsed by the SQL grammar and run.
-///
-/// Split out of `execute` so the prepared-statement dispatch stays one arm rather than a nested
-/// match around the whole of the ordinary path.
-fn execute_ordinary_statement(
-  db : Database,
-  sql : String,
-) -> Result[QueryOutput, EngineError] {
-  // Macro calls are expanded BEFORE the statement is parsed: a macro stands in an expression or
-  // in FROM, and neither the grammar nor the binder knows about macros. The rewrite is textual
-  // (see `macro.mbt`), so it is done once, here, where the statement text still exists.
-  let sql = expand_macro_calls(db, sql) catch { error => return Err(error) }
-  match
-    parse_sql_with(
-      sql,
-      db.regex_match_operator_full,
-      default_order_descending=db.default_order_descending,
-      max_expression_depth=db.max_expression_depth,
-      enum_types=db.enums,
-      alias_types=db.alias_types,
-    ) {
-    Err(error) => Err(error)
-    Ok(statement) =>
-      Ok(execute_statement(db, statement)) catch {
-        error => Err(error)
-      }
-  }
+  self.default_connection().execute_cancellable(sql, cancel)
 }
 
 ///|
@@ -606,34 +576,38 @@ pub fn Database::execute_reference(
   self : Database,
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
-  install_session_arithmetic(self)
-  install_session_collation(self)
-  let sql = expand_macro_calls(self, sql) catch { error => return Err(error) }
-  match
-    parse_sql_with(
-      sql,
-      self.regex_match_operator_full,
-      default_order_descending=self.default_order_descending,
-      max_expression_depth=self.max_expression_depth,
-      enum_types=self.enums,
-      alias_types=self.alias_types,
-    ) {
-    Err(error) => Err(error)
-    Ok(statement) =>
-      match statement {
-        Select(stmt) =>
-          Ok(execute_select_reference(self, stmt)) catch {
-            error => Err(error)
-          }
-        _ =>
-          Err(
-            EngineError::NotSupported(
-              feature="reference path for non-SELECT statement",
-              detail="the reference path executes SELECT only",
-            ),
-          )
-      }
-  }
+  self
+  .default_connection()
+  .run_reference(fn() {
+    install_session_arithmetic(self)
+    install_session_collation(self)
+    let sql = expand_macro_calls(self, sql) catch { error => return Err(error) }
+    match
+      parse_sql_with(
+        sql,
+        self.regex_match_operator_full,
+        default_order_descending=self.default_order_descending,
+        max_expression_depth=self.max_expression_depth,
+        enum_types=self.enums,
+        alias_types=self.alias_types,
+      ) {
+      Err(error) => Err(error)
+      Ok(statement) =>
+        match statement {
+          Select(stmt) =>
+            Ok(execute_select_reference(self, stmt)) catch {
+              error => Err(error)
+            }
+          _ =>
+            Err(
+              EngineError::NotSupported(
+                feature="reference path for non-SELECT statement",
+                detail="the reference path executes SELECT only",
+              ),
+            )
+        }
+    }
+  })
 }
 
 ///|
@@ -849,7 +823,9 @@ fn execute_statement(
           typed: None,
           typed_dirty: false,
           next_rowid: 0L,
+          version: 0L,
         })
+        notify_local_table_write(name, temp)
       }
       QueryOutput::empty()
     }
@@ -919,10 +895,20 @@ fn execute_statement(
         },
         typed_dirty: !stored,
         next_rowid: result.row_count.to_int64(),
+        version: 0L,
       })
+      notify_local_table_write(name, temp)
       QueryOutput::empty()
     }
-    CreateView(name~, columns~, query~, or_replace~, if_not_exists~, temp~) => {
+    CreateView(
+      name~,
+      columns~,
+      query~,
+      query_sql~,
+      or_replace~,
+      if_not_exists~,
+      temp~,
+    ) => {
       let existing_table = find_table_layer(db, name, temp)
       let existing_view = find_view_layer(db, name, temp)
       let mut create = true
@@ -968,17 +954,24 @@ fn execute_statement(
         if existing_view is Some(_) {
           ignore(forget_view_layer(db, name, temp))
         }
-        db.views.push({ name, columns, query, temp, })
+        db.views.push({ name, columns, query, query_sql, temp, version: 0L, })
+        notify_local_view_write(name, temp)
       }
       QueryOutput::empty()
     }
     InsertSelect(table~, columns~, by_name~, query~) => {
-      let target = match db.find_table(table) {
-        Some(t) => t
-        None =>
-          raise EngineError::Catalog(
-            message="table '" + table + "' does not exist",
+      let target = match resolve_table_target(db, table) {
+        External(ext) => {
+          let output = execute_select(db, query)
+          return execute_insert_select_external(
+            db, ext, table, columns, by_name, output,
           )
+        }
+        LocalView(_) =>
+          raise EngineError::Catalog(
+            message="cannot insert into view '" + table + "'",
+          )
+        LocalTable(t) => t
       }
       let output = execute_select(db, query)
       // Which target column each source column writes to. `BY NAME` matches on the name; the
@@ -1111,6 +1104,11 @@ fn execute_statement(
       let mut found = forget_table_layer(db, name, true)
       if !found {
         found = forget_table_layer(db, name, false)
+        if found {
+          notify_local_table_write(name, false)
+        }
+      } else {
+        notify_local_table_write(name, true)
       }
       if !found {
         if find_view_layer(db, name, true) is Some(_) ||
@@ -1133,6 +1131,11 @@ fn execute_statement(
       let mut found = forget_view_layer(db, name, true)
       if !found {
         found = forget_view_layer(db, name, false)
+        if found {
+          notify_local_view_write(name, false)
+        }
+      } else {
+        notify_local_view_write(name, true)
       }
       if !found {
         if find_table_layer(db, name, true) is Some(_) ||
@@ -1152,12 +1155,14 @@ fn execute_statement(
       QueryOutput::empty()
     }
     Insert(table~, columns~, rows~) => {
-      let target = match db.find_table(table) {
-        Some(t) => t
-        None =>
+      let target = match resolve_table_target(db, table) {
+        External(ext) =>
+          return execute_insert_values_external(db, ext, table, columns, rows)
+        LocalView(_) =>
           raise EngineError::Catalog(
-            message="table '" + table + "' does not exist",
+            message="cannot insert into view '" + table + "'",
           )
+        LocalTable(t) => t
       }
       // Without an explicit list the positional values map onto the INSERTABLE columns only:
       // measured on 2.0.1, a table (a, b AS (a+1), c) takes two values, not three.
@@ -1300,27 +1305,29 @@ fn execute_statement(
       db.alias_types.push({ name, base, })
       QueryOutput::empty()
     }
-    CreateSequence(name~, start~) => {
+    CreateSequence(name~, start~, temp~) => {
       // A table and a sequence share one name space, as they do in DuckDB. Registering the
       // second object under an existing name would leave `FROM name` and `nextval('name')`
       // disagreeing about what the name means.
-      if db.find_sequence(name) is Some(_) {
+      if find_sequence_layer(db, name, temp) is Some(_) {
         raise EngineError::Catalog(
           message="sequence '" + name + "' already exists",
         )
       }
-      if db.find_table(name) is Some(_) {
+      if find_table_layer(db, name, temp) is Some(_) {
         raise EngineError::Catalog(
           message="a table named '" + name + "' already exists",
         )
       }
       db.sequences.push({
         name,
+        temp,
         start,
         // The first `nextval` produces `start`; the counter is not advanced until then.
         last_value: 0L,
         started: false,
       })
+      notify_local_sequence_write(name, temp)
       QueryOutput::empty()
     }
     CreateMacro(name~, params~, body~, is_table~, or_replace~) => {
@@ -1582,6 +1589,10 @@ fn execute_statement(
       install_session_collation(db)
       QueryOutput::empty()
     }
+    BeginTransaction | CommitTransaction | RollbackTransaction =>
+      raise EngineError::Transaction(
+        message="transaction control statement must execute via a Connection",
+      )
   }
 }
 
@@ -1849,6 +1860,7 @@ fn Table::replace_rows(
   self.pending = []
   self.pending_rowids = []
   self.typed_dirty = false
+  notify_local_table_write(self.name, self.temp)
 }
 
 ///|
@@ -2072,6 +2084,7 @@ fn Table::append_rows(
     self.pending_rowids.push(self.next_rowid)
     self.next_rowid = self.next_rowid + 1L
   }
+  notify_local_table_write(self.name, self.temp)
 }
 
 ///|
@@ -2840,11 +2853,11 @@ fn build_source(
   match from {
     None => (Relation::unit(1), [])
     Some(TableRef(name~, as_name~)) =>
-      match db.find_table(name) {
+      match resolve_table_target(db, name) {
         // `transpose_rows` yields column-major data, which is what the columnar
         // constructor takes; passing it to the row-major one silently produced empty
         // tables, which the corpus caught immediately.
-        Some(table) => {
+        LocalTable(table) => {
           table.flush()
           let stored = match table.typed {
             Some(built) => built
@@ -2869,29 +2882,34 @@ fn build_source(
               columns: stored + [rowid],
               row_count: table.row_count(),
             },
-            star_origins_for_table(table, as_name, name),
+            star_origins_for_table(table, as_name, table.name),
           )
         }
-        None =>
-          match db.find_view(name) {
-            // A view is executed where it is named, through THIS route's own executor, so the
-            // reference path stays an independent witness for the view's rows as well.
-            Some(view) => {
-              let relation = view_reference_relation(db, view)
-              let qualifier = match as_name {
-                Some(alias_name) => alias_name
-                None => name
-              }
-              (
-                relation,
-                star_origins_for_width(relation.names.length(), Some(qualifier)),
-              )
-            }
-            None =>
-              raise EngineError::Catalog(
-                message="table '" + name + "' does not exist",
-              )
+        LocalView(view) => {
+          // A view is executed where it is named, through THIS route's own executor, so the
+          // reference path stays an independent witness for the view's rows as well.
+          let relation = view_reference_relation(db, view)
+          let qualifier = match as_name {
+            Some(alias_name) => alias_name
+            None => view.name
           }
+          (
+            relation,
+            star_origins_for_width(relation.names.length(), Some(qualifier)),
+          )
+        }
+        External(ext) => {
+          let pushdown = ScanPushdown::empty()
+          notify_external_catalog_used(ext.catalog)
+          let chunks = match (ext.scan)(pushdown) {
+            Ok(chunks) => chunks
+            Err(error) => raise error
+          }
+          (
+            external_chunks_to_relation(ext, pushdown, chunks),
+            star_origins_for_external(ext, as_name),
+          )
+        }
       }
     Some(ValuesRef(rows~, column_names~, as_name~)) => {
       let relation = eval_values(rows, column_names)

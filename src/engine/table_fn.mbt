@@ -48,6 +48,9 @@ fn table_fn_relation(
     "repeat" => repeat_table_relation(args, column_names)
     "query" => query_table_relation(db, args, as_name, column_names, run~)
     "duckdb_types" => duckdb_types_relation(args, named, column_names)
+    "duckdb_schemas" => duckdb_schemas_relation(db, args, named, column_names)
+    "duckdb_tables" => duckdb_tables_relation(db, args, named, column_names)
+    "duckdb_views" => duckdb_views_relation(db, args, named, column_names)
     _ => raise refuse_table_fn(name)
   }
 }
@@ -76,17 +79,527 @@ fn refuse_table_fn(name : String) -> EngineError {
         feature="table function in FROM: duckdb_columns()",
         detail="the view exposes DuckDB catalog allocations (database_oid, schema_oid, table_oid) and per-type storage metadata (data_type_id, character_maximum_length, numeric_precision) beside the declared type; this engine's catalog has no such ids, so answering them would be a plausible wrong row set",
       )
-    "duckdb_views" =>
-      EngineError::NotSupported(
-        feature="table function in FROM: duckdb_views()",
-        detail="the view exposes view_oid and schema/database oids that are DuckDB catalog allocations, and its sql column is DuckDB's re-printed statement text; reproducing either from this engine's catalog would be a plausible wrong row set",
-      )
     _ =>
       EngineError::NotSupported(
         feature="table function in FROM: " + name + "()",
-        detail="this engine has no exact row producer for this table function; implemented here: generate_series(), unnest(), histogram_values() and histogram() (both equi-width only), repeat(), query() and duckdb_types()",
+        detail="this engine has no exact row producer for this table function; implemented here: generate_series(), unnest(), histogram_values() and histogram() (both equi-width only), repeat(), query(), duckdb_types(), duckdb_schemas(), duckdb_tables(), and duckdb_views()",
       )
   }
+}
+
+///|
+priv struct CatalogSchemaEntry {
+  oid : Int64
+  database_name : String
+  database_oid : Int64
+  schema_name : String
+  internal : Bool
+  external_catalog : ExternalCatalog?
+}
+
+///|
+/// Enumerate `memory.main` plus every schema of every attached `ExternalCatalog`, assigning
+/// stable distinct positive OIDs shared across `duckdb_schemas()`, `duckdb_tables()`, and
+/// `duckdb_views()`.
+fn catalog_schema_entries(
+  db : Database,
+) -> Array[CatalogSchemaEntry] raise EngineError {
+  let entries : Array[CatalogSchemaEntry] = [
+    {
+      oid: 1L,
+      database_name: "memory",
+      database_oid: 1L,
+      schema_name: "main",
+      internal: true,
+      external_catalog: None,
+    },
+  ]
+  let mut next_schema_oid = 2L
+  let mut next_db_oid = 2L
+  for catalog in db.external_catalogs {
+    let db_oid = next_db_oid
+    next_db_oid = next_db_oid + 1L
+    let schemas = match (catalog.list_schemas)() {
+      Ok(list) => list
+      Err(err) => raise err
+    }
+    for schema_name in schemas {
+      let sch_oid = next_schema_oid
+      next_schema_oid = next_schema_oid + 1L
+      entries.push({
+        oid: sch_oid,
+        database_name: catalog.name,
+        database_oid: db_oid,
+        schema_name,
+        internal: schema_name.to_lower() == "main",
+        external_catalog: Some(catalog),
+      })
+    }
+  }
+  entries
+}
+
+///|
+fn validate_zero_arg_introspection_fn(
+  fn_name : String,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+) -> Unit raise EngineError {
+  if named.length() > 0 {
+    let (key, _) = named[0]
+    raise EngineError::Binder(
+      message="Invalid named parameter \"" +
+        key +
+        "\" for function " +
+        fn_name +
+        "\nFunction does not accept any named parameters.",
+    )
+  }
+  if args.length() > 0 {
+    let rendered : Array[String] = []
+    for arg in args {
+      rendered.push(duckdb_types_argument_name(arg))
+    }
+    raise EngineError::Binder(
+      message="No function matches the given name and argument types '" +
+        fn_name +
+        "(" +
+        rendered.join(", ") +
+        ")'. You might need to add explicit type casts.",
+    )
+  }
+}
+
+///|
+fn apply_introspection_column_names(
+  defaults : Array[String],
+  column_names : Array[String],
+) -> Array[String] {
+  Array::makei(defaults.length(), fn(i) {
+    if i < column_names.length() {
+      column_names[i]
+    } else {
+      defaults[i]
+    }
+  })
+}
+
+///|
+fn is_simple_sql_ident(name : String) -> Bool {
+  if name.length() == 0 {
+    return false
+  }
+  let mut first = true
+  for c in name {
+    let is_alpha = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+    let is_digit = c >= '0' && c <= '9'
+    if first {
+      if !is_alpha {
+        return false
+      }
+      first = false
+    } else if !is_alpha && !is_digit {
+      return false
+    }
+  }
+  match name.to_lower() {
+    "select"
+    | "from"
+    | "where"
+    | "group"
+    | "order"
+    | "limit"
+    | "offset"
+    | "table"
+    | "view"
+    | "create"
+    | "insert"
+    | "update"
+    | "delete"
+    | "drop"
+    | "alter"
+    | "as"
+    | "on"
+    | "using"
+    | "join"
+    | "and"
+    | "or"
+    | "not"
+    | "null"
+    | "true"
+    | "false"
+    | "in"
+    | "is"
+    | "case"
+    | "when"
+    | "then"
+    | "else"
+    | "end"
+    | "union"
+    | "intersect"
+    | "except"
+    | "with"
+    | "values"
+    | "distinct"
+    | "all"
+    | "primary"
+    | "key"
+    | "unique"
+    | "default"
+    | "constraint"
+    | "name"
+    | "sql" => false
+    _ => true
+  }
+}
+
+///|
+fn quote_sql_ident(name : String) -> String {
+  if is_simple_sql_ident(name) {
+    name
+  } else {
+    "\"" + name.replace_all(old="\"", new="\"\"") + "\""
+  }
+}
+
+///|
+fn format_create_table_sql(
+  name : String,
+  columns : Array[String],
+  types : Array[LogicalType],
+  constraints : Array[ColumnConstraint],
+) -> String {
+  let col_defs : Array[String] = []
+  for i = 0; i < columns.length(); i = i + 1 {
+    let col_name = columns[i]
+    let mut def = quote_sql_ident(col_name) + " " + types[i].nested_name()
+    let mut has_pk = false
+    let mut has_unique = false
+    let mut has_not_null = false
+    for c in constraints {
+      if c.column.to_lower() == col_name.to_lower() {
+        match c.kind {
+          PrimaryKey => has_pk = true
+          Unique => has_unique = true
+          NotNull => has_not_null = true
+        }
+      }
+    }
+    if has_pk {
+      def = def + " PRIMARY KEY"
+    } else {
+      if has_unique {
+        def = def + " UNIQUE"
+      }
+      if has_not_null {
+        def = def + " NOT NULL"
+      }
+    }
+    col_defs.push(def)
+  }
+  "CREATE TABLE " + quote_sql_ident(name) + "(" + col_defs.join(", ") + ");"
+}
+
+///|
+fn format_create_view_sql(view : View) -> String {
+  let col_clause = if view.columns.length() > 0 {
+    " (" + view.columns.map(quote_sql_ident).join(", ") + ")"
+  } else {
+    ""
+  }
+  "CREATE VIEW " +
+  quote_sql_ident(view.name) +
+  col_clause +
+  " AS " +
+  view.query_sql +
+  ";"
+}
+
+///|
+let duckdb_schemas_column_names : Array[String] = [
+  "oid", "database_name", "database_oid", "schema_name", "comment", "tags", "internal",
+  "sql", "parent_schema", "parent_schema_oid",
+]
+
+///|
+let duckdb_schemas_column_types : Array[LogicalType] = [
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::Varchar,
+  LogicalType::Map(LogicalType::Varchar, LogicalType::Varchar),
+  LogicalType::Boolean,
+  LogicalType::Varchar,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+]
+
+///|
+/// `duckdb_schemas()`: DuckDB v2.0.1 schema introspection table function.
+fn duckdb_schemas_relation(
+  db : Database,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  validate_zero_arg_introspection_fn("duckdb_schemas", args, named)
+  let names = apply_introspection_column_names(
+    duckdb_schemas_column_names, column_names,
+  )
+  let entries = catalog_schema_entries(db)
+  let oids : Array[Scalar] = []
+  let database_names : Array[Scalar] = []
+  let database_oids : Array[Scalar] = []
+  let schema_names : Array[Scalar] = []
+  let comments : Array[Scalar] = []
+  let tags : Array[Scalar] = []
+  let internals : Array[Scalar] = []
+  let sqls : Array[Scalar] = []
+  let parent_schemas : Array[Scalar] = []
+  let parent_schema_oids : Array[Scalar] = []
+  let empty_tags : Array[(Scalar, Scalar)] = []
+  for entry in entries {
+    oids.push(Scalar::Int(entry.oid))
+    database_names.push(Scalar::String(entry.database_name))
+    database_oids.push(Scalar::Int(entry.database_oid))
+    schema_names.push(Scalar::String(entry.schema_name))
+    comments.push(Scalar::Null)
+    tags.push(Scalar::Map(empty_tags))
+    internals.push(Scalar::Bool(entry.internal))
+    sqls.push(Scalar::Null)
+    parent_schemas.push(Scalar::Null)
+    parent_schema_oids.push(Scalar::Null)
+  }
+  Relation::from_columns(names, duckdb_schemas_column_types, [
+    oids, database_names, database_oids, schema_names, comments, tags, internals,
+    sqls, parent_schemas, parent_schema_oids,
+  ])
+}
+
+///|
+let duckdb_tables_column_names : Array[String] = [
+  "database_name", "database_oid", "schema_name", "schema_oid", "table_name", "table_oid",
+  "comment", "tags", "internal", "temporary", "has_primary_key", "estimated_size",
+  "column_count", "index_count", "check_constraint_count", "sql",
+]
+
+///|
+let duckdb_tables_column_types : Array[LogicalType] = [
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::Map(LogicalType::Varchar, LogicalType::Varchar),
+  LogicalType::Boolean,
+  LogicalType::Boolean,
+  LogicalType::Boolean,
+  LogicalType::BigInt,
+  LogicalType::BigInt,
+  LogicalType::BigInt,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+]
+
+///|
+/// `duckdb_tables()`: DuckDB v2.0.1 table introspection table function.
+fn duckdb_tables_relation(
+  db : Database,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  validate_zero_arg_introspection_fn("duckdb_tables", args, named)
+  let names = apply_introspection_column_names(
+    duckdb_tables_column_names, column_names,
+  )
+  let schemas = catalog_schema_entries(db)
+  let database_names : Array[Scalar] = []
+  let database_oids : Array[Scalar] = []
+  let schema_names : Array[Scalar] = []
+  let schema_oids : Array[Scalar] = []
+  let table_names : Array[Scalar] = []
+  let table_oids : Array[Scalar] = []
+  let comments : Array[Scalar] = []
+  let tags : Array[Scalar] = []
+  let internals : Array[Scalar] = []
+  let temporaries : Array[Scalar] = []
+  let has_pks : Array[Scalar] = []
+  let estimated_sizes : Array[Scalar] = []
+  let column_counts : Array[Scalar] = []
+  let index_counts : Array[Scalar] = []
+  let check_counts : Array[Scalar] = []
+  let sqls : Array[Scalar] = []
+  let empty_tags : Array[(Scalar, Scalar)] = []
+  let mut next_table_oid = 1000L
+  for table in db.tables {
+    if table.temp {
+      continue
+    }
+    let table_oid = next_table_oid
+    next_table_oid = next_table_oid + 1L
+    let mut has_pk = false
+    let mut idx_count = 0L
+    for c in table.constraints {
+      match c.kind {
+        PrimaryKey => {
+          has_pk = true
+          idx_count = idx_count + 1L
+        }
+        Unique => idx_count = idx_count + 1L
+        NotNull => ()
+      }
+    }
+    database_names.push(Scalar::String("memory"))
+    database_oids.push(Scalar::Int(1L))
+    schema_names.push(Scalar::String("main"))
+    schema_oids.push(Scalar::Int(1L))
+    table_names.push(Scalar::String(table.name))
+    table_oids.push(Scalar::Int(table_oid))
+    comments.push(Scalar::Null)
+    tags.push(Scalar::Map(empty_tags))
+    internals.push(Scalar::Bool(false))
+    temporaries.push(Scalar::Bool(false))
+    has_pks.push(Scalar::Bool(has_pk))
+    estimated_sizes.push(Scalar::Int(table.row_count().to_int64()))
+    column_counts.push(Scalar::Int(table.columns.length().to_int64()))
+    index_counts.push(Scalar::Int(idx_count))
+    check_counts.push(Scalar::Int(0L))
+    sqls.push(
+      Scalar::String(
+        format_create_table_sql(
+          table.name,
+          table.columns,
+          table.types,
+          table.constraints,
+        ),
+      ),
+    )
+  }
+  for entry in schemas {
+    match entry.external_catalog {
+      Some(catalog) => {
+        let ext_tables = match (catalog.list_tables)(entry.schema_name) {
+          Ok(list) => list
+          Err(err) => raise err
+        }
+        for ext in ext_tables {
+          let table_oid = next_table_oid
+          next_table_oid = next_table_oid + 1L
+          database_names.push(Scalar::String(entry.database_name))
+          database_oids.push(Scalar::Int(entry.database_oid))
+          schema_names.push(Scalar::String(entry.schema_name))
+          schema_oids.push(Scalar::Int(entry.oid))
+          table_names.push(Scalar::String(ext.name))
+          table_oids.push(Scalar::Int(table_oid))
+          comments.push(Scalar::Null)
+          tags.push(Scalar::Map(empty_tags))
+          internals.push(Scalar::Bool(false))
+          temporaries.push(Scalar::Bool(false))
+          has_pks.push(Scalar::Bool(false))
+          estimated_sizes.push(Scalar::Int(0L))
+          column_counts.push(Scalar::Int(ext.columns.length().to_int64()))
+          index_counts.push(Scalar::Int(0L))
+          check_counts.push(Scalar::Int(0L))
+          sqls.push(
+            Scalar::String(
+              format_create_table_sql(ext.name, ext.columns, ext.types, []),
+            ),
+          )
+        }
+      }
+      None => ()
+    }
+  }
+  Relation::from_columns(names, duckdb_tables_column_types, [
+    database_names, database_oids, schema_names, schema_oids, table_names, table_oids,
+    comments, tags, internals, temporaries, has_pks, estimated_sizes, column_counts,
+    index_counts, check_counts, sqls,
+  ])
+}
+
+///|
+let duckdb_views_column_names : Array[String] = [
+  "database_name", "database_oid", "schema_name", "schema_oid", "view_name", "view_oid",
+  "comment", "tags", "internal", "temporary", "column_count", "sql", "is_bound",
+]
+
+///|
+let duckdb_views_column_types : Array[LogicalType] = [
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::Map(LogicalType::Varchar, LogicalType::Varchar),
+  LogicalType::Boolean,
+  LogicalType::Boolean,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::Boolean,
+]
+
+///|
+/// `duckdb_views()`: DuckDB v2.0.1 view introspection table function.
+fn duckdb_views_relation(
+  db : Database,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  validate_zero_arg_introspection_fn("duckdb_views", args, named)
+  let names = apply_introspection_column_names(
+    duckdb_views_column_names, column_names,
+  )
+  let database_names : Array[Scalar] = []
+  let database_oids : Array[Scalar] = []
+  let schema_names : Array[Scalar] = []
+  let schema_oids : Array[Scalar] = []
+  let view_names : Array[Scalar] = []
+  let view_oids : Array[Scalar] = []
+  let comments : Array[Scalar] = []
+  let tags : Array[Scalar] = []
+  let internals : Array[Scalar] = []
+  let temporaries : Array[Scalar] = []
+  let column_counts : Array[Scalar] = []
+  let sqls : Array[Scalar] = []
+  let is_bounds : Array[Scalar] = []
+  let empty_tags : Array[(Scalar, Scalar)] = []
+  let mut next_view_oid = 10000L
+  for view in db.views {
+    if view.temp {
+      continue
+    }
+    let view_oid = next_view_oid
+    next_view_oid = next_view_oid + 1L
+    let col_count : Int64 = plan_output_names(plan_select(db, view.query))
+      .length()
+      .to_int64() catch {
+        _ => view.columns.length().to_int64()
+      }
+    database_names.push(Scalar::String("memory"))
+    database_oids.push(Scalar::Int(1L))
+    schema_names.push(Scalar::String("main"))
+    schema_oids.push(Scalar::Int(1L))
+    view_names.push(Scalar::String(view.name))
+    view_oids.push(Scalar::Int(view_oid))
+    comments.push(Scalar::Null)
+    tags.push(Scalar::Map(empty_tags))
+    internals.push(Scalar::Bool(false))
+    temporaries.push(Scalar::Bool(false))
+    column_counts.push(Scalar::Int(col_count))
+    sqls.push(Scalar::String(format_create_view_sql(view)))
+    is_bounds.push(Scalar::Bool(true))
+  }
+  Relation::from_columns(names, duckdb_views_column_types, [
+    database_names, database_oids, schema_names, schema_oids, view_names, view_oids,
+    comments, tags, internals, temporaries, column_counts, sqls, is_bounds,
+  ])
 }
 
 ///|
