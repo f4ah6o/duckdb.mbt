@@ -669,6 +669,7 @@ pub fn plan_select(
   db : Database,
   stmt : SelectStmt,
 ) -> LogicalPlan raise EngineError {
+  check_active_cancel()
   // Sequence calls are resolved before anything is bound: the evaluator has no database handle,
   // and a sequence call must carry the state it advances.
   plan_resolved_select(db, resolve_sequences_in_select(db, stmt))
@@ -1493,6 +1494,7 @@ fn plan_set_ops(
   let branch_names : Array[Array[String]] = [plan_output_names(plan)]
   let width = branch_names[0].length()
   for op in stmt.set_ops {
+    check_active_cancel()
     // The right operand may itself be a compound: INTERSECT binds tighter, so `a UNION b
     // INTERSECT c` arrives with c inside the right operand's own `set_ops`. Planning the
     // operand through the same entry point folds that chain; planning its body alone would
@@ -1790,6 +1792,7 @@ pub fn plan_output_types(
 /// tree directly: lowering is where an optimizer will later rewrite the plan, and keeping one
 /// path means there is no second implementation to drift.
 pub fn execute_plan(plan : LogicalPlan) -> Relation raise EngineError {
+  check_active_cancel()
   execute_physical(compile_physical(plan))
 }
 
@@ -1885,6 +1888,7 @@ pub fn build_plan_source(
   db : Database,
   from : FromSource?,
 ) -> (PlanSource, Array[String]) raise EngineError {
+  check_active_cancel()
   // The second value is the per-column source qualifier the star expansion needs: one entry per
   // column of the source, holding the alias (or table name) the column came from. It is returned
   // beside the source because only the FROM clause knows it, and the two must stay the same
@@ -2275,6 +2279,7 @@ pub fn materialise_source(
   source : PlanSource,
   limit : Int32,
 ) -> Relation raise EngineError {
+  check_active_cancel()
   match source {
     SourceRelation(relation) =>
       if relation.row_count > limit {
@@ -2290,40 +2295,7 @@ pub fn materialise_source(
     SourceTable(table) => {
       let total = table.row_count()
       let count = if limit < total { limit } else { total }
-      // Typed columns are filled straight from the rows. Going through an intermediate
-      // `Array[Scalar]` meant every cell was written twice and then scanned again for validity;
-      // a null is known at the moment the value is read, so one pass suffices.
-      // The table owns its typed storage; pending rows are merged once, here.
-      table.flush()
-      // A table that has never received a row still has typed = None: flush returns early for
-      // an empty pending list, so unwrapping here panicked on `CREATE TABLE t(...); SELECT *
-      // FROM t`. Empty columns of the declared types are the correct materialisation.
-      let built = match table.typed {
-        Some(columns) => columns
-        None =>
-          Array::makei(table.types.length(), fn(c) {
-            Column::nulls(table.types[c], 0)
-          })
-      }
-      let columns : Array[Column] = built.map(fn(column) {
-        if count < column.row_count() {
-          column.slice(0, count)
-        } else {
-          column
-        }
-      })
-      // The generated slots hold their stored placeholder; the value DuckDB would show is the
-      // expression over this row, computed here once per scan.
-      let columns = table.generated_columns(columns)
-      // The row's identity travels with it as a real column, at the end. Every operator below
-      // moves it along with the row; a projection is the only thing that drops it.
-      let rowid = table.rowid_column(0, count)
-      {
-        names: table.columns + [hidden_rowid_column],
-        types: table.types + [BigInt],
-        columns: columns + [rowid],
-        row_count: count,
-      }
+      table.scan_slice(0, count)
     }
     // Only the requested prefix is generated: a LIMIT asks for `limit` rows and this stops
     // there. `range_relation` refuses when the whole range is asked for above its bound.

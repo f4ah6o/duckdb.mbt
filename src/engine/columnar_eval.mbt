@@ -156,11 +156,10 @@ fn int32_binary(
   if is_comparison(op) {
     let data = FixedArray::make(n, false)
     for i = 0; i < n; i = i + 1 {
-      data[left.offset + i] = int32_compare(
-        op,
-        a[left.offset + i],
-        b[right.offset + i],
-      )
+      if (i & 2047) == 0 {
+        check_active_cancel()
+      }
+      data[i] = int32_compare(op, a[left.offset + i], b[right.offset + i])
     }
     {
       logical_type: Boolean,
@@ -172,6 +171,9 @@ fn int32_binary(
   } else {
     let data = FixedArray::make(n, 0)
     for i = 0; i < n; i = i + 1 {
+      if (i & 2047) == 0 {
+        check_active_cancel()
+      }
       // The 32-bit payload is widened to 64 bits for the operation and then checked against the
       // RESULT type's range: DuckDB raises an out-of-range error instead of wrapping
       // (1819832341 - (-2039202523) overflows INTEGER), and that error is what TRY sees as NULL.
@@ -214,7 +216,7 @@ fn int32_binary(
             detail="the typed fast path covers comparisons, Add, Subtract, Multiply, Modulo and Divide only; the generic path handles the rest",
           )
       }
-      data[left.offset + i] = integer_range_checked(value, result_type).to_int()
+      data[i] = integer_range_checked(value, result_type).to_int()
     }
     {
       logical_type: result_type,
@@ -240,11 +242,10 @@ fn int64_binary(
   if is_comparison(op) {
     let data = FixedArray::make(n, false)
     for i = 0; i < n; i = i + 1 {
-      data[left.offset + i] = int64_compare(
-        op,
-        a[left.offset + i],
-        b[right.offset + i],
-      )
+      if (i & 2047) == 0 {
+        check_active_cancel()
+      }
+      data[i] = int64_compare(op, a[left.offset + i], b[right.offset + i])
     }
     {
       logical_type: Boolean,
@@ -256,7 +257,10 @@ fn int64_binary(
   } else {
     let data = FixedArray::make(n, 0L)
     for i = 0; i < n; i = i + 1 {
-      data[left.offset + i] = match op {
+      if (i & 2047) == 0 {
+        check_active_cancel()
+      }
+      data[i] = match op {
         Add => checked_add(a[left.offset + i], b[right.offset + i])
         Subtract => checked_sub(a[left.offset + i], b[right.offset + i])
         Multiply => checked_mul(a[left.offset + i], b[right.offset + i])
@@ -305,11 +309,10 @@ fn double_binary(
   if is_comparison(op) {
     let data = FixedArray::make(n, false)
     for i = 0; i < n; i = i + 1 {
-      data[left.offset + i] = double_compare(
-        op,
-        a[left.offset + i],
-        b[right.offset + i],
-      )
+      if (i & 2047) == 0 {
+        check_active_cancel()
+      }
+      data[i] = double_compare(op, a[left.offset + i], b[right.offset + i])
     }
     {
       logical_type: Boolean,
@@ -321,7 +324,10 @@ fn double_binary(
   } else {
     let data = FixedArray::make(n, 0.0)
     for i = 0; i < n; i = i + 1 {
-      data[left.offset + i] = match op {
+      if (i & 2047) == 0 {
+        check_active_cancel()
+      }
+      data[i] = match op {
         Add => a[left.offset + i] + b[right.offset + i]
         Subtract => a[left.offset + i] - b[right.offset + i]
         Multiply => a[left.offset + i] * b[right.offset + i]

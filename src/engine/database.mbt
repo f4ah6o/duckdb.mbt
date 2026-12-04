@@ -358,6 +358,7 @@ fn run_recursive_cte(
   let mut working = anchor
   let mut iterations = 0
   while working.row_count > 0 {
+    check_active_cancel()
     iterations = iterations + 1
     if iterations > recursive_iteration_bound {
       raise EngineError::NotSupported(
@@ -500,23 +501,50 @@ pub fn Database::execute(
   self : Database,
   sql : String,
 ) -> Result[QueryOutput, EngineError] {
-  install_session_arithmetic(self)
-  install_session_collation(self)
-  // The list is scanned WHOLE before any of it runs: an unterminated literal or comment rejects
-  // the command instead of leaving the statements before it applied, which is DuckDB's rule
-  // (measured: `CREATE TABLE x ...; SELECT 'unterminated` creates nothing).
-  let statements = match split_sql_statements(sql) {
-    Ok(statements) => statements
-    Err(error) => return Err(error)
-  }
-  let mut last = QueryOutput::empty()
-  for statement in statements {
-    match execute_one_statement(self, statement) {
-      Ok(output) => last = output
+  execute_sql_with_cancel(self, sql, None)
+}
+
+///|
+/// Execute the SQL string with cooperative cancellation support.
+pub fn Database::execute_cancellable(
+  self : Database,
+  sql : String,
+  cancel : CancelToken,
+) -> Result[QueryOutput, EngineError] {
+  execute_sql_with_cancel(self, sql, Some(cancel))
+}
+
+///|
+fn execute_sql_with_cancel(
+  db : Database,
+  sql : String,
+  cancel : CancelToken?,
+) -> Result[QueryOutput, EngineError] {
+  with_cancel_token_result(cancel, fn() {
+    check_active_cancel() catch {
+      error => return Err(error)
+    }
+    install_session_arithmetic(db)
+    install_session_collation(db)
+    // The list is scanned WHOLE before any of it runs: an unterminated literal or comment rejects
+    // the command instead of leaving the statements before it applied, which is DuckDB's rule
+    // (measured: `CREATE TABLE x ...; SELECT 'unterminated` creates nothing).
+    let statements = match split_sql_statements(sql) {
+      Ok(statements) => statements
       Err(error) => return Err(error)
     }
-  }
-  Ok(last)
+    let mut last = QueryOutput::empty()
+    for statement in statements {
+      check_active_cancel() catch {
+        error => return Err(error)
+      }
+      match execute_one_statement(db, statement) {
+        Ok(output) => last = output
+        Err(error) => return Err(error)
+      }
+    }
+    Ok(last)
+  })
 }
 
 ///|
@@ -718,6 +746,7 @@ fn execute_statement(
   db : Database,
   statement : Statement,
 ) -> QueryOutput raise EngineError {
+  check_active_cancel()
   match statement {
     Select(stmt) => execute_select(db, stmt)
     CreateTable(
@@ -1046,7 +1075,11 @@ fn execute_statement(
       // leaves the table exactly as it was, which is what DuckDB does.
       let staged : Array[Array[Scalar]] = []
       for chunk in output.chunks {
+        check_active_cancel()
         for r = 0; r < chunk.row_count; r = r + 1 {
+          if (r & 2047) == 0 {
+            check_active_cancel()
+          }
           let stored : Array[Scalar] = Array::make(
             target.columns.length(),
             Scalar::Null,
@@ -1156,7 +1189,11 @@ fn execute_statement(
       // wrong state that outlives the statement.
       let staged : Array[Array[Scalar]] = []
       let unit = Relation::unit(1)
-      for row in rows {
+      for row_idx = 0; row_idx < rows.length(); row_idx = row_idx + 1 {
+        if (row_idx & 2047) == 0 {
+          check_active_cancel()
+        }
+        let row = rows[row_idx]
         if row.length() != width {
           raise EngineError::Binder(
             message="INSERT has " +
@@ -2052,6 +2089,9 @@ fn Table::rowid_column(
 ) -> Column raise EngineError {
   let values : Array[Int64] = []
   for i = 0; i < count.to_int(); i = i + 1 {
+    if (i & 2047) == 0 {
+      check_active_cancel()
+    }
     let index = start.to_int() + i
     if index < 0 || index >= self.rowids.length() {
       raise EngineError::Internal(
@@ -2119,10 +2159,45 @@ fn Table::generated_columns(
     row_count: count,
   }
   for entry in self.generated {
+    check_active_cancel()
     let (index, bound) = entry
     out[index] = eval_bound(relation, bound)
   }
   out
+}
+
+///|
+/// Scan a contiguous slice `[start, start + count)` of a table with hidden rowid attached.
+fn Table::scan_slice(
+  self : Table,
+  start : Int32,
+  count : Int32,
+) -> Relation raise EngineError {
+  check_active_cancel()
+  self.flush()
+  check_active_cancel()
+  let built = match self.typed {
+    Some(columns) => columns
+    None =>
+      Array::makei(self.types.length(), fn(c) {
+        Column::nulls(self.types[c], 0)
+      })
+  }
+  let columns : Array[Column] = built.map(fn(column) {
+    if start == 0 && count >= column.row_count() {
+      column
+    } else {
+      column.slice(start, count)
+    }
+  })
+  let columns = self.generated_columns(columns)
+  let rowid = self.rowid_column(start, count)
+  {
+    names: self.columns + [hidden_rowid_column],
+    types: self.types + [BigInt],
+    columns: columns + [rowid],
+    row_count: count,
+  }
 }
 
 ///|
@@ -2332,6 +2407,7 @@ fn execute_select_relation(
   db : Database,
   stmt : SelectStmt,
 ) -> Relation raise EngineError {
+  check_active_cancel()
   let logical = plan_select(db, stmt)
   let physical = compile_physical(logical)
   let plan = if db.optimize { optimize_physical(physical) } else { physical }
@@ -3118,6 +3194,7 @@ fn unify_types(types : Array[LogicalType]) -> LogicalType raise EngineError {
 ///|
 /// Apply WHERE, keeping rows whose predicate is exactly TRUE.
 fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError {
+  check_active_cancel()
   // Bind before reading: an unknown column or a non-boolean predicate must fail before a single
   // row is touched, not halfway through a scan.
   let bound = coerce_to_boolean(
@@ -3131,6 +3208,9 @@ fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError 
   let mask = eval_filter_predicate(rel, bound)
   let keep : Array[Int32] = []
   for i = 0; i < rel.row_count; i = i + 1 {
+    if (i & 2047) == 0 {
+      check_active_cancel()
+    }
     match mask.value_at(i) {
       Bool(true) => keep.push(i)
       _ => ()
@@ -3260,6 +3340,7 @@ fn project(
   items : Array[SelectItem],
   origins~ : Array[String]? = None,
 ) -> Relation raise EngineError {
+  check_active_cancel()
   // A modified star is expanded here too: this route is the reference executor, and it must
   // answer the same query as the plan path rather than refusing the shape. `origins` is the FROM
   // clause's per-column qualifier, which is what a qualified star expands through; without it the
@@ -3273,6 +3354,7 @@ fn project(
   let columns : Array[Column] = []
   let mut position = 0
   for item in items {
+    check_active_cancel()
     match item {
       Star =>
         for c = 0; c < rel.names.length(); c = c + 1 {
@@ -3319,6 +3401,7 @@ fn project_expanding(
   items : Array[SelectItem],
   origins~ : Array[String]? = None,
 ) -> Relation raise EngineError {
+  check_active_cancel()
   let items = expand_star_items(rel.names, rel.types, origins, items)
   let schema : Schema = { names: rel.names, types: rel.types, origins, }
   // Every row-producing call in the select list, in first-appearance order and deduplicated.
@@ -3567,6 +3650,7 @@ fn relation_to_chunks(
   }
   let mut start = 0
   while start < rel.row_count {
+    check_active_cancel()
     let length = if start + vector_size > rel.row_count {
       rel.row_count - start
     } else {
@@ -3617,6 +3701,7 @@ fn apply_order_by(
   rel : Relation,
   keys : Array[OrderKey],
 ) -> Relation raise EngineError {
+  check_active_cancel()
   if keys.length() == 0 {
     return rel
   }
@@ -3750,7 +3835,7 @@ fn sort_row_indices(
   key_columns : Array[Column],
   descending : Array[Bool],
   nulls_first : Array[Bool],
-) -> Array[Int32] {
+) -> Array[Int32] raise EngineError {
   let order : Array[Int32] = Array::makei(row_count, fn(i) { i })
   sort_index_array(order, key_columns, descending, nulls_first)
   order
@@ -3767,7 +3852,8 @@ fn sort_index_array(
   key_columns : Array[Column],
   descending : Array[Bool],
   nulls_first : Array[Bool],
-) -> Unit {
+) -> Unit raise EngineError {
+  check_active_cancel()
   let n = order.length()
   if n <= 1 {
     return
@@ -3775,8 +3861,14 @@ fn sort_index_array(
   let buffer : Array[Int32] = Array::make(n, 0)
   let mut width = 1
   while width < n {
+    check_active_cancel()
     let mut start = 0
+    let mut next_check = cancel_check_interval
     while start < n {
+      if start >= next_check {
+        check_active_cancel()
+        next_check = start + cancel_check_interval
+      }
       let middle = if start + width < n { start + width } else { n }
       let end = if start + 2 * width < n { start + 2 * width } else { n }
       let mut left = start
@@ -3813,6 +3905,9 @@ fn sort_index_array(
       start = start + 2 * width
     }
     for i = 0; i < n; i = i + 1 {
+      if (i & 2047) == 0 {
+        check_active_cancel()
+      }
       order[i] = buffer[i]
     }
     width = width * 2

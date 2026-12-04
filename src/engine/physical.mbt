@@ -84,10 +84,14 @@ fn eval_filter_short_circuit(
   right_expr : BoundExpr,
   is_or : Bool,
 ) -> Column raise EngineError {
+  check_active_cancel()
   let left = eval_bound(rel, left_expr)
   let decided : Array[Int32] = []
   let pending : Array[Int32] = []
   for i = 0; i < rel.row_count; i = i + 1 {
+    if (i & 2047) == 0 {
+      check_active_cancel()
+    }
     match left.value_at(i) {
       // TRUE decides an OR and FALSE decides an AND; NULL never decides.
       Bool(true) => if is_or { decided.push(i) } else { pending.push(i) }
@@ -108,6 +112,9 @@ fn eval_filter_short_circuit(
     }
     let right = eval_bound(sub, right_expr)
     for i = 0; i < pending.length(); i = i + 1 {
+      if (i & 2047) == 0 {
+        check_active_cancel()
+      }
       let left_value = left.value_at(pending[i].to_int())
       let right_value = right.value_at(i)
       values[pending[i].to_int()] = if is_or {
@@ -150,11 +157,14 @@ pub fn compile_physical(plan : LogicalPlan) -> PhysicalPlan raise EngineError {
 ///|
 /// Executing a physical plan is the only place that touches data.
 fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
+  check_active_cancel()
   match plan {
     PhysicalScan(source) => materialise_source(source, 2147483647)
     PhysicalFilter(input, predicate) => {
       let rel = execute_physical_full(input)
+      check_active_cancel()
       let mask = eval_filter_predicate(rel, predicate)
+      check_active_cancel()
       let keep = keep_true_rows(mask)
       {
         names: rel.names,
@@ -169,6 +179,7 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
       let names : Array[String] = []
       let types : Array[LogicalType] = []
       for item in items {
+        check_active_cancel()
         let column = eval_bound(rel, item.bound)
         names.push(item.name)
         types.push(column.logical_type)
@@ -202,6 +213,7 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
       let descending : Array[Bool] = []
       let nulls_first : Array[Bool] = []
       for key in keys {
+        check_active_cancel()
         key_columns.push(eval_bound(rel, key.bound))
         descending.push(key.descending)
         nulls_first.push(key.nulls_first)
@@ -596,6 +608,7 @@ pub fn execute_physical_bounded(
   plan : PhysicalPlan,
   budget : Int32,
 ) -> Relation raise EngineError {
+  check_active_cancel()
   if budget <= 0 {
     return execute_physical_empty(plan)
   }
@@ -628,6 +641,7 @@ pub fn execute_physical_bounded(
       let names : Array[String] = []
       let types : Array[LogicalType] = []
       for item in items {
+        check_active_cancel()
         let column = eval_bound(rel, item.bound)
         names.push(item.name)
         types.push(column.logical_type)
@@ -649,8 +663,10 @@ pub fn execute_physical_bounded(
       let mut read : Int32 = if budget < 1024 { budget } else { 1024 }
       let mut result : Relation? = None
       while result is None {
+        check_active_cancel()
         let scanned = execute_physical_bounded(input, read)
         let mask = eval_filter_predicate(scanned, predicate)
+        check_active_cancel()
         let keep = rows_where_true(mask)
         let exhausted = scanned.row_count < read
         if keep.length() >= budget || exhausted {

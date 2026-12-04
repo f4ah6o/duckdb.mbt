@@ -30,6 +30,7 @@ fn table_fn_case(db : Database, sql : String) -> String {
             Constraint => "ERROR constraint"
             NotSupported => "ERROR not supported"
             Internal => "ERROR internal"
+            Interrupted => "ERROR interrupted"
           }
       }
   }
