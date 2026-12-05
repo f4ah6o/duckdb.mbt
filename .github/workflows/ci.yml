@@ -171,7 +171,7 @@ jobs:
         # Pinned @duckdb/duckdb-wasm versions under test: the minimum
         # supported release and the package.json pin. Keep the newest entry
         # aligned with the package.json dependency.
-        duckdb_wasm: ["1.33.1-dev18.0", "1.33.1-dev115.0"]
+        duckdb_wasm: ["1.33.1-dev18.0", "1.33.1-dev124.0"]
 
     runs-on: ubuntu-latest
 
