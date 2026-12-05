@@ -85,32 +85,33 @@ semantic oracle, pinned by `manifests/oracle.json`; committed snapshots let js, 
 and wasm verify the same observations without a DuckDB runtime.
 ## Implemented vs planned
 
-Everything under "implemented" exists and is exercised by tests. Everything under
-"planned" does not exist yet; most of it currently returns a structured `NotSupported`.
+This section is the honest map. Everything under "implemented" exists and is exercised by tests;
+everything under "planned" does not exist, or exists only in part, and says so.
 
-### Implemented today
+### Implemented and measured
 
-| Layer | What exists |
+| Layer | State |
 |---|---|
-| Types | `LogicalType`, `Scalar`, `ValidityBitmap` (bitmap over `FixedArray[UInt64]`) |
-| Storage | `Column`/`Chunk` types, but **relations are still row-oriented** `Array[Array[Scalar]]` |
-| Syntax | lexer, AST, recursive-descent parser: `WHERE`, `GROUP BY`, `ORDER BY`, `LIMIT`, `BETWEEN`, `IN`, `CAST` |
-| Binding | name resolution and type inference live inside the evaluator, not in a separate pass |
-| Execution | direct AST evaluation; whole relation materialized; insertion-sort `ORDER BY` |
-| Aggregation | grouping by canonical key, `COUNT/SUM/MIN/MAX/AVG` |
-| Verification | typed comparator, native oracle, recorded snapshots, 53-case corpus, generated dashboard |
+| Types | `LogicalType` incl. `HugeInt` and `Decimal(width, scale)`, `Scalar`, validity bitmaps |
+| Exact numerics | integer `SUM` returns HUGEINT in 128-bit arithmetic; DECIMAL literals typed as DuckDB types them; no path routes either through `Double` |
+| Storage | relations hold typed contiguous columns (`Column`), not `Array[Array[Scalar]]` |
+| Binding | `bind_expr` resolves names to indices and decides types before execution, for WHERE, projection, ORDER BY, GROUP BY keys and aggregate items |
+| Plans | `LogicalPlan` is lowered by `compile_physical` to nodes named after their algorithm (`MergeSort`, `HashAggregate`); `execute_physical` is the only code that touches data |
+| Execution | typed columnar predicate/arithmetic fast path (2.96x on `WHERE a % 3 = 0`); hash group table (5.0x); aggregates no longer box per row; stable merge sort (283x on the worst case) |
+| Streaming | `Database::stream` + `next_chunk()` covers scan, filter, limit, offset, aggregate and sort. Blocking operators (sort, aggregate, offset) compute once through the bound plan path and emit in chunks; time to first chunk is measurable and bounded by vector size |
+| Verification | 61-case corpus with strict types and names, per-statement outcomes, fault-injection tests for the comparator, one oracle version (2.0.1) on every lane, and DuckDB's own SQLLogicTest files with both ratios published |
+| Reference path | `Database::execute_reference` walks the AST directly, so the plan path has a witness rather than only a green corpus |
 
 ### Planned, in the order they will be done
 
-| Target | Why it blocks further feature work |
+| Target | Why it is not done |
 |---|---|
-| Typed columnar storage | row-oriented storage boxes every cell and defeats vectorization |
-| Pull-based chunk execution | everything is materialized, so `LIMIT` cannot stop early |
-| Independent binder | binding is entangled with evaluation, so no plan can be built or optimized |
-| Logical/physical plan split | the AST is executed directly, leaving nothing to optimize or explain |
-| O(n log n) sort | `ORDER BY` is insertion sort |
-| Optimizer with an off-switch | none exists, so optimized-vs-unoptimized verification is not yet meaningful |
+| Streaming blocking operators | ORDER BY and DISTINCT still refuse the pull-based path. GROUP BY is supported but consumes its input whole before emitting, so `LIMIT` saves output work, not input work. |
+| Optimizer with an off-switch | the physical plan exists to be rewritten; nothing rewrites it, so optimized-vs-unoptimized verification is not yet meaningful |
+| Boxing in casts and unary | `BCast` and `BUnary` still build a `Scalar` per row; predicates and aggregates do not |
+| Implicit casts at bind time | the binder decides result types and inserts `BCast` only for an explicit `CAST`; a mixed-type comparison such as `double_col > 1` is coerced by the evaluator per row |
+| SQLLogicTest coverage | ten files, half the steps `SKIP`; a sample, not coverage |
 
-SQL feature expansion (JOIN, subqueries, window functions, Parquet/Arrow) is paused until the
-rows above are done. See `ROADMAP.md`.
 
+Not implemented at all, and refused explicitly rather than faked: JOIN, subqueries, window
+functions, CTEs, DISTINCT, HAVING, `CAST` to HUGEINT/DECIMAL, Parquet/Arrow.

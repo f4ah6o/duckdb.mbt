@@ -28,7 +28,18 @@ def moonbit_string(text: str) -> str:
     return '"' + escaped + '"'
 
 
-def moonbit_scalar(value) -> str:
+def moonbit_scalar(value, sql_type="") -> str:
+    # Exact numeric columns are emitted as exact scalars, never as JSON numbers:
+    # a 128-bit integer and a fixed-point decimal both lose precision otherwise.
+    if sql_type == "HUGEINT" and isinstance(value, str):
+        return "@engine.Scalar::hugeint_of_text(" + moonbit_string(value) + ")"
+    if sql_type.startswith("DECIMAL(") and value is not None:
+        scale = int(sql_type[sql_type.index(",") + 1 : -1])
+        text = str(value)
+        whole, _, frac = text.partition(".")
+        frac = (frac + "0" * scale)[:scale]
+        unscaled = (whole if whole not in ("", "-0") else "0") + frac
+        return "@engine.Scalar::decimal_of_text(" + moonbit_string(unscaled) + ", " + str(scale) + ")"
     if isinstance(value, dict):
         # Non-finite doubles, encoded by the recorder so the recording stays valid JSON.
         kind = value.get("__nonfinite__")
@@ -56,16 +67,26 @@ def moonbit_scalar(value) -> str:
     return "@engine.Scalar::String(" + moonbit_string(str(value)) + ")"
 
 
-def classify_error(text: str) -> str:
-    lowered = text.lower()
-    if "division by zero" in lowered:
-        return "@engine.ErrorCategory::InvalidInput"
-    if "parser" in lowered or "syntax" in lowered:
-        return "@engine.ErrorCategory::Parser"
-    if "catalog" in lowered or "does not exist" in lowered:
-        return "@engine.ErrorCategory::Catalog"
-    return "@engine.ErrorCategory::Internal"
+def step_outcome(entry):
+    if entry.get("ok"):
+        return "StepOutcome::Succeeded"
+    return "StepOutcome::Failed(" + classify_error(entry.get("error", "")) + ")"
 
+def classify_error(text: str) -> str:
+    # DuckDB's own error class prefix is the most reliable signal; matching message text
+    # would break on every upstream wording change.
+    lowered = text.lower()
+    if "binder error" in lowered:
+        return "@engine.ErrorCategory::Binder"
+    if "catalog error" in lowered:
+        return "@engine.ErrorCategory::Catalog"
+    if "conversion error" in lowered:
+        return "@engine.ErrorCategory::Conversion"
+    if "parser error" in lowered or "syntax error" in lowered:
+        return "@engine.ErrorCategory::Parser"
+    if "invalid input error" in lowered or "division by zero" in lowered:
+        return "@engine.ErrorCategory::InvalidInput"
+    return "@engine.ErrorCategory::Internal"
 
 def main() -> None:
     corpus = json.loads(CASES.read_text(encoding="utf-8"))
@@ -87,6 +108,10 @@ def main() -> None:
         "  id : String",
         "  /// Column names observed from the oracle.",
         "  names : Array[String]",
+        "  /// Column SQL type names observed from the oracle, e.g. DECIMAL(2,1).",
+        "  /// Outcome of each setup statement, in order.",
+        "  setup_outcomes : Array[StepOutcome]",
+        "  types : Array[String]",
         "  /// Rows of typed values observed from the oracle.",
         "  rows : Array[Array[@engine.Scalar]]",
         "  /// The failure category the oracle reported, if it failed.",
@@ -113,6 +138,8 @@ def main() -> None:
             lines.append("    {")
             lines.append("      id: " + moonbit_string(name) + ",")
             lines.append("      names: [],")
+            lines.append("      types: [],")
+            lines.append("      setup_outcomes: [],")
             lines.append("      rows: [],")
             lines.append("      error: None,")
             lines.append("      unsupported: Some(" + moonbit_string(unsupported) + "),")
@@ -122,20 +149,27 @@ def main() -> None:
             lines.append("    {")
             lines.append("      id: " + moonbit_string(name) + ",")
             lines.append("      names: [],")
+            lines.append("      types: [],")
+            lines.append("      setup_outcomes: [],")
             lines.append("      rows: [],")
             lines.append("      error: Some(" + classify_error(entry["error"]) + "),")
             lines.append("      unsupported: None,")
             lines.append("    },")
             continue
         rows = entry.get("rows", [])
-        names = list(rows[0].keys()) if rows else []
+        columns = entry.get("columns", [])
+        names = [c["name"] for c in columns] if columns else (list(rows[0].keys()) if rows else [])
         lines.append("    {")
         lines.append("      id: " + moonbit_string(name) + ",")
         lines.append("      names: [" + ", ".join(moonbit_string(n) for n in names) + "],")
+        types = [c["type"] for c in columns]
+        lines.append("      types: [" + ", ".join(moonbit_string(t) for t in types) + "],")
+        outcomes = ", ".join(step_outcome(o) for o in entry.get("setupOutcomes", []))
+        lines.append("      setup_outcomes: [" + outcomes + "],")
         if rows:
             lines.append("      rows: [")
             for row in rows:
-                cells = ", ".join(moonbit_scalar(value) for value in row.values())
+                cells = ", ".join(moonbit_scalar(value, columns[i]["type"] if i < len(columns) else "") for i, value in enumerate(row.values()))
                 lines.append("        [" + cells + "],")
             lines.append("      ],")
         else:

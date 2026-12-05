@@ -1,0 +1,1603 @@
+{
+  "oracle": "duckdb v2.0.1 (CLI)",
+  "locale": "C",
+  "timezone": "UTC",
+  "cases": [
+    {
+      "name": "select_literal",
+      "sql": "select 1 as a, 2 + 3 * 4 as b, 10 / 4 as c",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        },
+        {
+          "name": "b",
+          "type": "INTEGER"
+        },
+        {
+          "name": "c",
+          "type": "DOUBLE"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": 1,
+          "b": 14,
+          "c": 2.5
+        }
+      ]
+    },
+    {
+      "name": "values_where",
+      "sql": "select id, label from (values (1, 'a'), (2, NULL), (3, 'c')) as t(id, label) where id >= 2",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER"
+        },
+        {
+          "name": "label",
+          "type": "VARCHAR"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "id": 2,
+          "label": null
+        },
+        {
+          "id": 3,
+          "label": "c"
+        }
+      ]
+    },
+    {
+      "name": "null_and_false",
+      "sql": "select null and false as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": false
+        }
+      ]
+    },
+    {
+      "name": "null_and_true",
+      "sql": "select null and true as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": null
+        }
+      ]
+    },
+    {
+      "name": "null_eq_null",
+      "sql": "select null = null as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": null
+        }
+      ]
+    },
+    {
+      "name": "null_is_null",
+      "sql": "select null is null as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": true
+        }
+      ]
+    },
+    {
+      "name": "null_is_not_null",
+      "sql": "select null is not null as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": false
+        }
+      ]
+    },
+    {
+      "name": "true_or_null",
+      "sql": "select true or null as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": true
+        }
+      ]
+    },
+    {
+      "name": "not_null",
+      "sql": "select not null as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": null
+        }
+      ]
+    },
+    {
+      "name": "cast_varchar_bigint",
+      "sql": "select cast('42' as bigint) as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BIGINT"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": 42
+        }
+      ]
+    },
+    {
+      "name": "cast_double_integer",
+      "sql": "select cast(2.9 as integer) as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": 3
+        }
+      ]
+    },
+    {
+      "name": "cast_negative_rounding",
+      "sql": "select cast(-2.5 as integer) as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": -3
+        }
+      ]
+    },
+    {
+      "name": "compare_int_double",
+      "sql": "select 1 < 2.5 as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": true
+        }
+      ]
+    },
+    {
+      "name": "decimal_literal_column",
+      "sql": "select 2.5 as b",
+      "columns": [
+        {
+          "name": "b",
+          "type": "DECIMAL(2,1)"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "b": "2.5"
+        }
+      ]
+    },
+    {
+      "name": "division_by_zero",
+      "sql": "select 1 / 0 as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "DOUBLE"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": {
+            "__nonfinite__": "inf"
+          }
+        }
+      ]
+    },
+    {
+      "name": "modulo_by_zero",
+      "sql": "select 1 % 0 as a",
+      "columns": [],
+      "setupOutcomes": [],
+      "error": "Invalid Input Error: Division by zero in expression (1 % 0). Use TRY(...) to return NULL for this expression, or SET error_on_division_by_zero=false to return NULL for all divisions by zero."
+    },
+    {
+      "name": "limit_two",
+      "sql": "select * from (values (1), (2), (3), (4)) as t(x) limit 2",
+      "columns": [
+        {
+          "name": "x",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "x": 1
+        },
+        {
+          "x": 2
+        }
+      ]
+    },
+    {
+      "name": "limit_offset",
+      "sql": "select * from (values (1), (2), (3), (4)) as t(x) limit 2 offset 1",
+      "columns": [
+        {
+          "name": "x",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "x": 2
+        },
+        {
+          "x": 3
+        }
+      ]
+    },
+    {
+      "name": "table_create_insert_select",
+      "sql": "select id, name from t where id > 1",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER"
+        },
+        {
+          "name": "name",
+          "type": "VARCHAR"
+        }
+      ],
+      "setupOutcomes": [
+        {
+          "ok": true
+        },
+        {
+          "ok": true
+        }
+      ],
+      "rows": [
+        {
+          "id": 2,
+          "name": "two"
+        }
+      ]
+    },
+    {
+      "name": "unary_minus",
+      "sql": "select -5 as a, -cast(2.5 as double) as b",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        },
+        {
+          "name": "b",
+          "type": "DOUBLE"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": -5,
+          "b": -2.5
+        }
+      ]
+    },
+    {
+      "name": "modulo_positive",
+      "sql": "select 7 % 3 as a, -7 % 3 as b",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        },
+        {
+          "name": "b",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": 1,
+          "b": -1
+        }
+      ]
+    },
+    {
+      "name": "integer_division_parts",
+      "sql": "select 10 / 4 as a, 10 % 4 as b",
+      "columns": [
+        {
+          "name": "a",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "b",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": 2.5,
+          "b": 2
+        }
+      ]
+    },
+    {
+      "name": "cast_bool_to_int",
+      "sql": "select cast(true as integer) as a, cast(false as integer) as b",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        },
+        {
+          "name": "b",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": 1,
+          "b": 0
+        }
+      ]
+    },
+    {
+      "name": "not_and_is_null",
+      "sql": "select not true as a, not null as b",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "b",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": false,
+          "b": null
+        }
+      ]
+    },
+    {
+      "name": "string_ordering",
+      "sql": "select 'a' < 'b' as a, 'b' < 'a' as b, 'a' = 'a' as c",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "b",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "c",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": true,
+          "b": false,
+          "c": true
+        }
+      ]
+    },
+    {
+      "name": "where_not_equal",
+      "sql": "select id from (values (1), (2), (3)) as t(id) where id <> 2",
+      "columns": [
+        {
+          "name": "id",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "id": 1
+        },
+        {
+          "id": 3
+        }
+      ]
+    },
+    {
+      "name": "mixed_type_comparison",
+      "sql": "select 1 = 1.0 as a, 1 < 1.5 as b",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "b",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": true,
+          "b": true
+        }
+      ]
+    },
+    {
+      "name": "precedence_arithmetic",
+      "sql": "select 1 + 2 * 3 as a, (1 + 2) * 3 as b, 10 - 2 - 3 as c",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        },
+        {
+          "name": "b",
+          "type": "INTEGER"
+        },
+        {
+          "name": "c",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": 7,
+          "b": 9,
+          "c": 5
+        }
+      ]
+    },
+    {
+      "name": "unary_binary_mix",
+      "sql": "select -2 + 3 as a, 2 - -3 as b",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        },
+        {
+          "name": "b",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": 1,
+          "b": 5
+        }
+      ]
+    },
+    {
+      "name": "and_or_precedence",
+      "sql": "select true or false and false as a, (true or false) and false as b",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "b",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": true,
+          "b": false
+        }
+      ]
+    },
+    {
+      "name": "where_three_valued",
+      "sql": "select x from (values (1), (2)) as t(x) where x > 1 and true",
+      "columns": [
+        {
+          "name": "x",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "x": 2
+        }
+      ]
+    },
+    {
+      "name": "null_arithmetic",
+      "sql": "select cast(null as integer) + 1 as a, cast(null as integer) * 2 as b",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        },
+        {
+          "name": "b",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": null,
+          "b": null
+        }
+      ]
+    },
+    {
+      "name": "comparison_boundaries",
+      "sql": "select 1 < 2 as a, 2 <= 2 as b, 2 >= 3 as c, 1 <> 1 as d",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "b",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "c",
+          "type": "BOOLEAN"
+        },
+        {
+          "name": "d",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": true,
+          "b": true,
+          "c": false,
+          "d": false
+        }
+      ]
+    },
+    {
+      "name": "order_asc",
+      "sql": "select x from (values (2), (1), (3)) as t(x) order by x",
+      "columns": [
+        {
+          "name": "x",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "x": 1
+        },
+        {
+          "x": 2
+        },
+        {
+          "x": 3
+        }
+      ]
+    },
+    {
+      "name": "order_desc",
+      "sql": "select x from (values (2), (1), (3)) as t(x) order by x desc",
+      "columns": [
+        {
+          "name": "x",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "x": 3
+        },
+        {
+          "x": 2
+        },
+        {
+          "x": 1
+        }
+      ]
+    },
+    {
+      "name": "order_nulls_default",
+      "sql": "select x from (values (2), (null), (1)) as t(x) order by x",
+      "columns": [
+        {
+          "name": "x",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "x": 1
+        },
+        {
+          "x": 2
+        },
+        {
+          "x": null
+        }
+      ]
+    },
+    {
+      "name": "order_nulls_first",
+      "sql": "select x from (values (2), (null), (1)) as t(x) order by x nulls first",
+      "columns": [
+        {
+          "name": "x",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "x": null
+        },
+        {
+          "x": 1
+        },
+        {
+          "x": 2
+        }
+      ]
+    },
+    {
+      "name": "order_limit",
+      "sql": "select x from (values (3), (1), (2)) as t(x) order by x limit 2",
+      "columns": [
+        {
+          "name": "x",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "x": 1
+        },
+        {
+          "x": 2
+        }
+      ]
+    },
+    {
+      "name": "order_alias",
+      "sql": "select x as y from (values (2), (1)) as t(x) order by y desc",
+      "columns": [
+        {
+          "name": "y",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "y": 2
+        },
+        {
+          "y": 1
+        }
+      ]
+    },
+    {
+      "name": "order_nulls_desc",
+      "sql": "select x from (values (2), (null), (1)) as t(x) order by x desc",
+      "columns": [
+        {
+          "name": "x",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "x": 2
+        },
+        {
+          "x": 1
+        },
+        {
+          "x": null
+        }
+      ]
+    },
+    {
+      "name": "between_true",
+      "sql": "select 2 between 1 and 3 as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": true
+        }
+      ]
+    },
+    {
+      "name": "between_negative",
+      "sql": "select 2 not between 1 and 3 as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": false
+        }
+      ]
+    },
+    {
+      "name": "between_null",
+      "sql": "select null between 1 and 3 as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": null
+        }
+      ]
+    },
+    {
+      "name": "in_true",
+      "sql": "select 2 in (1, 2, 3) as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": true
+        }
+      ]
+    },
+    {
+      "name": "in_negative",
+      "sql": "select 2 not in (1, 3) as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": true
+        }
+      ]
+    },
+    {
+      "name": "in_null",
+      "sql": "select null in (1, 2) as a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "BOOLEAN"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": null
+        }
+      ]
+    },
+    {
+      "name": "agg_count_star",
+      "sql": "select count(*) as n from (values (1), (2), (3)) as t(x)",
+      "columns": [
+        {
+          "name": "n",
+          "type": "BIGINT"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "n": 3
+        }
+      ]
+    },
+    {
+      "name": "agg_count_expr_null",
+      "sql": "select count(x) as n from (values (1), (null), (2)) as t(x)",
+      "columns": [
+        {
+          "name": "n",
+          "type": "BIGINT"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "n": 2
+        }
+      ]
+    },
+    {
+      "name": "agg_sum_null",
+      "sql": "select sum(x) as s from (values (1), (null), (2)) as t(x)",
+      "columns": [
+        {
+          "name": "s",
+          "type": "HUGEINT"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "s": "3"
+        }
+      ]
+    },
+    {
+      "name": "agg_sum_empty",
+      "sql": "select sum(x) as s from (values (1)) as t(x) where x > 5",
+      "columns": [
+        {
+          "name": "s",
+          "type": "HUGEINT"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "s": null
+        }
+      ]
+    },
+    {
+      "name": "agg_group_count",
+      "sql": "select x, count(*) as n from (values (1), (1), (2)) as t(x) group by x order by x",
+      "columns": [
+        {
+          "name": "x",
+          "type": "INTEGER"
+        },
+        {
+          "name": "n",
+          "type": "BIGINT"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "x": 1,
+          "n": 2
+        },
+        {
+          "x": 2,
+          "n": 1
+        }
+      ]
+    },
+    {
+      "name": "agg_group_null_key",
+      "sql": "select x, count(*) as n from (values (1), (null), (null)) as t(x) group by x order by x",
+      "columns": [
+        {
+          "name": "x",
+          "type": "INTEGER"
+        },
+        {
+          "name": "n",
+          "type": "BIGINT"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "x": 1,
+          "n": 1
+        },
+        {
+          "x": null,
+          "n": 2
+        }
+      ]
+    },
+    {
+      "name": "agg_min_max",
+      "sql": "select min(x) as lo, max(x) as hi from (values (3), (1), (2)) as t(x)",
+      "columns": [
+        {
+          "name": "lo",
+          "type": "INTEGER"
+        },
+        {
+          "name": "hi",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "lo": 1,
+          "hi": 3
+        }
+      ]
+    },
+    {
+      "name": "state_after_rejected_insert",
+      "sql": "select count(*) as n from t",
+      "columns": [
+        {
+          "name": "n",
+          "type": "BIGINT"
+        }
+      ],
+      "setupOutcomes": [
+        {
+          "ok": true
+        },
+        {
+          "ok": true
+        },
+        {
+          "error": "Conversion Error: Could not convert string 'boom' to INT32"
+        }
+      ],
+      "rows": [
+        {
+          "n": 1
+        }
+      ]
+    },
+    {
+      "name": "insert_still_works_after_error",
+      "sql": "select count(*) as n from t",
+      "columns": [
+        {
+          "name": "n",
+          "type": "BIGINT"
+        }
+      ],
+      "setupOutcomes": [
+        {
+          "ok": true
+        },
+        {
+          "ok": true
+        },
+        {
+          "error": "Conversion Error: Could not convert string 'boom' to INT32"
+        },
+        {
+          "ok": true
+        }
+      ],
+      "rows": [
+        {
+          "n": 2
+        }
+      ]
+    },
+    {
+      "name": "error_conversion_cast",
+      "sql": "select cast('abc' as integer) as a",
+      "columns": [],
+      "setupOutcomes": [],
+      "error": "Conversion Error: Could not convert string 'abc' to INT32"
+    },
+    {
+      "name": "error_binder_unknown_column",
+      "sql": "select nope as a",
+      "columns": [],
+      "setupOutcomes": [],
+      "error": "Binder Error: Referenced column \"nope\" was not found because the FROM clause is missing"
+    },
+    {
+      "name": "error_catalog_missing_table",
+      "sql": "select * from missing_table",
+      "columns": [],
+      "setupOutcomes": [],
+      "error": "Catalog Error: Table with name missing_table does not exist!"
+    },
+    {
+      "name": "order_by_equal_keys_stable",
+      "sql": "select a, b from (values (1, 'x'), (1, 'y'), (2, 'z')) as t(a, b) order by a",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        },
+        {
+          "name": "b",
+          "type": "VARCHAR"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": 1,
+          "b": "x"
+        },
+        {
+          "a": 1,
+          "b": "y"
+        },
+        {
+          "a": 2,
+          "b": "z"
+        }
+      ]
+    },
+    {
+      "name": "order_by_composite_keys",
+      "sql": "select a, b from (values (2, 'y'), (1, 'b'), (1, 'a'), (2, 'x')) as t(a, b) order by a desc, b",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        },
+        {
+          "name": "b",
+          "type": "VARCHAR"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": 2,
+          "b": "x"
+        },
+        {
+          "a": 2,
+          "b": "y"
+        },
+        {
+          "a": 1,
+          "b": "a"
+        },
+        {
+          "a": 1,
+          "b": "b"
+        }
+      ]
+    },
+    {
+      "name": "order_by_nulls_first",
+      "sql": "select a from (values (2), (null), (1)) as t(a) order by a nulls first",
+      "columns": [
+        {
+          "name": "a",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "a": null
+        },
+        {
+          "a": 1
+        },
+        {
+          "a": 2
+        }
+      ]
+    },
+    {
+      "name": "window_frame_exclude_current_row",
+      "sql": "select i, count(*) over (order by i rows between 2 preceding and 2 following exclude current row) as c from range(8) t(i) order by i",
+      "columns": [
+        {
+          "name": "i",
+          "type": "BIGINT"
+        },
+        {
+          "name": "c",
+          "type": "BIGINT"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "i": 0,
+          "c": 2
+        },
+        {
+          "i": 1,
+          "c": 3
+        },
+        {
+          "i": 2,
+          "c": 4
+        },
+        {
+          "i": 3,
+          "c": 4
+        },
+        {
+          "i": 4,
+          "c": 4
+        },
+        {
+          "i": 5,
+          "c": 4
+        },
+        {
+          "i": 6,
+          "c": 3
+        },
+        {
+          "i": 7,
+          "c": 2
+        }
+      ]
+    },
+    {
+      "name": "window_partition_running_sum",
+      "sql": "select g, x, sum(cast(x as double)) over (partition by g order by x rows between unbounded preceding and current row) as s from (values (1, 10), (1, 20), (2, 5), (2, 7)) t(g, x) order by g, x",
+      "columns": [
+        {
+          "name": "g",
+          "type": "INTEGER"
+        },
+        {
+          "name": "x",
+          "type": "INTEGER"
+        },
+        {
+          "name": "s",
+          "type": "DOUBLE"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "g": 1,
+          "x": 10,
+          "s": 10.0
+        },
+        {
+          "g": 1,
+          "x": 20,
+          "s": 30.0
+        },
+        {
+          "g": 2,
+          "x": 5,
+          "s": 5.0
+        },
+        {
+          "g": 2,
+          "x": 7,
+          "s": 12.0
+        }
+      ]
+    },
+    {
+      "name": "window_partition_row_number",
+      "sql": "select g, x, row_number() over (partition by g order by x) as rn from (values (1, 10), (1, 20), (2, 5), (2, 7)) t(g, x) order by g, x",
+      "columns": [
+        {
+          "name": "g",
+          "type": "INTEGER"
+        },
+        {
+          "name": "x",
+          "type": "INTEGER"
+        },
+        {
+          "name": "rn",
+          "type": "BIGINT"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "g": 1,
+          "x": 10,
+          "rn": 1
+        },
+        {
+          "g": 1,
+          "x": 20,
+          "rn": 2
+        },
+        {
+          "g": 2,
+          "x": 5,
+          "rn": 1
+        },
+        {
+          "g": 2,
+          "x": 7,
+          "rn": 2
+        }
+      ]
+    },
+    {
+      "name": "window_partition_frame_clip",
+      "sql": "select g, x, min(x) over (partition by g order by x rows between 1 preceding and 1 following) as m from (values (1, 10), (1, 20), (2, 5), (2, 7)) t(g, x) order by g, x",
+      "columns": [
+        {
+          "name": "g",
+          "type": "INTEGER"
+        },
+        {
+          "name": "x",
+          "type": "INTEGER"
+        },
+        {
+          "name": "m",
+          "type": "INTEGER"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "g": 1,
+          "x": 10,
+          "m": 10
+        },
+        {
+          "g": 1,
+          "x": 20,
+          "m": 10
+        },
+        {
+          "g": 2,
+          "x": 5,
+          "m": 5
+        },
+        {
+          "g": 2,
+          "x": 7,
+          "m": 5
+        }
+      ]
+    },
+    {
+      "name": "window_filter_over_frame",
+      "sql": "select i, count(*) filter (where i % 3 = 0) over (order by i rows between 1 preceding and 1 following) as c from range(6) t(i) order by i",
+      "columns": [
+        {
+          "name": "i",
+          "type": "BIGINT"
+        },
+        {
+          "name": "c",
+          "type": "BIGINT"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "i": 0,
+          "c": 1
+        },
+        {
+          "i": 1,
+          "c": 1
+        },
+        {
+          "i": 2,
+          "c": 1
+        },
+        {
+          "i": 3,
+          "c": 1
+        },
+        {
+          "i": 4,
+          "c": 1
+        },
+        {
+          "i": 5,
+          "c": 0
+        }
+      ]
+    },
+    {
+      "name": "window_filter_and_exclude",
+      "sql": "select i, count(*) filter (where i % 2 = 0) over (order by i rows between 2 preceding and 2 following exclude current row) as c from range(6) t(i) order by i",
+      "columns": [
+        {
+          "name": "i",
+          "type": "BIGINT"
+        },
+        {
+          "name": "c",
+          "type": "BIGINT"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "i": 0,
+          "c": 1
+        },
+        {
+          "i": 1,
+          "c": 2
+        },
+        {
+          "i": 2,
+          "c": 2
+        },
+        {
+          "i": 3,
+          "c": 2
+        },
+        {
+          "i": 4,
+          "c": 1
+        },
+        {
+          "i": 5,
+          "c": 1
+        }
+      ]
+    },
+    {
+      "name": "window_empty_frame",
+      "sql": "select i, count(*) over (order by i rows between 5 following and 10 following) as c, sum(cast(i as double)) over (order by i rows between 5 following and 10 following) as s from range(3) t(i) order by i",
+      "columns": [
+        {
+          "name": "i",
+          "type": "BIGINT"
+        },
+        {
+          "name": "c",
+          "type": "BIGINT"
+        },
+        {
+          "name": "s",
+          "type": "DOUBLE"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "i": 0,
+          "c": 0,
+          "s": null
+        },
+        {
+          "i": 1,
+          "c": 0,
+          "s": null
+        },
+        {
+          "i": 2,
+          "c": 0,
+          "s": null
+        }
+      ]
+    },
+    {
+      "name": "window_nulls_in_frame",
+      "sql": "select i, x, count(*) over (order by i rows between 1 preceding and 1 following) as c, count(x) over (order by i rows between 1 preceding and 1 following) as cx, avg(x) over (order by i rows between 1 preceding and 1 following) as a from (values (0, 10), (1, null), (2, 30)) t(i, x) order by i",
+      "columns": [
+        {
+          "name": "i",
+          "type": "INTEGER"
+        },
+        {
+          "name": "x",
+          "type": "INTEGER"
+        },
+        {
+          "name": "c",
+          "type": "BIGINT"
+        },
+        {
+          "name": "cx",
+          "type": "BIGINT"
+        },
+        {
+          "name": "a",
+          "type": "DOUBLE"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "i": 0,
+          "x": 10,
+          "c": 2,
+          "cx": 1,
+          "a": 10.0
+        },
+        {
+          "i": 1,
+          "x": null,
+          "c": 3,
+          "cx": 2,
+          "a": 20.0
+        },
+        {
+          "i": 2,
+          "x": 30,
+          "c": 2,
+          "cx": 1,
+          "a": 30.0
+        }
+      ]
+    },
+    {
+      "name": "window_ties_in_order_by",
+      "sql": "select i, k, sum(cast(k as double)) over (order by k rows between unbounded preceding and current row) as s, count(*) over (order by k rows between 1 preceding and 1 following) as c from (values (0, 1), (1, 1), (2, 2)) t(i, k) order by i",
+      "columns": [
+        {
+          "name": "i",
+          "type": "INTEGER"
+        },
+        {
+          "name": "k",
+          "type": "INTEGER"
+        },
+        {
+          "name": "s",
+          "type": "DOUBLE"
+        },
+        {
+          "name": "c",
+          "type": "BIGINT"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "i": 0,
+          "k": 1,
+          "s": 1.0,
+          "c": 2
+        },
+        {
+          "i": 1,
+          "k": 1,
+          "s": 2.0,
+          "c": 3
+        },
+        {
+          "i": 2,
+          "k": 2,
+          "s": 4.0,
+          "c": 2
+        }
+      ]
+    },
+    {
+      "name": "window_whole_partition",
+      "sql": "select i, count(*) over (order by i rows between unbounded preceding and unbounded following) as c from range(4) t(i) order by i",
+      "columns": [
+        {
+          "name": "i",
+          "type": "BIGINT"
+        },
+        {
+          "name": "c",
+          "type": "BIGINT"
+        }
+      ],
+      "setupOutcomes": [],
+      "rows": [
+        {
+          "i": 0,
+          "c": 4
+        },
+        {
+          "i": 1,
+          "c": 4
+        },
+        {
+          "i": 2,
+          "c": 4
+        },
+        {
+          "i": 3,
+          "c": 4
+        }
+      ]
+    }
+  ]
+}

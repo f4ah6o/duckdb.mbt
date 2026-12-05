@@ -1,0 +1,13 @@
+-- Handoff: window function ntile
+-- Status: fixed. NTILE is a window function whose bucket count is evaluated per row; the bucket
+--         rule is DuckDB's (the first total % n buckets hold total / n + 1 rows, the rest hold
+--         total / n, and n >= total gives each row its own bucket), verified against 2.0.1 for
+--         every partition size 1..23 with every bucket count 1..26 and with per-row counts.
+--         NULL n answers NULL, n < 1 is invalid input, and a frame clause is ignored, as DuckDB
+--         ignores it. Kept as regression evidence.
+-- Why it is a real gap: The window machinery existed; NTILE was not one of the implemented window functions.
+-- Upstream case: test/sql/window/test_ntile.test
+-- Pinned oracle: DuckDB 2.0.1 (commit 8d78114e90a53823803660bf821f6073ac87da8c).
+-- Expected output: 02-ntile-window.expected (tab-separated, one row per line).
+-- Run: duckdb -list < 02-ntile-window.sql
+SELECT x, NTILE(2) OVER (ORDER BY x) FROM (VALUES (10),(20),(30),(40),(50)) t(x) ORDER BY x;

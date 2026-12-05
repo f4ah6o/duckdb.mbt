@@ -1,0 +1,1 @@
+[/, a, b, file.csv]|[path, to, file.csv, file2.csv]|['a\\b', c]|[/]|file|file.csv\file2|path|/|///path/to/|dir/subdir/file|s3://foo/|file:/usr/bin|a/b/c/d

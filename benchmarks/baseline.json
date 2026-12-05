@@ -1,0 +1,254 @@
+{
+  "measuredAt": "2026-12-01T23:12:48.833Z",
+  "units": "microseconds",
+  "machine": {
+    "hostname": "FUJITAnoMac-mini.local",
+    "platform": "darwin",
+    "arch": "arm64",
+    "release": "25.5.0",
+    "cpus": 10,
+    "model": "Apple M4"
+  },
+  "toolchain": {
+    "moon": "moon 0.1.20261126 (ccd306a 2026-11-26)"
+  },
+  "bundle": {
+    "engineDemoJsBytes": 488484
+  },
+  "targets": {
+    "native": [
+      {
+        "case": "load",
+        "rows": 1000,
+        "us": 8127
+      },
+      {
+        "case": "scan_count",
+        "rows": 1000,
+        "us": 142
+      },
+      {
+        "case": "filter_count",
+        "rows": 1000,
+        "us": 997
+      },
+      {
+        "case": "aggregate",
+        "rows": 1000,
+        "us": 1330
+      },
+      {
+        "case": "limit_10",
+        "rows": 1000,
+        "us": 156
+      },
+      {
+        "case": "load",
+        "rows": 10000,
+        "us": 26813
+      },
+      {
+        "case": "scan_count",
+        "rows": 10000,
+        "us": 518
+      },
+      {
+        "case": "filter_count",
+        "rows": 10000,
+        "us": 3496
+      },
+      {
+        "case": "aggregate",
+        "rows": 10000,
+        "us": 7504
+      },
+      {
+        "case": "limit_10",
+        "rows": 10000,
+        "us": 821
+      },
+      {
+        "case": "load",
+        "rows": 100000,
+        "us": 193896
+      },
+      {
+        "case": "scan_count",
+        "rows": 100000,
+        "us": 3182
+      },
+      {
+        "case": "filter_count",
+        "rows": 100000,
+        "us": 27632
+      },
+      {
+        "case": "aggregate",
+        "rows": 100000,
+        "us": 49136
+      },
+      {
+        "case": "limit_10",
+        "rows": 100000,
+        "us": 4727
+      },
+      {
+        "case": "order_by_sorted_input",
+        "rows": 500,
+        "us": 139
+      },
+      {
+        "case": "order_by_reversed",
+        "rows": 500,
+        "us": 21415
+      },
+      {
+        "case": "order_by_sorted_input",
+        "rows": 1000,
+        "us": 264
+      },
+      {
+        "case": "order_by_reversed",
+        "rows": 1000,
+        "us": 81877
+      },
+      {
+        "case": "order_by_sorted_input",
+        "rows": 2000,
+        "us": 552
+      },
+      {
+        "case": "order_by_reversed",
+        "rows": 2000,
+        "us": 334610
+      },
+      {
+        "case": "order_by_sorted_input",
+        "rows": 4000,
+        "us": 1076
+      },
+      {
+        "case": "order_by_reversed",
+        "rows": 4000,
+        "us": 1349439
+      }
+    ],
+    "js": [
+      {
+        "case": "load",
+        "rows": 1000,
+        "us": 8077
+      },
+      {
+        "case": "scan_count",
+        "rows": 1000,
+        "us": 1021
+      },
+      {
+        "case": "filter_count",
+        "rows": 1000,
+        "us": 2268
+      },
+      {
+        "case": "aggregate",
+        "rows": 1000,
+        "us": 1516
+      },
+      {
+        "case": "limit_10",
+        "rows": 1000,
+        "us": 317
+      },
+      {
+        "case": "load",
+        "rows": 10000,
+        "us": 24020
+      },
+      {
+        "case": "scan_count",
+        "rows": 10000,
+        "us": 870
+      },
+      {
+        "case": "filter_count",
+        "rows": 10000,
+        "us": 4836
+      },
+      {
+        "case": "aggregate",
+        "rows": 10000,
+        "us": 6689
+      },
+      {
+        "case": "limit_10",
+        "rows": 10000,
+        "us": 1127
+      },
+      {
+        "case": "load",
+        "rows": 100000,
+        "us": 133489
+      },
+      {
+        "case": "scan_count",
+        "rows": 100000,
+        "us": 5302
+      },
+      {
+        "case": "filter_count",
+        "rows": 100000,
+        "us": 40610
+      },
+      {
+        "case": "aggregate",
+        "rows": 100000,
+        "us": 56213
+      },
+      {
+        "case": "limit_10",
+        "rows": 100000,
+        "us": 9574
+      },
+      {
+        "case": "order_by_sorted_input",
+        "rows": 500,
+        "us": 568
+      },
+      {
+        "case": "order_by_reversed",
+        "rows": 500,
+        "us": 8262
+      },
+      {
+        "case": "order_by_sorted_input",
+        "rows": 1000,
+        "us": 312
+      },
+      {
+        "case": "order_by_reversed",
+        "rows": 1000,
+        "us": 23181
+      },
+      {
+        "case": "order_by_sorted_input",
+        "rows": 2000,
+        "us": 880
+      },
+      {
+        "case": "order_by_reversed",
+        "rows": 2000,
+        "us": 125632
+      },
+      {
+        "case": "order_by_sorted_input",
+        "rows": 4000,
+        "us": 1152
+      },
+      {
+        "case": "order_by_reversed",
+        "rows": 4000,
+        "us": 504114
+      }
+    ]
+  }
+}

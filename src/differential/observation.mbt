@@ -11,6 +11,12 @@ pub(all) struct Observation {
   /// differences (for example DECIMAL versus DOUBLE for a decimal literal) are tracked
   /// separately from value differences.
   types : Array[@engine.LogicalType]
+  /// Column type names exactly as the oracle reports them (for example `DECIMAL(2,1)`).
+  ///
+  /// The engine cannot yet represent every oracle type, and the point of a type comparison
+  /// is that it fails rather than approximates. An empty array means "this observer could
+  /// not report types", which is reported rather than silently treated as agreement.
+  type_names : Array[String]
   /// Rows of typed values. Empty when the statement failed.
   rows : Array[Array[@engine.Scalar]]
   /// The category of the failure, when the statement failed. Errors are compared by
@@ -45,7 +51,7 @@ pub(all) struct ComparisonPolicy {
 /// deviations live there (DECIMAL literal typing, and unaliased expression naming).
 /// They are recorded in manifests/known-mismatches.json rather than silenced.
 pub fn ComparisonPolicy::default() -> ComparisonPolicy {
-  { ordering: Ordered, compare_types: false, compare_names: false, }
+  { ordering: Ordered, compare_types: true, compare_names: true, }
 }
 
 ///|
@@ -61,7 +67,13 @@ pub fn observation_from_engine(output : @engine.QueryOutput) -> Observation {
       rows.push(cells)
     }
   }
-  { names: output.names, types: output.types, rows, error: None, }
+  {
+    names: output.names,
+    types: output.types,
+    type_names: output.types.map(fn(t) { t.sql_name() }),
+    rows,
+    error: None,
+  }
 }
 
 ///|
@@ -72,7 +84,13 @@ pub fn observation_from_engine_result(
   match result {
     Ok(output) => observation_from_engine(output)
     Err(error) =>
-      { names: [], types: [], rows: [], error: Some(error.category()), }
+      {
+        names: [],
+        types: [],
+        type_names: [],
+        rows: [],
+        error: Some(error.category()),
+      }
   }
 }
 
@@ -92,6 +110,126 @@ fn scalar_key(value : @engine.Scalar) -> String {
     @engine.Scalar::Blob(_) => "X"
     @engine.Scalar::Date(d) => "T" + d.to_string()
     @engine.Scalar::Timestamp(t) => "Z" + t.to_string()
+    // Each unit-specific / zone-aware temporal type gets its own tag AND its own key: a
+    // TIMESTAMP_S second count and a TIMESTAMP_NS nanosecond count are different values even
+    // when the integers are equal, and a TIMETZ carries the offset it was written with.
+    @engine.Scalar::Temporal(kind~, value~, offset~) =>
+      "W" +
+      temporal_kind_tag(kind) +
+      ":" +
+      value.to_string() +
+      ":" +
+      offset.to_string()
+    // Exact types get their own tags so 3 (INTEGER), 3 (HUGEINT) and 3.0 (DECIMAL(2,1))
+    // never compare equal by accident.
+    // A state keys by its kind and rendered accumulator: two states are the same observation
+    // exactly when they print the same, which is the only equality this engine defines for one
+    // (comparing states is refused by name).
+    @engine.Scalar::AggregateState(..) => "G" + value.to_canonical_string()
+    @engine.Scalar::HugeInt(h) => "H" + h.to_string()
+    // UHUGEINT keeps its own tag for the same reason: 2^128-1 and a HUGEINT of the same digits
+    // are different values in different types.
+    @engine.Scalar::UHugeInt(h) => "U" + h.to_string()
+    // UUID gets its own tag: it shares UHUGEINT's 128-bit payload, so a UUID and the UHUGEINT
+    // of the same number must not compare equal in an observation. Decimal is exact and
+    // unambiguous for a 128-bit value.
+    @engine.Scalar::Uuid(bits) => "Q" + bits.to_string()
+    @engine.Scalar::Decimal(u, scale) =>
+      "M" + scale.to_string() + ":" + u.to_string()
+    // BIGNUM gets its own tag: 10 (INTEGER) and 10 (BIGNUM) are the same number in different
+    // types, and an unbounded value must never collide with the 128-bit namespace.
+    @engine.Scalar::Bignum(v) => "G" + v.to_string()
+    // An interval is a three-field value, not a number; the tag keeps it out of the numeric
+    // namespaces and the canonical text keeps the fields distinguishable.
+    @engine.Scalar::Interval(iv) => "V" + iv.to_text()
+    // A list is a value of values. Length-prefixing each element's key keeps a list of strings
+    // containing separators from colliding with a different list.
+    @engine.Scalar::List(values) =>
+      "L[" +
+      values
+      .map(fn(v) {
+        let key = scalar_key(v)
+        key.length().to_string() + ":" + key
+      })
+      .join(";") +
+      "]"
+    // A map is an ordered sequence of key/value PAIRS. Its own tag keeps it apart from the LIST
+    // of two-field structs that shares its physical layout; both halves of every entry are
+    // length-prefixed so no separator inside a key or value can collide.
+    @engine.Scalar::Map(entries) =>
+      "E{" +
+      entries
+      .map(fn(entry) {
+        let (key, value) = entry
+        let key_text = scalar_key(key)
+        let value_text = scalar_key(value)
+        key_text.length().to_string() +
+        ":" +
+        key_text +
+        value_text.length().to_string() +
+        ":" +
+        value_text
+      })
+      .join(";") +
+      "}"
+    // A struct is a value of NAMED values. Each field is length-prefixed and carries its name,
+    // so {'a': 1, 'b': 2} can never compare equal to a struct whose fields are in another
+    // order or hold a value containing the separator.
+    @engine.Scalar::Struct(fields) =>
+      "R{" +
+      fields
+      .map(fn(field) {
+        let (name, value) = field
+        let key = scalar_key(value)
+        name.length().to_string() +
+        ":" +
+        name +
+        key.length().to_string() +
+        ":" +
+        key
+      })
+      .join(";") +
+      "}"
+    // A TUPLE is a value of POSITIONAL values, so its key has its own tag and no field names.
+    // The tag keeps it apart from the STRUCT of the same values, which is a different type.
+    @engine.Scalar::Tuple(values) =>
+      "P(" +
+      values
+      .map(fn(value) {
+        let key = scalar_key(value)
+        key.length().to_string() + ":" + key
+      })
+      .join(";") +
+      ")"
+    // A variant is a value of one tag and one value. Its own tag keeps a variant apart from the
+    // plain value it carries, because the two are different types with different typeof, and the
+    // wrapped value's tagged key keeps two variants distinguishable.
+    @engine.Scalar::Variant(inner) => "W{" + scalar_key(inner) + "}"
+    // An ENUM keys by its LABEL LIST and its INDEX: the same label text in two differently
+    // ordered enum types is a different value, and the index is the comparison order. Each label
+    // is length-prefixed, so a label containing the separator cannot collide with two labels.
+    @engine.Scalar::Enum(labels~, index~) =>
+      "Y" +
+      labels
+      .map(fn(label) { label.length().to_string() + ":" + label })
+      .join(";") +
+      ":" +
+      index.to_string()
+  }
+}
+
+///|
+/// Key form of a double.
+fn temporal_kind_tag(kind : @engine.TemporalKind) -> String {
+  match kind {
+    @engine.TemporalKind::TimestampSeconds => "s"
+    @engine.TemporalKind::TimestampMilliseconds => "ms"
+    @engine.TemporalKind::TimestampNanoseconds => "ns"
+    @engine.TemporalKind::TimestampTzMicros => "tz"
+    @engine.TemporalKind::TimestampTzNanos => "tzns"
+    @engine.TemporalKind::TimeMicros => "t"
+    @engine.TemporalKind::TimeNanos => "tns"
+    @engine.TemporalKind::TimeTzMicros => "ttz"
   }
 }
 

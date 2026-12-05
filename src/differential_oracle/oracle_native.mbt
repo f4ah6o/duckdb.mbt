@@ -30,6 +30,9 @@ fn logical_type_of(column_type : @duckdb.ColumnType) -> @engine.LogicalType {
     @duckdb.ColumnType::Blob => @engine.LogicalType::Blob
     @duckdb.ColumnType::Date => @engine.LogicalType::Date
     @duckdb.ColumnType::Timestamp => @engine.LogicalType::Timestamp
+    @duckdb.ColumnType::HugeInt => @engine.LogicalType::HugeInt
+    // DECIMAL needs its width and scale, which ColumnType does not carry, so it stays UNKNOWN
+    // and the case is reported UNSUPPORTED rather than compared as if it were exact.
     _ => @engine.LogicalType::Unknown
   }
 }
@@ -72,6 +75,8 @@ fn category_of_duckdb(error_type : String?) -> @engine.ErrorCategory {
         @engine.ErrorCategory::Conversion
       } else if name == "invalid_input" {
         @engine.ErrorCategory::InvalidInput
+      } else if name == "constraint" {
+        @engine.ErrorCategory::Constraint
       } else {
         @engine.ErrorCategory::Internal
       }
@@ -85,7 +90,7 @@ pub fn observation_of_chunks(
   chunks : Array[@duckdb.VectorChunk],
 ) -> Result[@differential.Observation, String] {
   if chunks.length() == 0 {
-    return Ok({ names: [], types: [], rows: [], error: None, })
+    return Ok({ names: [], types: [], type_names: [], rows: [], error: None, })
   }
   let first = chunks[0]
   let names = first.columns
@@ -118,7 +123,15 @@ pub fn observation_of_chunks(
       rows.push(cells)
     }
   }
-  Ok({ names, types, rows, error: None, })
+  // The type identity comes from DuckDB's own vector metadata, through logical_type_of, so a
+  // wrong mapping shows up as a mismatch rather than being defined to agree.
+  Ok({
+    names,
+    types,
+    type_names: types.map(fn(t) { t.sql_name() }),
+    rows,
+    error: None,
+  })
 }
 
 ///|
@@ -211,7 +224,13 @@ pub fn observe_duckdb(
     Some(message) =>
       match category_ref.val {
         Some(category) =>
-          Ok({ names: [], types: [], rows: [], error: Some(category), })
+          Ok({
+            names: [],
+            types: [],
+            type_names: [],
+            rows: [],
+            error: Some(category),
+          })
         None => Err(message)
       }
     None =>

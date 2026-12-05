@@ -8,6 +8,8 @@ import {
 // Values
 pub fn compare(Observation, Observation, ComparisonPolicy) -> Verdict
 
+pub fn compare_setup_outcomes(Array[StepOutcome], Array[StepOutcome]) -> String?
+
 pub fn evaluate_recorded_corpus() -> CorpusCounts
 
 pub fn observation_from_engine(@engine.QueryOutput) -> Observation
@@ -17,6 +19,10 @@ pub fn observation_from_engine_result(Result[@engine.QueryOutput, @engine.Engine
 pub fn p1_corpus() -> Array[DiffCase]
 
 pub fn recorded_cases() -> Array[RecordedCase]
+
+pub fn run_slt_file(SltFile, SltReport) -> Unit
+
+pub fn slt_files() -> Array[SltFile]
 
 // Errors
 
@@ -56,6 +62,7 @@ pub fn Mismatch::report(Self, String) -> String
 pub(all) struct Observation {
   names : Array[String]
   types : Array[@engine.LogicalType]
+  type_names : Array[String]
   rows : Array[Array[@engine.Scalar]]
   error : @engine.ErrorCategory?
 }
@@ -68,9 +75,58 @@ pub(all) enum Ordering {
 pub(all) struct RecordedCase {
   id : String
   names : Array[String]
+  setup_outcomes : Array[StepOutcome]
+  types : Array[String]
   rows : Array[Array[@engine.Scalar]]
   error : @engine.ErrorCategory?
   unsupported : String?
+}
+
+pub(all) struct SltFile {
+  name : String
+  steps : Array[SltStep]
+}
+
+pub(all) enum SltOutcome {
+  Passed
+  Mismatched(String)
+  Unsupported(String, String)
+  Skipped(String)
+}
+
+pub(all) struct SltRefusal {
+  feature : String
+  file : String
+  sql : String
+}
+
+pub(all) struct SltReport {
+  mut passed : Int32
+  mut mismatched : Int32
+  mut unsupported : Int32
+  mut skipped : Int32
+  mut features : Map[String, Int32]
+  mut samples : Array[String]
+  mut feature_samples : Map[String, String]
+  mut refusals : Array[SltRefusal]
+  mut skip_reasons : Map[String, Int32]
+}
+pub fn SltReport::judged(Self) -> Int32
+pub fn SltReport::new() -> Self
+pub fn SltReport::record(Self, SltOutcome) -> Unit
+pub fn SltReport::refuse(Self, String, String, String) -> Unit
+
+pub(all) enum SltStep {
+  StatementOk(String)
+  StatementError(String)
+  Query(String, String, Array[Array[String]])
+  Skipped(String)
+}
+
+#derive(Eq)
+pub(all) enum StepOutcome {
+  Succeeded
+  Failed(@engine.ErrorCategory)
 }
 
 pub(all) enum Verdict {

@@ -47,7 +47,9 @@ if (violations.length > 0) {
   process.exit(1);
 }
 
-// Running it is the only real proof that the artifact works standalone.
+// Running it is the only real proof that the artifact works standalone. The golden below
+// mirrors the workload in src/cmd/engine_demo/main.mbt line for line: when a demo statement
+// changes there, its expected lines must change here in the same commit or this gate goes red.
 const expected = [
   "pure engine demo (no duckdb, no wasm, no network)",
   "sql: select 1 as a, 2 + 3 * 4 as b, 10 / 4 as c",
@@ -70,10 +72,18 @@ const expected = [
   "sql: select cast(2.9 as integer) as rounded",
   "  schema: rounded",
   "  rounded=3",
-  "sql: select distinct 1 as a",
-  "  error [not_supported] SELECT DISTINCT is not supported: set-semantics operators are scheduled for P2",
-  "sql: select * from (select 1) as s",
-  "  error [not_supported] subquery in FROM is not supported: parenthesised subqueries are scheduled for P3",
+  "sql: select s.x from (select 1 as x) as s",
+  "  schema: x",
+  "  x=1",
+  "sql: select distinct id from t",
+  "  schema: id",
+  "  id=1",
+  "  id=2",
+  "sql: select 'abc' ~ 'b' as a, 'abc' similar to 'a.*' as b",
+  "  schema: a, b",
+  "  a=true | b=true",
+  "sql: select * from lateral (select 1) as s",
+  "  error [not_supported] LATERAL is not supported: correlated FROM sources are not supported; a derived table cannot reference another source",
   "sql: select 1 % 0 as a",
   "  error [invalid_input] division by zero",
 ].join("\n");

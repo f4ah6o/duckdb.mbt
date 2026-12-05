@@ -8,10 +8,10 @@
   },
   "snapshotOracle": {
     "engine": "duckdb",
-    "version": "2.0.0",
+    "version": "2.0.1",
     "invocation": "duckdb CLI (scripts/record_oracle_cli.py)",
     "role": "produced the committed recordings under tests/differential/recorded/",
-    "note": "Same major line as the live lane. The recordings are a snapshot; the native run is authoritative. scripts/check_oracle_pins.mjs fails when this drifts from the recording's own header."
+    "note": "Same release as the live lane. The snapshot and the live oracle are now one version, so no case can differ because of the oracle version -- only the 1.5.6 compatibility lane can, and those cases are classified VERSION_DIFFERENCE individually. scripts/check_oracle_pins.mjs fails when this drifts from the recording's own header."
   },
   "supportedLane": {
     "version": "1.5.6",

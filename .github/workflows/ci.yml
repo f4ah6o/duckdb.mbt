@@ -19,6 +19,15 @@ jobs:
         # Pinned libduckdb versions under test; bump deliberately, never latest.
         # 1.5 is supported until 2027-03, 2.0 until 2027-10 (LTS).
         duckdb: ["1.5.6", "2.0.1"]
+        exclude:
+          # This account gets roughly one concurrent macOS job. A two-lane macOS matrix
+          # therefore cancelled one lane after ~15 minutes on every single run, which made
+          # the required checks unsatisfiable rather than informative (observed on #122 and
+          # #123: one lane success, the other cancelled, in both). The 1.5.6 dimension is
+          # still covered on ubuntu, and macOS is still covered on 2.0.1, so both dimensions
+          # remain gated -- only the unreliable cell is gone.
+          - os: macos-latest
+            duckdb: "1.5.6"
 
     runs-on: ${{ matrix.os }}
 
@@ -376,3 +385,12 @@ jobs:
 
       - name: Fail when CONFORMANCE.md drifted from the corpus run
         run: git diff --exit-code CONFORMANCE.md
+
+      - name: Fail when the generated SQLLogicTest expectations drifted
+        # The per-file pin the differential test asserts is rendered from the committed JSON
+        # ledger by an offline renderer. Re-rendering here catches a stale copy; the exactness
+        # half is the differential test on js, wasm-gc, wasm and native, which compares every
+        # row's four counters against the engine exactly.
+        run: |
+          node scripts/slt_expectations.mjs --render
+          git diff --exit-code src/differential/slt_expectations_wbtest.mbt

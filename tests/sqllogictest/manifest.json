@@ -1,0 +1,2570 @@
+{
+  "source": "https://github.com/duckdb/duckdb",
+  "tag": "v2.0.1",
+  "commit": "8d78114e90a53823803660bf821f6073ac87da8c",
+  "retrievedFrom": "https://raw.githubusercontent.com/duckdb/duckdb/v2.0.1/",
+  "files": [
+    {
+      "name": "abs.test",
+      "upstream": "test/sql/function/numeric/abs.test",
+      "sha256": "5d64b5d3577e2153a3a286336f220477f3b483ef1d3e1996e7405ceed42c773c",
+      "steps": 1,
+      "queries": 1
+    },
+    {
+      "name": "aggregate_order_by.test",
+      "upstream": "test/sql/error/aggregate_order_by.test",
+      "sha256": "7ddb0aa1daddc3e4a021e0d54cf880c59ecfaa88777d5b9f6a160a98be3ee9a7",
+      "steps": 7,
+      "queries": 0
+    },
+    {
+      "name": "ambiguous_order_by.test",
+      "upstream": "test/sql/setops/ambiguous_order_by.test",
+      "sha256": "e95f9d10140743f79ba79bbb0699281d8e9c1b3f2c7a21b7ed4b664141e8190f",
+      "steps": 2,
+      "queries": 2
+    },
+    {
+      "name": "approx_quantile_decimal_scalar.test",
+      "upstream": "test/sql/aggregate/aggregates/approx_quantile_decimal_scalar.test",
+      "sha256": "1fdac4871b16c63a11d81fdf8c0258286fb50d1a73b0c171ae7a66f3211c103a",
+      "steps": 6,
+      "queries": 6
+    },
+    {
+      "name": "approx_top_k.test",
+      "upstream": "test/sql/aggregate/aggregates/approx_top_k.test",
+      "sha256": "3ab2329c28361348f734be9701f35679b40a9d1a0b8c4b6d7a3be392ca4a13ad",
+      "steps": 29,
+      "queries": 8
+    },
+    {
+      "name": "arg_min_max_n.test",
+      "upstream": "test/sql/aggregate/aggregates/arg_min_max_n.test",
+      "sha256": "2d22f9b045365ec2be73c363029e7bf9ec59a622af309ad1b4270a646d8fef21",
+      "steps": 62,
+      "queries": 5
+    },
+    {
+      "name": "arg_min_max_nulls_last.test",
+      "upstream": "test/sql/aggregate/aggregates/arg_min_max_nulls_last.test",
+      "sha256": "b4c79be2978268b82db52ace83278c3d621b160c454580c90d30d02703fa2058",
+      "steps": 15,
+      "queries": 14
+    },
+    {
+      "name": "array_cross_product.test",
+      "upstream": "test/sql/function/array/array_cross_product.test",
+      "sha256": "5152b6164149ddf19183af61e1a26cba909eba0686b2b3e5f2338b18818c7c5a",
+      "steps": 20,
+      "queries": 8
+    },
+    {
+      "name": "array_flatten.test",
+      "upstream": "test/sql/function/array/array_flatten.test",
+      "sha256": "225cc813fb8fee893d65262167fb321413a5aa6c38dd2afa7a9229abcb94d23d",
+      "steps": 4,
+      "queries": 1
+    },
+    {
+      "name": "array_inner_product.test",
+      "upstream": "test/sql/function/array/array_inner_product.test",
+      "sha256": "edd2a851dd615338121ecdc3e02d09e5918fbc3acd817ec66bcfbc3594141c47",
+      "steps": 39,
+      "queries": 6
+    },
+    {
+      "name": "array_length.test",
+      "upstream": "test/sql/function/list/array_length.test",
+      "sha256": "a055ec1a3bc1b5e5ea8df2f73dcc6aac5fdbdca53a139d66b810e9381d5ac127",
+      "steps": 11,
+      "queries": 6
+    },
+    {
+      "name": "array_size_mismatch_argument.test",
+      "upstream": "test/sql/function/array/array_size_mismatch_argument.test",
+      "sha256": "0f43fcd44943b914b14073ab1eec4794bca4e5c325da20bee0697598d4952683",
+      "steps": 16,
+      "queries": 1
+    },
+    {
+      "name": "array_to_string.test",
+      "upstream": "test/sql/function/list/array_to_string.test",
+      "sha256": "ef6299fad8507df73379e0ddadd010599b10e6f56dee0fdc4a01f1d781578190",
+      "steps": 9,
+      "queries": 6
+    },
+    {
+      "name": "avg_interval_large_count.test",
+      "upstream": "test/sql/aggregate/aggregates/avg_interval_large_count.test",
+      "sha256": "2fe70a235aec382e5725034cfbbc42ceaecaf2b3d22715e1614825a55cba063e",
+      "steps": 5,
+      "queries": 5
+    },
+    {
+      "name": "bigint_overflow.test",
+      "upstream": "test/sql/overflow/bigint_overflow.test",
+      "sha256": "c34fe22b513820128da5bf8efca732427864ba636e102dc3cd27670347adf934",
+      "steps": 51,
+      "queries": 15
+    },
+    {
+      "name": "binning.test",
+      "upstream": "test/sql/aggregate/aggregates/binning.test",
+      "sha256": "9af8fcac78447f1a3642fb7a5f43cdf8c142fb8ea901c6a19dccd04a18740814",
+      "steps": 85,
+      "queries": 66
+    },
+    {
+      "name": "bit_count_hugeint.test",
+      "upstream": "test/sql/function/numeric/bit_count_hugeint.test",
+      "sha256": "4310636e41482752947be0ae6308e2ff0c9a1292f2360c9f5319eec901aae288",
+      "steps": 5,
+      "queries": 5
+    },
+    {
+      "name": "boolean_to_decimal_cast.test",
+      "upstream": "test/sql/cast/boolean_to_decimal_cast.test",
+      "sha256": "80a2d3d6f005dab9bcea589400780d962b0a7fa7606514e5437fd786c21e6b38",
+      "steps": 49,
+      "queries": 13
+    },
+    {
+      "name": "can_cast_implicitly.test",
+      "upstream": "test/sql/function/generic/can_cast_implicitly.test",
+      "sha256": "3fbb347c48c87cf59986eaafc281640e8d8237a10b67b427be9910d6fdef1165",
+      "steps": 8,
+      "queries": 6
+    },
+    {
+      "name": "cardinality_list.test",
+      "upstream": "test/sql/function/list/cardinality_list.test",
+      "sha256": "621f4f28cc18a4f04edd03a88ee40d3259021a766d0cf5847e624e359c96af94",
+      "steps": 15,
+      "queries": 8
+    },
+    {
+      "name": "case_varchar.test",
+      "upstream": "test/sql/function/generic/case_varchar.test",
+      "sha256": "fc98b962623f11bc323d708932e9f0643e170cd036f271f08526ee1815f23ca4",
+      "steps": 3,
+      "queries": 2
+    },
+    {
+      "name": "cast_error_logical_types.test",
+      "upstream": "test/sql/cast/cast_error_logical_types.test",
+      "sha256": "9a70db22d8a248a22627d527fdc6b50ee2d1db80fae39294b7e2fa57f59a088c",
+      "steps": 18,
+      "queries": 0
+    },
+    {
+      "name": "cast_sign_only_whitespace.test",
+      "upstream": "test/sql/cast/cast_sign_only_whitespace.test",
+      "sha256": "b857146fb756bce1ce64a40a3de661b66a16260f342cc18828859324df207cd2",
+      "steps": 13,
+      "queries": 7
+    },
+    {
+      "name": "coalesce_rowid.test",
+      "upstream": "test/sql/projection/coalesce_rowid.test",
+      "sha256": "85f954acc72acf3a2c32e176025161ecc719c8a4924995b8a17c087f0f40a879",
+      "steps": 3,
+      "queries": 2
+    },
+    {
+      "name": "common_operator_coverage.test",
+      "upstream": "test/sql/cast/common_operator_coverage.test",
+      "sha256": "49e135d4c896e5d446f28a841a88746774204997dc149b812c66a67905584969",
+      "steps": 6,
+      "queries": 4
+    },
+    {
+      "name": "count_execution_paths.test",
+      "upstream": "test/sql/aggregate/count_execution_paths.test",
+      "sha256": "110e653692f7ea42a2308e6d5cdc5b8a37d5310a60d4a1de52d186f0007e7bbb",
+      "steps": 3,
+      "queries": 2
+    },
+    {
+      "name": "decimal_aggregates.test",
+      "upstream": "test/sql/types/decimal/decimal_aggregates.test",
+      "sha256": "f3d88b5044ca1f8dc2f6ff45c1c60f0ae71404037eec96817d1532ac020ff8e0",
+      "steps": 9,
+      "queries": 7
+    },
+    {
+      "name": "decimal_arithmetic.test",
+      "upstream": "test/sql/types/decimal/decimal_arithmetic.test",
+      "sha256": "f66043757a7b6d2c704c8903e629be6c423b8b4617315b1dd8bd5e613751003f",
+      "steps": 32,
+      "queries": 24
+    },
+    {
+      "name": "decimal_automatic_cast.test",
+      "upstream": "test/sql/types/decimal/decimal_automatic_cast.test",
+      "sha256": "ecd044459509876281a2c06ae1f6655ebb6bd12aa87d93638b071f4368a16e06",
+      "steps": 5,
+      "queries": 3
+    },
+    {
+      "name": "decimal_average.test",
+      "upstream": "test/sql/types/decimal/decimal_average.test",
+      "sha256": "a0e9a7170367834ea89d2af927cbc178a0ad4dda57eccb48d6975f75a24beadb",
+      "steps": 52,
+      "queries": 19
+    },
+    {
+      "name": "decimal_cast.test",
+      "upstream": "test/sql/cast/decimal_cast.test",
+      "sha256": "47dd751e082b4a3f78d60423507f7a4ed0df956ef8841dace52b9c52ef6f8696",
+      "steps": 11,
+      "queries": 5
+    },
+    {
+      "name": "decimal_constexpr_limits.test",
+      "upstream": "test/sql/cast/decimal_constexpr_limits.test",
+      "sha256": "d4f2f4d8bfe16d0193b9045f422dbf62298bf2228cefe8b5bc4f63100218ca4c",
+      "steps": 24,
+      "queries": 24
+    },
+    {
+      "name": "decimal_division.test",
+      "upstream": "test/sql/types/decimal/decimal_division.test",
+      "sha256": "6539710c45fe7cd974846320dda33f712a2942c90e2bd757ba7b7150af054823",
+      "steps": 76,
+      "queries": 41
+    },
+    {
+      "name": "decimal_exponent.test",
+      "upstream": "test/sql/types/decimal/decimal_exponent.test",
+      "sha256": "a3f9fbd57297f394a1e0456fe3a0755079dc2593ea112452ab2fffa73ab4ad02",
+      "steps": 83,
+      "queries": 32
+    },
+    {
+      "name": "decimal_hugeint_zero_to_double.test",
+      "upstream": "test/sql/cast/decimal_hugeint_zero_to_double.test",
+      "sha256": "5787197a09c9b0abc106d3dde2295c3da8fb96b75e8cbe55198b2656da01dd95",
+      "steps": 5,
+      "queries": 5
+    },
+    {
+      "name": "decimal_integer_cast.test",
+      "upstream": "test/sql/cast/decimal_integer_cast.test",
+      "sha256": "a07c6926dc16922d8da6d1ce0dd317a04377b8c589a6c14c7aeb82320e8fb5fd",
+      "steps": 10,
+      "queries": 10
+    },
+    {
+      "name": "decimal_mod.test",
+      "upstream": "test/sql/function/numeric/decimal_mod.test",
+      "sha256": "e927b4c7d89fe245bf2105fd1b675d482461cd8f796c9e8c147339e4b9c96d35",
+      "steps": 10,
+      "queries": 7
+    },
+    {
+      "name": "decimal_overflow.test",
+      "upstream": "test/sql/types/decimal/decimal_overflow.test",
+      "sha256": "cfd7428e2a5b4d7de29f59e1d736db9148b521ee874d5a218fb0e7cfd9838b1d",
+      "steps": 31,
+      "queries": 4
+    },
+    {
+      "name": "decimal_overflow_table.test",
+      "upstream": "test/sql/types/decimal/decimal_overflow_table.test",
+      "sha256": "e3ab16cc9404bef47c479e87fc32a48f7bce6ed17170b42b989757948c33ea9a",
+      "steps": 11,
+      "queries": 6
+    },
+    {
+      "name": "decimal_promotion.test",
+      "upstream": "test/sql/types/decimal/decimal_promotion.test",
+      "sha256": "8360f0968538bf541dc103d36ffb16287ba3542d5145907a30787004fa7e0217",
+      "steps": 14,
+      "queries": 3
+    },
+    {
+      "name": "dot_function_missing_error.test",
+      "upstream": "test/sql/cast/dot_function_missing_error.test",
+      "sha256": "952176eabf4db3d0f203b9d4862deba470a60b58a79545cd795ddb36d56cb4fb",
+      "steps": 9,
+      "queries": 0
+    },
+    {
+      "name": "duckdb_fuzzer_4313.test",
+      "upstream": "test/sql/aggregate/aggregates/duckdb_fuzzer_4313.test",
+      "sha256": "7f0da7e8c9304414204284e53c9eb8c9ce8fb20497f2adb0c5ec5278c0092155",
+      "steps": 1,
+      "queries": 1
+    },
+    {
+      "name": "expression_tree_depth.test",
+      "upstream": "test/sql/overflow/expression_tree_depth.test",
+      "sha256": "a5e522ecf88a88c515b32dc719aff271d2abcebe1d0fb3ff5fb1a9e75476ed8f",
+      "steps": 76,
+      "queries": 0
+    },
+    {
+      "name": "first_last_alloc_reuse.test",
+      "upstream": "test/sql/aggregate/aggregates/first_last_alloc_reuse.test",
+      "sha256": "0ed61bbb69f65e937fb87a2a738a8636040602edfa7a1a046971e93c820aef7f",
+      "steps": 15,
+      "queries": 14
+    },
+    {
+      "name": "flatten.test",
+      "upstream": "test/sql/function/list/flatten.test",
+      "sha256": "66f8f7ce5e37e2f96806d3b9331a2fa657c0f17fb6be0c9d84f5fb893670b4e3",
+      "steps": 37,
+      "queries": 24
+    },
+    {
+      "name": "float_integer_cast.test",
+      "upstream": "test/sql/cast/float_integer_cast.test",
+      "sha256": "de6e9d988a3da0ba2f03fb00106ee9b0ea11196a5c58f61a79d3aaa8a383d6f3",
+      "steps": 118,
+      "queries": 67
+    },
+    {
+      "name": "format_large_precision.test",
+      "upstream": "test/sql/function/string/format_large_precision.test",
+      "sha256": "02399a7bb7d01480d9ff443d2c84f6903dbf2da53fc9de2ac5f306e770b14de3",
+      "steps": 7,
+      "queries": 1
+    },
+    {
+      "name": "generate_series_timestamp.test",
+      "upstream": "test/sql/function/list/generate_series_timestamp.test",
+      "sha256": "de6e045b88cadd7f8155f8db2ff064ecf3cfd1bbe3e7af5dc6aa513453bd3ed3",
+      "steps": 22,
+      "queries": 11
+    },
+    {
+      "name": "group_by_all_collation.test",
+      "upstream": "test/sql/aggregate/group/group_by_all_collation.test",
+      "sha256": "a3f830baa245d18276fc858a3eabd44d4262e74ece679192b58ed2f34d886384",
+      "steps": 7,
+      "queries": 6
+    },
+    {
+      "name": "group_by_all_having.test",
+      "upstream": "test/sql/aggregate/group/group_by_all_having.test",
+      "sha256": "b403d71c8a7904fa9f0dcc93ae0e68116355270813b6cc9f66856a2812e2aa81",
+      "steps": 4,
+      "queries": 4
+    },
+    {
+      "name": "group_by_all_window.test",
+      "upstream": "test/sql/aggregate/group/group_by_all_window.test",
+      "sha256": "a6d7f9a944025a7213f9d10f29d7441c53f0104edc9d7677afb6782605f5e15d",
+      "steps": 13,
+      "queries": 3
+    },
+    {
+      "name": "hash_comparison_keys.test",
+      "upstream": "test/sql/function/generic/hash_comparison_keys.test",
+      "sha256": "747324b1de53534a094ed5e7c095afdd5a7516ea87d88d95342986677eb488f3",
+      "steps": 40,
+      "queries": 22
+    },
+    {
+      "name": "hash_func.test",
+      "upstream": "test/sql/function/generic/hash_func.test",
+      "sha256": "01afe27fe34828d7d42a993cc7fcd7a48be21004358b89126814871f47deb74b",
+      "steps": 33,
+      "queries": 10
+    },
+    {
+      "name": "hex_bignum.test",
+      "upstream": "test/sql/function/string/hex_bignum.test",
+      "sha256": "4ef7fa6138dabe5e682afb9d1d053edb78eff206aa95856180fd7473a66a97a8",
+      "steps": 19,
+      "queries": 11
+    },
+    {
+      "name": "histogram_table_function.test",
+      "upstream": "test/sql/aggregate/aggregates/histogram_table_function.test",
+      "sha256": "78874148d5bff58a7cc2f414dc586a3b8fc828fb4c2e457b06bff0950a44e324",
+      "steps": 28,
+      "queries": 12
+    },
+    {
+      "name": "hugeint_multiply.test",
+      "upstream": "test/sql/types/hugeint/hugeint_multiply.test",
+      "sha256": "bed3b77d410b55adb37629df558508c0cbc873923656a9824d5d0a81697b1cc8",
+      "steps": 116,
+      "queries": 21
+    },
+    {
+      "name": "hugeint_order_by_extremes.test",
+      "upstream": "test/sql/order/hugeint_order_by_extremes.test",
+      "sha256": "14e1d4017c2e98b021cfb9d30aeceb89cac813a4403f0054d67241530dd7c606",
+      "steps": 4,
+      "queries": 2
+    },
+    {
+      "name": "hugeint_try_cast.test",
+      "upstream": "test/sql/types/hugeint/hugeint_try_cast.test",
+      "sha256": "ef440119d965d018c7af162c928e64c22011100ff98c9045b214f602e8b0108f",
+      "steps": 12,
+      "queries": 4
+    },
+    {
+      "name": "insert_by_name.test",
+      "upstream": "test/sql/insert/insert_by_name.test",
+      "sha256": "42af9efeac59cd8de28a68ae62338174c47789cbd44aa13488c418b63b0a96b5",
+      "steps": 50,
+      "queries": 8
+    },
+    {
+      "name": "insert_rollback.test",
+      "upstream": "test/sql/insert/insert_rollback.test",
+      "sha256": "7adadbb1892ea4383aa76e469bbfcee956dd75f08c8a5b221b199f661b4a6193",
+      "steps": 6,
+      "queries": 2
+    },
+    {
+      "name": "integer_overflow.test",
+      "upstream": "test/sql/overflow/integer_overflow.test",
+      "sha256": "006270a403b04eed0b41c0861c58bb27f569ae9353e0d295b90c283ed69b7d00",
+      "steps": 99,
+      "queries": 0
+    },
+    {
+      "name": "interval_colon_time_overflow.test",
+      "upstream": "test/sql/types/interval/interval_colon_time_overflow.test",
+      "sha256": "4dfd0c34a4380c5dfd51616c171bcecbcafc8e5a1ebe2d38dc48ffa172ed3b02",
+      "steps": 14,
+      "queries": 5
+    },
+    {
+      "name": "interval_ten_digit_hours.test",
+      "upstream": "test/sql/types/interval/interval_ten_digit_hours.test",
+      "sha256": "a72c6daa3fb7e97fa777b34c1fac4383251b01ea7cf2dde6d4acaea4afb2e36c",
+      "steps": 16,
+      "queries": 4
+    },
+    {
+      "name": "issue25939.test",
+      "upstream": "test/sql/types/bignum/issue25939.test",
+      "sha256": "618ed65e5c7844a21cbd1347497ca37319ddf20970cdf55d0e86e854a79934e1",
+      "steps": 1,
+      "queries": 1
+    },
+    {
+      "name": "issue_11936.test",
+      "upstream": "test/sql/order/issue_11936.test",
+      "sha256": "3fbe8a7d0c1861b0bc03524838f0da9505643aca07529021448bc465b3d1796c",
+      "steps": 3,
+      "queries": 1
+    },
+    {
+      "name": "lambda_constant_null.test",
+      "upstream": "test/sql/function/list/lambda_constant_null.test",
+      "sha256": "a2080a35c077eaa810e7b64f0c6ac6a959269ae2172477cec83d588dbd5f3283",
+      "steps": 3,
+      "queries": 0
+    },
+    {
+      "name": "like_unicode.test",
+      "upstream": "test/sql/function/string/like_unicode.test",
+      "sha256": "77d59f407be56e653bc1b1122705c72ec4b955ac2958be64c4429b61b501d016",
+      "steps": 10,
+      "queries": 8
+    },
+    {
+      "name": "limit_full_outer_join.test",
+      "upstream": "test/sql/order/limit_full_outer_join.test",
+      "sha256": "5bb09fbbdc5a0930b6459c9c9d916fa5e178dc8641fcf425d6508b0d2b0d5a2b",
+      "steps": 6,
+      "queries": 2
+    },
+    {
+      "name": "limit_invalid_index_value.test",
+      "upstream": "test/sql/order/limit_invalid_index_value.test",
+      "sha256": "6c7fbe2191b19b1d1cdeae7e2d56ccea037c27ae9c4d8b8a70ffea4129f34e6c",
+      "steps": 16,
+      "queries": 1
+    },
+    {
+      "name": "limit_parameter.test",
+      "upstream": "test/sql/order/limit_parameter.test",
+      "sha256": "c8ded1b6c56d2daf0391faaf2f50f2a357b149d68b5dfce39ac8e70c18ab9a82",
+      "steps": 11,
+      "queries": 6
+    },
+    {
+      "name": "limit_percent_view.test",
+      "upstream": "test/sql/order/limit_percent_view.test",
+      "sha256": "54b1d807980a7df12d924381ac5510c539d94207731027dac0f8573c2949fd29",
+      "steps": 6,
+      "queries": 2
+    },
+    {
+      "name": "limit_union.test",
+      "upstream": "test/sql/order/limit_union.test",
+      "sha256": "e8b45728f2ca79b48bbe37f2ec25b4f7c9cd09fa6860bbad4eaaca570b43240c",
+      "steps": 2,
+      "queries": 2
+    },
+    {
+      "name": "list_case.test",
+      "upstream": "test/sql/types/list/list_case.test",
+      "sha256": "b39cc2fbca57705972f659769ad345c3c41d3db47cec36cbfaac9747eb1d82f9",
+      "steps": 6,
+      "queries": 5
+    },
+    {
+      "name": "list_concat.test",
+      "upstream": "test/sql/function/list/list_concat.test",
+      "sha256": "4957cff6c559539648014656fd342635c9f655744126f1a3608ce7ff21fbb566",
+      "steps": 58,
+      "queries": 44
+    },
+    {
+      "name": "list_constant_reference.test",
+      "upstream": "test/sql/unnest/list_constant_reference.test",
+      "sha256": "c4f56831bb93eb0f69ebae74c81acc9c980e8f3c8d914537ea8fedc875fc0374",
+      "steps": 2,
+      "queries": 1
+    },
+    {
+      "name": "list_contains.test",
+      "upstream": "test/sql/function/list/list_contains.test",
+      "sha256": "6e1e087c5a2fb9e32a0f3101f1cfc42970f52c28e299eeac45e53c8cfed9e8cd",
+      "steps": 135,
+      "queries": 69
+    },
+    {
+      "name": "list_contains_variant.test",
+      "upstream": "test/sql/function/list/list_contains_variant.test",
+      "sha256": "d28351af1824992c84e8015da4224dda78fb805fddfc98cbd1b243482a1bb8d7",
+      "steps": 8,
+      "queries": 7
+    },
+    {
+      "name": "list_cosine_similarity.test",
+      "upstream": "test/sql/function/list/list_cosine_similarity.test",
+      "sha256": "50e64371c02f1583aede250da24340a62824d16df70062a107a165921251adde",
+      "steps": 30,
+      "queries": 8
+    },
+    {
+      "name": "list_distance.test",
+      "upstream": "test/sql/function/list/list_distance.test",
+      "sha256": "e6000c8bbd897307bae5158b138a6455c9be25cb6874384096e71efb08971a41",
+      "steps": 35,
+      "queries": 12
+    },
+    {
+      "name": "list_distinct.test",
+      "upstream": "test/sql/types/list/list_distinct.test",
+      "sha256": "8acf56d0f2248fbe1c31645a16153002d6cba10690a34e8271b9a93ebe392695",
+      "steps": 57,
+      "queries": 52
+    },
+    {
+      "name": "list_functions_constant_child.test",
+      "upstream": "test/sql/function/list/list_functions_constant_child.test",
+      "sha256": "7e65c19e703fd93578791dab12f953eeae8af5d52d0400b19aceb9a96931ebc5",
+      "steps": 19,
+      "queries": 1
+    },
+    {
+      "name": "list_has_any_and_has_all.test",
+      "upstream": "test/sql/function/list/list_has_any_and_has_all.test",
+      "sha256": "b469a973289c2c5efb6bd1a298931899842cefd476d7dfe1753fd5a3ab67c976",
+      "steps": 79,
+      "queries": 22
+    },
+    {
+      "name": "list_indexing.test",
+      "upstream": "test/sql/types/list/list_indexing.test",
+      "sha256": "b26b7b80cff27a124b612974ad15ad16af8bf7d0ef7f772175f7f81fa6e07c1b",
+      "steps": 8,
+      "queries": 6
+    },
+    {
+      "name": "list_inner_product.test",
+      "upstream": "test/sql/function/list/list_inner_product.test",
+      "sha256": "4f74b355a13fa954da37e4addf438740836c3ce60b21a511cb490d3d544346e3",
+      "steps": 29,
+      "queries": 7
+    },
+    {
+      "name": "list_intersect.test",
+      "upstream": "test/sql/function/list/list_intersect.test",
+      "sha256": "d0bfe23ae8628ffb7eeff22c7ba1a07b0ed27252f3ddcb62c4fbea9e7d7fd2c3",
+      "steps": 97,
+      "queries": 26
+    },
+    {
+      "name": "list_position.test",
+      "upstream": "test/sql/function/list/list_position.test",
+      "sha256": "ed35ec8c53dc5b5ea85b112017ea51265191d15bcf40757c23a1652f4753293c",
+      "steps": 142,
+      "queries": 63
+    },
+    {
+      "name": "list_position_null_needle.test",
+      "upstream": "test/sql/function/list/list_position_null_needle.test",
+      "sha256": "36b666a2e82c4573a1a3d49e08f6d239531894793c131b126763ccc4b732295e",
+      "steps": 14,
+      "queries": 10
+    },
+    {
+      "name": "list_resize.test",
+      "upstream": "test/sql/function/list/list_resize.test",
+      "sha256": "f8d12f62064f1e945fb0acd27796149423e5ee4ed671e35ea53bc8a77d2df7f0",
+      "steps": 86,
+      "queries": 39
+    },
+    {
+      "name": "list_select_empty_child.test",
+      "upstream": "test/sql/function/list/list_select_empty_child.test",
+      "sha256": "8907bd3976f29c91a0874019f3602bf0a461ab816a20d097f877a421b003d62d",
+      "steps": 9,
+      "queries": 5
+    },
+    {
+      "name": "list_sort_typed_null.test",
+      "upstream": "test/sql/function/list/list_sort_typed_null.test",
+      "sha256": "7f940d05aac4442cf59f6a6279829eb4e057006f51a9b94e310ccbc7ce0fdd1c",
+      "steps": 9,
+      "queries": 6
+    },
+    {
+      "name": "list_stats.test",
+      "upstream": "test/sql/types/list/list_stats.test",
+      "sha256": "899258f96b2a4a09b361999938b7b39afc736b4b8c104b866ef0dfeca38c517f",
+      "steps": 27,
+      "queries": 18
+    },
+    {
+      "name": "list_storage.test",
+      "upstream": "test/sql/types/list/list_storage.test",
+      "sha256": "fa0fb2029ea1598730fcb33e009f2528d0e79bce1dc0358640bfd4080f4530d0",
+      "steps": 9,
+      "queries": 3
+    },
+    {
+      "name": "list_test_many_deletes.test",
+      "upstream": "test/sql/types/list/list_test_many_deletes.test",
+      "sha256": "58a7d2cbd21f95cab0ce75ce741fe746196192ce07aa1e4fc4142d7c24f48b43",
+      "steps": 9,
+      "queries": 2
+    },
+    {
+      "name": "list_unique.test",
+      "upstream": "test/sql/function/list/list_unique.test",
+      "sha256": "bd2dc5c36d87184b43cd8716db636fa4d19f472dab2211c5e156cd333bba91ac",
+      "steps": 73,
+      "queries": 55
+    },
+    {
+      "name": "list_update_with_many_matches.test",
+      "upstream": "test/sql/types/list/list_update_with_many_matches.test",
+      "sha256": "748ed9d4ed64be062fcc64403cc173cf7048c489e5974a0f582ad0bf6336db91",
+      "steps": 5,
+      "queries": 2
+    },
+    {
+      "name": "list_value_arrays.test",
+      "upstream": "test/sql/function/list/list_value_arrays.test",
+      "sha256": "dc7e56e21f0657a6aca756d6007686c646774260ae6e9cb2149e9588c7f1d0bd",
+      "steps": 40,
+      "queries": 18
+    },
+    {
+      "name": "list_value_nested_lists.test",
+      "upstream": "test/sql/function/list/list_value_nested_lists.test",
+      "sha256": "0d9410a78d5430a74902a0ee2654efa8257f89a72322013318300bdb980448d3",
+      "steps": 42,
+      "queries": 18
+    },
+    {
+      "name": "list_value_structs.test",
+      "upstream": "test/sql/function/list/list_value_structs.test",
+      "sha256": "ca4a2f041f19b017cf9d727340a939b6fdd00c6f21caaf8c91c108022c5113ba",
+      "steps": 25,
+      "queries": 8
+    },
+    {
+      "name": "list_where.test",
+      "upstream": "test/sql/function/list/list_where.test",
+      "sha256": "2909938f542985db6c93f3c2fd8c2123c9ee1973583a458133cccc735ecb8415",
+      "steps": 71,
+      "queries": 54
+    },
+    {
+      "name": "list_zip.test",
+      "upstream": "test/sql/function/list/list_zip.test",
+      "sha256": "fd1ddfc6f18ca6770fe161d5e03140d29994d9b67f5597726109caa4cf48c7d9",
+      "steps": 95,
+      "queries": 71
+    },
+    {
+      "name": "lttb.test",
+      "upstream": "test/sql/aggregate/aggregates/lttb.test",
+      "sha256": "91b8ac1ed4b579bda87d2e9edbc967787bd926f82edf95201bd1d3f0f75ec3a2",
+      "steps": 46,
+      "queries": 24
+    },
+    {
+      "name": "mix_aggregate_and_non_aggregate.test",
+      "upstream": "test/sql/error/mix_aggregate_and_non_aggregate.test",
+      "sha256": "2aeec950dac1bfa8544dfcf256947de13c55bdb0862af495986eaaff7458bad0",
+      "steps": 5,
+      "queries": 0
+    },
+    {
+      "name": "mode_rewrite.test",
+      "upstream": "test/sql/aggregate/aggregates/mode_rewrite.test",
+      "sha256": "6307d40ed3245c50859acc572a0b59e13a069786eadc06981aa0dd19ddfa5573",
+      "steps": 50,
+      "queries": 28
+    },
+    {
+      "name": "mode_rewrite_memory.test",
+      "upstream": "test/sql/aggregate/aggregates/mode_rewrite_memory.test",
+      "sha256": "0835261cf071eb35f98384e973298929c223d1c237ac654708ed8332bfe4ea35",
+      "steps": 6,
+      "queries": 1
+    },
+    {
+      "name": "negative_offset.test",
+      "upstream": "test/sql/order/negative_offset.test",
+      "sha256": "4820361396df22381be7aedd7875d2da9d885b9e89d5a494825b21f4f9f68d7e",
+      "steps": 16,
+      "queries": 0
+    },
+    {
+      "name": "nested_comparison_validity.test",
+      "upstream": "test/sql/types/list/nested_comparison_validity.test",
+      "sha256": "7e2618cc2453cf45343f59fec73a005809b4944b4f858b75e5a7782b660bb5d9",
+      "steps": 18,
+      "queries": 14
+    },
+    {
+      "name": "nested_list_extract.test",
+      "upstream": "test/sql/types/list/nested_list_extract.test",
+      "sha256": "374d55e056c675471382f62ca64f73dd4d0cb89f086250460442af821e5643b7",
+      "steps": 19,
+      "queries": 15
+    },
+    {
+      "name": "nested_list_slice.test",
+      "upstream": "test/sql/types/list/nested_list_slice.test",
+      "sha256": "b59854c8e030d99a66ee7e1ef3fa5ee487e420e922f39cef07f2df757408f95a",
+      "steps": 10,
+      "queries": 8
+    },
+    {
+      "name": "nfc_normalize.test",
+      "upstream": "test/sql/function/string/nfc_normalize.test",
+      "sha256": "3aad2549afa5c2c0d8cb22ab18f3a6c04f4db9c37acf355f865332ed16cb5693",
+      "steps": 12,
+      "queries": 10
+    },
+    {
+      "name": "null_constant_return_type.test",
+      "upstream": "test/sql/function/generic/null_constant_return_type.test",
+      "sha256": "56ba334d2fd1c7921ea5f2e29109ae6c270a5836d43f73d0b716de50a1ad6078",
+      "steps": 43,
+      "queries": 32
+    },
+    {
+      "name": "null_values.test",
+      "upstream": "test/sql/insert/null_values.test",
+      "sha256": "58b093ec2ecc2f34a3bc17f61ac2c04b2f342eb290276d73bd75f22d34219fc4",
+      "steps": 17,
+      "queries": 3
+    },
+    {
+      "name": "order_by_negative_zero.test",
+      "upstream": "test/sql/order/order_by_negative_zero.test",
+      "sha256": "0fab6ba494fdd701a3652fd6bee8b9353d5902f45a45b0d079116bc5b9ea0da8",
+      "steps": 9,
+      "queries": 4
+    },
+    {
+      "name": "order_overflow.test",
+      "upstream": "test/sql/order/order_overflow.test",
+      "sha256": "0a44e084421b164430103247f29b8c6b4c07cd7e1558c5b5942d3527a25737ee",
+      "steps": 3,
+      "queries": 0
+    },
+    {
+      "name": "overlay.test",
+      "upstream": "test/sql/function/string/overlay.test",
+      "sha256": "6fcf8660d64af8cd7d2996619d5c73511b1241db67d1c4fd6af172975b22ac95",
+      "steps": 33,
+      "queries": 31
+    },
+    {
+      "name": "parse_path.test",
+      "upstream": "test/sql/function/string/parse_path.test",
+      "sha256": "f12b321ed2e4d644ce3087bd5d67614ec7af0be62583c280c97ca50349d0dc59",
+      "steps": 104,
+      "queries": 73
+    },
+    {
+      "name": "parse_path_separator.test",
+      "upstream": "test/sql/function/string/parse_path_separator.test",
+      "sha256": "eac1f142ecc3c1ce5e65fa29015cf511f89c4125e2cd3c6b3cef86ba474969b9",
+      "steps": 14,
+      "queries": 10
+    },
+    {
+      "name": "parse_path_windows.test",
+      "upstream": "test/sql/function/string/parse_path_windows.test",
+      "sha256": "bd88f741cc7f9e133556aa3602eb72f063a15d1b418f82ae1bd98d0f410f66d6",
+      "steps": 35,
+      "queries": 0
+    },
+    {
+      "name": "path_join.test",
+      "upstream": "test/sql/function/string/path_join.test",
+      "sha256": "ae2eeebb48590a3ad3bc6d4149d4d520b2173a786809562621b4a6b12c86d5c1",
+      "steps": 43,
+      "queries": 22
+    },
+    {
+      "name": "perfect_hash_max_values.test",
+      "upstream": "test/sql/aggregate/group/perfect_hash_max_values.test",
+      "sha256": "efe7f0ba21ee1d3c5a7e915c005502ceab0ec91c086cce1069f1342ac9317138",
+      "steps": 4,
+      "queries": 2
+    },
+    {
+      "name": "recursive_unnest.test",
+      "upstream": "test/sql/types/list/recursive_unnest.test",
+      "sha256": "cb431e2c35f53a4adda7e070c6269b73feb9e6bd67921ffa19b2b21ec02dd3d9",
+      "steps": 32,
+      "queries": 14
+    },
+    {
+      "name": "reference_only_output.test",
+      "upstream": "test/sql/projection/reference_only_output.test",
+      "sha256": "93695114078bc647ea3cda5a4a29358076eba04a0f599e3edc2f11d1284034c9",
+      "steps": 10,
+      "queries": 7
+    },
+    {
+      "name": "regex_extract.test",
+      "upstream": "test/sql/function/string/regex_extract.test",
+      "sha256": "aa911ceb3c7ad8e8188ea31a38831677444a42ff512415e6780ea228218b40c5",
+      "steps": 57,
+      "queries": 23
+    },
+    {
+      "name": "regex_extract_all.test",
+      "upstream": "test/sql/function/string/regex_extract_all.test",
+      "sha256": "6a190386d26cb66971a8404058db3346dbec48ce87d66b8a78382f90c611e7f9",
+      "steps": 97,
+      "queries": 88
+    },
+    {
+      "name": "regex_extract_all_struct.test",
+      "upstream": "test/sql/function/string/regex_extract_all_struct.test",
+      "sha256": "edaa0dbb123d124854bb7e725891d470a453a18cd95073418ec3c59e1852f56f",
+      "steps": 84,
+      "queries": 55
+    },
+    {
+      "name": "regex_extract_empty_group_name.test",
+      "upstream": "test/sql/function/string/regex_extract_empty_group_name.test",
+      "sha256": "42ae3fcfb64e358b129eeb5416d8713203404640bcf6cae96908e3f16b38f809",
+      "steps": 10,
+      "queries": 1
+    },
+    {
+      "name": "regex_filter_pushdown.test",
+      "upstream": "test/sql/function/string/regex_filter_pushdown.test",
+      "sha256": "463df7b58ead4b25f86fc2e4714c4a8a80b636520b95d2e4349e2cb8be464900",
+      "steps": 6,
+      "queries": 4
+    },
+    {
+      "name": "regex_operators.test",
+      "upstream": "test/sql/function/string/regex_operators.test",
+      "sha256": "91bd826de2427c0c535f6dc6ec7f35e5445e48e3b6bb4fcc146acbb178169fcc",
+      "steps": 42,
+      "queries": 31
+    },
+    {
+      "name": "regex_replace.test",
+      "upstream": "test/sql/function/string/regex_replace.test",
+      "sha256": "36f6dc0e8cb6bce7b62ded964d2d267fead12eafac6de8695935b86f3bdbbf99",
+      "steps": 68,
+      "queries": 24
+    },
+    {
+      "name": "regex_single_byte.test",
+      "upstream": "test/sql/function/string/regex_single_byte.test",
+      "sha256": "4e206e594b515f8164a3bba972c929ccb7118d9c5d7b314e2e74d9b10942ecda",
+      "steps": 50,
+      "queries": 7
+    },
+    {
+      "name": "round_null_beyond_width.test",
+      "upstream": "test/sql/function/numeric/round_null_beyond_width.test",
+      "sha256": "3ea2c8d3a57af8ac12824cac81330d935bf3dbd6ff511426183edb5b79023e52",
+      "steps": 19,
+      "queries": 11
+    },
+    {
+      "name": "select_star_like.test",
+      "upstream": "test/sql/projection/select_star_like.test",
+      "sha256": "94dfa5ca8336a1c9f019e4ea0a6793b6a0fd3d76d72c6b8a850af314a23bb5c5",
+      "steps": 33,
+      "queries": 15
+    },
+    {
+      "name": "select_star_similar_to_full_match.test",
+      "upstream": "test/sql/projection/select_star_similar_to_full_match.test",
+      "sha256": "9b238230a3540eb078d1f4f96d76a303ed3a1e42473e0928e4c48a799ade9c56",
+      "steps": 7,
+      "queries": 6
+    },
+    {
+      "name": "setseed_pinned_values.test",
+      "upstream": "test/sql/function/numeric/setseed_pinned_values.test",
+      "sha256": "0ff3a7642c64e8dd5aa6497148a863a446a60565b54f06434d28fc188c00488f",
+      "steps": 8,
+      "queries": 4
+    },
+    {
+      "name": "string_to_integer_many_decimals.test",
+      "upstream": "test/sql/cast/string_to_integer_many_decimals.test",
+      "sha256": "0fa0978a684621b41329533a0e768127d7fbfada696420272b297b5946a35e94",
+      "steps": 5,
+      "queries": 5
+    },
+    {
+      "name": "string_to_list_cast.test",
+      "upstream": "test/sql/cast/string_to_list_cast.test",
+      "sha256": "88a5ac3bf7d7e90205e916a740fb47d4d219efd07757c596b683d3ab5ac3aac3",
+      "steps": 122,
+      "queries": 65
+    },
+    {
+      "name": "string_to_list_escapes.test",
+      "upstream": "test/sql/cast/string_to_list_escapes.test",
+      "sha256": "d894520f023e6fa8450075d5ce3afb3101342bc4b3327571d02336bd650dd8d8",
+      "steps": 61,
+      "queries": 46
+    },
+    {
+      "name": "string_to_map_escapes.test",
+      "upstream": "test/sql/cast/string_to_map_escapes.test",
+      "sha256": "1594d6811b3cb2920d78b12b3e192e891235a4c9455100b08a58c39a2649bec0",
+      "steps": 30,
+      "queries": 24
+    },
+    {
+      "name": "string_to_map_invalid_entries.test",
+      "upstream": "test/sql/cast/string_to_map_invalid_entries.test",
+      "sha256": "8dd7a7297f1bcec2b208bbe23cf3d95cf893727f62df8721cba5f69016b5f723",
+      "steps": 14,
+      "queries": 8
+    },
+    {
+      "name": "string_to_struct_cast.test",
+      "upstream": "test/sql/cast/string_to_struct_cast.test",
+      "sha256": "5b8462fe80b2546bff1c5065245742ddb8f8d64335ccff19554d49deacd6b3f9",
+      "steps": 114,
+      "queries": 49
+    },
+    {
+      "name": "string_to_struct_escapes.test",
+      "upstream": "test/sql/cast/string_to_struct_escapes.test",
+      "sha256": "2ea38f43e4fe799e714039fa480b28b8341ee30051e29026d2a5bad780409a6c",
+      "steps": 74,
+      "queries": 32
+    },
+    {
+      "name": "string_to_struct_variant_child.test",
+      "upstream": "test/sql/cast/string_to_struct_variant_child.test",
+      "sha256": "70e697db3cf614d0e8c9b7dfc0c12d4a6536e6ef1d2cb3cd4fc16b4bde917bd8",
+      "steps": 10,
+      "queries": 8
+    },
+    {
+      "name": "strip_accents.test",
+      "upstream": "test/sql/function/string/strip_accents.test",
+      "sha256": "285991d1389f756560ead98b7ae972a4268ce4eeca3846932d7b299275b7b5fc",
+      "steps": 8,
+      "queries": 3
+    },
+    {
+      "name": "struct_cast_can_throw.test",
+      "upstream": "test/sql/cast/struct_cast_can_throw.test",
+      "sha256": "d7c58429f70894ef8c9fc413e727d4a483fcc8a036b132c52c33c14292bbda09",
+      "steps": 64,
+      "queries": 12
+    },
+    {
+      "name": "struct_to_map_null_cast.test",
+      "upstream": "test/sql/cast/struct_to_map_null_cast.test",
+      "sha256": "6cf38a242c14f061a9dc8bc26a2e782e41548bffcd8d45d172f4f074c2c01aa1",
+      "steps": 9,
+      "queries": 5
+    },
+    {
+      "name": "table_overflow.test",
+      "upstream": "test/sql/overflow/table_overflow.test",
+      "sha256": "688a68fc875e33b2f4436848b3d36aee8da5a0d4496c2702eaf4753367079ad6",
+      "steps": 67,
+      "queries": 13
+    },
+    {
+      "name": "test_any_value.test",
+      "upstream": "test/sql/aggregate/aggregates/test_any_value.test",
+      "sha256": "59e44a938c6a73a92cab69d39be58f96a8bee4b80adc6f8f6dc6651ebc048d3e",
+      "steps": 35,
+      "queries": 14
+    },
+    {
+      "name": "test_any_value_noninlined.test",
+      "upstream": "test/sql/aggregate/aggregates/test_any_value_noninlined.test",
+      "sha256": "7636274a8749ef6c755bc62c0e6413c3d7fea31dd1a380d78c965646b4129253",
+      "steps": 10,
+      "queries": 8
+    },
+    {
+      "name": "test_arithmetic_aliases.test",
+      "upstream": "test/sql/function/numeric/test_arithmetic_aliases.test",
+      "sha256": "19b60501c766baf5fde2856af9cbb3233437ff05db08a73e9593cd67f20bd5f3",
+      "steps": 6,
+      "queries": 4
+    },
+    {
+      "name": "test_arithmetic_sqllogic.test",
+      "upstream": "test/sql/function/operator/test_arithmetic_sqllogic.test",
+      "sha256": "57ac9025d51c3f84ab8cd7a382c6fedf06b7619f0b07f390bbd2d6907216c781",
+      "steps": 14,
+      "queries": 2
+    },
+    {
+      "name": "test_array_extract.test",
+      "upstream": "test/sql/function/string/test_array_extract.test",
+      "sha256": "b98b11efa745591a1c3be5dead85135704172fd003bd151c3cac9a7f32866aa1",
+      "steps": 25,
+      "queries": 17
+    },
+    {
+      "name": "test_ascii.test",
+      "upstream": "test/sql/function/string/test_ascii.test",
+      "sha256": "5bfa86b34b13a172afb84c6748c66564fbfeece12e9baa9132240c26ea93541c",
+      "steps": 24,
+      "queries": 12
+    },
+    {
+      "name": "test_avg.test",
+      "upstream": "test/sql/aggregate/aggregates/test_avg.test",
+      "sha256": "200b7bf4ea8e3a9939d98326bc09f50e6f5631248a197a2bd9bd8d2f22042d7a",
+      "steps": 35,
+      "queries": 16
+    },
+    {
+      "name": "test_avg_timestamp_infinity.test",
+      "upstream": "test/sql/aggregate/aggregates/test_avg_timestamp_infinity.test",
+      "sha256": "15a4a17b77afbbacb9cf57b2665b9053178fed95f265c3f4bdcccc820ba666b7",
+      "steps": 22,
+      "queries": 19
+    },
+    {
+      "name": "test_bar.test",
+      "upstream": "test/sql/function/string/test_bar.test",
+      "sha256": "589a134dd2ba7a4096a3a80d03f526c5c98ed698206090eb788c790a05803c9c",
+      "steps": 40,
+      "queries": 28
+    },
+    {
+      "name": "test_big_bignum.test",
+      "upstream": "test/sql/types/bignum/test_big_bignum.test",
+      "sha256": "a3b11778cbdbd610c719c99be3bce4e739445996fbb72623fcfeeaab660ebf5f",
+      "steps": 3,
+      "queries": 2
+    },
+    {
+      "name": "test_bignum_boundaries.test",
+      "upstream": "test/sql/types/bignum/test_bignum_boundaries.test",
+      "sha256": "4f19783ad0bd95828d80a926b45ad3a0258e47cfdec0c00098febf1b5db86bff",
+      "steps": 8,
+      "queries": 8
+    },
+    {
+      "name": "test_bignum_comparisons.test",
+      "upstream": "test/sql/types/bignum/test_bignum_comparisons.test",
+      "sha256": "4e5ed380796cd014fec7671edfb3615c25184cc0ec154bb4b859cbf8e16c1de1",
+      "steps": 13,
+      "queries": 11
+    },
+    {
+      "name": "test_bignum_double.test",
+      "upstream": "test/sql/types/bignum/test_bignum_double.test",
+      "sha256": "8449d078aad3ea9591a078ae62d99d843a40f7eb566b0d2fe7254c92218ef857",
+      "steps": 15,
+      "queries": 9
+    },
+    {
+      "name": "test_bignum_float_string_cast.test",
+      "upstream": "test/sql/types/bignum/test_bignum_float_string_cast.test",
+      "sha256": "d1797c973718dca48836c434745af98c29428ca0cb87b044d222c90f2790f2ab",
+      "steps": 7,
+      "queries": 7
+    },
+    {
+      "name": "test_bignum_from_double_rounding.test",
+      "upstream": "test/sql/types/bignum/test_bignum_from_double_rounding.test",
+      "sha256": "bb154d68772183322582d07788905e5629905f766e171f42b7a16be2820c54cd",
+      "steps": 27,
+      "queries": 12
+    },
+    {
+      "name": "test_bignum_from_non_finite.test",
+      "upstream": "test/sql/types/bignum/test_bignum_from_non_finite.test",
+      "sha256": "20044fe5c457c9c783be34bd5613a6ec10d2656a2f20382223fb3c4273d0e969",
+      "steps": 12,
+      "queries": 2
+    },
+    {
+      "name": "test_bignum_hugeint.test",
+      "upstream": "test/sql/types/bignum/test_bignum_hugeint.test",
+      "sha256": "8d4eb6adee3cc37a5abc7c326c0ed880c253e4424e39b963d1f71901e38f11ae",
+      "steps": 6,
+      "queries": 5
+    },
+    {
+      "name": "test_bignum_implicit_cast.test",
+      "upstream": "test/sql/types/bignum/test_bignum_implicit_cast.test",
+      "sha256": "a87e344ac8be60127fdc1e003ec9fd89b9093dfb2b59726ab920fbe3adea2650",
+      "steps": 10,
+      "queries": 4
+    },
+    {
+      "name": "test_bignum_large_varchar.test",
+      "upstream": "test/sql/types/bignum/test_bignum_large_varchar.test",
+      "sha256": "252cc0bbca870e4e36826509a9a858033d8e903be2938a8bb5d7b50129bb44de",
+      "steps": 5,
+      "queries": 5
+    },
+    {
+      "name": "test_bignum_negate_compare.test",
+      "upstream": "test/sql/types/bignum/test_bignum_negate_compare.test",
+      "sha256": "3c80aa89dfc8b781ba7f3748875cf8f9c2322d766a088cc05140625bc8197afa",
+      "steps": 2,
+      "queries": 1
+    },
+    {
+      "name": "test_bignum_not_cast.test",
+      "upstream": "test/sql/types/bignum/test_bignum_not_cast.test",
+      "sha256": "f690578a348ba107b49f061f71d46bdb7f52969205b64299c5d59623d791b8d2",
+      "steps": 108,
+      "queries": 0
+    },
+    {
+      "name": "test_bignum_subtract.test",
+      "upstream": "test/sql/types/bignum/test_bignum_subtract.test",
+      "sha256": "ca8a6d6636b24da67ae471a738c0136520598f219725ae1d0fd04771ee5803ec",
+      "steps": 16,
+      "queries": 13
+    },
+    {
+      "name": "test_bignum_sum.test",
+      "upstream": "test/sql/types/bignum/test_bignum_sum.test",
+      "sha256": "6092be2107eea25af21f43b4788f2936af65e1825b045869e15df485217307f3",
+      "steps": 75,
+      "queries": 37
+    },
+    {
+      "name": "test_bignum_to_double_overflow.test",
+      "upstream": "test/sql/types/bignum/test_bignum_to_double_overflow.test",
+      "sha256": "2e0e8ebdad96e9aa9a9c2b902ebdd91405f20cfc96851691f75a1f2c9fab181e",
+      "steps": 7,
+      "queries": 4
+    },
+    {
+      "name": "test_bignum_varchar_invalid.test",
+      "upstream": "test/sql/types/bignum/test_bignum_varchar_invalid.test",
+      "sha256": "d984a97160a76d8083f5a8510f5c73fbd70707bf3dcc369dc7733672eba16255",
+      "steps": 10,
+      "queries": 1
+    },
+    {
+      "name": "test_bit_and.test",
+      "upstream": "test/sql/aggregate/aggregates/test_bit_and.test",
+      "sha256": "e6e1f42b14a30a840d463f255914b051ac4620ce700f3286092068d530afbec7",
+      "steps": 19,
+      "queries": 8
+    },
+    {
+      "name": "test_bit_count.test",
+      "upstream": "test/sql/function/numeric/test_bit_count.test",
+      "sha256": "dd48326e87770a49678236ce12474940a8f083c1939db5c5f5e3b8ca29d421ec",
+      "steps": 3,
+      "queries": 1
+    },
+    {
+      "name": "test_bit_length.test",
+      "upstream": "test/sql/function/string/test_bit_length.test",
+      "sha256": "7663b355ac126e4420a02a2c290ae718be502c0b4bfb0a0918d177c4bdbaf180",
+      "steps": 10,
+      "queries": 4
+    },
+    {
+      "name": "test_bit_or.test",
+      "upstream": "test/sql/aggregate/aggregates/test_bit_or.test",
+      "sha256": "f040d9e817219188859bb1067b06de49af8906459c3277a48a8146d397f09796",
+      "steps": 19,
+      "queries": 8
+    },
+    {
+      "name": "test_bit_xor.test",
+      "upstream": "test/sql/aggregate/aggregates/test_bit_xor.test",
+      "sha256": "aba4805529dc00f5ed7f531c59bb6e3b7630e470ffab341a342dc8b31db8b92a",
+      "steps": 20,
+      "queries": 9
+    },
+    {
+      "name": "test_bitstring_agg_small_types.test",
+      "upstream": "test/sql/aggregate/aggregates/test_bitstring_agg_small_types.test",
+      "sha256": "8839402d493781f6b1223302b11271fd2b07704b406b142509e34403bfb4d5c6",
+      "steps": 11,
+      "queries": 4
+    },
+    {
+      "name": "test_boolean_test.test",
+      "upstream": "test/sql/function/generic/test_boolean_test.test",
+      "sha256": "c3a1007cda913870789efe7957ded19258f8184e61f5952096cd9e6b5766fdb0",
+      "steps": 18,
+      "queries": 18
+    },
+    {
+      "name": "test_caseconvert.test",
+      "upstream": "test/sql/function/string/test_caseconvert.test",
+      "sha256": "d298b59b877b114dc641ada7da938756be5b3e80346e5c76590691e364ab73a3",
+      "steps": 12,
+      "queries": 10
+    },
+    {
+      "name": "test_columns_replace_using.test",
+      "upstream": "test/sql/projection/test_columns_replace_using.test",
+      "sha256": "37d37db4adebcbd9309a1d3b480aa2d979cd97a6697cfa5167abe1738777e5a1",
+      "steps": 20,
+      "queries": 13
+    },
+    {
+      "name": "test_comparison_function_call_types.test",
+      "upstream": "test/sql/function/operator/test_comparison_function_call_types.test",
+      "sha256": "09a2769de31b99db382f0d87b19d3c1def667618f2739ab1d7eeeefc238b5327",
+      "steps": 21,
+      "queries": 5
+    },
+    {
+      "name": "test_complex_expressions.test",
+      "upstream": "test/sql/projection/test_complex_expressions.test",
+      "sha256": "6a9da0223a081d57c9882a746890bd91816707ce1ba16ae128fc376531ac1b1c",
+      "steps": 37,
+      "queries": 30
+    },
+    {
+      "name": "test_concat_function.test",
+      "upstream": "test/sql/function/string/test_concat_function.test",
+      "sha256": "ef22479fc8f377e4dbf089ab5e100a489a5db56aa1f1bf8b36bcf3527b41d11a",
+      "steps": 10,
+      "queries": 8
+    },
+    {
+      "name": "test_concat_ws.test",
+      "upstream": "test/sql/function/string/test_concat_ws.test",
+      "sha256": "29ae582312274a0199265e327a2c5782895fa8623d13e879b4a010c7e148673a",
+      "steps": 46,
+      "queries": 36
+    },
+    {
+      "name": "test_conjunction.test",
+      "upstream": "test/sql/function/operator/test_conjunction.test",
+      "sha256": "bc3f468d71faa1223db298031d81d30e9457481d46ffc7b2f1f425874d5d395a",
+      "steps": 33,
+      "queries": 31
+    },
+    {
+      "name": "test_conjunction_nulls.test",
+      "upstream": "test/sql/function/operator/test_conjunction_nulls.test",
+      "sha256": "ccdf6f6df839d04747b59ec8c4142d9380af2f06bb21a181858db5c9d2b65321",
+      "steps": 11,
+      "queries": 4
+    },
+    {
+      "name": "test_contains.test",
+      "upstream": "test/sql/function/string/test_contains.test",
+      "sha256": "48d8db7affcf524e7fb1ed6dd0262c571f375f2c5755faf4a8581864919d1305",
+      "steps": 19,
+      "queries": 14
+    },
+    {
+      "name": "test_contains_long_almost_matching_needle.test",
+      "upstream": "test/sql/function/string/test_contains_long_almost_matching_needle.test",
+      "sha256": "4295f13359708b338286d0eb1114dd563073471b89dc35e643b8e5aefba1239f",
+      "steps": 5,
+      "queries": 5
+    },
+    {
+      "name": "test_contains_utf8.test",
+      "upstream": "test/sql/function/string/test_contains_utf8.test",
+      "sha256": "ac88bc2c084bf3d15edf8c2cc4f5ff165afacb8d3917ba7c95eceea07c452ea1",
+      "steps": 12,
+      "queries": 7
+    },
+    {
+      "name": "test_corr.test",
+      "upstream": "test/sql/aggregate/aggregates/test_corr.test",
+      "sha256": "b373b5e8d099b21f5ef08686044c7907d1d19774345cf8d6cf6a0fdbf8c44873",
+      "steps": 13,
+      "queries": 7
+    },
+    {
+      "name": "test_count.test",
+      "upstream": "test/sql/aggregate/aggregates/test_count.test",
+      "sha256": "837336bdbe5fb924e097221ddb7ff4e596cda4d6fabece9c208ef936a9cf7e55",
+      "steps": 14,
+      "queries": 3
+    },
+    {
+      "name": "test_count_all_types.test",
+      "upstream": "test/sql/aggregate/aggregates/test_count_all_types.test",
+      "sha256": "41bc7ab2c3f1e392f1499ee8f12e9395df48ca576ca365101d8428d65b39e674",
+      "steps": 16,
+      "queries": 14
+    },
+    {
+      "name": "test_count_star.test",
+      "upstream": "test/sql/aggregate/aggregates/test_count_star.test",
+      "sha256": "8e50ca3f1e8c9c753adf6f80ee0a948ea8d4c7620b3b74a36139de92e7598f56",
+      "steps": 4,
+      "queries": 2
+    },
+    {
+      "name": "test_covar.test",
+      "upstream": "test/sql/aggregate/aggregates/test_covar.test",
+      "sha256": "4791645970e60281df3dc22ac1f3bce1d208cfb5eab644e2e5e7253df72ed39d",
+      "steps": 24,
+      "queries": 8
+    },
+    {
+      "name": "test_damerau_levenshtein.test",
+      "upstream": "test/sql/function/string/test_damerau_levenshtein.test",
+      "sha256": "9daa39b582f01ed2894d56aaa95871f3a8030dd805db38b40e00757eb34cd5db",
+      "steps": 66,
+      "queries": 49
+    },
+    {
+      "name": "test_decimal_2411.test",
+      "upstream": "test/sql/types/decimal/test_decimal_2411.test",
+      "sha256": "fa266e3b78a291c07c07a68664b43ad9c0e7494d4a44713e4fe36e324411b305",
+      "steps": 5,
+      "queries": 1
+    },
+    {
+      "name": "test_decimal_2975.test",
+      "upstream": "test/sql/types/decimal/test_decimal_2975.test",
+      "sha256": "a47b07844fce83adfa5d729f332a536598fc83f11282e15d6f5f902828cdfe25",
+      "steps": 4,
+      "queries": 1
+    },
+    {
+      "name": "test_decimal_aggregate_named_argument.test",
+      "upstream": "test/sql/aggregate/aggregates/test_decimal_aggregate_named_argument.test",
+      "sha256": "369c2edcf2d38587e9c8b9f28a79bd22172cde84a5961ae28453c40fef2b7f65",
+      "steps": 6,
+      "queries": 3
+    },
+    {
+      "name": "test_decimal_from_string.test",
+      "upstream": "test/sql/types/decimal/test_decimal_from_string.test",
+      "sha256": "495c928a3e011d5251cb91425df8526e0b11895ce865280d02b2c35eb76ee356",
+      "steps": 1693,
+      "queries": 1684
+    },
+    {
+      "name": "test_decimal_ops.test",
+      "upstream": "test/sql/types/decimal/test_decimal_ops.test",
+      "sha256": "03cdcd770ef3b5e013082cbe80afc157c00621c8c248e3a1248f0f270bea89a8",
+      "steps": 55,
+      "queries": 43
+    },
+    {
+      "name": "test_decimal_small_precision_behavior.test",
+      "upstream": "test/sql/types/decimal/test_decimal_small_precision_behavior.test",
+      "sha256": "886d3cfb9a9a4a924bac9368bb2810df354d404556f7c83f4e7fb9232e0aba55",
+      "steps": 8,
+      "queries": 8
+    },
+    {
+      "name": "test_division_by_zero.test",
+      "upstream": "test/sql/function/operator/test_division_by_zero.test",
+      "sha256": "1939514db5644c2fbd34063fddaed7a9a1c4b3bd537da41d4c3377cbc557fce2",
+      "steps": 87,
+      "queries": 22
+    },
+    {
+      "name": "test_division_overflow.test",
+      "upstream": "test/sql/function/operator/test_division_overflow.test",
+      "sha256": "7e8749a288000fd8934aab2734ae76cc63d1d66586fe42a24fb3ef588bdb4ec2",
+      "steps": 12,
+      "queries": 4
+    },
+    {
+      "name": "test_empty_aggregate.test",
+      "upstream": "test/sql/aggregate/aggregates/test_empty_aggregate.test",
+      "sha256": "2740738a82098bf93b7501f990b4838ac06c51e871df6b177282db94da6a1956",
+      "steps": 5,
+      "queries": 3
+    },
+    {
+      "name": "test_exponent_in_cast.test",
+      "upstream": "test/sql/cast/test_exponent_in_cast.test",
+      "sha256": "42d9369c5eeb2a86d5707ad5f87ffc5d48426d1909ce49f7092b8d7be0589af5",
+      "steps": 16,
+      "queries": 4
+    },
+    {
+      "name": "test_first_last_any_ordered.test",
+      "upstream": "test/sql/aggregate/aggregates/test_first_last_any_ordered.test",
+      "sha256": "aa75501ca317d6bb29e0fe9b39e3f98125e7fbd05de26e72313db5ece33129c2",
+      "steps": 15,
+      "queries": 13
+    },
+    {
+      "name": "test_format.test",
+      "upstream": "test/sql/function/string/test_format.test",
+      "sha256": "351b361fd9609bf23dd9a9547b5df9b151f27fb82bc756a58c316c49fced1b25",
+      "steps": 25,
+      "queries": 17
+    },
+    {
+      "name": "test_format_extensions.test",
+      "upstream": "test/sql/function/string/test_format_extensions.test",
+      "sha256": "e5758fa8980b8e703f93be51a5d1a75eca441f5e5b9ebbe61df5b95b3933092b",
+      "steps": 46,
+      "queries": 29
+    },
+    {
+      "name": "test_geomean.test",
+      "upstream": "test/sql/function/numeric/test_geomean.test",
+      "sha256": "eacd4cbf9640b2e7467317003172e750a883fa82f8e75a48e97fd09e38474daf",
+      "steps": 5,
+      "queries": 3
+    },
+    {
+      "name": "test_glob.test",
+      "upstream": "test/sql/function/string/test_glob.test",
+      "sha256": "8c33284fc51ea809f018b2ad1b515214e8d075a71b9f6d212762b0de2db632e0",
+      "steps": 54,
+      "queries": 52
+    },
+    {
+      "name": "test_glob_utf8.test",
+      "upstream": "test/sql/function/string/test_glob_utf8.test",
+      "sha256": "82df537c0d345b1b30bcf674ff4ba612a0c52e5d2627ae77a6eccc74d4ffb5d6",
+      "steps": 4,
+      "queries": 4
+    },
+    {
+      "name": "test_group_by_error.test",
+      "upstream": "test/sql/aggregate/group/test_group_by_error.test",
+      "sha256": "500466d5b38196d93f8d4883476dbe888e52c0593aad38a0595a884fc7d3fcd5",
+      "steps": 11,
+      "queries": 0
+    },
+    {
+      "name": "test_group_by_multi_column.test",
+      "upstream": "test/sql/aggregate/group/test_group_by_multi_column.test",
+      "sha256": "069c0f860c7d9c08e2f189dd0f853dd6c24eb1e86a1a92e3f7301e6cce150cf3",
+      "steps": 3,
+      "queries": 1
+    },
+    {
+      "name": "test_group_by_null_length.test",
+      "upstream": "test/sql/aggregate/group/test_group_by_null_length.test",
+      "sha256": "ee8ddcb65a34d54fcbc3c5f2a1befa961afdfdb7563cf170ab123859aeb1b34b",
+      "steps": 12,
+      "queries": 9
+    },
+    {
+      "name": "test_group_by_skip_lookups.test",
+      "upstream": "test/sql/aggregate/group/test_group_by_skip_lookups.test",
+      "sha256": "91abe5c251903c520ab1b7c1ec6d74be2084b273572dcd54beaf7cc4b0fc0378",
+      "steps": 2,
+      "queries": 1
+    },
+    {
+      "name": "test_group_on_expression.test",
+      "upstream": "test/sql/aggregate/aggregates/test_group_on_expression.test",
+      "sha256": "e10c01e2ecfdc0318de48ced594b5da4d5aefb02cbd322c21b5124097debd45b",
+      "steps": 11,
+      "queries": 9
+    },
+    {
+      "name": "test_histogram_3529.test",
+      "upstream": "test/sql/aggregate/aggregates/test_histogram_3529.test",
+      "sha256": "c8e21799d490d5e6a85fb986932f77ac40b6ad4b54549541484341a2e930df26",
+      "steps": 3,
+      "queries": 1
+    },
+    {
+      "name": "test_hugeint_aggregates.test",
+      "upstream": "test/sql/types/hugeint/test_hugeint_aggregates.test",
+      "sha256": "6bb94c93acda753b8cbfafc6a6badc7f50f03daa5d1fd7e9fb9663d28aedfdd8",
+      "steps": 7,
+      "queries": 4
+    },
+    {
+      "name": "test_hugeint_auto_cast.test",
+      "upstream": "test/sql/types/hugeint/test_hugeint_auto_cast.test",
+      "sha256": "ebcef7abf6c86d6eaa49d939564d99511e25ecc1479438e12e1aa04f7955602a",
+      "steps": 4,
+      "queries": 4
+    },
+    {
+      "name": "test_hugeint_bitwise.test",
+      "upstream": "test/sql/types/hugeint/test_hugeint_bitwise.test",
+      "sha256": "6900571ee8db946743a0212868b2f77ee4c4a9dff71f032d71ba317b0843373c",
+      "steps": 42,
+      "queries": 28
+    },
+    {
+      "name": "test_hugeint_cast_from_floating_bounds.test",
+      "upstream": "test/sql/types/hugeint/test_hugeint_cast_from_floating_bounds.test",
+      "sha256": "547c79b2ed1c3ccea22edfdd1d49599896c55ac0bc800563e467fd1b65b5845a",
+      "steps": 94,
+      "queries": 30
+    },
+    {
+      "name": "test_hugeint_conversion.test",
+      "upstream": "test/sql/types/hugeint/test_hugeint_conversion.test",
+      "sha256": "c056a6ef77e4c2b3a00baa63734b551534f138ebcf3096cea8e896dace98cb30",
+      "steps": 61,
+      "queries": 17
+    },
+    {
+      "name": "test_hugeint_functions.test",
+      "upstream": "test/sql/types/hugeint/test_hugeint_functions.test",
+      "sha256": "1bca57281f389d3f7e970ed81e2bf5fa04ab1116cfa3130af62b3c7f18e33824",
+      "steps": 7,
+      "queries": 7
+    },
+    {
+      "name": "test_hugeint_ops.test",
+      "upstream": "test/sql/types/hugeint/test_hugeint_ops.test",
+      "sha256": "936956ac253c3c889dc099db24b23c3342be0e53d86071bd58af29f539f7bd5f",
+      "steps": 13,
+      "queries": 10
+    },
+    {
+      "name": "test_ilike.test",
+      "upstream": "test/sql/function/string/test_ilike.test",
+      "sha256": "f42671a847041e8209a5cc99430e99b48b5203fc16e636d91170bb66fc8d1177",
+      "steps": 29,
+      "queries": 25
+    },
+    {
+      "name": "test_ilike_constant_pattern.test",
+      "upstream": "test/sql/function/string/test_ilike_constant_pattern.test",
+      "sha256": "59cdaeb10259054a055f17503cce333f77f64fc8fc8f63d7fb71b3bccb6e18f2",
+      "steps": 28,
+      "queries": 23
+    },
+    {
+      "name": "test_ilike_embedded_null.test",
+      "upstream": "test/sql/function/string/test_ilike_embedded_null.test",
+      "sha256": "013ee38318101df2a38801377f86d0d67e41b24464782eb593631f5e0e5b18d8",
+      "steps": 14,
+      "queries": 8
+    },
+    {
+      "name": "test_ilike_escape.test",
+      "upstream": "test/sql/function/string/test_ilike_escape.test",
+      "sha256": "8b65e0ec7f2a17cf370c5971a339cfc4c202994286f1490f1488e2081121109f",
+      "steps": 27,
+      "queries": 14
+    },
+    {
+      "name": "test_ilike_escape_constant_pattern.test",
+      "upstream": "test/sql/function/string/test_ilike_escape_constant_pattern.test",
+      "sha256": "06d8a047eff330d72a942eeb664ece0aa8e4c1a9e260f369e6c1c72eb05b0d50",
+      "steps": 37,
+      "queries": 30
+    },
+    {
+      "name": "test_illegal_filters.test",
+      "upstream": "test/sql/filter/test_illegal_filters.test",
+      "sha256": "89b87a8545b85f87a997ff087c74d47ee566df368c050c5df36d92d60743c480",
+      "steps": 5,
+      "queries": 0
+    },
+    {
+      "name": "test_incorrect_aggregate.test",
+      "upstream": "test/sql/aggregate/aggregates/test_incorrect_aggregate.test",
+      "sha256": "085f8785987e1fc510d2632f866c35938d4df9cf28c6afac26b2e874903e6bd0",
+      "steps": 51,
+      "queries": 0
+    },
+    {
+      "name": "test_insert.test",
+      "upstream": "test/sql/insert/test_insert.test",
+      "sha256": "3345c88c47b0449e18c163470698165c0e13c33cbc67a3b5006e4d69a82222e5",
+      "steps": 8,
+      "queries": 2
+    },
+    {
+      "name": "test_insert_ignored_syntax.test",
+      "upstream": "test/sql/insert/test_insert_ignored_syntax.test",
+      "sha256": "280f28172552d38ba7a1dbb23048c578eafe5988da14246d6bacce82e4cb7037",
+      "steps": 16,
+      "queries": 3
+    },
+    {
+      "name": "test_insert_invalid.test",
+      "upstream": "test/sql/insert/test_insert_invalid.test",
+      "sha256": "09ddee4aad9d7e94d26abde3e877b4a6158c93a55aeda200390d54beddb59c9f",
+      "steps": 20,
+      "queries": 0
+    },
+    {
+      "name": "test_insert_query.test",
+      "upstream": "test/sql/insert/test_insert_query.test",
+      "sha256": "f94698f201d2216bf5059c6474102f5399aba43df9f796997d14cd5259daef07",
+      "steps": 4,
+      "queries": 1
+    },
+    {
+      "name": "test_instr.test",
+      "upstream": "test/sql/function/string/test_instr.test",
+      "sha256": "3c77cce010bb5f185853b2d4016a528ef00b8459ff32e3b85467e79855ccc4ba",
+      "steps": 15,
+      "queries": 13
+    },
+    {
+      "name": "test_instr_utf8.test",
+      "upstream": "test/sql/function/string/test_instr_utf8.test",
+      "sha256": "b0ce584ed19664615bb9cdd6e366cf3982e8095e49a884b9d61b84a02158b4e6",
+      "steps": 13,
+      "queries": 8
+    },
+    {
+      "name": "test_int_bignum_conversion.test",
+      "upstream": "test/sql/types/bignum/test_int_bignum_conversion.test",
+      "sha256": "97878866d8c87f227e896ad6698153cf6d4e687a20f1ae5cf0d15a186078b30d",
+      "steps": 39,
+      "queries": 36
+    },
+    {
+      "name": "test_interval_comparison.test",
+      "upstream": "test/sql/types/interval/test_interval_comparison.test",
+      "sha256": "9f8669d4443ecf86e1eb306b87dafdafcd8fce9bc77537c22ba738e34bf6c52a",
+      "steps": 23,
+      "queries": 20
+    },
+    {
+      "name": "test_interval_negation_overflow.test",
+      "upstream": "test/sql/types/test_interval_negation_overflow.test",
+      "sha256": "18eb13b803bdd798b6596f071743911136f090e4709779f8152797180ae3bc57",
+      "steps": 13,
+      "queries": 0
+    },
+    {
+      "name": "test_interval_no_normalize_dedup.test",
+      "upstream": "test/sql/types/interval/test_interval_no_normalize_dedup.test",
+      "sha256": "12f5594c2331307a67ebf0e14ff166603e9fc54d893a316a72cc6607dfa0e8d4",
+      "steps": 11,
+      "queries": 10
+    },
+    {
+      "name": "test_interval_ops.test",
+      "upstream": "test/sql/types/interval/test_interval_ops.test",
+      "sha256": "1dfebe11b03497d098f6325af278581ae3cc505954423431c6ca02547c89d5d7",
+      "steps": 8,
+      "queries": 5
+    },
+    {
+      "name": "test_is_null.test",
+      "upstream": "test/sql/types/null/test_is_null.test",
+      "sha256": "db037be73b09e61770135e0a06779a28f99b39467e40a979816f403e7f06d901",
+      "steps": 4,
+      "queries": 2
+    },
+    {
+      "name": "test_issue_1812.test",
+      "upstream": "test/sql/function/string/test_issue_1812.test",
+      "sha256": "bc3b1501771dba4180e0a9766f7342f71d59cfb47f72102b468dabfbce6c3535",
+      "steps": 9,
+      "queries": 7
+    },
+    {
+      "name": "test_jaccard.test",
+      "upstream": "test/sql/function/string/test_jaccard.test",
+      "sha256": "ff285f2277790d6a36626dd34f5dbb0981b56c05a50090c5f6cef25687e0983d",
+      "steps": 32,
+      "queries": 20
+    },
+    {
+      "name": "test_jaro_winkler.test",
+      "upstream": "test/sql/function/string/test_jaro_winkler.test",
+      "sha256": "c7bf4e372860d7488c75e670a3059fbe2949ea0ca8a604d179c56f439f2869ca",
+      "steps": 43,
+      "queries": 41
+    },
+    {
+      "name": "test_kahan_avg.test",
+      "upstream": "test/sql/aggregate/aggregates/test_kahan_avg.test",
+      "sha256": "54f35c9251a271f730943a179c0f3c3433b5371f63ccd3683e61c714a07d6b6a",
+      "steps": 3,
+      "queries": 1
+    },
+    {
+      "name": "test_kahan_combine.test",
+      "upstream": "test/sql/aggregate/aggregates/test_kahan_combine.test",
+      "sha256": "a23aaa5b74de1f9e0ff3b9003e1c34c53da062017b883098e91c344b43bf0b6d",
+      "steps": 6,
+      "queries": 5
+    },
+    {
+      "name": "test_kahan_precision.test",
+      "upstream": "test/sql/aggregate/aggregates/test_kahan_precision.test",
+      "sha256": "021a56a34ff9c6ba9fd85f5f911fbd70f6ecb7b163327b7d8a62271a98359ae9",
+      "steps": 16,
+      "queries": 14
+    },
+    {
+      "name": "test_kahan_sum.test",
+      "upstream": "test/sql/aggregate/aggregates/test_kahan_sum.test",
+      "sha256": "439a7d8ff9d9d811d3c668713f0f67a8e5e2551e68396fff5b8cfb04b1c29df7",
+      "steps": 5,
+      "queries": 3
+    },
+    {
+      "name": "test_kurtosis.test",
+      "upstream": "test/sql/aggregate/aggregates/test_kurtosis.test",
+      "sha256": "590fbc39cce5e098c94093eba210b6fe47a97275dd4ae8d532168df25b0d5b1c",
+      "steps": 28,
+      "queries": 13
+    },
+    {
+      "name": "test_lambda_with_struct_aliases.test",
+      "upstream": "test/sql/function/list/test_lambda_with_struct_aliases.test",
+      "sha256": "e80e650e83711c7097a59d4793d018f14d6ab099b9e2f8290800156b09e15e3a",
+      "steps": 9,
+      "queries": 4
+    },
+    {
+      "name": "test_last_noninlined.test",
+      "upstream": "test/sql/aggregate/aggregates/test_last_noninlined.test",
+      "sha256": "203d41a8e940e3efaebe4ea7fa0aa092de2ad458cfc30416ed6c8628078d1aa1",
+      "steps": 9,
+      "queries": 7
+    },
+    {
+      "name": "test_least_greatest.test",
+      "upstream": "test/sql/function/generic/test_least_greatest.test",
+      "sha256": "855dff914af1d77c5e7663311c9a452ec079b2a4aeb85ac6afbf8a4be40a505d",
+      "steps": 36,
+      "queries": 30
+    },
+    {
+      "name": "test_left.test",
+      "upstream": "test/sql/function/string/test_left.test",
+      "sha256": "9842fac058c052d7d62ab0a1d43d4daadbc95a1526270e8ac537290fd56786ad",
+      "steps": 38,
+      "queries": 20
+    },
+    {
+      "name": "test_levenshtein.test",
+      "upstream": "test/sql/function/string/test_levenshtein.test",
+      "sha256": "31071a3bfe02e8813afa900686ed0c3f256ba97ecbb4340b8760966338893f78",
+      "steps": 49,
+      "queries": 38
+    },
+    {
+      "name": "test_like.test",
+      "upstream": "test/sql/function/string/test_like.test",
+      "sha256": "a0f9ae13d293cfc18a4e355e951bac817521b06b5773a23697aff4efc65334da",
+      "steps": 59,
+      "queries": 54
+    },
+    {
+      "name": "test_like_escape.test",
+      "upstream": "test/sql/function/string/test_like_escape.test",
+      "sha256": "454c7f945eba14a2f83ae3f0331a34ffbeaffcaf21c8c2125aa43270d882ad64",
+      "steps": 40,
+      "queries": 18
+    },
+    {
+      "name": "test_like_many_wildcards.test",
+      "upstream": "test/sql/function/string/test_like_many_wildcards.test",
+      "sha256": "542f4dca163853c5917bd0d1185ed56010615447aaa1e730f372a89569a0b633",
+      "steps": 7,
+      "queries": 7
+    },
+    {
+      "name": "test_like_null.test",
+      "upstream": "test/sql/filter/test_like_null.test",
+      "sha256": "c425dbb6b605bf60f5fca909b8cfda9f2c9722f31ac3b7394614c3a9d94142d0",
+      "steps": 14,
+      "queries": 12
+    },
+    {
+      "name": "test_limit_parameter.test",
+      "upstream": "test/sql/order/test_limit_parameter.test",
+      "sha256": "9d136227ae4e94098176ce77e8926bdbfc98f79715ca53952e77cf6d6b709b61",
+      "steps": 31,
+      "queries": 18
+    },
+    {
+      "name": "test_mod.test",
+      "upstream": "test/sql/function/numeric/test_mod.test",
+      "sha256": "4c062de4286276d572bcf4cfadbaab170bd5665bcac77b4920739dd7a221b519",
+      "steps": 11,
+      "queries": 4
+    },
+    {
+      "name": "test_mod_min_negative_one.test",
+      "upstream": "test/sql/function/numeric/test_mod_min_negative_one.test",
+      "sha256": "5b22f6e38f56f9c20e2cf350b9dc0a6c56625b42dce40e453321da5ff92750c2",
+      "steps": 7,
+      "queries": 2
+    },
+    {
+      "name": "test_modulo_min_by_minus_one.test",
+      "upstream": "test/sql/function/numeric/test_modulo_min_by_minus_one.test",
+      "sha256": "70e3a42e18c3e73ecd7b8bda8deb91d7e2f1d42942207e2894baef909a0013f1",
+      "steps": 6,
+      "queries": 3
+    },
+    {
+      "name": "test_nested_except.test",
+      "upstream": "test/sql/setops/test_nested_except.test",
+      "sha256": "298a6441c5d6ea11833fde1ec18c53917d2138f3925d65df44783cf5637d60f6",
+      "steps": 7,
+      "queries": 1
+    },
+    {
+      "name": "test_nextafter.test",
+      "upstream": "test/sql/function/numeric/test_nextafter.test",
+      "sha256": "e2bb085aaade0d440522162eda9edd8ce1cf892c5bce1ecbefc2b515e71ef660",
+      "steps": 20,
+      "queries": 12
+    },
+    {
+      "name": "test_ntile.test",
+      "upstream": "test/sql/window/test_ntile.test",
+      "sha256": "af216b0d5d177cdf84b3a35bbeb7115d6391d47e9afb8872573c45da7afcc77b",
+      "steps": 26,
+      "queries": 5
+    },
+    {
+      "name": "test_null.test",
+      "upstream": "test/sql/types/null/test_null.test",
+      "sha256": "86181fb5c980a86942d225d185984d8f02aeb19ba90be5a47ec06e43b0740251",
+      "steps": 18,
+      "queries": 11
+    },
+    {
+      "name": "test_null_if.test",
+      "upstream": "test/sql/function/generic/test_null_if.test",
+      "sha256": "65e1c842c61ff533f00287fa2bcd512cb897af71e2ef589155c103b955184027",
+      "steps": 11,
+      "queries": 4
+    },
+    {
+      "name": "test_order_by.test",
+      "upstream": "test/sql/order/test_order_by.test",
+      "sha256": "e11dffcc7772cec281b2622ab865e1a29ed2c630943be40770ca9b4135edd21b",
+      "steps": 31,
+      "queries": 25
+    },
+    {
+      "name": "test_order_by_aggregate.test",
+      "upstream": "test/sql/aggregate/aggregates/test_order_by_aggregate.test",
+      "sha256": "5ef3c2ce0ee36fb02e240558f30467ba2f55715f4212a0d1d783fbd1ee72725b",
+      "steps": 17,
+      "queries": 10
+    },
+    {
+      "name": "test_order_pragma.test",
+      "upstream": "test/sql/order/test_order_pragma.test",
+      "sha256": "a7d5cecc9791466d8b5471f33c3f95b088a56f4eaa2fe471b46cde15bfd9f7c7",
+      "steps": 18,
+      "queries": 2
+    },
+    {
+      "name": "test_order_range_mapping.test",
+      "upstream": "test/sql/order/test_order_range_mapping.test",
+      "sha256": "b1772abdef45b4e16caad455b1544a30dbfbd9d0cdf4071542eb9657c5c89440",
+      "steps": 82,
+      "queries": 19
+    },
+    {
+      "name": "test_order_unnest.test",
+      "upstream": "test/sql/order/test_order_unnest.test",
+      "sha256": "41d165dc66d92ea5e85d8c261814644d73f9ad71630a3afcd24207a125267d92",
+      "steps": 8,
+      "queries": 6
+    },
+    {
+      "name": "test_ordered_aggregate_inner_error.test",
+      "upstream": "test/sql/aggregate/aggregates/test_ordered_aggregate_inner_error.test",
+      "sha256": "2644f0f30543cba3ea5d4a910d69a84aa2b3efdbb85df27720aaa93f8e057436",
+      "steps": 7,
+      "queries": 1
+    },
+    {
+      "name": "test_ordered_aggregates.test",
+      "upstream": "test/sql/aggregate/aggregates/test_ordered_aggregates.test",
+      "sha256": "06f95d64255aaab5ca2dff0eabcb500f68bbc73a4546071876de15c539bd54b7",
+      "steps": 69,
+      "queries": 11
+    },
+    {
+      "name": "test_overflow.test",
+      "upstream": "test/sql/overflow/test_overflow.test",
+      "sha256": "33f6e7fe17800a73b18bc95510ce11eca66a7a46c9ac87b35fbb7af11128ea45",
+      "steps": 40,
+      "queries": 3
+    },
+    {
+      "name": "test_pad.test",
+      "upstream": "test/sql/function/string/test_pad.test",
+      "sha256": "f557fccadd71602eef8d10b731a9dc4d7e90aacebade21d0ead27c37e4e7a8cb",
+      "steps": 49,
+      "queries": 12
+    },
+    {
+      "name": "test_pow.test",
+      "upstream": "test/sql/function/numeric/test_pow.test",
+      "sha256": "1b03dfdd780320d5d297ccf719d0806a26c13c9dd2c9d79d3feeacbc27d23153",
+      "steps": 17,
+      "queries": 7
+    },
+    {
+      "name": "test_printf.test",
+      "upstream": "test/sql/function/string/test_printf.test",
+      "sha256": "b38d0fd2a2cecf1eb527575effcad0b3b883f9797818b1fff09349db5a7500ed",
+      "steps": 61,
+      "queries": 35
+    },
+    {
+      "name": "test_product.test",
+      "upstream": "test/sql/aggregate/aggregates/test_product.test",
+      "sha256": "3d5c0281f6e6276dbe7cbcf94f7efe8573f7be9389f06f793de116a914afb72d",
+      "steps": 14,
+      "queries": 8
+    },
+    {
+      "name": "test_qualified_type_cast.test",
+      "upstream": "test/sql/types/test_qualified_type_cast.test",
+      "sha256": "40557338e47ef7202f5fe332116c5041430d39fb18538bc131869baf1ea1ebe6",
+      "steps": 21,
+      "queries": 0
+    },
+    {
+      "name": "test_regression.test",
+      "upstream": "test/sql/aggregate/aggregates/test_regression.test",
+      "sha256": "1934a7e74338087066a0bc131dab1a9138058db4ae177d49db8d911fc756ab48",
+      "steps": 87,
+      "queries": 51
+    },
+    {
+      "name": "test_repeat.test",
+      "upstream": "test/sql/function/string/test_repeat.test",
+      "sha256": "df8fff29bbf693f3e7f8ae2246596a931a17f8b0274872b0fe7d5cbeb4c75dbb",
+      "steps": 19,
+      "queries": 9
+    },
+    {
+      "name": "test_resolve_types.test",
+      "upstream": "test/sql/function/generic/test_resolve_types.test",
+      "sha256": "60aea4a0c88f2c4ed4977cff8025729e4398e13750fec666c6f945474d53c25c",
+      "steps": 19,
+      "queries": 7
+    },
+    {
+      "name": "test_reverse.test",
+      "upstream": "test/sql/function/string/test_reverse.test",
+      "sha256": "8d1fdd38840ff9bb7e76930213bf52b5ba3833baba44e8c23c2166a593c0bce6",
+      "steps": 15,
+      "queries": 4
+    },
+    {
+      "name": "test_right.test",
+      "upstream": "test/sql/function/string/test_right.test",
+      "sha256": "900727b2d727c3a6be1d475cf88dd8b150664e7750c079ec2c6c0e553a6e268e",
+      "steps": 43,
+      "queries": 20
+    },
+    {
+      "name": "test_row_id.test",
+      "upstream": "test/sql/projection/test_row_id.test",
+      "sha256": "0f77a91f3e8286047436c82aca79aab0eeba4d7744eecaccd51e89ec1840849b",
+      "steps": 16,
+      "queries": 6
+    },
+    {
+      "name": "test_scalar_executor.test",
+      "upstream": "test/sql/function/test_scalar_executor.test",
+      "sha256": "f0a849e0446ac2b19f1314e7e913d9b2679b4838162fc92e91877a2d5ae8994b",
+      "steps": 7,
+      "queries": 5
+    },
+    {
+      "name": "test_scalar_projection.test",
+      "upstream": "test/sql/projection/test_scalar_projection.test",
+      "sha256": "b090e2b1c49a512c41dd41bf2fd8ffa0e09a33fe867a9f09376e52d97c7735b2",
+      "steps": 15,
+      "queries": 9
+    },
+    {
+      "name": "test_select_empty_table.test",
+      "upstream": "test/sql/select/test_select_empty_table.test",
+      "sha256": "1115e2310a3b784fd03c7687434404ac0be48a397cafa0e97b9976c93b83d277",
+      "steps": 2,
+      "queries": 1
+    },
+    {
+      "name": "test_select_into.test",
+      "upstream": "test/sql/select/test_select_into.test",
+      "sha256": "4e7008f46b0465f667b17a1d4f2bc7ea7f390fca5a602228c7a9d5680ef9c5dd",
+      "steps": 5,
+      "queries": 0
+    },
+    {
+      "name": "test_sem.test",
+      "upstream": "test/sql/aggregate/aggregates/test_sem.test",
+      "sha256": "311967d3d481308cc3db034a86c5c3c2f16f39cf6c31f693c35d0492a72becb0",
+      "steps": 11,
+      "queries": 5
+    },
+    {
+      "name": "test_setops.test",
+      "upstream": "test/sql/setops/test_setops.test",
+      "sha256": "0717bcca68f97b61ffabef258b853641a20c684e5a7f10e3b529c7884a0c2d54",
+      "steps": 19,
+      "queries": 17
+    },
+    {
+      "name": "test_similar_to.test",
+      "upstream": "test/sql/function/string/test_similar_to.test",
+      "sha256": "3310bf48c0978a0301854486b28ecb7f8b11febef67d0c299cd44ebb8f2ef695",
+      "steps": 29,
+      "queries": 24
+    },
+    {
+      "name": "test_similar_to_escape.test",
+      "upstream": "test/sql/function/string/test_similar_to_escape.test",
+      "sha256": "cc25046aefaeb5c61c6b3c2aefeeb465eebbfd4f46ecdeb6f2d8e37fef62d6cb",
+      "steps": 11,
+      "queries": 2
+    },
+    {
+      "name": "test_simple_filter.test",
+      "upstream": "test/sql/aggregate/aggregates/test_simple_filter.test",
+      "sha256": "3ebee76f6dd4a54f52ae78694e1ef3506760c7e59bcd1d8a3b6b3b8e39cf8414",
+      "steps": 9,
+      "queries": 7
+    },
+    {
+      "name": "test_skewness.test",
+      "upstream": "test/sql/aggregate/aggregates/test_skewness.test",
+      "sha256": "2bf28fa981a402c7d4218bcda64ba533839974099f3a8b750da6f6fc1ea4804f",
+      "steps": 26,
+      "queries": 11
+    },
+    {
+      "name": "test_sleep.test",
+      "upstream": "test/sql/function/generic/test_sleep.test",
+      "sha256": "e2b47a2a4786fc747d7df4d98c57dfe5f61297f824c993968cabbb8b714a54dd",
+      "steps": 36,
+      "queries": 27
+    },
+    {
+      "name": "test_split_empty_string.test",
+      "upstream": "test/sql/function/string/test_split_empty_string.test",
+      "sha256": "d24e239cfd8109b9f45e05f3800654305b3b1660d09582813a38e0413b10cd66",
+      "steps": 4,
+      "queries": 4
+    },
+    {
+      "name": "test_starts_with_function.test",
+      "upstream": "test/sql/function/string/test_starts_with_function.test",
+      "sha256": "d8bcd7812f4bea7a287865eb4935492268c81e1705b9ddf14569314a98c28aa2",
+      "steps": 12,
+      "queries": 10
+    },
+    {
+      "name": "test_starts_with_function_utf8.test",
+      "upstream": "test/sql/function/string/test_starts_with_function_utf8.test",
+      "sha256": "d0b9911e7de1511683bc4a7f89f49012bd3363be365765abbe88fd61d8666ab3",
+      "steps": 11,
+      "queries": 6
+    },
+    {
+      "name": "test_starts_with_operator.test",
+      "upstream": "test/sql/function/string/test_starts_with_operator.test",
+      "sha256": "14c584b052ac56ddd0536d5b780aeb8f59cbdf2e3bfd54104500029065fc6249",
+      "steps": 12,
+      "queries": 10
+    },
+    {
+      "name": "test_starts_with_operator_utf8.test",
+      "upstream": "test/sql/function/string/test_starts_with_operator_utf8.test",
+      "sha256": "64ffc6ce1c9fcf944209637004265d7902ce51af9983d4d3eede7b836ec53006",
+      "steps": 11,
+      "queries": 6
+    },
+    {
+      "name": "test_stats.test",
+      "upstream": "test/sql/function/generic/test_stats.test",
+      "sha256": "46aa62d3df4547a6d254db0bc60ec2ad384a92c25b35fa63e6d8c7602ee6d7a4",
+      "steps": 16,
+      "queries": 11
+    },
+    {
+      "name": "test_stddev.test",
+      "upstream": "test/sql/aggregate/aggregates/test_stddev.test",
+      "sha256": "01df9ab0b89e3f6a3292d2a9b2f426af4bc668830a68e0b5f4d665f4ba73c109",
+      "steps": 35,
+      "queries": 29
+    },
+    {
+      "name": "test_string_array_slice.test",
+      "upstream": "test/sql/function/string/test_string_array_slice.test",
+      "sha256": "5db00842e65267e24367e7465a522af4fd87f838063977f15521a63b956baae5",
+      "steps": 33,
+      "queries": 31
+    },
+    {
+      "name": "test_string_slice.test",
+      "upstream": "test/sql/function/string/test_string_slice.test",
+      "sha256": "be983cd7654710af5efbcb31851230baf6155e2dc7d98dd82bb604474bb43a6d",
+      "steps": 45,
+      "queries": 26
+    },
+    {
+      "name": "test_subscript.test",
+      "upstream": "test/sql/function/string/test_subscript.test",
+      "sha256": "bbc085e7b2f80ec94d964afe2803cb019f0f9dddeb67ffb3d0373d395b7d20b2",
+      "steps": 23,
+      "queries": 13
+    },
+    {
+      "name": "test_substring_utf8.test",
+      "upstream": "test/sql/function/string/test_substring_utf8.test",
+      "sha256": "f37a4fb8a8f27da64e90cb2d015c8ab38c46c9a8e95b519e7354e43de9b6b015",
+      "steps": 29,
+      "queries": 25
+    },
+    {
+      "name": "test_sum.test",
+      "upstream": "test/sql/aggregate/aggregates/test_sum.test",
+      "sha256": "4cef15f7fb47d5984eb1b51eed59a9b7b2ca89035b19b7d45b3a11c0c4ada5a6",
+      "steps": 23,
+      "queries": 9
+    },
+    {
+      "name": "test_sum_decimal_overflow.test",
+      "upstream": "test/sql/aggregate/aggregates/test_sum_decimal_overflow.test",
+      "sha256": "a74026a02e37ce8f3eb5b6a6da36e6e2311b8954e76e54b588521e066550aca1",
+      "steps": 22,
+      "queries": 3
+    },
+    {
+      "name": "test_sum_fastpath.test",
+      "upstream": "test/sql/aggregate/aggregates/test_sum_fastpath.test",
+      "sha256": "a3d58c8031c00ad1894fb5c8739b5457e92143c37172453645dbfff7592d8a1c",
+      "steps": 4,
+      "queries": 4
+    },
+    {
+      "name": "test_table_param.test",
+      "upstream": "test/sql/function/generic/test_table_param.test",
+      "sha256": "77e649490d546a5c22d3543429eefbbb344e9c69967349dc15a8b74d35380963",
+      "steps": 16,
+      "queries": 2
+    },
+    {
+      "name": "test_table_star.test",
+      "upstream": "test/sql/projection/test_table_star.test",
+      "sha256": "f9301ec55d10a3ab669e6b06403c2762dcfdd55fa2a3738ce099b17300e6b303",
+      "steps": 17,
+      "queries": 7
+    },
+    {
+      "name": "test_throwing_filter_pushdown.test",
+      "upstream": "test/sql/filter/test_throwing_filter_pushdown.test",
+      "sha256": "87e311c5e2e93dd2bb47b9661189bc056adb30c147c81ef6a52c4a71b5882fe0",
+      "steps": 18,
+      "queries": 5
+    },
+    {
+      "name": "test_top_n.test",
+      "upstream": "test/sql/topn/test_top_n.test",
+      "sha256": "42054596a2f252646e52b37c8ddb3093d4aa864bdbfa3f47ef703d754eedf16a",
+      "steps": 12,
+      "queries": 8
+    },
+    {
+      "name": "test_top_n_lists.test",
+      "upstream": "test/sql/topn/test_top_n_lists.test",
+      "sha256": "594b91413070360621645320582566a80a33869452d31a1a624203c55633325a",
+      "steps": 29,
+      "queries": 18
+    },
+    {
+      "name": "test_top_n_nested_struct.test",
+      "upstream": "test/sql/topn/test_top_n_nested_struct.test",
+      "sha256": "0ee41a4470ecb150eb98fb85cb4d71e6aa6b10b0c5927935604cf32dbb3f76f9",
+      "steps": 5,
+      "queries": 3
+    },
+    {
+      "name": "test_top_n_nulls_first.test",
+      "upstream": "test/sql/topn/test_top_n_nulls_first.test",
+      "sha256": "327b4dd5dc7fd9eee515f0265357c4ba409a9da3799658e7c779775553624926",
+      "steps": 6,
+      "queries": 4
+    },
+    {
+      "name": "test_top_n_nulls_small.test",
+      "upstream": "test/sql/topn/test_top_n_nulls_small.test",
+      "sha256": "9d5d7fde838178515da77ace2cc11629f2ce654d667193ca94bbb98c982f2ae0",
+      "steps": 31,
+      "queries": 13
+    },
+    {
+      "name": "test_top_n_structs.test",
+      "upstream": "test/sql/topn/test_top_n_structs.test",
+      "sha256": "da794ed84ff982b4236e1b95b982e1585e9e5feb4bf28892b0318f5e65fac888",
+      "steps": 13,
+      "queries": 8
+    },
+    {
+      "name": "test_transitive_filters.test",
+      "upstream": "test/sql/filter/test_transitive_filters.test",
+      "sha256": "f263892f7f75335519e8740b57f1555103c246bcdf78bdb8578551774d657e40",
+      "steps": 49,
+      "queries": 44
+    },
+    {
+      "name": "test_translate.test",
+      "upstream": "test/sql/function/string/test_translate.test",
+      "sha256": "8d2ca191f7d3d37e0d49f751b525f5afdfdf50e2356e5e6454ccd7704faa4445",
+      "steps": 30,
+      "queries": 19
+    },
+    {
+      "name": "test_trim.test",
+      "upstream": "test/sql/function/string/test_trim.test",
+      "sha256": "02dc505dff74f3a3a7dbf49d4d56eae0351a92020cb2170167b04a54a61b6ce3",
+      "steps": 35,
+      "queries": 13
+    },
+    {
+      "name": "test_trunc.test",
+      "upstream": "test/sql/function/numeric/test_trunc.test",
+      "sha256": "a4624791fcc874b7ccacaa536f77a21cd99a7567802ad21b2ebcc6c60de2437f",
+      "steps": 37,
+      "queries": 27
+    },
+    {
+      "name": "test_trunc_precision.test",
+      "upstream": "test/sql/function/numeric/test_trunc_precision.test",
+      "sha256": "1a4df2caa62f82e9601c5694935d54130a57ca4e5ba94a80046ccd41db87f354",
+      "steps": 41,
+      "queries": 31
+    },
+    {
+      "name": "test_try_cast.test",
+      "upstream": "test/sql/cast/test_try_cast.test",
+      "sha256": "8f7543624d221a923ea6f081c5d5880184b91e58c3eec75ac4e9c5ec5dfd0053",
+      "steps": 9,
+      "queries": 5
+    },
+    {
+      "name": "test_try_filter_doesnt_mutate_columns.test",
+      "upstream": "test/sql/filter/test_try_filter_doesnt_mutate_columns.test",
+      "sha256": "a15cd04aefeadf0b9a3553ac7c4b882ae50e7940b6c5c052cd800c7d7201632c",
+      "steps": 31,
+      "queries": 7
+    },
+    {
+      "name": "test_type_resolution.test",
+      "upstream": "test/sql/function/numeric/test_type_resolution.test",
+      "sha256": "b667a34506ad3e752a5de14a554e862a19da12dc9e1742d5b6908fa128d14e75",
+      "steps": 54,
+      "queries": 36
+    },
+    {
+      "name": "test_typeof.test",
+      "upstream": "test/sql/types/test_typeof.test",
+      "sha256": "86d79a3ed95c03b47d2c7653e0038583759e3a298692d04e9e8405836a82e820",
+      "steps": 1,
+      "queries": 1
+    },
+    {
+      "name": "test_uhugeint_aggregates.test",
+      "upstream": "test/sql/types/uhugeint/test_uhugeint_aggregates.test",
+      "sha256": "857d36a316c0dcefc49e96513a55b6d0c4fc3ac92e9fe28b734fb262b3d0b5aa",
+      "steps": 7,
+      "queries": 4
+    },
+    {
+      "name": "test_uhugeint_arithmetic.test",
+      "upstream": "test/sql/types/uhugeint/test_uhugeint_arithmetic.test",
+      "sha256": "c0e0ea6fe90709b7fcf257e4540030e642fbe229869ca1797f90d7209745f399",
+      "steps": 56,
+      "queries": 23
+    },
+    {
+      "name": "test_uhugeint_auto_cast.test",
+      "upstream": "test/sql/types/uhugeint/test_uhugeint_auto_cast.test",
+      "sha256": "1a954813900cbe7d66b7699b29884a7ebde7deeee070ae9e8e041a54a0497efd",
+      "steps": 4,
+      "queries": 4
+    },
+    {
+      "name": "test_uhugeint_conversion.test",
+      "upstream": "test/sql/types/uhugeint/test_uhugeint_conversion.test",
+      "sha256": "37917a4fab66e1e78412ceceb255d579b8fb06ea72329ac9c3c7dcc95d45ba55",
+      "steps": 68,
+      "queries": 14
+    },
+    {
+      "name": "test_uhugeint_exponent.test",
+      "upstream": "test/sql/types/uhugeint/test_uhugeint_exponent.test",
+      "sha256": "d208ed8bc0e6db7d1e9b2949258ef96b97c6444c2f9f1ecb64f259f6f15252b7",
+      "steps": 14,
+      "queries": 5
+    },
+    {
+      "name": "test_uhugeint_ops.test",
+      "upstream": "test/sql/types/uhugeint/test_uhugeint_ops.test",
+      "sha256": "0561cd78557e80b40d85b6bec90ecb538485541a33300e4c37ff8247691f61b1",
+      "steps": 13,
+      "queries": 10
+    },
+    {
+      "name": "test_unicode.test",
+      "upstream": "test/sql/function/string/test_unicode.test",
+      "sha256": "e717539635471f2d4593c6716a36cbc75b9e732d0808dba801bfa431a170a92f",
+      "steps": 10,
+      "queries": 4
+    },
+    {
+      "name": "test_union_except_empty.test",
+      "upstream": "test/sql/setops/test_union_except_empty.test",
+      "sha256": "fbcf9bf9ee854c91069c97a3f39da149d1993e86774291a7464ef547d26d832f",
+      "steps": 4,
+      "queries": 2
+    },
+    {
+      "name": "test_union_order.test",
+      "upstream": "test/sql/setops/test_union_order.test",
+      "sha256": "6e50f93ba0c398b3c828bb2abd80b100377b0181ecc79e18d57ebb98ae2e3370",
+      "steps": 2,
+      "queries": 2
+    },
+    {
+      "name": "test_union_subquery.test",
+      "upstream": "test/sql/setops/test_union_subquery.test",
+      "sha256": "b0fb534e15034e89eadf47077bc79f3490ff6940ef694753e6b8cff34ebbd3e8",
+      "steps": 3,
+      "queries": 1
+    },
+    {
+      "name": "test_url_encode.test",
+      "upstream": "test/sql/function/string/test_url_encode.test",
+      "sha256": "e77d8114a5d434d94f9395a737b2f0b973b0b78dc134c27e78e0ff7434530dfe",
+      "steps": 14,
+      "queries": 6
+    },
+    {
+      "name": "test_uuid_uhugeint_cast.test",
+      "upstream": "test/sql/types/uuid/test_uuid_uhugeint_cast.test",
+      "sha256": "f09f2c1347b700d3f9b4b2a759ce59c476923b9e81528b6af7d30397178c69ba",
+      "steps": 14,
+      "queries": 10
+    },
+    {
+      "name": "test_varchar_bignum_conversion.test",
+      "upstream": "test/sql/types/bignum/test_varchar_bignum_conversion.test",
+      "sha256": "1e4412710a9583cc97e64be82b138e927d9e9bcfc869f8c257dcd4a5f1e2d8b2",
+      "steps": 13,
+      "queries": 13
+    },
+    {
+      "name": "test_varchar_bignum_unhappy.test",
+      "upstream": "test/sql/types/bignum/test_varchar_bignum_unhappy.test",
+      "sha256": "9fd570317c5075f5173675ccb24112d17a42a8f7ff7706a9c47d4a3df4bfbb22",
+      "steps": 53,
+      "queries": 20
+    },
+    {
+      "name": "test_window_dbplyr.test",
+      "upstream": "test/sql/window/test_window_dbplyr.test",
+      "sha256": "801d96955058eae4dba9a766c6dec5cb4c607f54d1a72a8c27a698d3eaa4ee02",
+      "steps": 5,
+      "queries": 3
+    },
+    {
+      "name": "test_zonemap_segment.test",
+      "upstream": "test/sql/filter/test_zonemap_segment.test",
+      "sha256": "fa2561fbd903051a2d7abd8142d3a0cb334b1914a608288b90b8e38a8274c80a",
+      "steps": 25,
+      "queries": 16
+    },
+    {
+      "name": "top_n_issue_21623.test",
+      "upstream": "test/sql/order/top_n_issue_21623.test",
+      "sha256": "42b79282a7a4e0289d842cec256ddfe7be074cef22f1290f3585288cba1f6ed8",
+      "steps": 8,
+      "queries": 1
+    },
+    {
+      "name": "tpcds_q14_topn.test",
+      "upstream": "test/sql/topn/tpcds_q14_topn.test",
+      "sha256": "23cad52b32e78ee6143d3e2fa510d64be5283342676296534cca92e8fb901220",
+      "steps": 6,
+      "queries": 4
+    },
+    {
+      "name": "tpcds_q59_topn.test",
+      "upstream": "test/sql/topn/tpcds_q59_topn.test",
+      "sha256": "5694592e3000528f72e0faef4c265b78144911367bf323bd27bba899a4c9c6c9",
+      "steps": 3,
+      "queries": 1
+    },
+    {
+      "name": "transitive_filter_bounds.test",
+      "upstream": "test/sql/filter/transitive_filter_bounds.test",
+      "sha256": "abf06fb50bd3290318d8744803a094aee2e40e4c05a065652cfbac4fd2997d40",
+      "steps": 37,
+      "queries": 21
+    },
+    {
+      "name": "try_cast_blob_to_bit.test",
+      "upstream": "test/sql/cast/try_cast_blob_to_bit.test",
+      "sha256": "ef52182a288663b10c1044d20c745933df38fd1712abd31d0380f677b55c38bd",
+      "steps": 9,
+      "queries": 4
+    },
+    {
+      "name": "try_cast_union_impossible.test",
+      "upstream": "test/sql/cast/try_cast_union_impossible.test",
+      "sha256": "b84a4a6f40e246569a60d4938ad5ed0bddcc5fa9954a0bb3f9933905792b0751",
+      "steps": 10,
+      "queries": 4
+    },
+    {
+      "name": "type_constructors.test",
+      "upstream": "test/sql/types/type_constructors.test",
+      "sha256": "0a18c0711a694c080e750973901b6c8cc832692cde364ce70088d4c3e7721ae8",
+      "steps": 34,
+      "queries": 6
+    },
+    {
+      "name": "type_literal.test",
+      "upstream": "test/sql/types/type_literal.test",
+      "sha256": "be7a6cbcb9a73b1d77e5f32a92f101da59501d8cfd969ede1287816a2f8fa757",
+      "steps": 13,
+      "queries": 9
+    },
+    {
+      "name": "uhugeint_literal.test",
+      "upstream": "test/sql/types/uhugeint/uhugeint_literal.test",
+      "sha256": "a3f3931fe0c41858677759d3a124217559072babdd20c3ec9aa103ec115d80c0",
+      "steps": 4,
+      "queries": 4
+    },
+    {
+      "name": "uhugeint_multiply.test",
+      "upstream": "test/sql/types/uhugeint/uhugeint_multiply.test",
+      "sha256": "22988fe692e7b04c726c7e20c43214f70a01ac558cd17c3a71809f4ee24fba52",
+      "steps": 65,
+      "queries": 14
+    },
+    {
+      "name": "uhugeint_try_cast.test",
+      "upstream": "test/sql/types/uhugeint/uhugeint_try_cast.test",
+      "sha256": "a09448627ddd09730e5f08dc47819aaeb01719a3321521b2d4bcb6f9f622b254",
+      "steps": 12,
+      "queries": 3
+    },
+    {
+      "name": "union_aggregate.test",
+      "upstream": "test/sql/setops/union_aggregate.test",
+      "sha256": "5fa4309578ae2d8425f4bcd873dc457f0efbe516089cfd19f56fdfd1fd064b5b",
+      "steps": 7,
+      "queries": 7
+    },
+    {
+      "name": "union_order_by_expression.test",
+      "upstream": "test/sql/setops/union_order_by_expression.test",
+      "sha256": "13b1dcc15633268a00f64f53607762c1d06106be619a4f300bf590729efd0064",
+      "steps": 12,
+      "queries": 7
+    },
+    {
+      "name": "unnest_complex_types.test",
+      "upstream": "test/sql/types/list/unnest_complex_types.test",
+      "sha256": "b96c6a4d6b18010d0b8f95b8acf2f7c9913690485599e2261e8c4c83a9882c0e",
+      "steps": 11,
+      "queries": 11
+    },
+    {
+      "name": "unnest_expand.test",
+      "upstream": "test/sql/types/list/unnest_expand.test",
+      "sha256": "1cd882ea857dcdaf6cf64743cc3803d50e6014d2b3c1198595c94bcb5a19068b",
+      "steps": 10,
+      "queries": 3
+    },
+    {
+      "name": "unnest_group_by.test",
+      "upstream": "test/sql/types/list/unnest_group_by.test",
+      "sha256": "5f328c48d1b18564b60d944fa7f87f5fdaf1bd2c78b0872485f24ec899dd0702",
+      "steps": 35,
+      "queries": 17
+    },
+    {
+      "name": "unnest_having_qualify.test",
+      "upstream": "test/sql/types/list/unnest_having_qualify.test",
+      "sha256": "d0df4d60fb82d92c2c68454d93fe293bd35d03929eb08f2a670b24dea8f42b2c",
+      "steps": 6,
+      "queries": 0
+    },
+    {
+      "name": "unnest_table_function.test",
+      "upstream": "test/sql/types/list/unnest_table_function.test",
+      "sha256": "c6376cb1db6ed597e71f71f25bce3a3f82b851e2adf451131ff14e3cdc5f17db",
+      "steps": 31,
+      "queries": 18
+    },
+    {
+      "name": "unnest_types.test",
+      "upstream": "test/sql/types/list/unnest_types.test",
+      "sha256": "00414fcdb3cd1c95f5a17c23fb5c10a68cc2c822e7a54e9b4b7c5bd58d4e2adb",
+      "steps": 26,
+      "queries": 6
+    },
+    {
+      "name": "variant_cast_stats.test",
+      "upstream": "test/sql/types/variant/variant_cast_stats.test",
+      "sha256": "91bee8656f154c485e06ba5d903d8f63922b3775af21acc97eaf3283bb5d17f0",
+      "steps": 19,
+      "queries": 14
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+-- Handoff: an incompatible path_join is a semantic error, not a refusal
+-- Why it is a real gap: path_join joins two parsed paths and REFUSES the pair when the right-hand
+--   side is absolute but does not extend the left-hand side's own scheme, authority and anchor.
+--   That refusal is part of the function's contract: answering a plausible joined string, or
+--   refusing the whole call as unimplemented, would both be wrong. DuckDB raises an Invalid Input
+--   error here, so this handoff asserts a semantic engine error (invalid_input), which is what
+--   makes the SQLLogicTest 'statement error' steps real evidence rather than a bucket.
+-- Upstream case: test/sql/function/string/path_join.test
+-- Pinned oracle: DuckDB 2.0.1 (commit 8d78114e90a53823803660bf821f6073ac87da8c).
+-- Expected output: 47-path-join-incompatible.expected (the literal text ERROR).
+-- Run: duckdb -list < 47-path-join-incompatible.sql
+-- The absolute join that IS allowed is the control: path_join('/', '/abs/path') is /abs/path,
+-- because '/' is a prefix of the right-hand side. Only a NON-prefix absolute path is refused.
+-- expect: error
+SELECT path_join('dir', '/abs/path');

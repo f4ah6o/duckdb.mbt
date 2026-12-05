@@ -67,9 +67,13 @@ pub fn Chunk::make(
         "column \{i} declares \{types[i].sql_name()} but stores \{column.logical_type.sql_name()}",
       )
     }
-    if column.row_count() != column.kind.row_count() {
+    // A slice is a view: the payload keeps its full length while `length` narrows the window,
+    // so the payload must cover offset + length rather than equal it.
+    if column.offset < 0 ||
+      column.length < 0 ||
+      column.offset + column.length > column.kind.row_count() {
       return Err(
-        "column \{i} validity length \{column.row_count()} disagrees with payload length \{column.kind.row_count()}",
+        "column \{i} window \{column.offset}+\{column.length} exceeds payload length \{column.kind.row_count()}",
       )
     }
     if rows < 0 {

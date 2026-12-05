@@ -104,6 +104,27 @@ pub fn p1_corpus() -> Array[DiffCase] {
       "comparison_boundaries", "select 1 < 2 as a, 2 <= 2 as b, 2 >= 3 as c, 1 <> 1 as d",
     ),
 
+    // Ordering semantics that the sort algorithm must preserve: stability on equal keys,
+    // composite keys with mixed direction, and explicit NULLS FIRST. Each was recorded from
+    // DuckDB rather than asserted from reading the SQL standard.
+    case_of(
+      "order_by_equal_keys_stable", "select a, b from (values (1, 'x'), (1, 'y'), (2, 'z')) as t(a, b) order by a",
+    ),
+    case_of(
+      "order_by_composite_keys", "select a, b from (values (2, 'y'), (1, 'b'), (1, 'a'), (2, 'x')) as t(a, b) order by a desc, b",
+    ),
+    case_of(
+      "order_by_nulls_first", "select a from (values (2), (null), (1)) as t(a) order by a nulls first",
+    ),
+
+    // Error categories. Errors are compared by class, never by message text, so these pin
+    // the classification rather than the wording: a missing column is a BINDER error, a
+    // missing table is CATALOG, and a failed cast is CONVERSION. The engine originally
+    // classified a missing column as CATALOG, which this case exposed.
+    case_of("error_conversion_cast", "select cast('abc' as integer) as a"),
+    case_of("error_binder_unknown_column", "select nope as a"),
+    case_of("error_catalog_missing_table", "select * from missing_table"),
+
     // State after an error. Setup is best-effort, so these cases assert what actually
     // matters: a rejected insert leaves the table unchanged, and a later insert still
     // succeeds. The observation is the resulting state, not the error text.
@@ -186,5 +207,41 @@ pub fn p1_corpus() -> Array[DiffCase] {
     // DuckDB types the 2.5 literal as DECIMAL(2,1). The comparator cannot represent a
     // DECIMAL exactly, so this case must be UNSUPPORTED, never a pass.
     case_of("decimal_literal_column", "select 2.5 as b"),
+    // Window functions. Each case is small enough that its correct answer can be reasoned by
+    // hand, which is the point: the two upstream statements that needed windows exercise two
+    // shapes, and these cover the dimensions around them -- partitions, frame bounds and
+    // clipping, EXCLUDE CURRENT ROW, FILTER, NULLs inside a frame, empty frames, ties, and a
+    // whole-partition frame. The recorded rows came from pinned libduckdb 2.0.1 (see
+    // tests/differential/recorded/duckdb-2.0.1-cli.json), never from this engine.
+    case_of(
+      "window_frame_exclude_current_row", "select i, count(*) over (order by i rows between 2 preceding and 2 following exclude current row) as c from range(8) t(i) order by i",
+    ),
+    case_of(
+      "window_partition_running_sum", "select g, x, sum(cast(x as double)) over (partition by g order by x rows between unbounded preceding and current row) as s from (values (1, 10), (1, 20), (2, 5), (2, 7)) t(g, x) order by g, x",
+    ),
+    case_of(
+      "window_partition_row_number", "select g, x, row_number() over (partition by g order by x) as rn from (values (1, 10), (1, 20), (2, 5), (2, 7)) t(g, x) order by g, x",
+    ),
+    case_of(
+      "window_partition_frame_clip", "select g, x, min(x) over (partition by g order by x rows between 1 preceding and 1 following) as m from (values (1, 10), (1, 20), (2, 5), (2, 7)) t(g, x) order by g, x",
+    ),
+    case_of(
+      "window_filter_over_frame", "select i, count(*) filter (where i % 3 = 0) over (order by i rows between 1 preceding and 1 following) as c from range(6) t(i) order by i",
+    ),
+    case_of(
+      "window_filter_and_exclude", "select i, count(*) filter (where i % 2 = 0) over (order by i rows between 2 preceding and 2 following exclude current row) as c from range(6) t(i) order by i",
+    ),
+    case_of(
+      "window_empty_frame", "select i, count(*) over (order by i rows between 5 following and 10 following) as c, sum(cast(i as double)) over (order by i rows between 5 following and 10 following) as s from range(3) t(i) order by i",
+    ),
+    case_of(
+      "window_nulls_in_frame", "select i, x, count(*) over (order by i rows between 1 preceding and 1 following) as c, count(x) over (order by i rows between 1 preceding and 1 following) as cx, avg(x) over (order by i rows between 1 preceding and 1 following) as a from (values (0, 10), (1, null), (2, 30)) t(i, x) order by i",
+    ),
+    case_of(
+      "window_ties_in_order_by", "select i, k, sum(cast(k as double)) over (order by k rows between unbounded preceding and current row) as s, count(*) over (order by k rows between 1 preceding and 1 following) as c from (values (0, 1), (1, 1), (2, 2)) t(i, k) order by i",
+    ),
+    case_of(
+      "window_whole_partition", "select i, count(*) over (order by i rows between unbounded preceding and unbounded following) as c from range(4) t(i) order by i",
+    ),
   ]
 }
