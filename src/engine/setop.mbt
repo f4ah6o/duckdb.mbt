@@ -298,6 +298,7 @@ fn execute_set_op(
   left : Relation,
   right : Relation,
 ) -> Relation raise EngineError {
+  check_active_cancel()
   if left.names.length() != right.names.length() {
     raise EngineError::Binder(
       message="set operation branches return different numbers of columns: " +
@@ -364,6 +365,9 @@ fn cast_relation_to(
   for c = 0; c < types.length(); c = c + 1 {
     let values : Array[Scalar] = []
     for row = 0; row < rel.row_count; row = row + 1 {
+      if (row & 2047) == 0 {
+        check_active_cancel()
+      }
       if rel.types[c] == types[c] {
         values.push(rel.columns[c].value_at(row))
       } else {
@@ -494,6 +498,9 @@ fn group_rows(rel : Relation) -> RowGroups raise EngineError {
   let counts : Array[Int32] = []
   let buckets : Map[String, Array[Int32]] = Map([], capacity=64)
   for row = 0; row < rel.row_count; row = row + 1 {
+    if (row & 2047) == 0 {
+      check_active_cancel()
+    }
     let key = row_bucket_key(rel, row)
     let bucket = match buckets.get(key) {
       Some(existing) => existing
@@ -668,6 +675,9 @@ fn dedupe_relation(rel : Relation) -> Relation raise EngineError {
   let buckets : Map[String, Array[Int32]] = Map([], capacity=64)
   let kept : Array[Int32] = []
   for row = 0; row < rel.row_count; row = row + 1 {
+    if (row & 2047) == 0 {
+      check_active_cancel()
+    }
     // The joined text is only a bucket key. Two different rows may collide here; the exact
     // comparison below is what decides duplicate-hood, so a collision costs time, not rows.
     let key = row_bucket_key(rel, row)

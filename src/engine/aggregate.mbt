@@ -144,7 +144,10 @@ fn frequency_buckets_of_values(input : Array[Scalar]) -> FrequencyBuckets {
 /// 2.0.1, which answers 9007199254740994 for that query and 9007199254740992 for `sum(n)` -- and
 /// so does this. The sort is the same stable merge sort the aggregate path already used, so a
 /// tie in the ORDER BY keeps input order and the answer stays a function of the rows.
-fn ordered_group_rows(rows : Array[Int32], order : GroupOrder?) -> Array[Int32] {
+fn ordered_group_rows(
+  rows : Array[Int32],
+  order : GroupOrder?,
+) -> Array[Int32] raise EngineError {
   match order {
     None => rows
     Some(spec) => {
@@ -376,6 +379,7 @@ fn eval_aggregate(
   size : Int32,
   order : GroupOrder?,
 ) -> Scalar raise EngineError {
+  check_active_cancel()
   if func != AggFunc::Count && argument is None {
     raise EngineError::Binder(message="this aggregate requires an argument")
   }
@@ -1414,14 +1418,14 @@ fn eval_aggregate(
           // The physical payload is Int32 for DATE as well as for the integer types, so the
           // fast path is taken only when the LOGICAL type is an integer. Without this guard a
           // SUM over a DATE column would add day counts and answer a plausible wrong number.
-          if column.logical_type.is_integer() {
+          if column.offset == 0 && column.logical_type.is_integer() {
             match sum_int32_exact(values, column.validity, rows) {
               Some(result) => return result
               None => return Scalar::Null
             }
           }
         Flat(ColumnData::Int64(values)) =>
-          if column.logical_type.is_integer() {
+          if column.offset == 0 && column.logical_type.is_integer() {
             match sum_int64_exact(values, column.validity, rows) {
               Some(result) => return result
               None => return Scalar::Null
@@ -1442,7 +1446,11 @@ fn eval_aggregate(
       // already-aggregated column is a common way to reach this (sum(sum(v)) OVER ()).
       let hugeint_min = integer_min_value(LogicalType::HugeInt)
       let hugeint_max = integer_max_value(LogicalType::HugeInt)
-      for row in rows {
+      for i = 0; i < rows.length(); i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
+        let row = rows[i]
         match column.value_at(row) {
           Int(value) => {
             any = true
@@ -1584,20 +1592,26 @@ fn eval_aggregate(
         Flat(ColumnData::Int32(values)) =>
           // Same rule as SUM: DATE shares the Int32 payload, and averaging day counts is a
           // plausible wrong number rather than a refusal.
-          if column.logical_type.is_integer() {
+          if column.offset == 0 && column.logical_type.is_integer() {
             return avg_int32(values, column.validity, rows)
           }
         Flat(ColumnData::Int64(values)) =>
-          if column.logical_type.is_integer() {
+          if column.offset == 0 && column.logical_type.is_integer() {
             return avg_int64(values, column.validity, rows)
           }
         Flat(ColumnData::Double(values)) =>
-          return avg_double(values, column.validity, rows)
+          if column.offset == 0 {
+            return avg_double(values, column.validity, rows)
+          }
         _ => ()
       }
       let mut total = 0.0
       let mut count = 0
-      for row in rows {
+      for i = 0; i < rows.length(); i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
+        let row = rows[i]
         match numeric_value(column.value_at(row)) {
           Some(value) => {
             total = total + value
@@ -1620,28 +1634,34 @@ fn eval_aggregate(
           // DATE shares Int32 and TIMESTAMP shares Int64; the generic path below returns the
           // properly TYPED value (Scalar::Date / Scalar::Timestamp) instead of a raw day or
           // microsecond count, so the fast path is integers only.
-          if column.logical_type.is_integer() {
+          if column.offset == 0 && column.logical_type.is_integer() {
             match min_max_int32(want_min, values, column.validity, rows) {
               Some(result) => return result
               None => return Scalar::Null
             }
           }
         Flat(ColumnData::Int64(values)) =>
-          if column.logical_type.is_integer() {
+          if column.offset == 0 && column.logical_type.is_integer() {
             match min_max_int64(want_min, values, column.validity, rows) {
               Some(result) => return result
               None => return Scalar::Null
             }
           }
         Flat(ColumnData::Double(values)) =>
-          match min_max_double(want_min, values, column.validity, rows) {
-            Some(result) => return result
-            None => return Scalar::Null
+          if column.offset == 0 {
+            match min_max_double(want_min, values, column.validity, rows) {
+              Some(result) => return result
+              None => return Scalar::Null
+            }
           }
         _ => ()
       }
       let mut best = Scalar::Null
-      for row in rows {
+      for i = 0; i < rows.length(); i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
+        let row = rows[i]
         let value = column.value_at(row)
         if value.is_null() {
           continue
@@ -2243,12 +2263,19 @@ fn select_top_indices(counts : Array[Int32], k : Int32) -> Array[Int32] {
 
 ///|
 /// Group rows by the GROUP BY keys. NULL keys group together, as in SQL.
-fn build_groups(rel : Relation, keys : Array[Column]) -> Array[GroupState] {
+fn build_groups(
+  rel : Relation,
+  keys : Array[Column],
+) -> Array[GroupState] raise EngineError {
+  check_active_cancel()
   let groups : Array[GroupState] = []
   // Hash lookup instead of a linear scan: the previous version compared every row against every
   // existing group, which is O(rows x groups) and was the entire cost of GROUP BY.
   let index : Map[String, Int32] = Map([], capacity=64)
   for row = 0; row < rel.row_count; row = row + 1 {
+    if (row & 2047) == 0 {
+      check_active_cancel()
+    }
     let combined = if keys.length() == 1 {
       // Single-column keys are the common case and the one the benchmark measures; render the
       // one value directly rather than building an array and joining it.
@@ -2460,7 +2487,11 @@ fn aggregate_values_over_groups(
     None => None
   }
   let values : Array[Scalar] = []
-  for group in groups {
+  for g = 0; g < groups.length(); g = g + 1 {
+    if (g & 2047) == 0 {
+      check_active_cancel()
+    }
+    let group = groups[g]
     // The rows this aggregate reads: the group's own rows, minus the ones the FILTER drops. The
     // filtered list is what the DISTINCT deduplication, the aggregate's ORDER BY and the state
     // export all see, so there is one place where a row can disappear.
@@ -2753,6 +2784,7 @@ pub fn execute_aggregate(
   items : Array[SelectItem],
   group_by : Array[Expr],
 ) -> Relation raise EngineError {
+  check_active_cancel()
   let (keys, folded_keys) = group_key_columns(rel, group_by)
   let groups = if keys.length() == 0 {
     // `count(*)` needs the size, not the indices: listing 100 000 of them only to take the
@@ -2762,6 +2794,9 @@ pub fn execute_aggregate(
     } else {
       let rows : Array[Int32] = []
       for row = 0; row < rel.row_count; row = row + 1 {
+        if (row & 2047) == 0 {
+          check_active_cancel()
+        }
         rows.push(row)
       }
       [{ first_row: 0, rows, size: rel.row_count, }]
@@ -2774,6 +2809,7 @@ pub fn execute_aggregate(
   let data : Array[Array[Scalar]] = []
   let mut position = 0
   for item in items {
+    check_active_cancel()
     match item {
       Star | StarExpr(..) =>
         raise EngineError::NotSupported(
@@ -3070,11 +3106,15 @@ fn sum_int32_exact(
   values : FixedArray[Int32],
   validity : ValidityBitmap,
   rows : Array[Int32],
-) -> Scalar? {
+) -> Scalar? raise EngineError {
   let mut total = 0L
   let mut any = false
   let mut overflow = false
-  for row in rows {
+  for i = 0; i < rows.length(); i = i + 1 {
+    if (i & 2047) == 0 {
+      check_active_cancel()
+    }
+    let row = rows[i]
     if validity.is_valid(row) {
       any = true
       let value = values[row.to_int()].to_int64()
@@ -3094,7 +3134,11 @@ fn sum_int32_exact(
   }
   // Rare: the sum genuinely exceeds 64 bits, so redo it exactly.
   let mut wide = @big.BigInt::from_int64(0L)
-  for row in rows {
+  for i = 0; i < rows.length(); i = i + 1 {
+    if (i & 2047) == 0 {
+      check_active_cancel()
+    }
+    let row = rows[i]
     if validity.is_valid(row) {
       wide = wide.add(@big.BigInt::from_int64(values[row.to_int()].to_int64()))
     }
@@ -3194,11 +3238,15 @@ fn sum_int64_exact(
   values : FixedArray[Int64],
   validity : ValidityBitmap,
   rows : Array[Int32],
-) -> Scalar? {
+) -> Scalar? raise EngineError {
   let mut total = 0L
   let mut any = false
   let mut overflow = false
-  for row in rows {
+  for i = 0; i < rows.length(); i = i + 1 {
+    if (i & 2047) == 0 {
+      check_active_cancel()
+    }
+    let row = rows[i]
     if validity.is_valid(row) {
       any = true
       let value = values[row.to_int()]
@@ -3217,7 +3265,11 @@ fn sum_int64_exact(
     return Some(Scalar::HugeInt(@big.BigInt::from_int64(total)))
   }
   let mut wide = @big.BigInt::from_int64(0L)
-  for row in rows {
+  for i = 0; i < rows.length(); i = i + 1 {
+    if (i & 2047) == 0 {
+      check_active_cancel()
+    }
+    let row = rows[i]
     if validity.is_valid(row) {
       wide = wide.add(@big.BigInt::from_int64(values[row.to_int()]))
     }
@@ -3232,10 +3284,14 @@ fn min_max_int32(
   values : FixedArray[Int32],
   validity : ValidityBitmap,
   rows : Array[Int32],
-) -> Scalar? {
+) -> Scalar? raise EngineError {
   let mut found = false
   let mut best = 0
-  for row in rows {
+  for i = 0; i < rows.length(); i = i + 1 {
+    if (i & 2047) == 0 {
+      check_active_cancel()
+    }
+    let row = rows[i]
     if validity.is_valid(row) {
       let value = values[row.to_int()]
       if !found || (if want_min { value < best } else { value > best }) {
@@ -3257,10 +3313,14 @@ fn min_max_int64(
   values : FixedArray[Int64],
   validity : ValidityBitmap,
   rows : Array[Int32],
-) -> Scalar? {
+) -> Scalar? raise EngineError {
   let mut found = false
   let mut best = 0L
-  for row in rows {
+  for i = 0; i < rows.length(); i = i + 1 {
+    if (i & 2047) == 0 {
+      check_active_cancel()
+    }
+    let row = rows[i]
     if validity.is_valid(row) {
       let value = values[row.to_int()]
       if !found || (if want_min { value < best } else { value > best }) {
@@ -3282,10 +3342,14 @@ fn min_max_double(
   values : FixedArray[Double],
   validity : ValidityBitmap,
   rows : Array[Int32],
-) -> Scalar? {
+) -> Scalar? raise EngineError {
   let mut found = false
   let mut best = 0.0
-  for row in rows {
+  for i = 0; i < rows.length(); i = i + 1 {
+    if (i & 2047) == 0 {
+      check_active_cancel()
+    }
+    let row = rows[i]
     if validity.is_valid(row) {
       let value = values[row.to_int()]
       if !found || (if want_min { value < best } else { value > best }) {
@@ -3549,7 +3613,7 @@ fn avg_int32(
   values : FixedArray[Int32],
   validity : ValidityBitmap,
   rows : Array[Int32],
-) -> Scalar {
+) -> Scalar raise EngineError {
   // DuckDB accumulates the integer sum EXACTLY and converts once, at the end: its average state
   // holds an INT128 value, and finalize is value/count in DOUBLE. Adding each row as a DOUBLE
   // instead (the previous rule here) loses the low bits of a sum above 2^53, so
@@ -3558,8 +3622,11 @@ fn avg_int32(
   match sum_int32_exact(values, validity, rows) {
     Some(HugeInt(total)) => {
       let mut count = 0L
-      for row in rows {
-        if validity.is_valid(row) {
+      for i = 0; i < rows.length(); i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
+        if validity.is_valid(rows[i]) {
           count = count + 1L
         }
       }
@@ -3578,13 +3645,16 @@ fn avg_int64(
   values : FixedArray[Int64],
   validity : ValidityBitmap,
   rows : Array[Int32],
-) -> Scalar {
+) -> Scalar raise EngineError {
   // Same exact accumulation as avg_int32, and for the same measured reason.
   match sum_int64_exact(values, validity, rows) {
     Some(HugeInt(total)) => {
       let mut count = 0L
-      for row in rows {
-        if validity.is_valid(row) {
+      for i = 0; i < rows.length(); i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
+        if validity.is_valid(rows[i]) {
           count = count + 1L
         }
       }
@@ -3603,10 +3673,14 @@ fn avg_double(
   values : FixedArray[Double],
   validity : ValidityBitmap,
   rows : Array[Int32],
-) -> Scalar {
+) -> Scalar raise EngineError {
   let mut total = 0.0
   let mut count = 0
-  for row in rows {
+  for i = 0; i < rows.length(); i = i + 1 {
+    if (i & 2047) == 0 {
+      check_active_cancel()
+    }
+    let row = rows[i]
     if validity.is_valid(row) {
       total = total + values[row.to_int()]
       count = count + 1

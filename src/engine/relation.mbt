@@ -118,6 +118,7 @@ fn cross_join_row_count(counts : Array[Int32]) -> Int32 raise EngineError {
 /// is why index `i` takes row `(i / repeat_k) % n_k` of item `k`, where `repeat_k` is the product of
 /// the row counts of the items after `k`.
 fn cross_relations(relations : Array[Relation]) -> Relation raise EngineError {
+  check_active_cancel()
   // `SELECT` without FROM is one empty row, so an empty list is that same relation.
   if relations.length() == 0 {
     return Relation::unit(1)
@@ -160,10 +161,14 @@ fn cross_relations(relations : Array[Relation]) -> Relation raise EngineError {
     let repeat = after[index]
     let rows = relation.row_count.to_int64()
     for c = 0; c < relation.columns.length(); c = c + 1 {
-      let values : Array[Scalar] = Array::makei(count, fn(i) {
+      let values : Array[Scalar] = Array::make(count, Scalar::Null)
+      for i = 0; i < count; i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
         let row = i.to_int64() / repeat % rows
-        relation.columns[c].value_at(row.to_int())
-      })
+        values[i] = relation.columns[c].value_at(row.to_int())
+      }
       columns.push(column_from_scalars(relation.types[c], values))
     }
   }

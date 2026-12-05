@@ -203,6 +203,9 @@ fn unnest_column_rows(
   let elements : Array[Scalar] = []
   let mut total : Int64 = 0L
   for i = 0; i < scope.row_count; i = i + 1 {
+    if (i & 2047) == 0 {
+      check_active_cancel()
+    }
     let values : Array[Scalar] = match column.value_at(i) {
       List(items) => items
       // A NULL list has no rows but still has a schema, which is why the element type comes

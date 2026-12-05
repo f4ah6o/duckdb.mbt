@@ -2753,21 +2753,29 @@ fn bind_aggregate_order_by(
 /// per-row cost is the conversion this engine still pays for unary, cast and IS NULL, which are
 /// not on the typed fast path.
 pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError {
+  if rel.row_count >= cancel_check_interval {
+    check_active_cancel()
+  }
   match expr {
     BNullIf(first, second, type_) => {
       let left = eval_bound(rel, first)
       let right = eval_bound(rel, second)
       let rows = rel.row_count
-      let out : Array[Scalar] = Array::makei(rows, fn(i) raise EngineError {
+      let out : Array[Scalar] = Array::make(rows, Scalar::Null)
+      for i = 0; i < rows; i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
         let value = left.value_at(i)
         // `= b` is the evaluator's own equality, so three-valued logic gives the rule with no
         // second implementation: a NULL operand makes the comparison NULL, which is not TRUE,
         // and the answer is `a` (which may itself be NULL).
-        match eval_binary_scalar(Eq, value, right.value_at(i), Boolean) {
+        out[i] = match
+          eval_binary_scalar(Eq, value, right.value_at(i), Boolean) {
           Bool(true) => Scalar::Null
           _ => value
         }
-      })
+      }
       column_from_scalars(type_, out)
     }
     BCase(conditions, results, else_, type_) => {
@@ -2780,6 +2788,9 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       let rows = rel.row_count
       let out : Array[Scalar] = Array::make(rows, Scalar::Null)
       for i = 0; i < rows; i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
         let mut chosen = match else_column {
           Some(column) => column.value_at(i)
           None => Scalar::Null
@@ -2945,6 +2956,9 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       let rows = rel.row_count
       let out : Array[Scalar] = Array::make(rows, Scalar::Null)
       for i = 0; i < rows; i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
         let values : Array[Scalar] = []
         for c in columns {
           values.push(c.value_at(i))
@@ -2974,6 +2988,9 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       let rows = rel.row_count
       let out : Array[Scalar] = Array::make(rows, Scalar::Null)
       for i = 0; i < rows; i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
         match list_column.value_at(i) {
           // A NULL list answers NULL, for all three operations. Measured on 2.0.1:
           // list_reduce(NULL, lambda x, y: x + y, 5) is NULL, not the initial value.
@@ -3093,6 +3110,9 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       let r = eval_bound(rel, right)
       let values : Array[Scalar] = []
       for i = 0; i < rel.row_count; i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
         let a = l.value_at(i)
         let b = r.value_at(i)
         // Two NULLs are not distinct from each other; exactly one NULL always is. Otherwise
@@ -3111,6 +3131,9 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       let inner_type = column.logical_type
       let values : Array[Scalar] = []
       for i = 0; i < rel.row_count; i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
         values.push(cast_scalar(column.value_at(i), inner_type, target))
       }
       column_from_scalars(target, values)
@@ -3120,6 +3143,9 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       let inner_type = column.logical_type
       let values : Array[Scalar] = []
       for i = 0; i < rel.row_count; i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
         // Only a CONVERSION failure becomes NULL. A construct the engine does not implement is
         // still refused: DuckDB's TRY_CAST suppresses a cast failure, never a binder error, and
         // answering NULL for an unimplemented cast would dress a missing feature as a value.
@@ -3138,6 +3164,9 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       // second per-row expression walker, which keeps TRY's value semantics identical to the
       // un-wrapped expression's.
       for i = 0; i < rows; i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
         let columns : Array[Column] = Array::makei(rel.columns.length(), fn(c) {
           column_from_scalars(rel.types[c], [rel.columns[c].value_at(i)])
         })
@@ -3176,6 +3205,9 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       let column = eval_bound(rel, operand)
       let values : Array[Scalar] = []
       for i = 0; i < rel.row_count; i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
         values.push(eval_unary_scalar(op, column.value_at(i)))
       }
       column_from_scalars(type_, values)
@@ -3212,6 +3244,9 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
             None => {
               let values : Array[Scalar] = []
               for i = 0; i < rel.row_count; i = i + 1 {
+                if (i & 2047) == 0 {
+                  check_active_cancel()
+                }
                 values.push(
                   eval_binary_scalar(op, l.value_at(i), r.value_at(i), type_),
                 )
@@ -3453,7 +3488,7 @@ fn compare_column_int(
       let n = column.length
       let out = Array::makei(n, fn(_) { false })
       for i = 0; i < n; i = i + 1 {
-        let cell = values[i].to_int64()
+        let cell = values[column.offset + i].to_int64()
         let verdict = if literal_on_right {
           apply(cell, literal)
         } else {
@@ -3476,7 +3511,7 @@ fn compare_column_int(
       let n = column.length
       let out = Array::makei(n, fn(_) { false })
       for i = 0; i < n; i = i + 1 {
-        let cell = values[i]
+        let cell = values[column.offset + i]
         let verdict = if literal_on_right {
           apply(cell, literal)
         } else {
@@ -3531,7 +3566,10 @@ fn arithmetic_column_int(
       let n = column.length
       let out = Array::makei(n, fn(_) { 0 })
       for i = 0; i < n; i = i + 1 {
-        let cell = values[i].to_int64()
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
+        let cell = values[column.offset + i].to_int64()
         // The constant path must apply the same range check as the general path: a wrapped
         // INT32 result here would be a plausible wrong value (and TRY would not see an error).
         let value = match op {

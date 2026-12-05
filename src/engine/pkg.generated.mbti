@@ -164,6 +164,7 @@ pub suberror EngineError {
   Constraint(message~ : String)
   NotSupported(feature~ : String, detail~ : String)
   Internal(message~ : String)
+  Interrupted(message~ : String)
 }
 pub fn EngineError::category(Self) -> ErrorCategory
 pub fn EngineError::message(Self) -> String
@@ -296,6 +297,14 @@ pub(all) enum BoundExpr {
 }
 pub fn BoundExpr::bound_type(Self) -> LogicalType
 
+pub struct CancelToken {
+  // private fields
+}
+pub fn CancelToken::cancel(Self) -> Unit
+pub fn CancelToken::check(Self) -> Unit raise EngineError
+pub fn CancelToken::is_cancelled(Self) -> Bool
+pub fn CancelToken::new() -> Self
+
 pub(all) struct Chunk {
   types : Array[LogicalType]
   columns : Array[Column]
@@ -402,11 +411,13 @@ pub(all) struct Database {
 pub fn Database::append_chunk(Self, String, Array[String], Chunk) -> Result[Int32, String]
 pub fn Database::discard_table_prefix(Self, String, Int32) -> Result[Unit, String]
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
+pub fn Database::execute_cancellable(Self, String, CancelToken) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_reference(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::find_sequence(Self, String) -> Sequence?
 pub fn Database::find_table(Self, String) -> Table?
 pub fn Database::find_view(Self, String) -> View?
 pub fn Database::new() -> Self
+pub fn Database::open_query(Self, String, cancel? : CancelToken?) -> Result[QueryStream, EngineError]
 pub fn Database::stream(Self, String) -> Result[ChunkStream, EngineError]
 pub fn Database::with_optimizer(Self, Bool) -> Self
 pub fn Database::with_vector_size(Int32) -> Self
@@ -432,6 +443,7 @@ pub(all) enum ErrorCategory {
   Constraint
   NotSupported
   Internal
+  Interrupted
 }
 pub fn ErrorCategory::name(Self) -> String
 
@@ -673,6 +685,16 @@ pub(all) struct QueryOutput {
   chunks : Array[Chunk]
 }
 pub fn QueryOutput::empty() -> Self
+
+pub struct QueryStream {
+  // private fields
+}
+pub fn QueryStream::cancel(Self) -> Unit
+pub fn QueryStream::close(Self) -> Unit
+pub fn QueryStream::is_finished(Self) -> Bool
+pub fn QueryStream::names(Self) -> Array[String]
+pub fn QueryStream::next_chunk(Self) -> Chunk? raise EngineError
+pub fn QueryStream::types(Self) -> Array[LogicalType]
 
 pub(all) struct RangeSource {
   start : Int64
