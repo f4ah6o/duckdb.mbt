@@ -901,7 +901,7 @@ pub(all) enum Statement {
   RollbackTransaction
   CreateEnum(name~ : String, labels~ : Array[String], or_replace~ : Bool)
   CreateTypeAlias(name~ : String, base~ : LogicalType, or_replace~ : Bool)
-  AlterColumnTypeUsing(table~ : String, path~ : Array[String], column~ : String, type_~ : LogicalType, using_~ : Expr)
+  AlterColumnTypeUsing(table~ : String, path~ : Array[String], column~ : String, type_~ : LogicalType, using_~ : Expr, using_sql~ : String)
   Set(name~ : String, value~ : Expr)
   Pragma(name~ : String, value~ : Expr?)
   Reset(name~ : String)

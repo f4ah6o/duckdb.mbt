@@ -318,6 +318,7 @@ fn execute_alter_column_type_using(
   column : String,
   type_ : LogicalType,
   using_ : Expr,
+  using_sql : String,
 ) -> QueryOutput raise EngineError {
   let parts = if path.is_empty() { [table] } else { path }
   if parts.length() >= 2 && !is_builtin_catalog_or_schema_prefix(parts[0]) {
@@ -332,7 +333,9 @@ fn execute_alter_column_type_using(
               " ALTER COLUMN " +
               quote_sql_ident(column) +
               " TYPE " +
-              type_.nested_name()
+              type_.nested_name() +
+              " USING " +
+              using_sql
             match cb(ddl) {
               Ok(_) => return QueryOutput::empty()
               Err(err) => raise err

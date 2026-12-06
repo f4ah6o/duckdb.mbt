@@ -3145,8 +3145,11 @@ fn parse_alter_table(p : Parser) -> Statement {
     )
     return refused_alter_placeholder()
   }
+  let using_start = p.peek().offset
   let using_ = parse_expr(p)
-  AlterColumnTypeUsing(table~, path~, column~, type_~, using_~)
+  let using_end = p.peek().offset
+  let using_sql = slice_chars(p.chars, using_start, using_end).trim().to_owned()
+  AlterColumnTypeUsing(table~, path~, column~, type_~, using_~, using_sql~)
 }
 
 ///|
@@ -3160,6 +3163,7 @@ fn refused_alter_placeholder() -> Statement {
     column="",
     type_=Unknown,
     using_=Literal(value=Scalar::Null, logical_type=LogicalType::Null),
+    using_sql="",
   )
 }
 

@@ -1191,8 +1191,10 @@ fn execute_statement(
     Update(table~, path~, table_alias~, assignments~, from~, where_~) =>
       execute_update(db, table, path, table_alias, assignments, from, where_)
     Delete(table~, path~, where_~) => execute_delete(db, table, path, where_)
-    AlterColumnTypeUsing(table~, path~, column~, type_~, using_~) =>
-      execute_alter_column_type_using(db, table, path, column, type_, using_)
+    AlterColumnTypeUsing(table~, path~, column~, type_~, using_~, using_sql~) =>
+      execute_alter_column_type_using(
+        db, table, path, column, type_, using_, using_sql,
+      )
     CreateEnum(name~, labels~, or_replace~) => {
       // Duplicate labels are the oracle's Invalid Input error, measured on 2.0.1:
       // "Attempted to create ENUM type with duplicate value sad".

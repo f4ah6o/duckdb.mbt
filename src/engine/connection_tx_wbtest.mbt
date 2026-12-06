@@ -452,15 +452,48 @@ test "persistent sequence snapshot isolation, conflict detection, and nextval ro
     ["50"],
   ])
 
-  // nextval on pre-existing sequence does not rewind on ROLLBACK (DuckDB semantics).
+  // nextval on pre-existing sequence interleaves concurrently with no duplicates, advances
+  // monotonically across erroring statements and QueryStream pulls, and does not rewind on ROLLBACK.
   ignore(c1.execute("BEGIN").unwrap())
-  assert_eq(tx_test_rows(c1.execute("SELECT nextval('s_base')").unwrap()), [
+  assert_eq(tx_test_rows(c2.execute("SELECT nextval('s_base')").unwrap()), [
     ["5"],
   ])
-  ignore(c1.execute("ROLLBACK").unwrap())
-  assert_eq(tx_test_rows(c2.execute("SELECT nextval('s_base')").unwrap()), [
+  assert_eq(tx_test_rows(c1.execute("SELECT nextval('s_base')").unwrap()), [
     ["6"],
   ])
+  assert_eq(tx_test_rows(c1.execute("SELECT nextval('s_base')").unwrap()), [
+    ["7"],
+  ])
+  assert_eq(tx_test_rows(c2.execute("SELECT nextval('s_base')").unwrap()), [
+    ["8"],
+  ])
+  match c1.execute("SELECT nextval('s_base'), 1 // 0") {
+    Err(EngineError::InvalidInput(_)) => ()
+    Err(other) =>
+      fail(
+        "expected InvalidInput on div-by-zero, got " + other.category().name(),
+      )
+    Ok(_) => fail("expected div-by-zero error")
+  }
+  ignore(c1.execute("ROLLBACK").unwrap())
+  assert_eq(tx_test_rows(c2.execute("SELECT nextval('s_base')").unwrap()), [
+    ["10"],
+  ])
+
+  let stream_db = Database::with_vector_size(1)
+  let s1 = stream_db.connect()
+  let s2 = stream_db.connect()
+  ignore(s1.execute("CREATE SEQUENCE seq_stream START 100").unwrap())
+  ignore(s1.execute("BEGIN").unwrap())
+  let st = s1.open_query("SELECT nextval('seq_stream') FROM range(2)").unwrap()
+  let ch0 = st.next_chunk().unwrap()
+  assert_eq(ch0.columns[0].value_at(0).to_duckdb_string(), "100")
+  assert_eq(tx_test_rows(s2.execute("SELECT nextval('seq_stream')").unwrap()), [
+    ["101"],
+  ])
+  let ch1 = st.next_chunk().unwrap()
+  assert_eq(ch1.columns[0].value_at(0).to_duckdb_string(), "102")
+  ignore(s1.execute("ROLLBACK").unwrap())
 
   // Concurrent sequence name conflict aborts commit with Transaction error, and c1.close() preserves s_sib.
   ignore(c1.execute("BEGIN; CREATE SEQUENCE s_race START 1").unwrap())

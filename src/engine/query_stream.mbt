@@ -571,6 +571,11 @@ fn QueryStream::pull_lazy_external_chunk(
       Ok(chunks) => chunks
       Err(error) => raise error
     }
+    let expected_types = projected_external_types(cursor.ext, cursor.pushdown)
+    for raw in raw_chunks {
+      check_active_cancel()
+      validate_external_chunk_schema(cursor.ext, expected_types, raw)
+    }
     cursor.chunks = raw_chunks
     cursor.loaded = true
   }

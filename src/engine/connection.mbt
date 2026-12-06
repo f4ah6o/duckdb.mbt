@@ -581,6 +581,12 @@ fn[T] Connection::run_in_context(
       replace_array(db.views, staged_views)
 
       let staged_sequences : Array[Sequence] = []
+      for s in saved_sequences {
+        if !s.temp &&
+          lookup_base_version(tx.base_sequence_versions, s.name) is Some(_) {
+          staged_sequences.push(s)
+        }
+      }
       for s in tx.sequences {
         staged_sequences.push(s)
       }
@@ -662,27 +668,16 @@ fn[T] Connection::run_in_context(
         Some(tx) => {
           tx.tables = next_persistent_tables
           tx.views = next_persistent_views
-          tx.sequences = next_persistent_sequences
+          let tx_only_sequences : Array[Sequence] = []
+          for s in next_persistent_sequences {
+            if lookup_base_version(tx.base_sequence_versions, s.name) is None {
+              tx_only_sequences.push(s)
+            }
+          }
+          tx.sequences = tx_only_sequences
           tx.enums = out_enums
           tx.alias_types = out_alias_types
           tx.macros = out_macros
-          // Propagate monotonic `nextval` counter updates on pre-existing committed sequences
-          // while preserving snapshot isolation for sequence definitions created by sibling txs.
-          for db_seq in saved_sequences {
-            if !db_seq.temp &&
-              lookup_base_version(tx.base_sequence_versions, db_seq.name)
-              is Some(_) {
-              for tx_seq in next_persistent_sequences {
-                if !tx_seq.temp &&
-                  tx_seq.name.to_lower() == db_seq.name.to_lower() &&
-                  tx_seq.started &&
-                  (!db_seq.started || tx_seq.last_value > db_seq.last_value) {
-                  db_seq.started = true
-                  db_seq.last_value = tx_seq.last_value
-                }
-              }
-            }
-          }
           replace_array(db.tables, saved_tables)
           replace_array(db.views, saved_views)
           replace_array(db.sequences, saved_sequences)
@@ -829,11 +824,9 @@ fn Connection::begin_transaction(
     }
   }
   let base_sequence_versions : Array[(String, Int64)] = []
-  let sequences : Array[Sequence] = []
   for s in db.sequences {
     if !s.temp {
       base_sequence_versions.push((s.name.to_lower(), s.version))
-      sequences.push(clone_sequence(s))
     }
   }
   let base_enums = db.enums.map(clone_enum)
@@ -850,7 +843,7 @@ fn Connection::begin_transaction(
     base_macros,
     tables,
     views,
-    sequences,
+    sequences: [],
     enums: base_enums.map(clone_enum),
     alias_types: base_alias_types.copy(),
     macros: base_macros.map(clone_macro),

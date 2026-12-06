@@ -864,6 +864,7 @@ test "quoted identifiers with dots, qualified DROP/ALTER routing, and ExternalCa
   assert_true(ddl_calls[0].contains("DROP TABLE IF EXISTS"))
   assert_true(ddl_calls[1].contains("DROP VIEW"))
   assert_true(ddl_calls[2].contains("ALTER TABLE"))
+  assert_true(ddl_calls[2].contains("USING (c::BIGINT)"))
 
   // Without execute_ddl, qualified DROP TABLE raises NotSupported (not Parse error).
   ignore(
@@ -988,6 +989,23 @@ test "introspection quoting, TEMP objects, GENERATED ALWAYS AS, view comments, a
     },
     insert: None,
   }
+  let bad_zero_tbl : ExternalTable = {
+    catalog: "bad",
+    schema: "main",
+    name: "bad_zero_chunk",
+    columns: ["a"],
+    types: [LogicalType::Integer],
+    scan: fn(_) {
+      let wrong_col = Column::nulls(LogicalType::Varchar, 0)
+      let malformed_zero : Chunk = {
+        types: [LogicalType::Varchar],
+        columns: [wrong_col],
+        row_count: 0,
+      }
+      Ok([malformed_zero])
+    },
+    insert: None,
+  }
   ignore(
     db
     .attach_catalog({
@@ -999,6 +1017,8 @@ test "introspection quoting, TEMP objects, GENERATED ALWAYS AS, view comments, a
           Ok(Some(bad_cols_tbl))
         } else if t == "bad_chunk" {
           Ok(Some(bad_slice_tbl))
+        } else if t == "bad_zero_chunk" {
+          Ok(Some(bad_zero_tbl))
         } else {
           Ok(None)
         }
@@ -1027,4 +1047,33 @@ test "introspection quoting, TEMP objects, GENERATED ALWAYS AS, view comments, a
       )
     Ok(_) => fail("expected Internal for bad chunk slice")
   }
+  // QueryStream::open_query -> next_chunk() must also validate 0-row and negative-row chunks.
+  for tbl_name in ["bad_chunk", "bad_zero_chunk"] {
+    let st = db.open_query("SELECT * FROM bad." + tbl_name).unwrap()
+    let got_internal = try {
+      ignore(st.next_chunk())
+      false
+    } catch {
+      EngineError::Internal(_) => true
+      _ => false
+    }
+    assert_true(got_internal)
+  }
+
+  // Nested block comment inside CREATE VIEW preserves valid trailing SQL/comments cleanly.
+  ignore(
+    conn
+    .execute(
+      "CREATE VIEW nested_c AS SELECT /* outer /* inner */ -- still inside */ 1 AS v -- end",
+    )
+    .unwrap(),
+  )
+  let nested_sql = ext_test_rows(
+      conn
+      .execute("SELECT sql FROM duckdb_views() WHERE view_name = 'nested_c'")
+      .unwrap(),
+    )[0][0]
+  assert_eq(
+    nested_sql, "CREATE VIEW nested_c AS SELECT /* outer /* inner */ -- still inside */ 1 AS v;",
+  )
 }

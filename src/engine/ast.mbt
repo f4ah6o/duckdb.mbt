@@ -1256,6 +1256,7 @@ pub(all) enum Statement {
     column~ : String,
     type_~ : LogicalType,
     using_~ : Expr,
+    using_sql~ : String,
   )
   /// `SET <name> = <value>`.
   ///

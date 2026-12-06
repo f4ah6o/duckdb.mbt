@@ -553,7 +553,7 @@ fn clean_view_query_sql(raw : String) -> String {
   let mut i = 0
   let mut in_single = false
   let mut in_double = false
-  let mut in_block = false
+  let mut block_depth = 0
   let mut cut = n
   while i < n {
     let ch = chars[i]
@@ -575,9 +575,12 @@ fn clean_view_query_sql(raw : String) -> String {
         in_double = false
       }
       i = i + 1
-    } else if in_block {
-      if ch == '*' && i + 1 < n && chars[i + 1] == '/' {
-        in_block = false
+    } else if block_depth > 0 {
+      if ch == '/' && i + 1 < n && chars[i + 1] == '*' {
+        block_depth = block_depth + 1
+        i = i + 2
+      } else if ch == '*' && i + 1 < n && chars[i + 1] == '/' {
+        block_depth = block_depth - 1
         i = i + 2
       } else {
         i = i + 1
@@ -589,7 +592,7 @@ fn clean_view_query_sql(raw : String) -> String {
       in_double = true
       i = i + 1
     } else if ch == '/' && i + 1 < n && chars[i + 1] == '*' {
-      in_block = true
+      block_depth = 1
       i = i + 2
     } else if ch == '-' && i + 1 < n && chars[i + 1] == '-' {
       // Check if only whitespace/semicolons or further `--` comments follow to EOF.
