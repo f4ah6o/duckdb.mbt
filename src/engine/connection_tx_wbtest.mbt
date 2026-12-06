@@ -427,3 +427,243 @@ test "explicit ROLLBACK reverts TEMP objects, persistent DDL/DML, and external c
     }
   }
 }
+
+///|
+test "persistent sequence snapshot isolation, conflict detection, and nextval rollback semantics" {
+  let db = Database::new()
+  let c1 = db.connect()
+  let c2 = db.connect()
+  ignore(c1.execute("CREATE SEQUENCE s_base START 5").unwrap())
+
+  // Sibling sequence created after c1 BEGIN stays invisible to c1 and survives c1 ROLLBACK/close().
+  ignore(c1.execute("BEGIN").unwrap())
+  ignore(c2.execute("CREATE SEQUENCE s_sib START 50").unwrap())
+  match c1.execute("SELECT nextval('s_sib')") {
+    Err(EngineError::Catalog(_)) => ()
+    Err(other) =>
+      fail(
+        "expected Catalog error for snapshot isolation on sequence, got " +
+        other.category().name(),
+      )
+    Ok(_) => fail("c1 should not see sibling-committed sequence")
+  }
+  ignore(c1.execute("ROLLBACK").unwrap())
+  assert_eq(tx_test_rows(c2.execute("SELECT nextval('s_sib')").unwrap()), [
+    ["50"],
+  ])
+
+  // nextval on pre-existing sequence does not rewind on ROLLBACK (DuckDB semantics).
+  ignore(c1.execute("BEGIN").unwrap())
+  assert_eq(tx_test_rows(c1.execute("SELECT nextval('s_base')").unwrap()), [
+    ["5"],
+  ])
+  ignore(c1.execute("ROLLBACK").unwrap())
+  assert_eq(tx_test_rows(c2.execute("SELECT nextval('s_base')").unwrap()), [
+    ["6"],
+  ])
+
+  // Concurrent sequence name conflict aborts commit with Transaction error, and c1.close() preserves s_sib.
+  ignore(c1.execute("BEGIN; CREATE SEQUENCE s_race START 1").unwrap())
+  ignore(c2.execute("CREATE SEQUENCE s_race START 10").unwrap())
+  tx_test_assert_tx_err(c1.execute("COMMIT"))
+  assert_eq(
+    tx_test_rows(
+      c2.execute("SELECT nextval('s_race'), nextval('s_sib')").unwrap(),
+    ),
+    [["10", "51"]],
+  )
+
+  ignore(c1.execute("BEGIN; CREATE SEQUENCE s_uncommitted START 99").unwrap())
+  c1.close()
+  assert_eq(tx_test_rows(c2.execute("SELECT nextval('s_sib')").unwrap()), [
+    ["52"],
+  ])
+  match c2.execute("SELECT nextval('s_uncommitted')") {
+    Err(EngineError::Catalog(_)) => ()
+    _ => fail("uncommitted sequence should not leak after close()")
+  }
+}
+
+///|
+test "ENUM, ALIAS, MACRO, PREPARE isolation, rollback, and conflict detection" {
+  let db = Database::new()
+  let c1 = db.connect()
+  let c2 = db.connect()
+
+  // PREPARE isolation across connections.
+  ignore(c1.execute("PREPARE add_one AS SELECT $1::INT + 1").unwrap())
+  assert_eq(tx_test_rows(c1.execute("EXECUTE add_one(41)").unwrap()), [["42"]])
+  match c2.execute("EXECUTE add_one(1)") {
+    Err(EngineError::Binder(_)) => ()
+    Err(other) =>
+      fail(
+        "expected Binder error for sibling PREPARE isolation, got " +
+        other.category().name(),
+      )
+    Ok(_) => fail("c2 should not execute c1's prepared statement")
+  }
+  ignore(c1.execute("DEALLOCATE add_one").unwrap())
+
+  // ENUM / ALIAS / scalar & table MACRO inside tx isolate from sibling and roll back cleanly.
+  ignore(c1.execute("BEGIN").unwrap())
+  ignore(
+    c1
+    .execute(
+      "CREATE TYPE mood AS ENUM ('sad', 'ok'); CREATE TYPE uid AS BIGINT; CREATE MACRO dbl(x) AS x * 2; CREATE MACRO tmac(n) AS TABLE SELECT n AS v",
+    )
+    .unwrap(),
+  )
+  assert_eq(
+    tx_test_rows(
+      c1.execute("SELECT 'sad'::mood, 7::uid, dbl(3), v FROM tmac(9)").unwrap(),
+    ),
+    [["sad", "7", "6", "9"]],
+  )
+  match c2.execute("SELECT 1::uid") {
+    Err(_) => ()
+    Ok(_) => fail("c2 should not see uncommitted alias type uid")
+  }
+  ignore(c1.execute("ROLLBACK").unwrap())
+  for bad_sql in ["SELECT 'sad'::mood", "SELECT 1::uid"] {
+    match c1.execute(bad_sql) {
+      Err(_) => ()
+      Ok(_) => fail("expected rolled-back type error for " + bad_sql)
+    }
+  }
+  match c1.execute("SELECT * FROM tmac(1)") {
+    Err(_) => ()
+    Ok(_) => fail("expected rolled-back table macro tmac to disappear")
+  }
+
+  // Concurrent type & macro creation conflict on COMMIT.
+  ignore(c1.execute("BEGIN; CREATE TYPE c_alias AS BIGINT").unwrap())
+  ignore(c2.execute("CREATE TYPE c_alias AS VARCHAR").unwrap())
+  tx_test_assert_tx_err(c1.execute("COMMIT"))
+
+  ignore(c1.execute("BEGIN; CREATE MACRO m_race(x) AS x + 1").unwrap())
+  ignore(c2.execute("CREATE MACRO m_race(x) AS x + 2").unwrap())
+  tx_test_assert_tx_err(c1.execute("COMMIT"))
+}
+
+///|
+test "pre-runtime errors abort tx, on_commit failure rolls back atomically, and append_chunk updates OCC versions" {
+  let db = Database::new()
+  ignore(
+    db
+    .execute(
+      "CREATE TABLE t_occ (id BIGINT, name VARCHAR); CREATE TABLE t_perm (v INT); INSERT INTO t_perm VALUES (1)",
+    )
+    .unwrap(),
+  )
+  let c1 = db.connect()
+
+  // split_sql_statements error inside active tx marks tx aborted.
+  ignore(c1.execute("BEGIN; INSERT INTO t_perm VALUES (2)").unwrap())
+  match c1.execute("SELECT 'unterminated") {
+    Err(EngineError::Parse(_)) => ()
+    _ => fail("expected Parse error for unterminated literal")
+  }
+  tx_test_assert_tx_err(c1.execute("SELECT * FROM t_perm"))
+  ignore(c1.execute("ROLLBACK").unwrap())
+  assert_eq(tx_test_rows(db.execute("SELECT v FROM t_perm").unwrap()), [["1"]])
+
+  // Cancelled execute_cancellable / open_query / QueryStream::next_chunk inside tx mark tx aborted.
+  let tok = CancelToken::new()
+  tok.cancel()
+  ignore(c1.execute("BEGIN").unwrap())
+  match c1.execute_cancellable("SELECT 1", tok) {
+    Err(EngineError::Interrupted(_)) => ()
+    _ => fail("expected Interrupted on execute_cancellable")
+  }
+  tx_test_assert_tx_err(c1.execute("SELECT 1"))
+  ignore(c1.execute("ROLLBACK").unwrap())
+
+  ignore(c1.execute("BEGIN").unwrap())
+  match c1.open_query("SELECT 1", cancel=Some(tok)) {
+    Err(EngineError::Interrupted(_)) => ()
+    _ => fail("expected Interrupted on open_query")
+  }
+  tx_test_assert_tx_err(c1.execute("SELECT 1"))
+  ignore(c1.execute("ROLLBACK").unwrap())
+
+  let tok2 = CancelToken::new()
+  ignore(c1.execute("BEGIN").unwrap())
+  let st = c1
+    .open_query("SELECT range FROM range(5000)", cancel=Some(tok2))
+    .unwrap()
+  ignore(st.next_chunk())
+  tok2.cancel()
+  let interrupted = try {
+    ignore(st.next_chunk())
+    false
+  } catch {
+    EngineError::Interrupted(_) => true
+    _ => false
+  }
+  assert_true(interrupted)
+  tx_test_assert_tx_err(c1.execute("SELECT 1"))
+  ignore(c1.execute("ROLLBACK").unwrap())
+
+  // append_chunk and discard_table_prefix bump OCC versions so conflicting tx COMMIT aborts.
+  let c_col1 = Column::nulls(LogicalType::BigInt, 0).append([Scalar::Int(10L)])
+  let c_col2 = Column::nulls(LogicalType::Varchar, 0).append([
+    Scalar::String("a"),
+  ])
+  let chunk = Chunk::make([LogicalType::BigInt, LogicalType::Varchar], [
+    c_col1, c_col2,
+  ]).unwrap()
+  ignore(c1.execute("BEGIN; INSERT INTO t_occ VALUES (1, 'tx')").unwrap())
+  ignore(db.append_chunk("t_occ", ["id", "name"], chunk).unwrap())
+  tx_test_assert_tx_err(c1.execute("COMMIT"))
+
+  ignore(c1.execute("BEGIN; INSERT INTO t_occ VALUES (2, 'tx2')").unwrap())
+  ignore(db.discard_table_prefix("t_occ", 1).unwrap())
+  tx_test_assert_tx_err(c1.execute("COMMIT"))
+
+  // ExternalCatalog on_commit failure prevents local persistent writes and triggers on_rollback.
+  let log_events : Array[String] = []
+  let ext_tbl : ExternalTable = {
+    catalog: "failcat",
+    schema: "main",
+    name: "t",
+    columns: ["x"],
+    types: [LogicalType::Integer],
+    scan: fn(_) {
+      let col = Column::nulls(LogicalType::Integer, 0).append([Scalar::Int(5L)])
+      Ok([Chunk::make([LogicalType::Integer], [col]).unwrap()])
+    },
+    insert: None,
+  }
+  ignore(
+    db
+    .attach_catalog({
+      name: "failcat",
+      list_schemas: fn() { Ok(["main"]) },
+      list_tables: fn(_) { Ok([ext_tbl]) },
+      lookup_table: fn(_, _) { Ok(Some(ext_tbl)) },
+      on_begin: Some(fn() {
+        log_events.push("begin")
+        Ok(())
+      }),
+      on_commit: Some(fn() {
+        log_events.push("commit_fail")
+        Err(EngineError::Transaction(message="remote commit failed"))
+      }),
+      on_rollback: Some(fn() {
+        log_events.push("rollback")
+        Ok(())
+      }),
+      execute_ddl: None,
+    })
+    .unwrap(),
+  )
+  ignore(
+    c1
+    .execute("BEGIN; INSERT INTO t_perm VALUES (999); SELECT * FROM failcat.t")
+    .unwrap(),
+  )
+  tx_test_assert_tx_err(c1.execute("COMMIT"))
+  assert_true(!c1.in_transaction())
+  assert_eq(log_events, ["begin", "commit_fail", "rollback"])
+  assert_eq(tx_test_rows(db.execute("SELECT v FROM t_perm").unwrap()), [["1"]])
+}

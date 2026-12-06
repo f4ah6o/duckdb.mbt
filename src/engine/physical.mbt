@@ -848,35 +848,40 @@ fn is_pure_constant_bound(expr : BoundExpr) -> Bool {
 }
 
 ///|
-/// Whether casting from `from_ty` to `to_ty` preserves every numeric value losslessly.
+/// Whether casting from `from_ty` to `to_ty` preserves every numeric value losslessly (strictly
+/// widening without narrowing or losing precision).
 fn is_lossless_numeric_widening(
   from_ty : LogicalType,
   to_ty : LogicalType,
 ) -> Bool {
   match (from_ty, to_ty) {
+    (TinyInt, SmallInt | Integer | BigInt | HugeInt | Double) => true
+    (SmallInt, Integer | BigInt | HugeInt | Double) => true
+    (Integer, BigInt | HugeInt | Double) => true
+    (BigInt, HugeInt) => true
     (
-      TinyInt
+      UTinyInt,
+      USmallInt
+      | UInteger
+      | UBigInt
+      | UHugeInt
       | SmallInt
-      | Integer,
-      SmallInt
       | Integer
       | BigInt
       | HugeInt
       | Double,
     ) => true
     (
-      UTinyInt
-      | USmallInt
-      | UInteger,
-      USmallInt
-      | UInteger
+      USmallInt,
+      UInteger
       | UBigInt
       | UHugeInt
+      | Integer
       | BigInt
       | HugeInt
       | Double,
     ) => true
-    (BigInt, HugeInt) => true
+    (UInteger, UBigInt | UHugeInt | BigInt | HugeInt | Double) => true
     (UBigInt, UHugeInt | HugeInt) => true
     (Float, Double) => true
     _ => false

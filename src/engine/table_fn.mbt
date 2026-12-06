@@ -98,9 +98,9 @@ priv struct CatalogSchemaEntry {
 }
 
 ///|
-/// Enumerate `memory.main` plus every schema of every attached `ExternalCatalog`, assigning
-/// stable distinct positive OIDs shared across `duckdb_schemas()`, `duckdb_tables()`, and
-/// `duckdb_views()`.
+/// Enumerate `memory.main`, `temp.main`, plus every schema of every attached `ExternalCatalog`,
+/// assigning stable distinct positive OIDs shared across `duckdb_schemas()`, `duckdb_tables()`,
+/// and `duckdb_views()`.
 fn catalog_schema_entries(
   db : Database,
 ) -> Array[CatalogSchemaEntry] raise EngineError {
@@ -113,9 +113,17 @@ fn catalog_schema_entries(
       internal: true,
       external_catalog: None,
     },
+    {
+      oid: 2L,
+      database_name: "temp",
+      database_oid: 2L,
+      schema_name: "main",
+      internal: true,
+      external_catalog: None,
+    },
   ]
-  let mut next_schema_oid = 2L
-  let mut next_db_oid = 2L
+  let mut next_schema_oid = 3L
+  let mut next_db_oid = 3L
   for catalog in db.external_catalogs {
     let db_oid = next_db_oid
     next_db_oid = next_db_oid + 1L
@@ -203,52 +211,126 @@ fn is_simple_sql_ident(name : String) -> Bool {
     }
   }
   match name.to_lower() {
-    "select"
-    | "from"
-    | "where"
-    | "group"
-    | "order"
-    | "limit"
-    | "offset"
-    | "table"
-    | "view"
-    | "create"
-    | "insert"
-    | "update"
-    | "delete"
-    | "drop"
+    "abort"
+    | "all"
     | "alter"
-    | "as"
-    | "on"
-    | "using"
-    | "join"
+    | "analyze"
     | "and"
-    | "or"
-    | "not"
-    | "null"
-    | "true"
-    | "false"
-    | "in"
-    | "is"
+    | "any"
+    | "array"
+    | "as"
+    | "asc"
+    | "asymmetric"
+    | "begin"
+    | "between"
+    | "both"
+    | "by"
     | "case"
-    | "when"
-    | "then"
+    | "cast"
+    | "check"
+    | "collate"
+    | "column"
+    | "commit"
+    | "constraint"
+    | "create"
+    | "cross"
+    | "current_catalog"
+    | "current_date"
+    | "current_role"
+    | "current_schema"
+    | "current_time"
+    | "current_timestamp"
+    | "current_user"
+    | "default"
+    | "delete"
+    | "desc"
+    | "describe"
+    | "distinct"
+    | "do"
+    | "drop"
     | "else"
     | "end"
-    | "union"
-    | "intersect"
+    | "enum"
     | "except"
-    | "with"
-    | "values"
-    | "distinct"
-    | "all"
-    | "primary"
+    | "exists"
+    | "false"
+    | "fetch"
+    | "for"
+    | "foreign"
+    | "from"
+    | "full"
+    | "generated"
+    | "grant"
+    | "group"
+    | "having"
+    | "ilike"
+    | "in"
+    | "index"
+    | "initially"
+    | "inner"
+    | "insert"
+    | "intersect"
+    | "into"
+    | "is"
+    | "isnull"
+    | "join"
     | "key"
-    | "unique"
-    | "default"
-    | "constraint"
+    | "lateral"
+    | "leading"
+    | "left"
+    | "like"
+    | "limit"
+    | "localtime"
+    | "localtimestamp"
     | "name"
-    | "sql" => false
+    | "natural"
+    | "not"
+    | "notnull"
+    | "null"
+    | "offset"
+    | "on"
+    | "only"
+    | "or"
+    | "order"
+    | "outer"
+    | "over"
+    | "partition"
+    | "placing"
+    | "primary"
+    | "qualify"
+    | "references"
+    | "returning"
+    | "right"
+    | "rollback"
+    | "row"
+    | "select"
+    | "sequence"
+    | "session_user"
+    | "similar"
+    | "some"
+    | "sql"
+    | "start"
+    | "symmetric"
+    | "table"
+    | "temp"
+    | "temporary"
+    | "then"
+    | "to"
+    | "trailing"
+    | "true"
+    | "type"
+    | "union"
+    | "unique"
+    | "update"
+    | "user"
+    | "using"
+    | "values"
+    | "variadic"
+    | "view"
+    | "when"
+    | "where"
+    | "window"
+    | "with" => false
     _ => true
   }
 }
@@ -263,16 +345,157 @@ fn quote_sql_ident(name : String) -> String {
 }
 
 ///|
+fn format_scalar_sql(scalar : Scalar, logical_type : LogicalType) -> String {
+  match scalar {
+    Null => "NULL"
+    String(text) => "'" + text.replace_all(old="'", new="''") + "'"
+    Bool(flag) => if flag { "true" } else { "false" }
+    Int(v) => v.to_string()
+    Double(v) => v.to_string()
+    _ =>
+      match logical_type {
+        Varchar =>
+          "'" + scalar.to_duckdb_string().replace_all(old="'", new="''") + "'"
+        _ =>
+          "CAST('" +
+          scalar.to_duckdb_string().replace_all(old="'", new="''") +
+          "' AS " +
+          logical_type.nested_name() +
+          ")"
+      }
+  }
+}
+
+///|
+fn format_bound_expr_sql(columns : Array[String], expr : BoundExpr) -> String {
+  match expr {
+    BColumn(idx, _) =>
+      if idx >= 0 && idx < columns.length() {
+        quote_sql_ident(columns[idx])
+      } else {
+        "NULL"
+      }
+    BLiteral(scalar, ty) => format_scalar_sql(scalar, ty)
+    BUnary(op, inner, _) => {
+      let s = format_bound_expr_sql(columns, inner)
+      match op {
+        Negate => "(-" + s + ")"
+        Plus => "(+" + s + ")"
+        Not => "(NOT " + s + ")"
+        BitNot => "(~" + s + ")"
+      }
+    }
+    BBinary(op, left, right, _) => {
+      let ls = format_bound_expr_sql(columns, left)
+      let rs = format_bound_expr_sql(columns, right)
+      let sym = match op {
+        Add => "+"
+        Subtract => "-"
+        Multiply => "*"
+        Divide => "/"
+        IntDivide => "//"
+        Modulo => "%"
+        Eq => "="
+        NotEq => "<>"
+        Lt => "<"
+        LtEq => "<="
+        Gt => ">"
+        GtEq => ">="
+        And => "AND"
+        Or => "OR"
+        Concat => "||"
+        BitAnd => "&"
+        BitOr => "|"
+        ShiftLeft => "<<"
+        ShiftRight => ">>"
+        ListContains => "@>"
+        ListContainedBy => "<@"
+        ListOverlaps => "&&"
+      }
+      "(" + ls + " " + sym + " " + rs + ")"
+    }
+    BCast(inner, ty) =>
+      "CAST(" +
+      format_bound_expr_sql(columns, inner) +
+      " AS " +
+      ty.nested_name() +
+      ")"
+    BTryCast(inner, ty) =>
+      "TRY_CAST(" +
+      format_bound_expr_sql(columns, inner) +
+      " AS " +
+      ty.nested_name() +
+      ")"
+    BTry(inner, _) => "TRY(" + format_bound_expr_sql(columns, inner) + ")"
+    BIsNull(inner, negated) =>
+      "(" +
+      format_bound_expr_sql(columns, inner) +
+      (if negated { " IS NOT NULL)" } else { " IS NULL)" })
+    BIsDistinct(left, right, negated) =>
+      "(" +
+      format_bound_expr_sql(columns, left) +
+      (if negated { " IS NOT DISTINCT FROM " } else { " IS DISTINCT FROM " }) +
+      format_bound_expr_sql(columns, right) +
+      ")"
+    BNullIf(left, right, _) =>
+      "NULLIF(" +
+      format_bound_expr_sql(columns, left) +
+      ", " +
+      format_bound_expr_sql(columns, right) +
+      ")"
+    BCall(name, args, _) =>
+      name +
+      "(" +
+      args.map(fn(a) { format_bound_expr_sql(columns, a) }).join(", ") +
+      ")"
+    BCase(conds, results, else_, _) => {
+      let sb = StringBuilder()
+      sb.write_string("CASE")
+      for i = 0; i < conds.length(); i = i + 1 {
+        sb.write_string(" WHEN ")
+        sb.write_string(format_bound_expr_sql(columns, conds[i]))
+        sb.write_string(" THEN ")
+        sb.write_string(format_bound_expr_sql(columns, results[i]))
+      }
+      match else_ {
+        Some(e) => {
+          sb.write_string(" ELSE ")
+          sb.write_string(format_bound_expr_sql(columns, e))
+        }
+        None => ()
+      }
+      sb.write_string(" END")
+      sb.to_string()
+    }
+    BList(elems, _) =>
+      "[" +
+      elems.map(fn(e) { format_bound_expr_sql(columns, e) }).join(", ") +
+      "]"
+    _ => "NULL"
+  }
+}
+
+///|
 fn format_create_table_sql(
   name : String,
   columns : Array[String],
   types : Array[LogicalType],
   constraints : Array[ColumnConstraint],
+  temp~ : Bool = false,
+  generated~ : Array[(Int32, BoundExpr)] = [],
 ) -> String {
   let col_defs : Array[String] = []
   for i = 0; i < columns.length(); i = i + 1 {
     let col_name = columns[i]
     let mut def = quote_sql_ident(col_name) + " " + types[i].nested_name()
+    for entry in generated {
+      if entry.0 == i {
+        def = def +
+          " GENERATED ALWAYS AS((" +
+          format_bound_expr_sql(columns, entry.1) +
+          "))"
+      }
+    }
     let mut has_pk = false
     let mut has_unique = false
     let mut has_not_null = false
@@ -297,7 +520,116 @@ fn format_create_table_sql(
     }
     col_defs.push(def)
   }
-  "CREATE TABLE " + quote_sql_ident(name) + "(" + col_defs.join(", ") + ");"
+  let kw = if temp { "CREATE TEMP TABLE " } else { "CREATE TABLE " }
+  kw + quote_sql_ident(name) + "(" + col_defs.join(", ") + ");"
+}
+
+///|
+fn is_sql_space_or_semi(c : Char) -> Bool {
+  c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ';'
+}
+
+///|
+fn trim_trailing_sql_space_and_semi(s : String) -> String {
+  let chars = s.to_array()
+  let mut end = chars.length()
+  while end > 0 && is_sql_space_or_semi(chars[end - 1]) {
+    end = end - 1
+  }
+  let sb = StringBuilder()
+  for i = 0; i < end; i = i + 1 {
+    sb.write_char(chars[i])
+  }
+  sb.to_string()
+}
+
+///|
+/// Strip trailing `-- ...` comments (that would otherwise comment out the appended `;`) while
+/// leaving string literals, quoted identifiers, and non-trailing comments untouched.
+fn clean_view_query_sql(raw : String) -> String {
+  let trimmed = trim_trailing_sql_space_and_semi(raw)
+  let chars = trimmed.to_array()
+  let n = chars.length()
+  let mut i = 0
+  let mut in_single = false
+  let mut in_double = false
+  let mut in_block = false
+  let mut cut = n
+  while i < n {
+    let ch = chars[i]
+    if in_single {
+      if ch == '\'' {
+        if i + 1 < n && chars[i + 1] == '\'' {
+          i = i + 2
+          continue
+        }
+        in_single = false
+      }
+      i = i + 1
+    } else if in_double {
+      if ch == '"' {
+        if i + 1 < n && chars[i + 1] == '"' {
+          i = i + 2
+          continue
+        }
+        in_double = false
+      }
+      i = i + 1
+    } else if in_block {
+      if ch == '*' && i + 1 < n && chars[i + 1] == '/' {
+        in_block = false
+        i = i + 2
+      } else {
+        i = i + 1
+      }
+    } else if ch == '\'' {
+      in_single = true
+      i = i + 1
+    } else if ch == '"' {
+      in_double = true
+      i = i + 1
+    } else if ch == '/' && i + 1 < n && chars[i + 1] == '*' {
+      in_block = true
+      i = i + 2
+    } else if ch == '-' && i + 1 < n && chars[i + 1] == '-' {
+      // Check if only whitespace/semicolons or further `--` comments follow to EOF.
+      let mut j = i + 2
+      let mut only_trailing_comments = true
+      while j < n {
+        while j < n && chars[j] != '\n' {
+          j = j + 1
+        }
+        if j < n && chars[j] == '\n' {
+          j = j + 1
+        }
+        while j < n && is_sql_space_or_semi(chars[j]) {
+          j = j + 1
+        }
+        if j < n {
+          if chars[j] == '-' && j + 1 < n && chars[j + 1] == '-' {
+            j = j + 2
+            continue
+          }
+          only_trailing_comments = false
+          break
+        }
+      }
+      if only_trailing_comments {
+        cut = i
+        break
+      }
+      while i < n && chars[i] != '\n' {
+        i = i + 1
+      }
+    } else {
+      i = i + 1
+    }
+  }
+  let sb = StringBuilder()
+  for k = 0; k < cut; k = k + 1 {
+    sb.write_char(chars[k])
+  }
+  trim_trailing_sql_space_and_semi(sb.to_string())
 }
 
 ///|
@@ -307,11 +639,12 @@ fn format_create_view_sql(view : View) -> String {
   } else {
     ""
   }
-  "CREATE VIEW " +
+  let kw = if view.temp { "CREATE TEMP VIEW " } else { "CREATE VIEW " }
+  kw +
   quote_sql_ident(view.name) +
   col_clause +
   " AS " +
-  view.query_sql +
+  clean_view_query_sql(view.query_sql) +
   ";"
 }
 
@@ -436,9 +769,6 @@ fn duckdb_tables_relation(
   let empty_tags : Array[(Scalar, Scalar)] = []
   let mut next_table_oid = 1000L
   for table in db.tables {
-    if table.temp {
-      continue
-    }
     let table_oid = next_table_oid
     next_table_oid = next_table_oid + 1L
     let mut has_pk = false
@@ -453,16 +783,18 @@ fn duckdb_tables_relation(
         NotNull => ()
       }
     }
-    database_names.push(Scalar::String("memory"))
-    database_oids.push(Scalar::Int(1L))
+    let db_name = if table.temp { "temp" } else { "memory" }
+    let db_oid = if table.temp { 2L } else { 1L }
+    database_names.push(Scalar::String(db_name))
+    database_oids.push(Scalar::Int(db_oid))
     schema_names.push(Scalar::String("main"))
-    schema_oids.push(Scalar::Int(1L))
+    schema_oids.push(Scalar::Int(db_oid))
     table_names.push(Scalar::String(table.name))
     table_oids.push(Scalar::Int(table_oid))
     comments.push(Scalar::Null)
     tags.push(Scalar::Map(empty_tags))
     internals.push(Scalar::Bool(false))
-    temporaries.push(Scalar::Bool(false))
+    temporaries.push(Scalar::Bool(table.temp))
     has_pks.push(Scalar::Bool(has_pk))
     estimated_sizes.push(Scalar::Int(table.row_count().to_int64()))
     column_counts.push(Scalar::Int(table.columns.length().to_int64()))
@@ -475,6 +807,8 @@ fn duckdb_tables_relation(
           table.columns,
           table.types,
           table.constraints,
+          temp=table.temp,
+          generated=table.generated,
         ),
       ),
     )
@@ -487,6 +821,7 @@ fn duckdb_tables_relation(
           Err(err) => raise err
         }
         for ext in ext_tables {
+          validate_external_table_schema(ext)
           let table_oid = next_table_oid
           next_table_oid = next_table_oid + 1L
           database_names.push(Scalar::String(entry.database_name))
@@ -570,11 +905,21 @@ fn duckdb_views_relation(
   let sqls : Array[Scalar] = []
   let is_bounds : Array[Scalar] = []
   let empty_tags : Array[(Scalar, Scalar)] = []
-  let mut next_view_oid = 10000L
-  for view in db.views {
-    if view.temp {
-      continue
+  // Allocate view_oids strictly above every table_oid (1000L + table_count) so table_oid and
+  // view_oid never collide.
+  let mut table_count = db.tables.length().to_int64()
+  for entry in catalog_schema_entries(db) {
+    match entry.external_catalog {
+      Some(catalog) =>
+        match (catalog.list_tables)(entry.schema_name) {
+          Ok(list) => table_count = table_count + list.length().to_int64()
+          Err(err) => raise err
+        }
+      None => ()
     }
+  }
+  let mut next_view_oid = 1000L + table_count
+  for view in db.views {
     let view_oid = next_view_oid
     next_view_oid = next_view_oid + 1L
     let col_count : Int64 = plan_output_names(plan_select(db, view.query))
@@ -582,16 +927,18 @@ fn duckdb_views_relation(
       .to_int64() catch {
         _ => view.columns.length().to_int64()
       }
-    database_names.push(Scalar::String("memory"))
-    database_oids.push(Scalar::Int(1L))
+    let db_name = if view.temp { "temp" } else { "memory" }
+    let db_oid = if view.temp { 2L } else { 1L }
+    database_names.push(Scalar::String(db_name))
+    database_oids.push(Scalar::Int(db_oid))
     schema_names.push(Scalar::String("main"))
-    schema_oids.push(Scalar::Int(1L))
+    schema_oids.push(Scalar::Int(db_oid))
     view_names.push(Scalar::String(view.name))
     view_oids.push(Scalar::Int(view_oid))
     comments.push(Scalar::Null)
     tags.push(Scalar::Map(empty_tags))
     internals.push(Scalar::Bool(false))
-    temporaries.push(Scalar::Bool(false))
+    temporaries.push(Scalar::Bool(view.temp))
     column_counts.push(Scalar::Int(col_count))
     sqls.push(Scalar::String(format_create_view_sql(view)))
     is_bounds.push(Scalar::Bool(true))

@@ -646,8 +646,9 @@ test "duckdb_schemas, duckdb_tables, duckdb_views, current_database, and Quack v
     .unwrap()
   assert_eq(ext_test_rows(schemas), [
     ["1", "memory", "main", "NULL"],
-    ["2", "remote", "main", "NULL"],
-    ["3", "remote", "analytics", "NULL"],
+    ["2", "temp", "main", "NULL"],
+    ["3", "remote", "main", "NULL"],
+    ["4", "remote", "analytics", "NULL"],
   ])
 
   // Upstream Quack v3 recursive schema_tree query.
@@ -658,8 +659,9 @@ test "duckdb_schemas, duckdb_tables, duckdb_views, current_database, and Quack v
     .unwrap()
   assert_eq(ext_test_rows(schema_tree), [
     ["1", "memory", "[main]", "memory"],
-    ["2", "remote", "[main]", "memory"],
-    ["3", "remote", "[analytics]", "memory"],
+    ["2", "temp", "[main]", "memory"],
+    ["3", "remote", "[main]", "memory"],
+    ["4", "remote", "[analytics]", "memory"],
   ])
 
   // Upstream Quack v3 catalog UNION ALL query over duckdb_tables() & duckdb_views().
@@ -674,10 +676,10 @@ test "duckdb_schemas, duckdb_tables, duckdb_views, current_database, and Quack v
       "table",
     ],
     [
-      "2", "CREATE TABLE users(id INTEGER, \"name\" VARCHAR, active BOOLEAN);", "table",
+      "3", "CREATE TABLE users(id INTEGER, \"name\" VARCHAR, active BOOLEAN);", "table",
     ],
     [
-      "3", "CREATE TABLE events(id BIGINT, user_id INTEGER, tag VARCHAR, score DOUBLE);",
+      "4", "CREATE TABLE events(id BIGINT, user_id INTEGER, tag VARCHAR, score DOUBLE);",
       "table",
     ],
     ["1", "item_labels", "view"],
@@ -693,4 +695,336 @@ test "duckdb_schemas, duckdb_tables, duckdb_views, current_database, and Quack v
     LogicalType::Varchar,
   ])
   assert_true(ext_test_rows(views)[0][2].contains("CREATE VIEW item_labels"))
+}
+
+///|
+test "narrowing cast pushdown does not suppress Conversion errors and widening casts still push down" {
+  let db = Database::new()
+  let nums_store : ExtRowStore = {
+    columns: ["id", "big_i", "small_s"],
+    types: [LogicalType::Integer, LogicalType::Integer, LogicalType::SmallInt],
+    rows: [
+      [Scalar::Int(1L), Scalar::Int(1L), Scalar::Int(10L)],
+      [Scalar::Int(2L), Scalar::Int(100000L), Scalar::Int(20L)],
+    ],
+    recorded_pushdowns: [],
+    scan_calls: 0,
+  }
+  let nums_tbl = ext_test_make_table("ext", "main", "nums", nums_store)
+  ignore(
+    db
+    .attach_catalog({
+      name: "ext",
+      list_schemas: fn() { Ok(["main"]) },
+      list_tables: fn(_) { Ok([nums_tbl]) },
+      lookup_table: fn(_, _) { Ok(Some(nums_tbl)) },
+      on_begin: None,
+      on_commit: None,
+      on_rollback: None,
+      execute_ddl: None,
+    })
+    .unwrap(),
+  )
+  // Narrowing cast Integer -> SmallInt must stay in residual filter so 100000 raises Conversion.
+  let narrow_sql = "SELECT id FROM ext.nums WHERE CAST(big_i AS SMALLINT) = 1::SMALLINT"
+  match db.with_optimizer(true).execute(narrow_sql) {
+    Err(EngineError::Conversion(_)) => ()
+    Err(other) =>
+      fail(
+        "expected Conversion error under optimizer=true, got " +
+        other.category().name(),
+      )
+    Ok(_) => fail("narrowing cast suppressed Conversion error under optimizer")
+  }
+  match db.with_optimizer(false).execute(narrow_sql) {
+    Err(EngineError::Conversion(_)) => ()
+    Err(other) =>
+      fail(
+        "expected Conversion error under optimizer=false, got " +
+        other.category().name(),
+      )
+    Ok(_) => fail("expected Conversion error under optimizer=false")
+  }
+  // Lossless widening cast SmallInt -> Integer DOES push down cleanly.
+  nums_store.recorded_pushdowns.clear()
+  let wide = ext_test_assert_opt_eq(
+    db, "SELECT id FROM ext.nums WHERE CAST(small_s AS INTEGER) = 10",
+  )
+  assert_eq(ext_test_rows(wide), [["1"]])
+  assert_eq(
+    nums_store.recorded_pushdowns[0].filters.map(ext_test_describe_filter),
+    ["cmp(2,Eq,10)"],
+  )
+}
+
+///|
+test "quoted identifiers with dots, qualified DROP/ALTER routing, and ExternalCatalog.execute_ddl" {
+  let db = Database::new()
+  // Quoted table/schema/column names containing `.` stay intact without splitting on `.`.
+  ignore(
+    db
+    .execute(
+      "CREATE TABLE \"a.b\" (x INT); INSERT INTO \"a.b\" VALUES (42); UPDATE \"a.b\" SET \"a.b\".x = 99; DELETE FROM \"a.b\" WHERE x = 0",
+    )
+    .unwrap(),
+  )
+  assert_eq(
+    ext_test_rows(db.execute("SELECT \"a.b\".x FROM \"a.b\"").unwrap()),
+    [["99"]],
+  )
+  ignore(db.execute("DROP TABLE \"a.b\"").unwrap())
+  match db.execute("SELECT * FROM \"a.b\"") {
+    Err(EngineError::Catalog(_)) => ()
+    _ => fail("expected Catalog after DROP TABLE \"a.b\"")
+  }
+
+  let ddl_calls : Array[String] = []
+  let tx_events : Array[String] = []
+  let dotted_store : ExtRowStore = {
+    columns: ["v"],
+    types: [LogicalType::Integer],
+    rows: [[Scalar::Int(7L)]],
+    recorded_pushdowns: [],
+    scan_calls: 0,
+  }
+  let dotted_tbl = ext_test_make_table("ext", "s.1", "t.2", dotted_store)
+  ignore(
+    db
+    .attach_catalog({
+      name: "ext",
+      list_schemas: fn() { Ok(["s.1"]) },
+      list_tables: fn(_) { Ok([dotted_tbl]) },
+      lookup_table: fn(s, t) {
+        if s == "s.1" && t == "t.2" {
+          Ok(Some(dotted_tbl))
+        } else {
+          Ok(None)
+        }
+      },
+      on_begin: Some(fn() {
+        tx_events.push("begin")
+        Ok(())
+      }),
+      on_commit: Some(fn() {
+        tx_events.push("commit")
+        Ok(())
+      }),
+      on_rollback: Some(fn() {
+        tx_events.push("rollback")
+        Ok(())
+      }),
+      execute_ddl: Some(fn(sql) {
+        ddl_calls.push(sql)
+        Ok(())
+      }),
+    })
+    .unwrap(),
+  )
+  assert_eq(
+    ext_test_rows(db.execute("SELECT v FROM ext.\"s.1\".\"t.2\"").unwrap()),
+    [["7"]],
+  )
+  // Qualified ALTER TABLE ... ADD routes cleanly to NotSupported instead of Parse error.
+  match db.execute("ALTER TABLE ext.t ADD COLUMN c INTEGER") {
+    Err(EngineError::NotSupported(_)) => ()
+    Err(other) =>
+      fail(
+        "expected NotSupported for ALTER TABLE ext.t ADD, got " +
+        other.category().name(),
+      )
+    Ok(_) => fail("expected NotSupported for ALTER TABLE ext.t ADD")
+  }
+  // Qualified UPDATE/DELETE reject external tables with NotSupported cleanly.
+  for
+    stmt in [
+      "UPDATE ext.\"s.1\".\"t.2\" SET v = 1", "DELETE FROM ext.\"s.1\".\"t.2\"",
+    ] {
+    match db.execute(stmt) {
+      Err(EngineError::NotSupported(_)) => ()
+      Err(other) =>
+        fail(
+          "expected NotSupported for " +
+          stmt +
+          ", got " +
+          other.category().name(),
+        )
+      Ok(_) => fail("expected NotSupported for " + stmt)
+    }
+  }
+  // DROP TABLE / ALTER COLUMN / DROP VIEW route to ExternalCatalog.execute_ddl inside tx.
+  ignore(
+    db
+    .execute(
+      "BEGIN; DROP TABLE IF EXISTS ext.\"s.1\".\"t.2\"; DROP VIEW ext.v; ALTER TABLE ext.t ALTER COLUMN c TYPE BIGINT USING (c::BIGINT); COMMIT",
+    )
+    .unwrap(),
+  )
+  assert_eq(tx_events, ["begin", "commit"])
+  assert_eq(ddl_calls.length(), 3)
+  assert_true(ddl_calls[0].contains("DROP TABLE IF EXISTS"))
+  assert_true(ddl_calls[1].contains("DROP VIEW"))
+  assert_true(ddl_calls[2].contains("ALTER TABLE"))
+
+  // Without execute_ddl, qualified DROP TABLE raises NotSupported (not Parse error).
+  ignore(
+    db
+    .attach_catalog({
+      name: "ro",
+      list_schemas: fn() { Ok(["main"]) },
+      list_tables: fn(_) { Ok([]) },
+      lookup_table: fn(_, _) { Ok(None) },
+      on_begin: None,
+      on_commit: None,
+      on_rollback: None,
+      execute_ddl: None,
+    })
+    .unwrap(),
+  )
+  match db.execute("DROP TABLE ro.t") {
+    Err(EngineError::NotSupported(_)) => ()
+    Err(other) =>
+      fail(
+        "expected NotSupported for DROP TABLE ro.t, got " +
+        other.category().name(),
+      )
+    Ok(_) => fail("expected NotSupported for DROP TABLE ro.t")
+  }
+}
+
+///|
+test "introspection quoting, TEMP objects, GENERATED ALWAYS AS, view comments, and external validation" {
+  let db = Database::new()
+  let conn = db.connect()
+  ignore(
+    conn
+    .execute(
+      "CREATE TABLE qt(\"user\" INT, \"column\" INT, \"cast\" INT, \"check\" INT, \"index\" INT, \"type\" INT, \"references\" INT, \"order\" INT, \"asc\" INT, \"desc\" INT, \"into\" INT, \"exists\" INT, \"between\" INT, \"like\" INT, \"having\" INT, \"join\" INT, \"window\" INT, \"over\" INT, \"partition\" INT, \"collate\" INT, \"temp\" INT, \"temporary\" INT, \"sequence\" INT, \"enum\" INT)",
+    )
+    .unwrap(),
+  )
+  let qt_sql = ext_test_rows(
+      conn
+      .execute("SELECT sql FROM duckdb_tables() WHERE table_name = 'qt'")
+      .unwrap(),
+    )[0][0]
+  for
+    kw in [
+      "\"user\"", "\"column\"", "\"cast\"", "\"check\"", "\"index\"", "\"type\"",
+      "\"references\"", "\"order\"", "\"asc\"", "\"desc\"", "\"into\"", "\"exists\"",
+      "\"between\"", "\"like\"", "\"having\"", "\"join\"", "\"window\"", "\"over\"",
+      "\"partition\"", "\"collate\"", "\"temp\"", "\"temporary\"", "\"sequence\"",
+      "\"enum\"",
+    ] {
+    assert_true(qt_sql.contains(kw))
+  }
+
+  ignore(
+    conn
+    .execute(
+      "CREATE TABLE pg (a INTEGER, g AS (a + 1)); CREATE TEMP TABLE tt (x INT); CREATE TEMP VIEW tv AS SELECT '-- lit' AS s -- trailing comment",
+    )
+    .unwrap(),
+  )
+  let pg_sql = ext_test_rows(
+      conn
+      .execute("SELECT sql FROM duckdb_tables() WHERE table_name = 'pg'")
+      .unwrap(),
+    )[0][0]
+  assert_true(pg_sql.contains("GENERATED ALWAYS AS"))
+  let temp_tbl_row = ext_test_rows(
+      conn
+      .execute(
+        "SELECT database_name, schema_oid, temporary, sql FROM duckdb_tables() WHERE table_name = 'tt'",
+      )
+      .unwrap(),
+    )[0]
+  assert_eq(temp_tbl_row, [
+    "temp", "2", "true", "CREATE TEMP TABLE tt(x INTEGER);",
+  ])
+  let temp_view_row = ext_test_rows(
+      conn
+      .execute(
+        "SELECT database_name, schema_oid, temporary, sql FROM duckdb_views() WHERE view_name = 'tv'",
+      )
+      .unwrap(),
+    )[0]
+  assert_eq(temp_view_row, [
+    "temp", "2", "true", "CREATE TEMP VIEW tv AS SELECT '-- lit' AS s;",
+  ])
+  // table_oid and view_oid never collide.
+  let overlap = ext_test_rows(
+    conn
+    .execute(
+      "SELECT count(*) FROM duckdb_tables() t JOIN duckdb_views() v ON t.table_oid = v.view_oid",
+    )
+    .unwrap(),
+  )
+  assert_eq(overlap, [["0"]])
+
+  // Malformed ExternalTable schema (columns/types mismatch) and malformed chunk are rejected cleanly.
+  let bad_cols_tbl : ExternalTable = {
+    catalog: "bad",
+    schema: "main",
+    name: "cols_mismatch",
+    columns: ["a", "b"],
+    types: [LogicalType::Integer],
+    scan: fn(_) { Ok([]) },
+    insert: None,
+  }
+  let bad_slice_tbl : ExternalTable = {
+    catalog: "bad",
+    schema: "main",
+    name: "bad_chunk",
+    columns: ["a"],
+    types: [LogicalType::Integer],
+    scan: fn(_) {
+      let col = Column::nulls(LogicalType::Integer, 2)
+      let malformed : Chunk = {
+        types: [LogicalType::Integer],
+        columns: [col],
+        row_count: 5,
+      }
+      Ok([malformed])
+    },
+    insert: None,
+  }
+  ignore(
+    db
+    .attach_catalog({
+      name: "bad",
+      list_schemas: fn() { Ok(["main"]) },
+      list_tables: fn(_) { Ok([]) },
+      lookup_table: fn(_, t) {
+        if t == "cols_mismatch" {
+          Ok(Some(bad_cols_tbl))
+        } else if t == "bad_chunk" {
+          Ok(Some(bad_slice_tbl))
+        } else {
+          Ok(None)
+        }
+      },
+      on_begin: None,
+      on_commit: None,
+      on_rollback: None,
+      execute_ddl: None,
+    })
+    .unwrap(),
+  )
+  match db.execute("SELECT * FROM bad.cols_mismatch") {
+    Err(EngineError::Internal(_)) => ()
+    Err(other) =>
+      fail(
+        "expected Internal for cols/types mismatch, got " +
+        other.category().name(),
+      )
+    Ok(_) => fail("expected Internal for cols/types mismatch")
+  }
+  match db.execute("SELECT * FROM bad.bad_chunk") {
+    Err(EngineError::Internal(_)) => ()
+    Err(other) =>
+      fail(
+        "expected Internal for bad chunk slice, got " + other.category().name(),
+      )
+    Ok(_) => fail("expected Internal for bad chunk slice")
+  }
 }

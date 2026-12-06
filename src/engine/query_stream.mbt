@@ -146,11 +146,17 @@ pub fn Connection::open_query(
   }
   with_cancel_token_result(cancel, fn() {
     check_active_cancel() catch {
-      error => return Err(error)
+      error => {
+        self.mark_tx_aborted()
+        return Err(error)
+      }
     }
     let statements = match split_sql_statements(sql) {
       Ok(statements) => statements
-      Err(error) => return Err(error)
+      Err(error) => {
+        self.mark_tx_aborted()
+        return Err(error)
+      }
     }
     if statements.length() == 0 {
       return Ok({
@@ -170,7 +176,10 @@ pub fn Connection::open_query(
     let last_index = statements.length() - 1
     for i = 0; i < last_index; i = i + 1 {
       check_active_cancel() catch {
-        error => return Err(error)
+        error => {
+          self.mark_tx_aborted()
+          return Err(error)
+        }
       }
       match self.execute_one_statement(statements[i]) {
         Ok(_) => ()
@@ -178,7 +187,10 @@ pub fn Connection::open_query(
       }
     }
     check_active_cancel() catch {
-      error => return Err(error)
+      error => {
+        self.mark_tx_aborted()
+        return Err(error)
+      }
     }
     let last_sql = statements[last_index]
     match prepared_command(last_sql) {
@@ -383,18 +395,18 @@ pub fn QueryStream::next_chunk(self : QueryStream) -> Chunk? raise EngineError {
     self.finished = true
     return None
   }
-  self.check_cancelled()
-  if self.finished {
-    return None
-  }
-  install_session_arithmetic(self.db)
-  install_session_collation(self.db)
   errdefer {
     self.finished = true
   }
-  with_cancel_tokens(self.cancel_token, Some(self.stream_token), () => {
-    check_active_cancel()
-    with_connection_runtime(self.conn, () => self.pull_next_chunk())
+  with_connection_runtime(self.conn, () => {
+    self.check_cancelled()
+    if self.finished {
+      return None
+    }
+    with_cancel_tokens(self.cancel_token, Some(self.stream_token), () => {
+      check_active_cancel()
+      self.pull_next_chunk()
+    })
   })
 }
 

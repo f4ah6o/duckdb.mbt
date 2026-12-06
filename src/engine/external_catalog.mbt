@@ -163,20 +163,12 @@ pub fn Database::attached_catalogs(self : Database) -> Array[String] {
 }
 
 ///|
-/// Split a possibly-qualified table reference (`table`, `catalog.table`, `catalog.schema.table`).
-fn split_qualified_name(raw : String) -> Array[String] {
-  let parts : Array[String] = []
-  let mut sb = StringBuilder()
-  for c in raw {
-    if c == '.' {
-      parts.push(sb.to_string())
-      sb = StringBuilder()
-    } else {
-      sb.write_char(c)
-    }
+/// Whether a qualifier prefix refers to one of DuckDB's built-in catalog/schema namespaces.
+fn is_builtin_catalog_or_schema_prefix(name : String) -> Bool {
+  match name.to_lower() {
+    "memory" | "main" | "temp" | "system" => true
+    _ => false
   }
-  parts.push(sb.to_string())
-  parts
 }
 
 ///|
@@ -185,6 +177,28 @@ priv enum ResolvedTableTarget {
   LocalTable(Table)
   LocalView(View)
   External(ExternalTable)
+}
+
+///|
+/// Validate that an `ExternalTable`'s column names and types vectors have equal lengths.
+fn validate_external_table_schema(
+  ext : ExternalTable,
+) -> Unit raise EngineError {
+  if ext.columns.length() != ext.types.length() {
+    raise EngineError::Internal(
+      message="external table '" +
+        ext.catalog +
+        "." +
+        ext.schema +
+        "." +
+        ext.name +
+        "' has " +
+        ext.columns.length().to_string() +
+        " columns and " +
+        ext.types.length().to_string() +
+        " types",
+    )
+  }
 }
 
 ///|
@@ -203,7 +217,10 @@ fn lookup_external_table(
       )
   }
   match (catalog.lookup_table)(schema_name, table_name) {
-    Ok(Some(ext)) => ext
+    Ok(Some(ext)) => {
+      validate_external_table_schema(ext)
+      ext
+    }
     Ok(None) =>
       raise EngineError::Catalog(
         message="Table with name " +
@@ -219,18 +236,14 @@ fn lookup_external_table(
 }
 
 ///|
-/// Resolve `table`, `catalog.table`, or `catalog.schema.table` against local & external catalogs.
-///
-/// Two-part names (`catalog.table`) default the schema to `"main"`, matching DuckDB's rule:
-/// - `temp.t` / `temp.main.t` -> TEMP layer only
-/// - `main.t` / `memory.t` / `memory.main.t` -> persistent `memory.main` layer only
-/// - `<ext>.t` -> `<ext>.main.t`
-/// - `<ext>.<schema>.t` -> `<ext>.<schema>.t`
-fn resolve_table_target(
+/// Resolve a structured qualifier path (`[table]`, `[catalog, table]`, `[catalog, schema, table]`)
+/// against local & external catalogs without splitting quoted identifiers on `.`.
+fn resolve_table_target_parts(
   db : Database,
+  path : Array[String],
   raw_name : String,
 ) -> ResolvedTableTarget raise EngineError {
-  let parts = split_qualified_name(raw_name)
+  let parts = if path.is_empty() { [raw_name] } else { path }
   if parts.length() == 1 {
     let name = parts[0]
     match db.find_table(name) {
@@ -340,6 +353,200 @@ fn resolve_table_target(
 }
 
 ///|
+/// Drop a local (`temp` / `main`) or external table/view with structured qualifier parts.
+fn execute_drop_object(
+  db : Database,
+  is_view : Bool,
+  raw_name : String,
+  path : Array[String],
+  if_exists : Bool,
+) -> QueryOutput raise EngineError {
+  let parts = if path.is_empty() { [raw_name] } else { path }
+  let drop_layer = fn(
+    name : String,
+    temp_only : Bool?,
+  ) -> Unit raise EngineError {
+    if is_view {
+      let found = match temp_only {
+        Some(true) => {
+          let f = forget_view_layer(db, name, true)
+          if f {
+            notify_local_view_write(name, true)
+          }
+          f
+        }
+        Some(false) => {
+          let f = forget_view_layer(db, name, false)
+          if f {
+            notify_local_view_write(name, false)
+          }
+          f
+        }
+        None => {
+          let f_temp = forget_view_layer(db, name, true)
+          if f_temp {
+            notify_local_view_write(name, true)
+            true
+          } else {
+            let f_perm = forget_view_layer(db, name, false)
+            if f_perm {
+              notify_local_view_write(name, false)
+            }
+            f_perm
+          }
+        }
+      }
+      if !found {
+        let wrong_kind = match temp_only {
+          Some(layer) => find_table_layer(db, name, layer) is Some(_)
+          None =>
+            find_table_layer(db, name, true) is Some(_) ||
+            find_table_layer(db, name, false) is Some(_)
+        }
+        if wrong_kind {
+          raise EngineError::Catalog(
+            message="Existing object '" +
+              name +
+              "' is of type Table, trying to drop type View",
+          )
+        }
+        if !if_exists {
+          raise EngineError::Catalog(
+            message="view '" + raw_name + "' does not exist",
+          )
+        }
+      }
+    } else {
+      let found = match temp_only {
+        Some(true) => {
+          let f = forget_table_layer(db, name, true)
+          if f {
+            notify_local_table_write(name, true)
+          }
+          f
+        }
+        Some(false) => {
+          let f = forget_table_layer(db, name, false)
+          if f {
+            notify_local_table_write(name, false)
+          }
+          f
+        }
+        None => {
+          let f_temp = forget_table_layer(db, name, true)
+          if f_temp {
+            notify_local_table_write(name, true)
+            true
+          } else {
+            let f_perm = forget_table_layer(db, name, false)
+            if f_perm {
+              notify_local_table_write(name, false)
+            }
+            f_perm
+          }
+        }
+      }
+      if !found {
+        let wrong_kind = match temp_only {
+          Some(layer) => find_view_layer(db, name, layer) is Some(_)
+          None =>
+            find_view_layer(db, name, true) is Some(_) ||
+            find_view_layer(db, name, false) is Some(_)
+        }
+        if wrong_kind {
+          raise EngineError::Catalog(
+            message="Existing object '" +
+              name +
+              "' is of type View, trying to drop type Table",
+          )
+        }
+        if !if_exists {
+          raise EngineError::Catalog(
+            message="table '" + raw_name + "' does not exist",
+          )
+        }
+      }
+    }
+  }
+
+  let drop_external = fn(catalog_name : String) -> Unit raise EngineError {
+    let cat = match find_external_catalog(db, catalog_name) {
+      Some(found) => found
+      None =>
+        raise EngineError::Catalog(
+          message="Catalog \"" + catalog_name + "\" does not exist!",
+        )
+    }
+    let kind_kw = if is_view { "VIEW" } else { "TABLE" }
+    match cat.execute_ddl {
+      Some(cb) => {
+        notify_external_catalog_used(cat.name)
+        let if_clause = if if_exists { "IF EXISTS " } else { "" }
+        let ddl = "DROP " +
+          kind_kw +
+          " " +
+          if_clause +
+          parts.map(quote_sql_ident).join(".")
+        match cb(ddl) {
+          Ok(_) => ()
+          Err(err) => raise err
+        }
+      }
+      None =>
+        raise EngineError::NotSupported(
+          feature="DROP " + kind_kw + " on external catalog '" + cat.name + "'",
+          detail="this external catalog does not provide execute_ddl",
+        )
+    }
+  }
+
+  if parts.length() == 1 {
+    drop_layer(parts[0], None)
+  } else if parts.length() == 2 {
+    match parts[0].to_lower() {
+      "temp" => drop_layer(parts[1], Some(true))
+      "main" | "memory" => drop_layer(parts[1], Some(false))
+      "system" =>
+        raise EngineError::Catalog(
+          message="cannot drop system catalog object '" + raw_name + "'",
+        )
+      _ => drop_external(parts[0])
+    }
+  } else if parts.length() == 3 {
+    match parts[0].to_lower() {
+      "temp" =>
+        if parts[1].to_lower() == "main" {
+          drop_layer(parts[2], Some(true))
+        } else {
+          raise EngineError::Catalog(
+            message="Schema with name " + parts[1] + " does not exist in temp!",
+          )
+        }
+      "memory" =>
+        if parts[1].to_lower() == "main" {
+          drop_layer(parts[2], Some(false))
+        } else {
+          raise EngineError::Catalog(
+            message="Schema with name " +
+              parts[1] +
+              " does not exist in memory!",
+          )
+        }
+      "system" =>
+        raise EngineError::Catalog(
+          message="cannot drop system catalog object '" + raw_name + "'",
+        )
+      _ => drop_external(parts[0])
+    }
+  } else {
+    raise EngineError::Catalog(
+      message="object '" + raw_name + "' does not exist",
+    )
+  }
+  QueryOutput::empty()
+}
+
+///|
 /// Column names produced by an `ExternalTable` scan under `pushdown.projected_columns`.
 fn projected_external_names(
   ext : ExternalTable,
@@ -386,6 +593,19 @@ fn validate_external_chunk_schema(
   types : Array[LogicalType],
   chunk : Chunk,
 ) -> Unit raise EngineError {
+  validate_external_table_schema(ext)
+  if chunk.row_count < 0 {
+    raise EngineError::Internal(
+      message="external scan '" +
+        ext.catalog +
+        "." +
+        ext.schema +
+        "." +
+        ext.name +
+        "' returned negative row_count " +
+        chunk.row_count.to_string(),
+    )
+  }
   let width = types.length()
   if chunk.columns.length() != width || chunk.types.length() != width {
     raise EngineError::Internal(
@@ -402,7 +622,8 @@ fn validate_external_chunk_schema(
     )
   }
   for c = 0; c < width; c = c + 1 {
-    if chunk.types[c] != types[c] || chunk.columns[c].logical_type != types[c] {
+    let column = chunk.columns[c]
+    if chunk.types[c] != types[c] || column.logical_type != types[c] {
       raise EngineError::Internal(
         message="external scan '" +
           ext.catalog +
@@ -416,6 +637,24 @@ fn validate_external_chunk_schema(
           types[c].sql_name() +
           ", got " +
           chunk.types[c].sql_name(),
+      )
+    }
+    let payload_length = column.kind.row_count()
+    if column.length != chunk.row_count ||
+      column.offset < 0 ||
+      column.offset > payload_length ||
+      chunk.row_count > payload_length - column.offset ||
+      column.validity.length != payload_length ||
+      column.validity.words.length() != bitmap_word_count(payload_length) {
+      raise EngineError::Internal(
+        message="external scan '" +
+          ext.catalog +
+          "." +
+          ext.schema +
+          "." +
+          ext.name +
+          "' returned invalid column slice at column " +
+          c.to_string(),
       )
     }
   }

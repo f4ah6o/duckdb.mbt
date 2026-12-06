@@ -117,7 +117,7 @@ fn ChunkStream::next_aggregate_chunk(
     None => {
       let (source, _) = build_source(
         self.db,
-        Some(TableRef(name=self.table, as_name=None)),
+        Some(TableRef(name=self.table, path=[self.table], as_name=None)),
       )
       let filtered = match self.predicate {
         Some(predicate) => apply_filter(source, predicate)
@@ -214,7 +214,11 @@ pub fn Database::stream(
         // stored; computing the result once through the plan and emitting it in chunks
         // returns exactly the rows `execute` would return.
         stmt.from is Some(TableFnRef(..)) ||
-        stmt.from is Some(GenerateSeriesRef(..))
+        stmt.from is Some(GenerateSeriesRef(..)) ||
+        (match stmt.from {
+          Some(TableRef(path~, ..)) => path.length() > 1
+          _ => false
+        })
       // A window is blocking for the same reason ORDER BY is: a frame cannot be decided until
       // the window's ordering is known, which needs every row. Computing it once here and
       // emitting the result in chunks returns exactly the rows `execute` would return.

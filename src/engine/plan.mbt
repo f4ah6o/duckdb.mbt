@@ -1905,8 +1905,8 @@ pub fn build_plan_source(
   match from {
     // A SELECT without FROM has no column that a qualifier could name.
     None => (SourceRelation(Relation::unit(1)), [])
-    Some(TableRef(name~, as_name~)) =>
-      match resolve_table_target(db, name) {
+    Some(TableRef(name~, path~, as_name~)) =>
+      match resolve_table_target_parts(db, path, name) {
         LocalTable(table) =>
           (
             SourceTable(table),

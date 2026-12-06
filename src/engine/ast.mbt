@@ -780,8 +780,9 @@ pub(all) struct StarSpec {
 ///|
 /// A FROM source.
 pub(all) enum FromSource {
-  /// A named table with an optional alias.
-  TableRef(name~ : String, as_name~ : String?)
+  /// A named table with an optional qualifier path (`[catalog, schema, table]` / `[catalog, table]`
+  /// / `[table]`) and optional alias. Empty `path` defaults to `[name]`.
+  TableRef(name~ : String, path~ : Array[String], as_name~ : String?)
   /// An inline VALUES list with an optional alias and optional column names.
   ValuesRef(
     rows~ : Array[Array[Expr]],
@@ -1184,16 +1185,22 @@ pub(all) enum Statement {
   /// which is the same statement DuckDB reads it as.
   InsertSelect(
     table~ : String,
+    path~ : Array[String],
     columns~ : Array[String],
     by_name~ : Bool,
     query~ : SelectStmt,
   )
   /// DROP TABLE.
-  DropTable(name~ : String, if_exists~ : Bool)
+  DropTable(name~ : String, path~ : Array[String], if_exists~ : Bool)
   /// DROP VIEW.
-  DropView(name~ : String, if_exists~ : Bool)
+  DropView(name~ : String, path~ : Array[String], if_exists~ : Bool)
   /// INSERT INTO ... VALUES ....
-  Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
+  Insert(
+    table~ : String,
+    path~ : Array[String],
+    columns~ : Array[String],
+    rows~ : Array[Array[Expr]],
+  )
   /// `UPDATE <table> [AS <alias>] SET <column> = <expr> [, ...] [FROM <source>] [WHERE <expr>]`.
   ///
   /// The assignments are kept as written, in written order, so the executor can reject a second
@@ -1202,6 +1209,7 @@ pub(all) enum Statement {
   /// every source row, and the predicate and the right-hand sides are evaluated over that pair.
   Update(
     table~ : String,
+    path~ : Array[String],
     /// The table's alias, when written. Qualified names in the assignments and the predicate
     /// resolve through it, exactly as they do in a SELECT's FROM item.
     table_alias~ : String?,
@@ -1210,7 +1218,7 @@ pub(all) enum Statement {
     where_~ : Expr?,
   )
   /// `DELETE FROM <table> [WHERE <expr>]`.
-  Delete(table~ : String, where_~ : Expr?)
+  Delete(table~ : String, path~ : Array[String], where_~ : Expr?)
   /// CREATE SEQUENCE.
   ///
   /// `start` is the FIRST value `nextval` produces, not a counter already advanced. It defaults
@@ -1244,6 +1252,7 @@ pub(all) enum Statement {
   /// type of the column being altered -- and its result is cast to the declared new type.
   AlterColumnTypeUsing(
     table~ : String,
+    path~ : Array[String],
     column~ : String,
     type_~ : LogicalType,
     using_~ : Expr,

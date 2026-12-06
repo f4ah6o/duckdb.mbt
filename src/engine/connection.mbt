@@ -78,15 +78,24 @@ priv struct TxState {
   mut aborted : Bool
   base_table_versions : Array[(String, Int64)]
   base_view_versions : Array[(String, Int64)]
-  base_sequence_names : Array[String]
+  base_sequence_versions : Array[(String, Int64)]
+  base_enums : Array[EnumType]
+  base_alias_types : Array[AliasType]
+  base_macros : Array[Macro]
   mut tables : Array[Table]
   mut views : Array[View]
-  mut created_sequences : Array[Sequence]
+  mut sequences : Array[Sequence]
+  mut enums : Array[EnumType]
+  mut alias_types : Array[AliasType]
+  mut macros : Array[Macro]
   temp_tables_snapshot : Array[Table]
   temp_views_snapshot : Array[View]
   temp_sequences_snapshot : Array[Sequence]
   touched_tables : Array[String]
   touched_views : Array[String]
+  touched_sequences : Array[String]
+  touched_types : Array[String]
+  touched_macros : Array[String]
   participating_catalogs : Array[(String, ExternalCatalog)]
 }
 
@@ -111,6 +120,9 @@ priv struct ActiveConnState {
   mut current : Connection?
   touched_tables : Array[String]
   touched_views : Array[String]
+  touched_sequences : Array[String]
+  touched_types : Array[String]
+  touched_macros : Array[String]
 }
 
 ///|
@@ -118,6 +130,9 @@ let active_conn_state : ActiveConnState = {
   current: None,
   touched_tables: [],
   touched_views: [],
+  touched_sequences: [],
+  touched_types: [],
+  touched_macros: [],
 }
 
 ///|
@@ -205,9 +220,27 @@ fn notify_local_view_write(name : String, temp : Bool) -> Unit {
 }
 
 ///|
-/// Hook reserved for sequence creation notifications.
-fn notify_local_sequence_write(_name : String, _temp : Bool) -> Unit {
-  ()
+/// Record a persistent sequence creation performed during the active statement.
+fn notify_local_sequence_write(name : String, temp : Bool) -> Unit {
+  if !temp && active_conn_state.current is Some(_) {
+    push_unique_lower(active_conn_state.touched_sequences, name)
+  }
+}
+
+///|
+/// Record a user-defined ENUM or ALIAS type mutation performed during the active statement.
+fn notify_local_type_write(name : String) -> Unit {
+  if active_conn_state.current is Some(_) {
+    push_unique_lower(active_conn_state.touched_types, name)
+  }
+}
+
+///|
+/// Record a user-defined scalar or table macro mutation performed during the active statement.
+fn notify_local_macro_write(name : String) -> Unit {
+  if active_conn_state.current is Some(_) {
+    push_unique_lower(active_conn_state.touched_macros, name)
+  }
 }
 
 ///|
@@ -252,6 +285,22 @@ fn clone_sequence(seq : Sequence) -> Sequence {
     start: seq.start,
     last_value: seq.last_value,
     started: seq.started,
+    version: seq.version,
+  }
+}
+
+///|
+fn clone_enum(enum_type : EnumType) -> EnumType {
+  { name: enum_type.name, labels: enum_type.labels.copy(), }
+}
+
+///|
+fn clone_macro(macro_def : Macro) -> Macro {
+  {
+    name: macro_def.name,
+    params: macro_def.params.copy(),
+    body: macro_def.body,
+    is_table: macro_def.is_table,
   }
 }
 
@@ -382,6 +431,81 @@ fn find_view_version(views : Array[View], key : String) -> Int64? {
 }
 
 ///|
+fn find_sequence_version(sequences : Array[Sequence], key : String) -> Int64? {
+  let target = key.to_lower()
+  for seq in sequences {
+    if !seq.temp && seq.name.to_lower() == target {
+      return Some(seq.version)
+    }
+  }
+  None
+}
+
+///|
+fn lookup_enum_in(enums : Array[EnumType], key : String) -> EnumType? {
+  let target = key.to_lower()
+  for e in enums {
+    if e.name.to_lower() == target {
+      return Some(e)
+    }
+  }
+  None
+}
+
+///|
+fn lookup_alias_in(aliases : Array[AliasType], key : String) -> AliasType? {
+  let target = key.to_lower()
+  for a in aliases {
+    if a.name.to_lower() == target {
+      return Some(a)
+    }
+  }
+  None
+}
+
+///|
+fn lookup_macro_in(macros : Array[Macro], key : String) -> Macro? {
+  let target = key.to_lower()
+  for m in macros {
+    if m.name.to_lower() == target {
+      return Some(m)
+    }
+  }
+  None
+}
+
+///|
+fn enums_equal_opt(a : EnumType?, b : EnumType?) -> Bool {
+  match (a, b) {
+    (None, None) => true
+    (Some(x), Some(y)) => x.name == y.name && x.labels == y.labels
+    _ => false
+  }
+}
+
+///|
+fn aliases_equal_opt(a : AliasType?, b : AliasType?) -> Bool {
+  match (a, b) {
+    (None, None) => true
+    (Some(x), Some(y)) => x.name == y.name && x.base == y.base
+    _ => false
+  }
+}
+
+///|
+fn macros_equal_opt(a : Macro?, b : Macro?) -> Bool {
+  match (a, b) {
+    (None, None) => true
+    (Some(x), Some(y)) =>
+      x.name == y.name &&
+      x.params == y.params &&
+      x.body == y.body &&
+      x.is_table == y.is_table
+    _ => false
+  }
+}
+
+///|
 fn lookup_base_version(
   versions : Array[(String, Int64)],
   key : String,
@@ -417,10 +541,19 @@ fn[T] Connection::run_in_context(
   let saved_tables = db.tables.copy()
   let saved_views = db.views.copy()
   let saved_sequences = db.sequences.copy()
+  let saved_enums = db.enums.copy()
+  let saved_alias_types = db.alias_types.copy()
+  let saved_macros = db.macros.copy()
   let prev_touched_tables = active_conn_state.touched_tables.copy()
   let prev_touched_views = active_conn_state.touched_views.copy()
+  let prev_touched_sequences = active_conn_state.touched_sequences.copy()
+  let prev_touched_types = active_conn_state.touched_types.copy()
+  let prev_touched_macros = active_conn_state.touched_macros.copy()
   active_conn_state.touched_tables.clear()
   active_conn_state.touched_views.clear()
+  active_conn_state.touched_sequences.clear()
+  active_conn_state.touched_types.clear()
+  active_conn_state.touched_macros.clear()
 
   self.settings.apply_to_db(db)
   db.prepared = self.prepared
@@ -448,18 +581,16 @@ fn[T] Connection::run_in_context(
       replace_array(db.views, staged_views)
 
       let staged_sequences : Array[Sequence] = []
-      for s in saved_sequences {
-        if !s.temp {
-          staged_sequences.push(s)
-        }
-      }
-      for s in tx.created_sequences {
+      for s in tx.sequences {
         staged_sequences.push(s)
       }
       for s in self.temp_sequences {
         staged_sequences.push(s)
       }
       replace_array(db.sequences, staged_sequences)
+      replace_array(db.enums, tx.enums)
+      replace_array(db.alias_types, tx.alias_types)
+      replace_array(db.macros, tx.macros)
     }
     None => {
       for t in self.temp_tables {
@@ -490,6 +621,9 @@ fn[T] Connection::run_in_context(
       let out_tables = db.tables.copy()
       let out_views = db.views.copy()
       let out_sequences = db.sequences.copy()
+      let out_enums = db.enums.copy()
+      let out_alias_types = db.alias_types.copy()
+      let out_macros = db.macros.copy()
 
       let next_temp_tables : Array[Table] = []
       let next_persistent_tables : Array[Table] = []
@@ -528,25 +662,48 @@ fn[T] Connection::run_in_context(
         Some(tx) => {
           tx.tables = next_persistent_tables
           tx.views = next_persistent_views
-          let retained_base_seqs : Array[Sequence] = []
-          let tx_created_seqs : Array[Sequence] = []
-          for s in next_persistent_sequences {
-            if contains_lower(tx.base_sequence_names, s.name) {
-              retained_base_seqs.push(s)
-            } else {
-              tx_created_seqs.push(s)
+          tx.sequences = next_persistent_sequences
+          tx.enums = out_enums
+          tx.alias_types = out_alias_types
+          tx.macros = out_macros
+          // Propagate monotonic `nextval` counter updates on pre-existing committed sequences
+          // while preserving snapshot isolation for sequence definitions created by sibling txs.
+          for db_seq in saved_sequences {
+            if !db_seq.temp &&
+              lookup_base_version(tx.base_sequence_versions, db_seq.name)
+              is Some(_) {
+              for tx_seq in next_persistent_sequences {
+                if !tx_seq.temp &&
+                  tx_seq.name.to_lower() == db_seq.name.to_lower() &&
+                  tx_seq.started &&
+                  (!db_seq.started || tx_seq.last_value > db_seq.last_value) {
+                  db_seq.started = true
+                  db_seq.last_value = tx_seq.last_value
+                }
+              }
             }
           }
-          tx.created_sequences = tx_created_seqs
           replace_array(db.tables, saved_tables)
           replace_array(db.views, saved_views)
-          replace_array(db.sequences, retained_base_seqs)
+          replace_array(db.sequences, saved_sequences)
+          replace_array(db.enums, saved_enums)
+          replace_array(db.alias_types, saved_alias_types)
+          replace_array(db.macros, saved_macros)
           if track_writes {
             for name in active_conn_state.touched_tables {
               push_unique_lower(tx.touched_tables, name)
             }
             for name in active_conn_state.touched_views {
               push_unique_lower(tx.touched_views, name)
+            }
+            for name in active_conn_state.touched_sequences {
+              push_unique_lower(tx.touched_sequences, name)
+            }
+            for name in active_conn_state.touched_types {
+              push_unique_lower(tx.touched_types, name)
+            }
+            for name in active_conn_state.touched_macros {
+              push_unique_lower(tx.touched_macros, name)
             }
           }
         }
@@ -557,7 +714,8 @@ fn[T] Connection::run_in_context(
           if track_writes &&
             (
               !active_conn_state.touched_tables.is_empty() ||
-              !active_conn_state.touched_views.is_empty()
+              !active_conn_state.touched_views.is_empty() ||
+              !active_conn_state.touched_sequences.is_empty()
             ) {
             db.commit_version = db.commit_version + 1L
             let new_ver = db.commit_version
@@ -573,12 +731,21 @@ fn[T] Connection::run_in_context(
                 view.version = new_ver
               }
             }
+            for seq in db.sequences {
+              if !seq.temp &&
+                contains_lower(active_conn_state.touched_sequences, seq.name) {
+                seq.version = new_ver
+              }
+            }
           }
         }
       }
 
       replace_array(active_conn_state.touched_tables, prev_touched_tables)
       replace_array(active_conn_state.touched_views, prev_touched_views)
+      replace_array(active_conn_state.touched_sequences, prev_touched_sequences)
+      replace_array(active_conn_state.touched_types, prev_touched_types)
+      replace_array(active_conn_state.touched_macros, prev_touched_macros)
       value
     }
     Err(err) => {
@@ -587,8 +754,14 @@ fn[T] Connection::run_in_context(
       replace_array(db.tables, saved_tables)
       replace_array(db.views, saved_views)
       replace_array(db.sequences, saved_sequences)
+      replace_array(db.enums, saved_enums)
+      replace_array(db.alias_types, saved_alias_types)
+      replace_array(db.macros, saved_macros)
       replace_array(active_conn_state.touched_tables, prev_touched_tables)
       replace_array(active_conn_state.touched_views, prev_touched_views)
+      replace_array(active_conn_state.touched_sequences, prev_touched_sequences)
+      replace_array(active_conn_state.touched_types, prev_touched_types)
+      replace_array(active_conn_state.touched_macros, prev_touched_macros)
       if self.tx is Some(tx) {
         tx.aborted = true
       }
@@ -655,26 +828,40 @@ fn Connection::begin_transaction(
       views.push(v.clone_snapshot())
     }
   }
-  let base_sequence_names : Array[String] = []
+  let base_sequence_versions : Array[(String, Int64)] = []
+  let sequences : Array[Sequence] = []
   for s in db.sequences {
     if !s.temp {
-      base_sequence_names.push(s.name.to_lower())
+      base_sequence_versions.push((s.name.to_lower(), s.version))
+      sequences.push(clone_sequence(s))
     }
   }
+  let base_enums = db.enums.map(clone_enum)
+  let base_alias_types = db.alias_types.copy()
+  let base_macros = db.macros.map(clone_macro)
   self.tx = Some({
     start_version: db.commit_version,
     aborted: false,
     base_table_versions,
     base_view_versions,
-    base_sequence_names,
+    base_sequence_versions,
+    base_enums,
+    base_alias_types,
+    base_macros,
     tables,
     views,
-    created_sequences: [],
+    sequences,
+    enums: base_enums.map(clone_enum),
+    alias_types: base_alias_types.copy(),
+    macros: base_macros.map(clone_macro),
     temp_tables_snapshot: self.temp_tables.map(fn(t) { t.clone_snapshot() }),
     temp_views_snapshot: self.temp_views.map(fn(v) { v.clone_snapshot() }),
     temp_sequences_snapshot: self.temp_sequences.map(clone_sequence),
     touched_tables: [],
     touched_views: [],
+    touched_sequences: [],
+    touched_types: [],
+    touched_macros: [],
     participating_catalogs: [],
   })
   QueryOutput::empty()
@@ -697,7 +884,7 @@ fn detect_tx_conflict(db : Database, tx : TxState) -> String? {
         if in_tx {
           if find_table_version(db.tables, key) is Some(_) ||
             find_view_version(db.views, key) is Some(_) ||
-            find_sequence_layer(db, key, false) is Some(_) {
+            find_sequence_version(db.sequences, key) is Some(_) {
             return Some("object '" + key + "' was created concurrently")
           }
         }
@@ -718,20 +905,166 @@ fn detect_tx_conflict(db : Database, tx : TxState) -> String? {
         if in_tx {
           if find_view_version(db.views, key) is Some(_) ||
             find_table_version(db.tables, key) is Some(_) ||
-            find_sequence_layer(db, key, false) is Some(_) {
+            find_sequence_version(db.sequences, key) is Some(_) {
             return Some("object '" + key + "' was created concurrently")
           }
         }
     }
   }
-  for seq in tx.created_sequences {
-    let key = seq.name.to_lower()
-    if find_sequence_layer(db, key, false) is Some(_) ||
-      find_table_version(db.tables, key) is Some(_) {
-      return Some("sequence '" + key + "' was created concurrently")
+  for key in tx.touched_sequences {
+    let in_tx = find_sequence_version(tx.sequences, key) is Some(_)
+    match lookup_base_version(tx.base_sequence_versions, key) {
+      Some(_) =>
+        match find_sequence_version(db.sequences, key) {
+          None => return Some("sequence '" + key + "' was dropped concurrently")
+          Some(curr_ver) =>
+            if curr_ver > tx.start_version {
+              return Some("write-write conflict on sequence '" + key + "'")
+            }
+        }
+      None =>
+        if in_tx {
+          if find_sequence_version(db.sequences, key) is Some(_) ||
+            find_table_version(db.tables, key) is Some(_) ||
+            find_view_version(db.views, key) is Some(_) {
+            return Some("object '" + key + "' was created concurrently")
+          }
+        }
+    }
+  }
+  for key in tx.touched_types {
+    if !enums_equal_opt(
+        lookup_enum_in(tx.base_enums, key),
+        lookup_enum_in(db.enums, key),
+      ) ||
+      !aliases_equal_opt(
+        lookup_alias_in(tx.base_alias_types, key),
+        lookup_alias_in(db.alias_types, key),
+      ) {
+      return Some("write-write conflict on type '" + key + "'")
+    }
+  }
+  for key in tx.touched_macros {
+    if !macros_equal_opt(
+        lookup_macro_in(tx.base_macros, key),
+        lookup_macro_in(db.macros, key),
+      ) {
+      return Some("write-write conflict on macro '" + key + "'")
     }
   }
   None
+}
+
+///|
+fn upsert_persistent_sequence(
+  sequences : Array[Sequence],
+  key : String,
+  replacement : Sequence?,
+) -> Unit {
+  let kept : Array[Sequence] = []
+  let mut replaced = false
+  for s in sequences {
+    if !s.temp && s.name.to_lower() == key {
+      replaced = true
+      match replacement {
+        Some(next) => kept.push(next)
+        None => ()
+      }
+    } else {
+      kept.push(s)
+    }
+  }
+  if !replaced {
+    match replacement {
+      Some(next) => kept.push(next)
+      None => ()
+    }
+  }
+  replace_array(sequences, kept)
+}
+
+///|
+fn upsert_enum_by_key(
+  enums : Array[EnumType],
+  key : String,
+  replacement : EnumType?,
+) -> Unit {
+  let kept : Array[EnumType] = []
+  let mut replaced = false
+  for e in enums {
+    if e.name.to_lower() == key {
+      replaced = true
+      match replacement {
+        Some(next) => kept.push(next)
+        None => ()
+      }
+    } else {
+      kept.push(e)
+    }
+  }
+  if !replaced {
+    match replacement {
+      Some(next) => kept.push(next)
+      None => ()
+    }
+  }
+  replace_array(enums, kept)
+}
+
+///|
+fn upsert_alias_by_key(
+  aliases : Array[AliasType],
+  key : String,
+  replacement : AliasType?,
+) -> Unit {
+  let kept : Array[AliasType] = []
+  let mut replaced = false
+  for a in aliases {
+    if a.name.to_lower() == key {
+      replaced = true
+      match replacement {
+        Some(next) => kept.push(next)
+        None => ()
+      }
+    } else {
+      kept.push(a)
+    }
+  }
+  if !replaced {
+    match replacement {
+      Some(next) => kept.push(next)
+      None => ()
+    }
+  }
+  replace_array(aliases, kept)
+}
+
+///|
+fn upsert_macro_by_key(
+  macros : Array[Macro],
+  key : String,
+  replacement : Macro?,
+) -> Unit {
+  let kept : Array[Macro] = []
+  let mut replaced = false
+  for m in macros {
+    if m.name.to_lower() == key {
+      replaced = true
+      match replacement {
+        Some(next) => kept.push(next)
+        None => ()
+      }
+    } else {
+      kept.push(m)
+    }
+  }
+  if !replaced {
+    match replacement {
+      Some(next) => kept.push(next)
+      None => ()
+    }
+  }
+  replace_array(macros, kept)
 }
 
 ///|
@@ -845,7 +1178,9 @@ fn Connection::commit_transaction(
   }
   if !tx.touched_tables.is_empty() ||
     !tx.touched_views.is_empty() ||
-    !tx.created_sequences.is_empty() {
+    !tx.touched_sequences.is_empty() ||
+    !tx.touched_types.is_empty() ||
+    !tx.touched_macros.is_empty() {
     db.commit_version = db.commit_version + 1L
     let commit_ver = db.commit_version
     for key in tx.touched_tables {
@@ -872,8 +1207,36 @@ fn Connection::commit_transaction(
       }
       upsert_persistent_view(db.views, key, replacement)
     }
-    for seq in tx.created_sequences {
-      db.sequences.push(clone_sequence(seq))
+    for key in tx.touched_sequences {
+      let mut replacement : Sequence? = None
+      for s in tx.sequences {
+        if !s.temp && s.name.to_lower() == key {
+          let cloned = clone_sequence(s)
+          cloned.version = commit_ver
+          replacement = Some(cloned)
+          break
+        }
+      }
+      upsert_persistent_sequence(db.sequences, key, replacement)
+    }
+    for key in tx.touched_types {
+      upsert_enum_by_key(
+        db.enums,
+        key,
+        lookup_enum_in(tx.enums, key).map(clone_enum),
+      )
+      upsert_alias_by_key(
+        db.alias_types,
+        key,
+        lookup_alias_in(tx.alias_types, key),
+      )
+    }
+    for key in tx.touched_macros {
+      upsert_macro_by_key(
+        db.macros,
+        key,
+        lookup_macro_in(tx.macros, key).map(clone_macro),
+      )
     }
   }
   self.tx = None
@@ -996,16 +1359,25 @@ fn Connection::execute_sql_with_cancel(
   }
   with_cancel_token_result(cancel, fn() {
     check_active_cancel() catch {
-      error => return Err(error)
+      error => {
+        self.mark_tx_aborted()
+        return Err(error)
+      }
     }
     let statements = match split_sql_statements(sql) {
       Ok(statements) => statements
-      Err(error) => return Err(error)
+      Err(error) => {
+        self.mark_tx_aborted()
+        return Err(error)
+      }
     }
     let mut last = QueryOutput::empty()
     for statement in statements {
       check_active_cancel() catch {
-        error => return Err(error)
+        error => {
+          self.mark_tx_aborted()
+          return Err(error)
+        }
       }
       match self.execute_one_statement(statement) {
         Ok(output) => last = output

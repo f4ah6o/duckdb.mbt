@@ -508,8 +508,9 @@ fn parse_rollback_transaction(p : Parser) -> Statement {
 }
 
 ///|
-/// Parse `.schema.table` or `.table` after an initial identifier, returning `"a.b"` or `"a.b.c"`.
-fn parse_qualified_table_tail(p : Parser, first : String) -> String {
+/// Parse `.schema.table` or `.table` after an initial identifier, returning the structured list of
+/// qualifier segments (so `"a.b"` remains a single 1-part identifier even when containing `.`).
+fn parse_qualified_table_parts(p : Parser, first : String) -> Array[String] {
   let parts : Array[String] = [first]
   while !p.failed() && p.eat_kind(Dot) {
     match p.peek().kind {
@@ -524,7 +525,7 @@ fn parse_qualified_table_tail(p : Parser, first : String) -> String {
             p.peek().offset,
           ),
         )
-        return first
+        return [first]
       }
     }
   }
@@ -535,9 +536,9 @@ fn parse_qualified_table_tail(p : Parser, first : String) -> String {
         p.peek().offset,
       ),
     )
-    return first
+    return [first]
   }
-  parts.join(".")
+  parts
 }
 
 ///|
@@ -2514,7 +2515,8 @@ fn parse_from_item(p : Parser) -> FromSource {
       Ident(name) => {
         ignore(p.bump())
         if p.at_kind(Dot) {
-          let qualified = parse_qualified_table_tail(p, name)
+          let path = parse_qualified_table_parts(p, name)
+          let qualified = path.join(".")
           if p.at_kind(LParen) {
             p.fail(
               EngineError::NotSupported(
@@ -2522,10 +2524,10 @@ fn parse_from_item(p : Parser) -> FromSource {
                 detail="table functions must be unqualified",
               ),
             )
-            TableRef(name=qualified, as_name=None)
+            TableRef(name=qualified, path~, as_name=None)
           } else {
             let as_name = parse_from_alias(p)
-            TableRef(name=qualified, as_name~)
+            TableRef(name=qualified, path~, as_name~)
           }
           // A recursive CTE's own body is the one place its name is visible inside its own
           // definition. The reference stays a marker: substituting the body into itself would
@@ -2570,7 +2572,7 @@ fn parse_from_item(p : Parser) -> FromSource {
                 }
               } else {
                 let as_name = parse_from_alias(p)
-                TableRef(name~, as_name~)
+                TableRef(name~, path=[name], as_name~)
               }
           }
         }
@@ -2582,7 +2584,7 @@ fn parse_from_item(p : Parser) -> FromSource {
             p.peek().offset,
           ),
         )
-        TableRef(name="", as_name=None)
+        TableRef(name="", path=[], as_name=None)
       }
     }
   }
@@ -2650,6 +2652,31 @@ fn parse_value_row(p : Parser) -> Array[Expr] {
 }
 
 ///|
+fn at_table_level_constraint_start(p : Parser) -> Bool {
+  if (p.at_keyword("unique") || p.at_keyword("check")) &&
+    p.peek_at(1).kind == LParen {
+    return true
+  }
+  if p.at_keyword("primary") || p.at_keyword("foreign") {
+    match p.peek_at(1).kind {
+      Ident(w) => if w.to_lower() == "key" { return true }
+      _ => ()
+    }
+  }
+  if p.at_keyword("constraint") {
+    match (p.peek_at(1).kind, p.peek_at(2).kind) {
+      (Ident(_), Ident(w)) =>
+        match w.to_lower() {
+          "unique" | "primary" | "check" | "foreign" => return true
+          _ => ()
+        }
+      _ => ()
+    }
+  }
+  false
+}
+
+///|
 fn parse_create_table(p : Parser) -> Statement {
   p.expect_keyword("create")
   // CREATE OR REPLACE TABLE replaces an existing table. The flag is carried to execution
@@ -2710,11 +2737,7 @@ fn parse_create_table(p : Parser) -> Statement {
     // A table-level constraint starts with a keyword where the next column's NAME would be.
     // Catching it before the name is read keeps it from being parsed as a column named
     // `UNIQUE` whose type is missing, which is not what the statement wrote.
-    if p.at_keyword("unique") ||
-      p.at_keyword("primary") ||
-      p.at_keyword("check") ||
-      p.at_keyword("foreign") ||
-      p.at_keyword("constraint") {
+    if at_table_level_constraint_start(p) {
       p.fail(
         EngineError::NotSupported(
           feature="table-level constraint in CREATE TABLE",
@@ -2812,11 +2835,7 @@ fn parse_create_table(p : Parser) -> Statement {
   // A table-level constraint names a column SET or an expression, not one column. The corpus
   // writes only column-level NOT NULL/UNIQUE, so the other forms are named rather than misread
   // as a malformed column list.
-  if p.at_keyword("unique") ||
-    p.at_keyword("primary") ||
-    p.at_keyword("check") ||
-    p.at_keyword("foreign") ||
-    p.at_keyword("constraint") {
+  if at_table_level_constraint_start(p) {
     p.fail(
       EngineError::NotSupported(
         feature="table-level constraint in CREATE TABLE",
@@ -3013,7 +3032,7 @@ fn parse_drop_object(p : Parser) -> Statement {
             detail="this engine removes tables and views only; the other DROP forms change catalog objects it does not model",
           ),
         )
-        return DropTable(name="", if_exists=false)
+        return DropTable(name="", path=[], if_exists=false)
       }
       _ => ()
     }
@@ -3025,20 +3044,11 @@ fn parse_drop_object(p : Parser) -> Statement {
   if if_exists {
     p.expect_keyword("exists")
   }
-  let name = match p.peek().kind {
-    Ident(n) => {
-      ignore(p.bump())
-      n
-    }
-    _ => {
-      p.fail(EngineError::parse_at("expected an object name", p.peek().offset))
-      ""
-    }
-  }
+  let (name, path) = parse_statement_table_parts(p)
   if is_view {
-    DropView(name~, if_exists~)
+    DropView(name~, path~, if_exists~)
   } else {
-    DropTable(name~, if_exists~)
+    DropTable(name~, path~, if_exists~)
   }
 }
 
@@ -3066,16 +3076,7 @@ fn parse_alter_table(p : Parser) -> Statement {
     )
     return refused_alter_placeholder()
   }
-  let table = match p.peek().kind {
-    Ident(n) => {
-      ignore(p.bump())
-      n
-    }
-    _ => {
-      p.fail(EngineError::parse_at("expected a table name", p.peek().offset))
-      ""
-    }
-  }
+  let (table, path) = parse_statement_table_parts(p)
   // Everything the implemented form does not start with is a different ALTER: ADD, DROP, RENAME,
   // SET, or another object kind. Each is refused by its own name so the backlog keeps its shape.
   if !p.at_keyword("alter") {
@@ -3145,7 +3146,7 @@ fn parse_alter_table(p : Parser) -> Statement {
     return refused_alter_placeholder()
   }
   let using_ = parse_expr(p)
-  AlterColumnTypeUsing(table~, column~, type_~, using_~)
+  AlterColumnTypeUsing(table~, path~, column~, type_~, using_~)
 }
 
 ///|
@@ -3155,6 +3156,7 @@ fn parse_alter_table(p : Parser) -> Statement {
 fn refused_alter_placeholder() -> Statement {
   AlterColumnTypeUsing(
     table="",
+    path=[],
     column="",
     type_=Unknown,
     using_=Literal(value=Scalar::Null, logical_type=LogicalType::Null),
@@ -3195,10 +3197,10 @@ fn parse_insert(p : Parser) -> Statement {
         detail="replacing the row a PRIMARY KEY conflicts with needs a primary-key rule this engine does not implement; a plain INSERT would add a duplicate row instead",
       ),
     )
-    return Insert(table="", columns=[], rows=[])
+    return Insert(table="", path=[], columns=[], rows=[])
   }
   p.expect_keyword("into")
-  let table = parse_statement_table_name(p)
+  let (table, path) = parse_statement_table_parts(p)
   // The BY clause comes directly after the table name (measured: `INSERT INTO t (a, b) BY NAME
   // ...` is a syntax error in DuckDB, so it may not move after the column list).
   let mut by_name = false
@@ -3212,7 +3214,7 @@ fn parse_insert(p : Parser) -> Statement {
           p.peek().offset,
         ),
       )
-      return Insert(table~, columns=[], rows=[])
+      return Insert(table~, path~, columns=[], rows=[])
     }
   }
   // `(i, j)` is a column list; `(SELECT ...)`/`(VALUES ...)` is the body. Both start with a
@@ -3229,7 +3231,7 @@ fn parse_insert(p : Parser) -> Statement {
         message="INSERT BY NAME cannot be combined with an explicit column list",
       ),
     )
-    return Insert(table~, columns=[], rows=[])
+    return Insert(table~, path~, columns=[], rows=[])
   }
   // The clause only picks whether an identity column's value is used. This engine has no
   // identity columns, so both spellings are the same no-op here; what is NOT a no-op is the
@@ -3246,7 +3248,7 @@ fn parse_insert(p : Parser) -> Statement {
           p.peek().offset,
         ),
       )
-      return Insert(table~, columns=[], rows=[])
+      return Insert(table~, path~, columns=[], rows=[])
     }
   }
   if p.at_keyword("default") {
@@ -3264,7 +3266,7 @@ fn parse_insert(p : Parser) -> Statement {
         ),
       )
     }
-    return Insert(table~, columns=[], rows=[])
+    return Insert(table~, path~, columns=[], rows=[])
   }
   if p.at_keyword("values") {
     if by_name {
@@ -3273,11 +3275,11 @@ fn parse_insert(p : Parser) -> Statement {
           message="INSERT BY NAME can only be used when inserting from a SELECT statement",
         ),
       )
-      return Insert(table~, columns=[], rows=[])
+      return Insert(table~, path~, columns=[], rows=[])
     }
     p.expect_keyword("values")
     let rows = parse_values_body(p)
-    return Insert(table~, columns~, rows~)
+    return Insert(table~, path~, columns~, rows~)
   }
   let query = if p.at_keyword("from") {
     // `INSERT INTO t FROM <source>` is `INSERT INTO t SELECT * FROM <source>`. The projection
@@ -3312,32 +3314,33 @@ fn parse_insert(p : Parser) -> Statement {
           message="INSERT BY NAME can only be used when inserting from a SELECT statement",
         ),
       )
-      return Insert(table~, columns=[], rows=[])
+      return Insert(table~, path~, columns=[], rows=[])
     }
     parse_parenthesised_query(p)
   } else {
     p.fail(EngineError::parse_at("expected VALUES", p.peek().offset))
-    return Insert(table~, columns=[], rows=[])
+    return Insert(table~, path~, columns=[], rows=[])
   }
-  InsertSelect(table~, columns~, by_name~, query~)
+  InsertSelect(table~, path~, columns~, by_name~, query~)
 }
 
 ///|
-/// The target table of an INSERT, UPDATE, or DELETE statement, supporting qualified names
-/// (`catalog.schema.table` or `catalog.table`).
-fn parse_statement_table_name(p : Parser) -> String {
+/// The target table of an INSERT, UPDATE, DELETE, DROP, or ALTER statement, returning both
+/// display label and structured qualifier parts (`catalog.schema.table` or `catalog.table`).
+fn parse_statement_table_parts(p : Parser) -> (String, Array[String]) {
   match p.peek().kind {
     Ident(name) => {
       ignore(p.bump())
       if p.at_kind(Dot) {
-        parse_qualified_table_tail(p, name)
+        let parts = parse_qualified_table_parts(p, name)
+        (parts.join("."), parts)
       } else {
-        name
+        (name, [name])
       }
     }
     _ => {
       p.fail(EngineError::parse_at("expected a table name", p.peek().offset))
-      ""
+      ("", [])
     }
   }
 }
@@ -3350,7 +3353,7 @@ fn parse_statement_table_name(p : Parser) -> String {
 /// catalog the statement will actually run on.
 fn parse_update(p : Parser) -> Statement {
   p.expect_keyword("update")
-  let table = parse_statement_table_name(p)
+  let (table, path) = parse_statement_table_parts(p)
   let mut table_alias : String? = None
   if p.eat_keyword("as") {
     table_alias = Some(parse_required_alias(p))
@@ -3399,9 +3402,14 @@ fn parse_update(p : Parser) -> Statement {
     // DuckDB reports for the same statement.
     match qualifier {
       Some(name) => {
+        let base_name = if path.length() > 0 {
+          path[path.length() - 1]
+        } else {
+          table
+        }
         let wanted = match table_alias {
           Some(value) => value
-          None => table
+          None => base_name
         }
         if name.to_lower() != wanted.to_lower() {
           p.fail(
@@ -3424,7 +3432,7 @@ fn parse_update(p : Parser) -> Statement {
   }
   let from = if p.eat_keyword("from") { Some(parse_from(p)) } else { None }
   let where_ = if p.eat_keyword("where") { Some(parse_expr(p)) } else { None }
-  Update(table~, table_alias~, assignments~, from~, where_~)
+  Update(table~, path~, table_alias~, assignments~, from~, where_~)
 }
 
 ///|
@@ -3432,7 +3440,7 @@ fn parse_update(p : Parser) -> Statement {
 fn parse_delete(p : Parser) -> Statement {
   p.expect_keyword("delete")
   p.expect_keyword("from")
-  let table = parse_statement_table_name(p)
+  let (table, path) = parse_statement_table_parts(p)
   // DELETE ... USING pairs the target with another source. DuckDB accepts it; this engine has
   // no rule for it yet, so it is refused by name rather than parsed as a DELETE with no WHERE
   // (which would remove every row, a wrong STATE).
@@ -3445,7 +3453,7 @@ fn parse_delete(p : Parser) -> Statement {
     )
   }
   let where_ = if p.eat_keyword("where") { Some(parse_expr(p)) } else { None }
-  Delete(table~, where_~)
+  Delete(table~, path~, where_~)
 }
 
 ///|

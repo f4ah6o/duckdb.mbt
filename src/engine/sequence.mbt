@@ -15,6 +15,8 @@ pub(all) struct Sequence {
   /// Whether `nextval` has produced anything yet. `currval` before that is an explicit error:
   /// a sequence that was never used has no current value, and 0 would be a guess.
   mut started : Bool
+  /// Monotonic commit version of the database at the last committed creation of this sequence.
+  mut version : Int64
 }
 
 ///|

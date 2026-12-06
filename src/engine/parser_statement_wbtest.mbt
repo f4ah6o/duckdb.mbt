@@ -421,7 +421,7 @@ test "insert from and by name parse into the insert-select statement" {
     Err(error) => fail("unexpected error: " + error.message())
   }
   match from_statement {
-    InsertSelect(table~, columns~, by_name~, query~) => {
+    InsertSelect(table~, columns~, by_name~, query~, ..) => {
       inspect(table, content="t")
       inspect(columns.length(), content="0")
       inspect(by_name, content="false")

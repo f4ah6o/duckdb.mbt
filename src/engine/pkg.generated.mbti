@@ -522,7 +522,7 @@ pub(all) enum FrameBound {
 }
 
 pub(all) enum FromSource {
-  TableRef(name~ : String, as_name~ : String?)
+  TableRef(name~ : String, path~ : Array[String], as_name~ : String?)
   ValuesRef(rows~ : Array[Array[Expr]], as_name~ : String?, column_names~ : Array[String])
   RangeRef(start~ : Int64, step~ : Int64, count~ : Int32, value_type~ : LogicalType, as_name~ : String?, column_names~ : Array[String])
   GenerateSeriesRef(start~ : Int64, step~ : Int64, count~ : Int32, as_name~ : String?, column_names~ : Array[String])
@@ -849,6 +849,7 @@ pub(all) struct Sequence {
   start : Int64
   mut last_value : Int64
   mut started : Bool
+  mut version : Int64
 }
 pub fn Sequence::current(Self) -> Int64 raise EngineError
 pub fn Sequence::next(Self) -> Int64 raise EngineError
@@ -888,19 +889,19 @@ pub(all) enum Statement {
   CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], generated~ : Array[(Int32, Expr)], constraints~ : Array[ColumnConstraint], if_not_exists~ : Bool, or_replace~ : Bool, temp~ : Bool)
   CreateTableAs(name~ : String, query~ : SelectStmt, or_replace~ : Bool, temp~ : Bool)
   CreateView(name~ : String, columns~ : Array[String], query~ : SelectStmt, query_sql~ : String, or_replace~ : Bool, if_not_exists~ : Bool, temp~ : Bool)
-  InsertSelect(table~ : String, columns~ : Array[String], by_name~ : Bool, query~ : SelectStmt)
-  DropTable(name~ : String, if_exists~ : Bool)
-  DropView(name~ : String, if_exists~ : Bool)
-  Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
-  Update(table~ : String, table_alias~ : String?, assignments~ : Array[(String, Expr)], from~ : FromSource?, where_~ : Expr?)
-  Delete(table~ : String, where_~ : Expr?)
+  InsertSelect(table~ : String, path~ : Array[String], columns~ : Array[String], by_name~ : Bool, query~ : SelectStmt)
+  DropTable(name~ : String, path~ : Array[String], if_exists~ : Bool)
+  DropView(name~ : String, path~ : Array[String], if_exists~ : Bool)
+  Insert(table~ : String, path~ : Array[String], columns~ : Array[String], rows~ : Array[Array[Expr]])
+  Update(table~ : String, path~ : Array[String], table_alias~ : String?, assignments~ : Array[(String, Expr)], from~ : FromSource?, where_~ : Expr?)
+  Delete(table~ : String, path~ : Array[String], where_~ : Expr?)
   CreateSequence(name~ : String, start~ : Int64, temp~ : Bool)
   BeginTransaction
   CommitTransaction
   RollbackTransaction
   CreateEnum(name~ : String, labels~ : Array[String], or_replace~ : Bool)
   CreateTypeAlias(name~ : String, base~ : LogicalType, or_replace~ : Bool)
-  AlterColumnTypeUsing(table~ : String, column~ : String, type_~ : LogicalType, using_~ : Expr)
+  AlterColumnTypeUsing(table~ : String, path~ : Array[String], column~ : String, type_~ : LogicalType, using_~ : Expr)
   Set(name~ : String, value~ : Expr)
   Pragma(name~ : String, value~ : Expr?)
   Reset(name~ : String)

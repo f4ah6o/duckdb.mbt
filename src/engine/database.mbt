@@ -959,8 +959,8 @@ fn execute_statement(
       }
       QueryOutput::empty()
     }
-    InsertSelect(table~, columns~, by_name~, query~) => {
-      let target = match resolve_table_target(db, table) {
+    InsertSelect(table~, path~, columns~, by_name~, query~) => {
+      let target = match resolve_table_target_parts(db, path, table) {
         External(ext) => {
           let output = execute_select(db, query)
           return execute_insert_select_external(
@@ -1097,65 +1097,12 @@ fn execute_statement(
       target.typed_dirty = true
       QueryOutput::empty()
     }
-    DropTable(name~, if_exists~) => {
-      // A TEMP table shadows the persistent one and is removed first (measured on 2.0.1). A VIEW
-      // of that name is a different object kind: DROP TABLE names a table, and DuckDB reports the
-      // kind mismatch even with IF EXISTS.
-      let mut found = forget_table_layer(db, name, true)
-      if !found {
-        found = forget_table_layer(db, name, false)
-        if found {
-          notify_local_table_write(name, false)
-        }
-      } else {
-        notify_local_table_write(name, true)
-      }
-      if !found {
-        if find_view_layer(db, name, true) is Some(_) ||
-          find_view_layer(db, name, false) is Some(_) {
-          raise EngineError::Catalog(
-            message="Existing object '" +
-              name +
-              "' is of type View, trying to drop type Table",
-          )
-        }
-        if !if_exists {
-          raise EngineError::Catalog(
-            message="table '" + name + "' does not exist",
-          )
-        }
-      }
-      QueryOutput::empty()
-    }
-    DropView(name~, if_exists~) => {
-      let mut found = forget_view_layer(db, name, true)
-      if !found {
-        found = forget_view_layer(db, name, false)
-        if found {
-          notify_local_view_write(name, false)
-        }
-      } else {
-        notify_local_view_write(name, true)
-      }
-      if !found {
-        if find_table_layer(db, name, true) is Some(_) ||
-          find_table_layer(db, name, false) is Some(_) {
-          raise EngineError::Catalog(
-            message="Existing object '" +
-              name +
-              "' is of type Table, trying to drop type View",
-          )
-        }
-        if !if_exists {
-          raise EngineError::Catalog(
-            message="view '" + name + "' does not exist",
-          )
-        }
-      }
-      QueryOutput::empty()
-    }
-    Insert(table~, columns~, rows~) => {
-      let target = match resolve_table_target(db, table) {
+    DropTable(name~, path~, if_exists~) =>
+      execute_drop_object(db, false, name, path, if_exists)
+    DropView(name~, path~, if_exists~) =>
+      execute_drop_object(db, true, name, path, if_exists)
+    Insert(table~, path~, columns~, rows~) => {
+      let target = match resolve_table_target_parts(db, path, table) {
         External(ext) =>
           return execute_insert_values_external(db, ext, table, columns, rows)
         LocalView(_) =>
@@ -1241,11 +1188,11 @@ fn execute_statement(
       target.typed_dirty = true
       QueryOutput::empty()
     }
-    Update(table~, table_alias~, assignments~, from~, where_~) =>
-      execute_update(db, table, table_alias, assignments, from, where_)
-    Delete(table~, where_~) => execute_delete(db, table, where_)
-    AlterColumnTypeUsing(table~, column~, type_~, using_~) =>
-      execute_alter_column_type_using(db, table, column, type_, using_)
+    Update(table~, path~, table_alias~, assignments~, from~, where_~) =>
+      execute_update(db, table, path, table_alias, assignments, from, where_)
+    Delete(table~, path~, where_~) => execute_delete(db, table, path, where_)
+    AlterColumnTypeUsing(table~, path~, column~, type_~, using_~) =>
+      execute_alter_column_type_using(db, table, path, column, type_, using_)
     CreateEnum(name~, labels~, or_replace~) => {
       // Duplicate labels are the oracle's Invalid Input error, measured on 2.0.1:
       // "Attempted to create ENUM type with duplicate value sad".
@@ -1280,6 +1227,7 @@ fn execute_statement(
         ignore(forget_alias(db, name))
       }
       db.enums.push({ name, labels, })
+      notify_local_type_write(name)
       QueryOutput::empty()
     }
     CreateTypeAlias(name~, base~, or_replace~) => {
@@ -1303,6 +1251,7 @@ fn execute_statement(
         ignore(forget_alias(db, name))
       }
       db.alias_types.push({ name, base, })
+      notify_local_type_write(name)
       QueryOutput::empty()
     }
     CreateSequence(name~, start~, temp~) => {
@@ -1326,6 +1275,7 @@ fn execute_statement(
         // The first `nextval` produces `start`; the counter is not advanced until then.
         last_value: 0L,
         started: false,
+        version: 0L,
       })
       notify_local_sequence_write(name, temp)
       QueryOutput::empty()
@@ -1343,6 +1293,7 @@ fn execute_statement(
         ignore(forget_macro(db, name))
       }
       db.macros.push({ name, params, body, is_table, })
+      notify_local_macro_write(name)
       QueryOutput::empty()
     }
     Set(name~, value~) => {
@@ -2852,8 +2803,8 @@ fn build_source(
 ) -> (Relation, Array[String]) raise EngineError {
   match from {
     None => (Relation::unit(1), [])
-    Some(TableRef(name~, as_name~)) =>
-      match resolve_table_target(db, name) {
+    Some(TableRef(name~, path~, as_name~)) =>
+      match resolve_table_target_parts(db, path, name) {
         // `transpose_rows` yields column-major data, which is what the columnar
         // constructor takes; passing it to the row-major one silently produced empty
         // tables, which the corpus caught immediately.
