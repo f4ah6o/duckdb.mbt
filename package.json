@@ -14,6 +14,7 @@
     "check:agent-text": "node scripts/check_agent_text.mjs",
     "check:repo-rules": "node scripts/check_repo_rules.mjs",
     "check:handoffs": "node scripts/check_handoffs.mjs",
+    "test:checks": "node --test scripts/lib/moon_pkg.test.mjs",
     "test:wasm-browser:install": "playwright install chromium",
     "build:engine-demo": "moon build --target js --release src/cmd/engine_demo",
     "test:engine-isolation": "moon build --target js --release src/cmd/engine_demo && node scripts/check_engine_isolation.mjs"

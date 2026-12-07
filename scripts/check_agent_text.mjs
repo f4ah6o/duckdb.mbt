@@ -14,13 +14,15 @@
 //
 // Node standard library only. Usage: node scripts/check_agent_text.mjs
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
 const root = process.cwd();
 const manifestPath = join(root, "docs/agent-text.json");
 const AGENTS_MD = "AGENTS.md";
-const AGENTS_MD_TARGET_BYTES = 3072;
+// Must match agentsMdCapBytes in docs/agent-text.json: a cap above the target would silence
+// the warning that the guide is growing.
+const AGENTS_MD_TARGET_BYTES = 1280;
 const KINDS = ["handwritten", "generated", "user-facing", "data"];
 const EXCLUDED_DIRS = new Set([
   ".git",
@@ -55,8 +57,22 @@ function discoverAgentText() {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
       const rel = toPosix(relative(root, full));
-      // README.md is a symlink to README.mbt.md: one file, one manifest entry.
-      if (entry.isSymbolicLink()) continue;
+      // README.md is a symlink to README.mbt.md: one file, one manifest entry. Any other
+      // symlink is agent-facing text that would otherwise dodge discovery and its budget, so
+      // it is reported instead of skipped.
+      if (entry.isSymbolicLink()) {
+        if (rel === "README.md") {
+          const target = readlinkSync(full);
+          if (target !== "README.mbt.md") {
+            fail("README.md: symlink target changed to " + JSON.stringify(target) + "; discovery" +
+              " assumes it is the README.mbt.md duplicate and would otherwise budget the wrong file.");
+          }
+          continue;
+        }
+        fail(rel + ": agent-facing text must be a regular file, not a symlink." +
+          " Register the real file so its bytes are budgeted.");
+        continue;
+      }
       if (entry.isDirectory()) {
         if (EXCLUDED_DIRS.has(entry.name) || isExcludedPath(rel)) continue;
         walk(full);
@@ -165,7 +181,12 @@ for (const rel of Object.keys(files).sort()) {
     fail(rel + ": registered but missing on disk; remove the stale entry or restore the file.");
     continue;
   }
-  const bytes = statSync(full).size;
+  const stat = statSync(full);
+  if (!stat.isFile()) {
+    fail(rel + ": registered but not a regular file; a directory cannot be an agent-facing text file.");
+    continue;
+  }
+  const bytes = stat.size;
   rows.push({ rel, bytes, budget: entry.budgetBytes, kind: entry.kind });
   if (!KINDS.includes(entry.kind)) {
     fail(rel + ": kind " + JSON.stringify(entry.kind) + " is not one of " + KINDS.join(", ") + ".");

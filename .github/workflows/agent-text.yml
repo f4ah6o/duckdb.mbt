@@ -32,3 +32,6 @@ jobs:
 
       - name: Static repository rules
         run: node scripts/check_repo_rules.mjs
+
+      - name: Unit-test the moon.pkg parser used by the rule checks
+        run: node --test scripts/lib/moon_pkg.test.mjs

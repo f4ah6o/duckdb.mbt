@@ -30,6 +30,7 @@ evidence is not guidance an agent reads on every task).
 | `#deprecated` only in `deprecated.mbt` | `AGENTS.md` (coding convention) | `scripts/check_repo_rules.mjs` | new gate (vacuous today: no `deprecated.mbt`) |
 | `src/engine` imports only `moonbitlang/core` | `ARCHITECTURE.md`, `AGENTS.md` | `scripts/check_repo_rules.mjs` + `engine-isolation` CI job | new gate + existing CI |
 | Every `docs/handoffs/**/*.sql` has an `.expected` and vice versa | `docs/handoffs/README.md` | `scripts/check_repo_rules.mjs` | new gate |
+| Every file named in `src/moon.pkg`'s `targets` block exists | `src/moon.pkg` (four stale entries survived deleted PBT files) | `scripts/check_repo_rules.mjs` | new gate |
 | A moved handoff carries `-- Status: fixed ...` | `docs/handoffs/README.md` | `scripts/check_repo_rules.mjs` | new gate; 5 pre-existing files grandfathered |
 | Handoff `.expected` still matches pinned DuckDB 2.0.1 and the engine | `docs/handoffs/README.md` | `node scripts/check_handoffs.mjs` in the `handoffs/oracle-and-engine` CI job | new CI job |
 | libduckdb 1.5.6 and 2.0.1 compile from one shim | `AGENTS.md`, `ci.yml` native matrix | `native/*` matrix job | existing CI |
@@ -172,3 +173,8 @@ their generator; prefer a repository script over `external:<tool>` so CI can re-
 | `handoffs/oracle-and-engine` (in `ci.yml`) | **new** | every handoff pair through the pinned 2.0.1 oracle and through the engine |
 | `src/engine/architecture_contract_wbtest.mbt` | **new tests** | the executable form of the architecture claims (chunk size, NULL semantics, streaming, determinism, typed storage) |
 | `src/engine/stream_wbtest.mbt` | **new test** | the pull-based stream must return the same rows as `execute` for DISTINCT |
+
+`scripts/lib/moon_pkg.mjs` holds the `moon.pkg` import parser shared by the rule checks, and
+`scripts/lib/moon_pkg.test.mjs` pins the cases the first version got wrong: `test-import` /
+`wbtest-import` blocks, `for "test"` markers, a brace on the next line, CRLF endings, and
+comments that merely name a forbidden spelling. The tests run in `agent-text/static-rules`.

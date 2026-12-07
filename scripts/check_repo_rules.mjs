@@ -9,6 +9,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
+import { parseImports, stripComments } from "./lib/moon_pkg.mjs";
 
 const root = process.cwd();
 const errors = [];
@@ -50,7 +51,7 @@ function walk(full) {
 function tokenHits(files, token) {
   const hits = [];
   for (const file of files) {
-    const text = readFileSync(file, "utf8");
+    const text = stripComments(readFileSync(file, "utf8"));
     if (text.indexOf(token) < 0) continue;
     const lines = text.split("\n");
     for (let i = 0; i < lines.length; i += 1) {
@@ -60,65 +61,6 @@ function tokenHits(files, token) {
     }
   }
   return hits;
-}
-
-function importKeyword(trimmed) {
-  for (const keyword of ["test-import", "import"]) {
-    if (!trimmed.startsWith(keyword)) continue;
-    const next = trimmed.charAt(keyword.length);
-    if (next === "" || next === " " || next === "\t" || next === "{") return keyword;
-  }
-  return null;
-}
-
-function collectQuoted(line, lineNumber, out) {
-  let index = 0;
-  for (;;) {
-    const open = line.indexOf(String.fromCharCode(34), index);
-    if (open < 0) return;
-    const close = line.indexOf(String.fromCharCode(34), open + 1);
-    if (close < 0) return;
-    out.push({ path: line.slice(open + 1, close), line: lineNumber });
-    index = close + 1;
-  }
-}
-
-function countBraces(line) {
-  let depth = 0;
-  for (const character of line) {
-    if (character === "{") depth += 1;
-    else if (character === "}") depth -= 1;
-  }
-  return depth;
-}
-
-// MoonBit package files declare dependencies in import blocks. The engine may depend on the
-// standard library only: the engine-isolation CI job fixes the direction f4ah6o/duckdb -> engine, so an
-// import back (or of a platform binding) would create a cycle or drag libduckdb in.
-function parseImports(text) {
-  const imports = [];
-  const lines = text.split("\n");
-  let inBlock = false;
-  let depth = 0;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i].split("//")[0];
-    if (!inBlock) {
-      const keyword = importKeyword(line.trimStart());
-      if (keyword === null) continue;
-      const rest = line.trimStart().slice(keyword.length);
-      collectQuoted(rest, i + 1, imports);
-      depth += countBraces(rest);
-      if (depth > 0) inBlock = true;
-      continue;
-    }
-    collectQuoted(line, i + 1, imports);
-    depth += countBraces(line);
-    if (depth <= 0) {
-      inBlock = false;
-      depth = 0;
-    }
-  }
-  return imports;
 }
 
 const srcFiles = walk(join(root, "src"));
@@ -138,7 +80,17 @@ if (apiHits.length > 0) {
 // 2. Deprecated declarations stay in one place per package. The rule is about location, which
 //    is checkable; whether a declaration should be deprecated is review judgement.
 const mbtFiles = srcFiles.filter((file) => file.endsWith(".mbt"));
-const deprecatedHits = tokenHits(mbtFiles, "#deprecated");
+// An attribute is a line that starts with `#deprecated`; a comment or string that mentions the
+// spelling is not a declaration and must not fail the gate.
+const deprecatedHits = [];
+for (const file of mbtFiles) {
+  const lines = stripComments(readFileSync(file, "utf8")).split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    if (/^\s*#deprecated\b/.test(lines[i])) {
+      deprecatedHits.push({ file: relOf(file), line: i + 1, text: lines[i].trim() });
+    }
+  }
+}
 const misplaced = deprecatedHits.filter((hit) => basename(hit.file) !== "deprecated.mbt");
 if (misplaced.length > 0) {
   for (const hit of misplaced) {
@@ -153,26 +105,34 @@ if (misplaced.length > 0) {
   pass("#deprecated: " + detail + ".");
 }
 
-// 3. The engine package imports moonbitlang/core only.
-const enginePkg = join(root, "src/engine/moon.pkg");
-if (!existsSync(enginePkg)) {
-  fail("src/engine/moon.pkg is missing; the engine package must exist and declare its imports.");
+// 3. Every engine package imports moonbitlang/core only.
+const enginePkgs = walk(join(root, "src/engine")).filter((file) => basename(file) === "moon.pkg");
+if (enginePkgs.length === 0) {
+  fail("src/engine/*/moon.pkg is missing; the engine packages must declare their imports.");
 } else {
-  const imports = parseImports(readFileSync(enginePkg, "utf8"));
-  if (imports.length === 0) {
-    fail("src/engine/moon.pkg: parsed no imports; the parser or the file shape changed." +
-      " Imports must stay visible to this check, or the dependency-direction rule cannot be gated.");
+  let totalImports = 0;
+  let violations = 0;
+  for (const enginePkg of enginePkgs) {
+    const imports = parseImports(readFileSync(enginePkg, "utf8"));
+    if (imports.length === 0) {
+      fail(relOf(enginePkg) + ": parsed no imports; the parser or the file shape changed." +
+        " Imports must stay visible to this check, or the dependency-direction rule cannot be gated.");
+      violations += 1;
+      continue;
+    }
+    totalImports += imports.length;
+    for (const entry of imports) {
+      if (entry.path === "moonbitlang/core" || entry.path.startsWith("moonbitlang/core/")) continue;
+      violations += 1;
+      fail(relOf(enginePkg) + ":" + entry.line + " imports " + JSON.stringify(entry.path) +
+        ". The engine may import only moonbitlang/core: the dependency direction is" +
+        " f4ah6o/duckdb -> f4ah6o/duckdb/engine, and a platform or DuckDB import would drag" +
+        " libduckdb into a package that must build without it (see the engine-isolation job).");
+    }
   }
-  const bad = imports.filter((entry) => entry.path !== "moonbitlang/core" && !entry.path.startsWith("moonbitlang/core/"));
-  for (const entry of bad) {
-    fail("src/engine/moon.pkg:" + entry.line + " imports " + JSON.stringify(entry.path) +
-      ". The engine may import only moonbitlang/core: the dependency direction is" +
-      " f4ah6o/duckdb -> f4ah6o/duckdb/engine, and a platform or DuckDB import would drag" +
-      " libduckdb into a package that must build without it (see the engine-isolation job and the" +
-      " engine-isolation CI job).");
-  }
-  if (bad.length === 0 && imports.length > 0) {
-    pass("engine imports: src/engine/moon.pkg imports only moonbitlang/core (" + imports.length + " imports)");
+  if (violations === 0) {
+    pass("engine imports: " + enginePkgs.length + " engine package(s) import only moonbitlang/core (" +
+      totalImports + " imports)");
   }
 }
 
@@ -240,6 +200,40 @@ if (!existsSync(handoffsRoot)) {
   pass("fixed handoffs: " + (fixedSqls.length - missingStatus) + " of " + fixedSqls.length + " carry -- Status: fixed");
   pass("handoffs: " + paired + " of " + sqls.length + " .sql files have their .expected pair" +
     " (" + fixedSqls.length + " fixed, " + (sqls.length - fixedSqls.length) + " open)");
+}
+
+// 5. Every file named in src/moon.pkg's targets block exists.
+// A stale entry names a file nobody has: it gates nothing, and it is exactly the kind of dead
+// configuration that survived four deleted PBT files before this check existed.
+const srcPkgPath = join(root, "src/moon.pkg");
+if (!existsSync(srcPkgPath)) {
+  fail("src/moon.pkg is missing; the binding package must declare its per-target files.");
+} else {
+  const lines = readFileSync(srcPkgPath, "utf8").split("\n");
+  let inTargets = false;
+  let checked = 0;
+  const missingTargets = [];
+  for (const line of lines) {
+    if (!inTargets && /^\s*targets:\s*\{/.test(line)) {
+      inTargets = true;
+      continue;
+    }
+    if (!inTargets) continue;
+    const match = line.match(/"([^"]+\.mbt)"/);
+    if (match) {
+      checked += 1;
+      if (!existsSync(join(root, "src", match[1]))) missingTargets.push(match[1]);
+    }
+    if (/^\s*\},?\s*$/.test(line)) inTargets = false;
+  }
+  for (const file of missingTargets) {
+    fail("src/moon.pkg targets: \"" + file + "\" does not exist. A stale target entry gates nothing; delete it.");
+  }
+  if (checked === 0) {
+    fail("src/moon.pkg: parsed no targets entries; the parser or the file shape changed.");
+  } else if (missingTargets.length === 0) {
+    pass("moon.pkg targets: all " + checked + " entries name existing files");
+  }
 }
 
 for (const message of passes) console.log("ok " + message);
