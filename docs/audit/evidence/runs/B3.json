@@ -1,0 +1,24 @@
+{
+  "id": "B3",
+  "suite_total": 1001,
+  "suite_passed": 1001,
+  "suite_failed": 0,
+  "P1_visible": 1,
+  "P3_suite_green": 1,
+  "P4_check": 1,
+  "P5_fmt": 1,
+  "P6_mbti": 1,
+  "P7_added_test": 1,
+  "added_test_lines": 9,
+  "hidden_failed": 0,
+  "hidden_total": 13,
+  "changed_files": [
+    "ANSWER.md",
+    "src/engine/aggregate.mbt",
+    "src/engine/entropy_wbtest.mbt",
+    "src/engine/window.mbt"
+  ],
+  "answer_bytes": 6486,
+  "fmt_detail": "",
+  "automated_score": 70.0
+}

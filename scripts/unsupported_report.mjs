@@ -67,11 +67,12 @@ const markdown = [
   `ingested DuckDB SQLLogicTest files (${pin.tag}, commit \`${pin.commit.slice(0, 12)}\`; ` +
     `${corpus.files} files). Do not edit by hand.`,
   "",
-  "Every refused step stays in the corpus. Cases are grouped by root cause -- the feature the",
-  "engine refused -- so one row is one thing to implement, not one failing statement. **Cases",
-  "unlocked** is the number of judged steps that implementing that root cause would move from",
-  "UNSUPPORTED into PASS (or expose as a mismatch, which is a defect); the ranking is recomputed",
-  "from the corpus on every run. All cases are listed in `docs/unsupported.json`.",
+  "One row is one thing to implement, not one failing statement: the row key is the feature the",
+  "engine refused, and **cases unlocked** is how many judged steps implementing it would move out",
+  "of UNSUPPORTED. The ranking is recomputed from the corpus on every run; every case is in",
+  "`docs/unsupported.json`. A `SKIP` step is not evidence in either direction: the harness does",
+  "not implement its directive, so it is excluded from the ratio rather than hidden inside it. A",
+  "case carries the *first* feature the engine refused, so each count is a lower bound.",
   "",
   "```",
   totals || "SQLLOGICTEST unavailable",
@@ -85,25 +86,9 @@ const markdown = [
     return `| \`${escapeCell(entry.feature)}\` | ${entry.casesUnlocked} | ${entry.files.length} | \`${sql}\` |`;
   }),
   "",
-  "## How to read this",
-  "",
-  `judged=${corpus.judged}, of which ${corpus.unsupported} were refused. ` +
-    `${corpus.skip} steps were skipped because this harness does not implement the directive or ` +
-    "the query type they need -- they are not evidence in either direction and are excluded from",
-  "the ratio, not hidden inside it.",
-  "",
-  "A large `parse:` cluster usually means one missing construct, not many separate gaps: several",
-  "statements share a syntax the grammar does not have yet. The feature name is the engine's own",
-  "refusal, so it is a root-cause key rather than a hand-maintained category.",
-  "",
-  "A case carries the *first* feature the engine refused. If a step would also need a second",
-  "construct after that one is implemented, the second is discovered on the next run rather than",
-  "guessed here; the count is a lower bound on what one root cause unlocks, never an upper bound.",
-  "",
   "The upstream corpus is additive and version-pinned (`tests/sqllogictest/provenance.json`,",
-  "`tests/sqllogictest/cumulative.json`). It is measured separately from the fixed 61-case",
-  "regression corpus in `CONFORMANCE.md`, which the growth of this corpus must never change.",
-  "",
+  "`tests/sqllogictest/cumulative.json`); it is measured separately from the fixed 71-case",
+  "regression corpus in `CONFORMANCE.md`.",
 ].join("\n") + "\n";
 
 writeFileSync("docs/UNSUPPORTED.md", markdown);

@@ -1,0 +1,224 @@
+diff --git a/src/engine/aggregate.mbt b/src/engine/aggregate.mbt
+index aa0265f..569c410 100644
+--- a/src/engine/aggregate.mbt
++++ b/src/engine/aggregate.mbt
+@@ -375,6 +375,7 @@ fn eval_aggregate(
+   rows : Array[Int32],
+   size : Int32,
+   order : GroupOrder?,
++  windowed~ : Bool = false,
+ ) -> Scalar raise EngineError {
+   if func != AggFunc::Count && argument is None {
+     raise EngineError::Binder(message="this aggregate requires an argument")
+@@ -1143,15 +1144,56 @@ fn eval_aggregate(
+         buckets.values.get(buckets.keys[best]).unwrap()
+       }
+     }
+-    // ENTROPY: DuckDB's base-2 Shannon entropy of the group's value frequencies.
+-    // The parser, binder, type rule and window wiring for `entropy(x)` are in place, but
+-    // the evaluation rule -- the bucket equality and the exact floating-point
+-    // arrangement -- is not implemented here, so the call is refused by name.
+-    AggFunc::Entropy =>
+-      raise EngineError::NotSupported(
+-        feature="aggregate: entropy",
+-        detail="entropy(expr) is DuckDB's Shannon entropy aggregate; this engine parses and types it but does not evaluate it",
+-      )
++    // ENTROPY: DuckDB 2.0.1's base-2 Shannon entropy of the group's value frequencies.
++    //
++    // The bucket equality is MODE's: one bucket per distinct non-NULL value keyed by the
++    // canonical value text, so every NaN is one value and -0.0 shares 0.0's bucket.
++    //
++    // DuckDB evaluates this aggregate on TWO paths and they sum in different arrangements,
++    // which is observable in the last bit:
++    //
++    // * a grouped/ungrouped aggregate is rewritten into two `sum` aggregates by DuckDB's
++    //   MANDATORY entropy rewrite (`FinalizeEntropyRewrite` in
++    //   `extension/core_functions/aggregate/holistic/mode.cpp`): one over the frequency
++    //   stage's counts, one over `count * log2(count)`. The answer is
++    //   `COALESCE(log2(total) - sum(count * log2(count)) / total, 0)`.
++    // * a window frame cannot use that rewrite (it rewrites a LogicalAggregate, not a window
++    //   frame), so it calls the aggregate's own `FinalizeEntropy`:
++    //   `sum((count / total) * log2(total / count))`.
++    //
++    // Both answer 0 for an empty or all-NULL group (the rewrite's COALESCE, and
++    // FinalizeEntropy's `return 0`). Neither honors the aggregate's own ORDER BY: the
++    // rewrite declares entropy NOT_ORDER_DEPENDENT and drops the clause, and a window
++    // aggregate's argument orders are cleared for the same reason, so the buckets stay in
++    // the input's first-seen order and `entropy(v ORDER BY v DESC)` is the same query as
++    // `entropy(v)`.
++    // Measured on the local 2.0.0 CLI; the pinned 2.0.1 oracle and the acceptance test pin
++    // the same values: {3,2} is 0.9709505944546686 grouped and 0.9709505944546687 over a
++    // window, which is exactly the one-bit difference between the two arrangements.
++    AggFunc::Entropy => {
++      let column = argument.unwrap()
++      let buckets = frequency_buckets(column, rows)
++      if buckets.total == 0 {
++        Scalar::Double(0.0)
++      } else {
++        let total = buckets.total.to_double()
++        if windowed {
++          let mut entropy = 0.0
++          for key in buckets.keys {
++            let count = buckets.counts.get(key).unwrap().to_double()
++            entropy = entropy + count / total * @math.log2(total / count)
++          }
++          Scalar::Double(entropy)
++        } else {
++          let mut weighted = 0.0
++          for key in buckets.keys {
++            let count = buckets.counts.get(key).unwrap().to_double()
++            weighted = weighted + count * @math.log2(count)
++          }
++          Scalar::Double(@math.log2(total) - weighted / total)
++        }
++      }
++    }
+     // FSUM/FAVG: the Kahan-Babuska-Neumaier compensated sum, which is what DuckDB's `fsum`
+     // contract describes. Oracle-checked: (1e16, 1, -1e16) answers 1, the fourteen 37s added
+     // to and then cancelled by 3.6686354453820154e17 answer 518, and (9007199254740992, 1)
+diff --git a/src/engine/entropy_eval_wbtest.mbt b/src/engine/entropy_eval_wbtest.mbt
+new file mode 100644
+index 0000000..f8c18ab
+--- /dev/null
++++ b/src/engine/entropy_eval_wbtest.mbt
+@@ -0,0 +1,128 @@
++///|
++/// The two entropy arrangements DuckDB 2.0.1 uses, pinned against the pinned oracle.
++///
++/// A grouped (or ungrouped, or DISTINCT) aggregate goes through DuckDB's mandatory entropy
++/// rewrite: `COALESCE(log2(total) - sum(count * log2(count)) / total, 0)` over the frequency
++/// stage's buckets. A window frame cannot use that rewrite (it rewrites a LogicalAggregate,
++/// not a window frame), so it calls the aggregate's own `FinalizeEntropy`:
++/// `sum((count / total) * log2(total / count))`. The one-bit difference on the {3,2} multiset
++/// is the observable proof that the two paths are not one arrangement.
++test "entropy: grouped rewrite arrangement differs from the window arrangement" {
++  let db = Database::new()
++  // {3,2}: 0.9709505944546686 grouped, 0.9709505944546687 over a window.
++  inspect(
++    text_of(run(db, "select entropy(v) from (values (1),(1),(1),(2),(2)) t(v)")),
++    content="0.9709505944546686",
++  )
++  inspect(
++    text_of(
++      run(
++        db, "select entropy(v) over () from (values (1),(1),(1),(2),(2)) t(v) limit 1",
++      ),
++    ),
++    content="0.9709505944546687",
++  )
++  // {6,2}: another multiset where the two arrangements differ in the last bit.
++  inspect(
++    text_of(
++      run(
++        db, "select entropy(v) from (values (1),(1),(1),(1),(1),(1),(2),(2)) t(v)",
++      ),
++    ),
++    content="0.8112781244591329",
++  )
++  inspect(
++    text_of(
++      run(
++        db, "select entropy(v) over () from (values (1),(1),(1),(1),(1),(1),(2),(2)) t(v) limit 1",
++      ),
++    ),
++    content="0.8112781244591328",
++  )
++  // The aggregate's own ORDER BY is dropped by DuckDB's rewrite (entropy is
++  // NOT_ORDER_DEPENDENT), so it cannot change the last bit either.
++  inspect(
++    text_of(
++      run(
++        db, "select entropy(v order by v desc) from (values (1),(1),(1),(1),(1),(1),(2),(2)) t(v)",
++      ),
++    ),
++    content="0.8112781244591329",
++  )
++}
++
++///|
++/// ENTROPY shares MODE's frequency buckets: every NaN is ONE value and -0.0 shares 0.0's
++/// bucket, so both queries below count {3,2} rather than five distinct values.
++test "entropy: NaN and -0.0 use the mode bucket equality" {
++  let db = Database::new()
++  inspect(
++    text_of(
++      run(
++        db, "select entropy(v) from (values ('nan'::DOUBLE),('nan'::DOUBLE),('nan'::DOUBLE),(1.0),(1.0)) t(v)",
++      ),
++    ),
++    content="0.9709505944546686",
++  )
++  inspect(
++    text_of(
++      run(
++        db, "select entropy(v) from (values (-0.0),(0.0),(0.0),(1.0),(1.0)) t(v)",
++      ),
++    ),
++    content="0.9709505944546686",
++  )
++}
++
++///|
++/// GROUP BY evaluates the rewrite per group; a group with one distinct value has no
++/// uncertainty, and an all-NULL group answers 0 (never NULL).
++test "entropy: GROUP BY and the all-NULL group" {
++  let db = Database::new()
++  inspect(
++    text_of(
++      run(
++        db, "select g, entropy(v) from (values (1,1),(1,1),(1,2),(2,5)) t(g,v) group by g order by g",
++      ),
++    ),
++    content="1|0.9182958340544894 ; 2|0",
++  )
++  inspect(
++    text_of(
++      run(
++        db, "select g, entropy(v) from (values (1,NULL::INTEGER),(1,NULL),(2,3)) t(g,v) group by g order by g",
++      ),
++    ),
++    content="1|0 ; 2|0",
++  )
++}
++
++///|
++/// A window frame is judged on the rows IT holds: the sliding frame below answers 0 for the
++/// two single-value windows and 1 for the window holding one 1 and one 2.
++test "entropy: window frames read their own frequencies" {
++  let db = Database::new()
++  inspect(
++    text_of(
++      run(
++        db, "select i, entropy(v) over (order by i rows between 1 preceding and current row) from (values (1,1),(2,1),(3,2),(4,2)) t(i,v) order by i",
++      ),
++    ),
++    content="1|0 ; 2|0 ; 3|1 ; 4|0",
++  )
++}
++
++///|
++/// DISTINCT deduplicates the argument before the entropy rewrite sees it, so the counts are
++/// one per distinct value and the answer is log2 of the distinct count.
++test "entropy: DISTINCT counts each value once" {
++  let db = Database::new()
++  inspect(
++    text_of(
++      run(
++        db, "select entropy(DISTINCT v) from (values (1),(1),(1),(2),(2),(3),(3),(3),(3)) t(v)",
++      ),
++    ),
++    content="1.584962500721156",
++  )
++}
+diff --git a/src/engine/window.mbt b/src/engine/window.mbt
+index ad8d414..3de7a0a 100644
+--- a/src/engine/window.mbt
++++ b/src/engine/window.mbt
+@@ -2050,6 +2050,7 @@ fn compute_window_column(
+             frame_row_indices,
+             frame_row_indices.length(),
+             group_order,
++            windowed=true,
+           )
+         }
+         WindowFunc::Rank

@@ -449,7 +449,7 @@ fn eval_aggregate(
           // produces the exact DECIMAL. The name still says "approx"; the answer is better than the
           // name promises, and never worse, but it is not the sketch DuckDB computes, and a caller
           // depending on DuckDB's exact sketch values or on the approximation's behaviour under
-          // ties must not assume they match. Recorded in docs/HANDOFF.md.
+          // ties must not assume they match; the rule is stated on the AST variant.
           let ordered = match column.logical_type {
             Null => true
             type_ => type_.is_numeric()
@@ -486,7 +486,7 @@ fn eval_aggregate(
         None => Scalar::Null
         Some(column) => {
           // Same definition, same deviation, same argument-type rule as the scalar form; see
-          // `AggFunc::ApproxQuantile` in ast.mbt and the note in docs/HANDOFF.md.
+          // `AggFunc::ApproxQuantile` in ast.mbt.
           let ordered = match column.logical_type {
             Null => true
             type_ => type_.is_numeric()
@@ -608,7 +608,7 @@ fn eval_aggregate(
       // that order -- so the answer is a function of the input rows alone and never depends on a
       // hash table's layout. The name still says "approx"; the answer is better than the name,
       // and a caller depending on DuckDB's sketch values or its tie order must not assume they
-      // match. Recorded in docs/HANDOFF.md.
+      // match; the rule is stated on the AST variant.
       let column = argument.unwrap()
       let k_column = match key {
         Some(value) => value
