@@ -249,6 +249,44 @@ jobs:
         # snapshot lane drifts from the manifest that describes it.
         run: node scripts/check_oracle_pins.mjs
 
+  handoffs:
+    # docs/handoffs/README.md described a checker nobody ran. Each pair is re-run through the
+    # pinned 2.0.1 oracle and through this engine, so a stale expectation, or a regression in a
+    # pair already moved to fixed/, is a red build. Open pairs are the backlog: they print OPEN
+    # and do not fail.
+    name: handoffs/oracle-and-engine
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup MoonBit
+        run: |
+          version="$(awk '$1 == "moonbit" { print $2 }' .tool-versions)"
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | MOONBIT_INSTALL_VERSION="$version" bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install libduckdb 2.0.1
+        run: sudo scripts/install_libduckdb.sh 2.0.1 /usr/local
+
+      - name: Update Moon registry
+        run: moon update
+
+      - name: Check every handoff pair against the oracle and the engine
+        run: node scripts/check_handoffs.mjs
+
   targets:
     # wasm-gc and wasm previously had no job at all, so `moon test` reported zero tests
     # there and the repository looked greener than it was. This job runs them and fails
@@ -394,3 +432,48 @@ jobs:
         run: |
           node scripts/slt_expectations.mjs --render
           git diff --exit-code src/differential/slt_expectations_wbtest.mbt
+
+      - name: Regenerate the unsupported backlog
+        run: node scripts/unsupported_report.mjs
+
+      - name: Fail when a generated document drifted
+        # CONFORMANCE.md, SUITE-STATUS.md, docs/UNSUPPORTED.md and docs/unsupported.json are
+        # all rendered from the same corpus run above, so a hand edit or a stale copy is a red
+        # build. They are artifacts, not instructions: nothing here is maintained by hand.
+        run: |
+          git diff --exit-code CONFORMANCE.md SUITE-STATUS.md docs/UNSUPPORTED.md docs/unsupported.json
+
+  quality:
+    # Rules that used to live only in prose are executable here: formatting (scoped around the
+    # generated SQLLogicTest corpus, which `moon fmt` would rewrite), the public `.mbti`
+    # interface, and committed test snapshots. See docs/audit/ENFORCEMENT.md.
+    name: quality/format-interface
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup MoonBit
+        run: |
+          version="$(awk '$1 == "moonbit" { print $2 }' .tool-versions)"
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | MOONBIT_INSTALL_VERSION="$version" bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Update Moon registry
+        run: moon update
+
+      - name: Check formatting
+        # src/differential is excluded because it holds the generated SQLLogicTest corpus
+        # (1.3 MB, machine-rendered), which the formatter would rewrite. Every other package
+        # is formatted, including the engine and the bindings.
+        run: moon fmt --check src src/engine src/quack src/pbt src/cmd
+
+      - name: Fail when the generated interface is stale
+        run: |
+          moon info
+          git diff --exit-code -- '*.mbti'
+
+      - name: Fail when a test snapshot update was not committed
+        run: |
+          moon test --target js --update
+          git diff --exit-code

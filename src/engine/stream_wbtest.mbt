@@ -173,3 +173,34 @@ test "stream: reports the cells it holds at once" {
     ),
   )
 }
+
+///|
+/// DISTINCT is a blocking operator: it must be computed once and emitted in chunks. The old
+/// pull path neither streamed nor refused it -- it silently answered the SOURCE rows, so
+/// `stream` and `execute` disagreed on the same statement.
+test "stream: DISTINCT is computed, not silently dropped" {
+  let db = Database::new()
+  ignore(db.execute("create table d (v integer)"))
+  ignore(db.execute("insert into d values (1), (1), (2), (NULL), (NULL)"))
+  let executed = match db.execute("select distinct v from d") {
+    Ok(output) => text_of(output)
+    Err(error) => fail("execute failed: " + error.message())
+  }
+  let stream = match db.stream("select distinct v from d") {
+    Ok(value) => value
+    Err(error) => fail("stream refused: " + error.message())
+  }
+  let rows : Array[String] = []
+  while true {
+    match stream.next_chunk() {
+      Some(chunk) =>
+        for r = 0; r < chunk.row_count; r = r + 1 {
+          rows.push(chunk.value_at(r, 0).to_canonical_string())
+        }
+      None => break
+    }
+  }
+  // Five source rows, three distinct values: the stream must not return the source rows.
+  inspect(rows.length(), content="3")
+  inspect(rows.join(" ; ") == executed, content="true")
+}

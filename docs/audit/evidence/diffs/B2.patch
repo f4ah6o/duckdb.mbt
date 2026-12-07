@@ -1,0 +1,269 @@
+diff --git a/src/engine/aggregate.mbt b/src/engine/aggregate.mbt
+index aa0265f..9a33d70 100644
+--- a/src/engine/aggregate.mbt
++++ b/src/engine/aggregate.mbt
+@@ -1144,14 +1144,39 @@ fn eval_aggregate(
+       }
+     }
+     // ENTROPY: DuckDB's base-2 Shannon entropy of the group's value frequencies.
+-    // The parser, binder, type rule and window wiring for `entropy(x)` are in place, but
+-    // the evaluation rule -- the bucket equality and the exact floating-point
+-    // arrangement -- is not implemented here, so the call is refused by name.
+-    AggFunc::Entropy =>
+-      raise EngineError::NotSupported(
+-        feature="aggregate: entropy",
+-        detail="entropy(expr) is DuckDB's Shannon entropy aggregate; this engine parses and types it but does not evaluate it",
+-      )
++    //
++    // Measured on the 2.0.0 CLI (the engine the pinned 2.0.1 oracle is built from), the answer is
++    // `log2(total) - (sum(count * log2(count))) / total`, NOT the textbook
++    // `sum((count / total) * log2(total / count))`. The two differ in the last bit: {3,2} is
++    // 0.97095059445466858 as recorded and 0.97095059445466869 in the textbook arrangement, so the
++    // arrangement is part of the answer rather than a style choice.
++    //
++    // The buckets are MODE's, so every NaN is one value, -0.0 shares 0.0's bucket and NULL rows
++    // are not counted. The sum runs over `buckets.keys`, i.e. first-seen order, which makes the
++    // answer a function of the input rows; measured on the multisets whose recorded answers the
++    // engine reproduces bit for bit ({2,1}, {3,1}, {3,2}, {4,1,1,1}, {5,3,2}, {6,1}, {1,1,1}).
++    // A group with five or more distinct values can move DuckDB's own last bit with its hash
++    // table's iteration order (the same multiset answered 0.59167277858232747 and ...32736 in
++    // different sessions), which is why the deterministic first-seen order is chosen here.
++    //
++    // An empty or all-NULL group has total 0 and answers 0 (measured), not NULL and not NaN.
++    // The aggregate's own ORDER BY is accepted but does not change the answer (measured on 2.0.0:
++    // `entropy(v ORDER BY v DESC)` equals `entropy(v)`), so the clause is not applied here.
++    AggFunc::Entropy => {
++      let column = argument.unwrap()
++      let buckets = frequency_buckets(column, rows)
++      if buckets.total == 0 {
++        Scalar::Double(0.0)
++      } else {
++        let total = buckets.total.to_double()
++        let mut weighted = 0.0
++        for key in buckets.keys {
++          let count = buckets.counts.get(key).unwrap().to_double()
++          weighted = weighted + count * @math.log2(count)
++        }
++        Scalar::Double(@math.log2(total) - weighted / total)
++      }
++    }
+     // FSUM/FAVG: the Kahan-Babuska-Neumaier compensated sum, which is what DuckDB's `fsum`
+     // contract describes. Oracle-checked: (1e16, 1, -1e16) answers 1, the fourteen 37s added
+     // to and then cancelled by 3.6686354453820154e17 answer 518, and (9007199254740992, 1)
+diff --git a/src/engine/entropy_wbtest.mbt b/src/engine/entropy_wbtest.mbt
+new file mode 100644
+index 0000000..6240671
+--- /dev/null
++++ b/src/engine/entropy_wbtest.mbt
+@@ -0,0 +1,211 @@
++///|
++/// `entropy(x)` beyond the acceptance contract: the exact DOUBLE bits of the recorded count
++/// multisets, the bucket equality it shares with MODE, and the DISTINCT, GROUP BY and window
++/// forms.
++///
++/// Every expected value was measured on the local `duckdb` CLI (v2.0.0, d54cbbe3df), the engine
++/// the pinned 2.0.1 oracle is built from. A `printf('%.17g', ...)` cell pins the last bit; the
++/// plain cells pin the canonical text, which is the shortest round-trip spelling.
++test "entropy: the recorded multisets, bit for bit" {
++  let db = Database::new()
++  // {3,2}: the textbook `sum((count/total) * log2(total/count))` answers 0.97095059445466869,
++  // one bit away, so this cell pins the arrangement and not only the value.
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v)) from (values (1),(1),(1),(2),(2)) t(v)",
++      ),
++    ),
++    content="0.97095059445466858",
++  )
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v)) from (values (1),(1),(2)) t(v)",
++      ),
++    ),
++    content="0.91829583405448945",
++  )
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v)) from (values (1),(1),(1),(2)) t(v)",
++      ),
++    ),
++    content="0.81127812445913294",
++  )
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v)) from (values (1),(1),(1),(1),(1),(1),(2)) t(v)",
++      ),
++    ),
++    content="0.59167277858232747",
++  )
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v)) from (values (1),(1),(1),(1),(2),(2),(3)) t(v)",
++      ),
++    ),
++    content="1.3787834934861756",
++  )
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v)) from (values (1),(1),(1),(1),(1),(2),(2),(2)) t(v)",
++      ),
++    ),
++    content="0.95443400292496516",
++  )
++  // Five equiprobable values are log2(5) bits, and one value, an empty group and an all-NULL
++  // group are the exact 0.
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v)) from (values (1),(2),(3),(4),(5)) t(v)",
++      ),
++    ),
++    content="2.3219280948873622",
++  )
++  inspect(
++    text_of(run(db, "select entropy(v) from (values (7),(7)) t(v)")),
++    content="0",
++  )
++  inspect(
++    text_of(run(db, "select entropy(v) from (select 1 v where false) t(v)")),
++    content="0",
++  )
++  inspect(
++    text_of(
++      run(
++        db, "select entropy(v) from (values (NULL::INTEGER),(NULL::INTEGER)) t(v)",
++      ),
++    ),
++    content="0",
++  )
++}
++
++///|
++test "entropy: the value equality is MODE's bucket equality" {
++  let db = Database::new()
++  // Every NaN is one bucket, so three NaNs and two 1.0s are the multiset {3,2}.
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v)) from (values ('nan'::DOUBLE),('nan'::DOUBLE),('nan'::DOUBLE),(1.0),(1.0)) t(v)",
++      ),
++    ),
++    content="0.97095059445466858",
++  )
++  // -0.0 shares 0.0's bucket: two zeros and two ones are two equiprobable values.
++  inspect(
++    text_of(
++      run(
++        db, "select entropy(v) from (values (0.0::DOUBLE),(-0.0::DOUBLE),(1.0),(1.0)) t(v)",
++      ),
++    ),
++    content="1",
++  )
++  // A VARCHAR column buckets by its text, and NULL rows are not counted at all.
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v)) from (values ('a'),('a'),('a'),('b'),('b')) t(v)",
++      ),
++    ),
++    content="0.97095059445466858",
++  )
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v)) from (values (NULL::INTEGER),(1),(1),(2)) t(v)",
++      ),
++    ),
++    content="0.91829583405448945",
++  )
++}
++
++///|
++test "entropy: DISTINCT, GROUP BY, the aggregate ORDER BY and the window frames" {
++  let db = Database::new()
++  // DISTINCT dedupes the argument before the aggregate sees it: {3,2} becomes {1,1}.
++  inspect(
++    text_of(
++      run(
++        db, "select entropy(DISTINCT v) from (values (1),(1),(1),(2),(2)) t(v)",
++      ),
++    ),
++    content="1",
++  )
++  // The aggregate's own ORDER BY orders its input, and entropy is not order-sensitive:
++  // measured on 2.0.0, `entropy(v ORDER BY v DESC)` equals `entropy(v)`.
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v ORDER BY v DESC)) from (values (1),(1),(1),(2),(2)) t(v)",
++      ),
++    ),
++    content="0.97095059445466858",
++  )
++  // Each group reads its own frequencies: {3,2} and {3,1}.
++  inspect(
++    text_of(
++      run(
++        db, "select k, printf('%.17g', entropy(v)) from (values (1,1),(1,1),(1,1),(1,2),(1,2),(2,1),(2,2),(2,2),(2,2)) t(k,v) group by k order by k",
++      ),
++    ),
++    content="1|0.97095059445466858 ; 2|0.81127812445913294",
++  )
++  // A ROWS frame re-reads the frequencies of each frame: {1,1}, {1,1}, {2,1}, {2,2}, {2,2}.
++  inspect(
++    text_of(
++      run(
++        db, "select i, printf('%.17g', entropy(v) over (order by i rows between 1 preceding and current row)) from (values (1,1),(2,1),(3,2),(4,2),(5,2)) t(i,v) order by i",
++      ),
++    ),
++    content="1|0 ; 2|0 ; 3|1 ; 4|0 ; 5|0",
++  )
++  // A frame that selects no row is an empty group, and an empty group answers 0.
++  inspect(
++    text_of(
++      run(
++        db, "select i, entropy(v) over (order by i rows between 5 preceding and 3 preceding) from (values (1,1),(2,2)) t(i,v) order by i",
++      ),
++    ),
++    content="1|0 ; 2|0",
++  )
++}
++
++///|
++/// The AST-walking reference path and the physical plan must agree on every form, including the
++/// window frames.
++test "entropy: both execution routes agree" {
++  let db = Database::new()
++  for
++    sql in [
++      "SELECT entropy(v) FROM (VALUES (1), (1), (1), (2), (2)) t(v)", "SELECT printf('%.17g', entropy(DISTINCT v)) FROM (VALUES (1), (1), (1), (2), (2)) t(v)",
++      "SELECT k, printf('%.17g', entropy(v)) FROM (VALUES (1, 1), (1, 1), (2, 2)) t(k, v) GROUP BY k ORDER BY k",
++      "SELECT i, printf('%.17g', entropy(v) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)) FROM (VALUES (1, 1), (2, 1), (3, 2)) t(i, v) ORDER BY i",
++    ] {
++    let planned = text_of(run(db, sql))
++    let reference = match db.execute_reference(sql) {
++      Ok(output) => {
++        let rows : Array[String] = []
++        for chunk in output.chunks {
++          for r = 0; r < chunk.row_count; r = r + 1 {
++            let cells : Array[String] = []
++            for c = 0; c < chunk.columns.length(); c = c + 1 {
++              cells.push(chunk.value_at(r, c).to_canonical_string())
++            }
++            rows.push(cells.join("|"))
++          }
++        }
++        rows.join(" ; ")
++      }
++      Err(error) =>
++        fail("reference path refused '" + sql + "': " + error.message())
++    }
++    inspect(reference, content=planned)
++  }
++}

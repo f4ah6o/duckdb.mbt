@@ -715,7 +715,7 @@
     },
     {
       "name": "window_ties_in_order_by",
-      "note": "Ties in the window's ORDER BY. A ROWS frame counts rows, so the order WITHIN a tie decides the answer; this engine sorts stably (ties keep input order) and libduckdb 2.0.1 answers these rows the same way. SQL itself leaves the tie order unspecified, which is why the case is small and the rule is stated in docs/HANDOFF.md.",
+      "note": "Ties in the window's ORDER BY. A ROWS frame counts rows, so the order WITHIN a tie decides the answer; this engine sorts stably (ties keep input order) and libduckdb 2.0.1 answers these rows the same way. SQL itself leaves the tie order unspecified, which is why the case is small and the rule is stated on the AST variant.",
       "sql": "select i, k, sum(cast(k as double)) over (order by k rows between unbounded preceding and current row) as s, count(*) over (order by k rows between 1 preceding and 1 following) as c from (values (0, 1), (1, 1), (2, 2)) t(i, k) order by i",
       "setup": [],
       "policy": {
