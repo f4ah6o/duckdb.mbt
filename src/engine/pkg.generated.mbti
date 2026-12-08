@@ -165,6 +165,7 @@ pub suberror EngineError {
   NotSupported(feature~ : String, detail~ : String)
   Internal(message~ : String)
   Interrupted(message~ : String)
+  Transaction(message~ : String)
 }
 pub fn EngineError::category(Self) -> ErrorCategory
 pub fn EngineError::message(Self) -> String
@@ -386,6 +387,15 @@ pub(all) enum ColumnKind {
 }
 pub fn ColumnKind::row_count(Self) -> Int32
 
+pub struct Connection {
+  // private fields
+}
+pub fn Connection::close(Self) -> Unit
+pub fn Connection::execute(Self, String) -> Result[QueryOutput, EngineError]
+pub fn Connection::execute_cancellable(Self, String, CancelToken) -> Result[QueryOutput, EngineError]
+pub fn Connection::in_transaction(Self) -> Bool
+pub fn Connection::open_query(Self, String, cancel? : CancelToken?) -> Result[QueryStream, EngineError]
+
 pub(all) struct Database {
   tables : Array[Table]
   views : Array[View]
@@ -407,8 +417,15 @@ pub(all) struct Database {
   mut expanding_views : Array[String]
   mut enums : Array[EnumType]
   mut alias_types : Array[AliasType]
+  external_catalogs : Array[ExternalCatalog]
+  mut commit_version : Int64
+  mut default_conn : Connection?
 }
 pub fn Database::append_chunk(Self, String, Array[String], Chunk) -> Result[Int32, String]
+pub fn Database::attach_catalog(Self, ExternalCatalog) -> Result[Unit, EngineError]
+pub fn Database::attached_catalogs(Self) -> Array[String]
+pub fn Database::connect(Self) -> Connection
+pub fn Database::detach_catalog(Self, String) -> Result[Unit, EngineError]
 pub fn Database::discard_table_prefix(Self, String, Int32) -> Result[Unit, String]
 pub fn Database::execute(Self, String) -> Result[QueryOutput, EngineError]
 pub fn Database::execute_cancellable(Self, String, CancelToken) -> Result[QueryOutput, EngineError]
@@ -444,6 +461,7 @@ pub(all) enum ErrorCategory {
   NotSupported
   Internal
   Interrupted
+  Transaction
 }
 pub fn ErrorCategory::name(Self) -> String
 
@@ -473,6 +491,27 @@ pub(all) enum Expr {
   ArraySubquery(text~ : String)
 }
 
+pub(all) struct ExternalCatalog {
+  name : String
+  list_schemas : () -> Result[Array[String], EngineError]
+  list_tables : (String) -> Result[Array[ExternalTable], EngineError]
+  lookup_table : (String, String) -> Result[ExternalTable?, EngineError]
+  on_begin : (() -> Result[Unit, EngineError])?
+  on_commit : (() -> Result[Unit, EngineError])?
+  on_rollback : (() -> Result[Unit, EngineError])?
+  execute_ddl : ((String) -> Result[Unit, EngineError])?
+}
+
+pub(all) struct ExternalTable {
+  catalog : String
+  schema : String
+  name : String
+  columns : Array[String]
+  types : Array[LogicalType]
+  scan : (ScanPushdown) -> Result[Array[Chunk], EngineError]
+  insert : ((Array[Chunk]) -> Result[Int64, EngineError])?
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) enum FrameBound {
   UnboundedPreceding
@@ -483,7 +522,7 @@ pub(all) enum FrameBound {
 }
 
 pub(all) enum FromSource {
-  TableRef(name~ : String, as_name~ : String?)
+  TableRef(name~ : String, path~ : Array[String], as_name~ : String?)
   ValuesRef(rows~ : Array[Array[Expr]], as_name~ : String?, column_names~ : Array[String])
   RangeRef(start~ : Int64, step~ : Int64, count~ : Int32, value_type~ : LogicalType, as_name~ : String?, column_names~ : Array[String])
   GenerateSeriesRef(start~ : Int64, step~ : Int64, count~ : Int32, as_name~ : String?, column_names~ : Array[String])
@@ -669,6 +708,7 @@ pub(all) enum PlanSource {
   SourceTable(Table)
   SourceRelation(Relation)
   SourceRange(RangeSource)
+  SourceExternal(ExternalTable, ScanPushdown)
 }
 pub fn PlanSource::names(Self) -> Array[String]
 pub fn PlanSource::row_count(Self) -> Int32
@@ -677,6 +717,25 @@ pub fn PlanSource::types(Self) -> Array[LogicalType]
 pub(all) enum PreparedStatement {
   Stored(name~ : String, body~ : String, params~ : Array[ParameterSpan], arity~ : Int32, used~ : Array[Int32])
   Refused(name~ : String, feature~ : String, detail~ : String)
+}
+
+pub(all) enum PushdownFilter {
+  Compare(Int32, PushdownOp, Scalar)
+  IsNull(Int32)
+  IsNotNull(Int32)
+  InList(Int32, Array[Scalar])
+  And(Array[PushdownFilter])
+  Or(Array[PushdownFilter])
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum PushdownOp {
+  Eq
+  Neq
+  Lt
+  Lte
+  Gt
+  Gte
 }
 
 pub(all) struct QueryOutput {
@@ -748,6 +807,13 @@ pub fn Scalar::struct_values(Self) -> Array[Self]
 pub fn Scalar::to_canonical_string(Self) -> String
 pub fn Scalar::to_duckdb_string(Self) -> String
 
+pub(all) struct ScanPushdown {
+  projected_columns : Array[Int32]?
+  filters : Array[PushdownFilter]
+  limit : Int32?
+}
+pub fn ScanPushdown::empty() -> Self
+
 pub(all) struct Schema {
   names : Array[String]
   types : Array[LogicalType]
@@ -779,9 +845,11 @@ pub(all) struct SelectStmt {
 
 pub(all) struct Sequence {
   name : String
+  temp : Bool
   start : Int64
   mut last_value : Int64
   mut started : Bool
+  mut version : Int64
 }
 pub fn Sequence::current(Self) -> Int64 raise EngineError
 pub fn Sequence::next(Self) -> Int64 raise EngineError
@@ -820,17 +888,20 @@ pub(all) enum Statement {
   Select(SelectStmt)
   CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], generated~ : Array[(Int32, Expr)], constraints~ : Array[ColumnConstraint], if_not_exists~ : Bool, or_replace~ : Bool, temp~ : Bool)
   CreateTableAs(name~ : String, query~ : SelectStmt, or_replace~ : Bool, temp~ : Bool)
-  CreateView(name~ : String, columns~ : Array[String], query~ : SelectStmt, or_replace~ : Bool, if_not_exists~ : Bool, temp~ : Bool)
-  InsertSelect(table~ : String, columns~ : Array[String], by_name~ : Bool, query~ : SelectStmt)
-  DropTable(name~ : String, if_exists~ : Bool)
-  DropView(name~ : String, if_exists~ : Bool)
-  Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
-  Update(table~ : String, table_alias~ : String?, assignments~ : Array[(String, Expr)], from~ : FromSource?, where_~ : Expr?)
-  Delete(table~ : String, where_~ : Expr?)
-  CreateSequence(name~ : String, start~ : Int64)
+  CreateView(name~ : String, columns~ : Array[String], query~ : SelectStmt, query_sql~ : String, or_replace~ : Bool, if_not_exists~ : Bool, temp~ : Bool)
+  InsertSelect(table~ : String, path~ : Array[String], columns~ : Array[String], by_name~ : Bool, query~ : SelectStmt)
+  DropTable(name~ : String, path~ : Array[String], if_exists~ : Bool)
+  DropView(name~ : String, path~ : Array[String], if_exists~ : Bool)
+  Insert(table~ : String, path~ : Array[String], columns~ : Array[String], rows~ : Array[Array[Expr]])
+  Update(table~ : String, path~ : Array[String], table_alias~ : String?, assignments~ : Array[(String, Expr)], from~ : FromSource?, where_~ : Expr?)
+  Delete(table~ : String, path~ : Array[String], where_~ : Expr?)
+  CreateSequence(name~ : String, start~ : Int64, temp~ : Bool)
+  BeginTransaction
+  CommitTransaction
+  RollbackTransaction
   CreateEnum(name~ : String, labels~ : Array[String], or_replace~ : Bool)
   CreateTypeAlias(name~ : String, base~ : LogicalType, or_replace~ : Bool)
-  AlterColumnTypeUsing(table~ : String, column~ : String, type_~ : LogicalType, using_~ : Expr)
+  AlterColumnTypeUsing(table~ : String, path~ : Array[String], column~ : String, type_~ : LogicalType, using_~ : Expr, using_sql~ : String)
   Set(name~ : String, value~ : Expr)
   Pragma(name~ : String, value~ : Expr?)
   Reset(name~ : String)
@@ -856,6 +927,7 @@ pub(all) struct Table {
   mut typed : Array[Column]?
   mut typed_dirty : Bool
   mut next_rowid : Int64
+  mut version : Int64
 }
 pub fn Table::flush(Self) -> Unit
 pub fn Table::row_at(Self, Int32) -> Array[Scalar]
@@ -962,7 +1034,9 @@ pub(all) struct View {
   name : String
   columns : Array[String]
   query : SelectStmt
+  query_sql : String
   temp : Bool
+  mut version : Int64
 }
 
 pub(all) struct WindowCall {

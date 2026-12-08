@@ -402,6 +402,7 @@ fn slt_error_is_rejection(error : @engine.EngineError) -> Bool {
     @engine.ErrorCategory::Conversion => true
     @engine.ErrorCategory::InvalidInput => true
     @engine.ErrorCategory::Constraint => true
+    @engine.ErrorCategory::Transaction => true
   }
 }
 

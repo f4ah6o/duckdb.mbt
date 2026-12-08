@@ -1735,6 +1735,14 @@ fn scalar_type_for_call(
       }
     }
     "typeof" => Varchar
+    "current_database" => {
+      if arity != 0 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'current_database(...)': current_database takes no arguments",
+        )
+      }
+      Varchar
+    }
     // ROW(...) is DuckDB's TUPLE constructor: an anonymous, positional value whose type names the
     // ARGUMENT types. There is no name to resolve, so the rule is the argument list itself; a
     // zero-argument ROW() is a binder error in DuckDB as well.
@@ -3832,6 +3840,7 @@ fn scalar_apply_typed(
     // the value is just the positional payload -- a NULL argument stays NULL rather than making
     // the whole tuple NULL, which is what `ROW(NULL, 2)` answers.
     "row" => Scalar::Tuple(args.copy())
+    "current_database" => Scalar::String("memory")
     "upper" | "ucase" =>
       match args[0] {
         String(s) => Scalar::String(case_map_string(s, true))

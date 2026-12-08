@@ -77,6 +77,8 @@ fn category_of_duckdb(error_type : String?) -> @engine.ErrorCategory {
         @engine.ErrorCategory::InvalidInput
       } else if name == "constraint" {
         @engine.ErrorCategory::Constraint
+      } else if name == "transaction" || name == "transaction_context" {
+        @engine.ErrorCategory::Transaction
       } else {
         @engine.ErrorCategory::Internal
       }

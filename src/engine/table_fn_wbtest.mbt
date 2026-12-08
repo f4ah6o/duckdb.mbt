@@ -31,6 +31,7 @@ fn table_fn_case(db : Database, sql : String) -> String {
             NotSupported => "ERROR not supported"
             Internal => "ERROR internal"
             Interrupted => "ERROR interrupted"
+            Transaction => "ERROR transaction"
           }
       }
   }

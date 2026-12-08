@@ -24,11 +24,8 @@ test "statement forms this engine does not implement are refused by name" {
   let db = Database::new()
   for
     pair in [
-      ("BEGIN TRANSACTION", "statement: BEGIN/COMMIT/ROLLBACK"),
-      ("COMMIT", "statement: BEGIN/COMMIT/ROLLBACK"),
-      ("ROLLBACK", "statement: BEGIN/COMMIT/ROLLBACK"),
-      // UPDATE, DELETE and FROM-first queries are implemented now. Their old entries are moved
-      // to other still-refused statement forms so the by-name property keeps the same coverage.
+      // BEGIN/COMMIT/ROLLBACK are now implemented. Their old entries are moved/covered alongside
+      // the remaining still-refused statement forms so the by-name property keeps full coverage.
       ("SHOW TABLES", "statement: SHOW"),
       ("VACUUM", "statement: VACUUM"),
       ("COPY (SELECT 1) TO 'x.csv'", "statement: COPY"),
@@ -370,7 +367,7 @@ test "every new refusal is NotSupported rather than a parse error" {
   let db = Database::new()
   for
     sql in [
-      "PRAGMA timezone='Europe/Paris'", "SHOW TABLES", "VACUUM", "BEGIN",
+      "PRAGMA timezone='Europe/Paris'", "SHOW TABLES", "VACUUM", "CHECKPOINT",
       // The recursion itself is implemented now; a recursive body with no UNION shape is the
       // same position with a fixpoint rule this executor still does not have, so the property
       // this test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
@@ -424,7 +421,7 @@ test "insert from and by name parse into the insert-select statement" {
     Err(error) => fail("unexpected error: " + error.message())
   }
   match from_statement {
-    InsertSelect(table~, columns~, by_name~, query~) => {
+    InsertSelect(table~, columns~, by_name~, query~, ..) => {
       inspect(table, content="t")
       inspect(columns.length(), content="0")
       inspect(by_name, content="false")

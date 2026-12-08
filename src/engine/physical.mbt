@@ -541,6 +541,8 @@ fn split_bound_unnests(
 /// Render a physical plan, naming the algorithm each node chose.
 pub fn PhysicalPlan::describe(self : PhysicalPlan) -> String {
   match self {
+    PhysicalScan(SourceExternal(ext, pushdown)) =>
+      describe_external_scan(ext, pushdown)
     PhysicalScan(source) =>
       "Scan(" +
       source.row_count().to_string() +
@@ -650,10 +652,11 @@ pub fn execute_physical_bounded(
       { names, types, columns, row_count: rel.row_count, }
     }
     PhysicalFilter(input, predicate) => {
-      if predicate.contains_sequence() {
+      if predicate.contains_sequence() || plan_has_external_scan(input) {
         // The loop below re-reads overlapping prefixes as it grows the row budget. That is free
-        // for a pure predicate and wrong for a volatile one: `nextval` would advance more than
-        // once per input row. Read the whole input instead.
+        // for a pure local predicate and wrong for a volatile one or an external scan callback:
+        // `nextval` would advance more than once per row and `ExternalTable.scan` would be
+        // invoked repeatedly. Read the whole input once instead.
         return execute_physical_full(plan)
       }
       // A filter cannot honour a row budget directly: it must read until it has found enough
@@ -766,6 +769,824 @@ fn items_contain_sequence(items : Array[PlanItem]) -> Bool {
 }
 
 ///|
+/// Whether any descendant scan node reads from an `ExternalTable`.
+fn plan_has_external_scan(plan : PhysicalPlan) -> Bool {
+  match plan {
+    PhysicalScan(SourceExternal(_, _)) => true
+    PhysicalScan(_) => false
+    PhysicalFilter(input, _)
+    | PhysicalProject(input, _)
+    | PhysicalUnnest(input, _)
+    | PhysicalDistinct(input)
+    | PhysicalHashAggregate(input, _, _)
+    | PhysicalWindow(input, _)
+    | PhysicalMergeSort(input, _)
+    | PhysicalLimit(input, _, _)
+    | PhysicalLimitPercent(input, _, _) => plan_has_external_scan(input)
+    PhysicalSetOp(left, right, _) =>
+      plan_has_external_scan(left) || plan_has_external_scan(right)
+  }
+}
+
+///|
+/// Whether a bound expression evaluates purely to a constant (no columns, sequences, or row-ops).
+fn is_pure_constant_bound(expr : BoundExpr) -> Bool {
+  match expr {
+    BColumn(_, _)
+    | BSequenceNext(_, _)
+    | BSequenceCurrent(_, _)
+    | BUnnest(_, _, _)
+    | BAggregate(_, _, _, _, _, _)
+    | BHigherOrderList(_, _, _, _, _, _, _)
+    | BExportedAggregate(_, _)
+    | BFinalize(_, _)
+    | BCombine(_, _, _)
+    | BToAggregateState(_, _) => false
+    BLiteral(_, _) => true
+    BUnary(_, inner, _)
+    | BCast(inner, _)
+    | BTryCast(inner, _)
+    | BTry(inner, _)
+    | BIsNull(inner, _)
+    | BStructField(inner, _, _)
+    | BVariantField(inner, _, _) => is_pure_constant_bound(inner)
+    BBinary(_, left, right, _)
+    | BIsDistinct(left, right, _)
+    | BNullIf(left, right, _) =>
+      is_pure_constant_bound(left) && is_pure_constant_bound(right)
+    BCase(conds, results, else_, _) =>
+      conds.iter().all(is_pure_constant_bound) &&
+      results.iter().all(is_pure_constant_bound) &&
+      (match else_ {
+        Some(e) => is_pure_constant_bound(e)
+        None => true
+      })
+    BList(elements, _) => elements.iter().all(is_pure_constant_bound)
+    BStruct(fields, _) =>
+      fields
+      .iter()
+      .all(fn(pair) {
+        let (_, v) = pair
+        is_pure_constant_bound(v)
+      })
+    BStructInsert(base, fields, _) =>
+      is_pure_constant_bound(base) &&
+      fields
+      .iter()
+      .all(fn(pair) {
+        let (_, v) = pair
+        is_pure_constant_bound(v)
+      })
+    BCall(name, args, _) => {
+      let lower = name.to_lower()
+      lower != "random" &&
+      lower != "uuid" &&
+      lower != "gen_random_uuid" &&
+      args.iter().all(is_pure_constant_bound)
+    }
+  }
+}
+
+///|
+/// Whether casting from `from_ty` to `to_ty` preserves every numeric value losslessly (strictly
+/// widening without narrowing or losing precision).
+fn is_lossless_numeric_widening(
+  from_ty : LogicalType,
+  to_ty : LogicalType,
+) -> Bool {
+  match (from_ty, to_ty) {
+    (TinyInt, SmallInt | Integer | BigInt | HugeInt | Double) => true
+    (SmallInt, Integer | BigInt | HugeInt | Double) => true
+    (Integer, BigInt | HugeInt | Double) => true
+    (BigInt, HugeInt) => true
+    (
+      UTinyInt,
+      USmallInt
+      | UInteger
+      | UBigInt
+      | UHugeInt
+      | SmallInt
+      | Integer
+      | BigInt
+      | HugeInt
+      | Double,
+    ) => true
+    (
+      USmallInt,
+      UInteger
+      | UBigInt
+      | UHugeInt
+      | Integer
+      | BigInt
+      | HugeInt
+      | Double,
+    ) => true
+    (UInteger, UBigInt | UHugeInt | BigInt | HugeInt | Double) => true
+    (UBigInt, UHugeInt | HugeInt) => true
+    (Float, Double) => true
+    _ => false
+  }
+}
+
+///|
+fn binary_op_to_pushdown_op(op : BinaryOp) -> PushdownOp? {
+  match op {
+    Eq => Some(PushdownOp::Eq)
+    NotEq => Some(PushdownOp::Neq)
+    Lt => Some(PushdownOp::Lt)
+    LtEq => Some(PushdownOp::Lte)
+    Gt => Some(PushdownOp::Gt)
+    GtEq => Some(PushdownOp::Gte)
+    _ => None
+  }
+}
+
+///|
+fn flip_pushdown_op(op : PushdownOp) -> PushdownOp {
+  match op {
+    Eq => Eq
+    Neq => Neq
+    Lt => Gt
+    Lte => Gte
+    Gt => Lt
+    Gte => Lte
+  }
+}
+
+///|
+/// Try extracting `Compare(col_idx, op, scalar)` when `col_side` is a table column (or lossless
+/// widening of one) and `lit_side` is a non-null constant expression.
+fn extract_compare_pushdown(
+  col_side : BoundExpr,
+  op : PushdownOp,
+  lit_side : BoundExpr,
+  ext : ExternalTable,
+) -> PushdownFilter? {
+  if !is_pure_constant_bound(lit_side) {
+    return None
+  }
+  let raw_scalar = eval_bound(Relation::unit(1), lit_side).value_at(0) catch {
+    _ => return None
+  }
+  if raw_scalar.is_null() {
+    return None
+  }
+  match col_side {
+    BColumn(col_idx, col_ty) =>
+      if col_idx >= 0 &&
+        col_idx < ext.columns.length() &&
+        col_ty == lit_side.bound_type() {
+        Some(Compare(col_idx, op, raw_scalar))
+      } else {
+        None
+      }
+    BCast(BColumn(col_idx, col_ty), target_ty) =>
+      if col_idx >= 0 &&
+        col_idx < ext.columns.length() &&
+        target_ty == lit_side.bound_type() &&
+        is_lossless_numeric_widening(col_ty, target_ty) {
+        let narrowed = cast_scalar(raw_scalar, target_ty, col_ty) catch {
+          _ => return None
+        }
+        let roundtrip = cast_scalar(narrowed, col_ty, target_ty) catch {
+          _ => return None
+        }
+        let same = values_identical(roundtrip, raw_scalar) catch {
+          _ => return None
+        }
+        if same {
+          Some(Compare(col_idx, op, narrowed))
+        } else {
+          None
+        }
+      } else {
+        None
+      }
+    _ => None
+  }
+}
+
+///|
+/// Flatten nested `BBinary(Or, ...)` branches in left-to-right order.
+fn flatten_or_branches(expr : BoundExpr, out : Array[BoundExpr]) -> Unit {
+  match expr {
+    BBinary(Or, left, right, _) => {
+      flatten_or_branches(left, out)
+      flatten_or_branches(right, out)
+    }
+    _ => out.push(expr)
+  }
+}
+
+///|
+/// Split a bound WHERE predicate into pushable `PushdownFilter` conjuncts and an optional
+/// residual `BoundExpr` that must stay in a `PhysicalFilter` above the external scan.
+fn extract_pushdown_filters(
+  expr : BoundExpr,
+  ext : ExternalTable,
+) -> (Array[PushdownFilter], BoundExpr?) {
+  match expr {
+    BBinary(And, left, right, _) => {
+      let (left_filters, left_res) = extract_pushdown_filters(left, ext)
+      let (right_filters, right_res) = extract_pushdown_filters(right, ext)
+      let combined = left_filters.copy()
+      for f in right_filters {
+        combined.push(f)
+      }
+      let residual = match (left_res, right_res) {
+        (None, None) => None
+        (Some(r), None) => Some(r)
+        (None, Some(r)) => Some(r)
+        (Some(a), Some(b)) => Some(BBinary(And, a, b, Boolean))
+      }
+      (combined, residual)
+    }
+    BBinary(Or, _, _, _) => {
+      let branches : Array[BoundExpr] = []
+      flatten_or_branches(expr, branches)
+      let pushed_branches : Array[PushdownFilter] = []
+      for branch in branches {
+        let (bf, br) = extract_pushdown_filters(branch, ext)
+        if br is Some(_) || bf.length() == 0 {
+          return ([], Some(expr))
+        }
+        if bf.length() == 1 {
+          pushed_branches.push(bf[0])
+        } else {
+          pushed_branches.push(And(bf))
+        }
+      }
+      // Collapse `col = v1 OR col = v2 ...` (produced by `col IN (v1, v2, ...)`) into `InList`.
+      if pushed_branches.length() >= 2 {
+        match pushed_branches[0] {
+          Compare(first_col, Eq, first_val) => {
+            let values : Array[Scalar] = [first_val]
+            let mut all_same_eq = true
+            for i = 1; i < pushed_branches.length(); i = i + 1 {
+              match pushed_branches[i] {
+                Compare(col, Eq, value) =>
+                  if col == first_col {
+                    values.push(value)
+                  } else {
+                    all_same_eq = false
+                    break
+                  }
+                _ => {
+                  all_same_eq = false
+                  break
+                }
+              }
+            }
+            if all_same_eq {
+              return ([InList(first_col, values)], None)
+            }
+          }
+          _ => ()
+        }
+      }
+      ([Or(pushed_branches)], None)
+    }
+    BIsNull(inner, negated) =>
+      match inner {
+        BColumn(col_idx, _) =>
+          if col_idx >= 0 && col_idx < ext.columns.length() {
+            if negated {
+              ([IsNotNull(col_idx)], None)
+            } else {
+              ([IsNull(col_idx)], None)
+            }
+          } else {
+            ([], Some(expr))
+          }
+        _ => ([], Some(expr))
+      }
+    BBinary(op, left, right, _) =>
+      match binary_op_to_pushdown_op(op) {
+        Some(push_op) =>
+          match extract_compare_pushdown(left, push_op, right, ext) {
+            Some(f) => ([f], None)
+            None =>
+              match
+                extract_compare_pushdown(
+                  right,
+                  flip_pushdown_op(push_op),
+                  left,
+                  ext,
+                ) {
+                Some(f) => ([f], None)
+                None => ([], Some(expr))
+              }
+          }
+        None => ([], Some(expr))
+      }
+    _ => ([], Some(expr))
+  }
+}
+
+///|
+/// Mark every column index referenced by a `BoundExpr`.
+fn collect_bound_columns(expr : BoundExpr, used : Array[Bool]) -> Unit {
+  match expr {
+    BColumn(idx, _) => if idx >= 0 && idx < used.length() { used[idx] = true }
+    BLiteral(_, _) | BSequenceNext(_, _) | BSequenceCurrent(_, _) => ()
+    BUnary(_, inner, _)
+    | BCast(inner, _)
+    | BTryCast(inner, _)
+    | BTry(inner, _)
+    | BIsNull(inner, _)
+    | BStructField(inner, _, _)
+    | BVariantField(inner, _, _)
+    | BUnnest(inner, _, _)
+    | BExportedAggregate(inner, _)
+    | BFinalize(inner, _)
+    | BToAggregateState(inner, _) => collect_bound_columns(inner, used)
+    BBinary(_, left, right, _)
+    | BIsDistinct(left, right, _)
+    | BNullIf(left, right, _)
+    | BCombine(left, right, _) => {
+      collect_bound_columns(left, used)
+      collect_bound_columns(right, used)
+    }
+    BCase(conds, results, else_, _) => {
+      for c in conds {
+        collect_bound_columns(c, used)
+      }
+      for r in results {
+        collect_bound_columns(r, used)
+      }
+      match else_ {
+        Some(e) => collect_bound_columns(e, used)
+        None => ()
+      }
+    }
+    BList(elements, _) =>
+      for e in elements {
+        collect_bound_columns(e, used)
+      }
+    BStruct(fields, _) =>
+      for pair in fields {
+        let (_, v) = pair
+        collect_bound_columns(v, used)
+      }
+    BStructInsert(base, fields, _) => {
+      collect_bound_columns(base, used)
+      for pair in fields {
+        let (_, v) = pair
+        collect_bound_columns(v, used)
+      }
+    }
+    BCall(_, args, _) =>
+      for a in args {
+        collect_bound_columns(a, used)
+      }
+    BAggregate(_, arg, extra, _, order_by, _) => {
+      match arg {
+        Some(a) => collect_bound_columns(a, used)
+        None => ()
+      }
+      match extra {
+        Some(e) => collect_bound_columns(e, used)
+        None => ()
+      }
+      for key in order_by {
+        collect_bound_columns(key.bound, used)
+      }
+    }
+    BHigherOrderList(_, list_expr, _, _, outer_indices, initial, _) => {
+      collect_bound_columns(list_expr, used)
+      match initial {
+        Some(init) => collect_bound_columns(init, used)
+        None => ()
+      }
+      for idx in outer_indices {
+        if idx >= 0 && idx < used.length() {
+          used[idx] = true
+        }
+      }
+    }
+  }
+}
+
+///|
+/// Remap `BColumn` indices in a `BoundExpr` according to `remap[old_idx] = new_idx`.
+fn remap_bound_columns(expr : BoundExpr, remap : Array[Int32]) -> BoundExpr {
+  match expr {
+    BColumn(idx, ty) =>
+      if idx >= 0 && idx < remap.length() && remap[idx] >= 0 {
+        BColumn(remap[idx], ty)
+      } else {
+        expr
+      }
+    BLiteral(_, _) | BSequenceNext(_, _) | BSequenceCurrent(_, _) => expr
+    BUnary(op, inner, ty) => BUnary(op, remap_bound_columns(inner, remap), ty)
+    BBinary(op, left, right, ty) =>
+      BBinary(
+        op,
+        remap_bound_columns(left, remap),
+        remap_bound_columns(right, remap),
+        ty,
+      )
+    BCast(inner, ty) => BCast(remap_bound_columns(inner, remap), ty)
+    BTryCast(inner, ty) => BTryCast(remap_bound_columns(inner, remap), ty)
+    BTry(inner, ty) => BTry(remap_bound_columns(inner, remap), ty)
+    BIsNull(inner, neg) => BIsNull(remap_bound_columns(inner, remap), neg)
+    BIsDistinct(left, right, neg) =>
+      BIsDistinct(
+        remap_bound_columns(left, remap),
+        remap_bound_columns(right, remap),
+        neg,
+      )
+    BNullIf(left, right, ty) =>
+      BNullIf(
+        remap_bound_columns(left, remap),
+        remap_bound_columns(right, remap),
+        ty,
+      )
+    BCase(conds, results, else_, ty) =>
+      BCase(
+        conds.map(fn(c) { remap_bound_columns(c, remap) }),
+        results.map(fn(r) { remap_bound_columns(r, remap) }),
+        match else_ {
+          Some(e) => Some(remap_bound_columns(e, remap))
+          None => None
+        },
+        ty,
+      )
+    BList(elements, ty) =>
+      BList(elements.map(fn(e) { remap_bound_columns(e, remap) }), ty)
+    BStruct(fields, ty) =>
+      BStruct(
+        fields.map(fn(pair) {
+          let (k, v) = pair
+          (k, remap_bound_columns(v, remap))
+        }),
+        ty,
+      )
+    BStructInsert(base, fields, ty) =>
+      BStructInsert(
+        remap_bound_columns(base, remap),
+        fields.map(fn(pair) {
+          let (k, v) = pair
+          (k, remap_bound_columns(v, remap))
+        }),
+        ty,
+      )
+    BStructField(inner, field_idx, ty) =>
+      BStructField(remap_bound_columns(inner, remap), field_idx, ty)
+    BVariantField(inner, field_name, ty) =>
+      BVariantField(remap_bound_columns(inner, remap), field_name, ty)
+    BCall(name, args, ty) =>
+      BCall(name, args.map(fn(a) { remap_bound_columns(a, remap) }), ty)
+    BUnnest(inner, depth, ty) =>
+      BUnnest(remap_bound_columns(inner, remap), depth, ty)
+    BAggregate(func, arg, extra, distinct, order_by, ty) =>
+      BAggregate(
+        func,
+        match arg {
+          Some(a) => Some(remap_bound_columns(a, remap))
+          None => None
+        },
+        match extra {
+          Some(e) => Some(remap_bound_columns(e, remap))
+          None => None
+        },
+        distinct,
+        order_by.map(fn(k) {
+          {
+            bound: remap_bound_columns(k.bound, remap),
+            descending: k.descending,
+            nulls_first: k.nulls_first,
+          }
+        }),
+        ty,
+      )
+    BHigherOrderList(
+      kind,
+      list_expr,
+      param_count,
+      body,
+      outer_indices,
+      initial,
+      ty,
+    ) =>
+      BHigherOrderList(
+        kind,
+        remap_bound_columns(list_expr, remap),
+        param_count,
+        body,
+        outer_indices.map(fn(idx) {
+          if idx >= 0 && idx < remap.length() && remap[idx] >= 0 {
+            remap[idx]
+          } else {
+            idx
+          }
+        }),
+        match initial {
+          Some(init) => Some(remap_bound_columns(init, remap))
+          None => None
+        },
+        ty,
+      )
+    BExportedAggregate(inner, ty) =>
+      BExportedAggregate(remap_bound_columns(inner, remap), ty)
+    BFinalize(inner, ty) => BFinalize(remap_bound_columns(inner, remap), ty)
+    BCombine(left, right, ty) =>
+      BCombine(
+        remap_bound_columns(left, remap),
+        remap_bound_columns(right, remap),
+        ty,
+      )
+    BToAggregateState(inner, ty) =>
+      BToAggregateState(remap_bound_columns(inner, remap), ty)
+  }
+}
+
+///|
+/// Collect column indices referenced by name in an AST `Expr` (for `PhysicalHashAggregate`).
+/// Returns `false` if a star/subquery prevents narrowing columns safely.
+fn collect_ast_expr_columns(
+  expr : Expr,
+  columns : Array[String],
+  used : Array[Bool],
+) -> Bool {
+  match expr {
+    Literal(..) | SequenceCall(..) => true
+    UnpackStar(..) | ScalarSubquery(..) | InSubquery(..) | ArraySubquery(..) =>
+      false
+    Column(name~, qualifier~) => {
+      if name == "*" {
+        return false
+      }
+      match find_name(columns, name) {
+        Some(idx) => used[idx] = true
+        None => ()
+      }
+      match qualifier {
+        Some(q) =>
+          match find_name(columns, q) {
+            Some(idx) => used[idx] = true
+            None => ()
+          }
+        None => ()
+      }
+      true
+    }
+    Unary(operand~, ..)
+    | Cast(expr=operand, ..)
+    | TryCast(expr=operand, ..)
+    | IsNull(expr=operand, ..)
+    | ExportState(expr=operand)
+    | FieldAccess(expr=operand, ..)
+    | Unnest(operand~, ..) => collect_ast_expr_columns(operand, columns, used)
+    Binary(left~, right~, ..) | IsDistinct(expr=left, other=right, ..) =>
+      collect_ast_expr_columns(left, columns, used) &&
+      collect_ast_expr_columns(right, columns, used)
+    Call(args~, named~, ..) =>
+      args.iter().all(fn(a) { collect_ast_expr_columns(a, columns, used) }) &&
+      named
+      .iter()
+      .all(fn(entry) {
+        let (_, v) = entry
+        collect_ast_expr_columns(v, columns, used)
+      })
+    Case(conditions~, results~, else_~) =>
+      conditions
+      .iter()
+      .all(fn(c) { collect_ast_expr_columns(c, columns, used) }) &&
+      results.iter().all(fn(r) { collect_ast_expr_columns(r, columns, used) }) &&
+      (match else_ {
+        Some(e) => collect_ast_expr_columns(e, columns, used)
+        None => true
+      })
+    ListLiteral(elements~) =>
+      elements.iter().all(fn(e) { collect_ast_expr_columns(e, columns, used) })
+    StructLiteral(fields~) =>
+      fields
+      .iter()
+      .all(fn(pair) {
+        let (_, v) = pair
+        collect_ast_expr_columns(v, columns, used)
+      })
+    Aggregate(arg~, extra~, order_by~, filter~, ..) => {
+      let ok_arg = match arg {
+        Some(a) => collect_ast_expr_columns(a, columns, used)
+        None => true
+      }
+      let ok_extra = match extra {
+        Some(e) => collect_ast_expr_columns(e, columns, used)
+        None => true
+      }
+      let ok_filter = match filter {
+        Some(f) => collect_ast_expr_columns(f, columns, used)
+        None => true
+      }
+      let ok_order = order_by
+        .iter()
+        .all(fn(k) { collect_ast_expr_columns(k.expr, columns, used) })
+      ok_arg && ok_extra && ok_filter && ok_order
+    }
+    Lambda(body~, ..) => collect_ast_expr_columns(body, columns, used)
+    Window(
+      arg~,
+      extra~,
+      filter~,
+      aggregate_order_by~,
+      partition_by~,
+      order_by~,
+      offset~,
+      default_value~,
+      ..
+    ) => {
+      let ok_arg = match arg {
+        Some(a) => collect_ast_expr_columns(a, columns, used)
+        None => true
+      }
+      let ok_extra = match extra {
+        Some(e) => collect_ast_expr_columns(e, columns, used)
+        None => true
+      }
+      let ok_filter = match filter {
+        Some(f) => collect_ast_expr_columns(f, columns, used)
+        None => true
+      }
+      let ok_off = match offset {
+        Some(o) => collect_ast_expr_columns(o, columns, used)
+        None => true
+      }
+      let ok_def = match default_value {
+        Some(d) => collect_ast_expr_columns(d, columns, used)
+        None => true
+      }
+      ok_arg &&
+      ok_extra &&
+      ok_filter &&
+      ok_off &&
+      ok_def &&
+      aggregate_order_by
+      .iter()
+      .all(fn(k) { collect_ast_expr_columns(k.expr, columns, used) }) &&
+      partition_by
+      .iter()
+      .all(fn(e) { collect_ast_expr_columns(e, columns, used) }) &&
+      order_by
+      .iter()
+      .all(fn(k) { collect_ast_expr_columns(k.expr, columns, used) })
+    }
+  }
+}
+
+///|
+/// Build `(projected_columns, remap)` from `used`, preserving at least `[0]` when the table has
+/// columns so `Chunk::make` never collapses to `row_count = 0`.
+fn build_projection_pushdown(
+  used : Array[Bool],
+  width : Int32,
+) -> (Array[Int32]?, Array[Int32]) {
+  let needed : Array[Int32] = []
+  for i = 0; i < width; i = i + 1 {
+    if used[i] {
+      needed.push(i)
+    }
+  }
+  if needed.length() == width {
+    return (None, Array::makei(width, fn(i) { i }))
+  }
+  let cols = if needed.length() == 0 {
+    if width > 0 {
+      [0]
+    } else {
+      return (None, [])
+    }
+  } else {
+    needed
+  }
+  let remap : Array[Int32] = Array::make(width, -1)
+  for pos = 0; pos < cols.length(); pos = pos + 1 {
+    remap[cols[pos]] = pos
+  }
+  (Some(cols), remap)
+}
+
+///|
+/// Push projection down into an external scan beneath `PhysicalProject` / `PhysicalUnnest`
+/// (with optional residual `PhysicalFilter` and/or `PhysicalMergeSort` in between).
+fn push_projection_to_external_child(
+  child : PhysicalPlan,
+  extra_used : (Array[Bool]) -> Unit,
+  remap_items : (Array[Int32]) -> Unit,
+) -> (PhysicalPlan, Bool) {
+  match child {
+    PhysicalScan(SourceExternal(ext, pushdown)) =>
+      if pushdown.projected_columns is None {
+        let width = ext.columns.length()
+        let used = Array::make(width, false)
+        extra_used(used)
+        let (projected, remap) = build_projection_pushdown(used, width)
+        match projected {
+          Some(cols) => {
+            remap_items(remap)
+            let updated = {
+              projected_columns: Some(cols),
+              filters: pushdown.filters,
+              limit: pushdown.limit,
+            }
+            (PhysicalScan(SourceExternal(ext, updated)), true)
+          }
+          None => (child, false)
+        }
+      } else {
+        (child, false)
+      }
+    PhysicalFilter(PhysicalScan(SourceExternal(ext, pushdown)), residual) =>
+      if pushdown.projected_columns is None {
+        let width = ext.columns.length()
+        let used = Array::make(width, false)
+        collect_bound_columns(residual, used)
+        extra_used(used)
+        let (projected, remap) = build_projection_pushdown(used, width)
+        match projected {
+          Some(cols) => {
+            remap_items(remap)
+            let remapped_res = remap_bound_columns(residual, remap)
+            let updated = {
+              projected_columns: Some(cols),
+              filters: pushdown.filters,
+              limit: pushdown.limit,
+            }
+            (
+              PhysicalFilter(
+                PhysicalScan(SourceExternal(ext, updated)),
+                remapped_res,
+              ),
+              true,
+            )
+          }
+          None => (child, false)
+        }
+      } else {
+        (child, false)
+      }
+    PhysicalMergeSort(inner, sort_keys) => {
+      let mut new_sort_keys = sort_keys
+      let (new_inner, changed) = push_projection_to_external_child(
+        inner,
+        fn(used) {
+          extra_used(used)
+          for k in sort_keys {
+            collect_bound_columns(k.bound, used)
+          }
+        },
+        fn(remap) {
+          remap_items(remap)
+          new_sort_keys = sort_keys.map(fn(k) {
+            {
+              bound: remap_bound_columns(k.bound, remap),
+              descending: k.descending,
+              nulls_first: k.nulls_first,
+            }
+          })
+        },
+      )
+      if changed {
+        (PhysicalMergeSort(new_inner, new_sort_keys), true)
+      } else {
+        (child, false)
+      }
+    }
+    _ => (child, false)
+  }
+}
+
+///|
+/// Push a `PhysicalLimit` down into `SourceExternal` when no blocking operator or residual
+/// filter sits between the limit and the scan.
+fn push_limit_into_external(
+  input : PhysicalPlan,
+  limit : Int32,
+  offset : Int32,
+) -> PhysicalPlan {
+  match input {
+    PhysicalScan(SourceExternal(ext, pushdown)) =>
+      if limit < 2147483647 && offset >= 0 && limit <= 2147483647 - offset {
+        let wanted = limit + offset
+        let merged = match pushdown.limit {
+          Some(prev) => if prev < wanted { prev } else { wanted }
+          None => wanted
+        }
+        let updated = {
+          projected_columns: pushdown.projected_columns,
+          filters: pushdown.filters,
+          limit: Some(merged),
+        }
+        PhysicalLimit(PhysicalScan(SourceExternal(ext, updated)), limit, offset)
+      } else {
+        PhysicalLimit(input, limit, offset)
+      }
+    _ => PhysicalLimit(input, limit, offset)
+  }
+}
+
+///|
 /// Rewrite a physical plan into a cheaper equivalent one.
 ///
 /// Why this exists separately from `compile_physical`: lowering decides *how* each node runs and
@@ -777,37 +1598,164 @@ fn items_contain_sequence(items : Array[PlanItem]) -> Bool {
 /// The rules are deliberately few and each is guarded by a shape that cannot change the result.
 pub fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
   match plan {
-    // LIMIT above a projection: project only the rows that will be returned. Safe because
-    // projection is row-wise and order-preserving -- no ORDER BY or aggregate sits between them.
-    PhysicalLimit(PhysicalProject(input, items), limit, offset) =>
-      // ...except when an item advances a sequence: evaluating fewer rows would advance it
-      // fewer times, and the unrewritten plan must produce the same sequence state because the
-      // optimizer off-switch is a verification tool, not a second semantics.
-      if items_contain_sequence(items) {
-        PhysicalLimit(PhysicalProject(input, items), limit, offset)
-      } else {
-        PhysicalProject(PhysicalLimit(input, limit, offset), items)
+    PhysicalScan(source) => PhysicalScan(source)
+    PhysicalFilter(input, predicate) => {
+      let opt_input = optimize_physical(input)
+      match opt_input {
+        PhysicalScan(SourceExternal(ext, pushdown)) =>
+          if pushdown.projected_columns is None {
+            let (new_filters, residual) = extract_pushdown_filters(
+              predicate, ext,
+            )
+            let merged_filters = pushdown.filters.copy()
+            for f in new_filters {
+              merged_filters.push(f)
+            }
+            let scan = PhysicalScan(
+              SourceExternal(ext, {
+                projected_columns: pushdown.projected_columns,
+                filters: merged_filters,
+                limit: pushdown.limit,
+              }),
+            )
+            match residual {
+              Some(rem) => PhysicalFilter(scan, rem)
+              None => scan
+            }
+          } else {
+            PhysicalFilter(opt_input, predicate)
+          }
+        _ => PhysicalFilter(opt_input, predicate)
       }
-    PhysicalFilter(input, predicate) =>
-      PhysicalFilter(optimize_physical(input), predicate)
-    PhysicalProject(input, items) =>
-      PhysicalProject(optimize_physical(input), items)
-    PhysicalUnnest(input, items) =>
-      PhysicalUnnest(optimize_physical(input), items)
+    }
+    PhysicalProject(input, items) => {
+      let opt_input = optimize_physical(input)
+      let mut out_items = items
+      let (new_input, _) = push_projection_to_external_child(
+        opt_input,
+        fn(used) {
+          for item in items {
+            collect_bound_columns(item.bound, used)
+          }
+        },
+        fn(remap) {
+          out_items = items.map(fn(item) {
+            { bound: remap_bound_columns(item.bound, remap), name: item.name, }
+          })
+        },
+      )
+      PhysicalProject(new_input, out_items)
+    }
+    PhysicalUnnest(input, items) => {
+      let opt_input = optimize_physical(input)
+      let mut out_items = items
+      let (new_input, _) = push_projection_to_external_child(
+        opt_input,
+        fn(used) {
+          for item in items {
+            collect_bound_columns(item.bound, used)
+          }
+        },
+        fn(remap) {
+          out_items = items.map(fn(item) {
+            { bound: remap_bound_columns(item.bound, remap), name: item.name, }
+          })
+        },
+      )
+      PhysicalUnnest(new_input, out_items)
+    }
     PhysicalDistinct(input) => PhysicalDistinct(optimize_physical(input))
-    PhysicalHashAggregate(input, items, groups) =>
-      PhysicalHashAggregate(optimize_physical(input), items, groups)
+    PhysicalHashAggregate(input, items, groups) => {
+      let opt_input = optimize_physical(input)
+      let ext_opt : ExternalTable? = match opt_input {
+        PhysicalScan(SourceExternal(ext, pushdown)) =>
+          if pushdown.projected_columns is None {
+            Some(ext)
+          } else {
+            None
+          }
+        PhysicalFilter(PhysicalScan(SourceExternal(ext, pushdown)), _) =>
+          if pushdown.projected_columns is None {
+            Some(ext)
+          } else {
+            None
+          }
+        _ => None
+      }
+      match ext_opt {
+        Some(ext) => {
+          let width = ext.columns.length()
+          let used = Array::make(width, false)
+          let mut safe = true
+          for item in items {
+            match item {
+              Star | StarExpr(..) => {
+                safe = false
+                break
+              }
+              Item(expr~, ..) =>
+                if !collect_ast_expr_columns(expr, ext.columns, used) {
+                  safe = false
+                  break
+                }
+            }
+          }
+          if safe {
+            for g in groups {
+              if !collect_ast_expr_columns(g, ext.columns, used) {
+                safe = false
+                break
+              }
+            }
+          }
+          if safe {
+            let (new_input, _) = push_projection_to_external_child(
+              opt_input,
+              fn(out_used) {
+                for i = 0; i < width; i = i + 1 {
+                  if used[i] {
+                    out_used[i] = true
+                  }
+                }
+              },
+              fn(_) { () },
+            )
+            PhysicalHashAggregate(new_input, items, groups)
+          } else {
+            PhysicalHashAggregate(opt_input, items, groups)
+          }
+        }
+        None => PhysicalHashAggregate(opt_input, items, groups)
+      }
+    }
     PhysicalWindow(input, specs) =>
       PhysicalWindow(optimize_physical(input), specs)
     PhysicalMergeSort(input, keys) =>
       PhysicalMergeSort(optimize_physical(input), keys)
-    PhysicalLimit(input, limit, offset) =>
-      PhysicalLimit(optimize_physical(input), limit, offset)
+    PhysicalLimit(input, limit, offset) => {
+      let opt_input = optimize_physical(input)
+      match opt_input {
+        // LIMIT above a projection: project only the rows that will be returned. Safe because
+        // projection is row-wise and order-preserving -- no ORDER BY or aggregate sits between them.
+        PhysicalProject(inner, items) =>
+          // ...except when an item advances a sequence: evaluating fewer rows would advance it
+          // fewer times, and the unrewritten plan must produce the same sequence state because the
+          // optimizer off-switch is a verification tool, not a second semantics.
+          if items_contain_sequence(items) {
+            PhysicalLimit(PhysicalProject(inner, items), limit, offset)
+          } else {
+            PhysicalProject(
+              push_limit_into_external(inner, limit, offset),
+              items,
+            )
+          }
+        other => push_limit_into_external(other, limit, offset)
+      }
+    }
     PhysicalLimitPercent(input, percent, offset) =>
       PhysicalLimitPercent(optimize_physical(input), percent, offset)
     PhysicalSetOp(left, right, kind) =>
       PhysicalSetOp(optimize_physical(left), optimize_physical(right), kind)
-    PhysicalScan(source) => PhysicalScan(source)
   }
 }
 

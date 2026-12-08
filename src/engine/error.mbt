@@ -27,6 +27,8 @@ pub(all) enum ErrorCategory {
   Internal
   /// Query execution was interrupted by a cancellation request.
   Interrupted
+  /// A transaction lifecycle or conflict error (nested BEGIN, COMMIT/ROLLBACK without tx, conflict).
+  Transaction
 }
 
 ///|
@@ -54,6 +56,8 @@ pub suberror EngineError {
   Internal(message~ : String)
   /// Query execution was interrupted by a cancellation request.
   Interrupted(message~ : String)
+  /// A transaction lifecycle or conflict error.
+  Transaction(message~ : String)
 }
 
 ///|
@@ -75,6 +79,7 @@ pub fn EngineError::category(self : EngineError) -> ErrorCategory {
     NotSupported(..) => NotSupported
     Internal(..) => Internal
     Interrupted(..) => Interrupted
+    Transaction(..) => Transaction
   }
 }
 
@@ -91,6 +96,7 @@ pub fn ErrorCategory::name(self : ErrorCategory) -> String {
     NotSupported => "not_supported"
     Internal => "internal"
     Interrupted => "interrupted"
+    Transaction => "transaction"
   }
 }
 
@@ -107,5 +113,6 @@ pub fn EngineError::message(self : EngineError) -> String {
     NotSupported(feature~, detail~) => "\{feature} is not supported: \{detail}"
     Internal(message~) => "internal error: \{message}"
     Interrupted(message~) => message
+    Transaction(message~) => message
   }
 }

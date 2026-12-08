@@ -66,6 +66,8 @@ pub fn Database::append_chunk(
     table.rowids.push(table.next_rowid + i.to_int64())
   }
   table.next_rowid += added.to_int64()
+  self.commit_version = self.commit_version + 1L
+  table.version = self.commit_version
   Ok(added)
 }
 
@@ -149,5 +151,7 @@ pub fn Database::discard_table_prefix(
     )
   }
   table.rowids = table.rowids[count:].to_owned()
+  self.commit_version = self.commit_version + 1L
+  table.version = self.commit_version
   Ok(())
 }

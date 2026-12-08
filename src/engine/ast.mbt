@@ -780,8 +780,9 @@ pub(all) struct StarSpec {
 ///|
 /// A FROM source.
 pub(all) enum FromSource {
-  /// A named table with an optional alias.
-  TableRef(name~ : String, as_name~ : String?)
+  /// A named table with an optional qualifier path (`[catalog, schema, table]` / `[catalog, table]`
+  /// / `[table]`) and optional alias. Empty `path` defaults to `[name]`.
+  TableRef(name~ : String, path~ : Array[String], as_name~ : String?)
   /// An inline VALUES list with an optional alias and optional column names.
   ValuesRef(
     rows~ : Array[Array[Expr]],
@@ -1170,6 +1171,7 @@ pub(all) enum Statement {
     /// the statement named no columns; DuckDB allows FEWER aliases than columns.
     columns~ : Array[String],
     query~ : SelectStmt,
+    query_sql~ : String,
     or_replace~ : Bool,
     if_not_exists~ : Bool,
     temp~ : Bool,
@@ -1183,16 +1185,22 @@ pub(all) enum Statement {
   /// which is the same statement DuckDB reads it as.
   InsertSelect(
     table~ : String,
+    path~ : Array[String],
     columns~ : Array[String],
     by_name~ : Bool,
     query~ : SelectStmt,
   )
   /// DROP TABLE.
-  DropTable(name~ : String, if_exists~ : Bool)
+  DropTable(name~ : String, path~ : Array[String], if_exists~ : Bool)
   /// DROP VIEW.
-  DropView(name~ : String, if_exists~ : Bool)
+  DropView(name~ : String, path~ : Array[String], if_exists~ : Bool)
   /// INSERT INTO ... VALUES ....
-  Insert(table~ : String, columns~ : Array[String], rows~ : Array[Array[Expr]])
+  Insert(
+    table~ : String,
+    path~ : Array[String],
+    columns~ : Array[String],
+    rows~ : Array[Array[Expr]],
+  )
   /// `UPDATE <table> [AS <alias>] SET <column> = <expr> [, ...] [FROM <source>] [WHERE <expr>]`.
   ///
   /// The assignments are kept as written, in written order, so the executor can reject a second
@@ -1201,6 +1209,7 @@ pub(all) enum Statement {
   /// every source row, and the predicate and the right-hand sides are evaluated over that pair.
   Update(
     table~ : String,
+    path~ : Array[String],
     /// The table's alias, when written. Qualified names in the assignments and the predicate
     /// resolve through it, exactly as they do in a SELECT's FROM item.
     table_alias~ : String?,
@@ -1209,14 +1218,20 @@ pub(all) enum Statement {
     where_~ : Expr?,
   )
   /// `DELETE FROM <table> [WHERE <expr>]`.
-  Delete(table~ : String, where_~ : Expr?)
+  Delete(table~ : String, path~ : Array[String], where_~ : Expr?)
   /// CREATE SEQUENCE.
   ///
   /// `start` is the FIRST value `nextval` produces, not a counter already advanced. It defaults
   /// to 1, which is DuckDB's default for an ascending sequence, and every other option is
   /// refused by the parser rather than parsed and dropped: a sequence that silently starts at 1
   /// when the statement asked for 10 would be a plausible number with no basis.
-  CreateSequence(name~ : String, start~ : Int64)
+  CreateSequence(name~ : String, start~ : Int64, temp~ : Bool)
+  /// `BEGIN [TRANSACTION]` / `START [TRANSACTION]`.
+  BeginTransaction
+  /// `COMMIT [TRANSACTION]` / `END [TRANSACTION]`.
+  CommitTransaction
+  /// `ROLLBACK [TRANSACTION]` / `ABORT [TRANSACTION]`.
+  RollbackTransaction
   /// `CREATE [OR REPLACE] TYPE <name> AS ENUM (<labels>)`.
   ///
   /// The labels are kept in DECLARATION order because that order is the value's comparison order,
@@ -1237,9 +1252,11 @@ pub(all) enum Statement {
   /// type of the column being altered -- and its result is cast to the declared new type.
   AlterColumnTypeUsing(
     table~ : String,
+    path~ : Array[String],
     column~ : String,
     type_~ : LogicalType,
     using_~ : Expr,
+    using_sql~ : String,
   )
   /// `SET <name> = <value>`.
   ///

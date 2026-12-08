@@ -52,6 +52,35 @@ fn count_output(db : Database, count : Int32) -> QueryOutput raise EngineError {
 }
 
 ///|
+/// Resolve a mutable local table for `DELETE`/`UPDATE`/`ALTER`, rejecting views and external tables.
+fn resolve_mutable_local_table(
+  db : Database,
+  table : String,
+  path : Array[String],
+  op : String,
+) -> Table raise EngineError {
+  match resolve_table_target_parts(db, path, table) {
+    LocalTable(found) => found
+    LocalView(_) =>
+      raise EngineError::Catalog(
+        message="cannot " + op + " view '" + table + "'",
+      )
+    External(ext) =>
+      raise EngineError::NotSupported(
+        feature=op +
+          " on external table '" +
+          ext.catalog +
+          "." +
+          ext.schema +
+          "." +
+          ext.name +
+          "'",
+        detail="external catalogs support scan and insert only",
+      )
+  }
+}
+
+///|
 /// Execute `DELETE FROM <table> [WHERE <expr>]`.
 ///
 /// The predicate is evaluated ONCE over the scanned relation, so it sees every row exactly as a
@@ -61,16 +90,13 @@ fn count_output(db : Database, count : Int32) -> QueryOutput raise EngineError {
 fn execute_delete(
   db : Database,
   table : String,
+  path : Array[String],
   where_ : Expr?,
 ) -> QueryOutput raise EngineError {
-  let target = match db.find_table(table) {
-    Some(found) => found
-    None =>
-      raise EngineError::Catalog(message="table '" + table + "' does not exist")
-  }
+  let target = resolve_mutable_local_table(db, table, path, "DELETE")
   let (rel, origins) = build_source(
     db,
-    Some(TableRef(name=table, as_name=None)),
+    Some(TableRef(name=table, path~, as_name=None)),
   )
   let predicate = match where_ {
     Some(condition) =>
@@ -119,19 +145,16 @@ fn execute_delete(
 fn execute_update(
   db : Database,
   table : String,
+  path : Array[String],
   table_alias : String?,
   assignments : Array[(String, Expr)],
   from : FromSource?,
   where_ : Expr?,
 ) -> QueryOutput raise EngineError {
-  let target = match db.find_table(table) {
-    Some(found) => found
-    None =>
-      raise EngineError::Catalog(message="table '" + table + "' does not exist")
-  }
+  let target = resolve_mutable_local_table(db, table, path, "UPDATE")
   let (rel, origins) = build_source(
     db,
-    Some(TableRef(name=table, as_name=table_alias)),
+    Some(TableRef(name=table, path~, as_name=table_alias)),
   )
   // `UPDATE ... FROM` is a join: the predicate and the right-hand sides see the target row and
   // one source row at a time. The combined scope uses the same ORIGINS rule as a comma-FROM, so
@@ -291,15 +314,42 @@ fn execute_update(
 fn execute_alter_column_type_using(
   db : Database,
   table : String,
+  path : Array[String],
   column : String,
   type_ : LogicalType,
   using_ : Expr,
+  using_sql : String,
 ) -> QueryOutput raise EngineError {
-  let target = match db.find_table(table) {
-    Some(found) => found
-    None =>
-      raise EngineError::Catalog(message="table '" + table + "' does not exist")
+  let parts = if path.is_empty() { [table] } else { path }
+  if parts.length() >= 2 && !is_builtin_catalog_or_schema_prefix(parts[0]) {
+    let cat_name = parts[0]
+    match find_external_catalog(db, cat_name) {
+      Some(cat) =>
+        match cat.execute_ddl {
+          Some(cb) => {
+            notify_external_catalog_used(cat.name)
+            let ddl = "ALTER TABLE " +
+              parts.map(quote_sql_ident).join(".") +
+              " ALTER COLUMN " +
+              quote_sql_ident(column) +
+              " TYPE " +
+              type_.nested_name() +
+              " USING " +
+              using_sql
+            match cb(ddl) {
+              Ok(_) => return QueryOutput::empty()
+              Err(err) => raise err
+            }
+          }
+          None => ()
+        }
+      None =>
+        raise EngineError::Catalog(
+          message="Catalog \"" + cat_name + "\" does not exist!",
+        )
+    }
   }
+  let target = resolve_mutable_local_table(db, table, path, "ALTER")
   let index = match find_name(target.columns, column) {
     Some(found) => found
     None =>
@@ -334,7 +384,7 @@ fn execute_alter_column_type_using(
   // is in scope (`USING (a || b)` may name another column).
   let (rel, origins) = build_source(
     db,
-    Some(TableRef(name=table, as_name=None)),
+    Some(TableRef(name=table, path~, as_name=None)),
   )
   let bound = bind_expr(
     schema_with_origins(rel.names, rel.types, origins),

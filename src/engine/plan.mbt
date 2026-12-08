@@ -8,6 +8,8 @@ pub(all) enum PlanSource {
   /// A generated `range()`: rows are created when the scan asks for them, up to the bound the
   /// consumer passes as a row limit. The parameters are carried, not their values.
   SourceRange(RangeSource)
+  /// A table from an attached `ExternalCatalog`, carrying pushed-down projection/filters/limit.
+  SourceExternal(ExternalTable, ScanPushdown)
 }
 
 ///|
@@ -21,6 +23,7 @@ pub fn PlanSource::names(self : PlanSource) -> Array[String] {
     SourceTable(table) => table.columns + [hidden_rowid_column]
     SourceRelation(relation) => relation.names
     SourceRange(source) => [source.name]
+    SourceExternal(ext, pushdown) => projected_external_names(ext, pushdown)
   }
 }
 
@@ -31,6 +34,7 @@ pub fn PlanSource::types(self : PlanSource) -> Array[LogicalType] {
     SourceTable(table) => table.types + [BigInt]
     SourceRelation(relation) => relation.types
     SourceRange(source) => [source.value_type]
+    SourceExternal(ext, pushdown) => projected_external_types(ext, pushdown)
   }
 }
 
@@ -44,6 +48,8 @@ fn PlanSource::display_width(self : PlanSource) -> Int32 {
     SourceTable(table) => table.columns.length()
     SourceRelation(relation) => relation.names.length()
     SourceRange(_) => 1
+    SourceExternal(ext, pushdown) =>
+      projected_external_names(ext, pushdown).length()
   }
 }
 
@@ -54,6 +60,7 @@ pub fn PlanSource::row_count(self : PlanSource) -> Int32 {
     SourceTable(table) => table.row_count()
     SourceRelation(relation) => relation.row_count
     SourceRange(source) => source.count
+    SourceExternal(_, _) => 0
   }
 }
 
@@ -144,6 +151,8 @@ pub(all) struct PlanSortKey {
 /// silently lost a filter would still return plausible rows for many inputs.
 pub fn LogicalPlan::describe(self : LogicalPlan) -> String {
   match self {
+    PScan(SourceExternal(ext, pushdown)) =>
+      describe_external_scan(ext, pushdown)
     PScan(source) =>
       "Scan(" +
       source.row_count().to_string() +
@@ -1896,30 +1905,29 @@ pub fn build_plan_source(
   match from {
     // A SELECT without FROM has no column that a qualifier could name.
     None => (SourceRelation(Relation::unit(1)), [])
-    Some(TableRef(name~, as_name~)) =>
-      match db.find_table(name) {
-        Some(table) =>
-          (SourceTable(table), star_origins_for_table(table, as_name, name))
-        None =>
-          match db.find_view(name) {
-            // A view is not a stored table. DuckDB re-binds it on every reference (measured on
-            // 2.0.1), so the stored query is executed here, at the point the view is named.
-            Some(view) => {
-              let relation = view_relation(db, view)
-              let qualifier = match as_name {
-                Some(alias_name) => alias_name
-                None => name
-              }
-              (
-                SourceRelation(relation),
-                star_origins_for_width(relation.names.length(), Some(qualifier)),
-              )
-            }
-            None =>
-              raise EngineError::Catalog(
-                message="table '" + name + "' does not exist",
-              )
+    Some(TableRef(name~, path~, as_name~)) =>
+      match resolve_table_target_parts(db, path, name) {
+        LocalTable(table) =>
+          (
+            SourceTable(table),
+            star_origins_for_table(table, as_name, table.name),
+          )
+        LocalView(view) => {
+          let relation = view_relation(db, view)
+          let qualifier = match as_name {
+            Some(alias_name) => alias_name
+            None => view.name
           }
+          (
+            SourceRelation(relation),
+            star_origins_for_width(relation.names.length(), Some(qualifier)),
+          )
+        }
+        External(ext) =>
+          (
+            SourceExternal(ext, ScanPushdown::empty()),
+            star_origins_for_external(ext, as_name),
+          )
       }
     Some(ValuesRef(rows~, column_names~, as_name~)) => {
       let relation = eval_values(rows, column_names)
@@ -2139,6 +2147,19 @@ fn star_origins_for_table(
 }
 
 ///|
+/// The per-column qualifier list of an external table source.
+fn star_origins_for_external(
+  ext : ExternalTable,
+  as_name : String?,
+) -> Array[String] {
+  let qualifier = match as_name {
+    Some(value) => value
+    None => ext.name
+  }
+  star_origins_for_width(ext.columns.length(), Some(qualifier))
+}
+
+///|
 /// `width` copies of a source's qualifier. An unaliased source has no qualifier to report, so its
 /// columns carry the empty string and only a bare star or an unqualified name can reach them.
 fn star_origins_for_width(width : Int32, qualifier : String?) -> Array[String] {
@@ -2309,6 +2330,34 @@ pub fn materialise_source(
         name: source.name,
         base: source.base,
       })
+    }
+    SourceExternal(ext, pushdown) => {
+      if limit <= 0 {
+        let names = projected_external_names(ext, pushdown)
+        let types = projected_external_types(ext, pushdown)
+        return {
+          names,
+          types,
+          columns: types.map(fn(t) { Column::nulls(t, 0) }),
+          row_count: 0,
+        }
+      }
+      notify_external_catalog_used(ext.catalog)
+      let chunks = match (ext.scan)(pushdown) {
+        Ok(chunks) => chunks
+        Err(err) => raise err
+      }
+      let rel = external_chunks_to_relation(ext, pushdown, chunks)
+      if rel.row_count > limit {
+        {
+          names: rel.names,
+          types: rel.types,
+          columns: rel.columns.map(fn(column) { column.slice(0, limit) }),
+          row_count: limit,
+        }
+      } else {
+        rel
+      }
     }
   }
 }
