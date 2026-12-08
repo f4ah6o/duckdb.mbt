@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8659,
-    "pass": 8302,
+    "judged": 8677,
+    "pass": 8322,
     "mismatch": 0,
-    "unsupported": 357,
-    "skip": 2203
+    "unsupported": 355,
+    "skip": 2185
   },
   "rootCauses": [
     {
@@ -1537,24 +1537,6 @@
         {
           "file": "flatten.test",
           "sql": "ATTACH '{TEST_DIR}/flatten_validity.duckdb' AS flatten_db (ROW_GROUP_SIZE 2048)"
-        }
-      ]
-    },
-    {
-      "feature": "statement: BEGIN/COMMIT/ROLLBACK",
-      "casesUnlocked": 2,
-      "files": [
-        "insert_rollback.test",
-        "null_values.test"
-      ],
-      "cases": [
-        {
-          "file": "insert_rollback.test",
-          "sql": "BEGIN TRANSACTION"
-        },
-        {
-          "file": "null_values.test",
-          "sql": "BEGIN TRANSACTION"
         }
       ]
     },
