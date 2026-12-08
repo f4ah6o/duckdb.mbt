@@ -1059,6 +1059,7 @@ fn window_partitions(
   rel : Relation,
   spec : WindowSpec,
 ) -> Array[WindowPartition] raise EngineError {
+  check_active_cancel()
   let n = rel.row_count
   let key_columns : Array[Column] = []
   let descending : Array[Bool] = []
@@ -1082,6 +1083,9 @@ fn window_partitions(
   let index : Map[String, Int32] = Map([], capacity=16)
   let partitions : Array[Array[Int32]] = []
   for position = 0; position < n; position = position + 1 {
+    if (position & 2047) == 0 {
+      check_active_cancel()
+    }
     let row = order[position.to_int()]
     let parts : Array[String] = []
     for column in partition_columns {
@@ -1825,6 +1829,7 @@ fn compute_window_column(
   rel : Relation,
   spec : WindowSpec,
 ) -> Column raise EngineError {
+  check_active_cancel()
   let n = rel.row_count
   let values : Array[Scalar] = Array::make(n, Scalar::Null)
   // The filter is one column for the whole relation, evaluated once, not once per frame.
@@ -1833,6 +1838,9 @@ fn compute_window_column(
     Some(predicate) => {
       let mask = eval_bound(rel, predicate)
       for r = 0; r < n; r = r + 1 {
+        if (r & 2047) == 0 {
+          check_active_cancel()
+        }
         keep[r.to_int()] = match mask.value_at(r) {
           Bool(true) => true
           _ => false
@@ -1894,6 +1902,7 @@ fn compute_window_column(
   }
   let partitions = window_partitions(rel, spec)
   for partition in partitions {
+    check_active_cancel()
     let rows = partition.rows
     let size = rows.length()
     match spec.func {
@@ -1941,6 +1950,9 @@ fn compute_window_column(
       _ => []
     }
     for position = 0; position < size; position = position + 1 {
+      if (position & 2047) == 0 {
+        check_active_cancel()
+      }
       let row = rows[position.to_int()].to_int()
       match spec.func {
         WindowFunc::RowNumber =>
@@ -2102,6 +2114,7 @@ fn with_window_columns(
   rel : Relation,
   specs : Array[WindowSpec],
 ) -> Relation raise EngineError {
+  check_active_cancel()
   let computed = compute_window_columns(rel, specs)
   let names : Array[String] = []
   let types : Array[LogicalType] = []

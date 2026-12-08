@@ -395,6 +395,7 @@ fn slt_error_is_rejection(error : @engine.EngineError) -> Bool {
   match error.category() {
     @engine.ErrorCategory::NotSupported => false
     @engine.ErrorCategory::Internal => false
+    @engine.ErrorCategory::Interrupted => false
     @engine.ErrorCategory::Parser => true
     @engine.ErrorCategory::Binder => true
     @engine.ErrorCategory::Catalog => true

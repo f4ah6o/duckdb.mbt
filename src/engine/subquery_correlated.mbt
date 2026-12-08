@@ -62,13 +62,17 @@ fn resolve_subquery_value(
       value
     }
     Err(error) =>
-      match outer {
-        None => raise error
-        Some(scope) =>
-          if allow_correlation {
-            resolve_correlated_by_binding(query, run, scope, fold~)
-          } else {
-            raise refuse_correlation(error, kind)
+      match error {
+        EngineError::Interrupted(..) => raise error
+        _ =>
+          match outer {
+            None => raise error
+            Some(scope) =>
+              if allow_correlation {
+                resolve_correlated_by_binding(query, run, scope, fold~)
+              } else {
+                raise refuse_correlation(error, kind)
+              }
           }
       }
   }
@@ -150,6 +154,7 @@ fn resolve_correlated_by_binding(
           raise error
         }
         let column_type = probe_outer_column(run, scope.from, name) catch {
+          EngineError::Interrupted(..) as interrupted => raise interrupted
           _ => raise error
         }
         names.push(name)

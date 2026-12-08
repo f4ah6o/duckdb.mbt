@@ -25,6 +25,8 @@ pub(all) enum ErrorCategory {
   NotSupported
   /// An internal invariant was violated. Always a bug.
   Internal
+  /// Query execution was interrupted by a cancellation request.
+  Interrupted
 }
 
 ///|
@@ -50,6 +52,8 @@ pub suberror EngineError {
   NotSupported(feature~ : String, detail~ : String)
   /// An internal invariant was violated.
   Internal(message~ : String)
+  /// Query execution was interrupted by a cancellation request.
+  Interrupted(message~ : String)
 }
 
 ///|
@@ -70,6 +74,7 @@ pub fn EngineError::category(self : EngineError) -> ErrorCategory {
     Constraint(..) => Constraint
     NotSupported(..) => NotSupported
     Internal(..) => Internal
+    Interrupted(..) => Interrupted
   }
 }
 
@@ -85,6 +90,7 @@ pub fn ErrorCategory::name(self : ErrorCategory) -> String {
     Constraint => "constraint"
     NotSupported => "not_supported"
     Internal => "internal"
+    Interrupted => "interrupted"
   }
 }
 
@@ -100,5 +106,6 @@ pub fn EngineError::message(self : EngineError) -> String {
     Constraint(message~) => message
     NotSupported(feature~, detail~) => "\{feature} is not supported: \{detail}"
     Internal(message~) => "internal error: \{message}"
+    Interrupted(message~) => message
   }
 }

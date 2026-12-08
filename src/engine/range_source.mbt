@@ -65,9 +65,49 @@ pub fn range_column_name(
 let max_materialised_range_rows : Int32 = 400000
 
 ///|
+/// Generate a slice `[start_index, start_index + count)` of a range source with cooperative
+/// cancellation checks every `cancel_check_interval` rows.
+fn range_slice_relation(
+  source : RangeSource,
+  start_index : Int32,
+  count : Int32,
+) -> Relation raise EngineError {
+  check_active_cancel()
+  // Every generated value lies between start and stop, so it is representable as Int64 even
+  // when `i * step` alone would overflow: modular arithmetic gives the exact value of
+  // `start + i*step` whenever that value itself fits, which the row count guarantees.
+  //
+  // The values go STRAIGHT into the typed storage. Building an `Array[Scalar]` first (one boxed
+  // value per row, then a second pass to unbox it into the column) was the dominant cost of a
+  // materialised range: it doubled the peak and made every row an allocation. A BIGINT column is
+  // 8 bytes a row, so this is the one place the row count is allowed to be large.
+  let values : FixedArray[Int64] = FixedArray::make(count, 0L)
+  let mut i = 0
+  while i < count {
+    check_active_cancel()
+    let stop = if i + cancel_check_interval < count {
+      i + cancel_check_interval
+    } else {
+      count
+    }
+    while i < stop {
+      values[i] = source.start + (start_index + i).to_int64() * source.step
+      i = i + 1
+    }
+  }
+  {
+    names: [source.name],
+    types: [source.value_type],
+    columns: [Column::from_data(source.value_type, ColumnData::Int64(values))],
+    row_count: count,
+  }
+}
+
+///|
 /// Materialise a range source, or refuse by name when the consumer needs more rows than the
 /// executor can hold.
 pub fn range_relation(source : RangeSource) -> Relation raise EngineError {
+  check_active_cancel()
   if source.count > max_materialised_range_rows {
     raise EngineError::NotSupported(
       feature=source.base + "() materialisation",
@@ -82,21 +122,5 @@ pub fn range_relation(source : RangeSource) -> Relation raise EngineError {
         "() are generated without materialising and are not limited by this bound",
     )
   }
-  // Every generated value lies between start and stop, so it is representable as Int64 even
-  // when `i * step` alone would overflow: modular arithmetic gives the exact value of
-  // `start + i*step` whenever that value itself fits, which the row count guarantees.
-  //
-  // The values go STRAIGHT into the typed storage. Building an `Array[Scalar]` first (one boxed
-  // value per row, then a second pass to unbox it into the column) was the dominant cost of a
-  // materialised range: it doubled the peak and made every row an allocation. A BIGINT column is
-  // 8 bytes a row, so this is the one place the row count is allowed to be large.
-  let values : FixedArray[Int64] = FixedArray::makei(source.count, fn(i) {
-    source.start + i.to_int64() * source.step
-  })
-  {
-    names: [source.name],
-    types: [source.value_type],
-    columns: [Column::from_data(source.value_type, ColumnData::Int64(values))],
-    row_count: source.count,
-  }
+  range_slice_relation(source, 0, source.count)
 }

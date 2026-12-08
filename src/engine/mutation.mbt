@@ -88,6 +88,9 @@ fn execute_delete(
   let kept_rows : Array[Array[Scalar]] = []
   let kept_rowids : Array[Int64] = []
   for i = 0; i < rel.row_count; i = i + 1 {
+    if (i & 2047) == 0 {
+      check_active_cancel()
+    }
     let remove = match predicate {
       Some(column) => predicate_is_true(column, i)
       None => true
@@ -185,6 +188,9 @@ fn execute_update(
         None => None
       }
       for i = 0; i < rel.row_count; i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
         let old = relation_row(rel, i)
         let matches = match predicate {
           Some(column) => predicate_is_true(column, i)
@@ -211,9 +217,15 @@ fn execute_update(
     }
     Some(source_rel) =>
       for i = 0; i < rel.row_count; i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
         let old = relation_row(rel, i)
         let mut chosen : Array[Scalar]? = None
         for j = 0; j < source_rel.row_count; j = j + 1 {
+          if (j & 2047) == 0 {
+            check_active_cancel()
+          }
           let combined = old + relation_row(source_rel, j)
           let one = Relation::from_rows(scope_names, scope_types, [combined])
           let matches = match bound_where {

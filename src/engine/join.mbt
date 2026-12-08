@@ -121,6 +121,7 @@ pub fn join_relations(
   right : Relation,
   right_origins : Array[String],
 ) -> (Relation, Array[String]) raise EngineError {
+  check_active_cancel()
   let combined_names = left.names + right.names
   let combined_types = left.types + right.types
   let combined_origins = pad_origins(left_origins, left.names.length()) +
@@ -199,6 +200,9 @@ pub fn join_relations(
           let cross = cross_relations([left, right])
           let column = eval_bound(cross, bind_expr(combined, expr))
           for k = 0; k < total; k = k + 1 {
+            if (k & 2047) == 0 {
+              check_active_cancel()
+            }
             match column.value_at(k) {
               Bool(true) => flags[k] = true
               _ => ()
@@ -222,6 +226,9 @@ pub fn join_relations(
               )
               let column = eval_bound(cross, predicate)
               for k = 0; k < total; k = k + 1 {
+                if (k & 2047) == 0 {
+                  check_active_cancel()
+                }
                 let equal = match column.value_at(k) {
                   Bool(true) => true
                   _ => false
@@ -236,12 +243,18 @@ pub fn join_relations(
           } else {
             // CROSS JOIN, and a join written with no condition at all: every pair matches.
             for k = 0; k < total; k = k + 1 {
+              if (k & 2047) == 0 {
+                check_active_cancel()
+              }
               flags[k] = true
             }
           }
       }
     }
     for k = 0; k < total; k = k + 1 {
+      if (k & 2047) == 0 {
+        check_active_cancel()
+      }
       if flags[k] {
         let li = k / right_rows
         let rj = k % right_rows
@@ -255,6 +268,9 @@ pub fn join_relations(
     // right row; the matched pairs above come first, which is the order a nested loop produces.
     if kind == JoinLeft || kind == JoinFull {
       for i = 0; i < left_rows; i = i + 1 {
+        if (i & 2047) == 0 {
+          check_active_cancel()
+        }
         if !matched_left[i.to_int()] {
           pair_left.push(i)
           pair_right.push(-1)
@@ -263,6 +279,9 @@ pub fn join_relations(
     }
     if kind == JoinRight || kind == JoinFull {
       for j = 0; j < right_rows; j = j + 1 {
+        if (j & 2047) == 0 {
+          check_active_cancel()
+        }
         if !matched_right[j.to_int()] {
           pair_left.push(-1)
           pair_right.push(j)
@@ -298,6 +317,9 @@ pub fn join_relations(
       let merged_type = left.types[li]
       let values : Array[Scalar] = []
       for r = 0; r < output_rows; r = r + 1 {
+        if (r & 2047) == 0 {
+          check_active_cancel()
+        }
         let l = pair_left[r]
         let rr = pair_right[r]
         if l >= 0 {
@@ -334,6 +356,9 @@ pub fn join_relations(
       origins.push(left_origins_raw(left_origins, c))
       let values : Array[Scalar] = []
       for r = 0; r < output_rows; r = r + 1 {
+        if (r & 2047) == 0 {
+          check_active_cancel()
+        }
         values.push(pick(pair_left[r], left.columns[c]))
       }
       data.push(values)
@@ -347,6 +372,9 @@ pub fn join_relations(
       origins.push(left_origins_raw(right_origins, c))
       let values : Array[Scalar] = []
       for r = 0; r < output_rows; r = r + 1 {
+        if (r & 2047) == 0 {
+          check_active_cancel()
+        }
         values.push(pick(pair_right[r], right.columns[c]))
       }
       data.push(values)
@@ -358,6 +386,9 @@ pub fn join_relations(
       origins.push(left_origins_raw(left_origins, c))
       let values : Array[Scalar] = []
       for r = 0; r < output_rows; r = r + 1 {
+        if (r & 2047) == 0 {
+          check_active_cancel()
+        }
         values.push(pick(pair_left[r], left.columns[c]))
       }
       data.push(values)
@@ -368,6 +399,9 @@ pub fn join_relations(
       origins.push(left_origins_raw(right_origins, c))
       let values : Array[Scalar] = []
       for r = 0; r < output_rows; r = r + 1 {
+        if (r & 2047) == 0 {
+          check_active_cancel()
+        }
         values.push(pick(pair_right[r], right.columns[c]))
       }
       data.push(values)
