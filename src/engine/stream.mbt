@@ -220,6 +220,11 @@ pub fn Database::stream(
       // emitting the result in chunks returns exactly the rows `execute` would return.
       let blocking = stmt.order_by.length() > 0 ||
         stmt.offset is Some(_) ||
+        // DISTINCT is blocking: it cannot emit a row before it knows whether the row was
+        // already emitted. It used to be neither streamed nor refused, which silently answered
+        // the source rows instead of the deduplicated ones; computing it through the plan path
+        // (PDistinct) returns exactly the rows `execute` returns.
+        stmt.distinct ||
         from_needs_plan ||
         items_have_window(stmt.items) ||
         // A modified star is expanded against the source schema, which this pull-based path

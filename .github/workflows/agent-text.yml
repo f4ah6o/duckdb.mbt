@@ -1,0 +1,37 @@
+name: agent-text
+
+# The enforcement layer for guidance that used to exist only as prose. Both jobs are
+# node-stdlib-only, offline and deterministic, so they cost seconds and never flake on a
+# toolchain download. Rules that need MoonBit, libduckdb, a browser or the GitHub API stay in
+# ci.yml or are recorded as deferred in docs/audit/ENFORCEMENT.md.
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  static-rules:
+    name: agent-text/static-rules
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Agent-facing text is registered and within budget
+        run: node scripts/check_agent_text.mjs
+
+      - name: Static repository rules
+        run: node scripts/check_repo_rules.mjs
+
+      - name: Unit-test the moon.pkg parser used by the rule checks
+        run: node --test scripts/lib/moon_pkg.test.mjs

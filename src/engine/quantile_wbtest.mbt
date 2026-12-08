@@ -28,7 +28,7 @@ fn rejection_of(db : Database, sql : String) -> String raise {
 
 ///|
 /// `approx_quantile` is EXACT here, on purpose: DuckDB's version is a t-digest sketch. The
-/// deviation is documented in docs/HANDOFF.md and stated in `eval_aggregate`; these tests pin the
+/// deviation is stated in `eval_aggregate`; these tests pin the
 /// behaviour that replaces it, so a later change to a real sketch has to come with a decision.
 test "approx_quantile is exact and keeps the argument type" {
   let db = Database::new()

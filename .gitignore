@@ -10,3 +10,6 @@ node_modules/
 # Build and pnpm caches that must never be committed
 .pnpm-store/
 .tmp-sw/
+
+# Local audit/ablation scratch (not part of the deliverable)
+.audit/

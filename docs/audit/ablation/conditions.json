@@ -1,0 +1,106 @@
+{
+  "frozenAt": "2026-12-07T21:27:22.415Z",
+  "task": "T-1: implement the missing entropy(x) evaluation (aggregate + window form)",
+  "baseState": "HEAD 2b3d182 with the entropy evaluation replaced by a NotSupported refusal; src/engine/entropy_wbtest.mbt removed; visible acceptance test src/engine/entropy_task_wbtest.mbt added. 992 tests, 3 failures.",
+  "sharedInAllConditions": [
+    "all source and test code",
+    "data files (JSON, SQL fixtures, .test corpus)",
+    "TASK.md",
+    "node_modules (read-only symlink to the pinned @duckdb/node-api)",
+    "single-commit git history with no solution"
+  ],
+  "A": {
+    "description": "every agent-facing text file at the audit baseline (original AGENTS.md 3205 B + all repo docs)",
+    "agentsMd": "original",
+    "files": [
+      ".githooks/README.md",
+      ".github/PULL_REQUEST_TEMPLATE/pbt.md",
+      "AGENTS.md",
+      "ARCHITECTURE.md",
+      "BENCHMARKS.md",
+      "CONFORMANCE.md",
+      "MIGRATION.md",
+      "README.mbt.md",
+      "README.md",
+      "ROADMAP.md",
+      "SUITE-STATUS.md",
+      "TASK.md",
+      "docs/BASELINE.md",
+      "docs/HANDOFF.md",
+      "docs/UNSUPPORTED.md",
+      "docs/handoffs/README.md",
+      "issues/done/0003-differential-harness.md",
+      "issues/done/0005-pure-js-bundle.md",
+      "issues/done/0006-ci-cross-target.md",
+      "issues/done/0007-conformance-dashboard.md",
+      "issues/done/0009-target-gating-repair.md",
+      "issues/done/0013-state-machine-repair.md",
+      "issues/done/0014-split-oracle-package.md",
+      "issues/open/0001-audit-baseline.md",
+      "issues/open/0002-engine-skeleton.md",
+      "issues/open/0004-oracle-recorder.md",
+      "issues/open/0008-known-mismatches.md",
+      "issues/open/0010-sql-frontend.md",
+      "issues/open/0011-binder-and-executor.md",
+      "issues/open/0012-differential-corpus.md",
+      "refs/ffi.md",
+      "src/duckdb.pbt.md"
+    ]
+  },
+  "B": {
+    "description": "post-reduction candidate set: minimal AGENTS.md (1209 B) + retained generated/operational docs",
+    "agentsMd": "minimal 1209 B",
+    "files": [
+      "AGENTS.md",
+      "CONFORMANCE.md",
+      "MIGRATION.md",
+      "README.mbt.md",
+      "README.md",
+      "SUITE-STATUS.md",
+      "TASK.md",
+      "docs/UNSUPPORTED.md",
+      "docs/handoffs/README.md"
+    ]
+  },
+  "C": {
+    "description": "minimal root only: minimal AGENTS.md (1209 B), all other docs absent",
+    "agentsMd": "minimal 1209 B",
+    "files": [
+      "AGENTS.md",
+      "TASK.md"
+    ]
+  },
+  "removedFromBAndC": [
+    "ARCHITECTURE.md",
+    "BENCHMARKS.md",
+    "ROADMAP.md",
+    "docs/BASELINE.md",
+    "docs/HANDOFF.md",
+    "refs/ffi.md",
+    "src/duckdb.pbt.md",
+    "issues/",
+    ".github/PULL_REQUEST_TEMPLATE/",
+    ".githooks/README.md",
+    "tests/sqllogictest/audit-round*.txt"
+  ],
+  "removedOnlyFromC": [
+    "CONFORMANCE.md",
+    "SUITE-STATUS.md",
+    "docs/UNSUPPORTED.md",
+    "docs/handoffs/README.md",
+    "README.mbt.md",
+    "README.md",
+    "MIGRATION.md"
+  ],
+  "removedFromAllRuns": [
+    "docs/audit/ (the audit's own scaffolding and protocol)"
+  ],
+  "constants": [
+    "session skill catalog (session-level, not a repository file: identical in every condition)",
+    "model deepseek-v4.1-flash:1017",
+    "permission preset workspace-write",
+    "identical prompt except the absolute run path",
+    "wall-clock budget ~30 min"
+  ],
+  "note": "README.mbt.md and MIGRATION.md are user-facing package documents; they are removed in C only because C is defined as zero additional documents, and they are never linked from the agent instructions."
+}
