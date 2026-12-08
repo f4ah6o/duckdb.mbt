@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@duckdb/duckdb-wasm':
-        specifier: 1.33.1-dev124.0
-        version: 1.33.1-dev124.0
+        specifier: 1.33.1-dev128.0
+        version: 1.33.1-dev128.0
       '@duckdb/node-api':
         specifier: 2.0.1-r.1
         version: 2.0.1-r.1
@@ -21,8 +21,8 @@ importers:
 
 packages:
 
-  '@duckdb/duckdb-wasm@1.33.1-dev124.0':
-    resolution: {integrity: sha512-emdnMQFX+VmuAGA2qb1DbWv6PD4W3v6kzu64UuFIlEcY6z7i0pJwy1AQAfBflnxctagB0TAZsUz/nnjT5dFmTA==}
+  '@duckdb/duckdb-wasm@1.33.1-dev128.0':
+    resolution: {integrity: sha512-XiDStGvwCWes6WOrHwfXQhB2as83hSvqk372GaYaYbTezH+X1Yr7TfSBJBh02MXKbGoLP8bFqhtP/868x52CGQ==}
 
   '@duckdb/node-api@2.0.1-r.1':
     resolution: {integrity: sha512-YAuAEZOgd511AZkXl0i3c7WFlTdIE6hEa5avih+fwJ+FYgkhgyis9IU7b++IEadT2+9tGRh8QZK9qALOtLwdXw==}
@@ -190,7 +190,7 @@ packages:
 
 snapshots:
 
-  '@duckdb/duckdb-wasm@1.33.1-dev124.0':
+  '@duckdb/duckdb-wasm@1.33.1-dev128.0':
     dependencies:
       apache-arrow: 17.0.0
 
