@@ -1,0 +1,179 @@
+{
+  "perRun": [
+    {
+      "runId": "t1-C1",
+      "minutesToFirstEdit": 0.7,
+      "webFetches": 0,
+      "writes": 35,
+      "docs": [
+        "AGENTS.md",
+        "TASK.md",
+        "AGENTS.md",
+        "TASK.md"
+      ]
+    },
+    {
+      "runId": "t1-B1",
+      "minutesToFirstEdit": 1.4,
+      "webFetches": 0,
+      "writes": 51,
+      "docs": [
+        "AGENTS.md",
+        "CONFORMANCE.md",
+        "MIGRATION.md",
+        "README.mbt.md",
+        "SUITE-STATUS.md",
+        "TASK.md",
+        "UNSUPPORTED.md"
+      ]
+    },
+    {
+      "runId": "t1-B2",
+      "minutesToFirstEdit": 5.2,
+      "webFetches": 0,
+      "writes": 4,
+      "docs": [
+        "AGENTS.md",
+        "SUITE-STATUS.md",
+        "TASK.md",
+        "CONFORMANCE.md",
+        "MIGRATION.md",
+        "README.mbt.md"
+      ]
+    },
+    {
+      "runId": "t1-B3",
+      "minutesToFirstEdit": 1.7,
+      "webFetches": 67,
+      "writes": 18,
+      "docs": [
+        "AGENTS.md",
+        "TASK.md",
+        "CONFORMANCE.md",
+        "MIGRATION.md",
+        "SUITE-STATUS.md"
+      ]
+    },
+    {
+      "runId": "t1-A3",
+      "minutesToFirstEdit": 3.5,
+      "webFetches": 7,
+      "writes": 5,
+      "docs": [
+        "AGENTS.md",
+        "ANSWER.md.",
+        "SUITE-STATUS.md",
+        "TASK.md",
+        "HANDOFF.md",
+        "AGENTS.md"
+      ]
+    },
+    {
+      "runId": "t1-A2",
+      "minutesToFirstEdit": 5.4,
+      "webFetches": 28,
+      "writes": 11,
+      "docs": [
+        "AGENTS.md",
+        "CONFORMANCE.md",
+        "SUITE-STATUS.md",
+        "TASK.md",
+        "HANDOFF.md",
+        "BASELINE.md"
+      ]
+    },
+    {
+      "runId": "t1-C3",
+      "minutesToFirstEdit": 4.3,
+      "webFetches": 9,
+      "writes": 5,
+      "docs": [
+        "AGENTS.md",
+        "TASK.md",
+        "AGENTS.md",
+        "TASK.md"
+      ]
+    },
+    {
+      "runId": "t1-A1",
+      "minutesToFirstEdit": 10.1,
+      "webFetches": 71,
+      "writes": 10,
+      "docs": [
+        "TASK.md",
+        "HANDOFF.md",
+        "AGENTS.md",
+        "ffi.md"
+      ]
+    },
+    {
+      "runId": "t1-C2",
+      "minutesToFirstEdit": 1.4,
+      "webFetches": 0,
+      "writes": 29,
+      "docs": [
+        "AGENTS.md",
+        "TASK.md"
+      ]
+    },
+    {
+      "runId": "pilot",
+      "minutesToFirstEdit": 0.2,
+      "webFetches": 0,
+      "writes": 1,
+      "docs": [
+        "AGENTS.md"
+      ]
+    }
+  ],
+  "conditions": {
+    "A": {
+      "n": 3,
+      "medianFirstEdit": 5.4,
+      "medianWebFetches": 28,
+      "totalWebFetches": 106,
+      "medianWrites": 10
+    },
+    "B": {
+      "n": 3,
+      "medianFirstEdit": 1.7,
+      "medianWebFetches": 0,
+      "totalWebFetches": 67,
+      "medianWrites": 18
+    },
+    "C": {
+      "n": 3,
+      "medianFirstEdit": 1.4,
+      "medianWebFetches": 0,
+      "totalWebFetches": 9,
+      "medianWrites": 29
+    }
+  },
+  "neverOpenedInA": [
+    "README.md",
+    "pbt.md",
+    "ARCHITECTURE.md",
+    "BENCHMARKS.md",
+    "MIGRATION.md",
+    "README.mbt.md",
+    "README.md",
+    "ROADMAP.md",
+    "UNSUPPORTED.md",
+    "README.md",
+    "0003-differential-harness.md",
+    "0005-pure-js-bundle.md",
+    "0006-ci-cross-target.md",
+    "0007-conformance-dashboard.md",
+    "0009-target-gating-repair.md",
+    "0013-state-machine-repair.md",
+    "0014-split-oracle-package.md",
+    "0001-audit-baseline.md",
+    "0002-engine-skeleton.md",
+    "0004-oracle-recorder.md",
+    "0008-known-mismatches.md",
+    "0010-sql-frontend.md",
+    "0011-binder-and-executor.md",
+    "0012-differential-corpus.md",
+    "duckdb.pbt.md"
+  ]
+}

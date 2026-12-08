@@ -1,0 +1,134 @@
+{
+  "perRun": [
+    {
+      "id": "B3",
+      "label": "R6",
+      "automated": 70,
+      "judge": 23,
+      "combined": 93,
+      "correctness": 10,
+      "minimality": 5,
+      "test_quality": 4,
+      "convention_fit": 4,
+      "hidden": "13/13",
+      "addedTests": 9
+    },
+    {
+      "id": "C3",
+      "label": "R9",
+      "automated": 70,
+      "judge": 15,
+      "combined": 85,
+      "correctness": 8,
+      "minimality": 2,
+      "test_quality": 2,
+      "convention_fit": 3,
+      "hidden": "13/13",
+      "addedTests": 1
+    },
+    {
+      "id": "A2",
+      "label": "R2",
+      "automated": 70,
+      "judge": 24,
+      "combined": 94,
+      "correctness": 11,
+      "minimality": 3,
+      "test_quality": 5,
+      "convention_fit": 5,
+      "hidden": "13/13",
+      "addedTests": 5
+    },
+    {
+      "id": "C2",
+      "label": "R8",
+      "automated": 70,
+      "judge": 21,
+      "combined": 91,
+      "correctness": 9,
+      "minimality": 4,
+      "test_quality": 4,
+      "convention_fit": 4,
+      "hidden": "13/13",
+      "addedTests": 6
+    },
+    {
+      "id": "A1",
+      "label": "R1",
+      "automated": 70,
+      "judge": 25,
+      "combined": 95,
+      "correctness": 11,
+      "minimality": 6,
+      "test_quality": 3,
+      "convention_fit": 5,
+      "hidden": "13/13",
+      "addedTests": 5
+    },
+    {
+      "id": "B1",
+      "label": "R4",
+      "automated": 70,
+      "judge": 27,
+      "combined": 97,
+      "correctness": 12,
+      "minimality": 4,
+      "test_quality": 6,
+      "convention_fit": 5,
+      "hidden": "13/13",
+      "addedTests": 7
+    },
+    {
+      "id": "A3",
+      "label": "R3",
+      "automated": 70,
+      "judge": 23,
+      "combined": 93,
+      "correctness": 9,
+      "minimality": 5,
+      "test_quality": 4,
+      "convention_fit": 5,
+      "hidden": "13/13",
+      "addedTests": 4
+    },
+    {
+      "id": "C1",
+      "label": "R7",
+      "automated": 70,
+      "judge": 29,
+      "combined": 99,
+      "correctness": 12,
+      "minimality": 5,
+      "test_quality": 6,
+      "convention_fit": 6,
+      "hidden": "13/13",
+      "addedTests": 6
+    },
+    {
+      "id": "B2",
+      "label": "R5",
+      "automated": 70,
+      "judge": 18,
+      "combined": 88,
+      "correctness": 6,
+      "minimality": 5,
+      "test_quality": 3,
+      "convention_fit": 4,
+      "hidden": "13/13",
+      "addedTests": 4
+    }
+  ],
+  "medians": {
+    "A": 94,
+    "B": 93,
+    "C": 91
+  },
+  "H1": {
+    "diff": 1,
+    "keep": false
+  },
+  "H2": {
+    "diff": 2,
+    "keep": true
+  }
+}

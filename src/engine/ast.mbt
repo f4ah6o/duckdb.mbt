@@ -124,7 +124,7 @@ pub(all) enum AggFunc {
   /// engine returns the EXACT quantile instead -- the same definition `quantile_cont` uses -- and
   /// keeps the argument's type rather than forcing DOUBLE, so `approx_quantile(decimal_col, 0.5)`
   /// is exact rather than a sketch estimate. That is a deliberate semantic deviation, recorded in
-  /// docs/HANDOFF.md: the name promises an approximation, and this returns the precise answer.
+  /// the name promises an approximation while this returns the precise answer.
   ApproxQuantile(Double)
   /// `approx_quantile(expr, [p1, p2, ...])`: one exact quantile per percentile, as a LIST.
   ///
@@ -170,7 +170,7 @@ pub(all) enum AggFunc {
   /// than the name. Ties are broken by first occurrence in the input (or in the aggregate's own
   /// `ORDER BY`, when one is given), never by the sketch's table order, so the result is a
   /// function of the input rows alone. A caller depending on DuckDB's sketch values, or on its
-  /// tie order, must not assume they match. Recorded in docs/HANDOFF.md.
+  /// tie order, must not assume they match.
   ApproxTopK
   /// `list(expr)`: every value in the group, as a LIST in the group's row order.
   ///

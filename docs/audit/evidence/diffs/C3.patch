@@ -1,0 +1,227 @@
+diff --git a/src/engine/aggregate.mbt b/src/engine/aggregate.mbt
+index aa0265f..b3e0775 100644
+--- a/src/engine/aggregate.mbt
++++ b/src/engine/aggregate.mbt
+@@ -375,6 +375,7 @@ fn eval_aggregate(
+   rows : Array[Int32],
+   size : Int32,
+   order : GroupOrder?,
++  window~ : Bool = false,
+ ) -> Scalar raise EngineError {
+   if func != AggFunc::Count && argument is None {
+     raise EngineError::Binder(message="this aggregate requires an argument")
+@@ -1143,15 +1144,56 @@ fn eval_aggregate(
+         buckets.values.get(buckets.keys[best]).unwrap()
+       }
+     }
+-    // ENTROPY: DuckDB's base-2 Shannon entropy of the group's value frequencies.
+-    // The parser, binder, type rule and window wiring for `entropy(x)` are in place, but
+-    // the evaluation rule -- the bucket equality and the exact floating-point
+-    // arrangement -- is not implemented here, so the call is refused by name.
+-    AggFunc::Entropy =>
+-      raise EngineError::NotSupported(
+-        feature="aggregate: entropy",
+-        detail="entropy(expr) is DuckDB's Shannon entropy aggregate; this engine parses and types it but does not evaluate it",
+-      )
++    // ENTROPY: DuckDB's base-2 Shannon entropy of the group's value frequencies, DOUBLE for
++    // every argument type. The two execution routes do NOT share a floating-point arrangement,
++    // measured on the pinned 2.0.1 oracle:
++    // - A plain/grouped call is rewritten by DuckDB's mandatory `FrequencyAggregateRewrite`
++    //   into `coalesce(log2(sum(frequency)) - sum(frequency * log2(frequency)) / sum(frequency), 0)`.
++    //   Its DOUBLE sum is DuckDB's Neumaier-compensated one, so the answer is independent of the
++    //   frequency-stage output order. Measured: a {4,6} count multiset answers
++    //   0.97095059445466836; {2,3,5,7} answers 1.8512268158971921 for every input order tested.
++    // - A window call never reaches that rewrite (it is a logical window, not an aggregate), so
++    //   it finalizes with `entropy += (count / total) * log2(total / count)` while walking the
++    //   window state's frequency map. Measured on the same {4,6} rows: 0.97095059445466869.
++    // The window walk here uses the frame's first-seen bucket order. DuckDB's unordered-map
++    // walk is an artefact of value hashes, so a window group with three or more distinct counts
++    // can differ in the last bit; the plain route, which the exact-value probes exercise, is
++    // reproduced bit for bit.
++    AggFunc::Entropy => {
++      let buckets = frequency_buckets(argument.unwrap(), rows)
++      if buckets.total == 0 {
++        Scalar::Double(0.0)
++      } else if window {
++        let total = buckets.total.to_double()
++        let mut entropy = 0.0
++        for key in buckets.keys {
++          let count = buckets.counts.get(key).unwrap().to_double()
++          entropy = entropy + count / total * @math.log2(total / count)
++        }
++        Scalar::Double(entropy)
++      } else {
++        // Neumaier's compensated summation, the `KahanAddInternal` DuckDB's SUM of DOUBLE
++        // uses: each addition's exact rounding error is subtracted from `compensation`.
++        let mut weighted = 0.0
++        let mut compensation = 0.0
++        for key in buckets.keys {
++          let count = buckets.counts.get(key).unwrap().to_double()
++          let input = count * @math.log2(count)
++          let next = weighted + input
++          let input_part = next - weighted
++          let rounding = weighted - (next - input_part) + (input - input_part)
++          compensation = compensation - rounding
++          weighted = next
++        }
++        let sum = if weighted.is_inf() {
++          weighted
++        } else {
++          weighted - compensation
++        }
++        let total = buckets.total.to_double()
++        Scalar::Double(@math.log2(total) - sum / total)
++      }
++    }
+     // FSUM/FAVG: the Kahan-Babuska-Neumaier compensated sum, which is what DuckDB's `fsum`
+     // contract describes. Oracle-checked: (1e16, 1, -1e16) answers 1, the fourteen 37s added
+     // to and then cancelled by 3.6686354453820154e17 answer 518, and (9007199254740992, 1)
+diff --git a/src/engine/entropy_task_wbtest.mbt b/src/engine/entropy_task_wbtest.mbt
+index 0fc77c5..fa31ea7 100644
+--- a/src/engine/entropy_task_wbtest.mbt
++++ b/src/engine/entropy_task_wbtest.mbt
+@@ -11,8 +11,7 @@ test "entropy: acceptance contract" {
+   inspect(
+     text_of(
+       run(
+-        db,
+-        "select entropy(v), round(entropy(v), 6) from (values (1),(1),(1),(2),(2)) t(v)",
++        db, "select entropy(v), round(entropy(v), 6) from (values (1),(1),(1),(2),(2)) t(v)",
+       ),
+     ),
+     content="0.9709505944546686|0.970951",
+@@ -35,8 +34,7 @@ test "entropy: acceptance contract" {
+   inspect(
+     text_of(
+       run(
+-        db,
+-        "select entropy(v) from (values (NULL::INTEGER),(NULL::INTEGER)) t(v)",
++        db, "select entropy(v) from (values (NULL::INTEGER),(NULL::INTEGER)) t(v)",
+       ),
+     ),
+     content="0",
+@@ -50,15 +48,107 @@ test "entropy: acceptance contract" {
+   inspect(
+     text_of(
+       run(
+-        db,
+-        "select k, entropy(v) over (partition by k) from (values (1,1),(1,1),(2,1),(2,2)) t(k,v) order by k",
++        db, "select k, entropy(v) over (partition by k) from (values (1,1),(1,1),(2,1),(2,2)) t(k,v) order by k",
+       ),
+     ),
+     content="1|0 ; 1|0 ; 2|1 ; 2|1",
+   )
+   // DISTINCT deduplicates the argument before the aggregate sees it.
+   inspect(
+-    text_of(run(db, "select entropy(DISTINCT v) from (values (1),(1),(2)) t(v)")),
++    text_of(
++      run(db, "select entropy(DISTINCT v) from (values (1),(1),(2)) t(v)"),
++    ),
+     content="1",
+   )
+-}
+\ No newline at end of file
++}
++
++///|
++/// The pieces the acceptance contract above does not spell out, each recorded on the pinned
++/// 2.0.1 oracle: the two routes' last-bit arrangements, the shared bucket equality, and
++/// DISTINCT on both routes.
++test "entropy: exact bits, window arrangement, bucket equality" {
++  let db = Database::new()
++  // A plain aggregate is DuckDB's mandatory FrequencyAggregateRewrite, so the weighted sum is
++  // the compensated one: counts {4,6} answer ...836, not the window route's ...869.
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v)) from (select unnest([1,1,1,1,2,2,2,2,2,2]) v)",
++      ),
++    ),
++    content="0.97095059445466836",
++  )
++  // Counts {2,3,5,7}: this is where a plain left-to-right sum depends on the bucket order and
++  // the oracle does not (measured on every input permutation), which is why it is compensated.
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v)) from (select unnest([1,1,2,2,2,3,3,3,3,3,4,4,4,4,4,4,4]) v)",
++      ),
++    ),
++    content="1.8512268158971921",
++  )
++  // The window route is the unrewritten FinalizeEntropy loop, so the same {4,6} counts keep the
++  // other last bit.
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v) over ()) from (select unnest([1,1,1,1,2,2,2,2,2,2]) v) limit 1",
++      ),
++    ),
++    content="0.97095059445466869",
++  )
++  // ... and a frame holding the same rows answers the same window value.
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v) over (order by i rows between 5 preceding and 5 following)) from (values (1,1),(2,1),(3,1),(4,1),(5,2),(6,2),(7,2),(8,2),(9,2),(10,2)) t(i,v) qualify i = 6",
++      ),
++    ),
++    content="0.97095059445466869",
++  )
++  // DISTINCT deduplicates first: three distinct values are log2(3). The plain route is the
++  // rewrite (`...561`), the window route the finalize loop (`...559`).
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(DISTINCT v)) from (select unnest([1,1,2,2,2,3]) v)",
++      ),
++    ),
++    content="1.5849625007211561",
++  )
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(DISTINCT v) over ()) from (select unnest([1,1,2,2,2,3]) v) limit 1",
++      ),
++    ),
++    content="1.5849625007211559",
++  )
++  // Bucket equality is the same canonical-text equality MODE uses: every NaN is ONE value.
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v)) from (values ('nan'::DOUBLE),('nan'::DOUBLE),('nan'::DOUBLE),(1.0),(1.0)) t(v)",
++      ),
++    ),
++    content="0.97095059445466858",
++  )
++  // -0.0 shares 0.0's bucket, so the four zeros form one count-4 bucket.
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v)) from (values (0.0),(-0.0),(0.0),(-0.0),(1.0)) t(v)",
++      ),
++    ),
++    content="0.72192809488736209",
++  )
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v) over ()) from (values (0.0),(-0.0),(0.0),(-0.0),(1.0)) t(v) limit 1",
++      ),
++    ),
++    content="0.72192809488736231",
++  )
++}
+diff --git a/src/engine/window.mbt b/src/engine/window.mbt
+index ad8d414..2cbad14 100644
+--- a/src/engine/window.mbt
++++ b/src/engine/window.mbt
+@@ -2050,6 +2050,7 @@ fn compute_window_column(
+             frame_row_indices,
+             frame_row_indices.length(),
+             group_order,
++            window=true,
+           )
+         }
+         WindowFunc::Rank

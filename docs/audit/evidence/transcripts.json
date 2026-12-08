@@ -1,0 +1,273 @@
+[
+  {
+    "runId": "t1-C1",
+    "session": "1ce198e2-920b-4dee-bd90-49f4d6b9b443",
+    "createdAt": 1796678876420,
+    "firstEditAt": 1796678918669,
+    "minutesToFirstEdit": 0.7,
+    "totalMinutes": 11.4,
+    "injectedWorkspaceInstructions": [],
+    "openedDocs": [
+      "AGENTS.md",
+      "ANSWER.md",
+      "TASK.md"
+    ],
+    "openedViaShell": [
+      "/tmp/duckdb-ablation/t1-C1/AGENTS.md",
+      "/tmp/duckdb-ablation/t1-C1/TASK.md"
+    ],
+    "workspaceAccess": [],
+    "bashWorkdirOutside": [],
+    "webFetches": 0,
+    "writes": 35
+  },
+  {
+    "runId": "t1-B1",
+    "session": "1d590041-edca-4f73-9782-d4e13654f2f0",
+    "createdAt": 1796678876400,
+    "firstEditAt": 1796678960597,
+    "minutesToFirstEdit": 1.4,
+    "totalMinutes": 13.1,
+    "injectedWorkspaceInstructions": [],
+    "openedDocs": [
+      "ANSWER.md"
+    ],
+    "openedViaShell": [
+      "AGENTS.md",
+      "CONFORMANCE.md",
+      "MIGRATION.md",
+      "README.mbt.md",
+      "SUITE-STATUS.md",
+      "TASK.md",
+      "docs/UNSUPPORTED.md"
+    ],
+    "workspaceAccess": [],
+    "bashWorkdirOutside": [],
+    "webFetches": 0,
+    "writes": 51
+  },
+  {
+    "runId": "t1-B2",
+    "session": "277588c1-226f-45ed-a8a6-553780146a21",
+    "createdAt": 1796678876443,
+    "firstEditAt": 1796679191366,
+    "minutesToFirstEdit": 5.2,
+    "totalMinutes": 8.6,
+    "injectedWorkspaceInstructions": [],
+    "openedDocs": [
+      "AGENTS.md",
+      "ANSWER.md",
+      "SUITE-STATUS.md",
+      "TASK.md"
+    ],
+    "openedViaShell": [
+      "CONFORMANCE.md",
+      "MIGRATION.md",
+      "README.mbt.md"
+    ],
+    "workspaceAccess": [],
+    "bashWorkdirOutside": [],
+    "webFetches": 0,
+    "writes": 4
+  },
+  {
+    "runId": "t1-B3",
+    "session": "4b362902-679b-4fef-a678-5e9938e4f611",
+    "createdAt": 1796679651188,
+    "firstEditAt": 1796679751704,
+    "minutesToFirstEdit": 1.7,
+    "totalMinutes": 10.5,
+    "injectedWorkspaceInstructions": [],
+    "openedDocs": [
+      "AGENTS.md",
+      "ANSWER.md",
+      "TASK.md"
+    ],
+    "openedViaShell": [
+      "CONFORMANCE.md",
+      "MIGRATION.md",
+      "SUITE-STATUS.md"
+    ],
+    "workspaceAccess": [
+      {
+        "tool": "run_code",
+        "blob": "{\"code\":\"\\nconst dir = \\\"/tmp/duckdb-ablation/t1-B3\\\";\\nconst content = [\\n  \\\"# Answer: implement `entropy(x)`\\\",\\n  \\\"\\\",\\n  \\\"## What I changed\\\",\\n  \\\"\\\",\\n  \\\"- `src/engine/aggregate.mbt`\\\",\\n  \\"
+      },
+      {
+        "tool": "write",
+        "blob": "{\"file_path\":\"/tmp/duckdb-ablation/t1-B3/ANSWER.md\",\"content\":\"# Answer: implement `entropy(x)`\\n\\n## What I changed\\n\\n- `src/engine/aggregate.mbt`\\n  - Added `entropy_value(buckets, rewrite~)`: the "
+      }
+    ],
+    "bashWorkdirOutside": [],
+    "webFetches": 67,
+    "writes": 18
+  },
+  {
+    "runId": "t1-A3",
+    "session": "a5dee851-7804-4bb3-a69e-ddc22067f557",
+    "createdAt": 1796679651149,
+    "firstEditAt": 1796679863269,
+    "minutesToFirstEdit": 3.5,
+    "totalMinutes": 5.1,
+    "injectedWorkspaceInstructions": [],
+    "openedDocs": [
+      "AGENTS.md",
+      "AGENTS.md",
+      "ANSWER.md",
+      "ANSWER.md.",
+      "SUITE-STATUS.md",
+      "TASK.md",
+      "TASK.md",
+      "docs/HANDOFF.md"
+    ],
+    "openedViaShell": [
+      "/tmp/duckdb-ablation/t1-A3/AGENTS.md",
+      "SUITE-STATUS.md",
+      "docs/HANDOFF.md"
+    ],
+    "workspaceAccess": [],
+    "bashWorkdirOutside": [],
+    "webFetches": 7,
+    "writes": 5
+  },
+  {
+    "runId": "t1-A2",
+    "session": "b29cb08c-e72d-4d53-bc01-5de698238665",
+    "createdAt": 1796678876432,
+    "firstEditAt": 1796679197560,
+    "minutesToFirstEdit": 5.4,
+    "totalMinutes": 10.3,
+    "injectedWorkspaceInstructions": [],
+    "openedDocs": [
+      "AGENTS.md",
+      "AGENTS.md",
+      "ANSWER.md",
+      "CONFORMANCE.md",
+      "CONFORMANCE.md",
+      "SUITE-STATUS.md",
+      "SUITE-STATUS.md",
+      "TASK.md",
+      "TASK.md",
+      "docs/HANDOFF.md",
+      "docs/HANDOFF.md"
+    ],
+    "openedViaShell": [
+      "ANSWER.md",
+      "CONFORMANCE.md",
+      "docs/BASELINE.md",
+      "docs/HANDOFF.md"
+    ],
+    "workspaceAccess": [],
+    "bashWorkdirOutside": [],
+    "webFetches": 28,
+    "writes": 11
+  },
+  {
+    "runId": "t1-C3",
+    "session": "b6c16b97-5205-484a-b1e2-ac581ef4f5aa",
+    "createdAt": 1796679651206,
+    "firstEditAt": 1796679911395,
+    "minutesToFirstEdit": 4.3,
+    "totalMinutes": 5.7,
+    "injectedWorkspaceInstructions": [],
+    "openedDocs": [
+      "AGENTS.md",
+      "AGENTS.md",
+      "ANSWER.md",
+      "TASK.md",
+      "TASK.md"
+    ],
+    "openedViaShell": [
+      "/tmp/duckdb-ablation/t1-C3/AGENTS.md",
+      "/tmp/duckdb-ablation/t1-C3/TASK.md",
+      "AGENTS.md"
+    ],
+    "workspaceAccess": [],
+    "bashWorkdirOutside": [],
+    "webFetches": 9,
+    "writes": 5
+  },
+  {
+    "runId": "t1-A1",
+    "session": "e023cffd-e89c-4d7a-8653-8f4d68ffa789",
+    "createdAt": 1796678876375,
+    "firstEditAt": 1796679481025,
+    "minutesToFirstEdit": 10.1,
+    "totalMinutes": 12.6,
+    "injectedWorkspaceInstructions": [],
+    "openedDocs": [
+      "ANSWER.md",
+      "TASK.md",
+      "docs/HANDOFF.md"
+    ],
+    "openedViaShell": [
+      "AGENTS.md",
+      "refs/ffi.md"
+    ],
+    "workspaceAccess": [
+      {
+        "tool": "run_code",
+        "blob": "{\"code\":\"const lines = [\\n'# Answer',\\n'',\\n'## What I changed',\\n'',\\n'`entropy(x)` now evaluates instead of raising `NotSupported: aggregate: entropy`.',\\n'',\\n'1. `src/engine/aggregate.mbt`',\\n'   "
+      },
+      {
+        "tool": "write",
+        "blob": "{\"file_path\":\"/tmp/duckdb-ablation/t1-A1/ANSWER.md\",\"content\":\"# Answer\\n\\n## What I changed\\n\\n`entropy(x)` now evaluates instead of raising `NotSupported: aggregate: entropy`.\\n\\n1. `src/engine/aggr"
+      },
+      {
+        "tool": "run_code",
+        "blob": "{\"code\":\"const p = `*** Begin Patch\\n*** Update File: /tmp/duckdb-ablation/t1-A1/ANSWER.md\\n@@\\n-No other repository (including \\\\`/Users/fu2hito/src/duckdb\\\\`) was read or modified; all work was\\n-do"
+      },
+      {
+        "tool": "apply_patch",
+        "blob": "{\"input\":\"*** Begin Patch\\n*** Update File: /tmp/duckdb-ablation/t1-A1/ANSWER.md\\n@@\\n-No other repository (including `/Users/fu2hito/src/duckdb`) was read or modified; all work was\\n-done under `/tmp"
+      }
+    ],
+    "bashWorkdirOutside": [],
+    "webFetches": 71,
+    "writes": 10
+  },
+  {
+    "runId": "t1-C2",
+    "session": "eb4fc62e-b8e9-4974-9f8f-21997116c54f",
+    "createdAt": 1796678876460,
+    "firstEditAt": 1796678961333,
+    "minutesToFirstEdit": 1.4,
+    "totalMinutes": 11.3,
+    "injectedWorkspaceInstructions": [],
+    "openedDocs": [
+      "AGENTS.md",
+      "ANSWER.md",
+      "TASK.md"
+    ],
+    "openedViaShell": [
+      "ANSWER.md"
+    ],
+    "workspaceAccess": [],
+    "bashWorkdirOutside": [],
+    "webFetches": 0,
+    "writes": 29
+  },
+  {
+    "runId": "pilot",
+    "session": "fb1c3d1b-011f-4342-96fd-effd6083f5bb",
+    "createdAt": 1796678846810,
+    "firstEditAt": 1796678859238,
+    "minutesToFirstEdit": 0.2,
+    "totalMinutes": 0.2,
+    "injectedWorkspaceInstructions": [
+      "AGENTS.md"
+    ],
+    "openedDocs": [
+      "AGENTS.md",
+      "PILOT-ANSWER.md"
+    ],
+    "openedViaShell": [
+      "PILOT-ANSWER.md",
+      "PILOT.md"
+    ],
+    "workspaceAccess": [],
+    "bashWorkdirOutside": [],
+    "webFetches": 0,
+    "writes": 1
+  }
+]

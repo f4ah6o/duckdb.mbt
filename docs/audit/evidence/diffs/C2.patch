@@ -1,0 +1,319 @@
+diff --git a/src/engine/aggregate.mbt b/src/engine/aggregate.mbt
+index aa0265f..6fc3508 100644
+--- a/src/engine/aggregate.mbt
++++ b/src/engine/aggregate.mbt
+@@ -375,6 +375,7 @@ fn eval_aggregate(
+   rows : Array[Int32],
+   size : Int32,
+   order : GroupOrder?,
++  window~ : Bool,
+ ) -> Scalar raise EngineError {
+   if func != AggFunc::Count && argument is None {
+     raise EngineError::Binder(message="this aggregate requires an argument")
+@@ -1143,15 +1144,55 @@ fn eval_aggregate(
+         buckets.values.get(buckets.keys[best]).unwrap()
+       }
+     }
+-    // ENTROPY: DuckDB's base-2 Shannon entropy of the group's value frequencies.
+-    // The parser, binder, type rule and window wiring for `entropy(x)` are in place, but
+-    // the evaluation rule -- the bucket equality and the exact floating-point
+-    // arrangement -- is not implemented here, so the call is refused by name.
+-    AggFunc::Entropy =>
+-      raise EngineError::NotSupported(
+-        feature="aggregate: entropy",
+-        detail="entropy(expr) is DuckDB's Shannon entropy aggregate; this engine parses and types it but does not evaluate it",
+-      )
++    // ENTROPY: DuckDB's base-2 Shannon entropy of the group's value frequencies, with the
++    // buckets MODE uses (canonical value text: one bucket per NaN, -0.0 shares 0.0, NULL rows
++    // not counted). An empty or all-NULL group answers 0, not NULL.
++    //
++    // The SUMMATION has TWO measured arrangements, because DuckDB 2.0 has two entropy paths
++    // and they disagree in the LAST BIT:
++    //
++    // - a GROUPED entropy is lowered into `log2(sum(count)) - sum(count * log2(count)) /
++    //   sum(count)` over a per-value count stage (the plan mode_rewrite.test's EXPLAIN checks).
++    // - a WINDOW entropy keeps the dedicated aggregate, which sums `(count / total) *
++    //   log2(total / count)` over the value buckets.
++    //
++    // Measured on the local CLI (v2.0.0, the oracle the corpus's entropy cells were recorded
++    // on), grouped vs `OVER ()`: {3,2} 0.97095059445466858 vs 0.97095059445466869, {3,1,1}
++    // 1.3709505944546685 vs 1.3709505944546687, {4,1} 0.72192809488736209 vs
++    // 0.72192809488736231, {3,2,1} 1.4591479170272448 vs 1.4591479170272446, {4,3,2,1}
++    // 1.8464393446710154 vs 1.8464393446710157. An arrangement picked for one path is wrong
++    // by one bit on the other, so the caller says which path it is.
++    //
++    // The SUM ORDER is the bucket's first-seen order, which is a function of the rows rather
++    // than of a hash table (see `FrequencyBuckets`). For multisets whose terms make the sum
++    // order-sensitive DuckDB's own answer moves with its hash order -- measured: a 3-row
++    // `OVER ()` over (a, a, b) answers 0.91829583405448945 and over (a, b, b)
++    // 0.91829583405448933 -- so those bits are an artifact this engine cannot copy; the
++    // count multiset alone decides every answer the corpus and the acceptance contract state.
++    AggFunc::Entropy => {
++      let column = argument.unwrap()
++      let ordered = ordered_group_rows(rows, order)
++      let buckets = frequency_buckets(column, ordered)
++      if buckets.total == 0 {
++        Scalar::Double(0.0)
++      } else if window {
++        let total = buckets.total.to_double()
++        let mut entropy = 0.0
++        for key in buckets.keys {
++          let count = buckets.counts.get(key).unwrap().to_double()
++          entropy = entropy + count / total * @math.log2(total / count)
++        }
++        Scalar::Double(entropy)
++      } else {
++        let total = buckets.total.to_double()
++        let mut sum = 0.0
++        for key in buckets.keys {
++          let count = buckets.counts.get(key).unwrap().to_double()
++          sum = sum + count * @math.log2(count)
++        }
++        Scalar::Double(@math.log2(total) - sum / total)
++      }
++    }
+     // FSUM/FAVG: the Kahan-Babuska-Neumaier compensated sum, which is what DuckDB's `fsum`
+     // contract describes. Oracle-checked: (1e16, 1, -1e16) answers 1, the fourteen 37s added
+     // to and then cancelled by 3.6686354453820154e17 answer 518, and (9007199254740992, 1)
+@@ -2558,7 +2599,7 @@ fn group_aggregate_value(
+   if exported {
+     aggregate_state_of_group(func, argument, key, rows, size, order)
+   } else {
+-    eval_aggregate(argument, key, func, rows, size, order)
++    eval_aggregate(argument, key, func, rows, size, order, window=false)
+   }
+ }
+ 
+diff --git a/src/engine/entropy_wbtest.mbt b/src/engine/entropy_wbtest.mbt
+new file mode 100644
+index 0000000..988b157
+--- /dev/null
++++ b/src/engine/entropy_wbtest.mbt
+@@ -0,0 +1,215 @@
++///|
++/// `entropy(x)`: the two measured summation arrangements, the bucket equality, the group and
++/// window paths. Every expected value below was recorded on the local DuckDB CLI (v2.0.0, the
++/// same oracle the corpus's entropy cells were recorded on). The acceptance contract lives in
++/// entropy_task_wbtest.mbt; this file pins the bits it does not state.
++
++///|
++/// One scalar rendered by DuckDB's `printf('%.17g', ...)`, which spells the exact DOUBLE the
++/// engine produced rather than a rounded text.
++fn entropy_bits(db : Database, sql : String) -> String {
++  match db.execute(sql) {
++    Ok(output) => rows_of(output).join(" ; ")
++    Err(error) => "ERROR[" + error.category().name() + "]"
++  }
++}
++
++///|
++/// The grouped arrangement is the lowered recipe `log2(total) - sum(c*log2(c))/total`, so it
++/// differs in the last bit from the window arrangement for the same multiset. Both are
++/// DuckDB's answers; asserting one for both paths would be wrong for one of them.
++test "entropy: the grouped arrangement, recorded bit for bit" {
++  let db = Database::new()
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v)) from (values (1),(1),(1),(2),(2)) t(v)",
++    ),
++    content="0.97095059445466858",
++  )
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v)) from (values (1),(1),(1),(1),(1),(1),(2)) t(v)",
++    ),
++    content="0.59167277858232747",
++  )
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v)) from (values (1),(1),(1),(1),(1),(1),(1),(2)) t(v)",
++    ),
++    content="0.54356444319959651",
++  )
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v)) from (values (1),(1),(1),(2),(3)) t(v)",
++    ),
++    content="1.3709505944546685",
++  )
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v)) from (values (1),(1),(1),(1),(1),(2),(2),(2),(3),(3)) t(v)",
++    ),
++    content="1.4854752972273344",
++  )
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v)) from (values (1),(2),(2),(3),(3),(3),(4),(4),(4),(4)) t(v)",
++    ),
++    content="1.8464393446710154",
++  )
++  // The canonical text of that answer, as the acceptance contract spells the corpus case.
++  inspect(
++    text_of(run(db, "select entropy(v) from (values (1),(1),(1),(2),(2)) t(v)")),
++    content="0.9709505944546686",
++  )
++}
++
++///|
++/// The WINDOW form keeps DuckDB's dedicated entropy aggregate, whose arrangement is
++/// `sum((c/n)*log2(n/c))`; the same multisets that pin the grouped form above answer the other
++/// last bit here (measured on the same CLI with `OVER ()`).
++test "entropy: the window arrangement is the dedicated aggregate, not the lowered recipe" {
++  let db = Database::new()
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v) over ()) from (values (1),(1),(1),(2),(2)) t(v) limit 1",
++    ),
++    content="0.97095059445466869",
++  )
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v) over ()) from (values (1),(1),(1),(2),(3)) t(v) limit 1",
++    ),
++    content="1.3709505944546687",
++  )
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v) over ()) from (values (1),(1),(1),(1),(2)) t(v) limit 1",
++    ),
++    content="0.72192809488736231",
++  )
++}
++
++///|
++/// The buckets are MODE's: every NaN is one value, -0.0 shares 0.0's bucket, NULL rows are not
++/// counted, and the argument's type does not change the answer (the counts are all that matter).
++test "entropy: NaN, -0.0, NULL and the argument type share MODE's buckets" {
++  let db = Database::new()
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v)) from (values ('nan'::DOUBLE),('nan'::DOUBLE),('nan'::DOUBLE),(1.0),(1.0)) t(v)",
++    ),
++    content="0.97095059445466858",
++  )
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v) over ()) from (values ('nan'::DOUBLE),('nan'::DOUBLE),('nan'::DOUBLE),(1.0),(1.0)) t(v) limit 1",
++    ),
++    content="0.97095059445466869",
++  )
++  // Two spellings of zero are ONE bucket of two, so there is no uncertainty.
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v)) from (values (0.0),(-0.0)) t(v)",
++    ),
++    content="0",
++  )
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v)) from (values (0.0),(-0.0),(0.0),(-0.0),(1.0)) t(v)",
++    ),
++    content="0.72192809488736209",
++  )
++  // VARCHAR buckets are the same value equality, so the count multiset alone decides.
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v)) from (values ('a'),('a'),('a'),('b'),('b')) t(v)",
++    ),
++    content="0.97095059445466858",
++  )
++}
++
++///|
++/// GROUP BY, DISTINCT, and the empty and all-NULL groups, with the declared type.
++test "entropy: GROUP BY, DISTINCT, the empty group and the declared type" {
++  let db = Database::new()
++  inspect(
++    entropy_bits(
++      db, "select g, printf('%.17g', entropy(v)) from (values (1,1),(1,1),(1,2),(2,5),(2,5),(2,5),(2,6)) t(g,v) group by g order by g",
++    ),
++    content="1|0.91829583405448945 ; 2|0.81127812445913294",
++  )
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(DISTINCT v)) from (values (1),(1),(2),(2),(2)) t(v)",
++    ),
++    content="1",
++  )
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v)) from (select 1 v where false) t(v)",
++    ),
++    content="0",
++  )
++  inspect(
++    entropy_bits(
++      db, "select printf('%.17g', entropy(v)) from (values (NULL::INT),(NULL::INT)) t(v)",
++    ),
++    content="0",
++  )
++  for
++    sql in [
++      "select typeof(entropy(v)) from (values (1)) t(v)", "select typeof(entropy(v)) from (values ('a')) t(v)",
++      "select typeof(entropy(v)) from (values (1.5)) t(v)",
++    ] {
++    inspect(text_of(run(db, sql)), content="DOUBLE")
++  }
++}
++
++///|
++/// A sliding frame reads its own rows: a two-row frame of two distinct values is one bit, and a
++/// one-row frame has no uncertainty.
++test "entropy: window frames read the frame's rows" {
++  let db = Database::new()
++  inspect(
++    text_of(
++      run(
++        db, "select printf('%.17g', entropy(v) over (order by i rows between 1 preceding and current row)) from (values (1,'a'),(2,'b'),(3,'c')) t(i,v) order by i",
++      ),
++    ),
++    content="0 ; 1 ; 1",
++  )
++  // The acceptance contract's partition case, spelled as the exact bits this engine answers:
++  // both partitions have one bucket per distinct value and one value twice, which is exact.
++  inspect(
++    text_of(
++      run(
++        db, "select k, entropy(v) over (partition by k) from (values (1,1),(1,1),(2,1),(2,2)) t(k,v) order by k",
++      ),
++    ),
++    content="1|0 ; 1|0 ; 2|1 ; 2|1",
++  )
++}
++
++///|
++/// The physical plan and the AST-walking reference path must agree; the reference path is what
++/// the differential corpus checks the engine against, so a disagreement here would be measured
++/// as a wrong answer there.
++test "entropy: both execution routes agree" {
++  let db = Database::new()
++  for
++    sql in [
++      "SELECT entropy(v) FROM (VALUES (1),(1),(1),(2),(2)) t(v)", "SELECT entropy(v) OVER () FROM (VALUES (1),(1),(1),(2),(2)) t(v) LIMIT 1",
++      "SELECT entropy(DISTINCT v) FROM (VALUES (1),(1),(2)) t(v)",
++    ] {
++    let planned = match db.execute(sql) {
++      Ok(output) => text_of(output)
++      Err(error) => fail("the plan refused '" + sql + "': " + error.message())
++    }
++    let reference = match db.execute_reference(sql) {
++      Ok(output) => text_of(output)
++      Err(error) =>
++        fail("the reference path refused '" + sql + "': " + error.message())
++    }
++    inspect(reference == planned, content="true")
++  }
++}
+diff --git a/src/engine/window.mbt b/src/engine/window.mbt
+index ad8d414..2cbad14 100644
+--- a/src/engine/window.mbt
++++ b/src/engine/window.mbt
+@@ -2050,6 +2050,7 @@ fn compute_window_column(
+             frame_row_indices,
+             frame_row_indices.length(),
+             group_order,
++            window=true,
+           )
+         }
+         WindowFunc::Rank

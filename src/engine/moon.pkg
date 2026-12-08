@@ -3,7 +3,7 @@
 // It must never import `f4ah6o/duckdb`: dependency direction is
 // `f4ah6o/duckdb -> f4ah6o/duckdb/engine`, so importing back would create a cycle
 // and would also drag libduckdb into a package that has to build without it.
-// See ARCHITECTURE.md.
+// Enforced by scripts/check_repo_rules.mjs and the engine-isolation CI job.
 //
 // `result_error_return`: the public engine API returns
 // `Result[_, EngineError]` on purpose. Callers (the differential harness, and later

@@ -1,7 +1,7 @@
 # Candidates re-audited in corpus-expansion round 2 (2026-12-02), one upstream path per line.
 # Paths are relative to a duckdb v2.0.1 checkout (commit 8d78114e90a53823803660bf821f6073ac87da8c).
 # The first 68 are the files round 1 rejected (mismatch > 0); the rest are candidate files in
-# the same directories that no round-1 audit had ever covered. See docs/HANDOFF.md.
+# the same directories that no round-1 audit had ever covered. The round notes are in git history.
 test/sql/function/numeric/abs.test
 test/sql/function/array/array_length.test
 test/sql/function/numeric/bit_count_hugeint.test

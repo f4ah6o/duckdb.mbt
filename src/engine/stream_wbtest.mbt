@@ -173,3 +173,110 @@ test "stream: reports the cells it holds at once" {
     ),
   )
 }
+
+///|
+/// Drain a one-column stream into the per-row canonical texts the snapshot tests compare.
+fn stream_row_texts(stream : ChunkStream) -> Array[String] raise {
+  let rows : Array[String] = []
+  while true {
+    match stream.next_chunk() {
+      Some(chunk) =>
+        for r = 0; r < chunk.row_count; r = r + 1 {
+          rows.push(chunk.value_at(r, 0).to_canonical_string())
+        }
+      None => break
+    }
+  }
+  rows
+}
+
+///|
+/// The materialising path's answer for a one-column query, as the same per-row texts.
+fn executed_row_texts(db : Database, sql : String) -> Array[String] raise {
+  let output = match db.execute(sql) {
+    Ok(value) => value
+    Err(error) => fail("execute failed: " + error.message())
+  }
+  let rows : Array[String] = []
+  for chunk in output.chunks {
+    for r = 0; r < chunk.row_count; r = r + 1 {
+      rows.push(chunk.value_at(r, 0).to_canonical_string())
+    }
+  }
+  rows
+}
+
+///|
+/// DISTINCT is a blocking operator: it is computed once and emitted in chunks. The old pull
+/// path neither streamed nor refused it -- it silently answered the SOURCE rows, so `stream`
+/// and `execute` disagreed on the same statement. The query is ordered so the two paths can be
+/// compared exactly rather than by set membership.
+test "stream: DISTINCT is computed, not silently dropped" {
+  let db = Database::new()
+  ignore(db.execute("create table d (v integer)"))
+  ignore(db.execute("insert into d values (1), (1), (2), (NULL), (NULL)"))
+  let sql = "select distinct v from d order by v"
+  let executed = executed_row_texts(db, sql)
+  let stream = match db.stream(sql) {
+    Ok(value) => value
+    Err(error) => fail("stream refused: " + error.message())
+  }
+  let rows = stream_row_texts(stream) catch {
+    _ => fail("stream failed on: " + sql)
+  }
+  // Five source rows, three distinct values: the stream must not return the source rows.
+  inspect(executed.length(), content="3")
+  inspect(rows.length(), content="3")
+  inspect(rows.join(" ; ") == executed.join(" ; "), content="true")
+}
+
+///|
+/// LIMIT and OFFSET must apply to the DISTINCT result, not to the source rows. Every shape is
+/// compared with `execute`, so a stream that limited before deduplicating would differ.
+test "stream: DISTINCT with LIMIT and OFFSET" {
+  let db = Database::new()
+  ignore(db.execute("create table d (v integer)"))
+  ignore(db.execute("insert into d values (1), (1), (2), (NULL), (NULL)"))
+  for
+    sql in [
+      "select distinct v from d order by v limit 2", "select distinct v from d order by v offset 1",
+      "select distinct v from d order by v limit 2 offset 1",
+    ] {
+    let executed = executed_row_texts(db, sql)
+    let stream = match db.stream(sql) {
+      Ok(value) => value
+      Err(error) => fail("stream refused: " + error.message())
+    }
+    let rows = stream_row_texts(stream) catch {
+      _ => fail("stream failed on: " + sql)
+    }
+    inspect(rows.length() == executed.length(), content="true")
+    inspect(rows.join(" ; ") == executed.join(" ; "), content="true")
+  }
+  let stream = match db.stream("select distinct v from d order by v limit 2") {
+    Ok(value) => value
+    Err(error) => fail("stream refused: " + error.message())
+  }
+  let rows = stream_row_texts(stream) catch {
+    _ => fail("stream failed on: select distinct v from d order by v limit 2")
+  }
+  inspect(rows.length(), content="2")
+}
+
+///|
+/// A DISTINCT result larger than one vector must still be emitted whole, across several chunks.
+test "stream: DISTINCT spanning several chunks" {
+  let db = stream_fixture(5000)
+  let sql = "select distinct a from t order by a"
+  let executed = executed_row_texts(db, sql)
+  let stream = match db.stream(sql) {
+    Ok(value) => value
+    Err(error) => fail("stream refused: " + error.message())
+  }
+  let rows = stream_row_texts(stream) catch {
+    _ => fail("stream failed on: " + sql)
+  }
+  inspect(executed.length(), content="5000")
+  inspect(rows.length(), content="5000")
+  inspect(rows.join(" ; ") == executed.join(" ; "), content="true")
+}
