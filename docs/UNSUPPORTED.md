@@ -11,14 +11,14 @@ not implement its directive, so it is excluded from the ratio rather than hidden
 case carries the *first* feature the engine refused, so each count is a lower bound.
 
 ```
-SQLLOGICTEST judged=9506 pass=9466 mismatch=0 unsupported=40 skip=2085
+SQLLOGICTEST judged=9506 pass=9467 mismatch=0 unsupported=39 skip=2085
 SLTCORPUS files=366
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
 | `statement: EXPLAIN` | 11 | 8 | `EXPLAIN SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(a` |
-| `scalar function` | 10 | 4 | `select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)` |
+| `scalar function` | 9 | 3 | `SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)` |
 | `statement: COPY` | 6 | 6 | `COPY (SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs` |
 | `table function in FROM: pragma_storage_info()` | 3 | 2 | `SELECT DISTINCT segment_type FROM pragma_storage_info('stored') WHERE segment_type IN ('TINYINT', 'DECIMAL(10,1)') ORDER BY segment_type` |
 | `statement: ATTACH/DETACH` | 2 | 2 | `ATTACH '{TEST_DIR}/array_fold_validity.duckdb' AS array_fold_db (ROW_GROUP_SIZE 2048)` |

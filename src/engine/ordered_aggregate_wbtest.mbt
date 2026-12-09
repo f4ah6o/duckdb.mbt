@@ -594,3 +594,50 @@ test "GROUP BY CUBE, ROLLUP and GROUPING SETS answer per-set aggregates" {
     content="1|a|0 ; 3|q|0 ; NULL|a|1",
   )
 }
+
+///|
+/// `approx_count_distinct(x)` is DuckDB's HLL estimate of the distinct count. This engine has no
+/// sketch and does not invent one: it answers the EXACT count, the quantity being estimated.
+/// Measured on 2.0.1, the two agree below the sketch's threshold (2 for (1),(2),(2)), on the
+/// declared type (BIGINT) and on a multiple-argument call being a Binder error; the estimate only
+/// diverges above the threshold (982 272 against 1 000 000 for `range(1000000)`), and the corpus's
+/// own step asks only for `> 800_000`. Same rule as `approx_top_k`: the exact answer is the
+/// well-defined one.
+test "approx_count_distinct answers the exact distinct count" {
+  let db = Database::new()
+  let error_of = fn(sql) {
+    match db.execute(sql) {
+      Ok(_) => "OK"
+      Err(error) => "ERROR[" + error.category().name() + "] " + error.message()
+    }
+  }
+  inspect(
+    text_of(
+      run(
+        db, "select approx_count_distinct(x), typeof(approx_count_distinct(x)) from (values (1),(2),(2)) t(x)",
+      ),
+    ),
+    content="2|BIGINT",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)",
+      ),
+    ),
+    content="true",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select approx_count_distinct(x) from (values (1),(2),(3)) t(x) where x > 1",
+      ),
+    ),
+    content="2",
+  )
+  // A multiple-argument call is DuckDB's Binder error (measured), and this engine's too.
+  inspect(
+    error_of("select approx_count_distinct(1, 2)"),
+    content="ERROR[binder] No function matches the given name and argument types 'approx_count_distinct(...)': this aggregate takes exactly one argument",
+  )
+}

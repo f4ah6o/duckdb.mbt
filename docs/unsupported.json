@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 9506,
-    "pass": 9466,
+    "pass": 9467,
     "mismatch": 0,
-    "unsupported": 40,
+    "unsupported": 39,
     "skip": 2085
   },
   "rootCauses": [
@@ -75,18 +75,13 @@
     },
     {
       "feature": "scalar function",
-      "casesUnlocked": 10,
+      "casesUnlocked": 9,
       "files": [
-        "hash_func.test",
         "list_functions_constant_child.test",
         "setseed_pinned_values.test",
         "top_n_issue_21623.test"
       ],
       "cases": [
-        {
-          "file": "hash_func.test",
-          "sql": "select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)"
-        },
         {
           "file": "list_functions_constant_child.test",
           "sql": "SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"

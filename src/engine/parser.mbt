@@ -6484,6 +6484,30 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       // `select sum from t(sum)` and `select first from t(first)`, and a bare `sum` is a column
       // reference, so the name is left to the column path when no parenthesis follows.
       if p.peek_at(1).kind == LParen {
+        // `approx_count_distinct(x)` is DuckDB's HLL estimate of the number of distinct values.
+        // This engine has no sketch and does not invent one: it answers the EXACT distinct count,
+        // the quantity being estimated. Measured on 2.0.1, the estimate is 982 272 where the
+        // exact count is 1 000 000 for `range(1000000)`, and the two AGREE below the sketch's
+        // threshold (2 for (1),(2),(2)) and on the declared type (BIGINT). The corpus's own step
+        // asks only for `> 800_000`, i.e. it tolerates the approximation. This is the same rule
+        // `approx_top_k` follows: the exact answer is the well-defined one, the sketch's internal
+        // table is not. DuckDB rejects a multiple-argument call, and so does the count below.
+        if lower == "approx_count_distinct" {
+          ignore(p.bump())
+          let aggregate = parse_aggregate(p, AggFunc::Count, lower)
+          return match aggregate {
+            Aggregate(arg~, extra~, order_by~, filter~, ..) =>
+              Aggregate(
+                func=AggFunc::Count,
+                arg~,
+                extra~,
+                distinct=true,
+                order_by~,
+                filter~,
+              )
+            other => other
+          }
+        }
         match aggregate_from_keyword(lower) {
           Some(func) => {
             ignore(p.bump())

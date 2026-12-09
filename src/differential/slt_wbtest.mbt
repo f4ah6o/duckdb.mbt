@@ -1369,6 +1369,14 @@ test "sqllogictest: ingested files are classified" {
   // still refused by name. pass 9465 -> 9466, unsupported 41 -> 40, judged 9506, skip 2085,
   // mismatch 0.
 
+  // APPROX_COUNT_DISTINCT. DuckDB answers an HLL estimate; this engine has no sketch and does not
+  // invent one, so it answers the EXACT distinct count -- the same rule approx_top_k already
+  // follows (the exact answer is the well-defined one). Measured on 2.0.1: the two agree below
+  // the sketch's threshold (2 for (1),(2),(2)), on the type (BIGINT) and on a multiple-argument
+  // call being a Binder error; the estimate diverges only above the threshold (982 272 against
+  // 1 000 000 for range(1000000)), and the corpus's step asks only for `> 800_000`.
+  // pass 9466 -> 9467, unsupported 40 -> 39, judged 9506, skip 2085, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {
