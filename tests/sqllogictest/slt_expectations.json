@@ -52,7 +52,7 @@
     {"name": "group_by_all_collation.test", "pass": 7, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "group_by_all_having.test", "pass": 4, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "group_by_all_window.test", "pass": 7, "mismatch": 0, "unsupported": 0, "skip": 6},
-    {"name": "hash_comparison_keys.test", "pass": 20, "mismatch": 0, "unsupported": 2, "skip": 18},
+    {"name": "hash_comparison_keys.test", "pass": 27, "mismatch": 0, "unsupported": 4, "skip": 9},
     {"name": "hash_func.test", "pass": 46, "mismatch": 0, "unsupported": 1, "skip": 7},
     {"name": "hex_bignum.test", "pass": 15, "mismatch": 0, "unsupported": 0, "skip": 4},
     {"name": "histogram_table_function.test", "pass": 22, "mismatch": 0, "unsupported": 1, "skip": 5},

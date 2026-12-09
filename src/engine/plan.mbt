@@ -1907,11 +1907,13 @@ pub fn build_plan_source(
     None => (SourceRelation(Relation::unit(1)), [])
     Some(TableRef(name~, path~, as_name~)) =>
       match resolve_table_target_parts(db, path, name) {
-        LocalTable(table) =>
+        LocalTable(table) => {
+          refuse_collated_columns(table)
           (
             SourceTable(table),
             star_origins_for_table(table, as_name, table.name),
           )
+        }
         LocalView(view) => {
           let relation = view_relation(db, view)
           let qualifier = match as_name {

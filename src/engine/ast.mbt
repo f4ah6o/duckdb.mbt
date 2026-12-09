@@ -1221,6 +1221,12 @@ pub(all) enum Statement {
     query~ : SelectStmt,
     or_replace~ : Bool,
     temp~ : Bool,
+    /// Per-output-column COLLATE name, or `None` for a plain column.
+    ///
+    /// DuckDB stores the collation in the column's TYPE, so later comparisons, DISTINCT and HASH
+    /// use it while a plain projection still answers the original text. This catalog records the
+    /// name beside the column instead; the column's LogicalType stays VARCHAR.
+    collations~ : Array[String?],
   )
   /// `CREATE [OR REPLACE] [TEMP] VIEW <name>[(<columns>)] AS <query>`.
   ///

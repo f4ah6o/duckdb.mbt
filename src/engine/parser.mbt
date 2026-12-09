@@ -3289,25 +3289,24 @@ fn parse_create_table(p : Parser) -> Statement {
     let query = parse_select(p)
     // A collation belongs to the VALUE's type in DuckDB, so `CREATE TABLE ... AS SELECT s
     // COLLATE NOCASE ...` stores a VARCHAR column whose comparisons, DISTINCT and HASH all use
-    // that collation. This engine's catalog stores a LogicalType, which carries no collation, so
-    // the stored column would silently compare raw text (measured: the corpus's `collated` table
-    // would answer count(DISTINCT s) = 2 where DuckDB answers 1). The statement is refused BY
-    // NAME rather than storing a column that loses a property its later queries depend on.
+    // that collation while a plain projection still answers the original text. This catalog
+    // records the name beside the column (see `Table::collations`); the column's LogicalType
+    // stays VARCHAR. A query over such a table refuses BY NAME until the collation is applied to
+    // every operator that depends on it, rather than answering with the binary rule.
+    let collations : Array[String?] = []
     for item in query.items {
       match item {
         Item(expr~, ..) =>
-          if collation_top(expr) is Some(_) {
-            p.fail(
-              EngineError::NotSupported(
-                feature="CREATE TABLE AS with a collated column",
-                detail="DuckDB stores the collation in the column's type so later comparisons, DISTINCT and HASH use it; this engine's catalog stores a type without a collation, so the stored column would compare raw text",
-              ),
-            )
-          }
-        _ => ()
+          collations.push(
+            match collation_top(expr) {
+              Some((_, collation)) => Some(collation)
+              None => (None : String?)
+            },
+          )
+        _ => collations.push((None : String?))
       }
     }
-    return CreateTableAs(name~, query~, or_replace~, temp~)
+    return CreateTableAs(name~, query~, or_replace~, temp~, collations~)
   }
   let columns : Array[(String, LogicalType)] = []
   let generated : Array[(Int32, Expr)] = []

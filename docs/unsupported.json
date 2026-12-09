@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 9489,
-    "pass": 9443,
+    "judged": 9498,
+    "pass": 9450,
     "mismatch": 0,
-    "unsupported": 46,
-    "skip": 2102
+    "unsupported": 48,
+    "skip": 2093
   },
   "rootCauses": [
     {
@@ -267,7 +267,7 @@
       ]
     },
     {
-      "feature": "CREATE TABLE AS with a collated column",
+      "feature": "COLLATE in a column definition",
       "casesUnlocked": 1,
       "files": [
         "hash_comparison_keys.test"
@@ -275,7 +275,33 @@
       "cases": [
         {
           "file": "hash_comparison_keys.test",
-          "sql": "CREATE TABLE collated AS SELECT i, CASE WHEN i % 2 = 0 THEN 'ABC' ELSE 'abc' END::VARCHAR COLLATE NOCASE AS s FROM range(5000) t(i);"
+          "sql": "CREATE TABLE names (s VARCHAR COLLATE NOCASE);"
+        }
+      ]
+    },
+    {
+      "feature": "query over a table with a collated column",
+      "casesUnlocked": 1,
+      "files": [
+        "hash_comparison_keys.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(DISTINCT s), count(DISTINCT hash(s)) FROM collated"
+        }
+      ]
+    },
+    {
+      "feature": "scalar function: hash under SET default_collation",
+      "casesUnlocked": 1,
+      "files": [
+        "hash_comparison_keys.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT hash('A') = hash('a'), hash({'s': 'A'}) = hash({'s': 'a'})"
         }
       ]
     },

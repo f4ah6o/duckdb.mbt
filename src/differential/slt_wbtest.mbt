@@ -1316,6 +1316,15 @@ test "sqllogictest: ingested files are classified" {
   // engine's catalog stores a type without a collation.
   // pass 9442 -> 9443, unsupported 47 -> 46, judged 9489, skip 2102, mismatch 0.
 
+  // CTAS WITH A COLLATED COLUMN. DuckDB stores the collation in the column's TYPE; this catalog
+  // records the name beside the column (`Table::collations`, `CreateTableAs::collations~`) while
+  // the column type stays VARCHAR, so the stored values are the original text. A query over a
+  // table that carries one is refused BY NAME (comparisons/DISTINCT/HASH do not consult it yet).
+  // HASH also refuses two DIFFERENT explicit collations among its arguments with DuckDB's Binder
+  // error `Cannot combine types with different collation`. This unlocked hash_comparison_keys.test's
+  // CTAS and the steps that follow it: pass 9443 -> 9450, unsupported 46 -> 48, skip 2102 -> 2093,
+  // judged 9498, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

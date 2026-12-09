@@ -20,6 +20,13 @@ pub(all) struct Table {
   /// expression this engine cannot evaluate at all, where the scan fails instead of the read of
   /// that one column; the values of the columns a query does read are the same.
   generated : Array[(Int32, BoundExpr)]
+  /// Per-column COLLATE name, or `None` for a plain column.
+  ///
+  /// DuckDB stores the collation in the column's type; this catalog records the name beside the
+  /// column, so the values stay the original text while a query that depends on the collation can
+  /// either apply it or refuse by name. A query over a table that HAS one is refused by name today
+  /// (see the source builders), because comparisons, DISTINCT and HASH do not consult it yet.
+  collations : Array[String?]
   /// Column DEFAULT expressions: (column index, bound expression), in written order. The
   /// expression is bound against the table's own schema and must be a constant; an INSERT that
   /// does not write a column uses the default (NULL when there is none).
@@ -62,6 +69,7 @@ fn Table::clone_snapshot(self : Table) -> Table {
     columns: self.columns.copy(),
     types: self.types.copy(),
     generated: self.generated.copy(),
+    collations: self.collations.copy(),
     defaults: self.defaults.copy(),
     constraints: self.constraints.copy(),
     rowids: self.rowids.copy(),
@@ -848,6 +856,7 @@ fn execute_statement(
           columns: names,
           types,
           generated: bound_generated,
+          collations: Array::makei(names.length(), fn(_) { (None : String?) }),
           defaults: bound_defaults,
           constraints,
           rowids: [],
@@ -862,7 +871,7 @@ fn execute_statement(
       }
       QueryOutput::empty()
     }
-    CreateTableAs(name~, query~, or_replace~, temp~) => {
+    CreateTableAs(name~, query~, or_replace~, temp~, collations~) => {
       let existing_table = find_table_layer(db, name, temp)
       let existing_view = find_view_layer(db, name, temp)
       if existing_view is Some(_) && or_replace {
@@ -908,6 +917,7 @@ fn execute_statement(
         columns: result.names,
         types: result.types,
         generated: [],
+        collations: collations_for_result(collations, result.names.length()),
         defaults: [],
         constraints: [],
         rowids: if stored {
@@ -2994,6 +3004,52 @@ fn describe_relation(
 }
 
 ///|
+/// The collation names a `CREATE TABLE ... AS` result stores, one per output column.
+///
+/// The query's items carry the names; a query that produces more or fewer columns than items
+/// (a star, a set operation) has no collation to record, and every column stays plain.
+fn collations_for_result(
+  collations : Array[String?],
+  width : Int32,
+) -> Array[String?] {
+  let result : Array[String?] = []
+  for index = 0; index < width; index = index + 1 {
+    if index < collations.length() {
+      result.push(collations[index])
+    } else {
+      result.push((None : String?))
+    }
+  }
+  result
+}
+
+///|
+/// Refuse a query over a table that carries a column collation, by name.
+///
+/// The catalog records the collation (a CTAS stores it), but comparisons, DISTINCT, ORDER BY and
+/// HASH do not consult it yet: answering would use the binary rule, which is a different value
+/// (measured: `count(DISTINCT s)` over the corpus's `collated` table would be 2 where DuckDB
+/// answers 1). A named refusal keeps the gap a task instead of a wrong answer.
+fn refuse_collated_columns(table : Table) -> Unit raise EngineError {
+  for index = 0; index < table.collations.length(); index = index + 1 {
+    match table.collations[index] {
+      Some(collation) =>
+        raise EngineError::NotSupported(
+          feature="query over a table with a collated column",
+          detail="column " +
+            table.columns[index] +
+            " of table " +
+            table.name +
+            " carries COLLATE " +
+            collation +
+            "; this engine stores the collation but does not apply it to comparisons, DISTINCT or HASH yet, so answering would use the binary rule",
+        )
+      None => ()
+    }
+  }
+}
+
+///|
 /// Materialize the FROM clause, with the per-column source qualifier the star expansion needs.
 ///
 /// The qualifier list is returned beside the relation because only the FROM clause knows it, and
@@ -3011,6 +3067,7 @@ fn build_source(
         // constructor takes; passing it to the row-major one silently produced empty
         // tables, which the corpus caught immediately.
         LocalTable(table) => {
+          refuse_collated_columns(table)
           table.flush()
           let stored = match table.typed {
             Some(built) => built

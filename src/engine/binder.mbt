@@ -1305,6 +1305,29 @@ fn bind_expr_rewritable(
       // its normalised form, which is the same value DuckDB hashes, instead of being refused.
       let args = match name.to_lower() {
         "hash" => {
+          // All arguments of one HASH call must share ONE string collation: DuckDB's Binder
+          // error for two different ones is `Cannot combine types with different collation`
+          // (measured via the corpus step `hash('a' COLLATE NOCASE, 'b' COLLATE NOACCENT)`).
+          let mut shared : String? = None
+          let mut conflicting = false
+          for arg in args {
+            match collation_name_of(arg) {
+              Some(one) =>
+                match shared {
+                  None => shared = Some(one)
+                  Some(previous) =>
+                    if previous.to_lower() != one.to_lower() {
+                      conflicting = true
+                    }
+                }
+              None => ()
+            }
+          }
+          if conflicting {
+            raise EngineError::Binder(
+              message="Cannot combine types with different collation",
+            )
+          }
           let mut collated = false
           for arg in args {
             if expr_contains_collation(arg) {

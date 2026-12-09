@@ -910,7 +910,7 @@ pub(all) struct StarSpec {
 pub(all) enum Statement {
   Select(SelectStmt)
   CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], generated~ : Array[(Int32, Expr)], defaults~ : Array[(Int32, Expr)], constraints~ : Array[ColumnConstraint], if_not_exists~ : Bool, or_replace~ : Bool, temp~ : Bool)
-  CreateTableAs(name~ : String, query~ : SelectStmt, or_replace~ : Bool, temp~ : Bool)
+  CreateTableAs(name~ : String, query~ : SelectStmt, or_replace~ : Bool, temp~ : Bool, collations~ : Array[String?])
   CreateView(name~ : String, columns~ : Array[String], query~ : SelectStmt, query_sql~ : String, or_replace~ : Bool, if_not_exists~ : Bool, temp~ : Bool)
   InsertSelect(table~ : String, path~ : Array[String], columns~ : Array[String], by_name~ : Bool, query~ : SelectStmt, or_replace~ : Bool)
   DropTable(name~ : String, path~ : Array[String], if_exists~ : Bool)
@@ -944,6 +944,7 @@ pub(all) struct Table {
   columns : Array[String]
   types : Array[LogicalType]
   generated : Array[(Int32, BoundExpr)]
+  collations : Array[String?]
   defaults : Array[(Int32, BoundExpr)]
   constraints : Array[ColumnConstraint]
   mut rowids : Array[Int64]

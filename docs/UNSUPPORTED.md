@@ -11,7 +11,7 @@ not implement its directive, so it is excluded from the ratio rather than hidden
 case carries the *first* feature the engine refused, so each count is a lower bound.
 
 ```
-SQLLOGICTEST judged=9489 pass=9443 mismatch=0 unsupported=46 skip=2102
+SQLLOGICTEST judged=9498 pass=9450 mismatch=0 unsupported=48 skip=2093
 SLTCORPUS files=366
 ```
 
@@ -25,7 +25,9 @@ SLTCORPUS files=366
 | `statement: ATTACH/DETACH` | 2 | 2 | `ATTACH '{TEST_DIR}/array_fold_validity.duckdb' AS array_fold_db (ROW_GROUP_SIZE 2048)` |
 | `USING SAMPLE` | 2 | 1 | `SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
-| `CREATE TABLE AS with a collated column` | 1 | 1 | `CREATE TABLE collated AS SELECT i, CASE WHEN i % 2 = 0 THEN 'ABC' ELSE 'abc' END::VARCHAR COLLATE NOCASE AS s FROM range(5000) t(i);` |
+| `COLLATE in a column definition` | 1 | 1 | `CREATE TABLE names (s VARCHAR COLLATE NOCASE);` |
+| `query over a table with a collated column` | 1 | 1 | `SELECT count(DISTINCT s), count(DISTINCT hash(s)) FROM collated` |
+| `scalar function: hash under SET default_collation` | 1 | 1 | `SELECT hash('A') = hash('a'), hash({'s': 'A'}) = hash({'s': 'a'})` |
 | `statement: DESCRIBE` | 1 | 1 | `SUMMARIZE inf_test;` |
 | `SUMMARIZE` | 1 | 1 | `SELECT column_name, avg FROM (SUMMARIZE (SELECT * FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP)) t(ts)));` |
 | `table function in FROM: histogram_values() with technique 'sample'` | 1 | 1 | `SELECT * FROM histogram_values(integers, i%2, technique := 'sample')` |
