@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 9502,
-    "pass": 9457,
+    "judged": 9506,
+    "pass": 9465,
     "mismatch": 0,
-    "unsupported": 45,
-    "skip": 2089
+    "unsupported": 41,
+    "skip": 2085
   },
   "rootCauses": [
     {
@@ -164,39 +164,6 @@
       ]
     },
     {
-      "feature": "range() materialisation",
-      "casesUnlocked": 5,
-      "files": [
-        "approx_top_k.test",
-        "insert_by_name.test",
-        "mode_rewrite_memory.test",
-        "test_group_by_skip_lookups.test",
-        "test_kahan_precision.test"
-      ],
-      "cases": [
-        {
-          "file": "approx_top_k.test",
-          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
-        },
-        {
-          "file": "insert_by_name.test",
-          "sql": "INSERT INTO tbl3 SELECT * FROM range(1000000) t(id);"
-        },
-        {
-          "file": "mode_rewrite_memory.test",
-          "sql": "SELECT mode(i ORDER BY i DESC) = 999999, entropy(i ORDER BY i DESC) > 19 FROM range(1000000) t(i);"
-        },
-        {
-          "file": "test_group_by_skip_lookups.test",
-          "sql": "SELECT count(*), sum(group_count) FROM (  SELECT CASE WHEN i < 1100000 THEN i ELSE i - 100000 END::HUGEINT AS group_key, count(*) AS group_count  FROM range(1200000) t(i)  GROUP BY group_key );"
-        },
-        {
-          "file": "test_kahan_precision.test",
-          "sql": "CREATE TABLE big AS SELECT i, CASE WHEN i = 0 THEN 1e16::DOUBLE WHEN i = 999999 THEN -1e16::DOUBLE ELSE 1.0 END AS v FROM range(1000000) r(i);"
-        }
-      ]
-    },
-    {
       "feature": "table function in FROM: pragma_storage_info()",
       "casesUnlocked": 3,
       "files": [
@@ -263,6 +230,19 @@
         {
           "file": "arg_min_max_n.test",
           "sql": "SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;"
+        }
+      ]
+    },
+    {
+      "feature": "range() materialisation",
+      "casesUnlocked": 1,
+      "files": [
+        "approx_top_k.test"
+      ],
+      "cases": [
+        {
+          "file": "approx_top_k.test",
+          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
         }
       ]
     },

@@ -11,7 +11,7 @@ not implement its directive, so it is excluded from the ratio rather than hidden
 case carries the *first* feature the engine refused, so each count is a lower bound.
 
 ```
-SQLLOGICTEST judged=9502 pass=9457 mismatch=0 unsupported=45 skip=2089
+SQLLOGICTEST judged=9506 pass=9465 mismatch=0 unsupported=41 skip=2085
 SLTCORPUS files=366
 ```
 
@@ -20,11 +20,11 @@ SLTCORPUS files=366
 | `statement: EXPLAIN` | 11 | 8 | `EXPLAIN SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(a` |
 | `scalar function` | 10 | 4 | `select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)` |
 | `statement: COPY` | 6 | 6 | `COPY (SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs` |
-| `range() materialisation` | 5 | 5 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `table function in FROM: pragma_storage_info()` | 3 | 2 | `SELECT DISTINCT segment_type FROM pragma_storage_info('stored') WHERE segment_type IN ('TINYINT', 'DECIMAL(10,1)') ORDER BY segment_type` |
 | `statement: ATTACH/DETACH` | 2 | 2 | `ATTACH '{TEST_DIR}/array_fold_validity.duckdb' AS array_fold_db (ROW_GROUP_SIZE 2048)` |
 | `USING SAMPLE` | 2 | 1 | `SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
+| `range() materialisation` | 1 | 1 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `statement: DESCRIBE` | 1 | 1 | `SUMMARIZE inf_test;` |
 | `SUMMARIZE` | 1 | 1 | `SELECT column_name, avg FROM (SUMMARIZE (SELECT * FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP)) t(ts)));` |
 | `table function in FROM: histogram_values() with technique 'sample'` | 1 | 1 | `SELECT * FROM histogram_values(integers, i%2, technique := 'sample')` |
