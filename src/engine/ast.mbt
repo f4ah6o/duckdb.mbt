@@ -1193,6 +1193,9 @@ pub(all) enum Statement {
     /// The declared columns. A GENERATED column also appears here, with the type its
     /// expression binds to; `generated` carries the expression for it.
     columns~ : Array[(String, LogicalType)],
+    /// Per-column COLLATE name, or `None`. DuckDB stores it in the column's type; this catalog
+    /// records it beside the column and keeps the LogicalType VARCHAR.
+    collations~ : Array[String?],
     /// The generated columns: (column index, expression), in written order.
     ///
     /// DuckDB computes a generated column's value from the row on every read and refuses to
@@ -1356,6 +1359,20 @@ pub(all) enum Statement {
   /// the statement is a documented no-op: DuckDB prints nothing and its only observable effect
   /// is durable storage, which does not exist here.
   Checkpoint
+  /// `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <name> ON <table> (<expr>, ...)`.
+  ///
+  /// An index is a physical access path: it changes no query's rows, only how they are found.
+  /// This engine has no access paths to build, so the statement is validated (the table must
+  /// exist, the expressions must bind) and otherwise records nothing -- the same rule the
+  /// in-memory CHECKPOINT follows. A UNIQUE index WOULD change which rows are accepted, so that
+  /// form is refused by name rather than accepted as a no-op.
+  CreateIndex(
+    name~ : String,
+    table~ : String,
+    path~ : Array[String],
+    columns~ : Array[Expr],
+    if_not_exists~ : Bool,
+  )
   /// `CREATE [OR REPLACE] [TEMP] MACRO <name>(<params>) AS [TABLE] <body>`.
   ///
   /// The body is the source TEXT written after `AS`, not a parsed expression. A macro is

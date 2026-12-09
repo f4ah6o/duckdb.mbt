@@ -1325,6 +1325,17 @@ test "sqllogictest: ingested files are classified" {
   // CTAS and the steps that follow it: pass 9443 -> 9450, unsupported 46 -> 48, skip 2102 -> 2093,
   // judged 9498, mismatch 0.
 
+  // COLLATE IN A COLUMN DEFINITION. `CREATE TABLE t (s VARCHAR COLLATE NOCASE)` now stores the
+  // collation beside the column (`Table::collations`), validating the name with DuckDB's own
+  // `Catalog Error: Collation with name <name> does not exist!`; the LogicalType stays VARCHAR.
+  // A query over such a table is still refused BY NAME (comparisons/DISTINCT/HASH do not consult
+  // the collation yet), so no binary-rule answer escapes. This unlocked
+  // hash_comparison_keys.test's `CREATE TABLE names (s VARCHAR COLLATE NOCASE)` and the INSERT
+  // after it. CREATE INDEX is also implemented as a validated no-op (an index changes no query's
+  // rows, only how they are found; a UNIQUE index stays a named refusal), which converted the
+  // corpus's CREATE INDEX and CHECKPOINT steps. pass 9450 -> 9454, unsupported 48, skip 2093 ->
+  // 2089, judged 9502, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

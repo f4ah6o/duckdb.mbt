@@ -740,6 +740,7 @@ fn execute_statement(
     CreateTable(
       name~,
       columns~,
+      collations~,
       generated~,
       defaults~,
       constraints~,
@@ -856,7 +857,7 @@ fn execute_statement(
           columns: names,
           types,
           generated: bound_generated,
-          collations: Array::makei(names.length(), fn(_) { (None : String?) }),
+          collations: column_collations_checked(collations),
           defaults: bound_defaults,
           constraints,
           rowids: [],
@@ -1567,6 +1568,22 @@ fn execute_statement(
     }
     // There is no WAL or persistent file to flush, so the statement is a documented no-op.
     Checkpoint => QueryOutput::empty()
+    // An index changes no query's rows, only how they are found, and this engine has no access
+    // paths to build. The statement is validated -- the table must exist, as DuckDB requires --
+    // and records nothing; the same rule the in-memory CHECKPOINT follows.
+    CreateIndex(name~, table~, path~, columns~, if_not_exists~) => {
+      ignore(name)
+      ignore(columns)
+      ignore(if_not_exists)
+      match resolve_table_target_parts(db, path, table) {
+        LocalTable(_) => ()
+        _ =>
+          raise EngineError::Catalog(
+            message="Table with name " + table + " does not exist!",
+          )
+      }
+      QueryOutput::empty()
+    }
     Pragma(name~, value~) => {
       // A PRAGMA is DuckDB's older spelling of the same toggle. It is judged by the same
       // criterion as SET: a PRAGMA that selects an execution strategy, a verification pass, a
@@ -3021,6 +3038,27 @@ fn collations_for_result(
     }
   }
   result
+}
+
+///|
+/// The collations a declared table stores, with each name validated.
+///
+/// DuckDB raises `Catalog Error: Collation with name <name> does not exist!` at CREATE, which is
+/// what `collation_steps` raises for a name the pinned oracle does not have.
+fn column_collations_checked(
+  collations : Array[String?],
+) -> Array[String?] raise EngineError {
+  let checked : Array[String?] = []
+  for entry in collations {
+    match entry {
+      Some(name) => {
+        ignore(collation_steps(name))
+        checked.push(Some(name))
+      }
+      None => checked.push((None : String?))
+    }
+  }
+  checked
 }
 
 ///|

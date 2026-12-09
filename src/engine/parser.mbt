@@ -880,7 +880,9 @@ fn parse_statement(p : Parser) -> Statement {
     let is_macro = kind_word == "macro"
     let is_view = kind_word == "view"
     let is_user_type = kind_word == "type" || kind_word == "domain"
-    if is_user_type {
+    if kind_word == "index" || kind_word == "unique" {
+      parse_create_index(p)
+    } else if is_user_type {
       parse_create_type(p, kind_word == "domain")
     } else if is_sequence {
       parse_create_sequence(p)
@@ -3237,6 +3239,59 @@ fn at_table_level_constraint_start(p : Parser) -> Bool {
 }
 
 ///|
+/// `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <name> ON <table> [(<expr>, ...)]`.
+///
+/// An index is a physical access path: it changes no query's rows, only how they are found, and
+/// this engine has no access paths to build. The statement is therefore parsed and validated
+/// (`hash(s)` and other expressions are parsed, the table is resolved by the executor) and
+/// records nothing, the same rule the in-memory CHECKPOINT follows. A UNIQUE index WOULD change
+/// which rows are accepted, so that form is refused by name instead of being accepted as a no-op.
+fn parse_create_index(p : Parser) -> Statement {
+  p.expect_keyword("create")
+  let is_unique = p.eat_keyword("unique")
+  p.expect_keyword("index")
+  let if_not_exists = if p.eat_keyword("if") {
+    p.expect_keyword("not")
+    p.expect_keyword("exists")
+    true
+  } else {
+    false
+  }
+  let name = match p.peek().kind {
+    Ident(word) => {
+      ignore(p.bump())
+      word
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected an index name", p.peek().offset))
+      ""
+    }
+  }
+  if is_unique {
+    p.fail(
+      EngineError::NotSupported(
+        feature="CREATE UNIQUE INDEX",
+        detail="a unique index changes which rows are accepted, so it cannot be a no-op here; only a plain index is implemented",
+      ),
+    )
+    return CreateIndex(name~, table="", path=[], columns=[], if_not_exists~)
+  }
+  p.expect_keyword("on")
+  let (table, path) = parse_statement_table_parts(p)
+  let columns : Array[Expr] = []
+  if p.eat_kind(LParen) {
+    if !p.at_kind(RParen) {
+      columns.push(parse_expr(p))
+      while p.eat_kind(Comma) {
+        columns.push(parse_expr(p))
+      }
+    }
+    p.expect_kind(RParen, ")")
+  }
+  CreateIndex(name~, table~, path~, columns~, if_not_exists~)
+}
+
+///|
 fn parse_create_table(p : Parser) -> Statement {
   p.expect_keyword("create")
   // CREATE OR REPLACE TABLE replaces an existing table. The flag is carried to execution
@@ -3309,6 +3364,7 @@ fn parse_create_table(p : Parser) -> Statement {
     return CreateTableAs(name~, query~, or_replace~, temp~, collations~)
   }
   let columns : Array[(String, LogicalType)] = []
+  let column_collations : Array[String?] = []
   let generated : Array[(Int32, Expr)] = []
   let defaults : Array[(Int32, Expr)] = []
   let constraints : Array[ColumnConstraint] = []
@@ -3341,6 +3397,7 @@ fn parse_create_table(p : Parser) -> Statement {
     // and DuckDB binds it against the table's own schema), so the column's type is UNKNOWN here
     // and is replaced with the bound expression's type when the statement executes.
     let mut generated_type_unknown = false
+    let mut column_collation : String? = None
     let t = if p.at_keyword("as") {
       ignore(p.bump())
       p.expect_kind(LParen, "(")
@@ -3353,17 +3410,22 @@ fn parse_create_table(p : Parser) -> Statement {
       parse_type(p)
     }
     // `VARCHAR COLLATE NOCASE` in a column definition makes the collation a property of the
-    // stored type: it changes every later comparison, grouping and ordering of that column.
-    // This engine's catalog stores a type, not a collation, so the clause is refused BY NAME
-    // rather than dropped; dropping it would silently answer the binary-collation query.
+    // stored type: it changes every later comparison, grouping, ordering and hash of that
+    // column. The name is recorded beside the column (`Table::collations`); the type stays
+    // VARCHAR, and a query that does not consult the collation refuses by name instead of
+    // answering with the binary rule.
     if !generated_type_unknown && p.at_keyword("collate") {
-      p.fail(
-        EngineError::NotSupported(
-          feature="COLLATE in a column definition",
-          detail="a column collation is part of the stored type and changes which values compare equal; this engine's catalog stores a type, not a collation",
-        ),
-      )
-      break
+      ignore(p.bump())
+      match p.peek().kind {
+        Ident(collation) => {
+          ignore(p.bump())
+          column_collation = Some(collation)
+        }
+        _ =>
+          p.fail(
+            EngineError::parse_at("expected a collation name", p.peek().offset),
+          )
+      }
     }
     // Column constraints. NOT NULL and UNIQUE are recorded on the column and enforced by the
     // executor; `NULL` is DuckDB's explicit spelling of the default (nullable), so it is eaten
@@ -3416,6 +3478,7 @@ fn parse_create_table(p : Parser) -> Statement {
       }
     }
     columns.push((column_name, t))
+    column_collations.push(column_collation)
     if !p.eat_kind(Comma) {
       break
     }
@@ -3435,6 +3498,7 @@ fn parse_create_table(p : Parser) -> Statement {
   CreateTable(
     name~,
     columns~,
+    collations=column_collations,
     generated~,
     defaults~,
     constraints~,

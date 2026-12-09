@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 9498,
-    "pass": 9450,
+    "judged": 9502,
+    "pass": 9454,
     "mismatch": 0,
     "unsupported": 48,
-    "skip": 2093
+    "skip": 2089
   },
   "rootCauses": [
     {
@@ -219,6 +219,23 @@
       ]
     },
     {
+      "feature": "query over a table with a collated column",
+      "casesUnlocked": 2,
+      "files": [
+        "hash_comparison_keys.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(DISTINCT s), count(DISTINCT hash(s)) FROM collated"
+        },
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT s FROM names WHERE hash(s) = hash('a')"
+        }
+      ]
+    },
+    {
       "feature": "statement: ATTACH/DETACH",
       "casesUnlocked": 2,
       "files": [
@@ -263,32 +280,6 @@
         {
           "file": "arg_min_max_n.test",
           "sql": "SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;"
-        }
-      ]
-    },
-    {
-      "feature": "COLLATE in a column definition",
-      "casesUnlocked": 1,
-      "files": [
-        "hash_comparison_keys.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "CREATE TABLE names (s VARCHAR COLLATE NOCASE);"
-        }
-      ]
-    },
-    {
-      "feature": "query over a table with a collated column",
-      "casesUnlocked": 1,
-      "files": [
-        "hash_comparison_keys.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(DISTINCT s), count(DISTINCT hash(s)) FROM collated"
         }
       ]
     },

@@ -909,7 +909,7 @@ pub(all) struct StarSpec {
 
 pub(all) enum Statement {
   Select(SelectStmt)
-  CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], generated~ : Array[(Int32, Expr)], defaults~ : Array[(Int32, Expr)], constraints~ : Array[ColumnConstraint], if_not_exists~ : Bool, or_replace~ : Bool, temp~ : Bool)
+  CreateTable(name~ : String, columns~ : Array[(String, LogicalType)], collations~ : Array[String?], generated~ : Array[(Int32, Expr)], defaults~ : Array[(Int32, Expr)], constraints~ : Array[ColumnConstraint], if_not_exists~ : Bool, or_replace~ : Bool, temp~ : Bool)
   CreateTableAs(name~ : String, query~ : SelectStmt, or_replace~ : Bool, temp~ : Bool, collations~ : Array[String?])
   CreateView(name~ : String, columns~ : Array[String], query~ : SelectStmt, query_sql~ : String, or_replace~ : Bool, if_not_exists~ : Bool, temp~ : Bool)
   InsertSelect(table~ : String, path~ : Array[String], columns~ : Array[String], by_name~ : Bool, query~ : SelectStmt, or_replace~ : Bool)
@@ -929,6 +929,7 @@ pub(all) enum Statement {
   Pragma(name~ : String, value~ : Expr?)
   Reset(name~ : String)
   Checkpoint
+  CreateIndex(name~ : String, table~ : String, path~ : Array[String], columns~ : Array[Expr], if_not_exists~ : Bool)
   CreateMacro(name~ : String, params~ : Array[String], body~ : String, is_table~ : Bool, or_replace~ : Bool)
 }
 

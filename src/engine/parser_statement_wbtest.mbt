@@ -324,16 +324,17 @@ test "FROM-clause shapes this engine does not implement are refused by name" {
 
 ///|
 /// The COLLATE and HAVING rows here moved from "not implemented" to implemented (the
-/// expression forms run; see the collation and HAVING whitebox tests). What stays refused is
-/// the shape the catalog cannot store -- a column collation -- and the two stage combinations
-/// HAVING does not implement. A method call and a non-integer interval multiplier are still
-/// trailing input refused by name.
+/// expression forms and the column-definition form run; see the collation and HAVING whitebox
+/// tests). The two stage combinations HAVING does not implement stay refused. A method call and
+/// a non-integer interval multiplier are still trailing input refused by name.
 test "expression and clause shapes are refused by name" {
   let db = Database::new()
   ignore(run(db, "CREATE TABLE collated AS SELECT 'a' AS s"))
+  // A column collation is STORED now (the catalog records the name), and an unknown collation is
+  // DuckDB's own Catalog error rather than a by-name refusal, so it is not asserted here.
   inspect(
-    statement_refusal_feature(db, "CREATE TABLE c2 (s VARCHAR COLLATE NOCASE)"),
-    content="COLLATE in a column definition",
+    text_of(run(db, "CREATE TABLE c2 (s VARCHAR COLLATE NOCASE)")),
+    content="",
   )
   inspect(
     statement_refusal_feature(
@@ -385,8 +386,7 @@ test "every new refusal is NotSupported rather than a parse error" {
       // The recursion itself is implemented now; a recursive body with no UNION shape is the
       // same position with a fixpoint rule this executor still does not have, so the property
       // this test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
-       "WITH RECURSIVE t(i) AS (SELECT i FROM t) SELECT * FROM t", "CREATE TABLE c2 (s VARCHAR COLLATE NOCASE)",
-      "SELECT unnest([1, 2]) AS u GROUP BY u HAVING true",
+       "WITH RECURSIVE t(i) AS (SELECT i FROM t) SELECT * FROM t", "SELECT unnest([1, 2]) AS u GROUP BY u HAVING true",
       // The JOIN refusal this used to pin is retired: INNER joins are implemented. SEMI is the
       // same position with a row rule this engine still does not produce, so the property this
       // test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
@@ -569,4 +569,25 @@ test "generated columns: created, computed on read, refused on insert" {
     ),
     content="not a by-name refusal: Cannot insert into a generated column",
   )
+}
+
+///|
+/// `CREATE INDEX` is a physical access path: it changes no query's ROWS, only how they are
+/// found, and this engine has no access paths to build. The statement is therefore validated
+/// (the table must exist) and records nothing, the same rule the in-memory CHECKPOINT follows.
+/// A UNIQUE index WOULD change which rows are accepted, so it stays a named refusal.
+test "CREATE INDEX is a validated no-op" {
+  let db = Database::new()
+  inspect(text_of(run(db, "CREATE TABLE indexed (s VARCHAR)")), content="")
+  inspect(text_of(run(db, "CREATE INDEX idx ON indexed (s)")), content="")
+  inspect(
+    text_of(run(db, "CREATE INDEX IF NOT EXISTS idx ON indexed (lower(s))")),
+    content="",
+  )
+  inspect(
+    text_of(run(db, "INSERT INTO indexed VALUES ('A'), ('b')")),
+    content="",
+  )
+  // An index does not change the rows a query answers.
+  inspect(text_of(run(db, "SELECT s FROM indexed ORDER BY s")), content="A ; b")
 }
