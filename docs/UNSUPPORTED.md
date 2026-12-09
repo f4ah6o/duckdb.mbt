@@ -11,7 +11,7 @@ not implement its directive, so it is excluded from the ratio rather than hidden
 case carries the *first* feature the engine refused, so each count is a lower bound.
 
 ```
-SQLLOGICTEST judged=8924 pass=8743 mismatch=0 unsupported=181 skip=2237
+SQLLOGICTEST judged=8925 pass=8764 mismatch=0 unsupported=161 skip=2236
 SLTCORPUS files=366
 ```
 
@@ -20,7 +20,6 @@ SLTCORPUS files=366
 | `table function in FROM: test_all_types()` | 42 | 5 | `SELECT to_hex(min(bignum)), to_hex(max(bignum)) FROM test_all_types()` |
 | `scalar function: STATS over a non-constant expression` | 23 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
 | `scalar function` | 17 | 10 | `select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)` |
-| ``//` with a non-integer operand` | 16 | 1 | `SELECT 7::DECIMAL(4,1) // 0::DECIMAL(4,1)` |
 | `cross join row count` | 13 | 2 | `SELECT count(*) FILTER (ku IS NOT NULL), count(*) FILTER (kp IS NOT NULL) FROM (     SELECT n, kurtosis(x) AS ku, kurtosis_pop(x) AS kp     FROM (SELECT 69.6::D` |
 | `statement: EXPLAIN` | 11 | 8 | `EXPLAIN SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(a` |
 | `mode with tied counts` | 8 | 2 | `SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;` |
@@ -29,8 +28,6 @@ SLTCORPUS files=366
 | `range() materialisation` | 4 | 4 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `table function in FROM: duckdb_sequences()` | 4 | 1 | `SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_calls';` |
 | `date and timestamp literals` | 3 | 2 | `select date::bignum FROM test_all_types() limit 1;` |
-| `CAST to DATE from this value` | 2 | 2 | `insert into dates select date '2020-01-01' + interval (r*7) day from range(20) t(r)` |
-| `scalar function: ceil/floor over a 128-bit integer` | 2 | 1 | `select floor(1::HUGEINT), floor('-1329227995784915872903807060280344576'::HUGEINT), floor(0::HUGEINT)` |
 | `statement: ATTACH/DETACH` | 2 | 2 | `ATTACH '{TEST_DIR}/array_fold_validity.duckdb' AS array_fold_db (ROW_GROUP_SIZE 2048)` |
 | `statement: CHECKPOINT` | 2 | 2 | `CHECKPOINT` |
 | `USING SAMPLE` | 2 | 1 | `SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)` |

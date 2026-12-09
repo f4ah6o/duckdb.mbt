@@ -1119,6 +1119,19 @@ test "sqllogictest: ingested files are classified" {
   // judged and refuse on the comma-FROM row bound (1000 x 1001 rows > the engine's 1,000,000
   // materialisation guard), not on the aggregate: 22/0/6/3 and 19/0/7/3.
 
+  // THREE NUMERIC/TEMPORAL GAPS CLOSED. `//` is defined for every numeric pair: with a
+  // non-integer operand its VALUE is ordinary division and its type follows `/`'s measured
+  // rule (DOUBLE if a DOUBLE is involved, else FLOAT for a FLOAT, else DOUBLE for a DECIMAL),
+  // while a zero divisor still raises "Division by zero" for every type -- unlike `/`, which
+  // answers infinity. test_division_by_zero 139/0/16/136 -> 155/0/0/136. `ceil`/`floor` over
+  // HUGEINT/UHUGEINT/BIGNUM convert to DOUBLE exactly as the oracle does, so
+  // test_hugeint_functions 5/0/2/0 -> 7/0/0/0; the corpus cells look like exact integers but
+  // are the DOUBLE rounding, which ApproxEqual accepts. TIMESTAMP -> DATE is the floor day of
+  // the UTC instant (a pre-epoch 23:00 belongs to the previous date), which unblocks the DATE
+  // column insert (histogram_table_function 17/0/5/6 -> 19/0/4/5) and AVG(ts::DATE) (test_avg
+  // 30/0/2/3 -> 31/0/1/3). pass 8743 -> 8764, unsupported 181 -> 161, judged 8924 -> 8925,
+  // skip 2237 -> 2236, mismatch 0 on all four targets.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

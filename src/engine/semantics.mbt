@@ -2152,6 +2152,26 @@ fn cast_unit_temporal(
 }
 
 ///|
+/// The calendar date of a microsecond instant (UTC): a FLOOR division by one day, not a
+/// truncation, so a pre-epoch evening belongs to the previous date (measured on 2.0.1:
+/// `'1969-12-31 23:00:00'::TIMESTAMP::DATE` is 1969-12-31). The infinite TIMESTAMP sentinels
+/// clamp to DATE's own bounds, which is the oracle's answer too: `'infinity'::TIMESTAMP::DATE`
+/// is 5881580-07-11 and `'-infinity'::TIMESTAMP::DATE` is 5877642-06-24 (BC).
+fn timestamp_micros_to_date(micros : Int64) -> Int32 {
+  if micros == temporal_infinity {
+    return 2147483647
+  }
+  if micros == temporal_neg_infinity {
+    return -2147483647 - 1
+  }
+  let micros_per_day = 86400000000L
+  let quotient = micros / micros_per_day
+  let remainder = micros % micros_per_day
+  let days = if remainder < 0L { quotient - 1L } else { quotient }
+  days.to_int()
+}
+
+///|
 /// CAST to any temporal type this engine implements.
 ///
 /// A VARCHAR source is parsed by the type's own text rule; a temporal source is converted within
@@ -2174,7 +2194,18 @@ fn cast_to_temporal(
                 message="could not cast '" + text + "' to DATE",
               )
           }
-        _ => temporal_cast_refused(value, "DATE")
+        // TIMESTAMP and the unit-specific/TZ kinds convert through their instant: the date is
+        // the floor day of the UTC instant, which is the session zone this engine fixes.
+        _ =>
+          match temporal_cast_storage(value) {
+            Some((raw, from_per_second, true)) =>
+              Date(
+                timestamp_micros_to_date(
+                  temporal_scale(raw, from_per_second, 1000000L),
+                ),
+              )
+            _ => temporal_cast_refused(value, "DATE")
+          }
       }
     Timestamp =>
       match value {

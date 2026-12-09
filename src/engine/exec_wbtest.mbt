@@ -1804,11 +1804,20 @@ test "integer division is //, not a comment" {
     Err(error) => inspect(error.category() is InvalidInput, content="true")
     Ok(_) => fail("expected an overflow error")
   }
-  // A non-integer operand is refused by name: DuckDB applies ordinary division there, and
-  // this engine does not implement that as a verified rule.
-  match db.execute("select 7.5 // 2 as a") {
-    Ok(_) => fail("// on a decimal must be refused")
-    Err(error) => inspect(error.category() is NotSupported, content="true")
+  // A non-integer operand is ordinary division with `/`'s measured result type, and a zero
+  // divisor still raises (unlike `/`, which answers infinity). The full rule is pinned in
+  // divide_mod_wbtest.mbt; this keeps the operator-level check next to the integer cases.
+  inspect(
+    text_of(
+      run(
+        db, "select 7.5 // 2 as a, 7.5::FLOAT // 2 as b, 7::DECIMAL(4,1) // 2 as c",
+      ),
+    ),
+    content="3.75|3.75|3.5",
+  )
+  match db.execute("select 7.5 // 0 as a") {
+    Ok(_) => fail("// by zero must be an invalid-input error")
+    Err(error) => inspect(error.category() is InvalidInput, content="true")
   }
 }
 

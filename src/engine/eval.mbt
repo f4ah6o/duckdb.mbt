@@ -342,18 +342,21 @@ pub fn binary_result_type(
             Double
           }
         } else if op == IntDivide {
-          // `//` is DuckDB's integer division. It is defined only where both operands are
-          // integer types: the result is the promoted integer type, truncated toward zero.
-          // DuckDB applies ordinary division when an operand is floating or decimal, but this
-          // engine's `/` has its own result-type rule, so guessing that equivalence is a
-          // plausible wrong type rather than a verified one. Refuse by name.
+          // `//` is DuckDB's integer division, and it is DEFINED for every numeric pair: with a
+          // non-integer operand its VALUE is ordinary division, but a zero divisor still raises
+          // "Division by zero" for every type. The result type follows `/`'s measured rule:
+          // DOUBLE if a DOUBLE is involved, else FLOAT if a FLOAT is involved, else DOUBLE for a
+          // DECIMAL pair (measured on 2.0.1: 7.5//2 is 3.75 DOUBLE, 7.5::FLOAT//2 is FLOAT,
+          // 7::DECIMAL(4,1)//2 is 3.5 DOUBLE, and DECIMAL//FLOAT is FLOAT). The evaluator then
+          // takes the floating path, where `IntDivide` divides and checks the divisor.
           if left.is_integer() && right.is_integer() {
             promote_numeric(left, right)
+          } else if left == Double || right == Double {
+            Double
+          } else if left == Float || right == Float {
+            Float
           } else {
-            raise EngineError::NotSupported(
-              feature="`//` with a non-integer operand",
-              detail="integer division is implemented for integer operands only; DuckDB falls back to ordinary division for floating and decimal operands, which this engine does not implement as an exact rule",
-            )
+            Double
           }
         } else {
           promote_numeric(left, right)

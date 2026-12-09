@@ -1595,8 +1595,11 @@ fn scalar_type_for_call(
         Null
       }
     // CEIL/FLOOR: DECIMAL keeps its precision at scale 0; FLOAT keeps FLOAT and DOUBLE stays
-    // DOUBLE; every integer argument (measured: ceil(1::INTEGER), ceil(1::HUGEINT)) converts to
-    // DOUBLE. The HUGEINT cell in the corpus disagrees with the oracle -- see the refusal below.
+    // DOUBLE; every integer argument -- TINYINT through UHUGEINT, and BIGNUM -- converts to
+    // DOUBLE (measured on 2.0.1: typeof(ceil(1::HUGEINT)) and typeof(floor(1::BIGNUM)) are
+    // DOUBLE, and the 128-bit value is the DOUBLE rounding, e.g. -1.329227995784916e+36 for
+    // -1329227995784915872903807060280344576). The rounding is exact for the DOUBLE value, so
+    // the SQLLogicTest corpus's integer-looking cells are judged by ApproxEqual, not text.
     "ceil" | "floor" => {
       if arity != 1 {
         raise EngineError::Binder(
@@ -1617,14 +1620,7 @@ fn scalar_type_for_call(
         | USmallInt
         | UInteger
         | UBigInt => Double
-        HugeInt | UHugeInt =>
-          raise EngineError::NotSupported(
-            feature="scalar function: ceil/floor over a 128-bit integer",
-            detail="the corpus's test_hugeint_functions cells are exact integers (" +
-              "-1329227995784915872903807060280344576" +
-              ") while the pinned 2.0.1 oracle converts the argument to DOUBLE and answers " +
-              "-1.329227995784916e+36, so a correct value here would be a mismatch; the DECIMAL forms are implemented",
-          )
+        HugeInt | UHugeInt | Bignum => Double
         ty =>
           raise EngineError::Binder(
             message="No function matches the given name and argument types '" +

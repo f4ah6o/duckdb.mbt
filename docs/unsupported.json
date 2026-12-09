@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8924,
-    "pass": 8743,
+    "judged": 8925,
+    "pass": 8764,
     "mismatch": 0,
-    "unsupported": 181,
-    "skip": 2237
+    "unsupported": 161,
+    "skip": 2236
   },
   "rootCauses": [
     {
@@ -384,79 +384,6 @@
       ]
     },
     {
-      "feature": "`//` with a non-integer operand",
-      "casesUnlocked": 16,
-      "files": [
-        "test_division_by_zero.test"
-      ],
-      "cases": [
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::DECIMAL(4,1) // 0::DECIMAL(4,1)"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::DECIMAL(4,1) // i::DECIMAL(4,1) FROM numbers"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT TRY(7::DECIMAL(4,1) // 0::DECIMAL(4,1)), TRY(7::DECIMAL(4,1) % 0::DECIMAL(4,1))"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::DECIMAL(9,2) // 0::DECIMAL(9,2)"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::DECIMAL(9,2) // i::DECIMAL(9,2) FROM numbers"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT TRY(7::DECIMAL(9,2) // 0::DECIMAL(9,2)), TRY(7::DECIMAL(9,2) % 0::DECIMAL(9,2))"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::DECIMAL(18,3) // 0::DECIMAL(18,3)"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::DECIMAL(18,3) // i::DECIMAL(18,3) FROM numbers"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT TRY(7::DECIMAL(18,3) // 0::DECIMAL(18,3)), TRY(7::DECIMAL(18,3) % 0::DECIMAL(18,3))"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::DECIMAL(38,4) // 0::DECIMAL(38,4)"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::DECIMAL(38,4) // i::DECIMAL(38,4) FROM numbers"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT TRY(7::DECIMAL(38,4) // 0::DECIMAL(38,4)), TRY(7::DECIMAL(38,4) % 0::DECIMAL(38,4))"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::DECIMAL(4,1) // 0::DECIMAL(4,1), 7::DECIMAL(4,1) % 0::DECIMAL(4,1)"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::DECIMAL(9,2) // 0::DECIMAL(9,2), 7::DECIMAL(9,2) % 0::DECIMAL(9,2)"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::DECIMAL(18,3) // 0::DECIMAL(18,3), 7::DECIMAL(18,3) % 0::DECIMAL(18,3)"
-        },
-        {
-          "file": "test_division_by_zero.test",
-          "sql": "SELECT 7::DECIMAL(38,4) // 0::DECIMAL(38,4), 7::DECIMAL(38,4) % 0::DECIMAL(38,4)"
-        }
-      ]
-    },
-    {
       "feature": "cross join row count",
       "casesUnlocked": 13,
       "files": [
@@ -760,41 +687,6 @@
         {
           "file": "test_order_by_aggregate.test",
           "sql": "SELECT     user_id,     list(DISTINCT cause ORDER BY \"date\" DESC) FILTER(cause IS NOT NULL) AS causes FROM user_causes GROUP BY user_id;"
-        }
-      ]
-    },
-    {
-      "feature": "CAST to DATE from this value",
-      "casesUnlocked": 2,
-      "files": [
-        "histogram_table_function.test",
-        "test_avg.test"
-      ],
-      "cases": [
-        {
-          "file": "histogram_table_function.test",
-          "sql": "insert into dates select date '2020-01-01' + interval (r*7) day from range(20) t(r)"
-        },
-        {
-          "file": "test_avg.test",
-          "sql": "SELECT AVG(ts::DATE) FROM timestamps"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: ceil/floor over a 128-bit integer",
-      "casesUnlocked": 2,
-      "files": [
-        "test_hugeint_functions.test"
-      ],
-      "cases": [
-        {
-          "file": "test_hugeint_functions.test",
-          "sql": "select floor(1::HUGEINT), floor('-1329227995784915872903807060280344576'::HUGEINT), floor(0::HUGEINT)"
-        },
-        {
-          "file": "test_hugeint_functions.test",
-          "sql": "select ceil(1::HUGEINT), ceil('-1329227995784915872903807060280344576'::HUGEINT), ceil(0::HUGEINT)"
         }
       ]
     },
