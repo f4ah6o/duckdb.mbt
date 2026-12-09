@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 9489,
-    "pass": 9442,
+    "pass": 9443,
     "mismatch": 0,
-    "unsupported": 47,
+    "unsupported": 46,
     "skip": 2102
   },
   "rootCauses": [
@@ -276,19 +276,6 @@
         {
           "file": "hash_comparison_keys.test",
           "sql": "CREATE TABLE collated AS SELECT i, CASE WHEN i % 2 = 0 THEN 'ABC' ELSE 'abc' END::VARCHAR COLLATE NOCASE AS s FROM range(5000) t(i);"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: hash over a collated VARCHAR",
-      "casesUnlocked": 1,
-      "files": [
-        "hash_comparison_keys.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash('A' COLLATE NOCASE) = hash('a' COLLATE NOCASE), hash('é' COLLATE NOACCENT) = hash('e' COLLATE NOACCENT),        hash({'s': 'A' COLLATE NOCASE}) = hash({'s': 'a' COLLATE NOCASE}), hash('A' COLLATE NOCASE) = hash('b' COLLATE NOCASE)"
         }
       ]
     },

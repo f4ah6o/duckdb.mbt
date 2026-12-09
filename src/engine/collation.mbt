@@ -360,3 +360,37 @@ fn reject_collated_order_by_items(
       }
   }
 }
+
+///|
+/// HASH's argument with every collated sub-expression replaced by its NORMALISED form.
+///
+/// 2.0.1 pushes a COLLATE into HASH and hashes the normalised text: measured, `hash('A' COLLATE
+/// NOCASE) = hash('a' COLLATE NOCASE)` is true, the NOACCENT form `hash('é' COLLATE NOACCENT) =
+/// hash('e' COLLATE NOACCENT)` is true, and so is the struct form `hash({'s': 'A' COLLATE
+/// NOCASE}) = hash({'s': 'a' COLLATE NOCASE})`. The rewrite therefore reaches a STRUCT literal's
+/// fields (a collation travels with the field value); `collation_name_of` already propagates a
+/// collation through `||`, so the whole concatenation is normalised.
+fn collation_normalised_for_hash(expr : Expr) -> Expr raise EngineError {
+  match collation_name_of(expr) {
+    Some(name) => apply_collation(expr, name)
+    None =>
+      match expr {
+        StructLiteral(fields~) => {
+          let normalised : Array[(String, Expr)] = []
+          for field in fields {
+            let (field_name, value) = field
+            normalised.push((field_name, collation_normalised_for_hash(value)))
+          }
+          StructLiteral(fields=normalised)
+        }
+        ListLiteral(elements~) => {
+          let normalised : Array[Expr] = []
+          for element in elements {
+            normalised.push(collation_normalised_for_hash(element))
+          }
+          ListLiteral(elements=normalised)
+        }
+        _ => expr
+      }
+  }
+}

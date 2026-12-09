@@ -1299,19 +1299,29 @@ fn bind_expr_rewritable(
             )
         }
       }
-      // HASH's value changes under a collation (2.0.1 hashes the normalised text), and this
-      // engine does not push a collation into it; refuse the call by name instead of hashing
-      // the raw text. A collated COLUMN loses its collation in this engine's type model, a
-      // limitation stated where collations are implemented.
-      if name.to_lower() == "hash" {
-        for arg in args {
-          if expr_contains_collation(arg) {
-            raise EngineError::NotSupported(
-              feature="scalar function: hash over a collated VARCHAR",
-              detail="2.0.1 pushes a COLLATE into HASH and hashes the normalised text; this engine does not push it, so hashing the raw text would be a different value",
-            )
+      // HASH under an explicit COLLATE: 2.0.1 pushes the collation into HASH and hashes the
+      // NORMALISED text (measured: `hash('A' COLLATE NOCASE) = hash('a' COLLATE NOCASE)` is true,
+      // and so is the struct form with a collated field). The argument is therefore rewritten to
+      // its normalised form, which is the same value DuckDB hashes, instead of being refused.
+      let args = match name.to_lower() {
+        "hash" => {
+          let mut collated = false
+          for arg in args {
+            if expr_contains_collation(arg) {
+              collated = true
+            }
+          }
+          if collated {
+            let rewritten : Array[Expr] = []
+            for arg in args {
+              rewritten.push(collation_normalised_for_hash(arg))
+            }
+            rewritten
+          } else {
+            args
           }
         }
+        _ => args
       }
       let bound = args.map(a => bind_expr(schema, a))
       // HASH under a session default collation has the same problem the explicit-COLLATE

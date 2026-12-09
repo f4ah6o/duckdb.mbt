@@ -1307,6 +1307,15 @@ test "sqllogictest: ingested files are classified" {
   // combination with a set operation. Both mode_rewrite.test's CUBE steps pass.
   // pass 9440 -> 9442, unsupported 49 -> 47, judged 9489, skip 2102, mismatch 0.
 
+  // HASH UNDER A COLLATION. 2.0.1 pushes a COLLATE into HASH and hashes the NORMALISED text
+  // (measured: hash('A' COLLATE NOCASE) = hash('a' COLLATE NOCASE) is true, so are the NOACCENT
+  // and struct forms, while hash('A' COLLATE NOCASE) = hash('A') is false). The binder now
+  // rewrites HASH's argument through the collation's normalisation chain -- reaching a STRUCT
+  // and LIST literal's fields, and `||` through the collation `collation_name_of` propagates --
+  // instead of refusing the call. The CTAS-with-a-collated-column form stays refused: this
+  // engine's catalog stores a type without a collation.
+  // pass 9442 -> 9443, unsupported 47 -> 46, judged 9489, skip 2102, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {
