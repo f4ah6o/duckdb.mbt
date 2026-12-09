@@ -1420,6 +1420,13 @@ pub fn cast_scalar(
       TinyInt | SmallInt | Integer | BigInt => cast_to_int(value, target)
       Float => cast_to_float(value)
       Double => cast_to_double(value)
+      // GEOMETRY and UNION are modelled for the columns `test_all_types()` produces; casting
+      // INTO them (WKB parsing, member selection) is not implemented, so it is refused by name.
+      Geometry | UnionType(_) =>
+        raise EngineError::NotSupported(
+          feature="CAST to " + target.sql_name(),
+          detail="the GEOMETRY and UNION types are modelled so test_all_types()'s columns exist; the cast rules into them are not implemented",
+        )
       HugeInt => cast_to_hugeint(value)
       UHugeInt => cast_to_uhugeint(value)
       // Unreachable: every `target == Uuid` case is decided by the UUID rule above, before this
@@ -3530,6 +3537,11 @@ fn cast_from_unsigned(
   }
   match target {
     Boolean => cast_to_bool(value)
+    Geometry | UnionType(_) =>
+      raise EngineError::NotSupported(
+        feature="CAST to " + target.sql_name(),
+        detail="the GEOMETRY and UNION types are modelled so test_all_types()'s columns exist; the cast rules into them are not implemented",
+      )
     TinyInt | SmallInt | Integer | BigInt =>
       Int(checked_int_of_bigint(exact, target))
     HugeInt => HugeInt(checked_hugeint_size(exact))

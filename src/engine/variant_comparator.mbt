@@ -270,6 +270,9 @@ fn variant_time_encoding_nanos(value : Scalar) -> Int64 raise EngineError {
 /// a container built from variant-typed elements may still carry the boxed form.
 fn variant_encode(out : Array[Byte], value : Scalar) -> Unit raise EngineError {
   match variant_unwrap(value) {
+    // A union reaches a variant as its active member (DuckDB's variant of a UNION is the
+    // member value), so the encoding is the member's.
+    UnionValue(value~, ..) => variant_encode(out, value)
     Null => out.push(variant_null_rank)
     Bool(flag) => {
       out.push(b'\x01')

@@ -192,6 +192,17 @@ pub(all) enum LogicalType {
   /// even though the labels are not in lexical order. Storing the labels as VARCHAR would sort
   /// them wrongly, which is why the type carries the list and the value carries the index.
   Enum(labels~ : Array[String])
+  /// SQL GEOMETRY: the spatial extension's WKB value.
+  ///
+  /// The payload is the WKB bytes, rendered as DuckDB's escaped-byte text (`\x01\x01...`). The
+  /// type exists here so a table produced by `test_all_types()` can carry its geometry column;
+  /// the spatial functions themselves are not implemented.
+  Geometry
+  /// SQL UNION: an ordered set of named member types, exactly one of which is active in a value.
+  ///
+  /// The tag order is part of the type (DuckDB spells it UNION(name VARCHAR, age SMALLINT) in
+  /// declaration order) and the VALUE carries the active tag with its member value.
+  UnionType(Array[(String, LogicalType)])
   /// The type of the untyped NULL literal.
   Null
   /// A type the binder could not determine yet.
@@ -284,6 +295,25 @@ pub fn LogicalType::sql_name(self : LogicalType) -> String {
       .map(fn(label) { "'" + label.replace_all(old="'", new="''") + "'" })
       .join(", ") +
       ")"
+    // DuckDB spells a UNION by naming each member type in declaration order. A tag that is a
+    // reserved word is quoted, as it had to be written (measured: typeof(NULL::UNION(name
+    // VARCHAR, age SMALLINT)) is UNION("name" VARCHAR, age SMALLINT), while UNION(u INTEGER)
+    // keeps u unquoted).
+    UnionType(tags) =>
+      "UNION(" +
+      tags
+      .map(fn(entry) {
+        let (tag, type_) = entry
+        let printed = if tag == "" || is_reserved_word(tag.to_lower()) {
+          "\"" + tag.replace_all(old="\"", new="\"\"") + "\""
+        } else {
+          tag
+        }
+        printed + " " + type_.nested_name()
+      })
+      .join(", ") +
+      ")"
+    Geometry => "GEOMETRY"
     Null => "NULL"
     Unknown => "UNKNOWN"
   }

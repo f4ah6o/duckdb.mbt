@@ -148,6 +148,12 @@ pub fn Column::nulls(logical_type : LogicalType, length : Int32) -> Column {
     Array(_, _) => ColumnData::List(Array::make(length, []))
     Map(_, _) => ColumnData::Map(Array::make(length, []))
     Struct(_) | Tuple(_) => ColumnData::Struct(Array::make(length, []))
+    // GEOMETRY's payload is its WKB bytes, stored like a BLOB; the logical type is what keeps
+    // the spatial rendering and the cast rules apart.
+    Geometry => ColumnData::Blob(Array::make(length, Bytes::make(0, b'\x00')))
+    // A UNION boxes its active member like a VARIANT: which member is active is part of the
+    // value, so there is no per-column storage class to normalise it into.
+    UnionType(_) => ColumnData::Variant(Array::make(length, Scalar::Null))
     Variant => ColumnData::Variant(Array::make(length, Scalar::Null))
     AggregateState(..) =>
       ColumnData::AggregateState(Array::make(length, Scalar::Null))

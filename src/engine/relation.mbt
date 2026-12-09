@@ -392,6 +392,16 @@ pub fn column_from_scalars(
       )
     // A VARIANT keeps each row's boxed value: its run-time type is part of the value, so there
     // is no per-column storage class to normalise it into.
+    Geometry =>
+      ColumnData::Blob(
+        Array::makei(n, fn(i) {
+          match values[i] {
+            Blob(b) => b
+            _ => Bytes::make(0, b'\x00')
+          }
+        }),
+      )
+    UnionType(_) => ColumnData::Variant(values)
     Variant => ColumnData::Variant(values)
     // A state is boxed per row like a VARIANT: its kind and fields are part of the value.
     AggregateState(..) =>

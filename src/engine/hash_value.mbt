@@ -394,6 +394,22 @@ fn hash_value(value : Scalar, type_ : LogicalType) -> UInt64 raise EngineError {
         String(s) => hash_bit_text(s)
         _ => raise hash_shape_error(type_, value)
       }
+    // GEOMETRY hashes its WKB bytes, like a BLOB; the logical type separates the two.
+    Geometry =>
+      match value {
+        Null => hash_null
+        Blob(b) => hash_bytes(b)
+        _ => raise hash_shape_error(type_, value)
+      }
+    // A UNION's active member is part of the value, so the tag participates: two unions with
+    // equal member values but different active members are different values.
+    UnionType(_) =>
+      match value {
+        Null => hash_null
+        UnionValue(tag~, value~) =>
+          hash_bytes(@utf8.encode(tag + "\u{0}" + value.to_canonical_string()))
+        _ => raise hash_shape_error(type_, value)
+      }
     Date =>
       match value {
         Null => hash_null

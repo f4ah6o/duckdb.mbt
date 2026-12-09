@@ -956,6 +956,8 @@ fn check_fill_type(ty : LogicalType, what : String) -> Unit raise EngineError {
     | Struct(_)
     | Tuple(_)
     | Map(_, _)
+    | Geometry
+    | UnionType(_)
     | Unknown =>
       raise EngineError::Binder(message=what + " must support subtraction")
     UTinyInt | USmallInt | UInteger | UBigInt | UHugeInt =>
