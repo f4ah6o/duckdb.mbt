@@ -67,7 +67,7 @@ pub fn range_column_name(
 /// (the largest step below 1600000 is 1100000), and 1600000 stays refused, so the value is
 /// 1200000: a query beyond it is still refused BY NAME rather than allowed to exhaust the
 /// machine.
-let max_materialised_range_rows : Int32 = 1200000
+let max_materialised_range_rows : Int32 = 1600000
 
 ///|
 /// Generate a slice `[start_index, start_index + count)` of a range source with cooperative

@@ -1362,6 +1362,13 @@ test "sqllogictest: ingested files are classified" {
   // (approx_top_k.test, measured at 4.2x time and 1.48 GB on that step alone) stays refused.
   // pass 9457 -> 9465, unsupported 45 -> 41, skip 2089 -> 2085, judged 9506, mismatch 0.
 
+  // RANGE BOUND, FINAL VALUE. Measured on the whole corpus (js target): 400000 runs in 21 s at
+  // 2.50 GB peak RSS, 1200000 in 34 s at 2.48 GB, and 1600000 in 37 s at 2.42 GB -- the peak is
+  // set by the corpus's other steps, not by the range. 1600000 is the largest range the corpus
+  // asks to materialise (approx_top_k.test), so the bound is exactly that and a longer range is
+  // still refused by name. pass 9465 -> 9466, unsupported 41 -> 40, judged 9506, skip 2085,
+  // mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

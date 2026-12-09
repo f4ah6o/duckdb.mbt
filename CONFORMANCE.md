@@ -30,10 +30,10 @@ counted as passes. A status is one of `PASS`, `FAIL`, `UNSUPPORTED`, `SKIP`, `TI
 
 | Target | Judged | PASS | MISMATCH | UNSUPPORTED | SKIP |
 |---|---|---|---|---|---|
-| `js` | 9506 | 9465 | 0 | 41 | 2085 |
-| `wasm-gc` | 9506 | 9465 | 0 | 41 | 2085 |
-| `wasm` | 9506 | 9465 | 0 | 41 | 2085 |
-| `native` | 9506 | 9465 | 0 | 41 | 2085 |
+| `js` | 9506 | 9466 | 0 | 40 | 2085 |
+| `wasm-gc` | 9506 | 9466 | 0 | 40 | 2085 |
+| `wasm` | 9506 | 9466 | 0 | 40 | 2085 |
+| `native` | 9506 | 9466 | 0 | 40 | 2085 |
 
 Upstream corpus: 366 files pinned to DuckDB v2.0.1 (commit `8d78114e90a5`), additive and independent of the fixed 71-case regression corpus above. Provenance and the append-only file list live in `tests/sqllogictest/provenance.json` and `tests/sqllogictest/cumulative.json`.
 <!-- conformance:end -->

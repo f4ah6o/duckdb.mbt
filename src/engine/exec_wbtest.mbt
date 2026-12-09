@@ -667,12 +667,12 @@ test "range() streams a prefix and refuses a large materialisation by name" {
   )
   // A blocking consumer still materialises, and the bound is the executor's measured budget,
   // stated with the exact number so the refusal names what it would take to read the query.
-  let refusal = refusal_of(db, "select * from range(1600000)")
+  let refusal = refusal_of(db, "select * from range(2000000)")
   inspect(refusal.contains("range() materialisation"), content="true")
-  inspect(refusal.contains("1200000"), content="true")
-  let just_past = refusal_of(db, "select * from range(1200001)")
-  inspect(just_past.contains("1200001"), content="true")
-  inspect(just_past.contains("1200000"), content="true")
+  inspect(refusal.contains("1600000"), content="true")
+  let just_past = refusal_of(db, "select * from range(1600001)")
+  inspect(just_past.contains("1600001"), content="true")
+  inspect(just_past.contains("1600000"), content="true")
   // A range wider than the 32-bit row counter is refused instead of being truncated to it.
   let too_wide = refusal_of(
     db, "select * from range(-9223372036854775808, 9223372036854775807)",

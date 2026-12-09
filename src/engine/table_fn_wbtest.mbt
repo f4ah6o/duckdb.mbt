@@ -123,7 +123,7 @@ test "generate_series: count(*) and a LIMIT stream any representable size" {
   // A blocking operator still materialises, and the shared bound names the function that made
   // the rows rather than `range()`.
   let refusal = table_fn_case(
-    db, "SELECT sum(i) FROM generate_series(0, 1300000) t(i)",
+    db, "SELECT sum(i) FROM generate_series(0, 1700000) t(i)",
   )
   inspect(refusal, content="NOT SUPPORTED generate_series() materialisation")
 }

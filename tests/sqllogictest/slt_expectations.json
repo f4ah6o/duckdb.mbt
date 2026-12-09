@@ -5,7 +5,7 @@
     {"name": "aggregate_order_by.test", "pass": 3, "mismatch": 0, "unsupported": 0, "skip": 4},
     {"name": "ambiguous_order_by.test", "pass": 2, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "approx_quantile_decimal_scalar.test", "pass": 6, "mismatch": 0, "unsupported": 0, "skip": 0},
-    {"name": "approx_top_k.test", "pass": 16, "mismatch": 0, "unsupported": 1, "skip": 12},
+    {"name": "approx_top_k.test", "pass": 17, "mismatch": 0, "unsupported": 0, "skip": 12},
     {"name": "arg_min_max_n.test", "pass": 25, "mismatch": 0, "unsupported": 1, "skip": 36},
     {"name": "arg_min_max_nulls_last.test", "pass": 15, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "array_cross_product.test", "pass": 12, "mismatch": 0, "unsupported": 0, "skip": 8},

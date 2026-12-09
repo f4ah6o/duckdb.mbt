@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 9506,
-    "pass": 9465,
+    "pass": 9466,
     "mismatch": 0,
-    "unsupported": 41,
+    "unsupported": 40,
     "skip": 2085
   },
   "rootCauses": [
@@ -230,19 +230,6 @@
         {
           "file": "arg_min_max_n.test",
           "sql": "SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;"
-        }
-      ]
-    },
-    {
-      "feature": "range() materialisation",
-      "casesUnlocked": 1,
-      "files": [
-        "approx_top_k.test"
-      ],
-      "cases": [
-        {
-          "file": "approx_top_k.test",
-          "sql": "SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000) r(i))  GROUP BY g ) WHERE a != [0];"
         }
       ]
     },
