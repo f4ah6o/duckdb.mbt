@@ -1377,6 +1377,15 @@ test "sqllogictest: ingested files are classified" {
   // 1 000 000 for range(1000000)), and the corpus's step asks only for `> 800_000`.
   // pass 9466 -> 9467, unsupported 40 -> 39, judged 9506, skip 2085, mismatch 0.
 
+  // APPROX_QUANTILE now follows the rule measured from DuckDB's own answers instead of
+  // quantile_cont's interpolation: the position is `p * n - 0.5` clamped into the group, an exact
+  // type rounds the interpolation with ties to EVEN and a temporal type interpolates in its own
+  // unit. Measured (2.0.1): INTEGER (1),(2),(3),(4) at 0.25/0.5/0.75 is 2/2/4, not 1.75/2.5/3.25;
+  // DECIMAL(2,1) (2.0),(3.0) is 2.0/2.5/3.0; TIMESTAMP Jan 1..4 is the 12:00 midpoints; FLOAT and
+  // DOUBLE keep the exact interpolation. No corpus count moves here (its approx_quantile cases
+  // are exact under both rules); this is the groundwork for SUMMARIZE, whose quantile columns are
+  // approx_quantile. pass 9467, unsupported 39, judged 9506, skip 2085, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

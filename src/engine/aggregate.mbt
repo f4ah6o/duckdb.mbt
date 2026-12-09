@@ -444,24 +444,19 @@ fn eval_aggregate(
       match argument {
         None => Scalar::Null
         Some(column) => {
-          // SEMANTIC DEVIATION, stated loudly on purpose:
-          //
-          // DuckDB's `approx_quantile` is a t-digest sketch; its contract is an APPROXIMATE
-          // quantile, and it may differ from the exact one. This implementation returns the EXACT
-          // quantile -- sort the group, then interpolate at `p`, the definition `quantile_cont`
-          // uses -- and keeps the argument's type instead of forcing DOUBLE, so a DECIMAL argument
-          // produces the exact DECIMAL. The name still says "approx"; the answer is better than the
-          // name promises, and never worse, but it is not the sketch DuckDB computes, and a caller
-          // depending on DuckDB's exact sketch values or on the approximation's behaviour under
-          // ties must not assume they match; the rule is stated on the AST variant.
-          let ordered = match column.logical_type {
-            Null => true
-            type_ => type_.is_numeric()
-          }
-          if !ordered {
+          // DuckDB's `approx_quantile` is a t-digest sketch. This engine has no sketch and does
+          // not invent one: it computes the quantile from the sorted group with the POSITION RULE
+          // measured from DuckDB's own answers -- `p * n - 0.5`, clamped, interpolating between
+          // the neighbours and rounding an exact type's result with ties to even (INTEGER
+          // (1),(2),(3),(4) at 0.25/0.5/0.75 answers 2/2/4, not quantile_cont's 1.75/2.5/3.25),
+          // see `approx_quantile_sorted`. The argument's type is kept rather than widened to
+          // DOUBLE. Above the sketch's threshold a t-digest answer drifts from this one, so a
+          // caller depending on the sketch's exact output must not assume they match; the rule is
+          // stated on the AST variant too.
+          if !approx_quantile_orderable(column.logical_type) {
             raise EngineError::NotSupported(
               feature="approx_quantile over " + column.logical_type.sql_name(),
-              detail="only numeric arguments are implemented; the exact quantile needs an order this type does not have yet",
+              detail="this engine orders the numeric family and the temporal types; any other type has no measured order here",
             )
           }
           let collected : Array[Scalar] = []
@@ -476,12 +471,9 @@ fn eval_aggregate(
           if collected.is_empty() {
             Scalar::Null
           } else {
-            exact_quantile_scalar(
-              collected,
-              percentile,
-              column.logical_type,
-              call="approx_quantile",
-            )
+            let sorted = collected.copy()
+            scalar_sort(sorted)
+            approx_quantile_sorted(sorted, percentile, column.logical_type)
           }
         }
       }
@@ -489,16 +481,12 @@ fn eval_aggregate(
       match argument {
         None => Scalar::Null
         Some(column) => {
-          // Same definition, same deviation, same argument-type rule as the scalar form; see
+          // Same rule and same argument-type gate as the scalar form; see
           // `AggFunc::ApproxQuantile` in ast.mbt.
-          let ordered = match column.logical_type {
-            Null => true
-            type_ => type_.is_numeric()
-          }
-          if !ordered {
+          if !approx_quantile_orderable(column.logical_type) {
             raise EngineError::NotSupported(
               feature="approx_quantile over " + column.logical_type.sql_name(),
-              detail="only numeric arguments are implemented; the exact quantile needs an order this type does not have yet",
+              detail="this engine orders the numeric family and the temporal types; any other type has no measured order here",
             )
           }
           let collected : Array[Scalar] = []
@@ -520,12 +508,7 @@ fn eval_aggregate(
             let values : Array[Scalar] = []
             for percentile in percentiles {
               values.push(
-                exact_quantile_sorted(
-                  sorted,
-                  percentile,
-                  column.logical_type,
-                  call="approx_quantile",
-                ),
+                approx_quantile_sorted(sorted, percentile, column.logical_type),
               )
             }
             Scalar::List(values)
@@ -3957,38 +3940,148 @@ fn quantile_disc_values(
 }
 
 ///|
-/// The exact quantile of `values` at `percentile`, returned at the values' own type.
+/// Rounds to the nearest integer with ties to EVEN, the rule `approx_quantile` uses when the
+/// argument's type cannot hold the interpolation.
 ///
-/// Sort, then interpolate between the two neighbours, exactly as `quantile_cont` does. The
-/// difference is the return type: this is used by `approx_quantile`, whose DuckDB contract keeps
-/// the argument's type, so the interpolation is only performed when that type can hold the result.
+/// Measured on 2.0.1: over INTEGER (1),(2),(3),(4) the quantiles at 0.25/0.5/0.75 are 2/2/4 --
+/// 1.5 rounds up to 2, 2.5 rounds down to the even 2, and 3.5 rounds up to the even 4.
+fn round_half_to_even(value : Double) -> Double {
+  let lower = value.floor()
+  let fraction = value - lower
+  if fraction > 0.5 {
+    return lower + 1.0
+  }
+  if fraction < 0.5 {
+    return lower
+  }
+  if lower % 2.0 == 0.0 {
+    lower
+  } else {
+    lower + 1.0
+  }
+}
+
+///|
+/// The `approx_quantile` value of an already-sorted group at `percentile`.
 ///
-/// An exact type (DECIMAL, integers) whose two neighbours differ has no value between them, so the
-/// call is refused rather than rounded: `approx_quantile(x, 0.5)` over `1, 2` as DECIMAL(1,0) has
-/// no DECIMAL answer at that scale, and silently returning 1 or 2 would be a quantile nobody asked
-/// for. Equal neighbours are exact and are returned.
-fn exact_quantile_scalar(
-  values : Array[Scalar],
+/// Measured on 2.0.1, the position is `p * n - 0.5` CLAMPED into the group, not `quantile_cont`'s
+/// `p * (n - 1)`: the quantiles of (1),(2),(3),(4) at 0.25/0.5/0.75 are 2/2/4 (not 1.75/2.5/3.25),
+/// and (0),(1),(2),(3) at the same fractions are 0.5/1.5/2.5. FLOAT and DOUBLE keep the exact
+/// interpolation; a type whose domain has no value between two neighbours rounds the
+/// interpolation with ties to even (see `round_half_to_even`).
+fn approx_quantile_sorted(
+  sorted : Array[Scalar],
   percentile : Double,
   logical_type : LogicalType,
-  call~ : String,
-  /// Whether the aggregate's own ORDER BY names a DESCENDING order, which reverses the
-  /// neighbours the interpolation runs between. `approx_quantile` never carries an order, so its
-  /// calls take the default.
-  descending~ : Bool = false,
 ) -> Scalar raise EngineError {
-  let sorted = values.copy()
-  scalar_sort(sorted)
-  let ordered = if descending {
-    let reversed : Array[Scalar] = []
-    for i = sorted.length() - 1; i >= 0; i = i - 1 {
-      reversed.push(sorted[i])
-    }
-    reversed
-  } else {
-    sorted
+  let n = sorted.length()
+  let position = percentile * n.to_double() - 0.5
+  if position <= 0.0 {
+    return sorted[0]
   }
-  exact_quantile_sorted(ordered, percentile, logical_type, call~)
+  if position >= (n - 1).to_double() {
+    return sorted[n - 1]
+  }
+  let low = position.to_int()
+  let fraction = position - low.to_double()
+  let left = sorted[low]
+  let right = sorted[low + 1]
+  if fraction == 0.0 {
+    return left
+  }
+  match (left, right) {
+    (Double(a), Double(b)) => Scalar::Double(a + fraction * (b - a))
+    (Float(a), Float(b)) =>
+      Scalar::Float(
+        Float::from_double(
+          a.to_double() + fraction * (b.to_double() - a.to_double()),
+        ),
+      )
+    _ =>
+      match approx_quantile_rounded(left, right, fraction) {
+        Some(value) => value
+        None =>
+          raise EngineError::NotSupported(
+            feature="approx_quantile over " +
+              logical_type.sql_name() +
+              " between two distinct values",
+            detail="the interpolated quantile has no value in this type; this engine rounds only the domains it can hold exactly (integers, DECIMAL, DATE, TIMESTAMP)",
+          )
+      }
+  }
+}
+
+///|
+/// The value's position in its own integer domain, which is what the interpolation runs over.
+fn approx_quantile_domain_value(value : Scalar) -> Double? {
+  match value {
+    Int(v) => Some(v.to_double())
+    Date(v) => Some(v.to_double())
+    Timestamp(v) => Some(v.to_double())
+    Temporal(value~, ..) => Some(value.to_double())
+    Decimal(unscaled, _) => Some(unscaled.to_double())
+    HugeInt(v) => Some(v.to_double())
+    UHugeInt(v) => Some(v.to_double())
+    _ => None
+  }
+}
+
+///|
+/// The rounded interpolation between two neighbours of an exact type, or `None` when the type
+/// has no integer domain this engine can round exactly.
+fn approx_quantile_rounded(
+  left : Scalar,
+  right : Scalar,
+  fraction : Double,
+) -> Scalar? {
+  let a = approx_quantile_domain_value(left)
+  let b = approx_quantile_domain_value(right)
+  match (a, b) {
+    (Some(a), Some(b)) =>
+      // Beyond 2^53 a Double cannot carry the integer exactly, so the rounding would be a guess.
+      if a.abs() > 9007199254740992.0 || b.abs() > 9007199254740992.0 {
+        None
+      } else {
+        let rounded = round_half_to_even(a + fraction * (b - a))
+        match left {
+          Int(_) => Some(Scalar::Int(rounded.to_int64()))
+          Date(_) => Some(Scalar::Date(rounded.to_int()))
+          Timestamp(_) => Some(Scalar::Timestamp(rounded.to_int64()))
+          Temporal(kind~, offset~, ..) =>
+            Some(Scalar::Temporal(kind~, value=rounded.to_int64(), offset~))
+          Decimal(_, scale) =>
+            Some(
+              Scalar::Decimal(
+                @big.BigInt::from_int64(rounded.to_int64()),
+                scale,
+              ),
+            )
+          HugeInt(_) =>
+            Some(Scalar::HugeInt(@big.BigInt::from_int64(rounded.to_int64())))
+          UHugeInt(_) =>
+            Some(Scalar::UHugeInt(@big.BigInt::from_int64(rounded.to_int64())))
+          _ => None
+        }
+      }
+    _ => None
+  }
+}
+
+///|
+/// Whether `approx_quantile` has a measured order for this type: the numeric family and the
+/// temporal types it interpolates in their own unit.
+fn approx_quantile_orderable(logical_type : LogicalType) -> Bool {
+  match logical_type {
+    Null
+    | Date
+    | Timestamp
+    | TimestampS
+    | TimestampMs
+    | TimestampNs
+    | TimestampTz
+    | TimestampTzNs => true
+    _ => logical_type.is_numeric()
+  }
 }
 
 ///|

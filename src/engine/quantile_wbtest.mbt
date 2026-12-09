@@ -89,16 +89,38 @@ test "approx_quantile is exact and keeps the argument type" {
 }
 
 ///|
-/// An interpolated percentile whose value the argument's type cannot hold is refused, not rounded.
-test "approx_quantile refuses an unrepresentable interpolation" {
+/// A value between two neighbours is ROUNDED with ties to even, which is what DuckDB's
+/// `approx_quantile` answers (measured: over INTEGER (1),(2),(3),(4) at 0.25/0.5/0.75 the answers
+/// are 2/2/4, i.e. 1.5->2, 2.5->2 and 3.5->4), so the interpolation is only refused for a type
+/// with no measured order at all.
+test "approx_quantile rounds an exact type with ties to even" {
   let db = Database::new()
-  let message = refusal_of(
-    db, "SELECT approx_quantile(x, 0.5) FROM (VALUES (1), (2)) v(x)",
+  inspect(
+    text_of(
+      run(db, "SELECT approx_quantile(x, 0.5) FROM (VALUES (1), (2)) v(x)"),
+    ),
+    content="2",
   )
   inspect(
-    message.contains("approx_quantile between two distinct"),
-    content="true",
+    text_of(
+      run(
+        db, "SELECT approx_quantile(x,0.25), approx_quantile(x,0.5), approx_quantile(x,0.75) FROM (VALUES (1),(2),(3),(4)) t(x)",
+      ),
+    ),
+    content="2|2|4",
   )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT approx_quantile(ts, 0.5) FROM (VALUES (TIMESTAMP '2000-01-01'), (TIMESTAMP '2000-01-02')) v(ts)",
+      ),
+    ),
+    content="2000-01-01 12:00:00",
+  )
+  let message = refusal_of(
+    db, "SELECT approx_quantile(x, 0.5) FROM (VALUES (INTERVAL 1 DAY), (INTERVAL 2 DAY)) v(x)",
+  )
+  inspect(message.contains("approx_quantile over INTERVAL"), content="true")
   // The list form no longer needs to be refused: the LIST type exists and the list form is
   // implemented, exactly like the scalar form. `quantile_cont`'s list form still is refused by
   // name because its element type would be the scalar form's DOUBLE, which this engine types
@@ -142,13 +164,14 @@ test "approx_quantile list form is exact and keeps the argument type" {
     ),
     content="[1, 2, 3]",
   )
-  // A percentile between two DISTINCT integers is refused, not truncated: DuckDB returns the
-  // truncated value from quantile_cont, but rounding is a wrong value under this engine's rule,
-  // which the scalar form already documents and this list form inherits per element.
-  let interpolated = refusal_of(
-    db, "SELECT approx_quantile(x, [0.5]) FROM (VALUES (1), (2)) v(x)",
+  // A percentile between two DISTINCT integers rounds with ties to even, the rule the scalar
+  // form documents and this list form inherits per element (measured: 2 for (1),(2)).
+  inspect(
+    text_of(
+      run(db, "SELECT approx_quantile(x, [0.5]) FROM (VALUES (1), (2)) v(x)"),
+    ),
+    content="[2]",
   )
-  inspect(interpolated.contains("between two distinct INTEGER"), content="true")
   // An empty percentile list is an empty LIST for a non-empty group, but a group with no
   // non-NULL value is NULL, exactly as DuckDB reports it.
   inspect(

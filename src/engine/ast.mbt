@@ -120,18 +120,19 @@ pub(all) enum AggFunc {
   QuantileDiscList(Array[Double])
   /// `approx_quantile(expr, p)`.
   ///
-  /// DuckDB's `approx_quantile` is a t-digest sketch and returns an APPROXIMATE quantile. This
-  /// engine returns the EXACT quantile instead -- the same definition `quantile_cont` uses -- and
-  /// keeps the argument's type rather than forcing DOUBLE, so `approx_quantile(decimal_col, 0.5)`
-  /// is exact rather than a sketch estimate. That is a deliberate semantic deviation, recorded in
-  /// the name promises an approximation while this returns the precise answer.
+  /// DuckDB's `approx_quantile` is a t-digest sketch. This engine has no sketch and does not
+  /// invent one: it computes the quantile from the sorted group with the position rule measured
+  /// from DuckDB's answers (`p * n - 0.5`, clamped, interpolating between the neighbours and
+  /// rounding an exact type's result with ties to even; see `approx_quantile_sorted`), keeping
+  /// the argument's type rather than forcing DOUBLE. Above the sketch's threshold the two
+  /// diverge, so a caller depending on DuckDB's sketch output must not assume a match.
   ApproxQuantile(Double)
   /// `approx_quantile(expr, [p1, p2, ...])`: one exact quantile per percentile, as a LIST.
   ///
   /// DuckDB returns a LIST from the list form, with the argument's type as the element type. The
-  /// same semantic deviation as the scalar form applies and is stated again on purpose: this is
-  /// the EXACT quantile for every percentile, not a t-digest sketch. The returned list has one
-  /// element per percentile in the order the percentiles were written.
+  /// same rule as the scalar form applies (see `ApproxQuantile`): the measured position rule per
+  /// percentile, not a t-digest sketch. The returned list has one element per percentile in the
+  /// order the percentiles were written.
   ApproxQuantileList(Array[Double])
   /// `arg_max(value, key)`: the `value` from the row whose `key` is greatest.
   ArgMax
