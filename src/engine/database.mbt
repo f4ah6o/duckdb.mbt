@@ -20,6 +20,10 @@ pub(all) struct Table {
   /// expression this engine cannot evaluate at all, where the scan fails instead of the read of
   /// that one column; the values of the columns a query does read are the same.
   generated : Array[(Int32, BoundExpr)]
+  /// Column DEFAULT expressions: (column index, bound expression), in written order. The
+  /// expression is bound against the table's own schema and must be a constant; an INSERT that
+  /// does not write a column uses the default (NULL when there is none).
+  defaults : Array[(Int32, BoundExpr)]
   /// Column constraints written in `CREATE TABLE`, enforced on every row this table stores.
   constraints : Array[ColumnConstraint]
   /// Identity of each stored row, in the same order as `typed`: the value `rowid` reports.
@@ -58,6 +62,7 @@ fn Table::clone_snapshot(self : Table) -> Table {
     columns: self.columns.copy(),
     types: self.types.copy(),
     generated: self.generated.copy(),
+    defaults: self.defaults.copy(),
     constraints: self.constraints.copy(),
     rowids: self.rowids.copy(),
     pending: self.pending.map(fn(row) { row.copy() }),
@@ -728,6 +733,7 @@ fn execute_statement(
       name~,
       columns~,
       generated~,
+      defaults~,
       constraints~,
       if_not_exists~,
       or_replace~,
@@ -796,6 +802,31 @@ fn execute_statement(
           types[index] = bound.bound_type()
           bound_generated.push((index, bound))
         }
+        // A DEFAULT is bound against the table's schema and must be a constant (DuckDB's own
+        // Binder error is "DEFAULT expression cannot contain column references"). A default built
+        // only from literals is evaluated once here, so a value the column type cannot hold is the
+        // Conversion error DuckDB reports at CREATE; a default with a function call is NOT
+        // evaluated here (that would run it once at CREATE, which DuckDB does not do), so such a
+        // default's conversion error surfaces at the INSERT that uses it.
+        let bound_defaults : Array[(Int32, BoundExpr)] = []
+        for entry in defaults {
+          let (index, expression) = entry
+          let bound = bind_expr(schema, expression)
+          if !bound_expression_is_constant(bound, names.length()) {
+            raise EngineError::Binder(
+              message="DEFAULT expression cannot contain column references",
+            )
+          }
+          let casted = if bound.bound_type() == types[index] {
+            bound
+          } else {
+            BCast(bound, types[index])
+          }
+          if expr_is_literal_only(expression) {
+            ignore(eval_bound(Relation::unit(1), casted))
+          }
+          bound_defaults.push((index, casted))
+        }
         // Validate the replacement schema BEFORE the old table is dropped. `CREATE OR REPLACE`
         // used to forget the table first, so an unsupported column type destroyed the table it
         // was supposed to replace -- a partial catalog write. DuckDB leaves the old table in
@@ -817,6 +848,7 @@ fn execute_statement(
           columns: names,
           types,
           generated: bound_generated,
+          defaults: bound_defaults,
           constraints,
           rowids: [],
           pending: [],
@@ -876,6 +908,7 @@ fn execute_statement(
         columns: result.names,
         types: result.types,
         generated: [],
+        defaults: [],
         constraints: [],
         rowids: if stored {
           rowids
@@ -1067,6 +1100,25 @@ fn execute_statement(
       //
       // The rows are staged and appended only after every cast has succeeded, so a failure
       // leaves the table exactly as it was, which is what DuckDB does.
+      // A column the statement does not write takes its DEFAULT (NULL when it has none), which
+      // is DuckDB's rule for both INSERT ... SELECT and INSERT ... BY NAME. The mask is computed
+      // once: which target columns the source writes is a property of the statement.
+      let written : Array[Bool] = Array::make(target.columns.length(), false)
+      for index in indices {
+        if index >= 0 && index < written.length() {
+          written[index.to_int()] = true
+        }
+      }
+      let defaulted : Array[Scalar] = []
+      for index = 0; index < target.columns.length(); index = index + 1 {
+        defaulted.push(
+          if written[index] {
+            Scalar::Null
+          } else {
+            target.default_value(index)
+          },
+        )
+      }
       let staged : Array[Array[Scalar]] = []
       for chunk in output.chunks {
         check_active_cancel()
@@ -1074,10 +1126,12 @@ fn execute_statement(
           if (r & 2047) == 0 {
             check_active_cancel()
           }
-          let stored : Array[Scalar] = Array::make(
-            target.columns.length(),
-            Scalar::Null,
-          )
+          let stored : Array[Scalar] = defaulted.copy()
+          for c = 0; c < target.columns.length(); c = c + 1 {
+            if written[c] {
+              stored[c] = Scalar::Null
+            }
+          }
           for c = 0; c < output.names.length(); c = c + 1 {
             let target_index = indices[c]
             let from = output.types[c]
@@ -1143,6 +1197,23 @@ fn execute_statement(
       // staged in a local buffer and appended only after every row has passed its cast. The
       // earlier code pushed each row as it went, which kept the rows before a failing one -- a
       // wrong state that outlives the statement.
+      // A column the VALUES row does not write takes its DEFAULT (NULL when it has none).
+      let written : Array[Bool] = Array::make(target.columns.length(), false)
+      for index in target_indices {
+        if index >= 0 && index < written.length() {
+          written[index.to_int()] = true
+        }
+      }
+      let defaulted : Array[Scalar] = []
+      for index = 0; index < target.columns.length(); index = index + 1 {
+        defaulted.push(
+          if written[index] {
+            Scalar::Null
+          } else {
+            target.default_value(index)
+          },
+        )
+      }
       let staged : Array[Array[Scalar]] = []
       let unit = Relation::unit(1)
       for row_idx = 0; row_idx < rows.length(); row_idx = row_idx + 1 {
@@ -1158,10 +1229,7 @@ fn execute_statement(
               width.to_string(),
           )
         }
-        let stored : Array[Scalar] = Array::make(
-          target.columns.length(),
-          Scalar::Null,
-        )
+        let stored : Array[Scalar] = defaulted.copy()
         for i = 0; i < row.length(); i = i + 1 {
           let target_index = target_indices[i]
           // A literal needs no relation and no column: building one per cell made a
@@ -1913,6 +1981,39 @@ fn Table::delete_conflicting_rows(
     }
   }
   self.replace_rows(kept, kept_rowids)
+}
+
+///|
+/// The value an INSERT stores for a column it does not write: the bound DEFAULT expression, or
+/// NULL when the column has none. The expression is a constant over the unit relation.
+fn Table::default_value(
+  self : Table,
+  index : Int32,
+) -> Scalar raise EngineError {
+  for entry in self.defaults {
+    let (at, expression) = entry
+    if at.to_int() == index {
+      return eval_bound(Relation::unit(1), expression).value_at(0)
+    }
+  }
+  Scalar::Null
+}
+
+///|
+/// Whether an expression is built only from literals (no function call, no column reference).
+///
+/// A DEFAULT is evaluated once at CREATE only when it is literal-only, so a value the column type
+/// cannot hold is the Conversion error DuckDB reports at CREATE while a volatile default is never
+/// run at CREATE (which would consume a sequence value DuckDB does not consume there).
+fn expr_is_literal_only(expr : Expr) -> Bool {
+  match expr {
+    Literal(..) => true
+    ListLiteral(elements~) => elements.all(fn(e) { expr_is_literal_only(e) })
+    StructLiteral(fields~) => fields.all(fn(f) { expr_is_literal_only(f.1) })
+    Unary(operand~, ..) => expr_is_literal_only(operand)
+    Cast(expr~, ..) => expr_is_literal_only(expr)
+    _ => false
+  }
 }
 
 ///|

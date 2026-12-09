@@ -65,7 +65,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("hugeint_multiply.test", 54, 0, 0, 62),
     ("hugeint_order_by_extremes.test", 4, 0, 0, 0),
     ("hugeint_try_cast.test", 8, 0, 0, 4),
-    ("insert_by_name.test", 25, 0, 1, 24),
+    ("insert_by_name.test", 33, 0, 1, 16),
     ("insert_rollback.test", 6, 0, 0, 0),
     ("integer_overflow.test", 51, 0, 0, 48),
     ("interval_colon_time_overflow.test", 8, 0, 0, 6),

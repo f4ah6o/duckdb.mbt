@@ -1252,6 +1252,15 @@ test "sqllogictest: ingested files are classified" {
   // step expects a bare NULL from a CASE that returns the TEXT 'NULL'. pass 9420 -> 9421,
   // unsupported 56 -> 55, judged 9476, skip 2115, mismatch 0.
 
+  // COLUMN DEFAULTS. A column DEFAULT is parsed into the column definition, bound against the
+  // table's schema (DuckDB forbids column references: "DEFAULT expression cannot contain column
+  // references"), cast to the column type, and stored with the table. An INSERT that does not
+  // write a column stores its default (NULL when it has none), for INSERT ... SELECT, BY NAME
+  // and INSERT ... (cols) VALUES alike; a literal-only default is evaluated once at CREATE so a
+  // value the column type cannot hold is the Conversion error DuckDB reports there. This
+  // unlocked insert_by_name.test's struct-default steps (measured rows: the corpus's own).
+  // pass 9421 -> 9429, judged 9484, skip 2115 -> 2107, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

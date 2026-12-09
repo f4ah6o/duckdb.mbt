@@ -1200,6 +1200,12 @@ pub(all) enum Statement {
     /// than materialised at CREATE. An expression that reads another generated column is
     /// refused by name (see `execute_statement`), which is the measured subset.
     generated~ : Array[(Int32, Expr)],
+    /// Column DEFAULT expressions: (column index, expression), in written order.
+    ///
+    /// DuckDB binds the expression against the table's schema and requires it to be a constant;
+    /// the cast to the column type happens at bind time, so a default of the wrong type is a
+    /// Conversion error at CREATE rather than at the INSERT that would use it.
+    defaults~ : Array[(Int32, Expr)],
     /// Column constraints written in the definition, in written order.
     constraints~ : Array[ColumnConstraint],
     if_not_exists~ : Bool,

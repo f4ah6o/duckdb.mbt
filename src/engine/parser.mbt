@@ -2754,6 +2754,7 @@ fn parse_create_table(p : Parser) -> Statement {
   }
   let columns : Array[(String, LogicalType)] = []
   let generated : Array[(Int32, Expr)] = []
+  let defaults : Array[(Int32, Expr)] = []
   let constraints : Array[ColumnConstraint] = []
   p.expect_kind(LParen, "(")
   while !p.failed() && !p.at_kind(RParen) {
@@ -2838,14 +2839,22 @@ fn parse_create_table(p : Parser) -> Statement {
         p.at_keyword("check") ||
         p.at_keyword("references") ||
         p.at_keyword("constraint") {
-        let word = p.upper_keyword().unwrap_or("")
-        p.fail(
-          EngineError::NotSupported(
-            feature="column constraint: " + word.to_upper(),
-            detail="only the column-level NOT NULL and UNIQUE constraints are implemented; this constraint is not recorded, and accepting it without honouring it would answer a different question",
-          ),
-        )
-        break
+        if p.at_keyword("default") {
+          // A column DEFAULT: kept as PARSED here (like a generated column) because the catalog has
+          // no rows yet; the executor binds it against the table's schema and requires a constant.
+          ignore(p.bump())
+          let expression = parse_expr(p)
+          defaults.push((columns.length(), expression))
+        } else {
+          let word = p.upper_keyword().unwrap_or("")
+          p.fail(
+            EngineError::NotSupported(
+              feature="column constraint: " + word.to_upper(),
+              detail="only the column-level NOT NULL and UNIQUE constraints are implemented; this constraint is not recorded, and accepting it without honouring it would answer a different question",
+            ),
+          )
+          break
+        }
       } else {
         break
       }
@@ -2871,6 +2880,7 @@ fn parse_create_table(p : Parser) -> Statement {
     name~,
     columns~,
     generated~,
+    defaults~,
     constraints~,
     if_not_exists~,
     or_replace~,
