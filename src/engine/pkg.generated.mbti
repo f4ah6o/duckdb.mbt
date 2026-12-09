@@ -146,6 +146,8 @@ pub let session_time_zone_name : String
 
 pub let session_time_zone_offset_seconds : Int32
 
+pub fn stats_of_bound_expression(Relation, BoundExpr) -> Scalar raise EngineError
+
 pub fn struct_row(Array[StructField], Array[Scalar]) -> Scalar
 
 pub fn timestamp_string(Int64) -> String
@@ -416,7 +418,7 @@ pub(all) struct Database {
   views : Array[View]
   sequences : Array[Sequence]
   vector_size : Int32
-  optimize : Bool
+  mut optimize : Bool
   mut regex_match_operator_full : Bool
   mut order_by_non_integer_literal : Bool
   mut scalar_subquery_error_on_multiple_rows : Bool

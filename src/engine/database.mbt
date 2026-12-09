@@ -141,9 +141,10 @@ pub(all) struct Database {
   /// Whether plan rewrites are applied before execution.
   ///
   /// Turned off by `Database::with_optimizer(false)` so the same query can be run with and
-  /// without the rewrites. Optimized-vs-unoptimized verification needs both paths to exist and
-  /// to be executable on demand, not one of them to be a comment.
-  optimize : Bool
+  /// without the rewrites, and by `SET disable_optimizer` / `PRAGMA disable_optimizer`. The
+  /// SET form is observable: `STATS(expr)` reports the statistics propagation the optimizer
+  /// performs, so with it disabled the function answers NULL (measured on 2.0.1).
+  mut optimize : Bool
   /// `regex_match_operator_semantics = 'full'`. A session setting that changes what `~` means,
   /// so it is carried and read by the parser rather than ignored.
   mut regex_match_operator_full : Bool
@@ -1446,6 +1447,19 @@ fn execute_statement(
         install_session_collation(db)
         return QueryOutput::empty()
       }
+      // `enable_optimizer` / `disable_optimizer` are DuckDB's linked pair: `SET
+      // disable_optimizer=true` and `PRAGMA disable_optimizer` turn the planner's statistics
+      // propagation off, which is OBSERVABLE through `STATS(expr)` (measured on 2.0.1: with the
+      // optimizer disabled `SELECT STATS(i+1) FROM integers` answers NULL). The flag is carried
+      // (it also selects the physical optimizer), so this is a real setting rather than a no-op.
+      if name.to_lower() == "enable_optimizer" {
+        db.optimize = session_bool_value(name, value)
+        return QueryOutput::empty()
+      }
+      if name.to_lower() == "disable_optimizer" {
+        db.optimize = !session_bool_value(name, value)
+        return QueryOutput::empty()
+      }
       // Every setting left is judged by ONE criterion: can it change a single value this engine
       // computes? A setting that only selects an execution strategy, a verification pass, a
       // resource limit or a diagnostic output channel cannot, and is accepted as an explicit,
@@ -1498,6 +1512,21 @@ fn execute_statement(
         install_session_collation(db)
         return QueryOutput::empty()
       }
+      // The optimizer pair is a real setting here too: a bare PRAGMA means TRUE (disable turns
+      // propagation off), and the value forms are the same ones SET accepts.
+      if name.to_lower() == "enable_optimizer" ||
+        name.to_lower() == "disable_optimizer" {
+        let enabled = match value {
+          Some(inner) => session_bool_value(name, inner)
+          None => true
+        }
+        db.optimize = if name.to_lower() == "disable_optimizer" {
+          !enabled
+        } else {
+          enabled
+        }
+        return QueryOutput::empty()
+      }
       // A bare PRAGMA means TRUE in DuckDB, so no value is required. The value is not evaluated:
       // it is a no-op either way, and evaluating an expression for a setting this engine does
       // not carry would invent a rule the oracle has not been checked against here.
@@ -1528,6 +1557,9 @@ fn execute_statement(
         db.default_order_descending = false
       } else if name.to_lower() == "default_collation" {
         db.default_collation = ""
+      } else if name.to_lower() == "enable_optimizer" ||
+        name.to_lower() == "disable_optimizer" {
+        db.optimize = true
       } else if session_noop_setting(name) {
         // A setting accepted as a documented no-op is reset to the same nothing. DuckDB accepts
         // RESET threads (measured on 2.0.1); refusing the reset of a setting this engine already
@@ -1717,8 +1749,6 @@ fn session_noop_setting(name : String) -> Bool {
   match name.to_lower() {
     "threads"
     | "debug_force_external"
-    | "enable_optimizer"
-    | "disable_optimizer"
     | "debug_disable_optimizer"
     | "disabled_optimizers"
     | "enable_profiling"

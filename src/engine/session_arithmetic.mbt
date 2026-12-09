@@ -25,6 +25,10 @@ priv struct SessionArithmetic {
   mut integer_division : Bool
   mut ieee_floating_point_ops : Bool
   mut error_on_division_by_zero : Bool
+  /// Whether the planner's statistics propagation runs. `STATS(expr)` reports those statistics,
+  /// so with the optimizer disabled it answers NULL (measured on 2.0.1), which is why the flag
+  /// travels through this channel rather than staying only on `Database`.
+  mut optimizer_enabled : Bool
 }
 
 ///|
@@ -35,6 +39,7 @@ let session_arithmetic : Ref[SessionArithmetic] = {
     integer_division: false,
     ieee_floating_point_ops: true,
     error_on_division_by_zero: true,
+    optimizer_enabled: true,
   },
 }
 
@@ -46,6 +51,14 @@ fn install_session_arithmetic(db : Database) -> Unit {
   session_arithmetic.val.integer_division = db.integer_division
   session_arithmetic.val.ieee_floating_point_ops = db.ieee_floating_point_ops
   session_arithmetic.val.error_on_division_by_zero = db.error_on_division_by_zero
+  session_arithmetic.val.optimizer_enabled = db.optimize
+}
+
+///|
+/// Whether the planner's statistics propagation runs. `STATS(expr)` reports its result, so a
+/// disabled optimizer answers NULL (measured on 2.0.1).
+fn optimizer_enabled() -> Bool {
+  session_arithmetic.val.optimizer_enabled
 }
 
 ///|

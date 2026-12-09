@@ -1095,16 +1095,21 @@ fn bind_expr_rewritable(
           raise EngineError::Binder(message="stats takes exactly one argument")
         }
         let inner = bind_expr(schema, args[0])
-        let constant = match bound_constant_value(inner) {
-          Some(pair) => pair
+        let constant = bound_constant_value(inner)
+        return match constant {
+          Some((value, type_)) =>
+            BLiteral(stats_of_constant(value, type_), LogicalType::Variant)
           None =>
-            raise EngineError::NotSupported(
-              feature="scalar function: STATS over a non-constant expression",
-              detail="DuckDB computes stats(expr) from the scan's zonemaps after filter propagation; this engine has no statistics propagator, so only a constant argument (a literal, a cast of one, or a list of them) has statistics it can answer exactly",
-            )
+            // A non-constant argument is evaluated by `stats_of_bound_expression` against the
+            // relation the projection reads (binder.mbt's BCall arm routes the name there). With
+            // the optimizer disabled DuckDB's propagation does not run and STATS answers NULL,
+            // measured on 2.0.1; the flag is part of the session channel.
+            if optimizer_enabled() {
+              BCall("stats", [inner], LogicalType::Variant)
+            } else {
+              BLiteral(Scalar::Null, LogicalType::Variant)
+            }
         }
-        let (value, type_) = constant
-        return BLiteral(stats_of_constant(value, type_), LogicalType::Variant)
       }
       // `is_histogram_other_bin(x)`: whether x is the sentinel value histogram() uses for its
       // "other" bucket. Oracle-checked against DuckDB 2.0.1, the sentinel is the type's MAXIMUM
@@ -3018,6 +3023,21 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       }
       column_from_scalars(type_, out)
     }
+    // `STATS(expr)` is DuckDB's planner statistics as a VARIANT: the binder leaves it as a call
+    // and this arm computes the value from the relation the projection reads, one value for every
+    // row (measured: the same struct is repeated per input row).
+    BCall(name, args, _) if name == "stats" => {
+      if args.length() != 1 {
+        raise EngineError::Internal(
+          message="stats reached evaluation without exactly one argument",
+        )
+      }
+      let statistics = stats_of_bound_expression(rel, args[0])
+      column_from_scalars(
+        LogicalType::Variant,
+        Array::make(rel.row_count, statistics),
+      )
+    }
     BCall(name, args, type_) => {
       let columns = args.map(a => eval_bound(rel, a))
       // The argument types travel with the values because a few functions need the SOURCE type:
@@ -3753,6 +3773,84 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
       let in_order = order_by
         .iter()
         .any(fn(key) { key.bound.contains_sequence() })
+      in_arg || in_extra || in_order
+    }
+  }
+}
+
+///|
+/// Whether this expression contains a `STATS` call. A row-wise projection is safe to narrow under
+/// a LIMIT, but STATS reports the statistics of its WHOLE input, so evaluating fewer rows would
+/// answer different numbers: the limit pushdown and the budget-narrowed execution must not cross
+/// it (the same reason `contains_sequence` stops the rewrite).
+fn BoundExpr::contains_statistics(self : BoundExpr) -> Bool {
+  match self {
+    BCall(name, args, _) =>
+      name == "stats" || args.iter().any(fn(a) { a.contains_statistics() })
+    BHigherOrderList(_, list, _, body, _, initial, _) => {
+      let init_contains = match initial {
+        Some(inner) => inner.contains_statistics()
+        None => false
+      }
+      list.contains_statistics() || body.contains_statistics() || init_contains
+    }
+    BColumn(_, _)
+    | BLiteral(_, _)
+    | BSequenceNext(_, _)
+    | BSequenceCurrent(_, _) => false
+    BUnary(_, inner, _)
+    | BCast(inner, _)
+    | BTryCast(inner, _)
+    | BTry(inner, _)
+    | BIsNull(inner, _)
+    | BStructField(inner, _, _)
+    | BVariantField(inner, _, _)
+    | BUnnest(inner, _, _)
+    | BExportedAggregate(inner, _)
+    | BFinalize(inner, _)
+    | BToAggregateState(inner, _) => inner.contains_statistics()
+    BBinary(_, left, right, _)
+    | BIsDistinct(left, right, _)
+    | BNullIf(left, right, _)
+    | BCombine(left, right, _) =>
+      left.contains_statistics() || right.contains_statistics()
+    BCase(conditions, results, else_, _) => {
+      let in_else = match else_ {
+        Some(value) => value.contains_statistics()
+        None => false
+      }
+      conditions.iter().any(fn(c) { c.contains_statistics() }) ||
+      results.iter().any(fn(r) { r.contains_statistics() }) ||
+      in_else
+    }
+    BList(elements, _) => elements.iter().any(fn(e) { e.contains_statistics() })
+    BStruct(fields, _) =>
+      fields
+      .iter()
+      .any(fn(field) {
+        let (_, value) = field
+        value.contains_statistics()
+      })
+    BStructInsert(base, additions, _) =>
+      base.contains_statistics() ||
+      additions
+      .iter()
+      .any(fn(entry) {
+        let (_, value) = entry
+        value.contains_statistics()
+      })
+    BAggregate(_, arg, extra, _, order_by, _) => {
+      let in_arg = match arg {
+        Some(value) => value.contains_statistics()
+        None => false
+      }
+      let in_extra = match extra {
+        Some(value) => value.contains_statistics()
+        None => false
+      }
+      let in_order = order_by
+        .iter()
+        .any(fn(key) { key.bound.contains_statistics() })
       in_arg || in_extra || in_order
     }
   }

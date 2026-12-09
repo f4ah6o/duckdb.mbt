@@ -1156,6 +1156,19 @@ test "sqllogictest: ingested files are classified" {
   // cross the Int64/HUGEINT/DOUBLE storage. pass 8782 -> 9268, judged 8943 -> 9429,
   // unsupported 161, skip 2218 -> 2162, mismatch 0 on all four targets.
 
+  // STATS OVER THE INPUT RELATION. STATS(expr) was answered only for a constant argument; the
+  // corpus's non-constant cases are the planner's statistics of a column, of a one-element list
+  // of one, of list_extract over a list column, and of arithmetic with a constant. DuckDB
+  // replaces STATS at bind time with the statistics of the WHOLE input (which is why the corpus
+  // wraps the projection in LIMIT 1 and still reads min 3 / max 4), so the value is computed from
+  // the relation the projection reads and repeated per row. That also means the LIMIT pushdown
+  // and the budget-narrowed execution must stop at a projection containing STATS, exactly like a
+  // sequence-advancing item. With the optimizer disabled DuckDB answers NULL, so
+  // enable_optimizer/disable_optimizer are now a carried setting rather than a no-op. Measured
+  // rules: a pre-epoch... (none here); list_extract always propagates has_null (min 3 / max 4 /
+  // has_null true over [3, 4]); a constant expression uses the same stats_of_constant rule.
+  // pass 9268 -> 9282, unsupported 161 -> 147, judged 9429, skip 2162, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {
