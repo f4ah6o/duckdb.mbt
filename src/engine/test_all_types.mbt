@@ -10,12 +10,7 @@
 pub fn test_all_types_relation(
   use_large_bignum : Bool,
 ) -> Relation raise EngineError {
-  if use_large_bignum {
-    raise EngineError::NotSupported(
-      feature="test_all_types(use_large_bignum := true)",
-      detail="the widened BIGNUM values sit at DuckDB's 8388607-byte bound, where +-1 must overflow; this engine does not construct values at that bound",
-    )
-  }
+  let large_bignum = test_all_types_large_bignum(use_large_bignum)
   let names : Array[String] = [
     "bool", "tinyint", "smallint", "int", "bigint", "hugeint", "uhugeint", "utinyint",
     "usmallint", "uint", "ubigint", "bignum", "date", "time", "timestamp", "timestamp_s",
@@ -157,17 +152,7 @@ pub fn test_all_types_relation(
       test_all_types_text("18446744073709551615", UBigInt),
       Scalar::Null,
     ]),
-    column_from_scalars(Bignum, [
-      test_all_types_text(
-        "-179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368",
-        Bignum,
-      ),
-      test_all_types_text(
-        "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368",
-        Bignum,
-      ),
-      Scalar::Null,
-    ]),
+    column_from_scalars(Bignum, [large_bignum.0, large_bignum.1, Scalar::Null]),
     column_from_scalars(Date, [
       test_all_types_text("5877642-06-25 (BC)", Date),
       test_all_types_text("5881580-07-10", Date),
@@ -681,4 +666,34 @@ fn test_all_types_bytes(hex : String) -> Bytes raise EngineError {
     Blob(bytes) => bytes
     _ => Bytes::make(0, b'\x00')
   }
+}
+
+///|
+/// The BIGNUM cells `test_all_types(use_large_bignum := true)` reports: the type's minimum and
+/// maximum, whose magnitude is 8 388 607 data bytes of 0xFF (2^67108856 - 1).
+///
+/// Measured through the corpus's own steps (test_bignum_sum.test): `min - 1` raises `Underflow in
+/// Bignum Operation ... Current bignum has 8388608 bytes.` and `max + 1` the matching Overflow,
+/// which pins the magnitude at the byte bound; any smaller magnitude would keep 8 388 607 bytes.
+/// `False` reports the ordinary three-row column (the parameter's default spelling).
+fn test_all_types_large_bignum(
+  use_large_bignum : Bool,
+) -> (Scalar, Scalar) raise EngineError {
+  if !use_large_bignum {
+    return (
+      test_all_types_text(
+        "-179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368",
+        Bignum,
+      ),
+      test_all_types_text(
+        "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368",
+        Bignum,
+      ),
+    )
+  }
+  let magnitude = @big.BigInt::from_octets(
+    Bytes::make(8388607, b'\xFF').exact_view(),
+    signum=1,
+  )
+  (Scalar::Bignum(magnitude.neg()), Scalar::Bignum(magnitude))
 }

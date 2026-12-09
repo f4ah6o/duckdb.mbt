@@ -1335,8 +1335,8 @@ fn eval_arith_scalar(
         )
     }
     match op {
-      Add => Scalar::Bignum(a.add(b))
-      Subtract => Scalar::Bignum(a.sub(b))
+      Add => bignum_bounded(a.add(b))
+      Subtract => bignum_bounded(a.sub(b))
       _ =>
         raise EngineError::Internal(
           message="a non-additive operator reached exact BIGNUM arithmetic",
@@ -2336,4 +2336,32 @@ fn double_modulo(a : Double, b : Double) -> Double {
   } else {
     remainder
   }
+}
+
+///|
+/// A BIGNUM result, refused when it no longer fits the type's 8 388 607 data bytes.
+///
+/// DuckDB's BIGNUM is bounded at 8388607 data bytes and reports a past-bound result as `Out of
+/// Range Error: Overflow/Underflow in Bignum Operation. A Bignum can hold max 8388607 data
+/// bytes. Current bignum has 8388608 bytes.` (measured on 2.0.1 with
+/// `test_all_types(use_large_bignum := true).bignum`). Both the exact `+`/`-` path and SUM go
+/// through this check, so a result DuckDB rejects can never come back as a plausible longer
+/// integer.
+fn bignum_bounded(value : @big.BigInt) -> Scalar raise EngineError {
+  let bits = value.abs().bit_length()
+  let bytes = (bits + 7) / 8
+  if bytes > 8388607 {
+    let direction = if value.compare_int(0) < 0 {
+      "Underflow"
+    } else {
+      "Overflow"
+    }
+    raise EngineError::InvalidInput(
+      message=direction +
+        " in Bignum Operation. A Bignum can hold max 8388607 data bytes. Current bignum has " +
+        bytes.to_string() +
+        " bytes.",
+    )
+  }
+  Scalar::Bignum(value)
 }

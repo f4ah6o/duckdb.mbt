@@ -174,7 +174,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("test_bignum_negate_compare.test", 2, 0, 0, 0),
     ("test_bignum_not_cast.test", 36, 0, 0, 72),
     ("test_bignum_subtract.test", 15, 0, 1, 0),
-    ("test_bignum_sum.test", 59, 0, 3, 13),
+    ("test_bignum_sum.test", 67, 0, 0, 8),
     ("test_bignum_to_double_overflow.test", 5, 0, 0, 2),
     ("test_bignum_varchar_invalid.test", 4, 0, 0, 6),
     ("test_bit_and.test", 16, 0, 0, 3),

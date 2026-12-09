@@ -3230,22 +3230,7 @@ fn sum_bignum_exact(
   if !any {
     return Scalar::Null
   }
-  let bits = total.abs().bit_length()
-  let bytes = (bits + 7) / 8
-  if bytes > 8388607 {
-    let direction = if total.compare_int(0) < 0 {
-      "Underflow"
-    } else {
-      "Overflow"
-    }
-    raise EngineError::InvalidInput(
-      message=direction +
-        " in Bignum Operation. A Bignum can hold max 8388607 data bytes. Current bignum has " +
-        bytes.to_string() +
-        " bytes.",
-    )
-  }
-  Scalar::Bignum(total)
+  bignum_bounded(total)
 }
 
 ///|

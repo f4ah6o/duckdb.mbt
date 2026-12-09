@@ -1270,6 +1270,15 @@ test "sqllogictest: ingested files are classified" {
   // unnest_table_function.test's `ax = any(b)` step. pass 9429 -> 9430, unsupported 55 -> 54,
   // judged 9484, skip 2107, mismatch 0.
 
+  // LARGE BIGNUMS. DuckDB's BIGNUM is bounded at 8 388 607 data bytes and reports a past-bound
+  // result as `Out of Range Error: Overflow/Underflow in Bignum Operation ... Current bignum has
+  // 8388608 bytes.`; the exact +/- path and SUM now share one check (`bignum_bounded`).
+  // `test_all_types(use_large_bignum := true)` constructs the bound's own magnitude (8 388 607
+  // bytes of 0xFF, 2^67108856 - 1, a 20 201 779-digit value measured through the corpus's +-1
+  // steps), so test_bignum_sum.test's underflow/overflow steps and the CTAS/INSERT steps after
+  // them run. pass 9430 -> 9438, unsupported 54 -> 51, skip 2107 -> 2102, judged 9489,
+  // mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

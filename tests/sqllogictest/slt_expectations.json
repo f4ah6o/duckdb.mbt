@@ -168,7 +168,7 @@
     {"name": "test_bignum_negate_compare.test", "pass": 2, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "test_bignum_not_cast.test", "pass": 36, "mismatch": 0, "unsupported": 0, "skip": 72},
     {"name": "test_bignum_subtract.test", "pass": 15, "mismatch": 0, "unsupported": 1, "skip": 0},
-    {"name": "test_bignum_sum.test", "pass": 59, "mismatch": 0, "unsupported": 3, "skip": 13},
+    {"name": "test_bignum_sum.test", "pass": 67, "mismatch": 0, "unsupported": 0, "skip": 8},
     {"name": "test_bignum_to_double_overflow.test", "pass": 5, "mismatch": 0, "unsupported": 0, "skip": 2},
     {"name": "test_bignum_varchar_invalid.test", "pass": 4, "mismatch": 0, "unsupported": 0, "skip": 6},
     {"name": "test_bit_and.test", "pass": 16, "mismatch": 0, "unsupported": 0, "skip": 3},

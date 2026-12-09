@@ -50,9 +50,26 @@ test "test_all_types exposes the fixture's 59 columns and three rows" {
     read("SELECT bool::bignum FROM test_all_types() LIMIT 1"),
     content="ERROR[conversion] Unimplemented type for cast (BOOLEAN -> BIGNUM)",
   )
-  // The widened BIGNUM bound is refused by name.
+  // The widened BIGNUM cells are DuckDB's minimum and maximum: a 20 201 779-digit magnitude
+  // (8 388 607 data bytes of 0xFF). Rendering one here would allocate ~20 MB per cell, so the
+  // pinned facts are the fixture's shape and the corpus's own +-1 steps, which overflow exactly
+  // because the magnitude sits AT the byte bound.
   inspect(
-    read("SELECT * FROM test_all_types(use_large_bignum := true)"),
-    content="ERROR[not_supported] test_all_types(use_large_bignum := true) is not supported: the widened BIGNUM values sit at DuckDB's 8388607-byte bound, where +-1 must overflow; this engine does not construct values at that bound",
+    read(
+      "SELECT count(*), typeof(bignum) FROM test_all_types(use_large_bignum := true)",
+    ),
+    content="3|BIGNUM",
+  )
+  inspect(
+    read(
+      "SELECT bignum + '-1'::BIGNUM FROM test_all_types(use_large_bignum := true) LIMIT 1",
+    ),
+    content="ERROR[invalid_input] Underflow in Bignum Operation. A Bignum can hold max 8388607 data bytes. Current bignum has 8388608 bytes.",
+  )
+  inspect(
+    read(
+      "SELECT bignum + '1'::BIGNUM FROM test_all_types(use_large_bignum := true) LIMIT 1 OFFSET 1",
+    ),
+    content="ERROR[invalid_input] Overflow in Bignum Operation. A Bignum can hold max 8388607 data bytes. Current bignum has 8388608 bytes.",
   )
 }
