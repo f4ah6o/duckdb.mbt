@@ -5700,15 +5700,32 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
         Cast(expr~, target~)
       }
     }
+    // A bare DATE or TIMESTAMP keyword that is not followed by a quoted literal is an
+    // IDENTIFIER, not a literal: measured on 2.0.1, a table with a "date" column answers both
+    // `SELECT "date" FROM t` and `SELECT date FROM t`. The typed-literal spelling above
+    // already took `DATE '...'`, and a type position is parsed by parse_type, so this arm is
+    // the column reference -- including the `t.date` qualifier form.
     "date" | "timestamp" => {
       ignore(p.bump())
-      p.fail(
-        EngineError::NotSupported(
-          feature="date and timestamp literals",
-          detail="a DATE or TIMESTAMP keyword must be followed by a quoted literal, or used as a type in CAST and DDL",
-        ),
-      )
-      Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+      if p.eat_kind(Dot) {
+        match p.peek().kind {
+          Ident(column) => {
+            ignore(p.bump())
+            Column(name=column, qualifier=Some(word))
+          }
+          _ => {
+            p.fail(
+              EngineError::parse_at(
+                "expected a column name after '.'",
+                p.peek().offset,
+              ),
+            )
+            Column(name="", qualifier=None)
+          }
+        }
+      } else {
+        Column(name=word, qualifier=None)
+      }
     }
     _ => {
       // `current_setting('regex_match_operator_semantics')` is a session setting that is known

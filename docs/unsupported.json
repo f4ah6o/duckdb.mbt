@@ -7,15 +7,15 @@
   "corpus": {
     "files": 366,
     "judged": 9429,
-    "pass": 9323,
+    "pass": 9326,
     "mismatch": 0,
-    "unsupported": 106,
+    "unsupported": 103,
     "skip": 2162
   },
   "rootCauses": [
     {
       "feature": "table function in FROM: test_all_types()",
-      "casesUnlocked": 42,
+      "casesUnlocked": 44,
       "files": [
         "hex_bignum.test",
         "list_intersect.test",
@@ -50,7 +50,15 @@
         },
         {
           "file": "test_bignum_not_cast.test",
+          "sql": "select date::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
           "sql": "select time::bignum FROM test_all_types() limit 1;"
+        },
+        {
+          "file": "test_bignum_not_cast.test",
+          "sql": "select timestamp::bignum FROM test_all_types() limit 1;"
         },
         {
           "file": "test_bignum_not_cast.test",
@@ -196,12 +204,11 @@
     },
     {
       "feature": "scalar function",
-      "casesUnlocked": 17,
+      "casesUnlocked": 16,
       "files": [
         "hash_func.test",
         "lambda_constant_null.test",
         "list_functions_constant_child.test",
-        "list_zip.test",
         "mode_rewrite.test",
         "setseed_pinned_values.test",
         "test_avg_timestamp_infinity.test",
@@ -241,10 +248,6 @@
         {
           "file": "list_functions_constant_child.test",
           "sql": "SELECT array_cosine_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)"
-        },
-        {
-          "file": "list_zip.test",
-          "sql": "SELECT MAP_FROM_ENTRIES(LIST_ZIP(CAST(['123'] AS VARIANT[]), CAST([] AS VARIANT[])))"
         },
         {
           "file": "mode_rewrite.test",
@@ -442,28 +445,6 @@
       ]
     },
     {
-      "feature": "date and timestamp literals",
-      "casesUnlocked": 3,
-      "files": [
-        "test_bignum_not_cast.test",
-        "test_order_by_aggregate.test"
-      ],
-      "cases": [
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select date::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_bignum_not_cast.test",
-          "sql": "select timestamp::bignum FROM test_all_types() limit 1;"
-        },
-        {
-          "file": "test_order_by_aggregate.test",
-          "sql": "SELECT     user_id,     list(DISTINCT cause ORDER BY \"date\" DESC) FILTER(cause IS NOT NULL) AS causes FROM user_causes GROUP BY user_id;"
-        }
-      ]
-    },
-    {
       "feature": "table function in FROM: pragma_storage_info()",
       "casesUnlocked": 3,
       "files": [
@@ -543,19 +524,6 @@
         {
           "file": "hash_comparison_keys.test",
           "sql": "CREATE TABLE collated AS SELECT i, CASE WHEN i % 2 = 0 THEN 'ABC' ELSE 'abc' END::VARCHAR COLLATE NOCASE AS s FROM range(5000) t(i);"
-        }
-      ]
-    },
-    {
-      "feature": "DECIMAL modulo whose exact result needs more than 38 digits",
-      "casesUnlocked": 1,
-      "files": [
-        "decimal_mod.test"
-      ],
-      "cases": [
-        {
-          "file": "decimal_mod.test",
-          "sql": "SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004"
         }
       ]
     },

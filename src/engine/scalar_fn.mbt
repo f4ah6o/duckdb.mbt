@@ -336,6 +336,58 @@ fn scalar_type_for_call(
         map_component_type(values, "value"),
       )
     }
+    // `MAP_FROM_ENTRIES(list)`: DuckDB's list of two-field structs, taken POSITIONALLY: the
+    // first field is the key and the second the value (measured: LIST_ZIP's unnamed structs
+    // work, and so do fields named key/value). A struct with any other arity matches no
+    // overload, which is DuckDB's Binder error.
+    "map_from_entries" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'map_from_entries'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[0] {
+        List(element) =>
+          match element {
+            // LIST_ZIP builds a TUPLE per index, so a tuple of two types is the other
+            // accepted shape (measured: list_zip over VARIANT lists is TUPLE(VARIANT, VARIANT)[]).
+            Tuple(types) =>
+              if types.length() == 2 {
+                LogicalType::Map(types[0], types[1])
+              } else {
+                raise EngineError::Binder(
+                  message="No function matches the given name and argument types 'map_from_entries(" +
+                    arg_types[0].sql_name() +
+                    ")'. You might need to add explicit type casts.",
+                )
+              }
+            Struct(fields) =>
+              if fields.length() == 2 {
+                LogicalType::Map(fields[0].type_, fields[1].type_)
+              } else {
+                raise EngineError::Binder(
+                  message="No function matches the given name and argument types 'map_from_entries(" +
+                    arg_types[0].sql_name() +
+                    ")'. You might need to add explicit type casts.",
+                )
+              }
+            Null => LogicalType::Map(Null, Null)
+            _ =>
+              raise EngineError::Binder(
+                message="No function matches the given name and argument types 'map_from_entries(" +
+                  arg_types[0].sql_name() +
+                  ")'. You might need to add explicit type casts.",
+              )
+          }
+        Null => LogicalType::Map(Null, Null)
+        _ =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'map_from_entries(" +
+              arg_types[0].sql_name() +
+              ")'. You might need to add explicit type casts.",
+          )
+      }
+    }
     // `MAP(keys, values)`: DuckDB's list form, one MAP entry per aligned pair. Both arguments
     // must be LISTs; the NULL literal is accepted and answers a NULL map of the NULL type
     // (measured: typeof(MAP(NULL, NULL)) is MAP("NULL", "NULL")).
@@ -3946,6 +3998,49 @@ fn scalar_apply_typed(
         _ =>
           raise EngineError::Internal(
             message="a MAP(keys, values) call reached evaluation with a non-LIST argument",
+          )
+      }
+    // `MAP_FROM_ENTRIES(list)`: positional pairs from a list of two-field structs; the key
+    // validation is the same Invalid Input rule MAP literals use (measured: a NULL key is
+    // "Map keys can not be NULL.").
+    "map_from_entries" =>
+      match args[0] {
+        Null => Scalar::Null
+        List(entries) => {
+          let pairs : Array[(Scalar, Scalar)] = []
+          for entry in entries {
+            match entry {
+              Tuple(values) =>
+                if values.length() == 2 {
+                  pairs.push((values[0], values[1]))
+                } else {
+                  raise EngineError::Internal(
+                    message="a map_from_entries entry did not have two fields",
+                  )
+                }
+              Struct(fields) =>
+                if fields.length() == 2 {
+                  pairs.push((fields[0].1, fields[1].1))
+                } else {
+                  raise EngineError::Internal(
+                    message="a map_from_entries entry did not have two fields",
+                  )
+                }
+              Null =>
+                raise EngineError::InvalidInput(
+                  message="Map keys can not be NULL.",
+                )
+              _ =>
+                raise EngineError::Internal(
+                  message="a map_from_entries element was not a struct",
+                )
+            }
+          }
+          Scalar::Map(check_map_entries(pairs))
+        }
+        _ =>
+          raise EngineError::Internal(
+            message="a map_from_entries call reached evaluation with a non-LIST argument",
           )
       }
     "slice operator" => slice_apply(args)

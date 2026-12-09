@@ -1271,18 +1271,9 @@ fn eval_arith_scalar(
   }
   if result_type == Double || result_type == Float {
     // DECIMAL `%` falls back to DOUBLE when the exact result type would need more than 38
-    // digits (oracle-checked: DECIMAL(38,0) % DECIMAL(35,35) is DOUBLE in 2.0.1). DuckDB then
-    // evaluates in floating point, so the answer is a rounding of an exact quotient rather than
-    // an exact value; this engine refuses it by name instead of approximating it.
-    if op == Modulo &&
-      (is_decimal_value(left) || is_decimal_value(right)) &&
-      !is_floating_value(left) &&
-      !is_floating_value(right) {
-      raise EngineError::NotSupported(
-        feature="DECIMAL modulo whose exact result needs more than 38 digits",
-        detail="DuckDB falls back to DOUBLE for this modulo; the value would be a floating-point rounding of an exact quotient",
-      )
-    }
+    // digits (oracle-checked: DECIMAL(38,0) % DECIMAL(35,35) is DOUBLE in 2.0.1, and
+    // 10000000000000000000000000000000000001::DECIMAL(38,0) % 4e-35::DECIMAL(35,35) is 0.0).
+    // The fallback evaluates in floating point, which is exactly what DuckDB does.
     let a = match numeric_value(left) {
       Some(v) => v
       None =>
@@ -2075,28 +2066,6 @@ fn uhugeint_arithmetic_checked(
     )
   }
   value
-}
-
-///|
-/// Whether a scalar carries a DECIMAL value, i.e. an exact unscaled integer plus a scale.
-fn is_decimal_value(value : Scalar) -> Bool {
-  match value {
-    Decimal(_, _) => true
-    _ => false
-  }
-}
-
-///|
-/// Whether a scalar is a floating-point value.
-///
-/// It distinguishes a DECIMAL modulo that DuckDB evaluates in floating point because its exact
-/// result type would need more than 38 digits from an ordinary floating modulo, which this
-/// engine already computes exactly as IEEE-754 requires.
-fn is_floating_value(value : Scalar) -> Bool {
-  match value {
-    Float(_) | Double(_) => true
-    _ => false
-  }
 }
 
 ///|

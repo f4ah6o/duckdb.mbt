@@ -59,14 +59,14 @@ test "try: value errors become NULL" {
   // NULL; it is no longer an unimplemented feature. Oracle-checked: decimal_mod.test records
   // TRY(10.0 % 0.0) as NULL.
   inspect(try_run(db, "select try(10.0 % 0.0)"), content="NULL")
-  // A missing feature is still NOT turned into NULL: that would dress an unimplemented
-  // construct as a value. DECIMAL modulo whose exact result needs more than 38 digits falls
-  // back to DOUBLE in DuckDB; this engine refuses that by name, and the refusal propagates.
+  // DECIMAL modulo whose exact result needs more than 38 digits falls back to DOUBLE in
+  // DuckDB, so the wide modulo is a VALUE (0.0) rather than a refusal -- oracle-checked:
+  // decimal_mod.test records this query as 0.0.
   inspect(
     try_run(
       db, "select try(10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004)",
     ),
-    content="ERROR[not_supported]",
+    content="0.0",
   )
 }
 

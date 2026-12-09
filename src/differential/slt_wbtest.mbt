@@ -1208,6 +1208,16 @@ test "sqllogictest: ingested files are classified" {
   // has_null true at the top level while keeping the bucket's own flags (all measured on 2.0.1).
   // pass 9314 -> 9323, unsupported 115 -> 106, judged 9429, skip 2162, mismatch 0.
 
+  // MAP_FROM_ENTRIES, THE WIDE DECIMAL MODULO AND BARE DATE/TIMESTAMP IDENTIFIERS.
+  // MAP_FROM_ENTRIES takes a list of two-field structs or TUPLEs positionally (LIST_ZIP's
+  // unnamed tuples are TUPLE(VARIANT, VARIANT)[]), keeps MAP's key validation (a NULL key is
+  // the Invalid Input error) and has no overload for any other struct arity. A DECIMAL modulo
+  // whose exact result needs more than 38 digits now falls back to the DOUBLE evaluation
+  // DuckDB uses (DECIMAL(38,0) % DECIMAL(35,35) is 0.0). A bare DATE or TIMESTAMP keyword
+  // that is not followed by a quoted literal is an IDENTIFIER, so a "date" column reads and
+  // the corpus's list(DISTINCT cause ORDER BY "date") raises the DISTINCT Binder error.
+  // pass 9323 -> 9326, unsupported 106 -> 103, judged 9429, skip 2162, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {
