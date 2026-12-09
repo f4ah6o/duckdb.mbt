@@ -1144,6 +1144,18 @@ test "sqllogictest: ingested files are classified" {
   // name, because the catalog cannot store the column collation that later DISTINCT/HASH use.
   // pass 8764 -> 8782, unsupported 161, judged 8925 -> 8943, skip 2236 -> 2218, mismatch 0.
 
+  // LOOP TOKEN COLLECTIONS AND LIST_CONCAT'S COMMON ELEMENT TYPE. The generator transcribed
+  // DuckDB's ForEachTokenReplace collections (<integral>, <numeric>, <alltypes>,
+  // <all_types_columns>, <compression>) and its `!value` removal, so the eight loops the files
+  // write as `foreach type <integral>` expand to their real iteration counts (the largest is
+  // list_concat's 10x10 type pairs). Judging them exposed list_concat's element-type rule: the
+  // engine refused every mixed INTEGER pair, while DuckDB's MaxLogicalType widens
+  // same-signedness pairs and CombineNumericTypes picks by pair (measured: tinyint beside
+  // usmallint is INTEGER, tinyint beside uinteger BIGINT, bigint beside uhugeint HUGEINT, and
+  // hugeint beside uhugeint DOUBLE). list_concat implements that rule and coerces elements that
+  // cross the Int64/HUGEINT/DOUBLE storage. pass 8782 -> 9268, judged 8943 -> 9429,
+  // unsupported 161, skip 2218 -> 2162, mismatch 0 on all four targets.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

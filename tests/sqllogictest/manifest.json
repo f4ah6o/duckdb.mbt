@@ -372,8 +372,8 @@
       "name": "hash_func.test",
       "upstream": "test/sql/function/generic/hash_func.test",
       "sha256": "01afe27fe34828d7d42a993cc7fcd7a48be21004358b89126814871f47deb74b",
-      "steps": 33,
-      "queries": 10
+      "steps": 54,
+      "queries": 34
     },
     {
       "name": "hex_bignum.test",
@@ -519,8 +519,8 @@
       "name": "list_concat.test",
       "upstream": "test/sql/function/list/list_concat.test",
       "sha256": "4957cff6c559539648014656fd342635c9f655744126f1a3608ce7ff21fbb566",
-      "steps": 58,
-      "queries": 44
+      "steps": 153,
+      "queries": 144
     },
     {
       "name": "list_constant_reference.test",
@@ -533,8 +533,8 @@
       "name": "list_contains.test",
       "upstream": "test/sql/function/list/list_contains.test",
       "sha256": "6e1e087c5a2fb9e32a0f3101f1cfc42970f52c28e299eeac45e53c8cfed9e8cd",
-      "steps": 135,
-      "queries": 69
+      "steps": 221,
+      "queries": 89
     },
     {
       "name": "list_contains_variant.test",
@@ -603,8 +603,8 @@
       "name": "list_position.test",
       "upstream": "test/sql/function/list/list_position.test",
       "sha256": "ed35ec8c53dc5b5ea85b112017ea51265191d15bcf40757c23a1652f4753293c",
-      "steps": 142,
-      "queries": 63
+      "steps": 238,
+      "queries": 85
     },
     {
       "name": "list_position_null_needle.test",
@@ -1023,8 +1023,8 @@
       "name": "test_any_value.test",
       "upstream": "test/sql/aggregate/aggregates/test_any_value.test",
       "sha256": "59e44a938c6a73a92cab69d39be58f96a8bee4b80adc6f8f6dc6651ebc048d3e",
-      "steps": 45,
-      "queries": 22
+      "steps": 109,
+      "queries": 70
     },
     {
       "name": "test_any_value_noninlined.test",
@@ -1905,8 +1905,8 @@
       "name": "test_order_range_mapping.test",
       "upstream": "test/sql/order/test_order_range_mapping.test",
       "sha256": "b1772abdef45b4e16caad455b1544a30dbfbd9d0cdf4071542eb9657c5c89440",
-      "steps": 82,
-      "queries": 19
+      "steps": 116,
+      "queries": 29
     },
     {
       "name": "test_order_unnest.test",
@@ -2556,8 +2556,8 @@
       "name": "unnest_types.test",
       "upstream": "test/sql/types/list/unnest_types.test",
       "sha256": "00414fcdb3cd1c95f5a17c23fb5c10a68cc2c822e7a54e9b4b7c5bd58d4e2adb",
-      "steps": 36,
-      "queries": 14
+      "steps": 70,
+      "queries": 34
     },
     {
       "name": "variant_cast_stats.test",

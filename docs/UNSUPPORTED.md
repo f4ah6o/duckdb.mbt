@@ -11,7 +11,7 @@ not implement its directive, so it is excluded from the ratio rather than hidden
 case carries the *first* feature the engine refused, so each count is a lower bound.
 
 ```
-SQLLOGICTEST judged=8943 pass=8782 mismatch=0 unsupported=161 skip=2218
+SQLLOGICTEST judged=9429 pass=9268 mismatch=0 unsupported=161 skip=2162
 SLTCORPUS files=366
 ```
 

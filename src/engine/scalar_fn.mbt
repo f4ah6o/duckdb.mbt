@@ -5931,11 +5931,95 @@ fn list_where_apply(args : Array[Scalar]) -> Scalar raise EngineError {
 }
 
 ///|
+/// The element type DuckDB's `MaxLogicalType` picks for two INTEGER types: widening when both
+/// have the same signedness, and `CombineNumericTypes` (src/common/types.cpp) otherwise.
+///
+/// A signed/unsigned pair has no implicit cast when the unsigned width is at least the signed
+/// one (a signed value may be negative), so DuckDB falls through to the combine branches, which
+/// are tested in LogicalTypeId order: BIGINT|UBIGINT -> HUGEINT, INTEGER|UINTEGER -> BIGINT,
+/// SMALLINT|USMALLINT -> INTEGER, TINYINT|UTINYINT -> SMALLINT, UHUGEINT|HUGEINT -> DOUBLE. The
+/// answer depends on the PAIR, not just on the widths: measured on 2.0.1, tinyint beside
+/// usmallint is INTEGER, tinyint beside uinteger is BIGINT, bigint beside uhugeint is HUGEINT,
+/// and hugeint beside uhugeint is DOUBLE.
+fn list_concat_integral_common(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType {
+  let left_signed = signed_int_width(left)
+  let right_signed = signed_int_width(right)
+  let left_unsigned = unsigned_width(left)
+  let right_unsigned = unsigned_width(right)
+  match (left_signed, right_signed, left_unsigned, right_unsigned) {
+    (Some(a), Some(b), _, _) => if a >= b { left } else { right }
+    (_, _, Some(a), Some(b)) => if a >= b { left } else { right }
+    // A wider signed type absorbs the unsigned one by implicit cast.
+    (Some(a), _, _, Some(b)) =>
+      if a > b {
+        left
+      } else {
+        list_concat_combine_mixed_integer(left, right)
+      }
+    (_, Some(b), Some(a), _) =>
+      if b > a {
+        right
+      } else {
+        list_concat_combine_mixed_integer(left, right)
+      }
+    _ => left
+  }
+}
+
+///|
+/// DuckDB's `LogicalTypeId` ordering for the integer types, which `CombineNumericTypes` uses to
+/// arrange the pair before checking its branches (TINYINT 11 .. HUGEINT 50, UTINYINT 28 ..
+/// UHUGEINT 49).
+fn integer_type_enum_id(type_ : LogicalType) -> Int32 {
+  match type_ {
+    TinyInt => 11
+    SmallInt => 12
+    Integer => 13
+    BigInt => 14
+    UTinyInt => 28
+    USmallInt => 29
+    UInteger => 30
+    UBigInt => 31
+    UHugeInt => 49
+    HugeInt => 50
+    _ => 0
+  }
+}
+
+///|
+/// `CombineNumericTypes` for a signed/unsigned integer pair that has no implicit cast.
+fn list_concat_combine_mixed_integer(
+  left : LogicalType,
+  right : LogicalType,
+) -> LogicalType {
+  let (small, large) = if integer_type_enum_id(left) <=
+    integer_type_enum_id(right) {
+    (left, right)
+  } else {
+    (right, left)
+  }
+  if small == BigInt || large == UBigInt {
+    HugeInt
+  } else if small == Integer || large == UInteger {
+    BigInt
+  } else if small == SmallInt || large == USmallInt {
+    Integer
+  } else if small == TinyInt || large == UTinyInt {
+    SmallInt
+  } else {
+    Double
+  }
+}
+
+///|
 /// The element type two `list_concat` LIST arguments share, or a binder error.
 ///
-/// DuckDB coerces every numeric pair to a common type; this engine implements only the exact
-/// widening FLOAT -> DOUBLE (which changes no value) and structural equality, so another
-/// mixture is refused by name instead of being converted by a guess.
+/// DuckDB coerces every numeric pair to a common type; this engine implements the numeric
+/// combinations the corpus exercises -- FLOAT/DOUBLE widening, every INTEGER pair through
+/// `list_concat_integral_common`, and structural equality -- and refuses another mixture.
 fn list_concat_element_type(
   left : LogicalType,
   right : LogicalType,
@@ -5952,14 +6036,14 @@ fn list_concat_element_type(
   match (left, right) {
     (Float, Double) | (Double, Float) => Double
     (List(a), List(b)) => List(list_concat_element_type(a, b))
-    // Every integer width up to 64 bits is stored as the same exact Int64 scalar, so promoting
-    // the ELEMENT TYPE changes no value: INT[] concatenated with BIGINT[] is BIGINT[] and the
-    // elements are already exact. Measured need: the corpus step
-    // typeof(list_concat(NULL::INT[], [1::BIGINT])) is BIGINT[]. DECIMAL, HUGEINT and UHUGEINT
-    // have their own scalar representations, so they are still refused rather than retyped.
+    // Every integer pair is decided by `list_concat_integral_common`, which is DuckDB's
+    // `MaxLogicalType`: widening between the same signedness, and `CombineNumericTypes` for a
+    // mixed pair. The corpus's `foreach type_a <integral>` / `foreach type_b <integral>` loops
+    // exercise all 100 pairs. DECIMAL mixtures keep the refusal below: their combine rule grows
+    // the width by the other side's decimal width and is not implemented here.
     _ =>
-      if list_concat_plain_integer(left) && list_concat_plain_integer(right) {
-        promote_numeric(left, right)
+      if left.is_integer() && right.is_integer() {
+        list_concat_integral_common(left, right)
       } else {
         raise EngineError::Binder(
           message="Cannot concatenate lists of types " +
@@ -5969,23 +6053,6 @@ fn list_concat_element_type(
             " - an explicit cast is required",
         )
       }
-  }
-}
-
-///|
-/// Whether a LIST element type is one of the integer widths this engine stores as an exact
-/// Int64 scalar, so that a promoted element type needs no per-element conversion.
-fn list_concat_plain_integer(ty : LogicalType) -> Bool {
-  match ty {
-    TinyInt
-    | SmallInt
-    | Integer
-    | BigInt
-    | UTinyInt
-    | USmallInt
-    | UInteger
-    | UBigInt => true
-    _ => false
   }
 }
 
@@ -6135,6 +6202,31 @@ fn list_element_coerced(
             message="a FLOAT element reached a LIST whose element type is " +
               target.sql_name(),
           )
+      }
+    // A wider INTEGER element type needs a real conversion once the width crosses the Int64
+    // scalar's storage: `list_concat([1]::tinyint[], [2]::hugeint[])` binds HUGEINT[] and its
+    // elements have to be BigInt values. The narrower targets (the mixed-pair cases above where
+    // the combine rule picks SMALLINT/INTEGER/BIGINT) go through the ordinary CAST so an
+    // out-of-range UHUGEINT element is the same conversion error DuckDB raises.
+    Int(v) =>
+      match target {
+        HugeInt => Scalar::HugeInt(@big.BigInt::from_int64(v))
+        UHugeInt => Scalar::UHugeInt(@big.BigInt::from_int64(v))
+        _ => value
+      }
+    HugeInt(v) =>
+      match target {
+        Double => Scalar::Double(v.to_double())
+        HugeInt => value
+        UHugeInt => Scalar::UHugeInt(v)
+        _ => cast_scalar(value, HugeInt, target)
+      }
+    UHugeInt(v) =>
+      match target {
+        Double => Scalar::Double(v.to_double())
+        UHugeInt => value
+        HugeInt => Scalar::HugeInt(v)
+        _ => cast_scalar(value, UHugeInt, target)
       }
     _ => value
   }
