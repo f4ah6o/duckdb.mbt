@@ -1289,6 +1289,15 @@ test "sqllogictest: ingested files are classified" {
   // NULL as DuckDB does. pass 9438 -> 9439, unsupported 51 -> 50, judged 9489, skip 2102,
   // mismatch 0.
 
+  // LIST_SUM. `list_sum(list)` is the SUM aggregate over the list's elements, so its declared
+  // type is SUM's type for the element type (measured on 2.0.1: INTEGER[]/BOOLEAN[] -> HUGEINT,
+  // DECIMAL(w,s)[] -> DECIMAL(38,s), FLOAT[]/UHUGEINT[] -> DOUBLE, BIGNUM[] -> BIGNUM, the empty
+  // list is NULL HUGEINT), and a type SUM has no overload for is DuckDB's Binder error `No
+  // matching aggregate function` (VARCHAR[], INTERVAL[]). The evaluation builds a synthetic column
+  // from the elements and calls the SUM aggregate itself, so the exact INTEGER/DECIMAL/BIGNUM
+  // accumulation is one implementation. This unlocked test_lambda_with_struct_aliases.test's step.
+  // pass 9439 -> 9440, unsupported 50 -> 49, judged 9489, skip 2102, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

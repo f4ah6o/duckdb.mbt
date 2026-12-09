@@ -77,10 +77,11 @@ test "duckdb function names: a name DuckDB lacks is a Catalog error" {
 ///|
 /// A REAL DuckDB function this engine has not implemented must not become a Catalog error: the
 /// engine refuses it by name, so the gap stays a task instead of claiming DuckDB has no such
-/// function. Measured on 2.0.1: `uuid()` and `list_sum([1, 2])` both execute there.
+/// function. Measured on 2.0.1: `uuid()` and `json_extract('{}', '$')` both
+/// execute there.
 test "duckdb function names: an unimplemented function stays a named refusal" {
   let db = Database::new()
-  for sql in ["select uuid()", "select list_sum([1, 2])"] {
+  for sql in ["select uuid()", "select json_extract('{}', '$')"] {
     let error = function_name_error(db, sql)
     inspect(error.category().name(), content="not_supported")
   }

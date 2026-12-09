@@ -7,21 +7,20 @@
   "corpus": {
     "files": 366,
     "judged": 9489,
-    "pass": 9439,
+    "pass": 9440,
     "mismatch": 0,
-    "unsupported": 50,
+    "unsupported": 49,
     "skip": 2102
   },
   "rootCauses": [
     {
       "feature": "scalar function",
-      "casesUnlocked": 13,
+      "casesUnlocked": 12,
       "files": [
         "hash_func.test",
         "list_functions_constant_child.test",
         "mode_rewrite.test",
         "setseed_pinned_values.test",
-        "test_lambda_with_struct_aliases.test",
         "top_n_issue_21623.test"
       ],
       "cases": [
@@ -68,10 +67,6 @@
         {
           "file": "setseed_pinned_values.test",
           "sql": "SELECT uuid()"
-        },
-        {
-          "file": "test_lambda_with_struct_aliases.test",
-          "sql": "SELECT i, sum(b) FROM addresses GROUP BY i HAVING sum(b) >= list_sum(list_transform([20], lambda x: {'title': x}.title + 30))"
         },
         {
           "file": "top_n_issue_21623.test",

@@ -655,6 +655,49 @@ fn scalar_type_for_call(
       }
       Boolean
     }
+    // `list_sum(list)`: SUM's declared type over the LIST's element type. Measured on 2.0.1:
+    // INTEGER[]/BOOLEAN[] answer HUGEINT, DECIMAL(w,s)[] answers DECIMAL(38,s), FLOAT[] and
+    // UHUGEINT[] answer DOUBLE, BIGNUM[] stays BIGNUM, and a NULL or untyped list answers
+    // HUGEINT. A type SUM has no overload for is DuckDB's own Binder error (`No matching
+    // aggregate function`), measured for VARCHAR[] and INTERVAL[].
+    "list_sum" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'list_sum'.",
+        )
+      }
+      let element = match arg_types[0] {
+        List(element) => element
+        Null | Unknown => Unknown
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'list_sum(" +
+              other.sql_name() +
+              ")'. You might need to add explicit type casts.",
+          )
+      }
+      match element {
+        // An untyped or NULL list still names a SUM type: measured, `typeof(list_sum([]))` is
+        // HUGEINT (the empty list is typed like an INTEGER one).
+        Null | Unknown => HugeInt
+        TinyInt
+        | UTinyInt
+        | SmallInt
+        | USmallInt
+        | Integer
+        | UInteger
+        | BigInt
+        | UBigInt
+        | HugeInt
+        | UHugeInt
+        | Boolean
+        | Float
+        | Double
+        | Decimal(_, _)
+        | Bignum => aggregate_result_type_from(AggFunc::Sum, Some(element))
+        _ => raise EngineError::Binder(message="No matching aggregate function")
+      }
+    }
     // `isfinite(x)`: FALSE for an infinity (and for a NaN). Measured on 2.0.1: BOOLEAN for the
     // floating types, the integers, DECIMAL, DATE and the timestamp family (whose unit's INT64
     // sentinel is the infinity), NULL answers NULL, and TIME/TIMETZ have no overload at all.
@@ -4159,6 +4202,36 @@ fn scalar_apply_typed(
     "array_slice" | "list_slice" => slice_function_apply(name, args)
     "divide" => divide_mod_apply(args, result_type, false)
     "mod" => divide_mod_apply(args, result_type, true)
+    // LIST_SUM over the elements: the SUM aggregate itself, run over a synthetic column of the
+    // list's values, so the exact INTEGER/DECIMAL/BIGNUM accumulation is the one SUM already
+    // implements (and both execution paths reach it through the same call).
+    "list_sum" =>
+      match args[0] {
+        Null => Scalar::Null
+        List(elements) =>
+          if elements.length() == 0 {
+            Scalar::Null
+          } else {
+            let element_type = list_sum_element_type(
+              arg_types, elements, result_type,
+            )
+            let column = column_from_scalars(element_type, elements)
+            let rows : Array[Int32] = Array::makei(elements.length(), fn(
+              index,
+            ) {
+              index
+            })
+            eval_aggregate(
+              Some(column),
+              None,
+              AggFunc::Sum,
+              rows,
+              elements.length(),
+              None,
+            )
+          }
+        _ => raise EngineError::Binder(message="No matching aggregate function")
+      }
     // QUANTIFIED `= ANY(list)`: TRUE on a match, NULL when there is no match but a NULL element,
     // and FALSE for an empty or NULL list (measured on 2.0.1). The element comparison uses the
     // LIST's own equality rule, so a promoted element type still compares exactly.
@@ -6714,4 +6787,38 @@ fn map_component_type(
     }
   }
   unified
+}
+
+///|
+/// The element type `list_sum` builds its synthetic SUM column with.
+///
+/// The binder's argument types carry the LIST's declared element type (which is what gives an
+/// empty list a type); a direct call without them falls back to the first non-NULL element's
+/// variant, and to the declared SUM type when every element is NULL.
+fn list_sum_element_type(
+  arg_types : Array[LogicalType],
+  elements : Array[Scalar],
+  result_type : LogicalType,
+) -> LogicalType {
+  for type_ in arg_types {
+    match type_ {
+      List(element) => return element
+      _ => ()
+    }
+  }
+  for element in elements {
+    match element {
+      Null => ()
+      Bool(_) => return Boolean
+      Int(_) => return BigInt
+      HugeInt(_) => return HugeInt
+      UHugeInt(_) => return UHugeInt
+      Float(_) => return Float
+      Double(_) => return Double
+      Decimal(_, scale) => return Decimal(38, scale)
+      Bignum(_) => return Bignum
+      _ => return result_type
+    }
+  }
+  result_type
 }

@@ -257,7 +257,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("test_kahan_precision.test", 13, 0, 1, 2),
     ("test_kahan_sum.test", 5, 0, 0, 0),
     ("test_kurtosis.test", 28, 0, 0, 3),
-    ("test_lambda_with_struct_aliases.test", 8, 0, 1, 0),
+    ("test_lambda_with_struct_aliases.test", 9, 0, 0, 0),
     ("test_last_noninlined.test", 9, 0, 0, 0),
     ("test_least_greatest.test", 34, 0, 0, 2),
     ("test_left.test", 38, 0, 0, 0),

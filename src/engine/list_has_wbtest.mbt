@@ -363,3 +363,63 @@ test "list_has: promoted numeric elements" {
     content="true",
   )
 }
+
+///|
+/// `list_sum(list)` is the SUM aggregate over the list's elements, so its declared type is SUM's
+/// declared type for the element type. Measured on 2.0.1: INTEGER[]/BOOLEAN[] answer HUGEINT,
+/// DECIMAL(w,s)[] answers DECIMAL(38,s), FLOAT[] and UHUGEINT[] answer DOUBLE, BIGNUM[] stays
+/// BIGNUM, the empty list is NULL HUGEINT, and a type SUM has no overload for is the Binder error
+/// `No matching aggregate function` (VARCHAR[] and INTERVAL[] both).
+test "list_sum answers SUM's declared type over the list element type" {
+  let db = Database::new()
+  let read = fn(sql) {
+    match db.execute(sql) {
+      Ok(output) => text_of(output)
+      Err(error) => "ERROR[" + error.category().name() + "] " + error.message()
+    }
+  }
+  inspect(
+    read("select list_sum([1,2,3]), typeof(list_sum([1,2,3]))"),
+    content="6|HUGEINT",
+  )
+  inspect(
+    read("select list_sum([1.5, 2.5]), typeof(list_sum([1.5, 2.5]))"),
+    content="4.0|DECIMAL(38,1)",
+  )
+  inspect(
+    read("select list_sum([]), typeof(list_sum([]))"),
+    content="NULL|HUGEINT",
+  )
+  inspect(
+    read("select list_sum([NULL, 1]), list_sum([NULL]), list_sum(NULL::INT[])"),
+    content="1|NULL|NULL",
+  )
+  inspect(
+    read("select list_sum([1.5::FLOAT]), typeof(list_sum([1.5::FLOAT]))"),
+    content="1.5|DOUBLE",
+  )
+  inspect(
+    read("select list_sum([1::UHUGEINT]), typeof(list_sum([1::UHUGEINT]))"),
+    content="1|DOUBLE",
+  )
+  inspect(
+    read("select list_sum([1::BIGNUM]), typeof(list_sum([1::BIGNUM]))"),
+    content="1|BIGNUM",
+  )
+  inspect(read("select list_sum([true])"), content="1")
+  inspect(
+    read("select list_sum(['a'])"),
+    content="ERROR[binder] No matching aggregate function",
+  )
+  inspect(
+    read("select list_sum([INTERVAL 1 DAY])"),
+    content="ERROR[binder] No matching aggregate function",
+  )
+  // The corpus's shape: a lambda over a struct literal, whose field is summed.
+  inspect(
+    read(
+      "select list_sum(list_transform([20], lambda x: {'title': x}.title + 30))",
+    ),
+    content="50",
+  )
+}

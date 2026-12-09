@@ -251,7 +251,7 @@
     {"name": "test_kahan_precision.test", "pass": 13, "mismatch": 0, "unsupported": 1, "skip": 2},
     {"name": "test_kahan_sum.test", "pass": 5, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "test_kurtosis.test", "pass": 28, "mismatch": 0, "unsupported": 0, "skip": 3},
-    {"name": "test_lambda_with_struct_aliases.test", "pass": 8, "mismatch": 0, "unsupported": 1, "skip": 0},
+    {"name": "test_lambda_with_struct_aliases.test", "pass": 9, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "test_last_noninlined.test", "pass": 9, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "test_least_greatest.test", "pass": 34, "mismatch": 0, "unsupported": 0, "skip": 2},
     {"name": "test_left.test", "pass": 38, "mismatch": 0, "unsupported": 0, "skip": 0},
