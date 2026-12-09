@@ -591,11 +591,78 @@ fn unimplemented_statement_form(word : String) -> String? {
     "copy" => Some("statement: COPY")
     "attach" | "detach" => Some("statement: ATTACH/DETACH")
     "explain" => Some("statement: EXPLAIN")
-    "describe" | "summarize" => Some("statement: DESCRIBE")
+    "describe" => Some("statement: DESCRIBE")
     "show" => Some("statement: SHOW")
     "vacuum" => Some("statement: VACUUM")
     "use" => Some("statement: USE")
     _ => None
+  }
+}
+
+///|
+/// `SUMMARIZE <table>` / `SUMMARIZE (<query>)` as a SELECT over the statistics relation.
+fn summarize_as_select(p : Parser) -> SelectStmt {
+  let query = parse_summarize_query(p)
+  {
+    distinct: false,
+    items: [Star],
+    from: Some(SummarizeRef(query~, as_name=None, column_names=[])),
+    where_: None,
+    having: None,
+    qualify: None,
+    order_by: [],
+    order_by_all: None,
+    group_by: [],
+    group_by_all: false,
+    limit: None,
+    limit_percent: false,
+    offset: None,
+    set_ops: [],
+  }
+}
+
+///|
+/// The body of a SUMMARIZE: a parenthesised query, or a table name, which is `SELECT * FROM
+/// <table>` (measured on 2.0.1: `SUMMARIZE t` and `SUMMARIZE (SELECT * FROM t)` answer the same
+/// rows).
+fn parse_summarize_query(p : Parser) -> SelectStmt {
+  ignore(p.bump())
+  if p.at_kind(LParen) {
+    ignore(p.bump())
+    let query = parse_select(p)
+    p.expect_kind(RParen, ")")
+    return query
+  }
+  let name = match p.peek().kind {
+    Ident(word) => {
+      ignore(p.bump())
+      word
+    }
+    _ => {
+      p.fail(
+        EngineError::parse_at(
+          "expected a table name or a parenthesised query after SUMMARIZE",
+          p.peek().offset,
+        ),
+      )
+      ""
+    }
+  }
+  {
+    distinct: false,
+    items: [Star],
+    from: Some(TableRef(name~, path=[], as_name=None)),
+    where_: None,
+    having: None,
+    qualify: None,
+    order_by: [],
+    order_by_all: None,
+    group_by: [],
+    group_by_all: false,
+    limit: None,
+    limit_percent: false,
+    offset: None,
+    set_ops: [],
   }
 }
 
@@ -861,6 +928,11 @@ fn parse_statement(p : Parser) -> Statement {
   } else if p.at_keyword("values") {
     // `VALUES (...), (...)` is a SELECT over an inline relation.
     Select(values_as_select(p))
+  } else if p.at_keyword("summarize") {
+    // `SUMMARIZE <table>` and `SUMMARIZE (<query>)` are both the statistics relation as a query:
+    // the statement form has no rows of its own beyond that relation, so it parses as a SELECT
+    // over it rather than as a separate statement kind.
+    Select(summarize_as_select(p))
   } else if p.at_keyword("with") {
     // A CTE list parsed here substitutes each named CTE into the FROM clauses that name it, so the
     // statement that reaches the executor is an ordinary SELECT.
@@ -3040,17 +3112,14 @@ fn parse_from_item(p : Parser) -> FromSource {
       let column_names = parse_optional_column_list(p)
       DescribeRef(query~, as_name~, column_names~)
     } else if p.at_keyword("summarize") {
-      // SUMMARIZE is its own statement with its own statistics columns (min, max,
-      // approx_unique, avg, std, q25, q50, q75, count, null_percentage), not a query over the
-      // input's schema. Accepting it as a derived table would answer a different question, so
-      // it is refused by name rather than left as the generic parenthesised-source refusal.
-      p.fail(
-        EngineError::NotSupported(
-          feature="SUMMARIZE",
-          detail="SUMMARIZE computes per-column statistics; its result columns and their exact rules are not implemented, so it cannot be a FROM source",
-        ),
-      )
-      ValuesRef(rows=[], as_name=None, column_names=[])
+      // `FROM (SUMMARIZE ...)`: DuckDB's per-column statistics relation as a source. The body is
+      // parsed where the keyword is still current, exactly like DESCRIBE above, and the branch
+      // consumes the closing parenthesis the same way.
+      let query = parse_summarize_query(p)
+      p.expect_kind(RParen, ")")
+      let as_name = parse_from_alias(p)
+      let column_names = parse_optional_column_list(p)
+      SummarizeRef(query~, as_name~, column_names~)
     } else if p.at_kind(LParen) && parenthesised_query_ahead(p) {
       // A parenthesised QUERY EXPRESSION: `((SELECT ...) INTERSECT ALL SELECT ...)`. The body
       // starts with another parenthesis, so the first non-parenthesis token decides whether it

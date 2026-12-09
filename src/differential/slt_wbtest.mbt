@@ -1386,6 +1386,17 @@ test "sqllogictest: ingested files are classified" {
   // are exact under both rules); this is the groundwork for SUMMARIZE, whose quantile columns are
   // approx_quantile. pass 9467, unsupported 39, judged 9506, skip 2085, mismatch 0.
 
+  // SUMMARIZE. The statement and the `FROM (SUMMARIZE <query>)` source are one node: the
+  // statistics relation is computed from the inner query's VALUES, so the source builder executes
+  // that query (the pattern the recursive CTE source already follows) and then fills DuckDB's
+  // measured twelve-column shape (`column_name`, `column_type`, `min`, `max`, `approx_unique`,
+  // `avg`, `std`, `q25`, `q50`, `q75`, `count`, `null_percentage DECIMAL(9,2)`). Each statistic
+  // is the engine's own aggregate, so avg/std/quantiles carry their existing rules, and a
+  // statistic whose aggregate has no overload for the column's type renders NULL, which is what
+  // SUMMARIZE does (measured: std is NULL for TIMESTAMP, avg for VARCHAR, every quantile for
+  // VARCHAR). approx_unique is the exact distinct count, the same rule approx_count_distinct
+  // follows. pass 9467 -> 9469, unsupported 39 -> 37, judged 9506, skip 2085, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

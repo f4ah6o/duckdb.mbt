@@ -134,16 +134,43 @@ test "describe source: DESCRIBE of a table is refused by name" {
 }
 
 ///|
-/// `SUMMARIZE` is its own statement with its own statistics columns, not a schema relation. It
-/// stays refused by name so the unsupported report names the missing feature.
-test "describe source: SUMMARIZE as a FROM source is refused by name" {
+/// `FROM (SUMMARIZE <query>)`: DuckDB's per-column statistics relation, which SUMMARIZE's own
+/// statement form is a SELECT over.
+///
+/// The twelve columns and their types are the measured 2.0.1 shape (`DESCRIBE (FROM (SUMMARIZE
+/// t))`): every printed statistic is VARCHAR, the counts are BIGINT and `null_percentage` is
+/// DECIMAL(9,2). The values are the engine's own aggregates (see summarize.mbt); this test pins
+/// the shape, the one-row-per-column rule and the count/percentage rules.
+test "describe source: SUMMARIZE is a per-column statistics relation" {
   let db = Database::new()
-  match db.execute("SELECT column_name FROM (SUMMARIZE (SELECT 1))") {
-    Ok(_) => fail("SUMMARIZE as a FROM source was accepted")
-    Err(error) =>
-      match error {
-        NotSupported(feature~, ..) => inspect(feature, content="SUMMARIZE")
-        _ => fail("SUMMARIZE failed as " + error.category().name())
-      }
-  }
+  let output = run(db, "FROM (SUMMARIZE (SELECT 1 AS a, 'x' AS s))")
+  inspect(
+    output.names.join(","),
+    content="column_name,column_type,min,max,approx_unique,avg,std,q25,q50,q75,count,null_percentage",
+  )
+  inspect(
+    output.types.map(fn(type_) { type_.sql_name() }).join(","),
+    content="VARCHAR,VARCHAR,VARCHAR,VARCHAR,BIGINT,VARCHAR,VARCHAR,VARCHAR,VARCHAR,VARCHAR,BIGINT,DECIMAL(9,2)",
+  )
+  // One row per input column, in order. A VARCHAR column has no average, no std and no
+  // quantiles (measured: NULL in each), and `count` is the row count while `approx_unique`
+  // ignores NULL.
+  inspect(
+    text_of(output),
+    content="a|INTEGER|1|1|1|1.0|NULL|1|1|1|1|0.00 ; s|VARCHAR|x|x|1|NULL|NULL|NULL|NULL|NULL|1|0.00",
+  )
+  // The statement form is the same relation, and a NULL is counted by `count` but not by
+  // `approx_unique`: two rows, one NULL, 50 per cent.
+  let with_null = run(
+    db, "SELECT column_name, approx_unique, count, null_percentage FROM (SUMMARIZE (SELECT * FROM (VALUES (1), (NULL)) t(x)))",
+  )
+  inspect(text_of(with_null), content="x|1|2|50.00")
+  // `SUMMARIZE <table>` is the same as `SUMMARIZE (SELECT * FROM <table>)`.
+  ignore(run(db, "CREATE TABLE summarize_input AS SELECT 1.0 AS v"))
+  inspect(
+    text_of(
+      run(db, "SELECT column_name, min, max FROM (SUMMARIZE summarize_input)"),
+    ),
+    content="v|1.0|1.0",
+  )
 }

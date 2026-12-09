@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 9506,
-    "pass": 9467,
+    "pass": 9469,
     "mismatch": 0,
-    "unsupported": 39,
+    "unsupported": 37,
     "skip": 2085
   },
   "rootCauses": [
@@ -225,32 +225,6 @@
         {
           "file": "arg_min_max_n.test",
           "sql": "SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;"
-        }
-      ]
-    },
-    {
-      "feature": "statement: DESCRIBE",
-      "casesUnlocked": 1,
-      "files": [
-        "test_stddev.test"
-      ],
-      "cases": [
-        {
-          "file": "test_stddev.test",
-          "sql": "SUMMARIZE inf_test;"
-        }
-      ]
-    },
-    {
-      "feature": "SUMMARIZE",
-      "casesUnlocked": 1,
-      "files": [
-        "test_avg_timestamp_infinity.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT column_name, avg FROM (SUMMARIZE (SELECT * FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP)) t(ts)));"
         }
       ]
     },

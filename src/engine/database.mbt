@@ -3267,6 +3267,14 @@ fn build_source(
       )
       (relation, star_origins_for_width(relation.names.length(), as_name))
     }
+    // `FROM (SUMMARIZE <query>)`: the statistics relation over the inner query's rows.
+    Some(SummarizeRef(query~, as_name~, column_names~)) => {
+      let relation = summarize_relation(
+        execute_reference_relation(db, resolve_sequences_in_select(db, query)),
+      )
+      let relation = derived_relation(relation, as_name, column_names)
+      (relation, star_origins_for_width(relation.names.length(), as_name))
+    }
     // `FROM a, b` is a CROSS JOIN: each item is materialised through this same route, then every
     // combination of rows is produced. `cross_relations` refuses a product above its named bound
     // instead of allocating it.

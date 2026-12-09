@@ -927,6 +927,17 @@ pub(all) enum FromSource {
     as_name~ : String?,
     column_names~ : Array[String],
   )
+  /// `FROM (SUMMARIZE <query>)`: DuckDB's per-column statistics relation as a FROM source.
+  ///
+  /// The relation is NOT the query's rows: it has one row per column of the query's result, with
+  /// the twelve statistics columns of `summarize_relation`. The inner query is MATERIALISED,
+  /// because the statistics are computed from its values rather than its schema. `SUMMARIZE
+  /// <table>` parses as `SUMMARIZE (SELECT * FROM <table>)`, so both spellings reach this node.
+  SummarizeRef(
+    query~ : SelectStmt,
+    as_name~ : String?,
+    column_names~ : Array[String],
+  )
   /// `FROM a, b, ...`: SQL's comma-separated FROM, which is the CROSS JOIN of its items.
   ///
   /// It is a node of its own rather than a `JoinRef` because nothing about it is conditional:

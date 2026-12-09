@@ -2300,6 +2300,16 @@ pub fn build_plan_source(
         star_origins_for_width(relation.names.length(), as_name),
       )
     }
+    // `FROM (SUMMARIZE <query>)`: the statistics relation is computed from the inner query's
+    // VALUES, so the query is executed here, exactly as the recursive-CTE source already is.
+    Some(SummarizeRef(query~, as_name~, column_names~)) => {
+      let relation = summarize_relation(execute_plan(plan_select(db, query)))
+      let relation = derived_relation(relation, as_name, column_names)
+      (
+        SourceRelation(relation),
+        star_origins_for_width(relation.names.length(), as_name),
+      )
+    }
     // `WITH RECURSIVE`: the fixpoint, materialised here, with the recursive term planned and
     // executed once per iteration against the working table.
     Some(
