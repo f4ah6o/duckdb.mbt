@@ -1243,6 +1243,15 @@ test "sqllogictest: ingested files are classified" {
   // KEY values collide with the inserted rows before appending; the other OR actions stay
   // refused by name. pass 9409 -> 9420, unsupported 63 -> 56, judged 9476, skip 2115, mismatch 0.
 
+  // ISFINITE. `isfinite(x)` is implemented with the rules measured on 2.0.1: FALSE for an
+  // infinity and for a NaN, BOOLEAN for FLOAT/DOUBLE, every integer width, DECIMAL, DATE and the
+  // timestamp family (whose unit's INT64 sentinel is the infinity), NULL for NULL, and DuckDB's
+  // own Binder error for TIME/TIMETZ (no overload). The harness also gained the type-directed
+  // rule that a VARCHAR text 'NULL' matches an expected bare NULL cell, because DuckDB's runner
+  // casts the expected text to the result's type: test_avg_timestamp_infinity's `query IIII`
+  // step expects a bare NULL from a CASE that returns the TEXT 'NULL'. pass 9420 -> 9421,
+  // unsupported 56 -> 55, judged 9476, skip 2115, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

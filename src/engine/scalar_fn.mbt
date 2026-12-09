@@ -625,6 +625,47 @@ fn scalar_type_for_call(
         )
       }
     }
+    // `isfinite(x)`: FALSE for an infinity (and for a NaN). Measured on 2.0.1: BOOLEAN for the
+    // floating types, the integers, DECIMAL, DATE and the timestamp family (whose unit's INT64
+    // sentinel is the infinity), NULL answers NULL, and TIME/TIMETZ have no overload at all.
+    "isfinite" => {
+      if arity != 1 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'isfinite'. You might need to add explicit type casts.",
+        )
+      }
+      match arg_types[0] {
+        Float
+        | Double
+        | TinyInt
+        | UTinyInt
+        | SmallInt
+        | USmallInt
+        | Integer
+        | UInteger
+        | BigInt
+        | UBigInt
+        | HugeInt
+        | UHugeInt
+        | Bignum
+        | Decimal(_, _)
+        | Date
+        | Timestamp
+        | TimestampS
+        | TimestampMs
+        | TimestampNs
+        | TimestampTz
+        | TimestampTzNs
+        | Null
+        | Unknown => Boolean
+        other =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types 'isfinite(" +
+              other.sql_name() +
+              ")'. You might need to add explicit type casts.",
+          )
+      }
+    }
     // SIGN: -1, 0 or 1 as TINYINT for every numeric argument type. Measured on 2.0.1:
     // typeof(sign(1.5)) and typeof(sign(1::DECIMAL(3,1))) are TINYINT, sign('nan'::DOUBLE) and
     // sign(-0.0) are 0, and sign(inf)/sign(-inf) are 1/-1. sign(NULL) folds to a NULL TINYINT.
@@ -4088,6 +4129,29 @@ fn scalar_apply_typed(
     "array_slice" | "list_slice" => slice_function_apply(name, args)
     "divide" => divide_mod_apply(args, result_type, false)
     "mod" => divide_mod_apply(args, result_type, true)
+    // ISFINITE: FALSE for an infinity (and NaN); everything else the type rule admits is finite.
+    "isfinite" =>
+      match args[0] {
+        Null => Scalar::Null
+        Float(f) =>
+          Scalar::Bool(
+            !Float::to_double(f).is_nan() && !Float::to_double(f).is_inf(),
+          )
+        Double(d) => Scalar::Bool(!d.is_nan() && !d.is_inf())
+        Date(days) =>
+          Scalar::Bool(
+            days != date_infinity_days && days != date_neg_infinity_days,
+          )
+        Timestamp(micros) =>
+          Scalar::Bool(
+            micros != temporal_infinity && micros != temporal_neg_infinity,
+          )
+        Temporal(value~, ..) =>
+          Scalar::Bool(
+            value != temporal_infinity && value != temporal_neg_infinity,
+          )
+        _ => Scalar::Bool(true)
+      }
     // SIGN answers TINYINT: -1, 0 or 1. A comparison per arm keeps NaN and -0.0 at 0 without a
     // special case, which is exactly the oracle's answer (sign('nan') is 0, sign(-0.0) is 0,
     // sign(inf) is 1).

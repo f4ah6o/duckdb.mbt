@@ -7,22 +7,21 @@
   "corpus": {
     "files": 366,
     "judged": 9476,
-    "pass": 9420,
+    "pass": 9421,
     "mismatch": 0,
-    "unsupported": 56,
+    "unsupported": 55,
     "skip": 2115
   },
   "rootCauses": [
     {
       "feature": "scalar function",
-      "casesUnlocked": 16,
+      "casesUnlocked": 15,
       "files": [
         "hash_func.test",
         "lambda_constant_null.test",
         "list_functions_constant_child.test",
         "mode_rewrite.test",
         "setseed_pinned_values.test",
-        "test_avg_timestamp_infinity.test",
         "test_lambda_with_struct_aliases.test",
         "top_n_issue_21623.test",
         "unnest_table_function.test"
@@ -75,10 +74,6 @@
         {
           "file": "setseed_pinned_values.test",
           "sql": "SELECT uuid()"
-        },
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SELECT CASE WHEN a IS NULL THEN 'NULL' WHEN isfinite(a) THEN 'finite' ELSE a::VARCHAR END AS kind, count(*), min(i), max(i) FROM (  SELECT i, avg(ts) OVER (ORDER BY i ROWS BETWEEN 80 PRECEDING AND CURRENT ROW) AS a  FROM (SELECT i, CASE WHEN i = 50 THEN 'infinity'::TIMESTAMP WHEN i = 120 THEN '-infinity'::TIMESTAMP ELSE TIMESTAMP '2000-01-01' + INTERVAL (i) HOUR END AS ts FROM range(200) t(i)) ) GROUP BY kind ORDER BY min(i);"
         },
         {
           "file": "test_lambda_with_struct_aliases.test",

@@ -159,7 +159,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("test_array_extract.test", 21, 0, 0, 4),
     ("test_ascii.test", 16, 0, 0, 8),
     ("test_avg.test", 32, 0, 0, 3),
-    ("test_avg_timestamp_infinity.test", 20, 0, 2, 0),
+    ("test_avg_timestamp_infinity.test", 21, 0, 1, 0),
     ("test_bar.test", 34, 0, 0, 6),
     ("test_big_bignum.test", 3, 0, 0, 0),
     ("test_bignum_boundaries.test", 8, 0, 0, 0),

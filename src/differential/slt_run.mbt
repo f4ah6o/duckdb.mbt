@@ -199,6 +199,25 @@ fn is_float_text(cell : String) -> Bool {
 }
 
 ///|
+/// Whether an actual VARCHAR cell whose text is `NULL` matches an expected bare `NULL` cell.
+///
+/// DuckDB's runner compares a cell by CASTING the expected text to the result's type, so for a
+/// VARCHAR result the expected token `NULL` is the four-character text, not a null marker; a
+/// real NULL and the text 'NULL' are indistinguishable once rendered. test_avg_timestamp_infinity
+/// is the witness: its `query IIII` step expects a bare `NULL` from a CASE that returns the TEXT
+/// 'NULL'. The harness otherwise renders a text `NULL` quoted (so null_constant_return_type's
+/// `"NULL"` stays distinct), which is why this pairing needs the rule.
+fn slt_text_null_matches(actual : @engine.Scalar, expected : String) -> Bool {
+  if expected != "NULL" {
+    return false
+  }
+  match actual {
+    @engine.Scalar::String(text) => text == "NULL"
+    _ => false
+  }
+}
+
+///|
 /// Whether an actual BOOLEAN cell matches an expected SQLLogicTest cell.
 ///
 /// DuckDB's own runner does not compare a BOOLEAN result as text: it converts the value to
@@ -684,6 +703,10 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                           !slt_numeric_cell_matches(
                             actual_values[i][c],
                             normalised[j][c],
+                          ) &&
+                          !slt_text_null_matches(
+                            actual_values[i][c],
+                            normalised[j][c],
                           ) {
                           same = false
                         }
@@ -714,6 +737,10 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                           // reported against a cell that actually agrees by value, which is a
                           // diagnosis that points at the wrong column.
                           !slt_numeric_cell_matches(
+                            actual_values[i][c],
+                            normalised[j][c],
+                          ) &&
+                          !slt_text_null_matches(
                             actual_values[i][c],
                             normalised[j][c],
                           ) {

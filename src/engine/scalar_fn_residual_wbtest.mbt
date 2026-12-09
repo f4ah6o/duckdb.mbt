@@ -16,6 +16,42 @@ fn error_name(db : Database, sql : String) -> String raise {
 }
 
 ///|
+/// `isfinite(x)`: the measured 2.0.1 rules -- FALSE for an infinity and for a NaN, BOOLEAN for
+/// the floating types, integers, DECIMAL, DATE and the timestamp family (whose unit's INT64
+/// sentinel is the infinity), NULL for NULL, and no overload at all for TIME.
+test "isfinite reports the infinities of its argument's type" {
+  let db = Database::new()
+  let read = fn(sql) {
+    match db.execute(sql) {
+      Ok(output) => text_of(output)
+      Err(error) => "ERROR[" + error.category().name() + "] " + error.message()
+    }
+  }
+  inspect(
+    read(
+      "SELECT isfinite(1.5), isfinite(1.0/0.0), isfinite('nan'::DOUBLE), isfinite(-1.0/0.0)",
+    ),
+    content="true|false|false|false",
+  )
+  inspect(
+    read(
+      "SELECT isfinite('infinity'::TIMESTAMP), isfinite('-infinity'::TIMESTAMP), isfinite(TIMESTAMP '2000-01-01')",
+    ),
+    content="false|false|true",
+  )
+  inspect(
+    read(
+      "SELECT isfinite(DATE '2020-01-01'), isfinite(1), isfinite(NULL), isfinite('infinity'::TIMESTAMPTZ)",
+    ),
+    content="true|true|NULL|false",
+  )
+  inspect(
+    read("SELECT isfinite(TIME '12:00:00')"),
+    content="ERROR[binder] No function matches the given name and argument types 'isfinite(TIME)'. You might need to add explicit type casts.",
+  )
+}
+
+///|
 /// INSTR: 1-based CODE POINT position, 0 when absent, empty needle at 1, NULL propagates.
 /// Oracle-checked against 2.0.1 (instr('äbc','b') is 2, so the count is code points).
 test "instr: positions, NULL and arity" {
