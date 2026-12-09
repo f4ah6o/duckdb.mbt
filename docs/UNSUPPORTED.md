@@ -31,6 +31,21 @@ SLTCORPUS files=366
 | `table function in FROM: read_json()` | 1 | 1 | `CREATE OR REPLACE TABLE sleep_nested_profiling AS SELECT * FROM read_json('{TEST_DIR}/sleep_nested_profiling.json')` |
 | `table function in FROM: test_vector_types()` | 1 | 1 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
 
+
+## Why these remain
+
+Every row above is a construct the engine REFUSES BY NAME rather than answering a plausible
+wrong value. They fall into the classes this implementation does not attempt, by decision:
+
+| Class | What it covers | Why it is not implemented |
+|---|---|---|
+| Engine artifacts | EXPLAIN plan text, `pragma_storage_info()` segments, `test_vector_types()` payloads, the arg_min/arg_max tie order | the values describe DuckDB's own execution internals, so reproducing them would copy an implementation detail this engine does not share |
+| Randomness | `uuid()`/`random()`, `USING SAMPLE`, `histogram_values` with technique 'sample' | DuckDB's PRNG stream is not reproducible here and the corpus pins its output by seed |
+| File I/O | `COPY`, `ATTACH`/`DETACH`, `read_json()` | the engine is a pure in-memory SQL engine; storage and file formats belong to the bindings |
+| Memory | `range()` materialisation | the bound is measured against the conformance run's budget: 1 600 000 rows costs 1.48 GB, so the limit stays at 400 000 |
+| Not measurable | `SUMMARIZE` (and the DESCRIBE form of it) | SUMMARIZE's q25/q50/q75 are a t-digest estimate that matches no documented quantile rule, so the columns cannot be reproduced |
+| Unimplemented feature | `json_extract`, `approx_count_distinct` | a JSON value type or an HLL sketch is a feature of its own, not a step of this backlog |
+
 The upstream corpus is additive and version-pinned (`tests/sqllogictest/provenance.json`,
 `tests/sqllogictest/cumulative.json`); it is measured separately from the fixed 71-case
 regression corpus in `CONFORMANCE.md`.
