@@ -625,6 +625,36 @@ fn scalar_type_for_call(
         )
       }
     }
+    // `expr = ANY(list)`: BOOLEAN. The probe is compared with the LIST's element type through the
+    // same comparability rule an equality uses; an untyped NULL on either side still types
+    // BOOLEAN (measured: `4 = ANY(NULL::INT[])` is FALSE, not NULL).
+    "quantified_any_eq" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types 'any'. You might need to add explicit type casts.",
+        )
+      }
+      let element = match arg_types[0] {
+        List(element) => element
+        Null | Unknown => Unknown
+        other =>
+          raise EngineError::Binder(
+            message="ANY/ALL requires a LIST argument, not " + other.sql_name(),
+          )
+      }
+      let probe = arg_types[1]
+      if element != Unknown && probe != Unknown && !comparable(element, probe) {
+        raise EngineError::NotSupported(
+          feature="quantified comparison between " +
+            probe.sql_name() +
+            " and " +
+            element.sql_name() +
+            " LIST",
+          detail="the probe and the list elements need a measured coercion rule; this pair has none",
+        )
+      }
+      Boolean
+    }
     // `isfinite(x)`: FALSE for an infinity (and for a NaN). Measured on 2.0.1: BOOLEAN for the
     // floating types, the integers, DECIMAL, DATE and the timestamp family (whose unit's INT64
     // sentinel is the infinity), NULL answers NULL, and TIME/TIMETZ have no overload at all.
@@ -4129,6 +4159,42 @@ fn scalar_apply_typed(
     "array_slice" | "list_slice" => slice_function_apply(name, args)
     "divide" => divide_mod_apply(args, result_type, false)
     "mod" => divide_mod_apply(args, result_type, true)
+    // QUANTIFIED `= ANY(list)`: TRUE on a match, NULL when there is no match but a NULL element,
+    // and FALSE for an empty or NULL list (measured on 2.0.1). The element comparison uses the
+    // LIST's own equality rule, so a promoted element type still compares exactly.
+    "quantified_any_eq" =>
+      match args[0] {
+        Null => Scalar::Bool(false)
+        List(elements) =>
+          if elements.length() == 0 {
+            Scalar::Bool(false)
+          } else if args[1] is Null {
+            Scalar::Null
+          } else {
+            let mut matched = false
+            let mut saw_null = false
+            for element in elements {
+              if !matched {
+                if element.is_null() {
+                  saw_null = true
+                } else if list_has_element_equal(element, args[1]) {
+                  matched = true
+                }
+              }
+            }
+            if matched {
+              Scalar::Bool(true)
+            } else if saw_null {
+              Scalar::Null
+            } else {
+              Scalar::Bool(false)
+            }
+          }
+        _ =>
+          raise EngineError::Internal(
+            message="quantified_any_eq expects a LIST as its first argument",
+          )
+      }
     // ISFINITE: FALSE for an infinity (and NaN); everything else the type rule admits is finite.
     "isfinite" =>
       match args[0] {

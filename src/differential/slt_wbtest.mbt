@@ -1261,6 +1261,15 @@ test "sqllogictest: ingested files are classified" {
   // unlocked insert_by_name.test's struct-default steps (measured rows: the corpus's own).
   // pass 9421 -> 9429, judged 9484, skip 2115 -> 2107, mismatch 0.
 
+  // QUANTIFIED COMPARISONS over a LIST. `expr = ANY(list)` (SOME is the same word) and its
+  // negation `expr <> ALL(list)` are rewritten at bind time into an internal call, because
+  // `any(...)` is not a callable function. The rule is SQL's three-valued one, measured on
+  // 2.0.1: TRUE on a match, NULL when there is no match but a NULL element, FALSE for an empty
+  // list AND for a NULL list (so this is not list_contains, which answers FALSE for a NULL
+  // element). The other operator/quantifier pairs are refused by name. This unlocked
+  // unnest_table_function.test's `ax = any(b)` step. pass 9429 -> 9430, unsupported 55 -> 54,
+  // judged 9484, skip 2107, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

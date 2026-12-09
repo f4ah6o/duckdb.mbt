@@ -12,6 +12,44 @@ fn list_has_text(value : Scalar) -> String {
 }
 
 ///|
+/// Run a statement and render its first cell, or the error category.
+fn any_exec(db : Database, sql : String) -> String {
+  match db.execute(sql) {
+    Ok(output) => {
+      let cell = output.chunks[0].value_at(0, 0)
+      match cell {
+        Bool(b) => if b { "true" } else { "false" }
+        Null => "NULL"
+        other => other.to_duckdb_string()
+      }
+    }
+    Err(error) => "ERROR[" + error.category().name() + "]"
+  }
+}
+
+///|
+/// `expr = ANY(list)` (and its negation `<> ALL`) is DuckDB's quantified comparison with SQL's
+/// three-valued rule, measured on 2.0.1: a match is TRUE, no match beside a NULL element is NULL,
+/// and an empty OR NULL list is FALSE (not NULL, which is why this is not list_contains).
+test "= ANY(list) answers the three-valued quantified comparison" {
+  let db = Database::new()
+  inspect(any_exec(db, "select 2 = any([1,2,3])"), content="true")
+  inspect(any_exec(db, "select 4 = any([1,2,NULL])"), content="NULL")
+  inspect(any_exec(db, "select 4 = any([])"), content="false")
+  inspect(any_exec(db, "select 4 = any(NULL::INT[])"), content="false")
+  inspect(any_exec(db, "select NULL = any([1,2])"), content="NULL")
+  inspect(any_exec(db, "select NULL = any([])"), content="false")
+  inspect(any_exec(db, "select 'a' = any(['a','b'])"), content="true")
+  inspect(any_exec(db, "select 1 = any([1.0::DECIMAL(3,1)])"), content="true")
+  inspect(any_exec(db, "select 2 = some([1,2])"), content="true")
+  inspect(any_exec(db, "select 3 <> all([1,2])"), content="true")
+  inspect(any_exec(db, "select 2 <> all([1,2])"), content="false")
+  inspect(any_exec(db, "select 2 <> all([1,NULL])"), content="NULL")
+  // The other operator/quantifier pairs are refused by name, not answered.
+  inspect(any_exec(db, "select 1 > any([1,2])"), content="ERROR[not_supported]")
+}
+
+///|
 /// Apply one of the two functions to two list literals.
 fn list_has_call(
   name : String,

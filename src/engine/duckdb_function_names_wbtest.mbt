@@ -84,15 +84,16 @@ test "duckdb function names: an unimplemented function stays a named refusal" {
     let error = function_name_error(db, sql)
     inspect(error.category().name(), content="not_supported")
   }
-  // The parser records `GROUP BY CUBE(g)` and `= ANY(...)` as call nodes. Both are DuckDB
-  // syntax, not functions, so the missing GROUPING SETS / quantified comparison stays a named
-  // refusal rather than being reported as an unknown name.
+  // The parser records `GROUP BY CUBE(g)` as a call node. It is DuckDB syntax, not a function,
+  // so the missing GROUPING SETS stays a named refusal rather than being reported as an unknown
+  // name. `= ANY(<list>)` is implemented now (its own wbtest covers the measured rules), so the
+  // other operator/quantifier pairs remain the named refusal.
   let cube = function_name_error(
     db, "select g from (values (1)) t(g) group by cube(g)",
   )
   inspect(cube.category().name(), content="not_supported")
-  let any = function_name_error(db, "select 1 = any([1, 2])")
-  inspect(any.category().name(), content="not_supported")
+  let quantified = function_name_error(db, "select 1 > any([1, 2])")
+  inspect(quantified.category().name(), content="not_supported")
 }
 
 ///|

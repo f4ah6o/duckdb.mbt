@@ -7,15 +7,15 @@
   "corpus": {
     "files": 366,
     "judged": 9484,
-    "pass": 9429,
+    "pass": 9430,
     "mismatch": 0,
-    "unsupported": 55,
+    "unsupported": 54,
     "skip": 2107
   },
   "rootCauses": [
     {
       "feature": "scalar function",
-      "casesUnlocked": 15,
+      "casesUnlocked": 14,
       "files": [
         "hash_func.test",
         "lambda_constant_null.test",
@@ -23,8 +23,7 @@
         "mode_rewrite.test",
         "setseed_pinned_values.test",
         "test_lambda_with_struct_aliases.test",
-        "top_n_issue_21623.test",
-        "unnest_table_function.test"
+        "top_n_issue_21623.test"
       ],
       "cases": [
         {
@@ -82,10 +81,6 @@
         {
           "file": "top_n_issue_21623.test",
           "sql": "WITH     cte1 AS (         SELECT             struct_pack(f := json_extract('[]', '$[*]')) AS s0, struct_pack(ff := c) AS s1, t1.a AS p         FROM t3         JOIN t1 USING (c)     ),     cte2 AS (         SELECT             cte1.s1, cte1.s0, struct_pack(fff := cte1.p) AS s2         FROM cte1         JOIN t2 AS t22 ON cte1.p = t22.a         LEFT JOIN t2 ON t22.b = t2.a     ),     cte3 AS (         SELECT cte2.*         FROM cte2         ORDER BY s1, s2     ) SELECT * FROM cte3 LIMIT 1;"
-        },
-        {
-          "file": "unnest_table_function.test",
-          "sql": "SELECT k, a, b,  list_sort(ARRAY(   SELECT DISTINCT ax    FROM UNNEST(a) ta(ax)    WHERE ax = any(b)    ORDER BY ALL  )) ab_intersect  FROM tbl  ORDER BY k;"
         }
       ]
     },

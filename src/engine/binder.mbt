@@ -633,28 +633,36 @@ fn bind_expr_rewritable(
       }
       BUnary(op, inner, result_type)
     }
-    Binary(op~, left~, right~) => {
-      let l = bind_expr(schema, left)
-      let r = bind_expr(schema, right)
-      // The result type is read from the ORIGINAL operand types plus one fact the types cannot
-      // carry: whether an operand is an untyped integer literal. An untyped integer literal
-      // beside an UHUGEINT keeps the UHUGEINT type (`'340...'::UHUGEINT + 1` is exact) while a
-      // typed INTEGER operand widens the pair to DOUBLE. DECIMAL operands are likewise NOT
-      // coerced to each other before the result type is decided: DuckDB's width/scale rule
-      // combines the two original widths, so coercing 0.1::DECIMAL(2,1) and 10.0::DECIMAL(3,1)
-      // to one of them first would report DECIMAL(4,2) instead of DECIMAL(5,2).
-      let result_type = binary_result_type_with_literals(
-        op,
-        l.bound_type(),
-        unsigned_integer_literal(l),
-        integer_literal_bound(l),
-        r.bound_type(),
-        unsigned_integer_literal(r),
-        integer_literal_bound(r),
-      )
-      let (left, right) = coerce_pair(op, l, r)
-      BBinary(op, left, right, result_type)
-    }
+    Binary(op~, left~, right~) =>
+      // `expr = ANY(list)` and `expr <> ALL(list)` are DuckDB's quantified comparisons over a
+      // LIST. Rewriting them BEFORE binding the operands matters: `any(...)` is not a callable
+      // function, so binding it first would report a missing function instead of answering the
+      // comparison.
+      match quantified_list_comparison(op, left, right) {
+        Some(rewritten) => bind_expr(schema, rewritten)
+        None => {
+          let l = bind_expr(schema, left)
+          let r = bind_expr(schema, right)
+          // The result type is read from the ORIGINAL operand types plus one fact the types cannot
+          // carry: whether an operand is an untyped integer literal. An untyped integer literal
+          // beside an UHUGEINT keeps the UHUGEINT type (`'340...'::UHUGEINT + 1` is exact) while a
+          // typed INTEGER operand widens the pair to DOUBLE. DECIMAL operands are likewise NOT
+          // coerced to each other before the result type is decided: DuckDB's width/scale rule
+          // combines the two original widths, so coercing 0.1::DECIMAL(2,1) and 10.0::DECIMAL(3,1)
+          // to one of them first would report DECIMAL(4,2) instead of DECIMAL(5,2).
+          let result_type = binary_result_type_with_literals(
+            op,
+            l.bound_type(),
+            unsigned_integer_literal(l),
+            integer_literal_bound(l),
+            r.bound_type(),
+            unsigned_integer_literal(r),
+            integer_literal_bound(r),
+          )
+          let (left, right) = coerce_pair(op, l, r)
+          BBinary(op, left, right, result_type)
+        }
+      }
     Cast(expr~, target~) => BCast(bind_expr(schema, expr), target)
     TryCast(expr~, target~) => BTryCast(bind_expr(schema, expr), target)
     IsNull(expr~, negated~) => BIsNull(bind_expr(schema, expr), negated)
@@ -4071,4 +4079,71 @@ fn higher_order_fold_relation(
     )
   }
   { names, types, columns, row_count: 1, }
+}
+
+///|
+/// Rewrite a quantified comparison over a LIST into the call the evaluator answers, or `None`
+/// when the expression is not one.
+///
+/// Measured on 2.0.1: `2 = ANY([1,2,3])` is TRUE, `4 = ANY([1,2,NULL])` is NULL (a NULL element
+/// with no match), `4 = ANY([])` is FALSE, and `4 = ANY(NULL::INT[])` is FALSE as well -- a NULL
+/// LIST is not a NULL answer here, so this is not `list_contains`, which answers FALSE for a NULL
+/// element. `<> ALL` is that rule negated, which keeps the same three-valued result. Every other
+/// operator/quantifier pair is refused by name instead of being answered with one of these.
+fn quantified_list_comparison(
+  op : BinaryOp,
+  left : Expr,
+  right : Expr,
+) -> Expr? raise EngineError {
+  let (word, list) = match right {
+    Call(name~, args~, named~) =>
+      if named.length() == 0 && args.length() == 1 {
+        match name.to_lower() {
+          "any" | "some" | "all" => (name.to_lower(), Some(args[0]))
+          _ => ("", None)
+        }
+      } else {
+        ("", None)
+      }
+    _ => ("", None)
+  }
+  match list {
+    Some(list_expr) =>
+      match (word, op) {
+        ("any", Eq) | ("some", Eq) =>
+          Some(quantified_any_eq_call(list_expr, left))
+        ("all", NotEq) =>
+          Some(Unary(op=Not, operand=quantified_any_eq_call(list_expr, left)))
+        (_, _) =>
+          raise EngineError::NotSupported(
+            feature="quantified comparison " +
+              comparison_operator_symbol(op) +
+              " " +
+              word.to_upper() +
+              "(<list>)",
+            detail="this engine implements the equality quantifiers (= ANY, = SOME and <> ALL) over a LIST; the other operator/quantifier pairs need a three-valued rule that was not measured",
+          )
+      }
+    None => None
+  }
+}
+
+///|
+/// The internal call `expr = ANY(list)` is answered with.
+fn quantified_any_eq_call(list : Expr, probe : Expr) -> Expr {
+  Call(name="quantified_any_eq", args=[list, probe], named=[])
+}
+
+///|
+/// The symbol of a comparison operator, used only in the quantified-comparison refusal below.
+fn comparison_operator_symbol(op : BinaryOp) -> String {
+  match op {
+    Eq => "="
+    NotEq => "<>"
+    Lt => "<"
+    LtEq => "<="
+    Gt => ">"
+    GtEq => ">="
+    _ => "?"
+  }
 }

@@ -7,7 +7,7 @@ failures here that CI does not. The enforced numbers are the differential corpus
 
 | Target | Tests | Result |
 |---|---|---|
-| `js` | 1060 | 1060 passed |
-| `wasm-gc` | 987 | 987 passed |
-| `wasm` | 955 | 955 passed |
-| `native` | 1161 | 1161 passed |
+| `js` | 1061 | 1061 passed |
+| `wasm-gc` | 988 | 988 passed |
+| `wasm` | 956 | 956 passed |
+| `native` | 1162 | 1162 passed |
