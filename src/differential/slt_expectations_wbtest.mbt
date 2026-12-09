@@ -372,6 +372,6 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("unnest_having_qualify.test", 2, 0, 0, 4),
     ("unnest_table_function.test", 25, 0, 1, 5),
     ("unnest_types.test", 70, 0, 0, 0),
-    ("variant_cast_stats.test", 10, 0, 9, 0),
+    ("variant_cast_stats.test", 19, 0, 0, 0),
   ]
 }

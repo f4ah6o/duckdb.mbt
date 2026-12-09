@@ -1200,6 +1200,14 @@ test "sqllogictest: ingested files are classified" {
   // (BOOLEAN and LIST now; VARCHAR already did), with the bin label being the value itself.
   // pass 9302 -> 9314, unsupported 127 -> 115, judged 9429, skip 2162, mismatch 0.
 
+  // VARIANT SHREDDING STATISTICS. `STATS(x::VARIANT)` now models the planner's shredding: the
+  // cast publishes SHREDDED with one typed bucket (BIGINT for every integer width, VARCHAR with
+  // its pinned string statistics, one bucket per STRUCT field, the element bucket for a LIST),
+  // and a MAP cast is INCONSISTENT. A variant field extract reads that field's bucket back, a
+  // variant element extract propagates has_null at the top level, and a TRY_CAST publishes
+  // has_null true at the top level while keeping the bucket's own flags (all measured on 2.0.1).
+  // pass 9314 -> 9323, unsupported 115 -> 106, judged 9429, skip 2162, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

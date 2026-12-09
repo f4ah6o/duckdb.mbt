@@ -5,11 +5,12 @@
 /// zone maps, so every row of the projection carries the same value. This module computes the
 /// same shape from the relation the projection actually reads -- exact for the unfiltered scans
 /// the corpus asserts -- and propagates through the expression shapes it pins:
-///   * a column (`STATS(i)`);
-///   * a one-element list literal (`STATS([i])`, whose child_stats are the element's);
-///   * `array_extract`/`list_extract` over a list column (`STATS(l[1])`, the element statistics,
-///     with a NULL list propagating has_null -- measured: list_extract always propagates a null);
-///   * arithmetic with a constant (`STATS(i + 2)`, `STATS(i * -1)`).
+///   * a column, a one-element list literal and arithmetic with a constant (`STATS(i + 2)`);
+///   * `array_extract`/`list_extract` over a list column (the element statistics, with a NULL
+///     list propagating has_null);
+///   * a cast to VARIANT, which the planner fully SHREDS into a typed bucket, and the variant
+///     field / element extract that reads those buckets back (`(o::VARIANT).a`); a MAP cast is
+///     INCONSISTENT because a map has no single typed bucket (measured).
 /// A constant expression uses `stats_of_constant`, the rule the bind-time fold uses. Anything else
 /// is refused BY NAME rather than answered with a guessed statistic.
 priv enum ExprStats {
@@ -17,6 +18,14 @@ priv enum ExprStats {
   ScalarStats(Scalar?, Scalar?, Bool, Bool)
   /// A LIST's own has_null/has_no_null and its element statistics.
   ListStats(Bool, Bool, ExprStats)
+  /// A STRUCT column: its row-level null flags and (field, variant type name, field stats).
+  StructStats(Bool, Bool, Array[(String, String, ExprStats)])
+  /// A precomputed statistics field list (VARCHAR's pinned string statistics).
+  FieldsStats(Array[(String, Scalar)])
+  /// A typed shredding bucket: the VARIANT type name and the statistics inside it.
+  BucketStats(String, ExprStats)
+  /// A VARIANT's shredding statistics: state, has_null, has_no_null and the typed bucket.
+  VariantStats(String, Bool, Bool, ExprStats?)
 }
 
 ///|
@@ -43,12 +52,121 @@ fn expr_stats_fields(stats : ExprStats) -> Array[(String, Scalar)] {
         ("has_no_null", Scalar::Bool(has_no_null)),
         ("has_null", Scalar::Bool(has_null)),
       ]
+    FieldsStats(fields) => fields
+    BucketStats(type_name, inner) =>
+      [
+        ("stats", sorted_stats_struct(expr_stats_fields(inner))),
+        ("type", Scalar::String(type_name)),
+      ]
+    // A STRUCT's shredding bucket is a field per column, each with its own typed bucket
+    // (measured: fully_shredded is {'a': {'stats': ..., 'type': BIGINT}, 'b': ...}).
+    StructStats(_, _, entries) =>
+      entries.map(fn(entry) {
+        let (name, type_name, field_stats) = entry
+        (name, variant_bucket_value(BucketStats(type_name, field_stats)))
+      })
+    VariantStats(state, has_null, has_no_null, bucket) => {
+      let fields : Array[(String, Scalar)] = [
+        ("has_no_null", Scalar::Bool(has_no_null)),
+        ("has_null", Scalar::Bool(has_null)),
+        ("shredding_state", Scalar::String(state)),
+      ]
+      match bucket {
+        Some(inner) =>
+          fields.push(("fully_shredded", variant_bucket_value(inner)))
+        None => ()
+      }
+      fields
+    }
+  }
+}
+
+///|
+/// A shredding bucket as the VALUE of the `fully_shredded` field: a typed bucket is
+/// `{'stats': ..., 'type': ...}`, a struct bucket is one such entry per field.
+fn variant_bucket_value(bucket : ExprStats) -> Scalar {
+  match bucket {
+    StructStats(_, _, entries) =>
+      sorted_stats_struct(expr_stats_fields(StructStats(true, true, entries)))
+    _ => sorted_stats_struct(expr_stats_fields(bucket))
   }
 }
 
 ///|
 fn expr_stats_variant(stats : ExprStats) -> Scalar {
   Variant(sorted_stats_struct(expr_stats_fields(stats)))
+}
+
+///|
+/// Whether a statistics value records at least one NULL, or at least one non-NULL value.
+fn stats_has_null(stats : ExprStats) -> Bool {
+  match stats {
+    ScalarStats(_, _, has_null, _) => has_null
+    ListStats(has_null, _, _) => has_null
+    StructStats(has_null, _, _) => has_null
+    BucketStats(_, inner) => stats_has_null(inner)
+    VariantStats(_, has_null, _, _) => has_null
+    FieldsStats(fields) =>
+      fields.any(fn(field) {
+        let (name, value) = field
+        name == "has_null" &&
+        (match value {
+          Bool(flag) => flag
+          _ => false
+        })
+      })
+  }
+}
+
+///|
+fn stats_has_no_null(stats : ExprStats) -> Bool {
+  match stats {
+    ScalarStats(_, _, _, has_no_null) => has_no_null
+    ListStats(_, has_no_null, _) => has_no_null
+    StructStats(_, has_no_null, _) => has_no_null
+    BucketStats(_, inner) => stats_has_no_null(inner)
+    VariantStats(_, _, has_no_null, _) => has_no_null
+    FieldsStats(fields) =>
+      fields.any(fn(field) {
+        let (name, value) = field
+        name == "has_no_null" &&
+        (match value {
+          Bool(flag) => flag
+          _ => false
+        })
+      })
+  }
+}
+
+///|
+/// The type name a VARIANT's typed bucket reports. DuckDB stores every integer width in the
+/// variant's 64-bit integer bucket (measured: a BIGINT column's bucket is BIGINT, a VARCHAR
+/// column's is VARCHAR).
+fn variant_type_name(type_ : LogicalType) -> String {
+  match type_ {
+    Boolean => "BOOLEAN"
+    TinyInt
+    | UTinyInt
+    | SmallInt
+    | USmallInt
+    | Integer
+    | UInteger
+    | BigInt
+    | UBigInt
+    | HugeInt
+    | UHugeInt
+    | Bignum => "BIGINT"
+    Float | Double => "DOUBLE"
+    Varchar => "VARCHAR"
+    Blob => "BLOB"
+    Decimal(width, scale) =>
+      "DECIMAL(" + width.to_string() + "," + scale.to_string() + ")"
+    Date => "DATE"
+    Time => "TIME"
+    Timestamp => "TIMESTAMP"
+    Interval => "INTERVAL"
+    _ => type_.sql_name()
+  }
 }
 
 ///|
@@ -101,7 +219,8 @@ fn stats_of_scalars(
 
 ///|
 /// Statistics of one relation column. A LIST column reports its own null flags and the element
-/// statistics collected from every non-NULL list's elements (DuckDB's child zonemap).
+/// statistics collected from every non-NULL list's elements; a STRUCT column reports one typed
+/// bucket per field (DuckDB's shredded variant statistics read them back).
 fn stats_of_column(
   column : Column,
   type_ : LogicalType,
@@ -127,6 +246,47 @@ fn stats_of_column(
         }
       }
       ListStats(has_null, has_no_null, stats_of_scalars(elements, element))
+    }
+    Struct(fields) => {
+      let per_field : Array[Array[Scalar]] = Array::makei(fields.length(), fn(
+        _,
+      ) {
+        []
+      })
+      let mut has_null = false
+      let mut has_no_null = false
+      for r = 0; r < column.row_count(); r = r + 1 {
+        match column.value_at(r) {
+          Null => has_null = true
+          Struct(entries) => {
+            has_no_null = true
+            for i = 0; i < fields.length(); i = i + 1 {
+              let value = if i < entries.length() {
+                entries[i].1
+              } else {
+                Scalar::Null
+              }
+              per_field[i].push(value)
+            }
+          }
+          _ =>
+            raise EngineError::Internal(
+              message="a STRUCT column value did not carry its fields",
+            )
+        }
+      }
+      let entries : Array[(String, String, ExprStats)] = []
+      for i = 0; i < fields.length(); i = i + 1 {
+        let field = fields[i]
+        entries.push(
+          (
+            field.name,
+            variant_type_name(field.type_),
+            stats_of_scalars(per_field[i], field.type_),
+          ),
+        )
+      }
+      StructStats(has_null, has_no_null, entries)
     }
     _ => {
       let values : Array[Scalar] = []
@@ -156,7 +316,7 @@ fn bound_expression_is_constant(expr : BoundExpr, width : Int32) -> Bool {
 fn stats_propagation_refused() -> EngineError {
   EngineError::NotSupported(
     feature="scalar function: STATS over a non-constant expression",
-    detail="this engine propagates statistics for a column, a one-element list of an expression, list_extract over a list column, and arithmetic with a constant, from the relation the projection reads; this expression needs DuckDB's zonemap propagation, which is not modelled",
+    detail="this engine propagates statistics for a column, a one-element list of an expression, list_extract over a list column, arithmetic with a constant, and a VARIANT cast's shredded buckets, from the relation the projection reads; this expression needs DuckDB's zonemap propagation, which is not modelled",
   )
 }
 
@@ -202,7 +362,74 @@ fn stats_after_arithmetic(
           }
         _ => ScalarStats(None, None, has_null, has_no_null)
       }
-    ListStats(_, _, _) => raise stats_propagation_refused()
+    _ => raise stats_propagation_refused()
+  }
+}
+
+///|
+/// The typed shredding bucket a cast to VARIANT produces: a primitive keeps its statistics under
+/// its variant bucket type, a STRUCT keeps one bucket per field, and a LIST keeps its element
+/// bucket (which is what an element extract reads back). VARCHAR uses its pinned string
+/// statistics (has_unicode and the two string lengths), computed from the relation's values.
+fn variant_bucket_of(
+  rel : Relation,
+  expr : BoundExpr,
+  stats : ExprStats,
+) -> ExprStats raise EngineError {
+  let type_ = expr.bound_type()
+  match stats {
+    ScalarStats(_, _, _, _) =>
+      if type_ == Varchar {
+        let column = eval_bound(rel, expr)
+        let strings : Array[String] = []
+        let mut has_null = false
+        for i = 0; i < column.row_count(); i = i + 1 {
+          match column.value_at(i) {
+            Null => has_null = true
+            String(text) => strings.push(text)
+            _ =>
+              raise EngineError::Internal(
+                message="a VARCHAR statistics bucket read a non-string value",
+              )
+          }
+        }
+        BucketStats(
+          "VARCHAR",
+          FieldsStats(string_stats_fields(strings, has_null)),
+        )
+      } else {
+        BucketStats(variant_type_name(type_), stats)
+      }
+    StructStats(_, _, _) => stats
+    ListStats(_, _, _) => {
+      let element = match type_ {
+        List(inner) => inner
+        _ => type_
+      }
+      BucketStats(variant_type_name(element), stats)
+    }
+    _ => BucketStats(variant_type_name(type_), stats)
+  }
+}
+
+///|
+/// The statistics of `inner::VARIANT` (or `TRY_CAST(inner AS VARIANT)`). A MAP cast is
+/// INCONSISTENT: it has no single typed bucket (measured). A TRY_CAST can always introduce a
+/// NULL at the top level even over a non-NULLable source (measured: has_null true, the typed
+/// bucket's has_null false).
+fn variant_stats_of_cast(
+  rel : Relation,
+  inner : BoundExpr,
+  try_cast : Bool,
+) -> ExprStats raise EngineError {
+  match inner.bound_type() {
+    Map(_, _) => VariantStats("INCONSISTENT", true, true, None)
+    _ => {
+      let stats = stats_of_bound_propagation(rel, inner)
+      let bucket = variant_bucket_of(rel, inner, stats)
+      let has_null = if try_cast { true } else { stats_has_null(stats) }
+      VariantStats("SHREDDED", has_null, stats_has_no_null(stats), Some(bucket))
+    }
   }
 }
 
@@ -230,6 +457,35 @@ fn stats_of_bound_propagation(
           }
         _ => raise stats_propagation_refused()
       }
+    // A cast to VARIANT is the planner's shredding step: the typed bucket carries the source
+    // expression's statistics, which the field/element extracts below read back.
+    BCast(inner, Variant) => variant_stats_of_cast(rel, inner, false)
+    BTryCast(inner, Variant) => variant_stats_of_cast(rel, inner, true)
+    // `(v::VARIANT).field` reads that field's typed bucket out of the shredded STRUCT.
+    BVariantField(base, name, _) =>
+      match stats_of_bound_propagation(rel, base) {
+        VariantStats(_, _, _, Some(StructStats(_, _, entries))) => {
+          let mut found : ExprStats? = None
+          for entry in entries {
+            let (field_name, type_name, field_stats) = entry
+            if field_name == name {
+              found = Some(
+                VariantStats(
+                  "SHREDDED",
+                  stats_has_null(field_stats),
+                  stats_has_no_null(field_stats),
+                  Some(BucketStats(type_name, field_stats)),
+                ),
+              )
+            }
+          }
+          match found {
+            Some(stats) => stats
+            None => raise stats_propagation_refused()
+          }
+        }
+        _ => raise stats_propagation_refused()
+      }
     BCall(name, args, _) =>
       if (name == "array_extract" || name == "list_extract") &&
         args.length() == 2 {
@@ -240,6 +496,29 @@ fn stats_of_bound_propagation(
           // min 3, max 4, has_null true).
           ListStats(_, _, ScalarStats(low, high, _, _)) =>
             ScalarStats(low, high, true, false)
+          // The same extract over a VARIANT list reads the element bucket and propagates a null
+          // at the top level (measured: has_null true, bucket has_null false, min/max 0/149).
+          VariantStats(
+            _,
+            _,
+            _,
+            Some(BucketStats(element_name, ListStats(_, _, child))),
+          ) =>
+            match child {
+              ScalarStats(low, high, child_has_null, child_has_no_null) =>
+                VariantStats(
+                  "SHREDDED",
+                  true,
+                  child_has_no_null,
+                  Some(
+                    BucketStats(
+                      element_name,
+                      ScalarStats(low, high, child_has_null, child_has_no_null),
+                    ),
+                  ),
+                )
+              _ => raise stats_propagation_refused()
+            }
           _ => raise stats_propagation_refused()
         }
       } else {
@@ -284,5 +563,14 @@ pub fn stats_of_bound_expression(
     let column = eval_bound(rel, expr)
     return stats_of_constant(column.value_at(0), expr.bound_type())
   }
-  expr_stats_variant(stats_of_bound_propagation(rel, expr))
+  match stats_of_bound_propagation(rel, expr) {
+    // A STRUCT column's own statistics have a different shape in DuckDB; only its SHREDDED
+    // variant form is implemented (through a VARIANT cast).
+    StructStats(_, _, _) =>
+      raise EngineError::NotSupported(
+        feature="scalar function: STATS over a STRUCT",
+        detail="this engine reports a STRUCT column's statistics through its VARIANT shredding buckets (STATS(s::VARIANT)); the bare STRUCT statistics shape is not pinned",
+      )
+    stats => expr_stats_variant(stats)
+  }
 }

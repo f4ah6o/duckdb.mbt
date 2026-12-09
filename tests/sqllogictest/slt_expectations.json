@@ -366,6 +366,6 @@
     {"name": "unnest_having_qualify.test", "pass": 2, "mismatch": 0, "unsupported": 0, "skip": 4},
     {"name": "unnest_table_function.test", "pass": 25, "mismatch": 0, "unsupported": 1, "skip": 5},
     {"name": "unnest_types.test", "pass": 70, "mismatch": 0, "unsupported": 0, "skip": 0},
-    {"name": "variant_cast_stats.test", "pass": 10, "mismatch": 0, "unsupported": 9, "skip": 0}
+    {"name": "variant_cast_stats.test", "pass": 19, "mismatch": 0, "unsupported": 0, "skip": 0}
   ]
 }
