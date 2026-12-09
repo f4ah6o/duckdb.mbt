@@ -89,6 +89,13 @@ pub(all) struct Parser {
   /// same way and at the same time as `enum_types`: a cast to an alias is its base type's cast,
   /// so the parser substitutes the base type and no alias type reaches the binder or executor.
   alias_types : Array[AliasType]
+  /// The grouping sets the GROUP BY clause just parsed, for `parse_select` to expand.
+  ///
+  /// `GROUP BY CUBE/ROLLUP/GROUPING SETS` is not a new query shape: DuckDB answers it as the
+  /// UNION ALL of one aggregate per grouping set, and so does this engine, so the parser rewrites
+  /// it into that union before the statement leaves. The clause is parsed by a nested call for a
+  /// subquery, so `parse_select` saves and restores this slot.
+  mut grouping_sets : Array[Array[Int32]]?
 }
 
 ///|
@@ -118,6 +125,7 @@ fn Parser::new(
     window_refs: 0,
     enum_types,
     alias_types,
+    grouping_sets: None,
   }
 }
 
@@ -1076,7 +1084,14 @@ fn parse_from_first_select(p : Parser) -> SelectStmt {
 
 ///|
 fn parse_select(p : Parser) -> SelectStmt {
+  // A GROUP BY grouping-set spelling is expanded once the whole statement is parsed, because the
+  // expansion needs the select list and the ORDER BY. A subquery parses through this same
+  // function, so the slot is saved and restored around the body.
+  let saved_grouping_sets = p.grouping_sets
+  p.grouping_sets = None
   let body = parse_select_term(p)
+  let body_grouping_sets = p.grouping_sets
+  p.grouping_sets = None
   // Set operations bind left to right and the combined result takes the ORDER BY and LIMIT that
   // follow the last term, so the body parsed above carries neither.
   //
@@ -1095,6 +1110,15 @@ fn parse_select(p : Parser) -> SelectStmt {
   while !p.failed() && p.at_keyword("intersect") {
     let kind = parse_intersect_kind(p)
     let right = parse_select_term(p)
+    if p.grouping_sets is Some(_) {
+      p.fail(
+        EngineError::NotSupported(
+          feature="GROUP BY CUBE/ROLLUP/GROUPING SETS inside a set operation",
+          detail="the grouping sets are expanded into a union of their own, which cannot nest inside another set operation here",
+        ),
+      )
+      p.grouping_sets = None
+    }
     set_ops.push({ kind, query: right, })
   }
   // The UNION / EXCEPT level. Each right operand is an INTERSECT chain of its own, which is how
@@ -1120,8 +1144,18 @@ fn parse_select(p : Parser) -> SelectStmt {
       break
     }
     let right = parse_intersect_chain(p)
+    if p.grouping_sets is Some(_) {
+      p.fail(
+        EngineError::NotSupported(
+          feature="GROUP BY CUBE/ROLLUP/GROUPING SETS inside a set operation",
+          detail="the grouping sets are expanded into a union of their own, which cannot nest inside another set operation here",
+        ),
+      )
+      p.grouping_sets = None
+    }
     set_ops.push({ kind, query: right, })
   }
+  p.grouping_sets = None
   let (order_by, order_by_all) = if p.eat_keyword("order") {
     p.expect_keyword("by")
     parse_select_order_by(p)
@@ -1149,7 +1183,7 @@ fn parse_select(p : Parser) -> SelectStmt {
     None
   }
   let offset = if p.eat_keyword("offset") { Some(parse_expr(p)) } else { None }
-  {
+  let stmt : SelectStmt = {
     distinct: body.distinct,
     items: body.items,
     from: body.from,
@@ -1164,6 +1198,22 @@ fn parse_select(p : Parser) -> SelectStmt {
     limit_percent,
     offset,
     set_ops,
+  }
+  p.grouping_sets = saved_grouping_sets
+  match body_grouping_sets {
+    None => stmt
+    Some(sets) =>
+      if stmt.set_ops.length() > 0 {
+        p.fail(
+          EngineError::NotSupported(
+            feature="GROUP BY CUBE/ROLLUP/GROUPING SETS combined with a set operation",
+            detail="the grouping sets are expanded into a union of their own, which cannot be the operand of another set operation here",
+          ),
+        )
+        stmt
+      } else {
+        expand_grouping_sets(p, stmt, sets)
+      }
   }
 }
 
@@ -1347,7 +1397,514 @@ fn parse_group_by(p : Parser) -> (Array[Expr], Bool) {
     ignore(p.bump())
     return ([], true)
   }
+  // DuckDB's grouping-set spellings. `parse_select` rewrites each into the UNION ALL of one
+  // aggregate per grouping set -- which is how DuckDB answers them -- so this records the sets
+  // as indices into the key list and leaves the normal GROUP BY path to carry the union.
+  if p.at_keyword("cube") || p.at_keyword("rollup") {
+    let cube = p.at_keyword("cube")
+    ignore(p.bump())
+    p.expect_kind(LParen, "(")
+    let keys = parse_expr_list(p)
+    p.expect_kind(RParen, ")")
+    p.grouping_sets = Some(grouping_sets_of_cube(keys.length(), cube))
+    return (keys, false)
+  }
+  if p.at_keyword("grouping") &&
+    (match p.peek_at(1).kind {
+      Ident(word) => word.to_lower() == "sets"
+      _ => false
+    }) {
+    ignore(p.bump())
+    ignore(p.bump())
+    let (keys, sets) = parse_grouping_sets_list(p)
+    p.grouping_sets = Some(sets)
+    return (keys, false)
+  }
   (parse_expr_list(p), false)
+}
+
+///|
+/// The grouping sets of `CUBE`/`ROLLUP` over `count` keys, as index lists.
+///
+/// `CUBE(a, b)` is every subset of the keys and `ROLLUP(a, b)` the prefixes `(a, b), (a), ()`,
+/// measured on 2.0.1. The subsets are emitted from the full key list downwards; no row order is
+/// promised, so a query that needs one still writes ORDER BY.
+fn grouping_sets_of_cube(count : Int32, cube : Bool) -> Array[Array[Int32]] {
+  let sets : Array[Array[Int32]] = []
+  if cube {
+    let total = 1 << count
+    for mask = total - 1; mask >= 0; mask = mask - 1 {
+      let set : Array[Int32] = []
+      for index = 0; index < count; index = index + 1 {
+        if (mask & (1 << index)) != 0 {
+          set.push(index)
+        }
+      }
+      sets.push(set)
+    }
+  } else {
+    for size = count; size >= 0; size = size - 1 {
+      let set : Array[Int32] = []
+      for index = 0; index < size; index = index + 1 {
+        set.push(index)
+      }
+      sets.push(set)
+    }
+  }
+  sets
+}
+
+///|
+/// `GROUPING SETS ((<expr>, ...), ...)`: the deduplicated key list and each set as indices.
+///
+/// A set may be written as `(a, b)` or as a bare expression (DuckDB accepts both), and `()` is
+/// the empty set. The keys are deduplicated by expression identity, so a query that names `a` in
+/// two sets groups by it once.
+fn parse_grouping_sets_list(p : Parser) -> (Array[Expr], Array[Array[Int32]]) {
+  let keys : Array[Expr] = []
+  let sets : Array[Array[Int32]] = []
+  p.expect_kind(LParen, "(")
+  while !p.failed() && !p.at_kind(RParen) {
+    let elements : Array[Expr] = []
+    if p.at_kind(LParen) {
+      ignore(p.bump())
+      if !p.at_kind(RParen) {
+        elements.push(grouping_set_element(p))
+        while p.eat_kind(Comma) {
+          elements.push(grouping_set_element(p))
+        }
+      }
+      p.expect_kind(RParen, ")")
+    } else {
+      elements.push(grouping_set_element(p))
+    }
+    let indices : Array[Int32] = []
+    for element in elements {
+      let element_name = match element {
+        Column(name~, qualifier=None) => name
+        _ => ""
+      }
+      match grouping_key_index(keys, element_name) {
+        Some(index) => indices.push(index)
+        None => {
+          keys.push(element)
+          indices.push(keys.length() - 1)
+        }
+      }
+    }
+    sets.push(indices)
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  (keys, sets)
+}
+
+///|
+/// One element of a `GROUPING SETS` list: a plain column.
+///
+/// The keys of this spelling are deduplicated by column NAME, which is what makes `(a)` and
+/// `(a, b)` one key. An expression key cannot be deduplicated that way without an expression
+/// compare this engine does not have, so it is refused by name instead of being grouped under a
+/// guess.
+fn grouping_set_element(p : Parser) -> Expr {
+  let expr = parse_expr(p)
+  match expr {
+    Column(qualifier=None, ..) => ()
+    _ =>
+      p.fail(
+        EngineError::NotSupported(
+          feature="GROUPING SETS over an expression",
+          detail="the keys of GROUPING SETS are matched by column name so a column written in two sets is grouped once; an expression key has no such identity here",
+        ),
+      )
+  }
+  expr
+}
+
+///|
+/// The index of `expr` in `keys`, by expression identity.
+fn grouping_key_index(keys : Array[Expr], name : String) -> Int32? {
+  let target = name.to_lower()
+  for index = 0; index < keys.length(); index = index + 1 {
+    match keys[index] {
+      Column(name=key_name, qualifier=None) =>
+        if key_name.to_lower() == target {
+          return Some(index)
+        }
+      _ => ()
+    }
+  }
+  None
+}
+
+///|
+/// Expand `GROUP BY CUBE/ROLLUP/GROUPING SETS` into the UNION ALL of one aggregate per grouping
+/// set, which is how DuckDB answers the spelling (measured on 2.0.1: `GROUP BY CUBE(g)` over
+/// `g IN (1, 3)` answers the per-group rows and then the grand total, with `GROUPING(g)` 0 and 1).
+///
+/// The expansion is narrow on purpose and refuses what it cannot answer:
+/// - every select item must be an expression (`*` is expanded after parsing, so it cannot be
+///   rewritten per set);
+/// - `GROUPING(<key>)` is replaced only where it is the WHOLE item, HAVING or ORDER BY key -- a
+///   nested one reaches the binder as the unimplemented `grouping` call, which is a named
+///   refusal rather than a guessed value;
+/// - an ORDER BY key must be `GROUPING(<key>)` or an output column name.
+///
+/// Each branch projects the visible items plus one hidden `__grouping_<i>` bit per key, and the
+/// outer query projects the visible items back, so the union's extra columns never reach the
+/// caller while the ORDER BY can still sort by them.
+fn expand_grouping_sets(
+  p : Parser,
+  stmt : SelectStmt,
+  sets : Array[Array[Int32]],
+) -> SelectStmt {
+  let key_names : Array[String] = []
+  for key in stmt.group_by {
+    match key {
+      Column(name~, qualifier=None) => key_names.push(name)
+      _ =>
+        p.fail(
+          EngineError::NotSupported(
+            feature="GROUP BY CUBE/ROLLUP/GROUPING SETS over an expression",
+            detail="the grouping keys are matched to GROUPING() by column name, so an expression key is refused rather than matched under a guess",
+          ),
+        )
+    }
+  }
+  // `p.fail` records the error without raising, so the expansion stops here rather than
+  // indexing a key list the refusal just left short.
+  if p.failed() {
+    return stmt
+  }
+  // The visible output names the outer projection must reproduce.
+  let item_exprs : Array[Expr] = []
+  let item_names : Array[String] = []
+  for index = 0; index < stmt.items.length(); index = index + 1 {
+    match stmt.items[index] {
+      Item(expr~, as_name~) => {
+        item_exprs.push(expr)
+        item_names.push(
+          match as_name {
+            Some(written_alias) => written_alias
+            None =>
+              match expr {
+                Column(name~, qualifier=None) => name
+                // The engine names an unnamed expression by its position, and the outer
+                // projection has to keep that name.
+                _ => "column" + (index + 1).to_string()
+              }
+          },
+        )
+      }
+      _ =>
+        p.fail(
+          EngineError::NotSupported(
+            feature="GROUP BY CUBE/ROLLUP/GROUPING SETS with a star item",
+            detail="a star item is expanded after parsing, so it cannot be rewritten per grouping set here",
+          ),
+        )
+    }
+  }
+  if p.failed() {
+    return stmt
+  }
+  let branches : Array[SelectStmt] = []
+  for set in sets {
+    let present : Array[Bool] = Array::make(key_names.length(), false)
+    for index in set {
+      if index.to_int() < present.length() {
+        present[index.to_int()] = true
+      }
+    }
+    let items : Array[SelectItem] = []
+    for item in stmt.items {
+      match item {
+        Item(expr~, as_name~) =>
+          items.push(
+            Item(
+              expr=grouping_branch_item_expr(p, expr, key_names, present),
+              as_name~,
+            ),
+          )
+        _ => ()
+      }
+    }
+    for index = 0; index < key_names.length(); index = index + 1 {
+      items.push(
+        Item(
+          expr=Literal(
+            value=Scalar::Int(if present[index] { 0L } else { 1L }),
+            logical_type=Integer,
+          ),
+          as_name=Some("__grouping_" + index.to_string()),
+        ),
+      )
+    }
+    let group_by : Array[Expr] = []
+    for index in set {
+      group_by.push(stmt.group_by[index.to_int()])
+    }
+    branches.push({
+      distinct: stmt.distinct,
+      items,
+      from: stmt.from,
+      where_: stmt.where_,
+      having: match stmt.having {
+        Some(predicate) =>
+          Some(grouping_replaced_expr(p, predicate, key_names, present))
+        None => None
+      },
+      qualify: stmt.qualify,
+      order_by: [],
+      order_by_all: None,
+      group_by,
+      group_by_all: false,
+      limit: None,
+      limit_percent: false,
+      offset: None,
+      set_ops: [],
+    })
+  }
+  let first = branches[0]
+  let inner_set_ops : Array[SetOp] = []
+  for index = 1; index < branches.length(); index = index + 1 {
+    inner_set_ops.push({ kind: SetOpKind::UnionAll, query: branches[index], })
+  }
+  let inner : SelectStmt = {
+    distinct: first.distinct,
+    items: first.items,
+    from: first.from,
+    where_: first.where_,
+    having: first.having,
+    qualify: first.qualify,
+    order_by: [],
+    order_by_all: None,
+    group_by: first.group_by,
+    group_by_all: false,
+    limit: None,
+    limit_percent: false,
+    offset: None,
+    set_ops: inner_set_ops,
+  }
+  let derived_columns : Array[String] = []
+  for index = 0; index < item_names.length(); index = index + 1 {
+    derived_columns.push("__c" + index.to_string())
+  }
+  for index = 0; index < key_names.length(); index = index + 1 {
+    derived_columns.push("__grouping_" + index.to_string())
+  }
+  let outer_items : Array[SelectItem] = []
+  for index = 0; index < item_names.length(); index = index + 1 {
+    outer_items.push(
+      Item(
+        expr=Column(name="__c" + index.to_string(), qualifier=None),
+        as_name=Some(item_names[index]),
+      ),
+    )
+  }
+  if stmt.order_by_all is Some(_) {
+    p.fail(
+      EngineError::NotSupported(
+        feature="GROUP BY CUBE/ROLLUP/GROUPING SETS with ORDER BY ALL",
+        detail="ORDER BY ALL is expanded after parsing, so it cannot be rewritten per grouping set here",
+      ),
+    )
+  }
+  let order_by : Array[OrderKey] = []
+  for key in stmt.order_by {
+    order_by.push({
+      expr: grouping_order_key(p, key.expr, item_names, key_names),
+      descending: key.descending,
+      nulls_first: key.nulls_first,
+    })
+  }
+  let result : SelectStmt = {
+    distinct: false,
+    items: outer_items,
+    from: Some(
+      SubqueryRef(query=inner, as_name=None, column_names=derived_columns),
+    ),
+    where_: None,
+    having: None,
+    qualify: None,
+    order_by,
+    order_by_all: None,
+    group_by: [],
+    group_by_all: false,
+    limit: stmt.limit,
+    limit_percent: stmt.limit_percent,
+    offset: stmt.offset,
+    set_ops: [],
+  }
+  result
+}
+
+///|
+/// One branch's version of a select item: a key column the branch does not group by reads NULL,
+/// which is what DuckDB answers for `GROUP BY CUBE(g)`'s grand-total row, and `GROUPING(<key>)`
+/// becomes that branch's constant.
+fn grouping_branch_item_expr(
+  p : Parser,
+  expr : Expr,
+  key_names : Array[String],
+  present : Array[Bool],
+) -> Expr {
+  match expr {
+    Column(name~, qualifier=None) =>
+      match grouping_key_name_index(key_names, name) {
+        Some(index) =>
+          if present[index] {
+            expr
+          } else {
+            Literal(value=Scalar::Null, logical_type=Null)
+          }
+        None => expr
+      }
+    _ => grouping_replaced_expr(p, expr, key_names, present)
+  }
+}
+
+///|
+/// Replace a top-level `GROUPING(<key>)` with the constant that grouping set answers.
+fn grouping_replaced_expr(
+  p : Parser,
+  expr : Expr,
+  key_names : Array[String],
+  present : Array[Bool],
+) -> Expr {
+  match expr {
+    Call(name~, args~, named~) =>
+      if named.length() == 0 &&
+        args.length() == 1 &&
+        name.to_lower() == "grouping" {
+        match args[0] {
+          Column(name=key_name, qualifier=None) =>
+            match grouping_key_name_index(key_names, key_name) {
+              Some(index) =>
+                Literal(
+                  value=Scalar::Int(if present[index] { 0L } else { 1L }),
+                  logical_type=Integer,
+                )
+              None => {
+                p.fail(
+                  EngineError::Binder(
+                    message="GROUPING argument must be a column of the GROUP BY clause",
+                  ),
+                )
+                expr
+              }
+            }
+          _ => {
+            p.fail(
+              EngineError::NotSupported(
+                feature="GROUPING over an expression",
+                detail="GROUPING is matched to a grouping key by column name",
+              ),
+            )
+            expr
+          }
+        }
+      } else {
+        expr
+      }
+    _ => expr
+  }
+}
+
+///|
+/// An ORDER BY key of a grouping-set query: `GROUPING(<key>)` becomes the hidden bit column, and
+/// a column name stays a reference to that output column.
+fn grouping_order_key(
+  p : Parser,
+  expr : Expr,
+  item_names : Array[String],
+  key_names : Array[String],
+) -> Expr {
+  match expr {
+    Call(name~, args~, named~) =>
+      if named.length() == 0 &&
+        args.length() == 1 &&
+        name.to_lower() == "grouping" {
+        match args[0] {
+          Column(name=key_name, qualifier=None) =>
+            match grouping_key_name_index(key_names, key_name) {
+              Some(index) =>
+                Column(name="__grouping_" + index.to_string(), qualifier=None)
+              None => {
+                p.fail(
+                  EngineError::Binder(
+                    message="GROUPING argument must be a column of the GROUP BY clause",
+                  ),
+                )
+                expr
+              }
+            }
+          _ => {
+            p.fail(
+              EngineError::NotSupported(
+                feature="GROUPING over an expression",
+                detail="GROUPING is matched to a grouping key by column name",
+              ),
+            )
+            expr
+          }
+        }
+      } else {
+        grouping_output_key(p, expr, item_names)
+      }
+    _ => grouping_output_key(p, expr, item_names)
+  }
+}
+
+///|
+/// An ORDER BY key that must name an output column of the grouping-set query.
+fn grouping_output_key(
+  p : Parser,
+  expr : Expr,
+  item_names : Array[String],
+) -> Expr {
+  match expr {
+    Column(name~, qualifier=None) => {
+      for index = 0; index < item_names.length(); index = index + 1 {
+        if item_names[index] == name {
+          // The sort runs BELOW the outer projection when a key needs a column the query does
+          // not project (the hidden bit), and below the projection the scope is the derived
+          // table's own column names.
+          return Column(name="__c" + index.to_string(), qualifier=None)
+        }
+      }
+      p.fail(
+        EngineError::NotSupported(
+          feature="GROUP BY CUBE/ROLLUP/GROUPING SETS with an ORDER BY key that is not an output column",
+          detail="the grouping sets are answered as a union of per-set aggregates, whose ORDER BY runs over the union's output, so a key the query does not project cannot be ordered by here",
+        ),
+      )
+      expr
+    }
+    _ => {
+      p.fail(
+        EngineError::NotSupported(
+          feature="GROUP BY CUBE/ROLLUP/GROUPING SETS with an ORDER BY expression",
+          detail="the grouping sets are answered as a union of per-set aggregates, whose ORDER BY runs over the union's output, so only a column name or GROUPING() can order it here",
+        ),
+      )
+      expr
+    }
+  }
+}
+
+///|
+/// The index of a grouping key column in `key_names`, matched case-insensitively.
+fn grouping_key_name_index(key_names : Array[String], name : String) -> Int32? {
+  let target = name.to_lower()
+  for index = 0; index < key_names.length(); index = index + 1 {
+    if key_names[index].to_lower() == target {
+      return Some(index)
+    }
+  }
+  None
 }
 
 ///|

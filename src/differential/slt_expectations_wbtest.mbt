@@ -109,7 +109,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("list_zip.test", 99, 0, 0, 4),
     ("lttb.test", 36, 0, 0, 10),
     ("mix_aggregate_and_non_aggregate.test", 3, 0, 0, 2),
-    ("mode_rewrite.test", 41, 0, 5, 4),
+    ("mode_rewrite.test", 43, 0, 3, 4),
     ("mode_rewrite_memory.test", 3, 0, 1, 2),
     ("negative_offset.test", 6, 0, 0, 10),
     ("nested_comparison_validity.test", 18, 0, 0, 0),

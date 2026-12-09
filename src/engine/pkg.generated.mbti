@@ -697,6 +697,7 @@ pub(all) struct Parser {
   mut window_refs : Int32
   enum_types : Array[EnumType]
   alias_types : Array[AliasType]
+  mut grouping_sets : Array[Array[Int32]]?
 }
 
 pub(all) enum PhysicalPlan {

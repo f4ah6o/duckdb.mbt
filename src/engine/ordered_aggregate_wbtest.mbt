@@ -534,3 +534,63 @@ test "quantile is quantile_disc over a folded constant percentile" {
     content="ERROR[binder] The \"quantile\" argument in function \"quantile_disc\" must be a constant expression",
   )
 }
+
+///|
+/// `GROUP BY CUBE/ROLLUP/GROUPING SETS` is answered as the UNION ALL of one aggregate per
+/// grouping set, which is how DuckDB answers it (measured on 2.0.1: `GROUP BY CUBE(g)` over
+/// `g IN (1, 3)` answers the two group rows and then the grand total, with `GROUPING(g)` 0 and 1).
+/// A key a branch does not group by reads NULL, and the hidden per-key bit columns are projected
+/// away by the outer query.
+test "GROUP BY CUBE, ROLLUP and GROUPING SETS answer per-set aggregates" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select g, count(*), grouping(g) from (values (1),(2),(2)) t(g) group by cube(g) order by grouping(g), g",
+      ),
+    ),
+    content="1|1|0 ; 2|2|0 ; NULL|3|1",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select g, count(*), grouping(g) from (values (1),(2)) t(g) group by rollup(g) order by grouping(g), g",
+      ),
+    ),
+    content="1|1|0 ; 2|1|0 ; NULL|2|1",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select g, count(*), grouping(g) from (values (1),(2)) t(g) group by grouping sets ((g), ()) order by grouping(g), g",
+      ),
+    ),
+    content="1|1|0 ; 2|1|0 ; NULL|2|1",
+  )
+  // A two-key CUBE: four grouping sets, and one bit column per key.
+  inspect(
+    text_of(
+      run(
+        db, "select g, h, count(*), grouping(g), grouping(h) from (values (1,1),(2,2)) t(g,h) group by cube(g, h) order by grouping(g), grouping(h), g, h",
+      ),
+    ),
+    content="1|1|1|0|0 ; 2|2|1|0|0 ; 1|NULL|1|0|1 ; 2|NULL|1|0|1 ; NULL|1|1|1|0 ; NULL|2|1|1|0 ; NULL|NULL|2|1|1",
+  )
+  // The corpus's own step: mode over CUBE(g) with an ORDER BY on GROUPING(g).
+  inspect(
+    text_of(
+      run(
+        db, "create table mode_rewrite as select * from (values (1, 'a'), (1, 'a'), (3, 'q'), (3, 'q'), (5, 'z')) t(g, v)",
+      ),
+    ),
+    content="",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select g, mode(v), grouping(g) from mode_rewrite where g in (1, 3) group by cube(g) order by grouping(g), g",
+      ),
+    ),
+    content="1|a|0 ; 3|q|0 ; NULL|a|1",
+  )
+}

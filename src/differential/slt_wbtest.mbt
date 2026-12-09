@@ -1298,6 +1298,15 @@ test "sqllogictest: ingested files are classified" {
   // accumulation is one implementation. This unlocked test_lambda_with_struct_aliases.test's step.
   // pass 9439 -> 9440, unsupported 50 -> 49, judged 9489, skip 2102, mismatch 0.
 
+  // GROUPING SETS. `GROUP BY CUBE/ROLLUP/GROUPING SETS` is rewritten by the parser into the
+  // UNION ALL of one aggregate per grouping set (DuckDB's own answer): each branch projects the
+  // items with `GROUPING(<key>)` replaced by that set's constant and a hidden per-key bit column,
+  // a key the branch does not group by reads NULL, and the outer query over the union projects
+  // the visible items back and orders by the bits. Refused by name: an expression key, a star
+  // item, a nested GROUPING, an ORDER BY key that is not an output column or GROUPING(), and a
+  // combination with a set operation. Both mode_rewrite.test's CUBE steps pass.
+  // pass 9440 -> 9442, unsupported 49 -> 47, judged 9489, skip 2102, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {
