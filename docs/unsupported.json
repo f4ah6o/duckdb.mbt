@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 9429,
-    "pass": 9282,
+    "pass": 9295,
     "mismatch": 0,
-    "unsupported": 147,
+    "unsupported": 134,
     "skip": 2162
   },
   "rootCauses": [
@@ -277,68 +277,6 @@
         {
           "file": "unnest_table_function.test",
           "sql": "SELECT k, a, b,  list_sort(ARRAY(   SELECT DISTINCT ax    FROM UNNEST(a) ta(ax)    WHERE ax = any(b)    ORDER BY ALL  )) ab_intersect  FROM tbl  ORDER BY k;"
-        }
-      ]
-    },
-    {
-      "feature": "cross join row count",
-      "casesUnlocked": 13,
-      "files": [
-        "test_kurtosis.test",
-        "test_skewness.test"
-      ],
-      "cases": [
-        {
-          "file": "test_kurtosis.test",
-          "sql": "SELECT count(*) FILTER (ku IS NOT NULL), count(*) FILTER (kp IS NOT NULL) FROM (     SELECT n, kurtosis(x) AS ku, kurtosis_pop(x) AS kp     FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n )"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "SELECT count(*) FILTER (ku IS NOT NULL), count(*) FILTER (kp IS NOT NULL) FROM (     SELECT n, kurtosis(x) AS ku, kurtosis_pop(x) AS kp     FROM (SELECT 123456.78::DECIMAL(10,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n )"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "SELECT count(*) FILTER (ku IS NOT NULL), count(*) FILTER (kp IS NOT NULL) FROM (     SELECT n, kurtosis(x) AS ku, kurtosis_pop(x) AS kp     FROM (SELECT 123456.78::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n )"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "SELECT count(*) FILTER (ku IS NOT NULL), count(*) FILTER (kp IS NOT NULL) FROM (     SELECT n, kurtosis(x) AS ku, kurtosis_pop(x) AS kp     FROM (SELECT -123456.78::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n )"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "SELECT count(*) FILTER (ku IS NOT NULL), count(*) FILTER (kp IS NOT NULL) FROM (     SELECT n, kurtosis(x) AS ku, kurtosis_pop(x) AS kp     FROM (SELECT 1e-6::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n )"
-        },
-        {
-          "file": "test_kurtosis.test",
-          "sql": "SELECT count(*) FILTER (ku IS NOT NULL), count(*) FILTER (kp IS NOT NULL) FROM (     SELECT n, kurtosis(x) AS ku, kurtosis_pop(x) AS kp     FROM (SELECT 1e12::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n )"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "SELECT count(*) FROM (     SELECT n, skewness(x) AS sk     FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n ) WHERE sk IS NOT NULL"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "SELECT count(*) FROM (     SELECT n, skewness(x) AS sk     FROM (SELECT 123456.78::DECIMAL(10,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n ) WHERE sk IS NOT NULL"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "SELECT count(*) FROM (     SELECT n, skewness(x) AS sk     FROM (SELECT 123456.78::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n ) WHERE sk IS NOT NULL"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "SELECT count(*) FROM (     SELECT n, skewness(x) AS sk     FROM (SELECT -123456.78::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n ) WHERE sk IS NOT NULL"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "SELECT count(*) FROM (     SELECT n, skewness(x) AS sk     FROM (SELECT 1e-6::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n ) WHERE sk IS NOT NULL"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "SELECT count(*) FROM (     SELECT n, skewness(x) AS sk     FROM (SELECT 1e12::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n ) WHERE sk IS NOT NULL"
-        },
-        {
-          "file": "test_skewness.test",
-          "sql": "SELECT n, skewness(x) FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n) GROUP BY n HAVING n IN (3, 18, 19, 20, 100, 1000) ORDER BY n"
         }
       ]
     },

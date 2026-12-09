@@ -71,7 +71,7 @@ pub fn Relation::empty() -> Relation {
 }
 
 ///|
-+/// The most rows a comma-separated FROM may produce.
+/// The most rows a comma-separated FROM may produce.
 ///
 /// `FROM a, b` is a CROSS JOIN, so its row count is the PRODUCT of its items'. This engine has no
 /// streaming nested loop: both routes materialise the product. The bound is therefore a named

@@ -1169,6 +1169,13 @@ test "sqllogictest: ingested files are classified" {
   // has_null true over [3, 4]); a constant expression uses the same stats_of_constant rule.
   // pass 9268 -> 9282, unsupported 161 -> 147, judged 9429, skip 2162, mismatch 0.
 
+  // CROSS JOIN BOUND. The corpus's constant-input kurtosis/skewness loops build 1000 x 1001 rows
+  // above the 1,000,000-row comma-FROM bound; the product is two typed INT64 columns, and the
+  // measured cost of raising the bound to 1,100,000 is +100% js wall time on the conformance run
+  // (9s -> 18s, ~556MB peak) while wasm-gc stays at 8.4s / ~524MB. A product above the new bound
+  // is still refused by name. pass 9282 -> 9295, unsupported 147 -> 134, judged 9429, skip 2162,
+  // mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {
