@@ -1339,7 +1339,7 @@
       "upstream": "test/sql/aggregate/aggregates/test_count_all_types.test",
       "sha256": "41bc7ab2c3f1e392f1499ee8f12e9395df48ca576ca365101d8428d65b39e674",
       "steps": 16,
-      "queries": 14
+      "queries": 2
     },
     {
       "name": "test_count_star.test",
@@ -1717,7 +1717,7 @@
       "upstream": "test/sql/function/string/test_jaro_winkler.test",
       "sha256": "c7bf4e372860d7488c75e670a3059fbe2949ea0ca8a604d179c56f439f2869ca",
       "steps": 43,
-      "queries": 41
+      "queries": 39
     },
     {
       "name": "test_kahan_avg.test",

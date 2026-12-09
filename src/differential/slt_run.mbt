@@ -234,17 +234,65 @@ fn slt_numeric_cell_matches(actual : @engine.Scalar, expected : String) -> Bool 
   }
   let parsed : Double? = Some(@str.parse_double(expected)) catch { _ => None }
   match (actual, parsed) {
-    (@engine.Scalar::Double(value), Some(number)) => value == number
+    // DuckDB's own runner does not compare these cells exactly: CompareValues casts both the
+    // result text and the expected text to the column's type and calls Value::ValuesAreEqual,
+    // whose FLOAT/DOUBLE arm is ApproxEqual (test/sqlite/result_helper.cpp, src/common/types/
+    // value.cpp, src/common/types.cpp). The oracle's tolerance is what lets the corpus's
+    // six-decimal expectations (0.831409, 0.733333, 0.99999994) judge a correct answer as
+    // PASS, so it is transcribed here rather than left as exact equality.
+    (@engine.Scalar::Double(value), Some(number)) =>
+      slt_approx_equal_double(number, value)
     // DuckDB casts the expected text to the column's FLOAT type, not to DOUBLE, so the parsed
-    // value is rounded to FLOAT before the comparison.
+    // value is rounded to FLOAT before the comparison and the oracle's float epsilon applies.
     (@engine.Scalar::Float(value), Some(number)) =>
-      value == Float::from_double(number)
+      slt_approx_equal_float(Float::from_double(number), value)
     // DECIMAL is exact, and its canonical text is plain decimal notation (no exponent), so it
     // is compared as a normalized decimal string rather than through Double.
     (@engine.Scalar::Decimal(_, _), _) =>
       slt_decimal_text_equal(actual.to_canonical_string(), expected)
     (_, _) => false
   }
+}
+
+///|
+/// DuckDB 2.0.1's `ApproxEqual(double, double)` (src/common/types.cpp), reached from its
+/// SQLLogicTest runner through `Value::ValuesAreEqual` when a numeric cell's text does not
+/// match (test/sqlite/result_helper.cpp, `CompareValues`).
+///
+/// Two NaN values are EQUAL: a NaN answer is a value the oracle accepts, not a wrong answer.
+/// Any other non-finite pair needs plain equality, so `inf` equals `inf` and nothing else.
+/// Finite pairs use the oracle's tolerance, one percent of the answer's magnitude plus 1e-8
+/// absolute: `|expected - actual| <= |actual| * 0.01 + 1e-8`.
+///
+/// The argument order is the oracle's. `CompareValues` calls
+/// `ValuesAreEqual(context, actual, expected)`, so `expected` is that function's `value` and
+/// `actual` is its `result_value`; `ApproxEqual(l=expected, r=actual)` therefore scales the
+/// tolerance by the ACTUAL value's magnitude.
+fn slt_approx_equal_double(expected : Double, actual : Double) -> Bool {
+  if expected.is_nan() || actual.is_nan() {
+    return expected.is_nan() && actual.is_nan()
+  }
+  if !expected.is_finite() || !actual.is_finite() {
+    return expected == actual
+  }
+  (expected - actual).abs() <= actual.abs() * 0.01 + 1.0e-8
+}
+
+///|
+/// DuckDB 2.0.1's `ApproxEqual(float, float)` (src/common/types.cpp). The epsilon is computed
+/// in DOUBLE and rounded to FLOAT once (`static_cast<float>(std::fabs(r) * 0.01 + 0.00000001)`),
+/// while the difference is a FLOAT subtraction. This matters for a FLOAT column: the expected
+/// text is rounded to FLOAT first and the oracle's tolerance is then about one percent of the
+/// answer, not of the wider text.
+fn slt_approx_equal_float(expected : Float, actual : Float) -> Bool {
+  if expected.is_nan() || actual.is_nan() {
+    return expected.is_nan() && actual.is_nan()
+  }
+  if !expected.is_finite() || !actual.is_finite() {
+    return expected == actual
+  }
+  let epsilon = Float::from_double(actual.abs().to_double() * 0.01 + 1.0e-8)
+  (expected - actual).abs() <= epsilon
 }
 
 ///|
@@ -353,13 +401,42 @@ fn compare_rows_by_text(left : Array[String], right : Array[String]) -> Int32 {
   }
   let mut i = 0
   while i < shared {
-    let ordering = left[i].compare(right[i])
+    let ordering = compare_text_lexicographic(left[i], right[i])
     if ordering != 0 {
       return ordering
     }
     i = i + 1
   }
   left.length().compare(right.length())
+}
+
+///|
+/// Byte-wise lexicographic order, which is what DuckDB's own row sort uses.
+///
+/// `String::compare` is MoonBit's SHORTLEX order (it compares lengths first), so under it
+/// "NULL" sorts before "20.000000" while DuckDB's `std::sort` over the rendered strings puts
+/// "20.000000" first. The difference is not cosmetic: `rowsort` aligns actual and expected rows
+/// by this order, so a shortlex sort could pair a NULL row with a value row and report a
+/// correct answer as a mismatch. DuckDB's runner sorts the RESULT strings with `std::string`'s
+/// operator<, and this is that order: compare code units, then length.
+fn compare_text_lexicographic(left : String, right : String) -> Int32 {
+  let left_chars = left.to_array()
+  let right_chars = right.to_array()
+  let shared = if left_chars.length() < right_chars.length() {
+    left_chars.length()
+  } else {
+    right_chars.length()
+  }
+  let mut i = 0
+  while i < shared {
+    let left_code = left_chars[i].to_int()
+    let right_code = right_chars[i].to_int()
+    if left_code != right_code {
+      return if left_code < right_code { -1 } else { 1 }
+    }
+    i = i + 1
+  }
+  left_chars.length().compare(right_chars.length())
 }
 
 ///|
@@ -631,7 +708,15 @@ pub fn run_slt_file(file : SltFile, report : SltReport) -> Unit {
                           slt_boolean_cell_matches(
                             actual[i][c],
                             normalised[j][c],
-                          )) {
+                          )) &&
+                          // The same value rules the pass/fail decision used. Without the
+                          // numeric fallback a row that failed on a later cell could be
+                          // reported against a cell that actually agrees by value, which is a
+                          // diagnosis that points at the wrong column.
+                          !slt_numeric_cell_matches(
+                            actual_values[i][c],
+                            normalised[j][c],
+                          ) {
                           detail = sql +
                             ": row " +
                             (k + 1).to_string() +

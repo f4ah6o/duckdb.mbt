@@ -1055,6 +1055,26 @@ fn eval_aggregate(
       }
       Scalar::Int(count)
     }
+    // The statistics family: variance, standard error, the regression family, corr and the
+    // sample/population moments. One pass each over the group's qualifying rows; the
+    // accumulators and every finalize rule are in aggregate_statistics.mbt, transcribed from
+    // DuckDB 2.0.1's algebraic/, regression/ and distributive/ aggregate sources.
+    AggFunc::VarPop
+    | AggFunc::VarSamp
+    | AggFunc::Sem
+    | AggFunc::Kurtosis
+    | AggFunc::KurtosisPop
+    | AggFunc::Skewness
+    | AggFunc::RegrAvgX
+    | AggFunc::RegrAvgY
+    | AggFunc::RegrSxx
+    | AggFunc::RegrSyy
+    | AggFunc::RegrSxy
+    | AggFunc::RegrSlope
+    | AggFunc::RegrIntercept
+    | AggFunc::RegrR2
+    | AggFunc::Corr =>
+      statistics_aggregate_value(func, argument.unwrap(), key, rows, order)
     // DECIMAL_AVERAGE: exact 128-bit sum of the unscaled integers, then one half-to-even
     // division by the count at the argument's scale. The sum is range-checked because DuckDB
     // accumulates in HUGEINT and raises rather than wrapping.

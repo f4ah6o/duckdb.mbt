@@ -361,6 +361,19 @@ def parse_file(path):
                         break
                     expected.append(row)
                     i += 1
+            # A LABELLED query (`query T nosort q0`) is not compared against the lines below:
+            # DuckDB's runner caches the first result under the label and requires later runs of
+            # the same label to hash to the same value. This harness implements neither labels
+            # nor hashes, so the step is recorded as a skip. Without this, the upstream file's
+            # labelled queries (which write no rows at all) were judged against an EMPTY
+            # expectation: a correct answer with rows was then a mismatch.
+            tokens = types.split()
+            has_label = len(tokens) > 1 and any(
+                token not in ("nosort", "rowsort", "valuesort") for token in tokens[1:]
+            )
+            if has_label:
+                add({"kind": "skip", "reason": "query label"})
+                continue
             if not has_expectation or not sql_lines:
                 add({"kind": "skip", "reason": "query without expected result"})
                 continue

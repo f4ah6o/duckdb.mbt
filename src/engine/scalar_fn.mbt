@@ -58,32 +58,14 @@ fn missing_scalar_feature(name : String) -> String {
     // segmentation is measured from the oracle, so its row is gone rather than left claiming a
     // capability the engine does not have.
     "stats" => "scalar function: STATS (VARIANT)"
-    // Both families are refusals with a MEASUREMENT, not missing implementations: their corpus
-    // cells are ROUNDED text (six decimals) while the pinned 2.0.1 oracle renders full
-    // precision, and the steps are typed I/T, so a correct value would be scored as a mismatch.
-    // No value is shipped and the text is never bent to match.
-    "jaro_similarity" | "jaro_winkler_similarity" =>
-      "scalar function: jaro similarity"
-    "list_cosine_similarity" | "list_cosine_distance" | "list_distance" =>
-      "scalar function: list distance/cosine"
-    // These aggregate names are refused BY NAME with a measurement, not for lack of an
-    // implementation: their corpus expectations are rounded text that the pinned 2.0.1 oracle
-    // does not produce, and the SQLLogicTest steps that read them are typed I (exact text)
-    // rather than R (three decimals). Implementing them correctly would be recorded as a
-    // MISMATCH, so no value is shipped and the evidence is on the refusal.
-    "regr_slope"
-    | "regr_intercept"
-    | "regr_r2"
-    | "regr_sxx"
-    | "regr_syy"
-    | "regr_sxy"
-    | "regr_avgx"
-    | "regr_avgy" => "aggregate statistics: regr family"
-    "corr" => "aggregate statistics: corr"
-    "var_pop" | "var_samp" => "aggregate statistics: var_pop/var_samp"
-    "kurtosis" | "kurtosis_pop" | "skewness" =>
-      "aggregate statistics: kurtosis/skewness"
-    "sem" => "aggregate statistics: sem"
+    // The jaro family and the LIST distance family used to be refused here with the same
+    // rounded-text measurement. Both are implemented now (jaro.mbt, and the list kernels in
+    // this file), and the SQLLogicTest comparator applies the oracle's numeric rule, so they
+    // are not missing capabilities and have no bucket.
+    // The statistics aggregates (regr_*, corr, var_pop/var_samp, kurtosis*, skewness, sem) used
+    // to be refused here because the harness compared their rounded corpus cells as exact text.
+    // They are aggregates now (parser.mbt's aggregate tables, aggregate_statistics.mbt) and the
+    // harness applies DuckDB's own numeric comparison, so this map no longer names them.
     // These four are not string/number scalar functions at all: a call is the syntax they are
     // written with, not their implementation cost, so they get their own root causes.
     "try" => "TRY(expr) error handling"
@@ -174,33 +156,10 @@ fn missing_scalar_detail(name : String) -> String {
       "to_aggregate_state produces an aggregate state value; this engine has no state type (measured: typeof is AGGREGATE_STATE, the value is the aggregate's internal accumulator -- a HUGEINT for sum over DECIMAL, which finalize divides by 10^scale and range-checks)"
     "map" =>
       "the MAP literal and the two-list MAP(keys, values) constructor are implemented; this call shape is not, and a LIST of key/value pairs is a different value"
-    // The measurements below are the whole reason these are refused. The corpus files are
-    // DuckDB's own, but their expected cells for these DOUBLE results are rounded to six
-    // decimals, and the SQLLogicTest steps that read them are typed I or `query III`, which
-    // this harness compares as EXACT TEXT (the `R` rounding rule does not apply). The pinned
-    // 2.0.1 oracle prints more digits, so a correct answer is scored as a MISMATCH. No value is
-    // shipped and the text is never bent to match.
-    "regr_slope"
-    | "regr_intercept"
-    | "regr_r2"
-    | "regr_sxx"
-    | "regr_syy"
-    | "regr_sxy"
-    | "regr_avgx"
-    | "regr_avgy" =>
-      "the corpus writes these DOUBLE results as six-decimal text (0.831409, 22.666667, 288.666667, 1.154734) in `query II` steps, while DuckDB 2.0.1 renders 0.8314087759815243, 22.666666666666668, 288.6666666666667 and 1.1547344110854483; a correct implementation would be recorded as a mismatch, so the family is refused by name (regr_count, whose result is an integer and whose expectations are exact, is implemented)"
-    "corr" =>
-      "the corpus's `query I` step writes 0.9988445981 while DuckDB 2.0.1 renders 0.9988445981121533 for the same table; exact-text comparison would score the correct value as a mismatch, so corr is refused by name"
-    "var_pop" | "var_samp" =>
-      "the corpus's extreme-value steps are `query R` rows whose expected cell is `inf`; the harness normalises an R cell to three decimals textually (inf -> inf.000) while a correct DOUBLE infinity renders as 9223372036854775.807 through that same formatter, so the correct value would be recorded as a mismatch. The finite-valued steps would pass, but the function cannot be shipped half-refused, so var_pop and var_samp stay refused by name (stddev_pop and covar_pop/covar_samp, whose judged values are all finite, are implemented)"
-    "kurtosis" | "kurtosis_pop" | "skewness" =>
-      "the corpus writes six-decimal DOUBLE text in `query III`/`query I` steps (-1.961428, -1.445120, -3.316625, -0.163444, 0.365401), while DuckDB 2.0.1 renders full precision (e.g. -1.961428091... for the same table); exact-text comparison would score a correct value as a mismatch, so kurtosis/kurtosis_pop/skewness are refused by name"
-    "sem" =>
-      "the corpus's `query III` step writes 3.697550 and 5.663398, while its own window step in the same file writes 3.6975498644372604 for the same value, which shows the six-decimal text is rounded; exact-text comparison would score the oracle's full-precision result as a mismatch, so sem is refused by name"
-    "jaro_similarity" | "jaro_winkler_similarity" =>
-      "the corpus writes these DOUBLE cells as six-decimal `query T` text (0.733333, 0.9969, 0.9938, 0.97948, 0.95333, 0.85234) while DuckDB 2.0.1 renders 0.7333333333333334 for 'CRATE'/'TRACE' and 0.8500000000000001 for '0'/'00'; exact-text comparison would score a correct value as a mismatch, so the family is refused by name"
-    "list_cosine_similarity" | "list_cosine_distance" | "list_distance" =>
-      "the corpus writes these DOUBLE cells as `query I` text with six decimals (list_distance 10.392304 and 7.483315; list_cosine_similarity 0.9746318 and 0.95941186) while DuckDB 2.0.1 renders 10.392304845413264, 7.483314773547883, 0.9746318461970762 and 0.9594119455666703; exact-text comparison would score a correct value as a mismatch, so the family is refused by name (the FLOAT spelling's cells match the oracle's text but the function cannot be shipped half-refused)"
+    // The statistics family used to be measured here as "refused because the harness compared
+    // rounded text exactly". The harness now applies DuckDB's ApproxEqual rule and the family is
+    // implemented, so its measurement lives beside the implementation
+    // (aggregate_statistics.mbt) and in the corpus pins instead of on a refusal.
     _ => name + " is not implemented"
   }
 }
@@ -2049,6 +2008,39 @@ fn scalar_type_for_call(
           )
       }
     }
+    // The LIST distance family: list_distance, list_cosine_similarity and
+    // list_cosine_distance. DuckDB's candidate set is the FLOAT[] and DOUBLE[] overloads; which
+    // one is chosen was measured on 2.0.1:
+    //   * a FLOAT[] beside a literal list (INTEGER or DOUBLE elements) answers FLOAT, because
+    //     the literal is implicitly cast to the typed side's element type;
+    //   * a FLOAT[] beside an EXPLICIT DOUBLE[] (`::DOUBLE[]`, which is not a bind-time
+    //     constant here) answers DOUBLE;
+    //   * two literal lists answer DOUBLE (neither side is typed);
+    //   * any other numeric pair answers DOUBLE.
+    // `ScalarCallArg.literal` is exactly the literal/cast distinction those measurements need.
+    "list_distance" | "list_cosine_similarity" | "list_cosine_distance" => {
+      if arity != 2 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "'. You might need to add explicit type casts.",
+        )
+      }
+      match (arg_types[0], arg_types[1]) {
+        (List(left), List(right)) =>
+          list_distance_result_type(name, left, right, args)
+        (Null, List(right)) =>
+          list_distance_result_type(name, Null, right, args)
+        (List(left), Null) => list_distance_result_type(name, left, Null, args)
+        _ =>
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "'. You might need to add explicit type casts.",
+          )
+      }
+    }
+
     // `list_concat`/`array_cat`: variadic LIST concatenation. Oracle-checked against 2.0.1:
     // a NULL argument contributes no elements (it does not make the result NULL), and every
     // LIST argument is cast to one common element type. The common type implemented here
@@ -3407,6 +3399,51 @@ fn scalar_type_for_call(
           )
       }
     }
+    // jaro similarity: two VARCHAR arguments and an optional numeric score cutoff. Measured on
+    // 2.0.1: a non-VARCHAR argument is "No function matches ..." (there is no implicit numeric
+    // to VARCHAR cast for this call), and the cutoff accepts the numeric types DuckDB casts to
+    // DOUBLE, DECIMAL(2,1) literals included. The result is DOUBLE for every input, including
+    // an untyped NULL pair.
+    "jaro_similarity" | "jaro_winkler_similarity" => {
+      if arity < 2 || arity > 3 {
+        raise EngineError::Binder(
+          message="No function matches the given name and argument types '" +
+            name +
+            "(...)'. You might need to add explicit type casts.",
+        )
+      }
+      for i = 0; i < 2; i = i + 1 {
+        match arg_types[i] {
+          Varchar | Null | Unknown => ()
+          _ =>
+            raise EngineError::Binder(
+              message="No function matches the given name and argument types '" +
+                name +
+                "(" +
+                arg_types[0].sql_name() +
+                ", " +
+                arg_types[1].sql_name() +
+                ")'. You might need to add explicit type casts.",
+            )
+        }
+      }
+      if arity == 3 {
+        match arg_types[2] {
+          Null | Unknown => ()
+          other =>
+            if !other.is_numeric() {
+              raise EngineError::Binder(
+                message="No function matches the given name and argument types '" +
+                  name +
+                  "(VARCHAR, VARCHAR, " +
+                  other.sql_name() +
+                  ")'. You might need to add explicit type casts.",
+              )
+            }
+        }
+      }
+      Double
+    }
     other =>
       raise unknown_scalar_function_error(
         other, "; supported: upper, lower, length, abs, coalesce",
@@ -4543,6 +4580,9 @@ fn scalar_apply_typed(
     "list_zip" => list_zip_apply(args, arg_types)
     "list_inner_product"
     | "list_negative_inner_product"
+    | "list_distance"
+    | "list_cosine_similarity"
+    | "list_cosine_distance"
     | "array_inner_product"
     | "array_negative_inner_product"
     | "array_distance"
@@ -4649,6 +4689,10 @@ fn scalar_apply_typed(
     }
     "switch" => switch_value(args)
     "list_aggr" => list_aggr_value(args)
+    // jaro similarity: the score over CHARACTERS with rapidfuzz's window, prefix boost and
+    // cutoff; see jaro.mbt for the measured rules.
+    "jaro_similarity" | "jaro_winkler_similarity" =>
+      jaro_similarity_value(name, args)
     other => raise unknown_scalar_function_error(other, "")
   }
 }
@@ -5222,6 +5266,73 @@ fn vector_list_element_type(
 }
 
 ///|
+/// Whether a scalar call argument is a bind-time CONSTANT. The LIST distance overload choice
+/// depends on it: a literal list is cast to the typed side's element type, while an explicit
+/// `::DOUBLE[]` cast is not a constant here and keeps its own type.
+fn scalar_call_arg_is_constant(arg : ScalarCallArg) -> Bool {
+  match arg.literal {
+    Some(_) => true
+    None => false
+  }
+}
+
+///|
+/// The element type of one LIST distance argument, refusing a non-numeric one with DuckDB's
+/// binder-error shape. `Null`/`Unknown` (an untyped literal list) contributes no type.
+fn list_distance_element_type(
+  name : String,
+  element : LogicalType,
+) -> LogicalType raise EngineError {
+  match element {
+    Null | Unknown => Null
+    _ =>
+      if element.is_numeric() {
+        element
+      } else {
+        raise EngineError::Binder(
+          message=name +
+            ": Arguments must be lists of FLOAT or DOUBLE, not " +
+            element.sql_name(),
+        )
+      }
+  }
+}
+
+///|
+/// The result type of list_distance / list_cosine_similarity / list_cosine_distance. The
+/// measured overload rules are on the caller in `scalar_type_for_call`.
+fn list_distance_result_type(
+  name : String,
+  left : LogicalType,
+  right : LogicalType,
+  args : Array[ScalarCallArg],
+) -> LogicalType raise EngineError {
+  let left_element = list_distance_element_type(name, left)
+  let right_element = list_distance_element_type(name, right)
+  let left_constant = scalar_call_arg_is_constant(args[0])
+  let right_constant = scalar_call_arg_is_constant(args[1])
+  if left_constant && right_constant {
+    Double
+  } else if left_constant {
+    if right_element == Float {
+      Float
+    } else {
+      Double
+    }
+  } else if right_constant {
+    if left_element == Float {
+      Float
+    } else {
+      Double
+    }
+  } else if left_element == Float && right_element == Float {
+    Float
+  } else {
+    Double
+  }
+}
+
+///|
 /// The ARRAY arms of the vector family bind through this. The sizes were already compared; an
 /// untyped NULL beside an ARRAY is not one of DuckDB's candidates, so it stays a binder error.
 fn vector_array_element_type(
@@ -5336,83 +5447,300 @@ fn vector_function_apply(
     }
     return Scalar::List(values)
   }
+  // The LIST distance family and the ARRAY forms whose names DuckDB defines as the same
+  // kernel. The empty-list rule is measured: list_distance([], []) is 0 while
+  // list_cosine_similarity([], []) is NULL (array_kernels.hpp: DistanceOp has ALLOW_EMPTY,
+  // the cosine ops do not), and a cosine distance subtracts in the SAME width so that
+  // `list_cosine_distance(a,b) = 1 - list_cosine_similarity(a,b)` is an exact equality.
+  if is_distance_vector_name(name) {
+    if element_type == Float {
+      return Scalar::Float(vector_distance_float(left, right))
+    }
+    return Scalar::Double(vector_distance_double(left, right))
+  }
+  if is_cosine_vector_name(name) {
+    if left.length() == 0 {
+      return Scalar::Null
+    }
+    let distance = is_cosine_distance_name(name)
+    if element_type == Float {
+      return Scalar::Float(vector_cosine_float(left, right, distance))
+    }
+    return Scalar::Double(vector_cosine_double(left, right, distance))
+  }
   if element_type == Float {
+    // list_inner_product ACCUMULATES IN FLOAT: measured on 2.0.1, ten 0.1/0.2/... FLOAT
+    // squares answer 29.329998, the float-accumulated sum rather than the double sum rounded
+    // once. The negation is the same sum negated.
     let mut sum = 0.0F
-    let mut left_norm = 0.0F
-    let mut right_norm = 0.0F
     let mut i = 0
     while i < left.length() {
       let l = Float::from_double(vector_number(left[i]))
       let r = Float::from_double(vector_number(right[i]))
-      if name == "array_distance" {
-        let difference = l - r
-        sum = sum + difference * difference
-      } else if name == "array_cosine_similarity" ||
-        name == "array_cosine_distance" {
-        sum = sum + l * r
-        left_norm = left_norm + l * l
-        right_norm = right_norm + r * r
-      } else {
-        sum = sum + l * r
-      }
+      sum = sum + l * r
       i = i + 1
     }
-    let number = if name == "array_distance" {
-      sum.to_double().sqrt()
-    } else if name == "array_cosine_similarity" ||
-      name == "array_cosine_distance" {
-      let similarity = sum.to_double() /
-        (left_norm.to_double().sqrt() * right_norm.to_double().sqrt())
-      if name == "array_cosine_similarity" {
-        similarity
-      } else {
-        1.0 - similarity
-      }
-    } else if name == "list_negative_inner_product" ||
-      name == "array_negative_inner_product" {
-      -sum.to_double()
+    if is_negative_inner_product_name(name) {
+      Scalar::Float(-sum)
     } else {
-      sum.to_double()
+      Scalar::Float(sum)
     }
-    Scalar::Float(Float::from_double(number))
   } else {
     let mut sum = 0.0
-    let mut left_norm = 0.0
-    let mut right_norm = 0.0
     let mut i = 0
     while i < left.length() {
-      let l = vector_number(left[i])
-      let r = vector_number(right[i])
-      if name == "array_distance" {
-        let difference = l - r
-        sum = sum + difference * difference
-      } else if name == "array_cosine_similarity" ||
-        name == "array_cosine_distance" {
-        sum = sum + l * r
-        left_norm = left_norm + l * l
-        right_norm = right_norm + r * r
-      } else {
-        sum = sum + l * r
-      }
+      sum = sum + vector_number(left[i]) * vector_number(right[i])
       i = i + 1
     }
-    let number = if name == "array_distance" {
-      sum.sqrt()
-    } else if name == "array_cosine_similarity" ||
-      name == "array_cosine_distance" {
-      let similarity = sum / (left_norm.sqrt() * right_norm.sqrt())
-      if name == "array_cosine_similarity" {
-        similarity
-      } else {
-        1.0 - similarity
-      }
-    } else if name == "list_negative_inner_product" ||
-      name == "array_negative_inner_product" {
-      -sum
+    if is_negative_inner_product_name(name) {
+      Scalar::Double(-sum)
     } else {
-      sum
+      Scalar::Double(sum)
     }
-    Scalar::Double(number)
+  }
+}
+
+///|
+/// The four names DuckDB defines over the same kernels: the LIST forms this engine adds and
+/// the ARRAY forms it already had. Keeping one predicate per behaviour means the two
+/// spellings cannot drift into different arithmetic.
+fn is_distance_vector_name(name : String) -> Bool {
+  name == "array_distance" || name == "list_distance"
+}
+
+///|
+fn is_cosine_vector_name(name : String) -> Bool {
+  name == "array_cosine_similarity" ||
+  name == "array_cosine_distance" ||
+  name == "list_cosine_similarity" ||
+  name == "list_cosine_distance"
+}
+
+///|
+fn is_cosine_distance_name(name : String) -> Bool {
+  name == "array_cosine_distance" || name == "list_cosine_distance"
+}
+
+///|
+fn is_negative_inner_product_name(name : String) -> Bool {
+  name == "array_negative_inner_product" ||
+  name == "list_negative_inner_product"
+}
+
+///|
+/// Euclidean distance over FLOAT elements: `sqrt(sum((l - r)^2))`, accumulated in FLOAT like
+/// `DistanceOp` (array_kernels.hpp). An empty pair is 0, which is why `list_distance([], [])`
+/// is 0 while the cosine ops answer NULL.
+fn vector_distance_float(
+  left : Array[Scalar],
+  right : Array[Scalar],
+) -> Float raise EngineError {
+  let mut sum = 0.0F
+  let mut i = 0
+  while i < left.length() {
+    let difference = Float::from_double(vector_number(left[i])) -
+      Float::from_double(vector_number(right[i]))
+    sum = sum + difference * difference
+    i = i + 1
+  }
+  // The oracle's FLOAT distance is a FLOAT sqrt; std::sqrt(float) and a double sqrt rounded to
+  // FLOAT differ only in double-rounding cases, and the corpus compares with ApproxEqual.
+  Float::from_double(sum.to_double().sqrt())
+}
+
+///|
+fn vector_distance_double(
+  left : Array[Scalar],
+  right : Array[Scalar],
+) -> Double raise EngineError {
+  let mut sum = 0.0
+  let mut i = 0
+  while i < left.length() {
+    let difference = vector_number(left[i]) - vector_number(right[i])
+    sum = sum + difference * difference
+    i = i + 1
+  }
+  sum.sqrt()
+}
+
+///|
+/// Cosine similarity over FLOAT elements, transcribed from `CosineSimilarityOp`
+/// (array_kernels.hpp): accumulate dot and both norms in FLOAT; when the dot or the norm
+/// product is not finite, or the norm product underflows, redo the computation with each
+/// vector scaled by its largest absolute value (the similarity is unchanged); clamp the answer
+/// to [-1, 1], keeping a NaN as NaN.
+fn vector_cosine_float(
+  left : Array[Scalar],
+  right : Array[Scalar],
+  distance : Bool,
+) -> Float raise EngineError {
+  let mut dot = 0.0F
+  let mut norm_left = 0.0F
+  let mut norm_right = 0.0F
+  let mut i = 0
+  while i < left.length() {
+    let l = Float::from_double(vector_number(left[i]))
+    let r = Float::from_double(vector_number(right[i]))
+    dot = dot + l * r
+    norm_left = norm_left + l * l
+    norm_right = norm_right + r * r
+    i = i + 1
+  }
+  let norm_product = Float::to_double(norm_left * norm_right)
+  let similarity = if !Float::to_double(dot).is_finite() ||
+    !norm_product.is_finite() ||
+    norm_product < 1.1754943508222875e-38 {
+    vector_cosine_scaled_float(left, right)
+  } else {
+    clamp_float(Float::from_double(Float::to_double(dot) / norm_product.sqrt()))
+  }
+  if distance {
+    Float::from_double(1.0 - Float::to_double(similarity))
+  } else {
+    similarity
+  }
+}
+
+///|
+/// The scaled fallback of `CosineSimilarityOp::ScaledSimilarity` in FLOAT: a zero or
+/// non-finite maximum makes the similarity undefined and answers NaN.
+fn vector_cosine_scaled_float(
+  left : Array[Scalar],
+  right : Array[Scalar],
+) -> Float raise EngineError {
+  let mut max_left = 0.0F
+  let mut max_right = 0.0F
+  for i = 0; i < left.length(); i = i + 1 {
+    let l = Float::from_double(vector_number(left[i]))
+    let r = Float::from_double(vector_number(right[i]))
+    let absolute_left = if l < 0.0F { -l } else { l }
+    let absolute_right = if r < 0.0F { -r } else { r }
+    if absolute_left > max_left {
+      max_left = absolute_left
+    }
+    if absolute_right > max_right {
+      max_right = absolute_right
+    }
+  }
+  if max_left == 0.0F ||
+    max_right == 0.0F ||
+    !Float::to_double(max_left).is_finite() ||
+    !Float::to_double(max_right).is_finite() {
+    return 0.0F / 0.0F
+  }
+  let mut dot = 0.0F
+  let mut norm_left = 0.0F
+  let mut norm_right = 0.0F
+  for i = 0; i < left.length(); i = i + 1 {
+    let l = Float::from_double(vector_number(left[i])) / max_left
+    let r = Float::from_double(vector_number(right[i])) / max_right
+    dot = dot + l * r
+    norm_left = norm_left + l * l
+    norm_right = norm_right + r * r
+  }
+  clamp_float(
+    Float::from_double(
+      Float::to_double(dot) / Float::to_double(norm_left * norm_right).sqrt(),
+    ),
+  )
+}
+
+///|
+/// `Clamp` in array_kernels.hpp: NaN stays NaN, everything else is bounded to [-1, 1].
+fn clamp_float(value : Float) -> Float {
+  let number = Float::to_double(value)
+  if number != number {
+    value
+  } else if value < -1.0F {
+    -1.0F
+  } else if value > 1.0F {
+    1.0F
+  } else {
+    value
+  }
+}
+
+///|
+/// The DOUBLE cosine kernel: the same steps as the FLOAT one, with DuckDB's double minimum
+/// normal as the underflow bound.
+fn vector_cosine_double(
+  left : Array[Scalar],
+  right : Array[Scalar],
+  distance : Bool,
+) -> Double raise EngineError {
+  let mut dot = 0.0
+  let mut norm_left = 0.0
+  let mut norm_right = 0.0
+  let mut i = 0
+  while i < left.length() {
+    let l = vector_number(left[i])
+    let r = vector_number(right[i])
+    dot = dot + l * r
+    norm_left = norm_left + l * l
+    norm_right = norm_right + r * r
+    i = i + 1
+  }
+  let norm_product = norm_left * norm_right
+  let similarity = if !dot.is_finite() ||
+    !norm_product.is_finite() ||
+    norm_product < 2.2250738585072014e-308 {
+    vector_cosine_scaled_double(left, right)
+  } else {
+    clamp_double(dot / norm_product.sqrt())
+  }
+  if distance {
+    1.0 - similarity
+  } else {
+    similarity
+  }
+}
+
+///|
+fn vector_cosine_scaled_double(
+  left : Array[Scalar],
+  right : Array[Scalar],
+) -> Double raise EngineError {
+  let mut max_left = 0.0
+  let mut max_right = 0.0
+  for i = 0; i < left.length(); i = i + 1 {
+    let l = vector_number(left[i]).abs()
+    let r = vector_number(right[i]).abs()
+    if l > max_left {
+      max_left = l
+    }
+    if r > max_right {
+      max_right = r
+    }
+  }
+  if max_left == 0.0 ||
+    max_right == 0.0 ||
+    !max_left.is_finite() ||
+    !max_right.is_finite() {
+    return 0.0 / 0.0
+  }
+  let mut dot = 0.0
+  let mut norm_left = 0.0
+  let mut norm_right = 0.0
+  for i = 0; i < left.length(); i = i + 1 {
+    let l = vector_number(left[i]) / max_left
+    let r = vector_number(right[i]) / max_right
+    dot = dot + l * r
+    norm_left = norm_left + l * l
+    norm_right = norm_right + r * r
+  }
+  clamp_double(dot / (norm_left * norm_right).sqrt())
+}
+
+///|
+fn clamp_double(value : Double) -> Double {
+  if value != value {
+    value
+  } else if value < -1.0 {
+    -1.0
+  } else if value > 1.0 {
+    1.0
+  } else {
+    value
   }
 }
 

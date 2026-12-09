@@ -106,6 +106,21 @@ fn aggregate_sql_name(func : AggFunc) -> String {
     AggFunc::CovarPop => "covar_pop"
     AggFunc::CovarSamp => "covar_samp"
     AggFunc::RegrCount => "regr_count"
+    AggFunc::VarPop => "var_pop"
+    AggFunc::VarSamp => "var_samp"
+    AggFunc::Sem => "sem"
+    AggFunc::RegrAvgX => "regr_avgx"
+    AggFunc::RegrAvgY => "regr_avgy"
+    AggFunc::RegrSxx => "regr_sxx"
+    AggFunc::RegrSyy => "regr_syy"
+    AggFunc::RegrSxy => "regr_sxy"
+    AggFunc::RegrSlope => "regr_slope"
+    AggFunc::RegrIntercept => "regr_intercept"
+    AggFunc::RegrR2 => "regr_r2"
+    AggFunc::Corr => "corr"
+    AggFunc::Kurtosis => "kurtosis"
+    AggFunc::KurtosisPop => "kurtosis_pop"
+    AggFunc::Skewness => "skewness"
     AggFunc::DecimalAverage => "decimal_average"
     AggFunc::AnyValue => "any_value"
     AggFunc::Mode => "mode"
@@ -648,24 +663,25 @@ fn bind_window(
           detail="lttb downsamples the points of a whole group and needs both axes of each point; the window frame executor carries one argument column per frame, so the second axis has no value here",
         )
       }
-      // `regr_count(x, y)` is the one two-argument aggregate whose window form this engine
-      // implements. Its pair's second value is `extra`, evaluated per input row exactly as the
-      // grouped path's key column. Only the WHOLE-PARTITION default frame is measured (2.0.1 over
-      // the corpus's aggr table: every row of a partition answers the same count of rows whose
-      // both arguments are non-NULL), so an ORDER BY or a written frame keeps a NAMED refusal
-      // instead of answering an interval whose pair selection has not been derived.
+      // The two-argument aggregates whose window form this engine implements are `regr_count`
+      // and the statistics pair family (`corr`, `regr_avgx`...`regr_sxy`). Their second value is
+      // `extra`, evaluated per input row exactly as the grouped path's key column. Only the
+      // WHOLE-PARTITION default frame is measured (2.0.1 over the corpus's aggr table: every row
+      // of a partition answers the same value), so an ORDER BY or a written frame keeps a NAMED
+      // refusal instead of answering an interval whose pair selection has not been derived.
       let bound_extra = match call.extra {
         Some(inner) => {
-          if func != AggFunc::RegrCount {
+          if func != AggFunc::RegrCount &&
+            !(is_statistics_aggregate(func) && statistics_two_argument(func)) {
             raise EngineError::NotSupported(
               feature="a two-argument aggregate as a window function",
-              detail="only the one-argument aggregates count/sum/min/max/avg/any_value/stddev_pop/product/fsum/list are implemented over a window",
+              detail="only the one-argument aggregates and regr_count/corr/regr_* are implemented over a window",
             )
           }
           if order_by.length() > 0 || call.frame is Some(_) {
             raise EngineError::NotSupported(
               feature="a two-argument aggregate over an ordered or framed window",
-              detail="regr_count(x, y) is answered only over the whole-partition default frame; an ORDER BY or a written frame changes which pairs a row's frame holds, and that rule is not implemented here",
+              detail="regr_count and the statistics pair aggregates are answered only over the whole-partition default frame; an ORDER BY or a written frame changes which pairs a row's frame holds, and that rule is not implemented here",
             )
           }
           Some(bind_expr(schema, inner))
@@ -771,7 +787,8 @@ fn bind_window(
             message="DISTINCT is not supported with *, supply a column",
           )
         }
-        if func == AggFunc::RegrCount {
+        if func == AggFunc::RegrCount ||
+          (is_statistics_aggregate(func) && statistics_two_argument(func)) {
           raise EngineError::NotSupported(
             feature="DISTINCT inside regr_count over a window",
             detail="a two-argument window aggregate deduplicates by its whole argument pair, a rule this engine has not measured; only one-argument frame aggregates accept DISTINCT here",

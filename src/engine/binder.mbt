@@ -1584,6 +1584,18 @@ fn bind_expr_rewritable(
         Some(inner) => check_aggregate_argument_type(func, inner.bound_type())
         None => ()
       }
+      // A two-argument statistics aggregate has TWO overloaded slots: `regr_slope(v, name)` is
+      // the same Binder error as `regr_slope(name, v)` on 2.0.1. COVAR_POP/COVAR_SAMP take the
+      // same numeric pair, so the rule covers them too. Without this the executor's
+      // `numeric_to_double` would silently SKIP the row and answer a different value.
+      if is_statistics_aggregate(func) ||
+        func == AggFunc::CovarPop ||
+        func == AggFunc::CovarSamp {
+        match bound_extra {
+          Some(inner) => check_aggregate_argument_type(func, inner.bound_type())
+          None => ()
+        }
+      }
       let result_type = aggregate_result_type(func, bound_arg, bound_extra)
       BAggregate(
         func, bound_arg, bound_extra, distinct, bound_order, result_type,
@@ -2358,6 +2370,24 @@ fn aggregate_result_type_from(
     // DuckDB's sample standard deviation is declared DOUBLE, whatever the argument was:
     // `typeof(stddev_samp(INTEGER))` is DOUBLE, checked against 2.0.1.
     AggFunc::StddevSamp => Double
+    // Every statistics aggregate is DOUBLE whatever its argument was (measured on 2.0.1:
+    // typeof of var_pop/var_samp/sem/corr/regr_*/kurtosis/kurtosis_pop/skewness is DOUBLE).
+    // `regr_count` is the one member of the family that is not: it stays UINTEGER above.
+    AggFunc::VarPop
+    | AggFunc::VarSamp
+    | AggFunc::Sem
+    | AggFunc::RegrAvgX
+    | AggFunc::RegrAvgY
+    | AggFunc::RegrSxx
+    | AggFunc::RegrSyy
+    | AggFunc::RegrSxy
+    | AggFunc::RegrSlope
+    | AggFunc::RegrIntercept
+    | AggFunc::RegrR2
+    | AggFunc::Corr
+    | AggFunc::Kurtosis
+    | AggFunc::KurtosisPop
+    | AggFunc::Skewness => Double
     // The population deviation and both covariances are DOUBLE; regr_count is UINTEGER
     // (measured on 2.0.1, and deliberately not count's BIGINT).
     AggFunc::StddevPop | AggFunc::CovarPop | AggFunc::CovarSamp => Double
@@ -2456,6 +2486,27 @@ fn aggregate_argument_type_valid(
     // COVAR_POP/COVAR_SAMP are declared DOUBLE and take the numeric types DuckDB casts to
     // DOUBLE; a VARCHAR pair is a binder error, as it is for AVG.
     AggFunc::CovarPop | AggFunc::CovarSamp =>
+      match arg_type {
+        Null | Unknown => true
+        _ => arg_type.is_numeric()
+      }
+    // The statistics family binds the numeric types DuckDB casts to DOUBLE. A VARCHAR or a
+    // temporal argument has no overload there, so it is a binder error rather than a NULL.
+    AggFunc::VarPop
+    | AggFunc::VarSamp
+    | AggFunc::Sem
+    | AggFunc::RegrAvgX
+    | AggFunc::RegrAvgY
+    | AggFunc::RegrSxx
+    | AggFunc::RegrSyy
+    | AggFunc::RegrSxy
+    | AggFunc::RegrSlope
+    | AggFunc::RegrIntercept
+    | AggFunc::RegrR2
+    | AggFunc::Corr
+    | AggFunc::Kurtosis
+    | AggFunc::KurtosisPop
+    | AggFunc::Skewness =>
       match arg_type {
         Null | Unknown => true
         _ => arg_type.is_numeric()
@@ -2689,6 +2740,25 @@ fn bind_aggregate_order_by(
     | AggFunc::CovarSamp
     | AggFunc::AnyValue
     | AggFunc::Mode => ()
+    // The statistics family is a floating-point recurrence too: `var_pop(x ORDER BY x)` must
+    // accumulate in the clause's order, exactly like STDDEV_SAMP. `corr`, `regr_*`, `kurtosis`
+    // and `skewness` share that rule, and the binder accepts the clause as honoured rather than
+    // as a no-op.
+    AggFunc::VarPop
+    | AggFunc::VarSamp
+    | AggFunc::Sem
+    | AggFunc::Kurtosis
+    | AggFunc::KurtosisPop
+    | AggFunc::Skewness
+    | AggFunc::RegrAvgX
+    | AggFunc::RegrAvgY
+    | AggFunc::RegrSxx
+    | AggFunc::RegrSyy
+    | AggFunc::RegrSxy
+    | AggFunc::RegrSlope
+    | AggFunc::RegrIntercept
+    | AggFunc::RegrR2
+    | AggFunc::Corr => ()
     // ENTROPY is decided by the multiset of values (the bucket counts), so an input ORDER BY
     // cannot change its answer. Measured on 2.0.0: `entropy(v ORDER BY v DESC)` answers the
     // same as `entropy(v)`.

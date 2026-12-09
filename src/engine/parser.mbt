@@ -4206,7 +4206,7 @@ fn parse_comparison(p : Parser) -> Expr {
   // The right operand of every comparison binds at the starts-with level, which DuckDB places
   // above `||` and below every comparison: `'a' || 'b' ^@ 'ab'` is `('a' || 'b') ^@ 'ab'` and
   // `'ab' ^@ 'a' = true` is `('ab' ^@ 'a') = true` (both measured on 2.0.1).
-  let left = parse_starts_with(p)
+  let left = parse_list_distance(p)
   let op = match p.peek().kind {
     Eq => Some(BinaryOp::Eq)
     NotEq => Some(BinaryOp::NotEq)
@@ -4224,7 +4224,7 @@ fn parse_comparison(p : Parser) -> Expr {
   match op {
     Some(op) => {
       ignore(p.bump())
-      let right = parse_starts_with(p)
+      let right = parse_list_distance(p)
       Binary(op~, left~, right~)
     }
     None =>
@@ -4256,20 +4256,6 @@ fn parse_comparison(p : Parser) -> Expr {
         // 2.0.1); the NEGATED ones have no three-argument overload there, so an ESCAPE after
         // one must stay DuckDB's binder error instead of becoming a different call.
         parse_like_operator(p, left, keyword, negated, !negated)
-      } else if p.at_kind(LtMinusGt) || p.at_kind(LtEqGt) {
-        // `<->` is list_distance and `<=>` is list_cosine_distance, over two lists. Both are
-        // DuckDB features this engine does not implement, so they are refused by NAME rather
-        // than surfacing as "expected an expression" at the token after the operator.
-        // Measured on 2.0.1: `[1.0, 2.0] <-> [2.0, 4.0]` is 2.23606797749979 and
-        // `[1.0, 2.0] <=> [2.0, 4.0]` is 0.0, and the operator binds tighter than `=`
-        // (`[0.0, 0.0] <-> [3.0, 4.0] = 5.0` is true).
-        p.fail(
-          EngineError::NotSupported(
-            feature="operator: list distance (<-> and <=>)",
-            detail="<-> is list_distance and <=> is list_cosine_distance; neither function is implemented",
-          ),
-        )
-        left
       } else if p.at_kind(Arrow) || p.at_kind(ArrowText) {
         // `->` and `->>` extract from a JSON value. The engine has no JSON type, so the
         // operator is refused by name rather than as an unexpected character.
@@ -4543,6 +4529,36 @@ fn is_boolean_test(expr : Expr, negated : Bool, truth : Bool) -> Expr {
   } else {
     total
   }
+}
+
+///|
+/// DuckDB's LIST distance operators: `<->` is `list_distance` and `<=>` is
+/// `list_cosine_distance`.
+///
+/// Precedence was measured on 2.0.1: the operator binds TIGHTER than a comparison
+/// (`[0.0, 0.0] <-> [3.0, 4.0] = 5.0` is true, so the distance is computed first) and LOOSER
+/// than `+` (`[1.0, 2.0] <-> [2.0, 4.0] + 1` groups as `[1.0, 2.0] <-> ([2.0, 4.0] + 1)`, whose
+/// Binder error names `+` over a list and an integer). This level sits between the comparison
+/// level and the starts-with level, which is exactly that pair of facts.
+///
+/// The operators DESUGAR to the scalar functions, so the function registry owns the list type
+/// rules, the NULL-element errors and the dimension check; the parser only decides grouping.
+fn parse_list_distance(p : Parser) -> Expr {
+  let mut left = parse_starts_with(p)
+  while !p.failed() {
+    if p.at_kind(LtMinusGt) {
+      ignore(p.bump())
+      let right = parse_starts_with(p)
+      left = Call(name="list_distance", args=[left, right], named=[])
+    } else if p.at_kind(LtEqGt) {
+      ignore(p.bump())
+      let right = parse_starts_with(p)
+      left = Call(name="list_cosine_distance", args=[left, right], named=[])
+    } else {
+      break
+    }
+  }
+  left
 }
 
 ///|
@@ -6357,6 +6373,19 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     // `bitstring_agg(arg [, min, max])`: a BIT built from a group of integers.
     "bitstring_agg" => Some(AggFunc::BitstringAgg)
     "stddev_pop" => Some(AggFunc::StddevPop)
+    // The variance family is the same Welford recurrence as stddev, divided by n (or n-1)
+    // instead of square-rooted; `variance` is DuckDB's alias of VAR_SAMP (measured:
+    // `variance(x)` and `var_samp(x)` agree, including inf/nan). `sem` is the standard error of
+    // the mean, `sqrt(dsquared/n)/sqrt(n)`.
+    "var_pop" => Some(AggFunc::VarPop)
+    "var_samp" | "variance" => Some(AggFunc::VarSamp)
+    "sem" => Some(AggFunc::Sem)
+    // The sample/population central-moment aggregates. Their Terriberry accumulator is in
+    // aggregate_statistics.mbt and keeps a constant input's M2 exactly 0, which is what the
+    // corpus's constant-input steps measure as NULL.
+    "kurtosis" => Some(AggFunc::Kurtosis)
+    "kurtosis_pop" => Some(AggFunc::KurtosisPop)
+    "skewness" => Some(AggFunc::Skewness)
     "decimal_average" => Some(AggFunc::DecimalAverage)
     "any_value" => Some(AggFunc::AnyValue)
     "mode" => Some(AggFunc::Mode)
@@ -6408,6 +6437,18 @@ fn two_argument_aggregate_from_keyword(word : String) -> AggFunc? {
     "covar_pop" => Some(AggFunc::CovarPop)
     "covar_samp" => Some(AggFunc::CovarSamp)
     "regr_count" => Some(AggFunc::RegrCount)
+    // The regression aggregates take `(y, x)`: the FIRST argument is the dependent variable and
+    // the second the independent one, which is DuckDB's own signature and the SQL standard. The
+    // corpus's extreme-value steps are written in that order (`regr_sxx(0, 2e230*i)` is inf).
+    "regr_avgx" => Some(AggFunc::RegrAvgX)
+    "regr_avgy" => Some(AggFunc::RegrAvgY)
+    "regr_sxx" => Some(AggFunc::RegrSxx)
+    "regr_syy" => Some(AggFunc::RegrSyy)
+    "regr_sxy" => Some(AggFunc::RegrSxy)
+    "regr_slope" => Some(AggFunc::RegrSlope)
+    "regr_intercept" => Some(AggFunc::RegrIntercept)
+    "regr_r2" => Some(AggFunc::RegrR2)
+    "corr" => Some(AggFunc::Corr)
     _ => None
   }
 }
@@ -6875,6 +6916,12 @@ fn window_node_from_base(
         // whole-partition frame for it and refuses an ordered or explicitly framed form by
         // name.
         (AggFunc::RegrCount, Some(_)) => ()
+        // The statistics pair aggregates have the same shape: the second value is the pair's x,
+        // carried on the Window node and evaluated per row. The binder accepts only the
+        // whole-partition default frame for them (the corpus's window steps), and refuses an
+        // ordered or explicitly framed form by name.
+        (_, Some(_)) if is_statistics_aggregate(func) &&
+          statistics_two_argument(func) => ()
         // DuckDB validates `approx_top_k`'s `k` while it binds the aggregate's arguments,
         // which happens before the window is planned. A non-constant k is therefore the
         // Binder error it reports for the plain aggregate form, not a window-shape
@@ -6927,7 +6974,24 @@ fn window_node_from_base(
         // refuses a frame whose top count is tied (its grouped rule), never guessing a value.
         | AggFunc::Mode
         | AggFunc::Entropy
-        | AggFunc::RegrCount => WindowFunc::FrameAggregate(func)
+        | AggFunc::RegrCount
+        // The statistics family: one- and two-argument forms are both recomputed over the
+        // frame with the same per-frame evaluator the grouped path uses.
+        | AggFunc::VarPop
+        | AggFunc::VarSamp
+        | AggFunc::Sem
+        | AggFunc::Kurtosis
+        | AggFunc::KurtosisPop
+        | AggFunc::Skewness
+        | AggFunc::RegrAvgX
+        | AggFunc::RegrAvgY
+        | AggFunc::RegrSxx
+        | AggFunc::RegrSyy
+        | AggFunc::RegrSxy
+        | AggFunc::RegrSlope
+        | AggFunc::RegrIntercept
+        | AggFunc::RegrR2
+        | AggFunc::Corr => WindowFunc::FrameAggregate(func)
         other => {
           p.fail(
             EngineError::NotSupported(

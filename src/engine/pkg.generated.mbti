@@ -221,6 +221,21 @@ pub(all) enum AggFunc {
   First
   Last
   CombineAggr
+  VarPop
+  VarSamp
+  Sem
+  RegrAvgX
+  RegrAvgY
+  RegrSxx
+  RegrSyy
+  RegrSxy
+  RegrSlope
+  RegrIntercept
+  RegrR2
+  Corr
+  Kurtosis
+  KurtosisPop
+  Skewness
 }
 
 #derive(Eq, @debug.Debug)

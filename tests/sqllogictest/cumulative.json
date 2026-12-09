@@ -954,7 +954,7 @@
     {
       "name": "test_count_all_types.test",
       "steps": 16,
-      "queries": 14
+      "queries": 2
     },
     {
       "name": "test_count_star.test",
@@ -1224,7 +1224,7 @@
     {
       "name": "test_jaro_winkler.test",
       "steps": 43,
-      "queries": 41
+      "queries": 39
     },
     {
       "name": "test_kahan_avg.test",

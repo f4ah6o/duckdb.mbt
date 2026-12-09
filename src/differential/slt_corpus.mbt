@@ -3708,8 +3708,8 @@ fn slt_files_chunk_0(files : Array[SltFile]) -> Unit {
         [["{1=TGTA}", "7235425910004250312"], ["{1=CGGT, 2=CCTC}", "1011047862598495049"], ["{}", "13787848793156543929"], ["{1=TCTA, 2=NULL, 3=CGGT}", "6001596667924474868"], ["{1=TGTA, 2=CGGT, 3=CCTC, 4=TCTA, 5=AGGG}", "16287978232011168685"], ["NULL", "13787848793156543929"]],
       ),
       StatementOk("CREATE TABLE map_as_list AS 	SELECT * FROM (VALUES 		([{'key':1, 'value':'TGTA'}]), 		([{'key':1, 'value':'CGGT'}, {'key':2, 'value':'CCTC'}]), 		([]), 		([{'key':1, 'value':'TCTA'}, {'key':2, 'value':NULL}, {'key':3, 'value':'CGGT'}]), 		([{'key':1, 'value':'TGTA'}, {'key':2, 'value':'CGGT'}, {'key':3, 'value':'CCTC'}, {'key':4, 'value':'TCTA'}, {'key':5, 'value':'AGGG'}]), 		(NULL) ) tbl(m);"),
-      Skipped("query without expected result"),
-      Skipped("query without expected result"),
+      Skipped("query label"),
+      Skipped("query label"),
       StatementOk("CREATE TYPE resistor AS ENUM ( 	'black', 	'brown', 	'red', 	'orange', 	'yellow', 	'green', 	'blue', 	'violet', 	'grey', 	'white' );"),
       StatementOk("CREATE TABLE enums (r resistor);"),
       StatementOk("INSERT INTO enums VALUES 	('black'), 	('brown'), 	('red'), 	('orange'), 	('yellow'), 	('green'), 	('blue'), 	('violet'), 	('grey'), 	('white'), 	(NULL) ;"),
@@ -16678,66 +16678,18 @@ fn slt_files_chunk_3(files : Array[SltFile]) -> Unit {
   files.push({
     name: "test_count_all_types.test",
     steps: [
-      Query(
-        "SELECT COUNT(n) FROM test_vector_types(NULL::INT, all_flat=false) t(n);",
-        "I nosort count_int",
-        [],
-      ),
-      Query(
-        "SELECT list_aggr(n, 'count') FROM test_vector_types(NULL::INT[], all_flat=false) t(n);",
-        "I nosort count_int_list",
-        [],
-      ),
-      Query(
-        "SELECT COUNT(n) FROM test_vector_types(NULL::VARCHAR, all_flat=false) t(n);",
-        "I nosort count_varchar",
-        [],
-      ),
-      Query(
-        "SELECT COUNT(DISTINCT n) FROM test_vector_types(NULL::INT, all_flat=false) t(n);",
-        "I nosort count_distinct_int",
-        [],
-      ),
-      Query(
-        "SELECT COUNT(DISTINCT n) FROM test_vector_types(NULL::VARCHAR, all_flat=false) t(n);",
-        "I nosort count_distinct_varchar",
-        [],
-      ),
-      Query(
-        "SELECT n, COUNT(n) FROM test_vector_types(NULL::INT, all_flat=false) t(n) GROUP BY n ORDER BY ALL;",
-        "I nosort count_int_grouped",
-        [],
-      ),
-      Query(
-        "SELECT COUNT(n) FROM test_vector_types(NULL::INT, all_flat=true) t(n);",
-        "I nosort count_int",
-        [],
-      ),
-      Query(
-        "SELECT list_aggr(n, 'count') FROM test_vector_types(NULL::INT[], all_flat=true) t(n);",
-        "I nosort count_int_list",
-        [],
-      ),
-      Query(
-        "SELECT COUNT(n) FROM test_vector_types(NULL::VARCHAR, all_flat=true) t(n);",
-        "I nosort count_varchar",
-        [],
-      ),
-      Query(
-        "SELECT COUNT(DISTINCT n) FROM test_vector_types(NULL::INT, all_flat=true) t(n);",
-        "I nosort count_distinct_int",
-        [],
-      ),
-      Query(
-        "SELECT COUNT(DISTINCT n) FROM test_vector_types(NULL::VARCHAR, all_flat=true) t(n);",
-        "I nosort count_distinct_varchar",
-        [],
-      ),
-      Query(
-        "SELECT n, COUNT(n) FROM test_vector_types(NULL::INT, all_flat=true) t(n) GROUP BY n ORDER BY ALL;",
-        "I nosort count_int_grouped",
-        [],
-      ),
+      Skipped("query label"),
+      Skipped("query label"),
+      Skipped("query label"),
+      Skipped("query label"),
+      Skipped("query label"),
+      Skipped("query label"),
+      Skipped("query label"),
+      Skipped("query label"),
+      Skipped("query label"),
+      Skipped("query label"),
+      Skipped("query label"),
+      Skipped("query label"),
       StatementOk("CREATE TABLE int(i INT);"),
       StatementOk("INSERT INTO int FROM range(128); INSERT INTO int SELECT NULL FROM range(128); INSERT INTO int FROM range(77); INSERT INTO int SELECT NULL FROM range(61); INSERT INTO int FROM range(88); INSERT INTO int SELECT NULL FROM range(33); INSERT INTO int FROM range(44); INSERT INTO int SELECT NULL FROM range(11); INSERT INTO int FROM range(13); INSERT INTO int SELECT NULL FROM range(27);"),
       Query(
@@ -29214,16 +29166,8 @@ fn slt_files_chunk_5(files : Array[SltFile]) -> Unit {
       ),
       StatementOk("create table test as select '0000' || range::varchar s from range(10000);"),
       Skipped("require"),
-      Query(
-        "select avg(jaro_winkler_similarity('00000000', s)) from test;",
-        "T nosort q0",
-        [],
-      ),
-      Query(
-        "select avg(jaro_winkler_similarity(s, '00000000')) from test;",
-        "T nosort q0",
-        [],
-      ),
+      Skipped("query label"),
+      Skipped("query label"),
       Query(
         "SELECT jaro_similarity(a, b), jaro_similarity(a, b, cutoff) FROM (VALUES ('CRATE', 'TRACE', 0.6), ('fly', 'ant', 0.8)) strings(a, b, cutoff);",
         "TT rowsort",

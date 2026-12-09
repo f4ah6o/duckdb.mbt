@@ -2331,9 +2331,12 @@ test "VARCHAR tuple text casts to a STRUCT positionally" {
 }
 
 ///|
-/// The refused-by-name aggregate families carry their measurement: a correct value would be
-/// scored as a MISMATCH because the corpus expectations are rounded text, so no value ships.
-test "rounded-expectation aggregates are refused by name" {
+/// The statistics family used to be refused by name because the SQLLogicTest harness compared
+/// a rounded expectation as exact text. The harness now applies DuckDB's own `ApproxEqual`
+/// rule, so the family is implemented and its values are pinned in
+/// aggregate_statistics_wbtest.mbt; this test keeps the historical reason from being
+/// reintroduced as a refusal.
+test "statistics aggregates answer instead of refusing" {
   let db = Database::new()
   for
     sql in [
@@ -2341,12 +2344,8 @@ test "rounded-expectation aggregates are refused by name" {
       "select sem(1)",
     ] {
     match db.execute(sql) {
-      Ok(_) => fail(sql + " must be refused rather than answered")
-      Err(error) =>
-        inspect(
-          error.message().contains("aggregate statistics:"),
-          content="true",
-        )
+      Ok(_) => ()
+      Err(error) => fail(sql + " must be answered: " + error.message())
     }
   }
 }

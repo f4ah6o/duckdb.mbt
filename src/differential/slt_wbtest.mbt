@@ -1068,6 +1068,39 @@ test "sqllogictest: ingested files are classified" {
   // the 28 skips stay behind that CTAS. hash_func 22/0/1/10 is unchanged (its refusal is not
   // HASH). pass 7997 -> 8005, unsupported 405 -> 397, judged 8402 and skip 2460 unchanged,
   // mismatch 0 on js.
+  // THE COMPARATOR NOW USES DUCKDB'S OWN NUMERIC RULE, AND THE FAMILIES IT WAS BLOCKING ARE
+  // IMPLEMENTED. The harness compared a numeric cell exactly when its text differed; DuckDB's
+  // runner casts both sides to the column type and calls Value::ValuesAreEqual, whose FLOAT/
+  // DOUBLE arm is ApproxEqual: two NaNs are equal, other non-finite pairs need plain equality,
+  // and finite pairs use |expected - actual| <= |actual| * 0.01 + 1e-8 (test/sqlite/
+  // result_helper.cpp, src/common/types/value.cpp, src/common/types.cpp). The corpus's
+  // six-decimal cells are that engine's rounded text, so without the rule a CORRECT
+  // statistics/jaro/list-distance answer was a mismatch; that measurement is why those
+  // families used to be refused by name. `rowsort` also had to sort by DuckDB's byte order:
+  // String::compare is MoonBit's SHORTLEX order, which put "NULL" before "20.000000" and could
+  // pair a NULL row with a value row.
+  // Implemented: the statistics aggregates (var_pop/var_samp/variance/sem, the regr family,
+  // corr, kurtosis/kurtosis_pop/skewness -- their Terriberry and Welford accumulators are in
+  // aggregate_statistics.mbt), jaro_similarity/jaro_winkler_similarity over CHARACTERS with
+  // rapidfuzz's window, prefix boost and cutoff transformation (jaro.mbt), and
+  // list_distance/list_cosine_similarity/list_cosine_distance plus the <-> and <=> operators
+  // (array_kernels.hpp's scaled cosine fallback and clamp, and the measured LIST overload
+  // choice). Per file: test_regression 16/0/54/17 -> 70/0/0/17, test_jaro_winkler 1/0/41/1 ->
+  // 40/0/0/3, test_kurtosis 7/0/15/6 -> 22/0/0/6, test_skewness 7/0/13/6 -> 19/0/1/6 (its
+  // remaining refusal is the comma-FROM row bound, not skewness), test_corr 3/0/8/2 ->
+  // 11/0/0/2, test_sem 3/0/6/2 -> 9/0/0/2, test_stddev 20/0/15/0 -> 34/0/1/0 (SUMMARIZE stays
+  // refused), list_cosine_similarity 4/0/14/12 -> 18/0/0/12, list_distance 4/0/18/13 ->
+  // 23/0/0/12.
+  // ONE MEASUREMENT CORRECTION CAME WITH IT: a LABELLED query (`query T nosort q0`) is
+  // hash-compared by DuckDB's runner and this harness implements neither labels nor hashes, so
+  // scripts/generate_slt_corpus.py now records those steps as SKIP (`query label`) instead of
+  // judging them against an empty expectation. That moved test_jaro_winkler's two labelled
+  // steps and test_count_all_types' twelve from unjudgeable comparisons to skips
+  // (test_count_all_types 4/0/12/0 -> 4/0/0/12); no PASS moved, and the one test_vector_types
+  // case that a reader can judge (test_bignum_subtract) still counts as unsupported.
+  // pass 8322 -> 8503, unsupported 355 -> 161, judged 8677 -> 8664, skip 2185 -> 2198,
+  // mismatch 0 on all four targets.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {
@@ -1329,6 +1362,107 @@ test "sqllogictest: the corpus stores the empty string, not the (empty) spelling
   run_slt_file(file, report)
   inspect(report.passed, content="1")
   inspect(report.mismatched, content="2")
+}
+
+///|
+/// The numeric fallback is DuckDB's `ApproxEqual`, not exact equality. Its tolerance is one
+/// percent of the answer's magnitude plus 1e-8 (src/common/types.cpp). That is the rule the
+/// corpus's six-decimal cells were written against, so a correct DOUBLE answer must pass
+/// against them; getting it wrong would keep every statistics and list-distance family in the
+/// refusal column.
+test "sqllogictest: numeric cells use DuckDB's ApproxEqual tolerance" {
+  // One percent of the actual value, plus 1e-8 absolute, is the whole rule.
+  inspect(slt_approx_equal_double(1.0, 1.009), content="true")
+  inspect(slt_approx_equal_double(1.0, 1.02), content="false")
+  // Near zero the relative part vanishes, so only 1e-8 remains: the rule is not a wildcard.
+  inspect(slt_approx_equal_double(0.0, 1.0e-9), content="true")
+  inspect(slt_approx_equal_double(0.0, 1.0e-7), content="false")
+  // A NaN answer is a value, and two NaNs are equal; NaN is not equal to a number.
+  let nan = 0.0 / 0.0
+  let inf = 1.0 / 0.0
+  inspect(slt_approx_equal_double(nan, nan), content="true")
+  inspect(slt_approx_equal_double(nan, 1.0), content="false")
+  inspect(slt_approx_equal_double(1.0, nan), content="false")
+  // Non-finite pairs fall back to plain equality (no tolerance around infinity).
+  inspect(slt_approx_equal_double(inf, inf), content="true")
+  inspect(slt_approx_equal_double(inf, -inf), content="false")
+  inspect(slt_approx_equal_double(1.0, inf), content="false")
+  // FLOAT gets the float-width epsilon, computed in double and rounded once.
+  inspect(slt_approx_equal_float(1.0F, 1.005F), content="true")
+  inspect(slt_approx_equal_float(1.0F, 1.02F), content="false")
+  // The cell rule reaches the same conclusion for a Scalar.
+  inspect(
+    slt_numeric_cell_matches(@engine.Scalar::Double(nan), "NAN"),
+    content="true",
+  )
+  inspect(
+    slt_numeric_cell_matches(@engine.Scalar::Double(inf), "Infinity"),
+    content="true",
+  )
+  inspect(
+    slt_numeric_cell_matches(@engine.Scalar::Double(1.0), "0.0"),
+    content="false",
+  )
+  // End to end: a rounded expectation and a one-percent-off expectation both pass, a two
+  // percent one does not, and a tiny value is not absorbed by the absolute epsilon.
+  let report = SltReport::new()
+  let file : SltFile = {
+    name: "tolerance.test",
+    steps: [
+      Query("SELECT (1.0::DOUBLE) / 3.0", "I", [["0.333333"]]),
+      Query("SELECT 1.0::DOUBLE", "I", [["1.009"]]),
+      Query("SELECT 1.0::DOUBLE", "I", [["1.02"]]),
+      Query("SELECT 0.0000001::DOUBLE", "I", [["0.0"]]),
+    ],
+  }
+  run_slt_file(file, report)
+  inspect(report.passed, content="2")
+  inspect(report.mismatched, content="2")
+}
+
+///|
+/// `rowsort` aligns rows by DuckDB's byte-wise string order, not MoonBit's shortlex order.
+///
+/// `String::compare` compares lengths first, so under it "NULL" sorts before "20.000000" and a
+/// NULL row could be paired with a value row. DuckDB's runner sorts the rendered strings with
+/// `std::string`'s operator<, which puts "20.000000" first; the alignment below only holds under
+/// that order.
+test "sqllogictest: rowsort uses DuckDB's byte order, not shortlex" {
+  inspect(compare_text_lexicographic("NULL", "20.000000") > 0, content="true")
+  inspect(compare_text_lexicographic("10", "9") < 0, content="true")
+  inspect(row_order_by_text([["NULL"], ["20.000000"]])[0], content="1")
+  let report = SltReport::new()
+  let file : SltFile = {
+    name: "rowsort.test",
+    steps: [
+      Query(
+        "SELECT x FROM (VALUES (20.0::DOUBLE), (NULL)) t(x)",
+        "I rowsort",
+        [["20.000000"], ["NULL"]],
+      ),
+    ],
+  }
+  run_slt_file(file, report)
+  inspect(report.passed, content="1")
+}
+
+///|
+/// The mismatch report names a cell that is actually wrong. The pass/fail decision applies the
+/// BOOLEAN and numeric value rules; the diagnosis loop used to apply only the BOOLEAN one, so a
+/// row that failed on a later column could be reported against an earlier column that agreed
+/// by value.
+test "sqllogictest: mismatch diagnosis skips cells that agree by value" {
+  let report = SltReport::new()
+  let file : SltFile = {
+    name: "diagnosis.test",
+    steps: [Query("SELECT 1.0, 2.0", "II", [["1", "3"]])],
+  }
+  run_slt_file(file, report)
+  inspect(report.mismatched, content="1")
+  inspect(
+    report.samples[0].contains("column 2 expected 3, got 2.0"),
+    content="true",
+  )
 }
 
 ///|
