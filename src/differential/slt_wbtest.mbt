@@ -1345,6 +1345,16 @@ test "sqllogictest: ingested files are classified" {
   // included), which is what 2.0.1 hashes. pass 9454 -> 9456, unsupported 48 -> 46, judged 9502,
   // skip 2089, mismatch 0.
 
+  // COLLATED AGGREGATES. The aggregate stage binds its arguments against the input column LIST,
+  // which carries no collation, so the COUNT shapes with a measured rule are rewritten at plan
+  // time (where the table's collations are known): a bare collated column and `hash(<collated
+  // column>)` become their normalised form, so `count(DISTINCT s)` and `count(DISTINCT hash(s))`
+  // over the corpus's `collated` table answer 1 and 1. ORDER BY over a collated column sorts by
+  // the normalised text; GROUP BY and DISTINCT over one are refused by name (their projected
+  // value would have to keep the row's own spelling, which the grouped projection cannot express
+  // here), as is any other aggregate over one. pass 9456 -> 9457, unsupported 46 -> 45,
+  // judged 9502, skip 2089, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

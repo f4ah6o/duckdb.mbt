@@ -394,8 +394,20 @@ test "a collated column compares, projects and hashes through its collation" {
     session_collation_run(db, "SELECT upper(s) FROM names"),
     content="ERROR[not_supported]",
   )
+  // COUNT(DISTINCT ...) has a measured rule: it deduplicates through the normalised text, so the
+  // two rows ('A', 'b') are 2 distinct values here and `count(DISTINCT hash(s))` likewise.
   inspect(
     session_collation_run(db, "SELECT count(DISTINCT s) FROM names"),
+    content="2",
+  )
+  inspect(
+    session_collation_run(db, "SELECT count(DISTINCT hash(s)) FROM names"),
+    content="2",
+  )
+  // GROUP BY would have to group by the normalised text while projecting the row's own
+  // spelling, which this engine's grouped projection cannot express, so it refuses by name.
+  inspect(
+    session_collation_run(db, "SELECT s, count(*) FROM names GROUP BY s"),
     content="ERROR[not_supported]",
   )
 }

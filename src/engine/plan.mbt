@@ -932,6 +932,155 @@ priv struct SelectBody {
 }
 
 ///|
+/// The COUNT argument's normalised form when this item is one of the shapes the collation can
+/// answer, or `None`.
+///
+/// The aggregate stage binds its arguments against the input column LIST, which carries no
+/// collation, so `count(DISTINCT s)` over a NOCASE column would deduplicate 'ABC' and 'abc'
+/// separately (2 where DuckDB answers 1). Two shapes have a measured rule and are rewritten to
+/// the collation's normalisation: a bare collated column, and `hash(<collated column>)` (whose
+/// value is the hash of the normalised text).
+fn collated_count_argument(
+  argument : Expr,
+  collations : Array[String?],
+  names : Array[String],
+) -> Expr? raise EngineError {
+  match argument {
+    Column(name~, qualifier=None) =>
+      match collation_of_column(collations, names, name) {
+        Some(collation) => Some(apply_collation(argument, collation))
+        None => None
+      }
+    Call(name~, args~, named~) =>
+      if name.to_lower() == "hash" && named.length() == 0 && args.length() == 1 {
+        match collated_count_argument(args[0], collations, names) {
+          Some(inner) => Some(Call(name="hash", args=[inner], named=[]))
+          None => None
+        }
+      } else {
+        None
+      }
+    _ => None
+  }
+}
+
+///|
+/// Whether this item is a `count(...)` whose argument the collation can answer.
+fn is_supported_collated_count(
+  item : SelectItem,
+  collations : Array[String?],
+  names : Array[String],
+) -> Bool raise EngineError {
+  match item {
+    Item(expr=Aggregate(func~, arg~, ..), ..) =>
+      if func != AggFunc::Count {
+        false
+      } else {
+        match arg {
+          Some(argument) =>
+            collated_count_argument(argument, collations, names) is Some(_)
+          None => false
+        }
+      }
+    _ => false
+  }
+}
+
+///|
+/// The select items with the supported collated COUNT shapes normalised.
+fn rewrite_collated_count_items(
+  items : Array[SelectItem],
+  collations : Array[String?],
+  names : Array[String],
+) -> Array[SelectItem] raise EngineError {
+  let rewritten : Array[SelectItem] = []
+  for item in items {
+    match item {
+      Item(
+        expr=Aggregate(func~, arg~, extra~, distinct~, order_by~, filter~),
+        as_name~,
+      ) =>
+        match arg {
+          Some(argument) =>
+            match collated_count_argument(argument, collations, names) {
+              Some(normalised) =>
+                rewritten.push(
+                  Item(
+                    expr=Aggregate(
+                      func~,
+                      arg=Some(normalised),
+                      extra~,
+                      distinct~,
+                      order_by~,
+                      filter~,
+                    ),
+                    as_name~,
+                  ),
+                )
+              None => rewritten.push(item)
+            }
+          None => rewritten.push(item)
+        }
+      _ => rewritten.push(item)
+    }
+  }
+  rewritten
+}
+
+///|
+/// The collation a column name carries in `collations`, matched case-insensitively.
+fn collation_of_column(
+  collations : Array[String?],
+  names : Array[String],
+  name : String,
+) -> String? {
+  let target = name.to_lower()
+  for index = 0
+      index < names.length() && index < collations.length()
+      index = index + 1 {
+    if names[index].to_lower() == target {
+      return collations[index]
+    }
+  }
+  None
+}
+
+///|
+/// `expr` normalised when it IS a collated column, or `None`.
+fn collated_column_expr(
+  expr : Expr,
+  collations : Array[String?],
+  names : Array[String],
+) -> Expr? raise EngineError {
+  match expr {
+    Column(name~, qualifier=None) =>
+      match collation_of_column(collations, names, name) {
+        Some(collation) => Some(apply_collation(expr, collation))
+        None => None
+      }
+    _ => None
+  }
+}
+
+///|
+/// Whether `expr` mentions any column that carries a collation.
+fn collated_column_mention(
+  expr : Expr,
+  collations : Array[String?],
+  names : Array[String],
+) -> Bool {
+  for index = 0
+      index < names.length() && index < collations.length()
+      index = index + 1 {
+    match collations[index] {
+      Some(_) => if expr_mentions_column(expr, names[index]) { return true }
+      None => ()
+    }
+  }
+  false
+}
+
+///|
 /// The plan for one SELECT body: FROM, WHERE, then projection or aggregation.
 fn plan_select_body(
   db : Database,
@@ -967,7 +1116,12 @@ fn plan_select_body(
       for item in stmt.items {
         match item {
           Item(expr~, ..) =>
-            if contains_aggregate(expr) {
+            if contains_aggregate(expr) &&
+              !is_supported_collated_count(
+                item,
+                collations,
+                source_schema.names,
+              ) {
               for index = 0; index < collations.length(); index = index + 1 {
                 match collations[index] {
                   Some(collation) =>
@@ -990,6 +1144,78 @@ fn plan_select_body(
         }
       }
     None => ()
+  }
+  // The aggregate stage binds its items against the input column LIST, which carries no
+  // collation, so the COUNT shapes with a measured collation rule are rewritten to their
+  // normalised form here, where the table's collations are still known. GROUP BY and ORDER BY
+  // over a collated column group and sort by the normalised text (the projected value stays the
+  // row's own), and a DISTINCT or an expression that only MENTIONS one is refused by name.
+  let stmt = match source_collations {
+    Some(collations) => {
+      if stmt.distinct {
+        for item in stmt.items {
+          match item {
+            Item(expr~, ..) =>
+              if collated_column_mention(expr, collations, source_schema.names) {
+                raise EngineError::NotSupported(
+                  feature="DISTINCT over a collated column",
+                  detail="the DISTINCT stage deduplicates the PROJECTED value, which is the row's own spelling; DuckDB deduplicates the collated one and keeps a representative, so answering would need a rule this engine has not measured",
+                )
+              }
+            _ => ()
+          }
+        }
+      }
+      let groups : Array[Expr] = []
+      for group in stmt.group_by {
+        // A collated key would have to group by its normalised text, but the projected value of
+        // that key is the row's own spelling and this engine's grouped projection requires the
+        // item to BE the key expression. Refused by name rather than answered with the binary
+        // grouping or a normalised projection (duckdb keeps the representative row's text).
+        if collated_column_mention(group, collations, source_schema.names) {
+          raise EngineError::NotSupported(
+            feature="GROUP BY a collated column",
+            detail="a collated column groups by its normalised text while the projected value stays the row's own spelling; this engine's grouped projection requires the item to be the key expression, so the grouping is refused rather than answered with the binary rule or a normalised value",
+          )
+        }
+        groups.push(group)
+      }
+      let order_by : Array[OrderKey] = []
+      for key in stmt.order_by {
+        match collated_column_expr(key.expr, collations, source_schema.names) {
+          Some(normalised) =>
+            order_by.push({
+              expr: normalised,
+              descending: key.descending,
+              nulls_first: key.nulls_first,
+            })
+          None =>
+            if collated_column_mention(
+                key.expr,
+                collations,
+                source_schema.names,
+              ) {
+              raise EngineError::NotSupported(
+                feature="ORDER BY an expression over a collated column",
+                detail="a collated column sorts by its normalised text; an expression that only mentions one would sort by the binary value, so it is refused rather than answered with a different order",
+              )
+            } else {
+              order_by.push(key)
+            }
+        }
+      }
+      {
+        ..stmt,
+        items: rewrite_collated_count_items(
+          stmt.items,
+          collations,
+          source_schema.names,
+        ),
+        group_by: groups,
+        order_by,
+      }
+    }
+    None => stmt
   }
   let filtered = match stmt.where_ {
     Some(predicate) => {

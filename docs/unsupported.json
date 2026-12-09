@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 9502,
-    "pass": 9456,
+    "pass": 9457,
     "mismatch": 0,
-    "unsupported": 46,
+    "unsupported": 45,
     "skip": 2089
   },
   "rootCauses": [
@@ -250,19 +250,6 @@
         {
           "file": "setseed_pinned_values.test",
           "sql": "SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 10 PERCENT (reservoir))"
-        }
-      ]
-    },
-    {
-      "feature": "an aggregate over a collated column",
-      "casesUnlocked": 1,
-      "files": [
-        "hash_comparison_keys.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(DISTINCT s), count(DISTINCT hash(s)) FROM collated"
         }
       ]
     },
