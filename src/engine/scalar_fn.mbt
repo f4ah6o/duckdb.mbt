@@ -1676,23 +1676,11 @@ fn scalar_type_for_call(
       match (arg_types[0], arg_types[1]) {
         (Float, Float) => Float
         (Float, Null | Unknown) | (Null | Unknown, Float) => Float
-        // Two INTEGER arguments are a corpus/oracle divergence: the corpus step
-        // `select nextafter(99, 1)` expects 99, while the pinned 2.0.1 oracle converts both to
-        // DOUBLE and answers 98.99999999999999 (measured with CAST(... AS VARCHAR)). A correct
-        // value would be recorded as a mismatch, so that pair is refused by name. Every OTHER
-        // numeric pair (including an integer beside a floating value, measured:
-        // typeof(nextafter(1::INTEGER, 2.0::DOUBLE)) is DOUBLE) binds to DOUBLE, which is what
-        // lets the corpus's floating comparisons run.
-        _ =>
-          match (arg_types[0], arg_types[1]) {
-            (Null | Unknown, _) | (_, Null | Unknown) => Double
-            (Float, _) | (_, Float) | (Double, _) | (_, Double) => Double
-            _ =>
-              raise EngineError::NotSupported(
-                feature="scalar function: nextafter over two integers",
-                detail="the corpus expects nextafter(99, 1) to be 99 while the pinned 2.0.1 oracle converts the pair to DOUBLE and answers 98.99999999999999, so a correct value would be a mismatch; the FLOAT and DOUBLE forms are implemented",
-              )
-          }
+        // Every other accepted pair binds to DOUBLE (measured: the two-integer pair
+        // nextafter(99, 1) is 98.99999999999999 DOUBLE, and nextafter(1::INTEGER, 2.0::DOUBLE)
+        // is DOUBLE). The corpus's integer-pair cells are written 99 / 1; the SQLLogicTest
+        // comparator's ApproxEqual rule is what makes the DOUBLE answer judgeable there.
+        _ => Double
       }
     }
     "typeof" => Varchar

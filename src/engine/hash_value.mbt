@@ -233,11 +233,40 @@ fn hash_interval_fields(value : Interval) -> (Int32, Int32, Int64) {
 }
 
 ///|
-/// Hash(interval_t): the XOR of the three normalised fields' int64 hashes.
+/// DuckDB 2.0.1's `interval_t::Normalize(months, days, micros)` (interval.hpp): the FLOOR
+/// carries of microseconds into days and days into months, in int64.
+///
+/// This is the rule `Hash(interval_t)` uses (hash.cpp: `val.Normalize(...)` then the XOR of the
+/// three int64 hashes). It does NOT saturate -- the saturation lives in `Borrow`, which only the
+/// storage conversion calls -- so the extreme corpus fields stay distinct: the pair
+/// (INT64_MIN microseconds, INT64_MIN + 1 microseconds) normalises to different micros and
+/// hashes differently, while the saturated encoding in `hash_interval_fields` collapsed them.
+fn interval_normalize_fields(value : Interval) -> (Int64, Int64, Int64) {
+  let micros_per_day = 86400000000L
+  let mut carry_days = value.micros / micros_per_day
+  let mut micros = value.micros - carry_days * micros_per_day
+  if micros < 0L {
+    carry_days = carry_days - 1L
+    micros = micros + micros_per_day
+  }
+  let mut days = value.days.to_int64() + carry_days
+  let mut carry_months = days / 30L
+  days = days - carry_months * 30L
+  if days < 0L {
+    carry_months = carry_months - 1L
+    days = days + 30L
+  }
+  let months = value.months.to_int64() + carry_months
+  (months, days, micros)
+}
+
+///|
+/// Hash(interval_t): the XOR of the three int64 fields' hashes after `Normalize`, exactly as
+/// DuckDB 2.0.1's `Hash(interval_t)` (src/common/types/hash.cpp) does.
 fn hash_interval(value : Interval) -> UInt64 {
-  let (months, days, micros) = hash_interval_fields(value)
-  hash_murmur64(months.to_int64().reinterpret_as_uint64()) ^
-  hash_murmur64(days.to_int64().reinterpret_as_uint64()) ^
+  let (months, days, micros) = interval_normalize_fields(value)
+  hash_murmur64(months.reinterpret_as_uint64()) ^
+  hash_murmur64(days.reinterpret_as_uint64()) ^
   hash_murmur64(micros.reinterpret_as_uint64())
 }
 

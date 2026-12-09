@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8925,
-    "pass": 8764,
+    "judged": 8943,
+    "pass": 8782,
     "mismatch": 0,
     "unsupported": 161,
-    "skip": 2236
+    "skip": 2218
   },
   "rootCauses": [
     {
@@ -584,11 +584,12 @@
     },
     {
       "feature": "statement: COPY",
-      "casesUnlocked": 5,
+      "casesUnlocked": 6,
       "files": [
         "expression_tree_depth.test",
         "string_to_list_cast.test",
         "string_to_struct_cast.test",
+        "test_throwing_filter_pushdown.test",
         "tpcds_q14_topn.test",
         "tpcds_q59_topn.test"
       ],
@@ -604,6 +605,10 @@
         {
           "file": "string_to_struct_cast.test",
           "sql": "COPY (SELECT '{a: 8, b: \"hello, DuckDB\"}') TO '{TEST_DIR}/assorted_structs.csv';"
+        },
+        {
+          "file": "test_throwing_filter_pushdown.test",
+          "sql": "COPY (SELECT CASE WHEN i < 50000 THEN (i % 100)::VARCHAR ELSE 'not_a_number' END AS s FROM range(100000) t(i))     TO '{TEST_DIR}/throwing_filter_pushdown.parquet' (FORMAT parquet)"
         },
         {
           "file": "tpcds_q14_topn.test",
@@ -691,6 +696,28 @@
       ]
     },
     {
+      "feature": "table function in FROM: pragma_storage_info()",
+      "casesUnlocked": 3,
+      "files": [
+        "hash_comparison_keys.test",
+        "test_throwing_filter_pushdown.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT DISTINCT segment_type FROM pragma_storage_info('stored') WHERE segment_type IN ('TINYINT', 'DECIMAL(10,1)') ORDER BY segment_type"
+        },
+        {
+          "file": "test_throwing_filter_pushdown.test",
+          "sql": "SELECT count(*) > 0 FROM pragma_storage_info('dict_strings') WHERE column_name = 's' AND compression IN ('DICT_FSST', 'Dictionary')"
+        },
+        {
+          "file": "test_throwing_filter_pushdown.test",
+          "sql": "SELECT count(*) > 0 FROM pragma_storage_info('rle_values') WHERE column_name = 'val' AND compression = 'RLE'"
+        }
+      ]
+    },
+    {
       "feature": "statement: ATTACH/DETACH",
       "casesUnlocked": 2,
       "files": [
@@ -705,24 +732,6 @@
         {
           "file": "flatten.test",
           "sql": "ATTACH '{TEST_DIR}/flatten_validity.duckdb' AS flatten_db (ROW_GROUP_SIZE 2048)"
-        }
-      ]
-    },
-    {
-      "feature": "statement: CHECKPOINT",
-      "casesUnlocked": 2,
-      "files": [
-        "test_throwing_filter_pushdown.test",
-        "test_url_encode.test"
-      ],
-      "cases": [
-        {
-          "file": "test_throwing_filter_pushdown.test",
-          "sql": "CHECKPOINT"
-        },
-        {
-          "file": "test_url_encode.test",
-          "sql": "CHECKPOINT;"
         }
       ]
     },
@@ -753,6 +762,19 @@
         {
           "file": "arg_min_max_n.test",
           "sql": "SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;"
+        }
+      ]
+    },
+    {
+      "feature": "CREATE TABLE AS with a collated column",
+      "casesUnlocked": 1,
+      "files": [
+        "hash_comparison_keys.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "CREATE TABLE collated AS SELECT i, CASE WHEN i % 2 = 0 THEN 'ABC' ELSE 'abc' END::VARCHAR COLLATE NOCASE AS s FROM range(5000) t(i);"
         }
       ]
     },
@@ -822,46 +844,7 @@
       ]
     },
     {
-      "feature": "scalar function: nextafter over two integers",
-      "casesUnlocked": 1,
-      "files": [
-        "test_nextafter.test"
-      ],
-      "cases": [
-        {
-          "file": "test_nextafter.test",
-          "sql": "select nextafter(99, 1)"
-        }
-      ]
-    },
-    {
-      "feature": "SET debug_verify_aggregate_state_export",
-      "casesUnlocked": 1,
-      "files": [
-        "test_avg_timestamp_infinity.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg_timestamp_infinity.test",
-          "sql": "SET debug_verify_aggregate_state_export=true"
-        }
-      ]
-    },
-    {
-      "feature": "SET debug_verify_serializer",
-      "casesUnlocked": 1,
-      "files": [
-        "mode_rewrite.test"
-      ],
-      "cases": [
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SET debug_verify_serializer=true;"
-        }
-      ]
-    },
-    {
-      "feature": "SET variant_minimum_shredding_size",
+      "feature": "scalar function: hash over a collated VARCHAR",
       "casesUnlocked": 1,
       "files": [
         "hash_comparison_keys.test"
@@ -869,7 +852,7 @@
       "cases": [
         {
           "file": "hash_comparison_keys.test",
-          "sql": "SET variant_minimum_shredding_size = 0;"
+          "sql": "SELECT hash('A' COLLATE NOCASE) = hash('a' COLLATE NOCASE), hash('é' COLLATE NOACCENT) = hash('e' COLLATE NOACCENT),        hash({'s': 'A' COLLATE NOCASE}) = hash({'s': 'a' COLLATE NOCASE}), hash('A' COLLATE NOCASE) = hash('b' COLLATE NOCASE)"
         }
       ]
     },

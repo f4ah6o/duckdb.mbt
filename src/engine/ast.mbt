@@ -1334,6 +1334,12 @@ pub(all) enum Statement {
   Pragma(name~ : String, value~ : Expr?)
   /// `RESET <name>`: restore a session setting's default.
   Reset(name~ : String)
+  /// `CHECKPOINT`: flush the database's write-ahead log to durable storage.
+  ///
+  /// This engine keeps a session's data in memory and has no WAL or database file to flush, so
+  /// the statement is a documented no-op: DuckDB prints nothing and its only observable effect
+  /// is durable storage, which does not exist here.
+  Checkpoint
   /// `CREATE [OR REPLACE] [TEMP] MACRO <name>(<params>) AS [TABLE] <body>`.
   ///
   /// The body is the source TEXT written after `AS`, not a parsed expression. A macro is

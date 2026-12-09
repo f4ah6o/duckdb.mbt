@@ -1852,7 +1852,11 @@ fn counts_only_table(
           match scanned {
             PhysicalScan(SourceTable(table)) => {
               let rel = materialise_source(SourceTable(table), 2147483647)
-              let mask = eval_bound(rel, predicate)
+              // The conjunction rule, not `eval_bound`: this fast path must short-circuit like
+              // every other filter, or a `count(*) WHERE guard AND throwing` step fails here
+              // while the reference path answers it (the corpus's throwing_filter_pushdown
+              // steps are exactly that).
+              let mask = eval_filter_predicate(rel, predicate)
               Some(rows_where_true(mask).length())
             }
             _ => None

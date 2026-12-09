@@ -31,7 +31,6 @@ test "statement forms this engine does not implement are refused by name" {
       ("COPY (SELECT 1) TO 'x.csv'", "statement: COPY"),
       ("ATTACH 'x.duckdb' AS other", "statement: ATTACH/DETACH"),
       ("EXPLAIN SELECT 1", "statement: EXPLAIN"),
-      ("CHECKPOINT", "statement: CHECKPOINT"),
       ("ALTER TABLE t ADD COLUMN c INTEGER", "statement: ALTER TABLE ADD"),
       ("DESCRIBE SELECT 1", "statement: DESCRIBE"),
       ("USE other", "statement: USE"),
@@ -363,11 +362,26 @@ test "expression and clause shapes are refused by name" {
 /// A refusal must be a `NotSupported`, never a parse error: the harness counts a parser failure as
 /// the rejection a `statement error` step asks for, so a parse error on a statement DuckDB accepts
 /// is a pass for the wrong reason. This is the property the whole change exists to preserve.
+
+///|
+/// CHECKPOINT flushes the write-ahead log. This engine keeps data in memory and has no WAL or
+/// database file, so the statement is a documented no-op: DuckDB prints nothing, and a later query
+/// must see exactly the data written before it.
+test "CHECKPOINT is a documented no-op" {
+  let db = Database::new()
+  ignore(run(db, "create table chk (i integer)"))
+  ignore(run(db, "insert into chk values (1), (2)"))
+  inspect(rows_of(run(db, "CHECKPOINT")).length(), content="0")
+  inspect(rows_of(run(db, "checkpoint;")).length(), content="0")
+  inspect(text_of(run(db, "select sum(i) from chk")), content="3")
+}
+
+///|
 test "every new refusal is NotSupported rather than a parse error" {
   let db = Database::new()
   for
     sql in [
-      "PRAGMA timezone='Europe/Paris'", "SHOW TABLES", "VACUUM", "CHECKPOINT",
+      "PRAGMA timezone='Europe/Paris'", "SHOW TABLES", "VACUUM",
       // The recursion itself is implemented now; a recursive body with no UNION shape is the
       // same position with a fixpoint rule this executor still does not have, so the property
       // this test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.

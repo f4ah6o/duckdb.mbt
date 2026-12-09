@@ -1671,7 +1671,8 @@ test "SET accepts the inert settings as a no-op and refuses the rest by name" {
     sql in [
       "SET debug_force_external = true", "SET debug_disable_optimizer = true", "SET disabled_optimizers = 'statistics_propagation'",
       "SET memory_limit = '500MB'", "SET profiling_renderer_settings = MAP {'operator_casing': 'upper'}",
-      "RESET memory_limit",
+      "SET debug_verify_serializer = true", "SET debug_verify_aggregate_state_export = true",
+      "SET variant_minimum_shredding_size = 0", "RESET memory_limit",
     ] {
     inspect(rows_of(run(db, sql)).length(), content="0")
     inspect(text_of(run(db, "select 1 + 1 as a")), content="2")

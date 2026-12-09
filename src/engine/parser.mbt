@@ -583,7 +583,6 @@ fn unimplemented_statement_form(word : String) -> String? {
     "copy" => Some("statement: COPY")
     "attach" | "detach" => Some("statement: ATTACH/DETACH")
     "explain" => Some("statement: EXPLAIN")
-    "checkpoint" => Some("statement: CHECKPOINT")
     "describe" | "summarize" => Some("statement: DESCRIBE")
     "show" => Some("statement: SHOW")
     "vacuum" => Some("statement: VACUUM")
@@ -904,6 +903,10 @@ fn parse_statement(p : Parser) -> Statement {
     parse_pragma(p)
   } else if p.at_keyword("reset") {
     parse_reset(p)
+  } else if p.at_keyword("checkpoint") {
+    // Flushing is a no-op in an in-memory engine; see `Statement::Checkpoint`.
+    ignore(p.bump())
+    Checkpoint
   } else if p.at_keyword("begin") || p.at_keyword("start") {
     parse_begin_transaction(p)
   } else if p.at_keyword("commit") || p.at_keyword("end") {
@@ -2727,6 +2730,26 @@ fn parse_create_table(p : Parser) -> Statement {
   if is_as {
     ignore(p.bump())
     let query = parse_select(p)
+    // A collation belongs to the VALUE's type in DuckDB, so `CREATE TABLE ... AS SELECT s
+    // COLLATE NOCASE ...` stores a VARCHAR column whose comparisons, DISTINCT and HASH all use
+    // that collation. This engine's catalog stores a LogicalType, which carries no collation, so
+    // the stored column would silently compare raw text (measured: the corpus's `collated` table
+    // would answer count(DISTINCT s) = 2 where DuckDB answers 1). The statement is refused BY
+    // NAME rather than storing a column that loses a property its later queries depend on.
+    for item in query.items {
+      match item {
+        Item(expr~, ..) =>
+          if collation_top(expr) is Some(_) {
+            p.fail(
+              EngineError::NotSupported(
+                feature="CREATE TABLE AS with a collated column",
+                detail="DuckDB stores the collation in the column's type so later comparisons, DISTINCT and HASH use it; this engine's catalog stores a type without a collation, so the stored column would compare raw text",
+              ),
+            )
+          }
+        _ => ()
+      }
+    }
     return CreateTableAs(name~, query~, or_replace~, temp~)
   }
   let columns : Array[(String, LogicalType)] = []

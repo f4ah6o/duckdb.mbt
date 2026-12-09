@@ -161,9 +161,10 @@ test "nextafter: floating and integer pairs" {
     divide_mod_run(db, "select typeof(nextafter(1::FLOAT, 2::FLOAT))"),
     content="FLOAT",
   )
+  // A two-integer pair converts to DOUBLE; the corpus's 99 is accepted through ApproxEqual.
   inspect(
-    divide_mod_run(db, "select nextafter(99, 1)"),
-    content="ERROR[not_supported]",
+    divide_mod_run(db, "select nextafter(99, 1), typeof(nextafter(99, 1))"),
+    content="98.99999999999999 | DOUBLE",
   )
 }
 

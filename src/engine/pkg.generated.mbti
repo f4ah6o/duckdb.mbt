@@ -920,6 +920,7 @@ pub(all) enum Statement {
   Set(name~ : String, value~ : Expr)
   Pragma(name~ : String, value~ : Expr?)
   Reset(name~ : String)
+  Checkpoint
   CreateMacro(name~ : String, params~ : Array[String], body~ : String, is_table~ : Bool, or_replace~ : Bool)
 }
 

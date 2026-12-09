@@ -1467,6 +1467,8 @@ fn execute_statement(
       }
       QueryOutput::empty()
     }
+    // There is no WAL or persistent file to flush, so the statement is a documented no-op.
+    Checkpoint => QueryOutput::empty()
     Pragma(name~, value~) => {
       // A PRAGMA is DuckDB's older spelling of the same toggle. It is judged by the same
       // criterion as SET: a PRAGMA that selects an execution strategy, a verification pass, a
@@ -1703,6 +1705,12 @@ fn default_collation_identifier_text(value : Expr) -> String? {
 ///   empty either way.
 /// * `disable_verification` / `verify_parallelism` / `disable_verify_parallelism` /
 ///   `debug_verification_mode` -- switch DuckDB's internal self-checks, which never alter a row.
+/// * `debug_verify_serializer` / `debug_verify_aggregate_state_export` -- switch the serializer
+///   and aggregate-state export self-checks. A passing check leaves every row and every error
+///   unchanged, and this engine has neither a serializer nor an exportable state to verify.
+/// * `variant_minimum_shredding_size` -- selects the VARIANT storage layout (shredding). The
+///   logical value, its comparisons and its rendering are identical either way, and this engine
+///   stores variants unshredded, so there is no layout to tune.
 /// * `memory_limit` -- a resource limit; it can only make a query fail earlier, and this engine
 ///   does no memory accounting, so no value depends on it.
 fn session_noop_setting(name : String) -> Bool {
@@ -1722,6 +1730,9 @@ fn session_noop_setting(name : String) -> Bool {
     | "verify_parallelism"
     | "disable_verify_parallelism"
     | "debug_verification_mode"
+    | "debug_verify_serializer"
+    | "debug_verify_aggregate_state_export"
+    | "variant_minimum_shredding_size"
     | "memory_limit" => true
     _ => false
   }

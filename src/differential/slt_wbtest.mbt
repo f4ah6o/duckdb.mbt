@@ -1132,6 +1132,18 @@ test "sqllogictest: ingested files are classified" {
   // 30/0/2/3 -> 31/0/1/3). pass 8743 -> 8764, unsupported 181 -> 161, judged 8924 -> 8925,
   // skip 2237 -> 2236, mismatch 0 on all four targets.
 
+  // INERT SETTINGS, CHECKPOINT, NEXTAFTER AND THREE CORRECTNESS FIXES. The serializer and
+  // aggregate-export self-checks and VARIANT shredding select a verification pass or a storage
+  // layout, so they are accepted as documented no-ops like threads; CHECKPOINT is a statement
+  // now (there is no WAL to flush); nextafter's two-integer pair converts to DOUBLE, which the
+  // corpus's integer-looking cells match through ApproxEqual. Three real defects surfaced with
+  // the newly judged steps: `hash(INTERVAL)` must use DuckDB's Normalize (no Borrow saturation),
+  // or the extreme field pairs hash together; the `count(*) WHERE ...` fast path evaluated its
+  // predicate without the conjunction short-circuit the reference path uses (a physical/reference
+  // disagreement the corpus pinned); and CREATE TABLE AS over a collated expression is refused by
+  // name, because the catalog cannot store the column collation that later DISTINCT/HASH use.
+  // pass 8764 -> 8782, unsupported 161, judged 8925 -> 8943, skip 2236 -> 2218, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {
