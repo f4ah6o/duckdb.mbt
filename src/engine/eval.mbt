@@ -213,6 +213,10 @@ pub fn binary_result_type(
                 " with " +
                 right.sql_name(),
             )
+          // A BIGNUM beside a VARCHAR compares after coerce_pair casts the VARCHAR to BIGNUM
+          // (measured: '1' = 1::BIGNUM is true, 'abc' = 1::BIGNUM is the cast's conversion
+          // error).
+          (Bignum, Varchar) | (Varchar, Bignum) => Boolean
           _ =>
             if comparable(left, right) {
               Boolean

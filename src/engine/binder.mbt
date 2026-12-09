@@ -3427,6 +3427,10 @@ fn coerce_pair(
       // 9007199254740992.0::DOUBLE is true, and an out-of-range BIGNUM raises the conversion
       // error the CAST itself raises). DECIMAL is not in this list: the oracle rejects it with
       // "Cannot compare values of type DECIMAL(2,1) and type BIGNUM".
+      // A BIGNUM compared with a VARCHAR casts the VARCHAR side to BIGNUM: measured, '1' =
+      // 1::BIGNUM is true and 'abc' = 1::BIGNUM is the conversion error the cast itself raises.
+      (Bignum, Varchar) => return (l, BCast(r, Bignum))
+      (Varchar, Bignum) => return (BCast(l, Bignum), r)
       (Bignum, Float) => return (l, BCast(r, Bignum))
       (Float, Bignum) => return (BCast(l, Bignum), r)
       (Bignum, Double) => return (BCast(l, Double), r)

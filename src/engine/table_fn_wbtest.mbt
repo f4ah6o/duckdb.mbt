@@ -590,9 +590,16 @@ test "histogram_values: a missing column is a Binder rejection, other techniques
 ///|
 test "table functions with no exact row set are refused by name" {
   let db = Database::new()
+  // test_all_types() IS implemented (the fixture's own 59 columns and three rows); only its
+  // use_large_bignum form is refused by name, because those values sit at DuckDB's
+  // 8388607-byte BIGNUM bound where +-1 must overflow.
   inspect(
-    table_fn_case(db, "SELECT * FROM test_all_types()"),
-    content="NOT SUPPORTED table function in FROM: test_all_types()",
+    table_fn_case(db, "SELECT count(*) FROM test_all_types()"),
+    content="3",
+  )
+  inspect(
+    table_fn_case(db, "SELECT * FROM test_all_types(use_large_bignum := true)"),
+    content="NOT SUPPORTED test_all_types(use_large_bignum := true)",
   )
   inspect(
     table_fn_case(db, "SELECT * FROM test_vector_types(NULL::INT)"),

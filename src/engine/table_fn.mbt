@@ -54,7 +54,86 @@ fn table_fn_relation(
     "duckdb_columns" => duckdb_columns_relation(db, args, named, column_names)
     "duckdb_sequences" =>
       duckdb_sequences_relation(db, args, named, column_names)
+    "test_all_types" => test_all_types_table_relation(args, named, column_names)
     _ => raise refuse_table_fn(name)
+  }
+}
+
+///|
+/// `FROM test_all_types([use_large_bignum := bool])`: DuckDB's own fixture, three rows of every
+/// type. The named argument is `use_large_bignum`; any other named argument is DuckDB's Binder
+/// error for an unknown parameter, and a column alias list renames the columns positionally.
+fn test_all_types_table_relation(
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  // DuckDB accepts the parameter with `=` as well as `:=` (`test_all_types(use_large_bignum =
+  // true)`): the parser reads `name = value` as a comparison, and the name matches this
+  // function's only parameter, so the pair is the named-argument spelling rather than a value.
+  let mut use_large_bignum = false
+  let mut positional = args
+  if args.length() == 1 {
+    match args[0] {
+      Binary(
+        op=Eq,
+        left=Column(name="use_large_bignum", qualifier=None),
+        right~,
+      ) => {
+        use_large_bignum = match right {
+          Literal(value=Bool(flag), ..) => flag
+          _ =>
+            raise EngineError::Binder(
+              message="test_all_types() use_large_bignum must be a boolean constant",
+            )
+        }
+        positional = []
+      }
+      _ => ()
+    }
+  }
+  if positional.length() > 0 {
+    raise EngineError::Binder(
+      message="No function matches the given name and argument types 'test_all_types(...)'.",
+    )
+  }
+  for pair in named {
+    let (key, value) = pair
+    match key {
+      "use_large_bignum" =>
+        use_large_bignum = match value {
+          Literal(value=Bool(flag), ..) => flag
+          _ =>
+            raise EngineError::Binder(
+              message="test_all_types() use_large_bignum must be a boolean constant",
+            )
+        }
+      other =>
+        raise EngineError::Binder(
+          message="test_all_types() does not support the named argument '" +
+            other +
+            "'",
+        )
+    }
+  }
+  let relation = test_all_types_relation(use_large_bignum)
+  if column_names.length() == 0 {
+    relation
+  } else if column_names.length() != relation.names.length() {
+    raise EngineError::Binder(
+      message="table has " +
+        relation.names.length().to_string() +
+        " columns available but " +
+        column_names.length().to_string() +
+        " columns specified",
+    )
+  } else {
+    {
+      names: column_names,
+      types: relation.types,
+      columns: relation.columns,
+      row_count: relation.row_count,
+    }
   }
 }
 
@@ -62,11 +141,6 @@ fn table_fn_relation(
 /// A structured refusal for a table function this engine does not implement exactly.
 fn refuse_table_fn(name : String) -> EngineError {
   match name {
-    "test_all_types" =>
-      EngineError::NotSupported(
-        feature="table function in FROM: test_all_types()",
-        detail="the fixture has 59 columns including ENUM, UNION, GEOMETRY and TUPLE, and this engine has no types for them; a table without those columns would not be DuckDB's test_all_types and would answer a different question",
-      )
     "test_vector_types" =>
       EngineError::NotSupported(
         feature="table function in FROM: test_vector_types()",

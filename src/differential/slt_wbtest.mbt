@@ -1218,6 +1218,20 @@ test "sqllogictest: ingested files are classified" {
   // the corpus's list(DISTINCT cause ORDER BY "date") raises the DISTINCT Binder error.
   // pass 9323 -> 9326, unsupported 106 -> 103, judged 9429, skip 2162, mismatch 0.
 
+  // TEST_ALL_TYPES(). DuckDB's own fixture is implemented: 59 columns, three rows (each type's
+  // minimum, its maximum and NULL), every cell measured on the pinned 2.0.1 oracle. The scalar
+  // cells are produced through the VARCHAR cast (so the engine's pinned parsers produce the BC
+  // dates, the infinity sentinels and the 8388607-digit-free BIGNUMs), the nested columns from
+  // the components their display form shows, and the two new types carry them: GEOMETRY stores
+  // the WKB bytes (rendered as escaped bytes, castable only within the type) and UNION carries
+  // its active tag with the member value. The function's use_large_bignum := true form is
+  // refused by name, because those values sit at DuckDB's 8388607-byte BIGNUM bound where +-1
+  // must overflow. Alongside it: a BIGNUM compared with a VARCHAR casts the VARCHAR to BIGNUM
+  // (measured: '1' = 1::BIGNUM is true), and list_intersect/array_intersect take the common
+  // element type (measured: list_intersect([1, 0], [true, false]) is [1, 0]) by casting both
+  // lists to the bound element type. pass 9326 -> 9409, unsupported 103 -> 63, judged 9472,
+  // skip 2119, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

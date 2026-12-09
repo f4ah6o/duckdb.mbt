@@ -304,7 +304,7 @@ test "FROM-clause shapes this engine does not implement are refused by name" {
   for
     pair in [
       (
-        "SELECT * FROM test_all_types()", "table function in FROM: test_all_types()",
+        "SELECT * FROM test_vector_types(NULL::INT)", "table function in FROM: test_vector_types()",
       ),
       (
         "SELECT * FROM read_json('x.json')", "table function in FROM: read_json()",
@@ -386,7 +386,7 @@ test "every new refusal is NotSupported rather than a parse error" {
       // same position with a fixpoint rule this executor still does not have, so the property
       // this test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
        "WITH RECURSIVE t(i) AS (SELECT i FROM t) SELECT * FROM t", "CREATE TABLE c2 (s VARCHAR COLLATE NOCASE)",
-      "SELECT unnest([1, 2]) AS u GROUP BY u HAVING true", "SELECT * FROM test_all_types()",
+      "SELECT unnest([1, 2]) AS u GROUP BY u HAVING true",
       // The JOIN refusal this used to pin is retired: INNER joins are implemented. SEMI is the
       // same position with a row rule this engine still does not produce, so the property this
       // test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.

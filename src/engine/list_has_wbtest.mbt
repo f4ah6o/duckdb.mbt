@@ -125,12 +125,44 @@ test "list_has: element semantics" {
 
 ///|
 /// Render a `list_intersect` result as canonical text, or `ERR` when the call refuses.
+
+///|
+/// The list type an argument's shape declares, so a nested-list case binds at its own element
+/// type instead of the helper's fixed INTEGER.
+fn list_intersect_arg_type(value : Scalar) -> LogicalType {
+  match value {
+    List(items) =>
+      match items {
+        [] => LogicalType::List(LogicalType::Integer)
+        [first, ..] => LogicalType::List(list_intersect_arg_type(first))
+      }
+    Int(_) => LogicalType::Integer
+    _ => LogicalType::Integer
+  }
+}
+
+///|
 fn list_intersect_text(args : Array[Scalar]) -> String {
   try {
+    let first = if args.length() >= 1 {
+      list_intersect_arg_type(args[0])
+    } else {
+      LogicalType::List(LogicalType::Integer)
+    }
+    let second = if args.length() >= 2 {
+      list_intersect_arg_type(args[1])
+    } else {
+      first
+    }
+    let element = match (first, second) {
+      (List(inner), _) => inner
+      _ => LogicalType::Integer
+    }
     let value = scalar_apply_typed(
       "list_intersect",
       args,
-      LogicalType::List(LogicalType::Integer),
+      LogicalType::List(element),
+      arg_types=[first, second],
     )
     value.to_canonical_string()
   } catch {

@@ -2217,6 +2217,12 @@ fn scalar_type_for_call(
             right
           } else if right == LogicalType::Null || left == right {
             left
+          } else if left == LogicalType::Boolean && right.is_numeric() {
+            // DuckDB casts a BOOLEAN element to the numeric element type (measured:
+            // list_intersect([true, false], [1, 0]) answers [0, 1]).
+            right
+          } else if right == LogicalType::Boolean && left.is_numeric() {
+            left
           } else {
             promote_numeric(left, right)
           }
@@ -4687,7 +4693,8 @@ fn scalar_apply_typed(
           Scalar::Bool(list_has_apply(true, left, right))
         _ => Scalar::Null
       }
-    "list_intersect" | "array_intersect" => list_intersect_apply(args)
+    "list_intersect" | "array_intersect" =>
+      list_intersect_apply(args, arg_types, result_type)
     "flatten" => flatten_apply(args)
     "list_zip" => list_zip_apply(args, arg_types)
     "list_inner_product"

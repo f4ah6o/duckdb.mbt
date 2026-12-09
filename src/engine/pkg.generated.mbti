@@ -150,6 +150,8 @@ pub fn stats_of_bound_expression(Relation, BoundExpr) -> Scalar raise EngineErro
 
 pub fn struct_row(Array[StructField], Array[Scalar]) -> Scalar
 
+pub fn test_all_types_relation(Bool) -> Relation raise EngineError
+
 pub fn timestamp_string(Int64) -> String
 
 pub fn tokenize(String) -> Result[Array[Token], EngineError]

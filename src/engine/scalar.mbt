@@ -474,6 +474,9 @@ fn variant_nested_string(value : Scalar) -> String {
 pub fn Scalar::to_duckdb_string(self : Scalar) -> String {
   match self {
     Double(d) => duckdb_double_string(d)
+    // A UNION displays its ACTIVE MEMBER (measured: union_value(name := 'Frank') renders Frank),
+    // never the tag and never the canonical form's `union(tag: value)`.
+    UnionValue(value~, ..) => value.to_duckdb_string()
     other => other.to_canonical_string()
   }
 }
