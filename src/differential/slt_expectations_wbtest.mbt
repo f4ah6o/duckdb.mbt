@@ -72,7 +72,7 @@ fn slt_expected_files() -> Array[(String, Int32, Int32, Int32, Int32)] {
     ("interval_ten_digit_hours.test", 8, 0, 0, 8),
     ("issue25939.test", 1, 0, 0, 0),
     ("issue_11936.test", 3, 0, 0, 0),
-    ("lambda_constant_null.test", 0, 0, 1, 2),
+    ("lambda_constant_null.test", 1, 0, 0, 2),
     ("like_unicode.test", 10, 0, 0, 0),
     ("limit_full_outer_join.test", 6, 0, 0, 0),
     ("limit_invalid_index_value.test", 6, 0, 0, 10),

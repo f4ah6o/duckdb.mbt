@@ -66,7 +66,7 @@
     {"name": "interval_ten_digit_hours.test", "pass": 8, "mismatch": 0, "unsupported": 0, "skip": 8},
     {"name": "issue25939.test", "pass": 1, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "issue_11936.test", "pass": 3, "mismatch": 0, "unsupported": 0, "skip": 0},
-    {"name": "lambda_constant_null.test", "pass": 0, "mismatch": 0, "unsupported": 1, "skip": 2},
+    {"name": "lambda_constant_null.test", "pass": 1, "mismatch": 0, "unsupported": 0, "skip": 2},
     {"name": "like_unicode.test", "pass": 10, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "limit_full_outer_join.test", "pass": 6, "mismatch": 0, "unsupported": 0, "skip": 0},
     {"name": "limit_invalid_index_value.test", "pass": 6, "mismatch": 0, "unsupported": 0, "skip": 10},

@@ -1279,6 +1279,16 @@ test "sqllogictest: ingested files are classified" {
   // them run. pass 9430 -> 9438, unsupported 54 -> 51, skip 2107 -> 2102, judged 9489,
   // mismatch 0.
 
+  // QUANTILE AND CONSTANT PERCENTILES. `quantile(x, p)` is DuckDB's alias of `quantile_disc`
+  // (measured: over 1..4 at 0.25 it answers 1 where quantile_cont answers 1.75), and the
+  // two-argument call form now reads its percentile through the same constant-folding helpers the
+  // ordered-set path uses instead of requiring a literal. That pins DuckDB's two failures: `The
+  // "quantile" argument in function "quantile_disc" must not be NULL` (a NULL constant, which
+  // lambda_constant_null.test's step asks for) and `... must be a constant expression` (a column).
+  // A lambda argument counts as foldable inside a call, so `filter(NULL, (lambda ...))` folds to
+  // NULL as DuckDB does. pass 9438 -> 9439, unsupported 51 -> 50, judged 9489, skip 2102,
+  // mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

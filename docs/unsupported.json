@@ -7,18 +7,17 @@
   "corpus": {
     "files": 366,
     "judged": 9489,
-    "pass": 9438,
+    "pass": 9439,
     "mismatch": 0,
-    "unsupported": 51,
+    "unsupported": 50,
     "skip": 2102
   },
   "rootCauses": [
     {
       "feature": "scalar function",
-      "casesUnlocked": 14,
+      "casesUnlocked": 13,
       "files": [
         "hash_func.test",
-        "lambda_constant_null.test",
         "list_functions_constant_child.test",
         "mode_rewrite.test",
         "setseed_pinned_values.test",
@@ -29,10 +28,6 @@
         {
           "file": "hash_func.test",
           "sql": "select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)"
-        },
-        {
-          "file": "lambda_constant_null.test",
-          "sql": "SELECT quantile(NULL, filter(NULL, (lambda c103: 'babea54a-2261-4b0c-b14b-1d0e9b794e1a')));"
         },
         {
           "file": "list_functions_constant_child.test",

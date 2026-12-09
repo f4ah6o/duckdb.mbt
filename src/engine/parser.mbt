@@ -5843,7 +5843,12 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       // `quantile_cont(expr, p)` and `approx_quantile(expr, p)` take a second argument, so they
       // parse on their own path: the percentile is carried in the aggregate itself, which keeps
       // one argument slot.
-      if (lower == "quantile_cont" || lower == "approx_quantile") &&
+      if (
+          lower == "quantile_cont" ||
+          lower == "quantile_disc" ||
+          lower == "quantile" ||
+          lower == "approx_quantile"
+        ) &&
         p.peek_at(1).kind == LParen {
         ignore(p.bump())
         return parse_window_tail(p, parse_quantile_fn(p, lower))
@@ -8686,42 +8691,19 @@ fn parse_quantile_fn(p : Parser, name : String) -> Expr {
   let percentile_expr = parse_expr(p)
   let order_by = parse_aggregate_order_by(p)
   p.expect_kind(RParen, ")")
-  // `0.5` is a DECIMAL literal here, deliberately matching DuckDB's typing, so the percentile is
-  // converted from whatever scalar the literal produced rather than matched on one variant.
-  let percentile = match percentile_expr {
-    Literal(value~, ..) =>
-      match literal_as_double(value) {
-        Some(v) => v
-        None => {
-          p.fail(
-            EngineError::parse_at(
-              name + " requires a numeric literal percentile",
-              p.peek().offset,
-            ),
-          )
-          0.0
-        }
-      }
-    _ => {
-      p.fail(
-        EngineError::parse_at(
-          name + " requires a literal percentile, not an expression",
-          p.peek().offset,
-        ),
-      )
-      0.0
-    }
-  }
-  if percentile < 0.0 || percentile > 1.0 {
-    p.fail(
-      EngineError::parse_at(
-        name + " percentile must be between 0 and 1",
-        p.peek().offset,
-      ),
-    )
+  // The percentile is a CONSTANT expression, not necessarily a literal: DuckDB folds it at bind
+  // time and reports a NULL one as the Binder error `The "quantile" argument in function
+  // "quantile_cont" must not be NULL` (measured; lambda_constant_null.test is the corpus step).
+  // The ordered-set path already folds fractions and pins those messages, so its helpers answer
+  // this form too rather than a second, weaker literal-only rule.
+  let percentile = match ordered_set_fraction_scalar(p, name, percentile_expr) {
+    Some(value) => ordered_set_fraction_value(p, name, value, in_list=false)
+    None => 0.0
   }
   let func = if name == "approx_quantile" {
     AggFunc::ApproxQuantile(percentile)
+  } else if name == "quantile_disc" || name == "quantile" {
+    AggFunc::QuantileDisc(percentile)
   } else {
     AggFunc::QuantileCont(percentile)
   }
@@ -8838,7 +8820,7 @@ fn fraction_fold_kind(expr : Expr) -> FractionFold {
     Call(args~, named~, ..) => {
       let mut kind = Foldable
       for arg in args {
-        kind = fraction_fold_stronger(kind, fraction_fold_kind(arg))
+        kind = fraction_fold_stronger(kind, fraction_argument_fold_kind(arg))
       }
       for entry in named {
         let (_, value) = entry
@@ -8889,13 +8871,26 @@ fn fraction_fold_kind(expr : Expr) -> FractionFold {
 }
 
 ///|
+/// The classification of one ARGUMENT of a call in a percentile position.
+///
+/// A lambda is not a value, but a call whose arguments are all constants -- a lambda among them --
+/// is still a constant expression: DuckDB folds 'filter(NULL, (lambda x: x))' to NULL and then
+/// reports the NULL percentile (measured on 2.0.1; lambda_constant_null.test is the corpus step).
+/// Everywhere else a lambda stays NotConstant, so a bare lambda is never evaluated here.
+fn fraction_argument_fold_kind(expr : Expr) -> FractionFold {
+  match expr {
+    Lambda(..) => Foldable
+    _ => fraction_fold_kind(expr)
+  }
+}
+
+///|
 /// DuckDB's INTERNAL name for an ordered-set aggregate, which its errors spell out: percentile_cont
 /// is "quantile_cont" and percentile_disc is "quantile_disc" (measured on 2.0.1).
 fn ordered_set_internal_name(name : String) -> String {
-  if name.to_lower() == "percentile_disc" {
-    "quantile_disc"
-  } else {
-    "quantile_cont"
+  match name.to_lower() {
+    "percentile_disc" | "quantile_disc" | "quantile" => "quantile_disc"
+    _ => "quantile_cont"
   }
 }
 

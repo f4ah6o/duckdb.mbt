@@ -480,3 +480,57 @@ test "avg honours its own ORDER BY over a floating type" {
     content="0",
   )
 }
+
+///|
+/// `quantile(x, p)` is DuckDB's alias of `quantile_disc` (measured: `quantile(x, 0.25)` over
+/// 1..4 is 1 where `quantile_cont` is 1.75), and its percentile is a CONSTANT expression, not
+/// necessarily a literal. DuckDB folds it at bind time and spells its two failures `The
+/// "quantile" argument in function "quantile_disc" must not be NULL` and `... must be a
+/// constant expression`; the ordered-set path already pinned both, so the two-argument call form
+/// answers them the same way.
+test "quantile is quantile_disc over a folded constant percentile" {
+  let db = Database::new()
+  // The two failures are errors, so their category and message are read directly rather than
+  // through `run`, which asserts success.
+  let error_of = fn(sql) {
+    match db.execute(sql) {
+      Ok(_) => "OK"
+      Err(error) => "ERROR[" + error.category().name() + "] " + error.message()
+    }
+  }
+  inspect(
+    text_of(
+      run(db, "select quantile(x, 0.25) from (values (1),(2),(3),(4)) t(x)"),
+    ),
+    content="1",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select quantile_cont(x, 0.25) from (values (1),(2),(3),(4)) t(x)",
+      ),
+    ),
+    content="1.75",
+  )
+  // A computed percentile is folded, not refused: `1 - 0.5` is the constant 0.5.
+  inspect(
+    text_of(
+      run(db, "select quantile(x, 1 - 0.5) from (values (1),(2),(3)) t(x)"),
+    ),
+    content="2",
+  )
+  inspect(
+    error_of("select quantile(x, NULL) from (values (1),(2)) t(x)"),
+    content="ERROR[binder] The \"quantile\" argument in function \"quantile_disc\" must not be NULL",
+  )
+  // A NULL percentile reached through a constant call is the same Binder error, which is what
+  // lambda_constant_null.test's step pins.
+  inspect(
+    error_of("select quantile(NULL, filter(NULL, (lambda c: 'x')))"),
+    content="ERROR[binder] The \"quantile\" argument in function \"quantile_disc\" must not be NULL",
+  )
+  inspect(
+    error_of("select quantile(x, y) from (values (1, 0.5)) t(x, y)"),
+    content="ERROR[binder] The \"quantile\" argument in function \"quantile_disc\" must be a constant expression",
+  )
+}
