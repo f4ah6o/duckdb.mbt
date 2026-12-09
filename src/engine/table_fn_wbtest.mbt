@@ -598,9 +598,45 @@ test "table functions with no exact row set are refused by name" {
     table_fn_case(db, "SELECT * FROM test_vector_types(NULL::INT)"),
     content="NOT SUPPORTED table function in FROM: test_vector_types()",
   )
+  // duckdb_sequences() and duckdb_columns() are implemented (the measured shapes are in their
+  // code comments); these rows pin the parts the corpus reads.
+  ignore(run(db, "create sequence seq start 5"))
   inspect(
-    table_fn_case(db, "SELECT * FROM duckdb_sequences()"),
-    content="NOT SUPPORTED table function in FROM: duckdb_sequences()",
+    table_fn_case(
+      db, "select sequence_name, start_value, min_value, max_value, increment_by, cycle, last_value from duckdb_sequences() where sequence_name = 'seq'",
+    ),
+    content="seq|5|1|9223372036854775807|1|false|NULL",
+  )
+  inspect(
+    table_fn_case(
+      db, "select sql from duckdb_sequences() where sequence_name = 'seq'",
+    ),
+    content="CREATE SEQUENCE seq INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START 5 NO CYCLE;",
+  )
+  // `sql` shows the NEXT value after the sequence has been used; `start_value` keeps the
+  // declared one (measured on 2.0.1).
+  ignore(run(db, "select nextval('seq')"))
+  inspect(
+    table_fn_case(
+      db, "select start_value, last_value, sql from duckdb_sequences() where sequence_name = 'seq'",
+    ),
+    content="5|5|CREATE SEQUENCE seq INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START 6 NO CYCLE;",
+  )
+  // duckdb_columns(): a column's declared type and the numeric metadata the oracle reports.
+  ignore(run(db, "create table coltt(i integer not null, s varchar)"))
+  inspect(
+    table_fn_case(
+      db, "select column_name, data_type, data_type_id, numeric_precision, numeric_precision_radix, numeric_scale, is_nullable from duckdb_columns() where table_name = 'coltt' order by column_index",
+    ),
+    content="i|INTEGER|13|32|2|0|false ; s|VARCHAR|25|NULL|NULL|NULL|true",
+  )
+  // A view's columns are described too, with the view's alias applied.
+  ignore(run(db, "create view colv as select repeat('x', 2) as s"))
+  inspect(
+    table_fn_case(
+      db, "select column_name, data_type from duckdb_columns() where table_name = 'colv'",
+    ),
+    content="s|VARCHAR",
   )
 }
 

@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 9429,
-    "pass": 9295,
+    "pass": 9302,
     "mismatch": 0,
-    "unsupported": 134,
+    "unsupported": 127,
     "skip": 2162
   },
   "rootCauses": [
@@ -529,31 +529,6 @@
       ]
     },
     {
-      "feature": "table function in FROM: duckdb_sequences()",
-      "casesUnlocked": 4,
-      "files": [
-        "transitive_filter_bounds.test"
-      ],
-      "cases": [
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_calls';"
-        },
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_reordered_calls';"
-        },
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_join_calls';"
-        },
-        {
-          "file": "transitive_filter_bounds.test",
-          "sql": "SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_join_bound_calls';"
-        }
-      ]
-    },
-    {
       "feature": "date and timestamp literals",
       "casesUnlocked": 3,
       "files": [
@@ -685,19 +660,6 @@
       ]
     },
     {
-      "feature": "EXPORT_STATE over avg(TIMESTAMP)",
-      "casesUnlocked": 1,
-      "files": [
-        "test_avg.test"
-      ],
-      "cases": [
-        {
-          "file": "test_avg.test",
-          "sql": "SELECT  FINALIZE(AVG(NULL::SMALLINT) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::DOUBLE) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::TIMESTAMP) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::INTERVAL) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::TIMETZ) EXPORT_STATE) IS NULL;"
-        }
-      ]
-    },
-    {
       "feature": "INSERT OR REPLACE",
       "casesUnlocked": 1,
       "files": [
@@ -707,19 +669,6 @@
         {
           "file": "insert_by_name.test",
           "sql": "INSERT OR REPLACE INTO tbl2 BY NAME (SELECT 22 AS b);"
-        }
-      ]
-    },
-    {
-      "feature": "list literal with a decimal cast that drops digits",
-      "casesUnlocked": 1,
-      "files": [
-        "decimal_automatic_cast.test"
-      ],
-      "cases": [
-        {
-          "file": "decimal_automatic_cast.test",
-          "sql": "SELECT [99999999999999999999999999999999999.9, 9.99999999999999999999999999999999999]"
         }
       ]
     },
@@ -759,19 +708,6 @@
         {
           "file": "test_avg_timestamp_infinity.test",
           "sql": "SELECT column_name, avg FROM (SUMMARIZE (SELECT * FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP)) t(ts)));"
-        }
-      ]
-    },
-    {
-      "feature": "table function in FROM: duckdb_columns()",
-      "casesUnlocked": 1,
-      "files": [
-        "null_constant_return_type.test"
-      ],
-      "cases": [
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT data_type FROM duckdb_columns() WHERE table_name = 'v'"
         }
       ]
     },

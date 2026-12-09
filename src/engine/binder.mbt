@@ -802,18 +802,10 @@ fn bind_expr_rewritable(
           // converted ('a' in an INTEGER list) raises the cast's own Conversion error.
           casted.push(BCast(value, inner))
         } else if value_type.is_numeric() && inner.is_numeric() {
-          match (value_type, inner) {
-            (Decimal(_, source_scale), Decimal(_, target_scale)) =>
-              if target_scale < source_scale {
-                raise EngineError::NotSupported(
-                  feature="list literal with a decimal cast that drops digits",
-                  detail="DuckDB rounds a decimal to the list's common scale; this engine refuses the dropped digits (the named 43-decimal-cast-rounding handoff) rather than answer a rounded value",
-                )
-              } else {
-                casted.push(BCast(value, inner))
-              }
-            _ => casted.push(BCast(value, inner))
-          }
+          // A DECIMAL element is rounded to the list's common scale by the CAST itself, which
+          // implements DuckDB's half-away-from-zero rule (`cast_to_decimal`): the corpus's
+          // decimal_automatic_cast list rounds 9.999... at scale 35 to 10.000 at scale 3.
+          casted.push(BCast(value, inner))
         } else {
           casted.push(value)
         }

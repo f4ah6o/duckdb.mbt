@@ -51,6 +51,9 @@ fn table_fn_relation(
     "duckdb_schemas" => duckdb_schemas_relation(db, args, named, column_names)
     "duckdb_tables" => duckdb_tables_relation(db, args, named, column_names)
     "duckdb_views" => duckdb_views_relation(db, args, named, column_names)
+    "duckdb_columns" => duckdb_columns_relation(db, args, named, column_names)
+    "duckdb_sequences" =>
+      duckdb_sequences_relation(db, args, named, column_names)
     _ => raise refuse_table_fn(name)
   }
 }
@@ -68,16 +71,6 @@ fn refuse_table_fn(name : String) -> EngineError {
       EngineError::NotSupported(
         feature="table function in FROM: test_vector_types()",
         detail="its rows are DuckDB's internal vector-layout test data -- constant, dictionary and sequence vector payloads over the requested type -- so the row values are an artifact of DuckDB's execution engine rather than a defined table this engine can reproduce",
-      )
-    "duckdb_sequences" =>
-      EngineError::NotSupported(
-        feature="table function in FROM: duckdb_sequences()",
-        detail="the view exposes catalog allocations this engine cannot reproduce (database_oid, schema_oid, sequence_oid) beside the canonical CREATE SEQUENCE text; answering those ids with this engine's own numbers would be a plausible wrong row set",
-      )
-    "duckdb_columns" =>
-      EngineError::NotSupported(
-        feature="table function in FROM: duckdb_columns()",
-        detail="the view exposes DuckDB catalog allocations (database_oid, schema_oid, table_oid) and per-type storage metadata (data_type_id, character_maximum_length, numeric_precision) beside the declared type; this engine's catalog has no such ids, so answering them would be a plausible wrong row set",
       )
     _ =>
       EngineError::NotSupported(
@@ -949,6 +942,379 @@ fn duckdb_views_relation(
   Relation::from_columns(names, duckdb_views_column_types, [
     database_names, database_oids, schema_names, schema_oids, view_names, view_oids,
     comments, tags, internals, temporaries, column_counts, sqls, is_bounds,
+  ])
+}
+
+///|
+let duckdb_columns_column_names : Array[String] = [
+  "database_name", "database_oid", "schema_name", "schema_oid", "table_name", "table_oid",
+  "column_name", "column_index", "comment", "internal", "column_default", "is_nullable",
+  "data_type", "data_type_id", "character_maximum_length", "numeric_precision", "numeric_precision_radix",
+  "numeric_scale", "tags", "is_generated", "generation_expression",
+]
+
+///|
+let duckdb_columns_column_types : Array[LogicalType] = [
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::Integer,
+  LogicalType::Varchar,
+  LogicalType::Boolean,
+  LogicalType::Varchar,
+  LogicalType::Boolean,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Integer,
+  LogicalType::Integer,
+  LogicalType::Integer,
+  LogicalType::Integer,
+  LogicalType::Map(LogicalType::Varchar, LogicalType::Varchar),
+  LogicalType::Boolean,
+  LogicalType::Varchar,
+]
+
+///|
+/// DuckDB's LogicalTypeId number, which `duckdb_columns().data_type_id` reports. The values are
+/// the pinned 2.0.1 enum (`src/include/duckdb/common/types.hpp`), read back through the oracle.
+fn duckdb_column_type_id(type_ : LogicalType) -> Int64 {
+  match type_ {
+    Boolean => 10L
+    TinyInt => 11L
+    SmallInt => 12L
+    Integer => 13L
+    BigInt => 14L
+    Date => 15L
+    Time => 16L
+    TimestampS => 17L
+    TimestampMs => 18L
+    Timestamp => 19L
+    TimestampNs => 20L
+    Decimal(_, _) => 21L
+    Float => 22L
+    Double => 23L
+    Varchar => 25L
+    Blob => 26L
+    Interval => 27L
+    UTinyInt => 28L
+    USmallInt => 29L
+    UInteger => 30L
+    UBigInt => 31L
+    TimestampTz => 32L
+    TimestampTzNs => 33L
+    TimeTz => 34L
+    TimeNs => 35L
+    Bit => 36L
+    Bignum => 39L
+    UHugeInt => 49L
+    HugeInt => 50L
+    Uuid => 54L
+    Struct(_) => 100L
+    List(_) => 101L
+    Map(_, _) => 102L
+    Enum(_) => 104L
+    Array(_, _) => 108L
+    Variant => 109L
+    Tuple(_) => 110L
+    _ => 0L
+  }
+}
+
+///|
+/// `(numeric_precision, numeric_precision_radix, numeric_scale)`, as the oracle reports them for
+/// a column's type: the integer and floating families have a bit precision and radix 2, a DECIMAL
+/// has its declared width/scale and radix 10, and every other type answers NULL in all three.
+fn duckdb_column_precision(type_ : LogicalType) -> (Scalar, Scalar, Scalar) {
+  let bits = match type_ {
+    TinyInt | UTinyInt => Some(8L)
+    SmallInt | USmallInt => Some(16L)
+    Integer | UInteger => Some(32L)
+    BigInt | UBigInt => Some(64L)
+    HugeInt | UHugeInt => Some(128L)
+    Float => Some(24L)
+    Double => Some(53L)
+    _ => None
+  }
+  match (bits, type_) {
+    (Some(precision), _) =>
+      (Scalar::Int(precision), Scalar::Int(2L), Scalar::Int(0L))
+    (None, Decimal(width, scale)) =>
+      (
+        Scalar::Int(width.to_int64()),
+        Scalar::Int(10L),
+        Scalar::Int(scale.to_int64()),
+      )
+    _ => (Scalar::Null, Scalar::Null, Scalar::Null)
+  }
+}
+
+///|
+/// Whether a column accepts NULL: every column does unless a NOT NULL (or PRIMARY KEY) constraint
+/// names it.
+fn duckdb_column_is_nullable(table : Table, column : String) -> Bool {
+  for constraint in table.constraints {
+    if constraint.column == column {
+      match constraint.kind {
+        NotNull | PrimaryKey => return false
+        Unique => ()
+      }
+    }
+  }
+  true
+}
+
+///|
+/// `duckdb_columns()`: DuckDB v2.0.1 column introspection over the catalog's tables and views.
+///
+/// A generated column's `generation_expression` is its SQL text in DuckDB, and this catalog keeps
+/// only the bound expression, so a catalog that contains one is refused rather than described
+/// with a missing (and therefore wrong) expression.
+fn duckdb_columns_relation(
+  db : Database,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  validate_zero_arg_introspection_fn("duckdb_columns", args, named)
+  let names = apply_introspection_column_names(
+    duckdb_columns_column_names, column_names,
+  )
+  for table in db.tables {
+    if table.generated.length() > 0 {
+      raise EngineError::NotSupported(
+        feature="table function in FROM: duckdb_columns()",
+        detail="DuckDB's generation_expression is the generated column's SQL text, and this catalog keeps only the bound expression; a catalog with a generated column is refused rather than described without it",
+      )
+    }
+  }
+  let empty_tags : Array[(Scalar, Scalar)] = []
+  let database_names : Array[Scalar] = []
+  let database_oids : Array[Scalar] = []
+  let schema_names : Array[Scalar] = []
+  let schema_oids : Array[Scalar] = []
+  let table_names : Array[Scalar] = []
+  let table_oids : Array[Scalar] = []
+  let column_names_out : Array[Scalar] = []
+  let column_indexes : Array[Scalar] = []
+  let comments : Array[Scalar] = []
+  let internals : Array[Scalar] = []
+  let column_defaults : Array[Scalar] = []
+  let nullables : Array[Scalar] = []
+  let data_types : Array[Scalar] = []
+  let data_type_ids : Array[Scalar] = []
+  let character_lengths : Array[Scalar] = []
+  let precisions : Array[Scalar] = []
+  let radixes : Array[Scalar] = []
+  let scales : Array[Scalar] = []
+  let tags : Array[Scalar] = []
+  let generated_flags : Array[Scalar] = []
+  let generation_expressions : Array[Scalar] = []
+  let mut next_oid = 1000L
+  for table in db.tables {
+    let table_oid = next_oid
+    next_oid = next_oid + 1L
+    let db_name = if table.temp { "temp" } else { "memory" }
+    let db_oid = if table.temp { 2L } else { 1L }
+    for index = 0; index < table.columns.length(); index = index + 1 {
+      let column = table.columns[index]
+      let type_ = table.types[index]
+      let (precision, radix, scale) = duckdb_column_precision(type_)
+      database_names.push(Scalar::String(db_name))
+      database_oids.push(Scalar::Int(db_oid))
+      schema_names.push(Scalar::String("main"))
+      schema_oids.push(Scalar::Int(db_oid))
+      table_names.push(Scalar::String(table.name))
+      table_oids.push(Scalar::Int(table_oid))
+      column_names_out.push(Scalar::String(column))
+      column_indexes.push(Scalar::Int(index.to_int64()))
+      comments.push(Scalar::Null)
+      internals.push(Scalar::Bool(false))
+      column_defaults.push(Scalar::Null)
+      nullables.push(Scalar::Bool(duckdb_column_is_nullable(table, column)))
+      data_types.push(Scalar::String(type_.sql_name()))
+      data_type_ids.push(Scalar::Int(duckdb_column_type_id(type_)))
+      character_lengths.push(Scalar::Null)
+      precisions.push(precision)
+      radixes.push(radix)
+      scales.push(scale)
+      tags.push(Scalar::Map(empty_tags))
+      generated_flags.push(Scalar::Bool(false))
+      generation_expressions.push(Scalar::Null)
+    }
+  }
+  for view in db.views {
+    let view_oid = next_oid
+    next_oid = next_oid + 1L
+    let db_name = if view.temp { "temp" } else { "memory" }
+    let db_oid = if view.temp { 2L } else { 1L }
+    let plan = plan_select(db, view.query)
+    let view_names = plan_output_names(plan)
+    let view_types = plan_output_types(plan)
+    for index = 0; index < view_names.length(); index = index + 1 {
+      let column = if index < view.columns.length() {
+        view.columns[index]
+      } else {
+        view_names[index]
+      }
+      let type_ = if index < view_types.length() {
+        view_types[index]
+      } else {
+        LogicalType::Null
+      }
+      let (precision, radix, scale) = duckdb_column_precision(type_)
+      database_names.push(Scalar::String(db_name))
+      database_oids.push(Scalar::Int(db_oid))
+      schema_names.push(Scalar::String("main"))
+      schema_oids.push(Scalar::Int(db_oid))
+      table_names.push(Scalar::String(view.name))
+      table_oids.push(Scalar::Int(view_oid))
+      column_names_out.push(Scalar::String(column))
+      column_indexes.push(Scalar::Int(index.to_int64()))
+      comments.push(Scalar::Null)
+      internals.push(Scalar::Bool(false))
+      column_defaults.push(Scalar::Null)
+      nullables.push(Scalar::Bool(true))
+      data_types.push(Scalar::String(type_.sql_name()))
+      data_type_ids.push(Scalar::Int(duckdb_column_type_id(type_)))
+      character_lengths.push(Scalar::Null)
+      precisions.push(precision)
+      radixes.push(radix)
+      scales.push(scale)
+      tags.push(Scalar::Map(empty_tags))
+      generated_flags.push(Scalar::Bool(false))
+      generation_expressions.push(Scalar::Null)
+    }
+  }
+  Relation::from_columns(names, duckdb_columns_column_types, [
+    database_names, database_oids, schema_names, schema_oids, table_names, table_oids,
+    column_names_out, column_indexes, comments, internals, column_defaults, nullables,
+    data_types, data_type_ids, character_lengths, precisions, radixes, scales, tags,
+    generated_flags, generation_expressions,
+  ])
+}
+
+///|
+let duckdb_sequences_column_names : Array[String] = [
+  "database_name", "database_oid", "schema_name", "schema_oid", "sequence_name",
+  "sequence_oid", "comment", "tags", "temporary", "start_value", "min_value", "max_value",
+  "increment_by", "cycle", "last_value", "sql",
+]
+
+///|
+let duckdb_sequences_column_types : Array[LogicalType] = [
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::Map(LogicalType::Varchar, LogicalType::Varchar),
+  LogicalType::Boolean,
+  LogicalType::BigInt,
+  LogicalType::BigInt,
+  LogicalType::BigInt,
+  LogicalType::BigInt,
+  LogicalType::Boolean,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+]
+
+///|
+/// The `sql` text DuckDB's `SequenceCatalogEntry::ToSQL` reports: the sequence's declared options,
+/// with START being the value the NEXT `nextval` will produce (measured on 2.0.1: after two
+/// `nextval` calls on a sequence started at 5, START is 7 and the start_value column is still 5).
+fn duckdb_sequence_sql(sequence : Sequence) -> String {
+  let name = if is_simple_sql_ident(sequence.name) {
+    sequence.name
+  } else {
+    "\"" + sequence.name + "\""
+  }
+  let next_start = if sequence.started {
+    sequence.last_value + 1L
+  } else {
+    sequence.start
+  }
+  "CREATE SEQUENCE " +
+  name +
+  " INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START " +
+  next_start.to_string() +
+  " NO CYCLE;"
+}
+
+///|
+/// `duckdb_sequences()`: DuckDB v2.0.1 sequence introspection.
+///
+/// The catalog ids are this engine's own allocation numbers (the same convention `duckdb_tables`
+/// and `duckdb_views` already use); the corpus reads the name and last_value, and last_value is
+/// NULL until the sequence has produced a value, which is the oracle's rule (`usage_count == 0`
+/// in `duckdb_sequences.cpp`).
+fn duckdb_sequences_relation(
+  db : Database,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  validate_zero_arg_introspection_fn("duckdb_sequences", args, named)
+  let names = apply_introspection_column_names(
+    duckdb_sequences_column_names, column_names,
+  )
+  let empty_tags : Array[(Scalar, Scalar)] = []
+  let database_names : Array[Scalar] = []
+  let database_oids : Array[Scalar] = []
+  let schema_names : Array[Scalar] = []
+  let schema_oids : Array[Scalar] = []
+  let sequence_names : Array[Scalar] = []
+  let sequence_oids : Array[Scalar] = []
+  let comments : Array[Scalar] = []
+  let tags : Array[Scalar] = []
+  let temporaries : Array[Scalar] = []
+  let start_values : Array[Scalar] = []
+  let min_values : Array[Scalar] = []
+  let max_values : Array[Scalar] = []
+  let increments : Array[Scalar] = []
+  let cycles : Array[Scalar] = []
+  let last_values : Array[Scalar] = []
+  let sqls : Array[Scalar] = []
+  let mut next_oid = 1000L +
+    db.tables.length().to_int64() +
+    db.views.length().to_int64()
+  for sequence in db.sequences {
+    let sequence_oid = next_oid
+    next_oid = next_oid + 1L
+    let db_name = if sequence.temp { "temp" } else { "memory" }
+    let db_oid = if sequence.temp { 2L } else { 1L }
+    database_names.push(Scalar::String(db_name))
+    database_oids.push(Scalar::Int(db_oid))
+    schema_names.push(Scalar::String("main"))
+    schema_oids.push(Scalar::Int(db_oid))
+    sequence_names.push(Scalar::String(sequence.name))
+    sequence_oids.push(Scalar::Int(sequence_oid))
+    comments.push(Scalar::Null)
+    tags.push(Scalar::Map(empty_tags))
+    temporaries.push(Scalar::Bool(sequence.temp))
+    start_values.push(Scalar::Int(sequence.start))
+    min_values.push(Scalar::Int(1L))
+    max_values.push(Scalar::Int(9223372036854775807L))
+    increments.push(Scalar::Int(1L))
+    cycles.push(Scalar::Bool(false))
+    last_values.push(
+      if sequence.started {
+        Scalar::Int(sequence.last_value)
+      } else {
+        Scalar::Null
+      },
+    )
+    sqls.push(Scalar::String(duckdb_sequence_sql(sequence)))
+  }
+  Relation::from_columns(names, duckdb_sequences_column_types, [
+    database_names, database_oids, schema_names, schema_oids, sequence_names, sequence_oids,
+    comments, tags, temporaries, start_values, min_values, max_values, increments,
+    cycles, last_values, sqls,
   ])
 }
 

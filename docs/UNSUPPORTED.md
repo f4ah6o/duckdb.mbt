@@ -11,7 +11,7 @@ not implement its directive, so it is excluded from the ratio rather than hidden
 case carries the *first* feature the engine refused, so each count is a lower bound.
 
 ```
-SQLLOGICTEST judged=9429 pass=9295 mismatch=0 unsupported=134 skip=2162
+SQLLOGICTEST judged=9429 pass=9302 mismatch=0 unsupported=127 skip=2162
 SLTCORPUS files=366
 ```
 
@@ -25,7 +25,6 @@ SLTCORPUS files=366
 | `parse: unknown type name 'UNION'` | 6 | 3 | `SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))` |
 | `statement: COPY` | 6 | 6 | `COPY (SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs` |
 | `range() materialisation` | 4 | 4 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
-| `table function in FROM: duckdb_sequences()` | 4 | 1 | `SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_calls';` |
 | `date and timestamp literals` | 3 | 2 | `select date::bignum FROM test_all_types() limit 1;` |
 | `table function in FROM: pragma_storage_info()` | 3 | 2 | `SELECT DISTINCT segment_type FROM pragma_storage_info('stored') WHERE segment_type IN ('TINYINT', 'DECIMAL(10,1)') ORDER BY segment_type` |
 | `statement: ATTACH/DETACH` | 2 | 2 | `ATTACH '{TEST_DIR}/array_fold_validity.duckdb' AS array_fold_db (ROW_GROUP_SIZE 2048)` |
@@ -34,13 +33,10 @@ SLTCORPUS files=366
 | `CREATE TABLE AS with a collated column` | 1 | 1 | `CREATE TABLE collated AS SELECT i, CASE WHEN i % 2 = 0 THEN 'ABC' ELSE 'abc' END::VARCHAR COLLATE NOCASE AS s FROM range(5000) t(i);` |
 | `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
 | `DISTINCT with an aggregate ORDER BY` | 1 | 1 | `SELECT mode(DISTINCT v ORDER BY v), mode(DISTINCT v ORDER BY v DESC) FROM mode_rewrite WHERE g = 1;` |
-| `EXPORT_STATE over avg(TIMESTAMP)` | 1 | 1 | `SELECT  FINALIZE(AVG(NULL::SMALLINT) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::DOUBLE) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::TIMESTAMP) EXPORT_STATE) IS N` |
 | `INSERT OR REPLACE` | 1 | 1 | `INSERT OR REPLACE INTO tbl2 BY NAME (SELECT 22 AS b);` |
-| `list literal with a decimal cast that drops digits` | 1 | 1 | `SELECT [99999999999999999999999999999999999.9, 9.99999999999999999999999999999999999]` |
 | `scalar function: hash over a collated VARCHAR` | 1 | 1 | `SELECT hash('A' COLLATE NOCASE) = hash('a' COLLATE NOCASE), hash('é' COLLATE NOACCENT) = hash('e' COLLATE NOACCENT),        hash({'s': 'A' COLLATE NOCASE}) = ha` |
 | `statement: DESCRIBE` | 1 | 1 | `SUMMARIZE inf_test;` |
 | `SUMMARIZE` | 1 | 1 | `SELECT column_name, avg FROM (SUMMARIZE (SELECT * FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP)) t(ts)));` |
-| `table function in FROM: duckdb_columns()` | 1 | 1 | `SELECT data_type FROM duckdb_columns() WHERE table_name = 'v'` |
 | `table function in FROM: histogram_values() default technique over VARCHAR` | 1 | 1 | `SELECT * FROM histogram_values(integers, (i%2)::VARCHAR)` |
 | `table function in FROM: histogram_values() over BOOLEAN` | 1 | 1 | `SELECT * FROM histogram_values(booleans, b) ORDER BY bin` |
 | `table function in FROM: histogram_values() over INTEGER[]` | 1 | 1 | `SELECT * FROM histogram_values(integers, [i%2]) ORDER BY bin` |

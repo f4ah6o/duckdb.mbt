@@ -61,8 +61,8 @@ test "list literals render like duckdb" {
 
 ///|
 /// A LIST literal coerces the pairs DuckDB's implicit-cast rule resolves: two DECIMALs take the
-/// common width/scale (rounding is the named 43-decimal-cast-rounding handoff, so a scale
-/// reduction is refused rather than rounded), INTEGER beside DECIMAL becomes DECIMAL, and two
+/// common width/scale (a scale reduction rounds, because the decimal CAST implements DuckDB's
+/// half-away-from-zero rule), INTEGER beside DECIMAL becomes DECIMAL, and two
 /// STRUCTs unify field by field with NULL absorbing. A pair with no rule is still refused.
 test "list literals refuse mixed element types" {
   let db = Database::new()
@@ -80,12 +80,19 @@ test "list literals refuse mixed element types" {
     ),
     content="STRUCT(a INTEGER, b INTEGER)[]",
   )
-  // The scale-reducing decimal cast is the named rounding handoff: refused, never rounded.
+  // A scale reduction in the common decimal type ROUNDS (the cast implements DuckDB's
+  // half-away-from-zero rule); the width reduction to 38 leaves scale 3.
   inspect(
     list_run(
       db, "select [99999999999999999999999999999999999.9, 9.99999999999999999999999999999999999]",
     ),
-    content="ERROR[not_supported]",
+    content="[99999999999999999999999999999999999.900, 10.000]",
+  )
+  inspect(
+    list_run(
+      db, "select typeof([99999999999999999999999999999999999.9, 9.99999999999999999999999999999999999])",
+    ),
+    content="DECIMAL(38,3)[]",
   )
   // A string LITERAL adopts the other elements' type; a value that cannot be converted is the
   // cast's own Conversion error (measured on 2.0.1: `[1, 'a']` is "Could not convert string

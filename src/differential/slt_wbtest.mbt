@@ -1176,6 +1176,19 @@ test "sqllogictest: ingested files are classified" {
   // is still refused by name. pass 9282 -> 9295, unsupported 147 -> 134, judged 9429, skip 2162,
   // mismatch 0.
 
+  // CATALOG VIEWS, THE DECIMAL LIST ROUNDING AND THE AVERAGE STATE OVER TIMESTAMP/TIMETZ.
+  // duckdb_columns() and duckdb_sequences() are implemented: the column rows carry DuckDB's
+  // declared type, LogicalTypeId, numeric precision/radix/scale and nullability (measured per
+  // type), and a view's columns are described through plan_output_types; a catalog containing a
+  // generated column is still refused because DuckDB's generation_expression text is not kept.
+  // The sequence rows carry the declared start, the LAST VALUE (NULL until nextval) and the
+  // ToSQL text, whose START is the NEXT value (measured). A list literal's decimal scale
+  // reduction now rounds through the decimal CAST instead of refusing (the cast already
+  // implements half-away-from-zero), so the corpus's DECIMAL(38,3) list is answered.
+  // EXPORT_STATE over avg(TIMESTAMP|TIMETZ) exports the count plus the microsecond total, and
+  // finalize truncates the quotient toward zero. pass 9295 -> 9302, unsupported 134 -> 127,
+  // judged 9429, skip 2162, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {
