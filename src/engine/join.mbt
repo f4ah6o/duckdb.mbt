@@ -130,6 +130,7 @@ pub fn join_relations(
     names: combined_names,
     types: combined_types,
     origins: Some(combined_origins),
+    collations: None,
   }
   // NATURAL JOIN is USING over the names both sides share, in the LEFT side's order.
   let keys : Array[String] = if natural {

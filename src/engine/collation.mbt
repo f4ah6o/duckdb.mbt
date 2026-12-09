@@ -394,3 +394,158 @@ fn collation_normalised_for_hash(expr : Expr) -> Expr raise EngineError {
       }
   }
 }
+
+///|
+/// The internal BOUND node for a column reference whose column carries a collation.
+///
+/// A collated column's stored value is the text the writer inserted, but its comparisons,
+/// DISTINCT and HASH use the collation's normalised form. The binder wraps such a reference in
+/// this node; every consumer with a measured rule strips it and applies the normalisation, and
+/// any other position gets a NAMED refusal at evaluation instead of silently using the binary
+/// rule. The AST-level `COLLATE` spelling is a different node (`collate_node_name`), which is
+/// identity-valued because the parser has already rewritten the places that depend on it.
+let collated_column_node_name : String = "\u{0}collated_column"
+
+///|
+/// The inner expression and collation of a bound collated-column marker, if this is one.
+fn collated_column_top(expr : BoundExpr) -> (BoundExpr, String)? {
+  match expr {
+    BCall(name, args, _) =>
+      if name == collated_column_node_name && args.length() == 2 {
+        match args[1] {
+          BLiteral(String(collation), _) => Some((args[0], collation))
+          _ => None
+        }
+      } else {
+        None
+      }
+    _ => None
+  }
+}
+
+///|
+/// A bound expression normalised by a collation's chain: the expression the collation's
+/// consumers (comparisons, DISTINCT, HASH) must see instead of the raw text.
+fn normalise_bound_with_collation(
+  expr : BoundExpr,
+  collation : String,
+) -> BoundExpr raise EngineError {
+  let steps = collation_steps(collation)
+  let mut result = expr
+  for step in steps {
+    result = BCall(step, [result], Varchar)
+  }
+  result
+}
+
+///|
+/// A projection's expression: a bare collated-column marker projects the STORED text, which is
+/// what DuckDB answers (`typeof` stays VARCHAR and the value is the row's own spelling).
+fn strip_collated_column(expr : BoundExpr) -> BoundExpr {
+  match collated_column_top(expr) {
+    Some((inner, _)) => inner
+    None => expr
+  }
+}
+
+///|
+/// The two operands of a comparison with a collated-column marker normalised through it.
+///
+/// DuckDB's collation is a property of the VALUE, so a collated column compares through its
+/// normalised text and a VARCHAR beside it joins the same collation (measured via the corpus's
+/// `WHERE hash(s) = hash('a')` rule and the comparison tests). Two different collations are
+/// DuckDB's Binder error `Cannot combine types with different collation`.
+fn collated_comparison_operands(
+  l : BoundExpr,
+  r : BoundExpr,
+) -> (BoundExpr, BoundExpr)? raise EngineError {
+  let left_collation = match collated_column_top(l) {
+    Some((_, name)) => Some(name)
+    None => None
+  }
+  let right_collation = match collated_column_top(r) {
+    Some((_, name)) => Some(name)
+    None => None
+  }
+  let collation = match (left_collation, right_collation) {
+    (Some(a), Some(b)) =>
+      if a.to_lower() != b.to_lower() {
+        raise EngineError::Binder(
+          message="Cannot combine types with different collation",
+        )
+      } else {
+        Some(a)
+      }
+    (Some(a), None) => Some(a)
+    (None, Some(b)) => Some(b)
+    (None, None) => None
+  }
+  match collation {
+    None => None
+    Some(name) => {
+      let left = normalise_bound_with_collation(strip_collated_column(l), name)
+      // The other side joins the collation only when it is VARCHAR; a non-VARCHAR operand keeps
+      // its type and the ordinary coercion decides (or refuses) the comparison.
+      let right = match r.bound_type() {
+        Varchar =>
+          normalise_bound_with_collation(strip_collated_column(r), name)
+        _ => r
+      }
+      Some((left, right))
+    }
+  }
+}
+
+///|
+/// HASH's argument under a session DEFAULT collation: every string-literal leaf is normalised by
+/// the default, which is what 2.0.1 hashes (measured: with `default_collation='nocase'`,
+/// `hash('A') = hash('a')` and `hash({'s':'A'}) = hash({'s':'a'})` are both true).
+///
+/// The walk covers a STRUCT/LIST literal's fields because the collation travels with the leaf.
+/// A leaf that is not a string literal is left alone here; the binder normalises a top-level
+/// VARCHAR argument after binding and refuses a nested value whose leaves are not literals.
+fn normalise_hash_argument_default(
+  expr : Expr,
+  collation : String,
+  nested~ : Bool = false,
+) -> Expr raise EngineError {
+  match expr {
+    Literal(value=Scalar::String(_), ..) => apply_collation(expr, collation)
+    // A non-string literal has no text to normalise.
+    Literal(..) => expr
+    StructLiteral(fields~) => {
+      let normalised : Array[(String, Expr)] = []
+      for field in fields {
+        let (field_name, value) = field
+        normalised.push(
+          (
+            field_name,
+            normalise_hash_argument_default(value, collation, nested=true),
+          ),
+        )
+      }
+      StructLiteral(fields=normalised)
+    }
+    ListLiteral(elements~) => {
+      let normalised : Array[Expr] = []
+      for element in elements {
+        normalised.push(
+          normalise_hash_argument_default(element, collation, nested=true),
+        )
+      }
+      ListLiteral(elements=normalised)
+    }
+    // At the TOP level a column or a call is normalised after binding (its type is known
+    // there); INSIDE a struct or list that type is not at hand, so hashing it raw would be a
+    // different value and the position is refused by name.
+    _ =>
+      if nested {
+        raise EngineError::NotSupported(
+          feature="scalar function: hash under SET default_collation over a nested value",
+          detail="the session default collation normalises a STRUCT/LIST's string leaves; a leaf that is not a literal is only typed after binding, so hashing the raw text would be a different value",
+        )
+      } else {
+        expr
+      }
+  }
+}

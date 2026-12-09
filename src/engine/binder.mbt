@@ -10,6 +10,10 @@ pub(all) struct Schema {
   /// has no qualifier information at all, in which case a qualified reference falls back to the
   /// plain name rule below.
   origins : Array[String]?
+  /// Per-column COLLATE name, or `None`. `None` (the whole field) means the scope carries no
+  /// collation information; a table source passes its columns' names so a reference to a collated
+  /// column binds to a marker the consumers below can apply or refuse.
+  collations : Array[String?]?
 }
 
 ///|
@@ -466,7 +470,12 @@ fn bind_higher_order_list(
     ext_types.push(schema.types[j])
   }
   let body = bind_expr(
-    { names: ext_names, types: ext_types, origins: ext_origins, },
+    {
+      names: ext_names,
+      types: ext_types,
+      origins: ext_origins,
+      collations: None,
+    },
     body_expr,
   )
   let body_type = body.bound_type()
@@ -574,7 +583,29 @@ fn bind_expr_rewritable(
         )
       }
       match find_in_schema(schema, name, qualifier~) {
-        Some(index) => BColumn(index, schema.types[index])
+        Some(index) => {
+          let column = BColumn(index, schema.types[index])
+          // A column whose type carries a collation binds to the marker its consumers apply
+          // (comparisons, COUNT(DISTINCT), HASH) or refuse by name. The stored value is
+          // unchanged; see `collated_column_node_name`.
+          match schema.collations {
+            Some(collations) =>
+              if index < collations.length() {
+                match collations[index] {
+                  Some(collation) =>
+                    BCall(
+                      collated_column_node_name,
+                      [column, BLiteral(Scalar::String(collation), Varchar)],
+                      schema.types[index],
+                    )
+                  None => column
+                }
+              } else {
+                column
+              }
+            None => column
+          }
+        }
         None =>
           // `s.child_stats`: when the name after the dot is not a column, DuckDB reads the name
           // BEFORE the dot as a value and the one after it as a STRUCT field. Trying the plain
@@ -643,6 +674,16 @@ fn bind_expr_rewritable(
         None => {
           let l = bind_expr(schema, left)
           let r = bind_expr(schema, right)
+          // A collated COLUMN compares through its normalised text; the AST-level rewrite above
+          // cannot see a column's collation because it lives in the catalog.
+          let (l, r) = match collation_comparison_op(op) {
+            true =>
+              match collated_comparison_operands(l, r) {
+                Some((left, right)) => (left, right)
+                None => (l, r)
+              }
+            false => (l, r)
+          }
           // The result type is read from the ORIGINAL operand types plus one fact the types cannot
           // carry: whether an operand is an untyped integer literal. An untyped integer literal
           // beside an UHUGEINT keeps the UHUGEINT type (`'340...'::UHUGEINT + 1` is exact) while a
@@ -1334,7 +1375,7 @@ fn bind_expr_rewritable(
               collated = true
             }
           }
-          if collated {
+          let args = if collated {
             let rewritten : Array[Expr] = []
             for arg in args {
               rewritten.push(collation_normalised_for_hash(arg))
@@ -1343,25 +1384,90 @@ fn bind_expr_rewritable(
           } else {
             args
           }
+          // A session DEFAULT collation normalises the string leaves that carry no explicit
+          // collation (measured: with `default_collation='nocase'`, `hash('A') = hash('a')` and
+          // the struct form are both true).
+          match session_default_collation() {
+            Some(collation) => {
+              let rewritten : Array[Expr] = []
+              for arg in args {
+                rewritten.push(normalise_hash_argument_default(arg, collation))
+              }
+              rewritten
+            }
+            None => args
+          }
         }
         _ => args
       }
       let bound = args.map(a => bind_expr(schema, a))
-      // HASH under a session default collation has the same problem the explicit-COLLATE
-      // refusal above has: 2.0.1 hashes the NORMALISED text when the session default is set
-      // (measured: with `default_collation='nocase'`, `hash('A') = hash('a')` is true and so
-      // is `hash({'s':'A'}) = hash({'s':'a'})`), and this engine does not push the session
-      // collation into HASH. Hashing the raw text would be a different value under the same
-      // name, so a VARCHAR-bearing argument is refused by name instead.
-      if name.to_lower() == "hash" && session_default_collation() is Some(_) {
-        for argument in bound {
-          if type_contains_varchar(argument.bound_type()) {
-            raise EngineError::NotSupported(
-              feature="scalar function: hash under SET default_collation",
-              detail="2.0.1 pushes the session default collation into HASH and hashes the normalised text; this engine does not, so hashing the raw text would be a different value",
-            )
+      // A collated COLUMN argument hashes its normalised text, exactly like an explicit COLLATE
+      // (which the AST-level rewrite above cannot see, because a column's collation lives in the
+      // catalog). Two DIFFERENT collations are DuckDB's Binder error.
+      let bound = match name.to_lower() {
+        "hash" => {
+          let mut shared : String? = None
+          let mut collated = false
+          for argument in bound {
+            match collated_column_top(argument) {
+              Some((_, collation)) => {
+                collated = true
+                match shared {
+                  None => shared = Some(collation)
+                  Some(previous) =>
+                    if previous.to_lower() != collation.to_lower() {
+                      raise EngineError::Binder(
+                        message="Cannot combine types with different collation",
+                      )
+                    }
+                }
+              }
+              None => ()
+            }
+          }
+          if collated {
+            let rewritten : Array[BoundExpr] = []
+            for argument in bound {
+              match collated_column_top(argument) {
+                Some((inner, collation)) =>
+                  rewritten.push(
+                    normalise_bound_with_collation(inner, collation),
+                  )
+                None => rewritten.push(argument)
+              }
+            }
+            rewritten
+          } else {
+            bound
           }
         }
+        _ => bound
+      }
+      // HASH under a session default collation hashes the NORMALISED text too (measured: with
+      // `default_collation='nocase'`, `hash('A') = hash('a')` is true, and so is
+      // `hash({'s':'A'}) = hash({'s':'a'})`). A VARCHAR argument therefore hashes the default's
+      // normalisation; a STRUCT or LIST whose leaves are literals is rewritten by the same walk
+      // the explicit-COLLATE case uses. A shape the walk cannot see (a column inside a struct,
+      // say) stays refused by name rather than hashed raw.
+      let bound = match session_default_collation() {
+        Some(collation) =>
+          if name.to_lower() == "hash" {
+            let rewritten : Array[BoundExpr] = []
+            for index = 0; index < bound.length(); index = index + 1 {
+              let argument = bound[index]
+              if argument.bound_type() == Varchar {
+                rewritten.push(
+                  normalise_bound_with_collation(argument, collation),
+                )
+              } else {
+                rewritten.push(argument)
+              }
+            }
+            rewritten
+          } else {
+            bound
+          }
+        None => bound
       }
       // The list-membership functions decide a VARCHAR equality INSIDE the function
       // (`list_contains(['a'],'A')` is true on 2.0.1), which a rewrite of the operands cannot
@@ -1533,6 +1639,23 @@ fn bind_expr_rewritable(
             Some(inner) => Some(bind_expr(schema, inner))
             None => None
           }
+      }
+      // `count(DISTINCT collated_col)` counts the collation-equal values once, so the argument is
+      // deduplicated through the normalised text. Any OTHER aggregate over a collated column keeps
+      // the marker, which refuses by name at evaluation: its value would be the normalised text
+      // rather than the row's own.
+      let bound_arg = match bound_arg {
+        Some(argument) =>
+          match collated_column_top(argument) {
+            Some((inner, collation)) =>
+              if distinct && func == AggFunc::Count {
+                Some(normalise_bound_with_collation(inner, collation))
+              } else {
+                Some(argument)
+              }
+            None => Some(argument)
+          }
+        None => None
       }
       let bound_extra = match extra {
         Some(inner) => Some(bind_expr(schema, inner))
@@ -2283,11 +2406,12 @@ fn schema_with_origins(
   names : Array[String],
   types : Array[LogicalType],
   origins : Array[String],
+  collations~ : Array[String?]? = None,
 ) -> Schema {
   if origins.length() == names.length() {
-    { names, types, origins: Some(origins), }
+    { names, types, origins: Some(origins), collations, }
   } else {
-    { names, types, origins: None, }
+    { names, types, origins: None, collations, }
   }
 }
 

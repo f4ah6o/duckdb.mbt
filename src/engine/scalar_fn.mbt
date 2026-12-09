@@ -3962,6 +3962,16 @@ fn scalar_apply_typed(
   result_type : LogicalType,
   arg_types~ : Array[LogicalType] = [],
 ) -> Scalar raise EngineError {
+  // A collated COLUMN that reaches evaluation was not consumed anywhere that has a measured
+  // collation rule (comparisons, COUNT(DISTINCT) and HASH strip the marker at bind time).
+  // Answering here would use the binary rule -- a different value -- so the position is refused
+  // by name instead.
+  if name == collated_column_node_name {
+    raise EngineError::NotSupported(
+      feature="a collated column in this position",
+      detail="this engine applies a column's collation to comparisons, COUNT(DISTINCT) and HASH; any other position would use the binary rule, so it is refused rather than answered with a different value",
+    )
+  }
   // `INTERVAL (expr) unit`. The plan route binds the amount to DOUBLE, but the AST route
   // (`infer_expr_type`/`eval_expr`, which evaluates aggregate arguments and GROUP BY keys) hands
   // over whatever type the amount has, so the value goes through the ordinary CAST to DOUBLE

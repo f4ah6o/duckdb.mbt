@@ -544,6 +544,7 @@ fn sort_grouped_output(
     names: plan_output_names(input),
     types: plan_output_types(input),
     origins: None,
+    collations: None,
   }
   let keys : Array[PlanSortKey] = []
   for key in order_by {
@@ -553,7 +554,7 @@ fn sort_grouped_output(
     let bound : PlanSortKey? = if contains_aggregate(key.expr) {
       None
     } else {
-      let schema : Schema = { names, types, origins: None, }
+      let schema : Schema = { names, types, origins: None, collations: None, }
       let single : Array[OrderKey] = [key]
       match bind_sort_keys(schema, single) {
         Some(value) => Some(value[0])
@@ -717,6 +718,7 @@ fn plan_resolved_select(
     names: plan_output_names(shaped),
     types: plan_output_types(shaped),
     origins: None,
+    collations: None,
   }
   // ORDER BY ALL is expanded here, where the output width exists: it means one key per output
   // column, in projection order, with the direction and NULL placement written after ALL.
@@ -936,11 +938,59 @@ fn plan_select_body(
   stmt : SelectStmt,
 ) -> SelectBody raise EngineError {
   let (source, origins) = build_plan_source(db, stmt.from)
+  // A table's column collations travel with the source schema, so a reference to a collated
+  // column binds to the marker its consumers apply or refuse. The scan's hidden identity column
+  // has no collation of its own.
+  let source_collations : Array[String?]? = match source {
+    SourceTable(table) => {
+      let collations : Array[String?] = table.collations.copy()
+      while collations.length() < source.names().length() {
+        collations.push((None : String?))
+      }
+      Some(collations)
+    }
+    _ => None
+  }
   let source_schema : Schema = schema_with_origins(
     source.names(),
     source.types(),
     origins,
+    collations=source_collations,
   )
+  // A collated column inside an AGGREGATE stage binds against the input column LIST, which
+  // carries no collation (only the base-table scope does), so `count(DISTINCT s)` would
+  // deduplicate the raw text (2 where DuckDB answers 1) and MIN/MAX would order it the same way.
+  // Refused by name until the aggregate stage carries the collation. A projection and a
+  // comparison over such a column ARE handled, through the bound marker.
+  match source_collations {
+    Some(collations) =>
+      for item in stmt.items {
+        match item {
+          Item(expr~, ..) =>
+            if contains_aggregate(expr) {
+              for index = 0; index < collations.length(); index = index + 1 {
+                match collations[index] {
+                  Some(collation) =>
+                    if index < source_schema.names.length() &&
+                      expr_mentions_column(expr, source_schema.names[index]) {
+                      raise EngineError::NotSupported(
+                        feature="an aggregate over a collated column",
+                        detail="column " +
+                          source_schema.names[index] +
+                          " carries COLLATE " +
+                          collation +
+                          "; the aggregate stage binds its arguments against the input column list, which carries no collation, so COUNT(DISTINCT ...)/MIN/MAX would use the binary rule (measured: count(DISTINCT s) over a NOCASE column would be 2 where DuckDB answers 1)",
+                      )
+                    }
+                  None => ()
+                }
+              }
+            }
+          _ => ()
+        }
+      }
+    None => ()
+  }
   let filtered = match stmt.where_ {
     Some(predicate) => {
       let bound = coerce_to_boolean(
@@ -1150,6 +1200,7 @@ fn plan_select_body(
         names: stage.names + window_names(specs),
         types: stage.types + window_types(specs),
         origins: None,
+        collations: None,
       }
       let plan_items : Array[PlanItem] = []
       let mut position = 0
@@ -1223,6 +1274,7 @@ fn plan_select_body(
         names: source_schema.names + window_names(window_specs),
         types: source_schema.types + window_types(window_specs),
         origins: None,
+        collations: None,
       }
     } else {
       source_schema
@@ -1259,7 +1311,10 @@ fn plan_select_body(
             Some(value) => value
             None => default_output_name(expr, position)
           }
-          plan_items.push({ bound: bind_expr(item_schema, expr), name, })
+          plan_items.push({
+            bound: strip_collated_column(bind_expr(item_schema, expr)),
+            name,
+          })
         }
       }
       position = position + 1
@@ -1434,6 +1489,7 @@ fn plan_grouped_unnest(
     names: agg_names,
     types: agg_types,
     origins: None,
+    collations: None,
   }
   let final_items : Array[PlanItem] = []
   let mut position = 0
@@ -1752,6 +1808,7 @@ pub fn plan_output_types(
         names: plan_output_names(input),
         types: plan_output_types(input),
         origins: None,
+        collations: None,
       }
       let types : Array[LogicalType] = []
       for item in items {
@@ -1907,13 +1964,11 @@ pub fn build_plan_source(
     None => (SourceRelation(Relation::unit(1)), [])
     Some(TableRef(name~, path~, as_name~)) =>
       match resolve_table_target_parts(db, path, name) {
-        LocalTable(table) => {
-          refuse_collated_columns(table)
+        LocalTable(table) =>
           (
             SourceTable(table),
             star_origins_for_table(table, as_name, table.name),
           )
-        }
         LocalView(view) => {
           let relation = view_relation(db, view)
           let qualifier = match as_name {

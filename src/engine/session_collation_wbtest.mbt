@@ -305,9 +305,14 @@ test "SET default_collation value forms, the PRAGMA spelling and RESET" {
 test "a session default collation refuses the surfaces it cannot honour" {
   let db = Database::new()
   ignore(session_collation_run(db, "SET default_collation = 'nocase'"))
+  // HASH under the session default IS implemented now: it hashes the normalised text, which is
+  // what 2.0.1 does (measured: hash('A') = hash('a') is true under default_collation='nocase',
+  // and so is the struct form).
   inspect(
-    session_collation_run(db, "SELECT hash('A')"),
-    content="ERROR[not_supported]",
+    session_collation_run(
+      db, "SELECT hash('A') = hash('a'), hash({'s': 'A'}) = hash({'s': 'a'})",
+    ),
+    content="true | true",
   )
   inspect(
     session_collation_run(db, "SELECT min(s) FROM (VALUES ('a'),('A')) t(s)"),
@@ -356,5 +361,41 @@ test "a session default collation refuses the surfaces it cannot honour" {
       db, "SELECT s FROM (VALUES ('a')) t(s) UNION ALL SELECT s FROM (VALUES ('A')) u(s)",
     ),
     content="a\nA",
+  )
+}
+
+///|
+/// A column's `COLLATE` is stored beside the column and applied by the readers that have a
+/// measured rule: a comparison normalises both sides, a projection answers the STORED text, and
+/// `hash(s)` hashes the normalised text. A position with no measured rule (`upper(s)`, an
+/// aggregate other than COUNT(DISTINCT) ...) refuses by name instead of using the binary rule.
+test "a collated column compares, projects and hashes through its collation" {
+  let db = Database::new()
+  ignore(
+    session_collation_run(db, "CREATE TABLE names (s VARCHAR COLLATE NOCASE)"),
+  )
+  ignore(session_collation_run(db, "INSERT INTO names VALUES ('A'), ('b')"))
+  inspect(
+    session_collation_run(db, "SELECT s FROM names ORDER BY s"),
+    content="A\nb",
+  )
+  // The comparison joins the column's collation, so 'A' matches 'a'.
+  inspect(
+    session_collation_run(db, "SELECT s FROM names WHERE s = 'a'"),
+    content="A",
+  )
+  // HASH hashes the normalised text, which is what DuckDB's index on hash(s) relies on.
+  inspect(
+    session_collation_run(db, "SELECT s FROM names WHERE hash(s) = hash('a')"),
+    content="A",
+  )
+  // A position with no measured rule is a named refusal, never the binary answer.
+  inspect(
+    session_collation_run(db, "SELECT upper(s) FROM names"),
+    content="ERROR[not_supported]",
+  )
+  inspect(
+    session_collation_run(db, "SELECT count(DISTINCT s) FROM names"),
+    content="ERROR[not_supported]",
   )
 }

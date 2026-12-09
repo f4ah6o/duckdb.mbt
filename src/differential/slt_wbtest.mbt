@@ -1336,6 +1336,15 @@ test "sqllogictest: ingested files are classified" {
   // corpus's CREATE INDEX and CHECKPOINT steps. pass 9450 -> 9454, unsupported 48, skip 2093 ->
   // 2089, judged 9502, mismatch 0.
 
+  // COLLATED COLUMNS APPLY THEIR COLLATION. A column reference binds to a marker
+  // (`collated_column_node_name`): a comparison normalises both sides, a projection answers the
+  // STORED text, `hash(s)` hashes the normalised text, and any other position refuses by name at
+  // evaluation instead of using the binary rule (an aggregate argument has no marker yet, so an
+  // aggregate over a collated column is refused at plan time). HASH also normalises un-collated
+  // VARCHAR arguments under SET default_collation (a STRUCT/LIST literal's string leaves
+  // included), which is what 2.0.1 hashes. pass 9454 -> 9456, unsupported 48 -> 46, judged 9502,
+  // skip 2089, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

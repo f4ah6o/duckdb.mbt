@@ -1592,7 +1592,10 @@ pub fn infer_expr_type(
       // The binder owns name resolution: a qualified name can be a STRUCT field read
       // (`r.x`), which a plain column lookup cannot see. Reusing it keeps ONE resolution
       // rule -- and `sum(r.x)` used to be a Binder error here while `SELECT r.x` worked.
-      bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr).bound_type()
+      bind_expr(
+        { names: rel.names, types: rel.types, origins: None, collations: None, },
+        expr,
+      ).bound_type()
     IsNull(..) => Boolean
     IsDistinct(..) => Boolean
     Cast(target~, ..) | TryCast(target~, ..) => target
@@ -1678,32 +1681,80 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
     Call(..) =>
       eval_bound(
         rel,
-        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+        bind_expr(
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
+          expr,
+        ),
       )
     SequenceCall(..) =>
       eval_bound(
         rel,
-        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+        bind_expr(
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
+          expr,
+        ),
       )
     Case(..) =>
       eval_bound(
         rel,
-        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+        bind_expr(
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
+          expr,
+        ),
       )
     ListLiteral(..) | StructLiteral(..) | FieldAccess(..) =>
       eval_bound(
         rel,
-        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+        bind_expr(
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
+          expr,
+        ),
       )
     IsDistinct(..) =>
       eval_bound(
         rel,
-        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+        bind_expr(
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
+          expr,
+        ),
       )
     TryCast(..) =>
       eval_bound(
         rel,
-        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+        bind_expr(
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
+          expr,
+        ),
       )
     Literal(value~, logical_type~) => {
       let type_ = if logical_type == Null {
@@ -1719,7 +1770,15 @@ pub fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
     Column(..) =>
       eval_bound(
         rel,
-        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+        bind_expr(
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
+          expr,
+        ),
       )
     IsNull(expr~, negated~) => {
       let inner = eval_expr(rel, expr)

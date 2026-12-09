@@ -2333,7 +2333,12 @@ fn group_key_columns(
 ) -> (Array[Column], Array[Bool]) raise EngineError {
   let keys : Array[Column] = []
   let folded : Array[Bool] = []
-  let schema : Schema = { names: rel.names, types: rel.types, origins: None, }
+  let schema : Schema = {
+    names: rel.names,
+    types: rel.types,
+    origins: None,
+    collations: None,
+  }
   for expr in group_by {
     let (key_expr, was_folded) = match collation_name_of(expr) {
       // An explicit COLLATE on the key decides; the session default does not apply on top of it.
@@ -2451,6 +2456,7 @@ fn aggregate_values_over_groups(
         names: rel.names,
         types: rel.types,
         origins: None,
+        collations: None,
       }
       // An explicit COLLATE on the key decides the sort value; otherwise the session's
       // default_collation normalises a plain VARCHAR key, exactly as the query-level ORDER BY
@@ -2493,7 +2499,12 @@ fn aggregate_values_over_groups(
     Some(predicate) => {
       let bound = coerce_to_boolean(
         bind_expr(
-          { names: rel.names, types: rel.types, origins: None, },
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
           predicate,
         ),
         "FILTER condition",
@@ -2878,7 +2889,12 @@ pub fn execute_aggregate(
                   let original = eval_bound(
                     rel,
                     bind_expr(
-                      { names: rel.names, types: rel.types, origins: None, },
+                      {
+                        names: rel.names,
+                        types: rel.types,
+                        origins: None,
+                        collations: None,
+                      },
                       group_by[i],
                     ),
                   )
@@ -2965,7 +2981,12 @@ pub fn execute_aggregate(
             let column = eval_bound(
               rel,
               bind_expr(
-                { names: rel.names, types: rel.types, origins: None, },
+                {
+                  names: rel.names,
+                  types: rel.types,
+                  origins: None,
+                  collations: None,
+                },
                 inner,
               ),
             )
@@ -2979,7 +3000,12 @@ pub fn execute_aggregate(
           }
           other => {
             let bound = bind_expr(
-              { names: rel.names, types: rel.types, origins: None, },
+              {
+                names: rel.names,
+                types: rel.types,
+                origins: None,
+                collations: None,
+              },
               other,
             )
             // Binding can answer an expression without executing anything: `typeof(<aggregate>)`

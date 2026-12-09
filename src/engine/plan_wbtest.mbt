@@ -353,7 +353,12 @@ test "cast: decimal and hugeint are spellable in SQL" {
 /// meant the typed columnar comparison path could never engage. After binding, both operands must
 /// report the same type.
 test "binder: comparison operands share a type" {
-  let schema : Schema = { names: ["a"], types: [Integer], origins: None, }
+  let schema : Schema = {
+    names: ["a"],
+    types: [Integer],
+    origins: None,
+    collations: None,
+  }
   let statement = match parse_sql("select 1 < 2.5 as c") {
     Ok(value) => value
     Err(_) => fail("parse failed")

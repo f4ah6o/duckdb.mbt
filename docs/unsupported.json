@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 9502,
-    "pass": 9454,
+    "pass": 9456,
     "mismatch": 0,
-    "unsupported": 48,
+    "unsupported": 46,
     "skip": 2089
   },
   "rootCauses": [
@@ -219,23 +219,6 @@
       ]
     },
     {
-      "feature": "query over a table with a collated column",
-      "casesUnlocked": 2,
-      "files": [
-        "hash_comparison_keys.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT count(DISTINCT s), count(DISTINCT hash(s)) FROM collated"
-        },
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT s FROM names WHERE hash(s) = hash('a')"
-        }
-      ]
-    },
-    {
       "feature": "statement: ATTACH/DETACH",
       "casesUnlocked": 2,
       "files": [
@@ -271,6 +254,19 @@
       ]
     },
     {
+      "feature": "an aggregate over a collated column",
+      "casesUnlocked": 1,
+      "files": [
+        "hash_comparison_keys.test"
+      ],
+      "cases": [
+        {
+          "file": "hash_comparison_keys.test",
+          "sql": "SELECT count(DISTINCT s), count(DISTINCT hash(s)) FROM collated"
+        }
+      ]
+    },
+    {
       "feature": "arg_max/arg_min with a count over tied keys",
       "casesUnlocked": 1,
       "files": [
@@ -280,19 +276,6 @@
         {
           "file": "arg_min_max_n.test",
           "sql": "SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: hash under SET default_collation",
-      "casesUnlocked": 1,
-      "files": [
-        "hash_comparison_keys.test"
-      ],
-      "cases": [
-        {
-          "file": "hash_comparison_keys.test",
-          "sql": "SELECT hash('A') = hash('a'), hash({'s': 'A'}) = hash({'s': 'a'})"
         }
       ]
     },

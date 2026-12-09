@@ -793,7 +793,7 @@ fn execute_statement(
           names.push(column_name)
           types.push(column_type)
         }
-        let schema : Schema = { names, types, origins: None, }
+        let schema : Schema = { names, types, origins: None, collations: None, }
         let bound_generated : Array[(Int32, BoundExpr)] = []
         for entry in generated {
           let (index, expression) = entry
@@ -2864,7 +2864,12 @@ fn execute_reference_relation(
   } else {
     if window_calls.length() > 0 {
       let specs = bind_windows(
-        { names: filtered.names, types: filtered.types, origins: None, },
+        {
+          names: filtered.names,
+          types: filtered.types,
+          origins: None,
+          collations: None,
+        },
         window_calls,
       )
       windowed = with_window_columns(filtered, specs)
@@ -2900,7 +2905,12 @@ fn execute_reference_relation(
   if stmt.distinct {
     check_distinct_order_by(
       projected,
-      { names: windowed.names, types: windowed.types, origins: None, },
+      {
+        names: windowed.names,
+        types: windowed.types,
+        origins: None,
+        collations: None,
+      },
       order_by,
     )
   }
@@ -2933,6 +2943,7 @@ fn check_distinct_order_by(
     names: projected.names,
     types: projected.types,
     origins: None,
+    collations: None,
   }
   for key in order_by {
     match key.expr {
@@ -3464,7 +3475,10 @@ fn apply_filter(rel : Relation, predicate : Expr) -> Relation raise EngineError 
   // Bind before reading: an unknown column or a non-boolean predicate must fail before a single
   // row is touched, not halfway through a scan.
   let bound = coerce_to_boolean(
-    bind_expr({ names: rel.names, types: rel.types, origins: None, }, predicate),
+    bind_expr(
+      { names: rel.names, types: rel.types, origins: None, collations: None, },
+      predicate,
+    ),
     "WHERE condition",
   )
   // A top-level AND/OR is evaluated with DuckDB's per-row short-circuit (see
@@ -3612,7 +3626,12 @@ fn project(
   // clause's per-column qualifier, which is what a qualified star expands through; without it the
   // expansion cannot tell which source a column belongs to.
   let items = expand_star_items(rel.names, rel.types, origins, items)
-  let schema : Schema = { names: rel.names, types: rel.types, origins, }
+  let schema : Schema = {
+    names: rel.names,
+    types: rel.types,
+    origins,
+    collations: None,
+  }
   let names : Array[String] = []
   let types : Array[LogicalType] = []
   // Projection keeps typed columns end to end. A star column is shared, not copied; an
@@ -3669,7 +3688,12 @@ fn project_expanding(
 ) -> Relation raise EngineError {
   check_active_cancel()
   let items = expand_star_items(rel.names, rel.types, origins, items)
-  let schema : Schema = { names: rel.names, types: rel.types, origins, }
+  let schema : Schema = {
+    names: rel.names,
+    types: rel.types,
+    origins,
+    collations: None,
+  }
   // Every row-producing call in the select list, in first-appearance order and deduplicated.
   // The deduplication is what makes `SELECT unnest(l), unnest(l)` expand ONCE: two columns for
   // the same call would zip against each other, which is a different (and wrong) row count.
@@ -3975,6 +3999,7 @@ fn apply_order_by(
     names: rel.names,
     types: rel.types,
     origins: None,
+    collations: None,
   }
   // The keys are BOUND before the row-count shortcut decides there is nothing to sort. A one-row
   // (or empty) relation still has to reject an ORDER BY DuckDB rejects: an unknown column, a

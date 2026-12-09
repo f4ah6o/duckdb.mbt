@@ -728,7 +728,10 @@ fn validate_execute_argument(
         offset,
       )
   }
-  let bound = bind_expr({ names: [], types: [], origins: None, }, expr)
+  let bound = bind_expr(
+    { names: [], types: [], origins: None, collations: None, },
+    expr,
+  )
   match bound_constant_value(bound) {
     Some(_) => text
     None =>

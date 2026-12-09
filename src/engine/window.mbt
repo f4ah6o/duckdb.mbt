@@ -2972,7 +2972,7 @@ fn substitute_grouped_items(
 ///|
 /// The schema of the grouped rows, before the window columns are appended.
 fn grouped_stage_schema(stage : GroupedStage) -> Schema {
-  { names: stage.names, types: stage.types, origins: None, }
+  { names: stage.names, types: stage.types, origins: None, collations: None, }
 }
 
 ///|

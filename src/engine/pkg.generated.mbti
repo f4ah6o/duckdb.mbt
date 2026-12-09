@@ -841,6 +841,7 @@ pub(all) struct Schema {
   names : Array[String]
   types : Array[LogicalType]
   origins : Array[String]?
+  collations : Array[String?]?
 }
 
 pub(all) enum SelectItem {
