@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 8664,
-    "pass": 8503,
+    "judged": 8924,
+    "pass": 8743,
     "mismatch": 0,
-    "unsupported": 161,
-    "skip": 2198
+    "unsupported": 181,
+    "skip": 2237
   },
   "rootCauses": [
     {
@@ -384,6 +384,141 @@
       ]
     },
     {
+      "feature": "`//` with a non-integer operand",
+      "casesUnlocked": 16,
+      "files": [
+        "test_division_by_zero.test"
+      ],
+      "cases": [
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT 7::DECIMAL(4,1) // 0::DECIMAL(4,1)"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT 7::DECIMAL(4,1) // i::DECIMAL(4,1) FROM numbers"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT TRY(7::DECIMAL(4,1) // 0::DECIMAL(4,1)), TRY(7::DECIMAL(4,1) % 0::DECIMAL(4,1))"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT 7::DECIMAL(9,2) // 0::DECIMAL(9,2)"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT 7::DECIMAL(9,2) // i::DECIMAL(9,2) FROM numbers"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT TRY(7::DECIMAL(9,2) // 0::DECIMAL(9,2)), TRY(7::DECIMAL(9,2) % 0::DECIMAL(9,2))"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT 7::DECIMAL(18,3) // 0::DECIMAL(18,3)"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT 7::DECIMAL(18,3) // i::DECIMAL(18,3) FROM numbers"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT TRY(7::DECIMAL(18,3) // 0::DECIMAL(18,3)), TRY(7::DECIMAL(18,3) % 0::DECIMAL(18,3))"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT 7::DECIMAL(38,4) // 0::DECIMAL(38,4)"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT 7::DECIMAL(38,4) // i::DECIMAL(38,4) FROM numbers"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT TRY(7::DECIMAL(38,4) // 0::DECIMAL(38,4)), TRY(7::DECIMAL(38,4) % 0::DECIMAL(38,4))"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT 7::DECIMAL(4,1) // 0::DECIMAL(4,1), 7::DECIMAL(4,1) % 0::DECIMAL(4,1)"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT 7::DECIMAL(9,2) // 0::DECIMAL(9,2), 7::DECIMAL(9,2) % 0::DECIMAL(9,2)"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT 7::DECIMAL(18,3) // 0::DECIMAL(18,3), 7::DECIMAL(18,3) % 0::DECIMAL(18,3)"
+        },
+        {
+          "file": "test_division_by_zero.test",
+          "sql": "SELECT 7::DECIMAL(38,4) // 0::DECIMAL(38,4), 7::DECIMAL(38,4) % 0::DECIMAL(38,4)"
+        }
+      ]
+    },
+    {
+      "feature": "cross join row count",
+      "casesUnlocked": 13,
+      "files": [
+        "test_kurtosis.test",
+        "test_skewness.test"
+      ],
+      "cases": [
+        {
+          "file": "test_kurtosis.test",
+          "sql": "SELECT count(*) FILTER (ku IS NOT NULL), count(*) FILTER (kp IS NOT NULL) FROM (     SELECT n, kurtosis(x) AS ku, kurtosis_pop(x) AS kp     FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n )"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "SELECT count(*) FILTER (ku IS NOT NULL), count(*) FILTER (kp IS NOT NULL) FROM (     SELECT n, kurtosis(x) AS ku, kurtosis_pop(x) AS kp     FROM (SELECT 123456.78::DECIMAL(10,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n )"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "SELECT count(*) FILTER (ku IS NOT NULL), count(*) FILTER (kp IS NOT NULL) FROM (     SELECT n, kurtosis(x) AS ku, kurtosis_pop(x) AS kp     FROM (SELECT 123456.78::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n )"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "SELECT count(*) FILTER (ku IS NOT NULL), count(*) FILTER (kp IS NOT NULL) FROM (     SELECT n, kurtosis(x) AS ku, kurtosis_pop(x) AS kp     FROM (SELECT -123456.78::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n )"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "SELECT count(*) FILTER (ku IS NOT NULL), count(*) FILTER (kp IS NOT NULL) FROM (     SELECT n, kurtosis(x) AS ku, kurtosis_pop(x) AS kp     FROM (SELECT 1e-6::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n )"
+        },
+        {
+          "file": "test_kurtosis.test",
+          "sql": "SELECT count(*) FILTER (ku IS NOT NULL), count(*) FILTER (kp IS NOT NULL) FROM (     SELECT n, kurtosis(x) AS ku, kurtosis_pop(x) AS kp     FROM (SELECT 1e12::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n )"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "SELECT count(*) FROM (     SELECT n, skewness(x) AS sk     FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n ) WHERE sk IS NOT NULL"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "SELECT count(*) FROM (     SELECT n, skewness(x) AS sk     FROM (SELECT 123456.78::DECIMAL(10,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n ) WHERE sk IS NOT NULL"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "SELECT count(*) FROM (     SELECT n, skewness(x) AS sk     FROM (SELECT 123456.78::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n ) WHERE sk IS NOT NULL"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "SELECT count(*) FROM (     SELECT n, skewness(x) AS sk     FROM (SELECT -123456.78::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n ) WHERE sk IS NOT NULL"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "SELECT count(*) FROM (     SELECT n, skewness(x) AS sk     FROM (SELECT 1e-6::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n ) WHERE sk IS NOT NULL"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "SELECT count(*) FROM (     SELECT n, skewness(x) AS sk     FROM (SELECT 1e12::DOUBLE AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n)     GROUP BY n ) WHERE sk IS NOT NULL"
+        },
+        {
+          "file": "test_skewness.test",
+          "sql": "SELECT n, skewness(x) FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n) GROUP BY n HAVING n IN (3, 18, 19, 20, 100, 1000) ORDER BY n"
+        }
+      ]
+    },
+    {
       "feature": "statement: EXPLAIN",
       "casesUnlocked": 11,
       "files": [
@@ -482,48 +617,6 @@
         {
           "file": "test_ordered_aggregates.test",
           "sql": "SELECT MODE() WITHIN GROUP (ORDER BY order_occurrences DESC) FROM ( VALUES  (500, 1),  (1000, 2),  (800, 3),  (1000, 4),  (500, 5),  (550, 6),  (400, 7),  (200, 8),  (10, 9) ) items_per_order(order_occurrences, item_count);"
-        }
-      ]
-    },
-    {
-      "feature": "scalar function: trunc over a floating value",
-      "casesUnlocked": 8,
-      "files": [
-        "test_trunc.test",
-        "test_trunc_precision.test"
-      ],
-      "cases": [
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc('NAN'::DOUBLE), trunc('infinity'::DOUBLE), trunc('-infinity'::DOUBLE);"
-        },
-        {
-          "file": "test_trunc.test",
-          "sql": "select trunc('NAN'::FLOAT), trunc('infinity'::FLOAT), trunc('-infinity'::FLOAT);"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select  trunc('NAN'::DOUBLE, 2),  trunc('infinity'::DOUBLE, 2),  trunc('-infinity'::DOUBLE, 2) ;"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select  trunc('NAN'::DOUBLE, 0),  trunc('infinity'::DOUBLE, 0),  trunc('-infinity'::DOUBLE, 0) ;"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select  trunc('NAN'::DOUBLE, -1),  trunc('infinity'::DOUBLE, -1),  trunc('-infinity'::DOUBLE, -1) ;"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select  trunc('NAN'::FLOAT, 2),  trunc('infinity'::FLOAT, 2),  trunc('-infinity'::FLOAT, 2) ;"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select  trunc('NAN'::FLOAT, 0),  trunc('infinity'::FLOAT, 0),  trunc('-infinity'::FLOAT, 0) ;"
-        },
-        {
-          "file": "test_trunc_precision.test",
-          "sql": "select  trunc('NAN'::FLOAT, -1),  trunc('infinity'::FLOAT, -1),  trunc('-infinity'::FLOAT, -1) ;"
         }
       ]
     },
@@ -768,19 +861,6 @@
         {
           "file": "arg_min_max_n.test",
           "sql": "SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;"
-        }
-      ]
-    },
-    {
-      "feature": "cross join row count",
-      "casesUnlocked": 1,
-      "files": [
-        "test_skewness.test"
-      ],
-      "cases": [
-        {
-          "file": "test_skewness.test",
-          "sql": "SELECT n, skewness(x) FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n) GROUP BY n HAVING n IN (3, 18, 19, 20, 100, 1000) ORDER BY n"
         }
       ]
     },

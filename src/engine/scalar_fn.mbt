@@ -1353,10 +1353,12 @@ fn scalar_type_for_call(
     // The MAP spelling of the same membership question; its rules live beside the list
     // implementation in list_contains.mbt.
     "map_contains" => map_contains_result_type(arg_types)
-    // TRUNC over the integer and DECIMAL types: identity without a precision (DECIMAL still
-    // drops its fraction, so its scale becomes 0), truncation toward zero at 10^-precision with
-    // one. The FLOAT/DOUBLE forms are refused by name with the measured reason on
-    // trunc_value.mbt; DECIMAL is exact and follows decimal_round_result_type.
+    // TRUNC over the integer, DECIMAL and FLOAT/DOUBLE types: identity without a precision for
+    // integers (DECIMAL still drops its fraction, so its scale becomes 0), truncation toward
+    // zero at 10^-precision with one. The FLOAT/DOUBLE forms keep the argument's own width
+    // (measured: typeof(trunc(1.5::FLOAT, 2)) is FLOAT and typeof(trunc(1.5::DOUBLE, NULL)) is
+    // DOUBLE); the arithmetic is in trunc_value.mbt. DECIMAL is exact and follows
+    // decimal_round_result_type.
     "trunc" => {
       if arity != 1 && arity != 2 {
         raise EngineError::Binder(
@@ -1403,10 +1405,14 @@ fn scalar_type_for_call(
             )
           }
         Null | Unknown => BigInt
+        Float | Double => arg_types[0]
         _ =>
-          raise EngineError::NotSupported(
-            feature="scalar function: trunc over a floating value",
-            detail="the corpus writes NAN/infinity for these cells while the pinned 2.0.1 oracle renders nan/inf (measured with CAST(... AS VARCHAR)); the integer forms are implemented",
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '" +
+              name +
+              "(" +
+              arg_types[0].sql_name() +
+              ")'. You might need to add explicit type casts.",
           )
       }
     }
@@ -4289,6 +4295,33 @@ fn scalar_apply_typed(
               }
             } else {
               decimal_trunc_precision(unscaled, scale, 0L, result_type)
+            }
+          Float(number) =>
+            if args.length() == 2 {
+              match integer_argument(args[1]) {
+                Some(precision) =>
+                  Scalar::Float(
+                    Float::from_double(
+                      trunc_floating_precision(
+                        Float::to_double(number),
+                        precision,
+                      ),
+                    ),
+                  )
+                None => Scalar::Null
+              }
+            } else {
+              Scalar::Float(trunc_float_identity(number))
+            }
+          Double(number) =>
+            if args.length() == 2 {
+              match integer_argument(args[1]) {
+                Some(precision) =>
+                  Scalar::Double(trunc_floating_precision(number, precision))
+                None => Scalar::Null
+              }
+            } else {
+              Scalar::Double(@math.trunc(number))
             }
           _ =>
             if args.length() == 2 {

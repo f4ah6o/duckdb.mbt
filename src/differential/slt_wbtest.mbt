@@ -1101,6 +1101,24 @@ test "sqllogictest: ingested files are classified" {
   // pass 8322 -> 8503, unsupported 355 -> 161, judged 8677 -> 8664, skip 2185 -> 2198,
   // mismatch 0 on all four targets.
 
+  // TRUNC OVER FLOAT/DOUBLE AND THE FOREACH EXPANSION. `trunc` refused the floating overloads
+  // because the corpus's specials are written NAN/infinity while the oracle renders nan/inf;
+  // with the ApproxEqual rule above that is judgeable, so the FLOAT/DOUBLE forms now follow
+  // numeric.cpp's TruncOperatorPrecision (the non-finite intermediate returns the INPUT, which
+  // is what keeps NaN and infinity unchanged). The corpus generator also split a foreach value
+  // list on commas, so `foreach datatype DOUBLE FLOAT DECIMAL(10,6)` was 'malformed foreach'
+  // and every body step was a skip; a comma separates MULTIPLE loop variables, never values of
+  // one variable, and the expansion now matches DuckDB's runner. The newly judged bodies are
+  // where most of this move is: pass 8503 -> 8743, unsupported 161 -> 181, judged 8664 ->
+  // 8924, skip 2198 -> 2237, mismatch 0 on all four targets. Per file: test_trunc 27/0/2/8 ->
+  // 47/0/0/0, test_trunc_precision 27/6/8 -> 51/0/0/0, list_unique 65/0/0/8 -> 77/0/0/4,
+  // list_where 65/0/0/6 -> 77/0/0/2, list_zip 86/0/1/8 -> 98/0/1/4, test_any_value 21/0/0/14
+  // -> 37/0/0/8, test_conjunction_nulls 7/0/0/4 -> 21/0/0/0, test_division_by_zero
+  // 43/0/0/44 -> 139/0/16/136, test_qualified_type_cast 14/0/0/7 -> 32/0/0/4, unnest_types
+  // 14/0/0/12 -> 30/0/0/6. The constant-input loops in test_kurtosis/test_skewness are now
+  // judged and refuse on the comma-FROM row bound (1000 x 1001 rows > the engine's 1,000,000
+  // materialisation guard), not on the aggregate: 22/0/6/3 and 19/0/7/3.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

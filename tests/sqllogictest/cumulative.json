@@ -468,8 +468,8 @@
     },
     {
       "name": "list_unique.test",
-      "steps": 73,
-      "queries": 55
+      "steps": 81,
+      "queries": 61
     },
     {
       "name": "list_update_with_many_matches.test",
@@ -493,13 +493,13 @@
     },
     {
       "name": "list_where.test",
-      "steps": 71,
-      "queries": 54
+      "steps": 79,
+      "queries": 60
     },
     {
       "name": "list_zip.test",
-      "steps": 95,
-      "queries": 71
+      "steps": 103,
+      "queries": 77
     },
     {
       "name": "lttb.test",
@@ -728,8 +728,8 @@
     },
     {
       "name": "test_any_value.test",
-      "steps": 35,
-      "queries": 14
+      "steps": 45,
+      "queries": 22
     },
     {
       "name": "test_any_value_noninlined.test",
@@ -923,8 +923,8 @@
     },
     {
       "name": "test_conjunction_nulls.test",
-      "steps": 11,
-      "queries": 4
+      "steps": 21,
+      "queries": 18
     },
     {
       "name": "test_contains.test",
@@ -1003,8 +1003,8 @@
     },
     {
       "name": "test_division_by_zero.test",
-      "steps": 87,
-      "queries": 22
+      "steps": 291,
+      "queries": 78
     },
     {
       "name": "test_division_overflow.test",
@@ -1248,8 +1248,8 @@
     },
     {
       "name": "test_kurtosis.test",
-      "steps": 28,
-      "queries": 13
+      "steps": 31,
+      "queries": 19
     },
     {
       "name": "test_lambda_with_struct_aliases.test",
@@ -1403,7 +1403,7 @@
     },
     {
       "name": "test_qualified_type_cast.test",
-      "steps": 21,
+      "steps": 36,
       "queries": 0
     },
     {
@@ -1483,8 +1483,8 @@
     },
     {
       "name": "test_skewness.test",
-      "steps": 26,
-      "queries": 11
+      "steps": 29,
+      "queries": 17
     },
     {
       "name": "test_sleep.test",
@@ -1623,13 +1623,13 @@
     },
     {
       "name": "test_trunc.test",
-      "steps": 37,
-      "queries": 27
+      "steps": 47,
+      "queries": 45
     },
     {
       "name": "test_trunc_precision.test",
-      "steps": 41,
-      "queries": 31
+      "steps": 51,
+      "queries": 49
     },
     {
       "name": "test_try_cast.test",
@@ -1823,8 +1823,8 @@
     },
     {
       "name": "unnest_types.test",
-      "steps": 26,
-      "queries": 6
+      "steps": 36,
+      "queries": 14
     },
     {
       "name": "variant_cast_stats.test",

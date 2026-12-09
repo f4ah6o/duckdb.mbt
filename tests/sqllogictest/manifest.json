@@ -659,8 +659,8 @@
       "name": "list_unique.test",
       "upstream": "test/sql/function/list/list_unique.test",
       "sha256": "bd2dc5c36d87184b43cd8716db636fa4d19f472dab2211c5e156cd333bba91ac",
-      "steps": 73,
-      "queries": 55
+      "steps": 81,
+      "queries": 61
     },
     {
       "name": "list_update_with_many_matches.test",
@@ -694,15 +694,15 @@
       "name": "list_where.test",
       "upstream": "test/sql/function/list/list_where.test",
       "sha256": "2909938f542985db6c93f3c2fd8c2123c9ee1973583a458133cccc735ecb8415",
-      "steps": 71,
-      "queries": 54
+      "steps": 79,
+      "queries": 60
     },
     {
       "name": "list_zip.test",
       "upstream": "test/sql/function/list/list_zip.test",
       "sha256": "fd1ddfc6f18ca6770fe161d5e03140d29994d9b67f5597726109caa4cf48c7d9",
-      "steps": 95,
-      "queries": 71
+      "steps": 103,
+      "queries": 77
     },
     {
       "name": "lttb.test",
@@ -1023,8 +1023,8 @@
       "name": "test_any_value.test",
       "upstream": "test/sql/aggregate/aggregates/test_any_value.test",
       "sha256": "59e44a938c6a73a92cab69d39be58f96a8bee4b80adc6f8f6dc6651ebc048d3e",
-      "steps": 35,
-      "queries": 14
+      "steps": 45,
+      "queries": 22
     },
     {
       "name": "test_any_value_noninlined.test",
@@ -1296,8 +1296,8 @@
       "name": "test_conjunction_nulls.test",
       "upstream": "test/sql/function/operator/test_conjunction_nulls.test",
       "sha256": "ccdf6f6df839d04747b59ec8c4142d9380af2f06bb21a181858db5c9d2b65321",
-      "steps": 11,
-      "queries": 4
+      "steps": 21,
+      "queries": 18
     },
     {
       "name": "test_contains.test",
@@ -1408,8 +1408,8 @@
       "name": "test_division_by_zero.test",
       "upstream": "test/sql/function/operator/test_division_by_zero.test",
       "sha256": "1939514db5644c2fbd34063fddaed7a9a1c4b3bd537da41d4c3377cbc557fce2",
-      "steps": 87,
-      "queries": 22
+      "steps": 291,
+      "queries": 78
     },
     {
       "name": "test_division_overflow.test",
@@ -1751,8 +1751,8 @@
       "name": "test_kurtosis.test",
       "upstream": "test/sql/aggregate/aggregates/test_kurtosis.test",
       "sha256": "590fbc39cce5e098c94093eba210b6fe47a97275dd4ae8d532168df25b0d5b1c",
-      "steps": 28,
-      "queries": 13
+      "steps": 31,
+      "queries": 19
     },
     {
       "name": "test_lambda_with_struct_aliases.test",
@@ -1968,7 +1968,7 @@
       "name": "test_qualified_type_cast.test",
       "upstream": "test/sql/types/test_qualified_type_cast.test",
       "sha256": "40557338e47ef7202f5fe332116c5041430d39fb18538bc131869baf1ea1ebe6",
-      "steps": 21,
+      "steps": 36,
       "queries": 0
     },
     {
@@ -2080,8 +2080,8 @@
       "name": "test_skewness.test",
       "upstream": "test/sql/aggregate/aggregates/test_skewness.test",
       "sha256": "2bf28fa981a402c7d4218bcda64ba533839974099f3a8b750da6f6fc1ea4804f",
-      "steps": 26,
-      "queries": 11
+      "steps": 29,
+      "queries": 17
     },
     {
       "name": "test_sleep.test",
@@ -2276,15 +2276,15 @@
       "name": "test_trunc.test",
       "upstream": "test/sql/function/numeric/test_trunc.test",
       "sha256": "a4624791fcc874b7ccacaa536f77a21cd99a7567802ad21b2ebcc6c60de2437f",
-      "steps": 37,
-      "queries": 27
+      "steps": 47,
+      "queries": 45
     },
     {
       "name": "test_trunc_precision.test",
       "upstream": "test/sql/function/numeric/test_trunc_precision.test",
       "sha256": "1a4df2caa62f82e9601c5694935d54130a57ca4e5ba94a80046ccd41db87f354",
-      "steps": 41,
-      "queries": 31
+      "steps": 51,
+      "queries": 49
     },
     {
       "name": "test_try_cast.test",
@@ -2556,8 +2556,8 @@
       "name": "unnest_types.test",
       "upstream": "test/sql/types/list/unnest_types.test",
       "sha256": "00414fcdb3cd1c95f5a17c23fb5c10a68cc2c822e7a54e9b4b7c5bd58d4e2adb",
-      "steps": 26,
-      "queries": 6
+      "steps": 36,
+      "queries": 14
     },
     {
       "name": "variant_cast_stats.test",

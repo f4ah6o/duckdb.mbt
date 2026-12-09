@@ -170,11 +170,19 @@ def parse_loop_directive(stripped):
         for token in tokens:
             if token[0] in "<!${":
                 return {"why": kind + " token " + token}
-        value_parts = [token.split(",") for token in tokens]
-        for split in value_parts:
-            if len(split) != len(names):
-                return {"why": "malformed " + kind}
-        iterations = [dict(zip(names, split)) for split in value_parts]
+        if len(names) == 1:
+            # A comma is a separator between MULTIPLE loop variables, never between values.
+            # `foreach datatype DOUBLE FLOAT DECIMAL(10,6)` therefore has three values, the last
+            # one containing a comma; splitting it turned the loop into "malformed foreach" and
+            # hid every body step. `foreach pair a,b a,c` is the same shape: one variable named
+            # `pair` whose value is substituted as the text `a,b`.
+            iterations = [{names[0]: token} for token in tokens]
+        else:
+            value_parts = [token.split(",") for token in tokens]
+            for split in value_parts:
+                if len(split) != len(names):
+                    return {"why": "malformed " + kind}
+            iterations = [dict(zip(names, split)) for split in value_parts]
         return {"names": names, "iterations": iterations, "why": None}
     if kind in ("loop", "concurrentloop"):
         if len(params) != 3:
