@@ -1573,7 +1573,7 @@ fn histogram_bins(
   args : Array[Expr],
   named : Array[(String, Expr)],
   function_name : String,
-) -> (LogicalType, Array[Scalar], Array[Int64]) raise EngineError {
+) -> (LogicalType, Array[Scalar], Array[Int64], Bool) raise EngineError {
   if args.length() != 2 {
     raise EngineError::Binder(
       message=function_name +
@@ -1654,6 +1654,12 @@ fn histogram_bins(
   let relation = materialise_source(SourceTable(table), 2147483647)
   let column = eval_expr(relation, args[1])
   let column_type = column.logical_type
+  // Whether the IMPLICIT technique keeps the values themselves as bins. DuckDB resolves its
+  // default technique per type; a type equi_width_bins cannot bin keeps the value (measured: a
+  // BOOLEAN column answers false/true bins, a LIST expression [i%2] answers [0]/[1] bins and a
+  // VARCHAR expression keeps its strings). The explicit `equi-width` over such a type stays the
+  // Binder rejection DuckDB reports.
+  let mut value_bins = false
   let element = if technique == "equi-height" {
     // Equi-height works from the column's ORDER, not its width, so the bin type is the column's
     // own type: measured on 2.0.1, an INTEGER column answers INTEGER bins, a VARCHAR column
@@ -1674,22 +1680,20 @@ fn histogram_bins(
             if technique_named {
               raise error
             } else {
-              raise EngineError::NotSupported(
-                feature="table function in FROM: " +
-                  function_name +
-                  "() default technique over " +
-                  column_type.sql_name(),
-                detail="DuckDB resolves the implicit histogram technique per type (a VARCHAR column keeps its values, for example); this engine implements only the equi-width numeric, DATE and TIMESTAMP bins",
-              )
+              value_bins = true
+              column_type
             }
+          // The equi-width rule answers a NOT-SUPPORTED rather than a Binder error for some
+          // types (BOOLEAN and LIST among them); the IMPLICIT technique still keeps the values
+          // for those, which is the rule the oracle uses (measured: boolean bins are
+          // false/true, list bins are the lists themselves).
           _ =>
-            raise EngineError::NotSupported(
-              feature="table function in FROM: " +
-                function_name +
-                "() over " +
-                column_type.sql_name(),
-              detail="DuckDB's histogram has a per-type bin rule for this type (booleans keep the value, lists keep the list, ...) that this engine does not implement; only the equi-width numeric, DATE and TIMESTAMP bins are ported",
-            )
+            if technique_named {
+              raise error
+            } else {
+              value_bins = true
+              column_type
+            }
         }
     }
   }
@@ -1701,11 +1705,42 @@ fn histogram_bins(
     }
   }
   if values.length() == 0 {
-    return (element, [], [])
+    return (element, [], [], value_bins)
+  }
+  if value_bins {
+    // One bin per distinct value, ascending. The values are the keys, so a LIST or VARCHAR key
+    // keeps its own type instead of being cast to a binnable number.
+    let ordered = values.copy()
+    // Ascending by the engine's own comparison (the sort_by callback cannot raise, and the
+    // comparison can). Insertion sort keeps the order exact for every type instead of falling
+    // back to a display-text order; the bin sets are small (one per distinct value).
+    for i = 1; i < ordered.length(); i = i + 1 {
+      let current = ordered[i]
+      let mut j = i - 1
+      while j >= 0 && compare_scalars(ordered[j], current) > 0 {
+        ordered[j + 1] = ordered[j]
+        j = j - 1
+      }
+      ordered[j + 1] = current
+    }
+    let boundaries : Array[Scalar] = []
+    let counts : Array[Int64] = []
+    let mut i = 0
+    while i < ordered.length() {
+      let value = ordered[i]
+      let mut count = 0L
+      while i < ordered.length() && compare_scalars(ordered[i], value) == 0 {
+        count = count + 1L
+        i = i + 1
+      }
+      boundaries.push(value)
+      counts.push(count)
+    }
+    return (element, boundaries, counts, true)
   }
   if technique == "equi-height" {
     let (boundaries, counts) = histogram_equi_height_bins(values, bin_count)
-    return (element, boundaries, counts)
+    return (element, boundaries, counts, false)
   }
   let mut minimum = values[0]
   let mut maximum = values[0]
@@ -1751,7 +1786,7 @@ fn histogram_bins(
     counts.push(count)
     previous = Some(boundary)
   }
-  (element, boundaries, counts)
+  (element, boundaries, counts, false)
 }
 
 ///|
@@ -1835,7 +1870,7 @@ fn histogram_values_relation(
   named : Array[(String, Expr)],
   column_names : Array[String],
 ) -> Relation raise EngineError {
-  let (element, boundaries, counts) = histogram_bins(
+  let (element, boundaries, counts, _) = histogram_bins(
     db, args, named, "histogram_values",
   )
   let names : Array[String] = [
@@ -1894,7 +1929,9 @@ fn histogram_table_relation(
   named : Array[(String, Expr)],
   column_names : Array[String],
 ) -> Relation raise EngineError {
-  let (_, boundaries, counts) = histogram_bins(db, args, named, "histogram")
+  let (_, boundaries, counts, value_bins) = histogram_bins(
+    db, args, named, "histogram",
+  )
   let names : Array[String] = [
     if column_names.length() >= 1 {
       column_names[0]
@@ -1918,14 +1955,17 @@ fn histogram_table_relation(
   let mut previous : String? = None
   for boundary in boundaries {
     let text = boundary.to_duckdb_string()
-    bins.push(
-      Scalar::String(
-        match previous {
-          Some(lower) => lower + " < x <= " + text
-          None => "x <= " + text
-        },
-      ),
-    )
+    // An implicit VALUE-bin technique labels the bin with the value itself (measured: a VARCHAR
+    // column over '0'/'1' shows '0' and '1'; a boolean column shows 'false'/'true').
+    let label = if value_bins {
+      text
+    } else {
+      match previous {
+        Some(lower) => lower + " < x <= " + text
+        None => "x <= " + text
+      }
+    }
+    bins.push(Scalar::String(label))
     previous = Some(text)
   }
   let mut maximum = 0L

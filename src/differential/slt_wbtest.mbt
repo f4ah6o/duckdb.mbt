@@ -1189,6 +1189,17 @@ test "sqllogictest: ingested files are classified" {
   // finalize truncates the quotient toward zero. pass 9295 -> 9302, unsupported 134 -> 127,
   // judged 9429, skip 2162, mismatch 0.
 
+  // MODE TIES, DISTINCT-AGGREGATE ORDER BY AND VALUE BINS. A mode tie now answers the first
+  // value to reach the maximum count in the group's row order (the aggregate ORDER BY when one
+  // is written): measured, `mode(v ORDER BY ord ASC NULLS LAST)` over ('a',NULL),('a',4),
+  // ('b',3),('b',5) is 'b', and the corpus states an unordered tie may return either candidate.
+  // DuckDB's DISTINCT rule -- 'In a DISTINCT aggregate, ORDER BY expressions must appear in the
+  // argument list' -- is implemented for every aggregate, so mode(DISTINCT v ORDER BY v DESC)
+  // answers 'b' and list(DISTINCT cause ORDER BY date) raises the Binder error. histogram_values
+  // without an explicit technique keeps the VALUES as bins for the types equi-width cannot bin
+  // (BOOLEAN and LIST now; VARCHAR already did), with the bin label being the value itself.
+  // pass 9302 -> 9314, unsupported 127 -> 115, judged 9429, skip 2162, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

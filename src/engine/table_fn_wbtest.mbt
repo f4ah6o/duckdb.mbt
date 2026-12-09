@@ -1109,11 +1109,11 @@ test "histogram(): unimplemented techniques are refused by name" {
     ),
     content="NOT SUPPORTED table function in FROM: histogram() with technique 'sample'",
   )
-  // No technique named: the implicit one resolves per type, which this engine lacks for
-  // VARCHAR, so it refuses by name instead of answering the explicit-technique Binder error.
+  // No technique named: the implicit one resolves per type. For VARCHAR DuckDB keeps the values
+  // as bins and labels each with the VALUE itself (measured on 2.0.1: '0' and '1' labels here).
   inspect(
     table_fn_case(db, "SELECT * FROM histogram(integers, (i%2)::VARCHAR)"),
-    content="NOT SUPPORTED table function in FROM: histogram() default technique over VARCHAR",
+    content="0|1|████████████████████████████████████████████████████████████████████████████████ ; 1|1|████████████████████████████████████████████████████████████████████████████████",
   )
   // Explicit equi-width over VARCHAR IS DuckDB's Binder rejection.
   inspect(

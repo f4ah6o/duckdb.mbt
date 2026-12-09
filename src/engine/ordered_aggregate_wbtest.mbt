@@ -216,12 +216,20 @@ test "order by inside an aggregate it would change is refused" {
         content="true",
       )
   }
-  // DISTINCT deduplicates in scan order; combining it with an input order needs two orders.
-  match db.execute("select count(distinct k order by k) from refused") {
-    Ok(_) => fail("DISTINCT with an ORDER BY must not be answered")
+  // A DISTINCT aggregate's ORDER BY is accepted when the key IS the argument (the two orders
+  // then agree) and stays DuckDB's Binder error otherwise.
+  inspect(
+    text_of(run(db, "select count(distinct k order by k) from refused")),
+    content="2",
+  )
+  match db.execute("select count(distinct k order by v) from refused") {
+    Ok(_) =>
+      fail("an ORDER BY outside the DISTINCT argument list must be rejected")
     Err(error) =>
       inspect(
-        error.message().contains("DISTINCT with an aggregate ORDER BY"),
+        error
+        .message()
+        .contains("ORDER BY expressions must appear in the argument list"),
         content="true",
       )
   }

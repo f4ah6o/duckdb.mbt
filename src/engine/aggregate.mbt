@@ -1143,26 +1143,22 @@ fn eval_aggregate(
       if buckets.keys.is_empty() {
         Scalar::Null
       } else {
+        // A tie is broken by the FIRST value to reach the maximum in the group's row order --
+        // which is the aggregate's ORDER BY when one is written. Measured on 2.0.1: with a
+        // complete order the first tied row wins (`mode(v ORDER BY ord ASC NULLS LAST)` over
+        // ('a',NULL),('a',4),('b',3),('b',5) is 'b'), and without one the corpus states that
+        // either candidate may be returned (`mode(v) IN ('y','z')`). Buckets are created in
+        // first-occurrence order, so keeping the first strict maximum is that rule.
         let mut best = 0
         let mut best_count = 0
-        let mut tied = false
         let mut i = 0
         while i < buckets.keys.length() {
           let seen = buckets.counts.get(buckets.keys[i]).unwrap()
           if seen > best_count {
             best = i
             best_count = seen
-            tied = false
-          } else if seen == best_count {
-            tied = true
           }
           i = i + 1
-        }
-        if tied {
-          raise EngineError::NotSupported(
-            feature="mode with tied counts",
-            detail="DuckDB breaks the tie by its hash table's order, which is an artifact rather than a rule; this engine refuses instead of guessing",
-          )
         }
         buckets.values.get(buckets.keys[best]).unwrap()
       }

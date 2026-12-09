@@ -1347,13 +1347,17 @@ fn bind_expr_rewritable(
       // `[Social, Health, Environmental]`, so the distinct values are kept and then sorted by
       // the very expression they are values of. That case is implemented; an ORDER BY over
       // anything else keeps DuckDB's binder error rather than a guessed order.
-      if distinct && func == AggFunc::List {
-        if order_by.length() == 0 {
-          raise EngineError::NotSupported(
-            feature="list(DISTINCT x)",
-            detail="DuckDB returns the distinct values in its hash table's order, which is an artifact of that table rather than a defined ordering; with an aggregate ORDER BY the order is defined and that form is implemented",
-          )
-        }
+      if distinct && func == AggFunc::List && order_by.length() == 0 {
+        raise EngineError::NotSupported(
+          feature="list(DISTINCT x)",
+          detail="DuckDB returns the distinct values in its hash table's order, which is an artifact of that table rather than a defined ordering; with an aggregate ORDER BY the order is defined and that form is implemented",
+        )
+      }
+      // DuckDB's rule for EVERY DISTINCT aggregate with an ORDER BY (measured message): the
+      // ORDER BY expressions must appear in the argument list. That makes the two orders agree --
+      // the values are deduplicated, then sorted by the value itself -- so the form is implemented
+      // for any aggregate, MODE included; an ORDER BY over anything else keeps the Binder error.
+      if distinct && order_by.length() > 0 {
         if !aggregate_order_by_is_argument(arg, order_by) {
           raise EngineError::Binder(
             message="In a DISTINCT aggregate, ORDER BY expressions must appear in the argument list",
@@ -1364,23 +1368,6 @@ fn bind_expr_rewritable(
       if distinct && arg is None {
         raise EngineError::Binder(
           message="DISTINCT is not supported with *, supply a column",
-        )
-      }
-      // The DISTINCT path keeps a row per distinct value and then aggregates the kept rows in
-      // scan order; combining that with an input ORDER BY would need the two orders to be the
-      // same, so the combination is refused rather than silently ignoring one of them.
-      // FIRST/LAST are the exception: DISTINCT provably does not move their boundary (see
-      // `aggregate_values_over_groups`), so the two orders cannot disagree and both are kept.
-      // LIST joins FIRST/LAST here because its ORDER BY was just checked to be the argument
-      // itself: deduplicating by value and then sorting by that same value is well defined.
-      if distinct &&
-        order_by.length() > 0 &&
-        func != AggFunc::First &&
-        func != AggFunc::Last &&
-        func != AggFunc::List {
-        raise EngineError::NotSupported(
-          feature="DISTINCT with an aggregate ORDER BY",
-          detail="DISTINCT keeps rows by value in scan order; an aggregate ORDER BY would need a second order, and this engine will not silently drop one",
         )
       }
       // `count(a.*)` is the ONE expression position where DuckDB accepts a qualified star, and it

@@ -7,9 +7,9 @@
   "corpus": {
     "files": 366,
     "judged": 9429,
-    "pass": 9302,
+    "pass": 9314,
     "mismatch": 0,
-    "unsupported": 127,
+    "unsupported": 115,
     "skip": 2162
   },
   "rootCauses": [
@@ -386,48 +386,6 @@
       ]
     },
     {
-      "feature": "mode with tied counts",
-      "casesUnlocked": 8,
-      "files": [
-        "mode_rewrite.test",
-        "test_ordered_aggregates.test"
-      ],
-      "cases": [
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT mode(v) IN ('y', 'z'), count(*) FROM mode_rewrite WHERE g = 2;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "WITH d(v, ord) AS (  VALUES ('a', NULL), ('a', 4), ('b', 3), ('b', 5) ) SELECT mode(v ORDER BY ord ASC NULLS LAST),  mode(v ORDER BY ord DESC NULLS FIRST),  mode(v ORDER BY ord DESC NULLS LAST) FROM d;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT g,  mode(v ORDER BY ord) FILTER (WHERE keep),  mode(ord) FILTER (WHERE false) FROM mode_rewrite GROUP BY g ORDER BY g;"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT g, mode(v) AS m FROM mode_rewrite GROUP BY g HAVING mode(v) = 'a' ORDER BY mode(v);"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT m BETWEEN 1 AND 4, total FROM (  SELECT mode(nextval('mode_rewrite_seq')) AS m, sum(i) AS total  FROM range(4) tbl(i) );"
-        },
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT mode(v ORDER BY nextval('mode_rewrite_order_seq')) FROM (VALUES ('b'), ('a')) tbl(v);"
-        },
-        {
-          "file": "test_ordered_aggregates.test",
-          "sql": "SELECT MODE() WITHIN GROUP (ORDER BY order_occurrences DESC) FROM ( VALUES  (500, 1),  (1000, 2),  (800, 3),  (1000, 4),  (500, 5),  (550, 6),  (400, 7),  (200, 8),  (10, 9) ) items_per_order(order_occurrences, item_count);"
-        }
-      ]
-    },
-    {
       "feature": "parse: unknown type name 'UNION'",
       "casesUnlocked": 6,
       "files": [
@@ -647,19 +605,6 @@
       ]
     },
     {
-      "feature": "DISTINCT with an aggregate ORDER BY",
-      "casesUnlocked": 1,
-      "files": [
-        "mode_rewrite.test"
-      ],
-      "cases": [
-        {
-          "file": "mode_rewrite.test",
-          "sql": "SELECT mode(DISTINCT v ORDER BY v), mode(DISTINCT v ORDER BY v DESC) FROM mode_rewrite WHERE g = 1;"
-        }
-      ]
-    },
-    {
       "feature": "INSERT OR REPLACE",
       "casesUnlocked": 1,
       "files": [
@@ -708,45 +653,6 @@
         {
           "file": "test_avg_timestamp_infinity.test",
           "sql": "SELECT column_name, avg FROM (SUMMARIZE (SELECT * FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP)) t(ts)));"
-        }
-      ]
-    },
-    {
-      "feature": "table function in FROM: histogram_values() default technique over VARCHAR",
-      "casesUnlocked": 1,
-      "files": [
-        "histogram_table_function.test"
-      ],
-      "cases": [
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT * FROM histogram_values(integers, (i%2)::VARCHAR)"
-        }
-      ]
-    },
-    {
-      "feature": "table function in FROM: histogram_values() over BOOLEAN",
-      "casesUnlocked": 1,
-      "files": [
-        "histogram_table_function.test"
-      ],
-      "cases": [
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT * FROM histogram_values(booleans, b) ORDER BY bin"
-        }
-      ]
-    },
-    {
-      "feature": "table function in FROM: histogram_values() over INTEGER[]",
-      "casesUnlocked": 1,
-      "files": [
-        "histogram_table_function.test"
-      ],
-      "cases": [
-        {
-          "file": "histogram_table_function.test",
-          "sql": "SELECT * FROM histogram_values(integers, [i%2]) ORDER BY bin"
         }
       ]
     },
