@@ -469,9 +469,10 @@ test "insert from and by name parse into the insert-select statement" {
 /// statement is valid DuckDB.
 test "unsupported INSERT shapes are refused by name" {
   let db = Database::new()
+  // OR REPLACE is implemented now; the OTHER conflict actions are the refused shapes.
   inspect(
-    statement_refusal_feature(db, "INSERT OR REPLACE INTO t VALUES (1)"),
-    content="INSERT OR REPLACE",
+    statement_refusal_feature(db, "INSERT OR IGNORE INTO t VALUES (1)"),
+    content="INSERT OR <conflict action>",
   )
   inspect(
     statement_refusal_feature(db, "INSERT INTO t DEFAULT VALUES"),

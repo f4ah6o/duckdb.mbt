@@ -1246,6 +1246,9 @@ pub(all) enum Statement {
     columns~ : Array[String],
     by_name~ : Bool,
     query~ : SelectStmt,
+    /// `OR REPLACE`: a row whose UNIQUE/PRIMARY KEY collides with an inserted row is deleted
+    /// before the insert, which is DuckDB's rule for this statement.
+    or_replace~ : Bool,
   )
   /// DROP TABLE.
   DropTable(name~ : String, path~ : Array[String], if_exists~ : Bool)
@@ -1257,6 +1260,7 @@ pub(all) enum Statement {
     path~ : Array[String],
     columns~ : Array[String],
     rows~ : Array[Array[Expr]],
+    or_replace~ : Bool,
   )
   /// `UPDATE <table> [AS <alias>] SET <column> = <expr> [, ...] [FROM <source>] [WHERE <expr>]`.
   ///

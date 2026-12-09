@@ -4009,6 +4009,41 @@ fn scalar_apply_typed(
     // `MAP_FROM_ENTRIES(list)`: positional pairs from a list of two-field structs; the key
     // validation is the same Invalid Input rule MAP literals use (measured: a NULL key is
     // "Map keys can not be NULL.").
+    // `union_value(tag := value)`: the binder wrapped the call as (tag literal, value) and put the
+    // single declared member in the result type.
+    "union_value" =>
+      match (result_type, args[1]) {
+        (UnionType(tags), value) =>
+          if tags.length() == 1 {
+            Scalar::UnionValue(tag=tags[0].0, value~)
+          } else {
+            raise EngineError::Internal(
+              message="union_value was bound with more than one member",
+            )
+          }
+        _ =>
+          raise EngineError::Internal(
+            message="union_value was bound without a single-member UNION type",
+          )
+      }
+    // `union_extract(u, 'tag')`: the active member. An inactive tag (and a NULL union) answers
+    // NULL, which is what the oracle does once the tag is a member of the union TYPE.
+    "union_extract" =>
+      match args[0] {
+        Null => Scalar::Null
+        UnionValue(tag~, value~) =>
+          match args[1] {
+            String(wanted) => if tag == wanted { value } else { Scalar::Null }
+            _ =>
+              raise EngineError::Internal(
+                message="union_extract was bound without a literal tag",
+              )
+          }
+        _ =>
+          raise EngineError::Internal(
+            message="union_extract reached evaluation without a UNION value",
+          )
+      }
     "map_from_entries" =>
       match args[0] {
         Null => Scalar::Null

@@ -103,7 +103,12 @@ test "list literals refuse mixed element types" {
   inspect(list_run(db, "select typeof([1, '2', 3])"), content="INTEGER[]")
   inspect(list_run(db, "select [1, '2', 3]"), content="[1, 2, 3]")
   inspect(list_run(db, "select typeof(['1', NULL])"), content="VARCHAR[]")
-  inspect(list_run(db, "select [1, true]"), content="ERROR[not_supported]")
+  // A BOOLEAN element beside an integer takes the integer type and is cast: DuckDB's implicit
+  // BOOLEAN-to-INTEGER cast makes [1, true] INTEGER[] [1, 1] (measured on 2.0.1).
+  inspect(list_run(db, "select typeof([1, true])"), content="INTEGER[]")
+  inspect(list_run(db, "select [1, true]"), content="[1, 1]")
+  // DuckDB casts the string literal to the BOOLEAN element type and fails on the conversion.
+  inspect(list_run(db, "select [true, 'a']"), content="ERROR[conversion]")
 }
 
 ///|

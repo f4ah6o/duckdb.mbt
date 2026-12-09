@@ -11,7 +11,7 @@ not implement its directive, so it is excluded from the ratio rather than hidden
 case carries the *first* feature the engine refused, so each count is a lower bound.
 
 ```
-SQLLOGICTEST judged=9472 pass=9409 mismatch=0 unsupported=63 skip=2119
+SQLLOGICTEST judged=9476 pass=9420 mismatch=0 unsupported=56 skip=2115
 SLTCORPUS files=366
 ```
 
@@ -19,7 +19,6 @@ SLTCORPUS files=366
 |---|---|---|---|
 | `scalar function` | 16 | 9 | `select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)` |
 | `statement: EXPLAIN` | 11 | 8 | `EXPLAIN SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(a` |
-| `parse: unknown type name 'UNION'` | 6 | 3 | `SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))` |
 | `statement: COPY` | 6 | 6 | `COPY (SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs` |
 | `range() materialisation` | 4 | 4 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
 | `table function in FROM: pragma_storage_info()` | 3 | 2 | `SELECT DISTINCT segment_type FROM pragma_storage_info('stored') WHERE segment_type IN ('TINYINT', 'DECIMAL(10,1)') ORDER BY segment_type` |
@@ -27,9 +26,8 @@ SLTCORPUS files=366
 | `statement: ATTACH/DETACH` | 2 | 2 | `ATTACH '{TEST_DIR}/array_fold_validity.duckdb' AS array_fold_db (ROW_GROUP_SIZE 2048)` |
 | `USING SAMPLE` | 2 | 1 | `SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
+| `column constraint: DEFAULT` | 1 | 1 | `CREATE TABLE struct_defaults_by_name(  i ROW(   a INT,   b INT,   c INT  ) DEFAULT (   {    'a': 7   }  ),  j INT DEFAULT 42,  k INT DEFAULT 99 );` |
 | `CREATE TABLE AS with a collated column` | 1 | 1 | `CREATE TABLE collated AS SELECT i, CASE WHEN i % 2 = 0 THEN 'ABC' ELSE 'abc' END::VARCHAR COLLATE NOCASE AS s FROM range(5000) t(i);` |
-| `INSERT OR REPLACE` | 1 | 1 | `INSERT OR REPLACE INTO tbl2 BY NAME (SELECT 22 AS b);` |
-| `list literal with mixed element types` | 1 | 1 | `SELECT list_sort(list_intersect([true, false, 1], [1, 0, 1, 1, 1, 1, 1]));` |
 | `scalar function: hash over a collated VARCHAR` | 1 | 1 | `SELECT hash('A' COLLATE NOCASE) = hash('a' COLLATE NOCASE), hash('é' COLLATE NOACCENT) = hash('e' COLLATE NOACCENT),        hash({'s': 'A' COLLATE NOCASE}) = ha` |
 | `statement: DESCRIBE` | 1 | 1 | `SUMMARIZE inf_test;` |
 | `SUMMARIZE` | 1 | 1 | `SELECT column_name, avg FROM (SUMMARIZE (SELECT * FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP)) t(ts)));` |

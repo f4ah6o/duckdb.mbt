@@ -960,7 +960,7 @@ fn execute_statement(
       }
       QueryOutput::empty()
     }
-    InsertSelect(table~, path~, columns~, by_name~, query~) => {
+    InsertSelect(table~, path~, columns~, by_name~, query~, or_replace~) => {
       let target = match resolve_table_target_parts(db, path, table) {
         External(ext) => {
           let output = execute_select(db, query)
@@ -1094,6 +1094,9 @@ fn execute_statement(
           staged.push(stored)
         }
       }
+      if or_replace {
+        target.delete_conflicting_rows(staged)
+      }
       target.append_rows(staged)
       target.typed_dirty = true
       QueryOutput::empty()
@@ -1102,7 +1105,7 @@ fn execute_statement(
       execute_drop_object(db, false, name, path, if_exists)
     DropView(name~, path~, if_exists~) =>
       execute_drop_object(db, true, name, path, if_exists)
-    Insert(table~, path~, columns~, rows~) => {
+    Insert(table~, path~, columns~, rows~, or_replace~) => {
       let target = match resolve_table_target_parts(db, path, table) {
         External(ext) =>
           return execute_insert_values_external(db, ext, table, columns, rows)
@@ -1182,6 +1185,9 @@ fn execute_statement(
           )
         }
         staged.push(stored)
+      }
+      if or_replace {
+        target.delete_conflicting_rows(staged)
       }
       target.append_rows(staged)
       // Rebuilding here made every INSERT statement O(table), so a batched load was
@@ -1855,6 +1861,58 @@ fn Table::replace_rows(
   self.pending_rowids = []
   self.typed_dirty = false
   notify_local_table_write(self.name, self.temp)
+}
+
+///|
+/// Remove the stored rows an `INSERT OR REPLACE` conflicts with: for every UNIQUE or PRIMARY
+/// KEY constraint, a stored row whose key equals an incoming row's key is dropped before the
+/// insert (NULL keys never collide, as in the constraint check). DuckDB replaces exactly those
+/// rows; a row that conflicts on no constrained column stays.
+fn Table::delete_conflicting_rows(
+  self : Table,
+  rows : Array[Array[Scalar]],
+) -> Unit raise EngineError {
+  let wanted : Array[(Int32, Map[String, Bool])] = []
+  for constraint in self.constraints {
+    let index = self.constraint_column_index(constraint.column)
+    match constraint.kind {
+      Unique | PrimaryKey => {
+        let keys : Map[String, Bool] = Map([])
+        for row in rows {
+          let value = constraint_cell(row, index)
+          if !value.is_null() {
+            keys[value.to_canonical_string()] = true
+          }
+        }
+        wanted.push((index, keys))
+      }
+      NotNull => ()
+    }
+  }
+  if wanted.length() == 0 {
+    return
+  }
+  // The pending rows are merged first, so the stored rows and their identities are one list.
+  self.flush()
+  let stored = self.row_count()
+  let kept : Array[Array[Scalar]] = []
+  let kept_rowids : Array[Int64] = []
+  for r = 0; r < stored; r = r + 1 {
+    let row = self.row_at(r)
+    let mut conflicts = false
+    for entry in wanted {
+      let (index, keys) = entry
+      let value = constraint_cell(row, index)
+      if !value.is_null() && keys.contains(value.to_canonical_string()) {
+        conflicts = true
+      }
+    }
+    if !conflicts {
+      kept.push(row)
+      kept_rowids.push(self.rowids[r])
+    }
+  }
+  self.replace_rows(kept, kept_rowids)
 }
 
 ///|

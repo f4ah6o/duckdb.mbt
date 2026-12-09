@@ -1232,6 +1232,17 @@ test "sqllogictest: ingested files are classified" {
   // lists to the bound element type. pass 9326 -> 9409, unsupported 103 -> 63, judged 9472,
   // skip 2119, mismatch 0.
 
+  // UNION, MIXED BOOLEAN LISTS AND INSERT OR REPLACE. UNION(tag TYPE, ...) is a type now, with
+  // union_value(tag := value) building a single-member value, union_extract reading the active
+  // member (an inactive member is NULL, a tag the type does not have is the measured Binder
+  // error, and a NULL-constant union folds to an untyped NULL so typeof answers "NULL"), and
+  // casts INTO a union selecting a member (the active tag when the target has it, else the first
+  // member the source implicitly casts to) with DuckDB's two Conversion messages. A list literal
+  // mixing BOOLEAN with an integer takes the integer type and casts the booleans ([true, false,
+  // 1] is INTEGER[] [1, 0, 1]). INSERT OR REPLACE deletes the stored rows whose UNIQUE/PRIMARY
+  // KEY values collide with the inserted rows before appending; the other OR actions stay
+  // refused by name. pass 9409 -> 9420, unsupported 63 -> 56, judged 9476, skip 2115, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

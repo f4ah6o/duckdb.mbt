@@ -643,6 +643,29 @@ pub fn cast_scalar(
   // "Could not convert string 'ok' to INT32".
   match target {
     Enum(labels~) => return cast_to_enum(value, from, labels)
+    // A cast INTO a UNION picks a member: an existing union keeps its active tag when the
+    // target has that member, and any other value takes the first member its type implicitly
+    // casts to (rules and messages measured on 2.0.1 in cast_to_union).
+    UnionType(tags) => return cast_to_union(value, from, tags)
+    _ => ()
+  }
+  // A union value cast to any other target is its ACTIVE MEMBER's cast: the union carries the
+  // member type with its tag, so the member's own rules apply unchanged.
+  match from {
+    UnionType(tags) =>
+      match value {
+        UnionValue(tag~, value~) => {
+          let mut member_type = from
+          for entry in tags {
+            let (candidate, type_) = entry
+            if candidate == tag {
+              member_type = type_
+            }
+          }
+          return cast_scalar(value, member_type, target)
+        }
+        _ => ()
+      }
     _ => ()
   }
   match from {
@@ -3006,6 +3029,83 @@ fn cast_to_bignum(value : Scalar) -> Scalar raise EngineError {
         detail="only strings, integers, DECIMALs and floating values are converted, and a floating value is exact",
       )
   }
+}
+
+///|
+/// Cast a value INTO `UNION(tag TYPE, ...)`. The measured rules on 2.0.1:
+///   * NULL stays NULL (of the union type);
+///   * an existing UNION keeps its ACTIVE tag when the target has that member
+///     (`CAST(union_value(a := 1) AS UNION(a INT, b VARCHAR))` is 1); a tag the target does not
+///     have is the Conversion error naming the missing member;
+///   * any other value takes the FIRST member its type implicitly casts to
+///     (`CAST(1 AS UNION(b INT))` is 1, and with two members the INTEGER member wins); when no
+///     member accepts it, the Conversion error lists the member types, which is DuckDB's own
+///     "INTEGER can't be implicitly cast to any of the union member types: VARCHAR".
+fn cast_to_union(
+  value : Scalar,
+  from : LogicalType,
+  tags : Array[(String, LogicalType)],
+) -> Scalar raise EngineError {
+  let target_type = LogicalType::UnionType(tags)
+  match value {
+    Null => return Null
+    UnionValue(tag~, value~) =>
+      match from {
+        UnionType(source_tags) => {
+          let mut target_member : LogicalType? = None
+          for entry in tags {
+            let (candidate, type_) = entry
+            if candidate == tag {
+              target_member = Some(type_)
+            }
+          }
+          match target_member {
+            Some(member_type) => {
+              let mut source_member = member_type
+              for entry in source_tags {
+                let (candidate, type_) = entry
+                if candidate == tag {
+                  source_member = type_
+                }
+              }
+              return UnionValue(
+                tag~,
+                value=cast_scalar(value, source_member, member_type),
+              )
+            }
+            None =>
+              raise EngineError::Conversion(
+                message="Type " +
+                  from.sql_name() +
+                  " can't be cast as " +
+                  target_type.sql_name() +
+                  ". The member \"" +
+                  tag +
+                  "\" is not present in target union",
+              )
+          }
+        }
+        _ => ()
+      }
+    _ => ()
+  }
+  // A plain value: the first member its type implicitly casts to.
+  for entry in tags {
+    let (tag, member_type) = entry
+    if implicit_cast_allowed(from, member_type) {
+      return UnionValue(tag~, value=cast_scalar(value, from, member_type))
+    }
+  }
+  raise EngineError::Conversion(
+    message="Type " +
+      from.sql_name() +
+      " can't be cast as " +
+      target_type.sql_name() +
+      ". " +
+      from.sql_name() +
+      " can't be implicitly cast to any of the union member types: " +
+      tags.map(fn(entry) { entry.1.sql_name() }).join(", "),
+  )
 }
 
 ///|

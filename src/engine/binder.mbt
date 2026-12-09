@@ -801,6 +801,10 @@ fn bind_expr_rewritable(
           // The untyped string is cast to the adopted element type here; a value that cannot be
           // converted ('a' in an INTEGER list) raises the cast's own Conversion error.
           casted.push(BCast(value, inner))
+        } else if value_type == LogicalType::Boolean && inner.is_numeric() {
+          // A BOOLEAN element beside a numeric common type carries the cast, so the values and
+          // the declared element type agree ([true, false, 1] holds INTEGER 1 and 0).
+          casted.push(BCast(value, inner))
         } else if value_type.is_numeric() && inner.is_numeric() {
           // A DECIMAL element is rounded to the list's common scale by the CAST itself, which
           // implements DuckDB's half-away-from-zero rule (`cast_to_decimal`): the corpus's
@@ -992,6 +996,75 @@ fn bind_expr_rewritable(
           fields.push({ name: field_name, type_: value.bound_type(), })
         }
         return BStructInsert(base, additions, LogicalType::Struct(fields))
+      }
+      // `union_value(tag := value)`: DuckDB's UNION constructor. The tag names the member and
+      // the result type is UNION(tag <value's type>) -- measured: typeof(union_value(a := 1))
+      // is UNION(a INTEGER).
+      if name.to_lower() == "union_value" {
+        if named.length() != 1 || args.length() != 0 {
+          raise EngineError::Binder(
+            message="union_value requires exactly one named argument",
+          )
+        }
+        let (tag, value_expr) = named[0]
+        let member_value = bind_expr(schema, value_expr)
+        return BCall(
+          "union_value",
+          [BLiteral(Scalar::String(tag), Varchar), member_value],
+          UnionType([(tag, member_value.bound_type())]),
+        )
+      }
+      // `union_extract(u, 'tag')`: the active member's value. The tag must be a member of the
+      // UNION type (measured Binder error otherwise: 'Could not find key "b" in union'), and a
+      // NULL-constant union folds to an UNTYPED NULL -- which is what makes
+      // typeof(union_extract(NULL::UNION(a DATE, b INT), 'a')) answer "NULL" on 2.0.1.
+      if name.to_lower() == "union_extract" {
+        if args.length() != 2 {
+          raise EngineError::Binder(
+            message="union_extract takes exactly two arguments",
+          )
+        }
+        let base = bind_expr(schema, args[0])
+        let tag = match args[1] {
+          Literal(value=Scalar::String(text), ..) => text
+          _ =>
+            raise EngineError::Binder(
+              message="union_extract requires a string literal tag",
+            )
+        }
+        let member_type = match base.bound_type() {
+          UnionType(tags) => {
+            let mut found : LogicalType? = None
+            for entry in tags {
+              let (candidate, type_) = entry
+              if candidate == tag {
+                found = Some(type_)
+              }
+            }
+            match found {
+              Some(type_) => type_
+              None =>
+                raise EngineError::Binder(
+                  message="Could not find key \"" + tag + "\" in union",
+                )
+            }
+          }
+          _ =>
+            raise EngineError::Binder(
+              message="union_extract requires a UNION-typed first argument",
+            )
+        }
+        match bound_constant_value(base) {
+          Some((Scalar::Null, _)) => return BLiteral(Scalar::Null, Null)
+          _ =>
+            return BCall(
+              "union_extract",
+              [base, BLiteral(Scalar::String(tag), Varchar)],
+              member_type,
+            )
+        }
+      } else {
+        ()
       }
       if named.length() > 0 {
         // A named argument on any other function: this engine's function registry has no
@@ -1890,6 +1963,22 @@ fn list_element_type(
                   type_.sql_name() +
                   " to a common type and this engine refuses rather than coerce",
               )
+          }
+        // A BOOLEAN element beside an INTEGER one takes the integer type: DuckDB casts a
+        // boolean to the numeric common type, which is what makes [true, false, 1] INTEGER[]
+        // (measured: the corpus's list_intersect step over that literal answers [0, 1]).
+        (Boolean, other) | (other, Boolean) =>
+          if other.is_integer() {
+            found = other
+          } else {
+            raise EngineError::NotSupported(
+              feature="list literal with mixed element types",
+              detail="every element must have the same type; DuckDB coerces " +
+                found.sql_name() +
+                " and " +
+                type_.sql_name() +
+                " to a common type and this engine refuses rather than coerce",
+            )
           }
         // Two integer types widen to the wider one (INTEGER beside BIGINT is BIGINT), which is
         // what `[1] || NULL::BIGINT[]` needs on the pinned lane.

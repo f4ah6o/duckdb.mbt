@@ -3212,19 +3212,24 @@ fn refused_alter_placeholder() -> Statement {
 ///   for every table it can create the clause is a no-op -- which is DuckDB's own rule for a
 ///   non-identity column. Combining it with `DEFAULT VALUES` is the error DuckDB reports, and
 ///   `DEFAULT VALUES` alone is refused by name.
-/// * `INSERT OR REPLACE` is refused by name: replacing the row a PRIMARY KEY collides with
-///   needs a primary-key rule this engine does not implement, and inserting a duplicate row
-///   instead would be a different statement.
+/// * `INSERT OR REPLACE` replaces the stored rows whose UNIQUE/PRIMARY KEY values collide with
+///   an inserted row, which is DuckDB's conflict action for this statement. Any other OR form
+///   (`OR IGNORE`, `OR ABORT`, ...) is refused by name, because each is a different rule.
 fn parse_insert(p : Parser) -> Statement {
   p.expect_keyword("insert")
+  let mut or_replace = false
   if p.eat_keyword("or") {
-    p.fail(
-      EngineError::NotSupported(
-        feature="INSERT OR REPLACE",
-        detail="replacing the row a PRIMARY KEY conflicts with needs a primary-key rule this engine does not implement; a plain INSERT would add a duplicate row instead",
-      ),
-    )
-    return Insert(table="", path=[], columns=[], rows=[])
+    if p.eat_keyword("replace") {
+      or_replace = true
+    } else {
+      p.fail(
+        EngineError::NotSupported(
+          feature="INSERT OR <conflict action>",
+          detail="only OR REPLACE is implemented; OR IGNORE, OR ABORT and OR FAIL are different conflict actions with their own rules",
+        ),
+      )
+      return Insert(table="", path=[], columns=[], rows=[], or_replace=false)
+    }
   }
   p.expect_keyword("into")
   let (table, path) = parse_statement_table_parts(p)
@@ -3241,7 +3246,7 @@ fn parse_insert(p : Parser) -> Statement {
           p.peek().offset,
         ),
       )
-      return Insert(table~, path~, columns=[], rows=[])
+      return Insert(table~, path~, columns=[], rows=[], or_replace~)
     }
   }
   // `(i, j)` is a column list; `(SELECT ...)`/`(VALUES ...)` is the body. Both start with a
@@ -3258,7 +3263,7 @@ fn parse_insert(p : Parser) -> Statement {
         message="INSERT BY NAME cannot be combined with an explicit column list",
       ),
     )
-    return Insert(table~, path~, columns=[], rows=[])
+    return Insert(table~, path~, columns=[], rows=[], or_replace~)
   }
   // The clause only picks whether an identity column's value is used. This engine has no
   // identity columns, so both spellings are the same no-op here; what is NOT a no-op is the
@@ -3275,7 +3280,7 @@ fn parse_insert(p : Parser) -> Statement {
           p.peek().offset,
         ),
       )
-      return Insert(table~, path~, columns=[], rows=[])
+      return Insert(table~, path~, columns=[], rows=[], or_replace~)
     }
   }
   if p.at_keyword("default") {
@@ -3293,7 +3298,7 @@ fn parse_insert(p : Parser) -> Statement {
         ),
       )
     }
-    return Insert(table~, path~, columns=[], rows=[])
+    return Insert(table~, path~, columns=[], rows=[], or_replace~)
   }
   if p.at_keyword("values") {
     if by_name {
@@ -3302,11 +3307,11 @@ fn parse_insert(p : Parser) -> Statement {
           message="INSERT BY NAME can only be used when inserting from a SELECT statement",
         ),
       )
-      return Insert(table~, path~, columns=[], rows=[])
+      return Insert(table~, path~, columns=[], rows=[], or_replace~)
     }
     p.expect_keyword("values")
     let rows = parse_values_body(p)
-    return Insert(table~, path~, columns~, rows~)
+    return Insert(table~, path~, columns~, rows~, or_replace~)
   }
   let query = if p.at_keyword("from") {
     // `INSERT INTO t FROM <source>` is `INSERT INTO t SELECT * FROM <source>`. The projection
@@ -3341,14 +3346,14 @@ fn parse_insert(p : Parser) -> Statement {
           message="INSERT BY NAME can only be used when inserting from a SELECT statement",
         ),
       )
-      return Insert(table~, path~, columns=[], rows=[])
+      return Insert(table~, path~, columns=[], rows=[], or_replace~)
     }
     parse_parenthesised_query(p)
   } else {
     p.fail(EngineError::parse_at("expected VALUES", p.peek().offset))
-    return Insert(table~, path~, columns=[], rows=[])
+    return Insert(table~, path~, columns=[], rows=[], or_replace~)
   }
-  InsertSelect(table~, path~, columns~, by_name~, query~)
+  InsertSelect(table~, path~, columns~, by_name~, query~, or_replace~)
 }
 
 ///|
@@ -3798,6 +3803,12 @@ fn parse_unqualified_base_type(p : Parser, word : String) -> LogicalType {
   if lower == "enum" {
     return parse_inline_enum(p)
   }
+  // UNION(tag TYPE, ...): the tagged member list. The tag is an identifier and each member has
+  // its own type; typeof spells the tags in declaration order (measured on 2.0.1:
+  // typeof(NULL::UNION(u INT)) is UNION(u INTEGER)).
+  if lower == "union" {
+    return parse_union_type(p)
+  }
   match logical_type_from_keyword(word) {
     Some(t) => parse_time_zone_modifier(p, t)
     None =>
@@ -3854,6 +3865,37 @@ fn parse_unqualified_base_type(p : Parser, word : String) -> LogicalType {
           }
       }
   }
+}
+
+///|
+/// `UNION(tag TYPE, ...)`: the member tags and their types, with the parentheses consumed.
+///
+/// The tag is read as an identifier (a quoted keyword tag is one, as the oracle's own
+/// `test_all_types` union shows) and the member types go through the ordinary type parser.
+fn parse_union_type(p : Parser) -> LogicalType {
+  p.expect_kind(LParen, "(")
+  let tags : Array[(String, LogicalType)] = []
+  while !p.failed() && !p.at_kind(RParen) {
+    let tag = match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        name
+      }
+      _ => {
+        p.fail(
+          EngineError::parse_at("expected a UNION member tag", p.peek().offset),
+        )
+        ""
+      }
+    }
+    let member_type = parse_type(p)
+    tags.push((tag, member_type))
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  UnionType(tags)
 }
 
 ///|

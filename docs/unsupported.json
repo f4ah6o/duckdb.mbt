@@ -6,11 +6,11 @@
   },
   "corpus": {
     "files": 366,
-    "judged": 9472,
-    "pass": 9409,
+    "judged": 9476,
+    "pass": 9420,
     "mismatch": 0,
-    "unsupported": 63,
-    "skip": 2119
+    "unsupported": 56,
+    "skip": 2115
   },
   "rootCauses": [
     {
@@ -151,41 +151,6 @@
         {
           "file": "transitive_filter_bounds.test",
           "sql": "EXPLAIN SELECT * FROM single_scan, range(1) u(j) WHERE i0 >= 5 AND i1 >= i0 AND i2 >= i1 AND i3 >= i2 AND i4 >= i3  AND i5 >= i4 AND i6 >= i5 AND i7 >= i6 AND i0 >= j;"
-        }
-      ]
-    },
-    {
-      "feature": "parse: unknown type name 'UNION'",
-      "casesUnlocked": 6,
-      "files": [
-        "null_constant_return_type.test",
-        "try_cast_union_impossible.test",
-        "type_constructors.test"
-      ],
-      "cases": [
-        {
-          "file": "null_constant_return_type.test",
-          "sql": "SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))"
-        },
-        {
-          "file": "try_cast_union_impossible.test",
-          "sql": "SELECT TRY_CAST(u AS UNION(b INT)) FROM (SELECT union_value(a:=1) u);"
-        },
-        {
-          "file": "try_cast_union_impossible.test",
-          "sql": "SELECT TRY_CAST(1 AS UNION(b VARCHAR));"
-        },
-        {
-          "file": "try_cast_union_impossible.test",
-          "sql": "SELECT TRY(CAST(union_value(a:=1) AS UNION(b INT)));"
-        },
-        {
-          "file": "try_cast_union_impossible.test",
-          "sql": "SELECT TRY_CAST(NULL::INT AS UNION(b VARCHAR));"
-        },
-        {
-          "file": "type_constructors.test",
-          "sql": "SELECT typeof(NULL::STRUCT(a INT, b VARCHAR)), typeof(NULL::ENUM('x', 'y')), typeof(NULL::UNION(u INT));"
         }
       ]
     },
@@ -347,6 +312,19 @@
       ]
     },
     {
+      "feature": "column constraint: DEFAULT",
+      "casesUnlocked": 1,
+      "files": [
+        "insert_by_name.test"
+      ],
+      "cases": [
+        {
+          "file": "insert_by_name.test",
+          "sql": "CREATE TABLE struct_defaults_by_name(  i ROW(   a INT,   b INT,   c INT  ) DEFAULT (   {    'a': 7   }  ),  j INT DEFAULT 42,  k INT DEFAULT 99 );"
+        }
+      ]
+    },
+    {
       "feature": "CREATE TABLE AS with a collated column",
       "casesUnlocked": 1,
       "files": [
@@ -356,32 +334,6 @@
         {
           "file": "hash_comparison_keys.test",
           "sql": "CREATE TABLE collated AS SELECT i, CASE WHEN i % 2 = 0 THEN 'ABC' ELSE 'abc' END::VARCHAR COLLATE NOCASE AS s FROM range(5000) t(i);"
-        }
-      ]
-    },
-    {
-      "feature": "INSERT OR REPLACE",
-      "casesUnlocked": 1,
-      "files": [
-        "insert_by_name.test"
-      ],
-      "cases": [
-        {
-          "file": "insert_by_name.test",
-          "sql": "INSERT OR REPLACE INTO tbl2 BY NAME (SELECT 22 AS b);"
-        }
-      ]
-    },
-    {
-      "feature": "list literal with mixed element types",
-      "casesUnlocked": 1,
-      "files": [
-        "list_intersect.test"
-      ],
-      "cases": [
-        {
-          "file": "list_intersect.test",
-          "sql": "SELECT list_sort(list_intersect([true, false, 1], [1, 0, 1, 1, 1, 1, 1]));"
         }
       ]
     },
