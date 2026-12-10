@@ -7,7 +7,7 @@
 ///
 /// This shape was chosen over effect-based propagation so that parser state stays
 /// explicit and every failure carries a source offset.
-pub(all) struct Parser {
+priv struct Parser {
   tokens : Array[Token]
   pos : Ref[Int32]
   err : Ref[EngineError?]
@@ -298,16 +298,10 @@ fn is_reserved_word(word : String) -> Bool {
 }
 
 ///|
-/// Parse one statement and require the input to be exhausted.
-pub fn parse_sql(sql : String) -> Result[Statement, EngineError] {
-  parse_sql_with(sql, false)
-}
-
-///|
 /// Parse one statement with the session's `regex_match_operator_semantics` setting, which
 /// decides whether `~` means a partial or a full match. The default entry point above parses
 /// with the setting's default (`partial`).
-pub fn parse_sql_with(
+fn parse_sql_with(
   sql : String,
   regex_full : Bool,
   default_order_descending~ : Bool = false,

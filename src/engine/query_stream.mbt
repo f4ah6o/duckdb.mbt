@@ -403,10 +403,17 @@ pub fn QueryStream::next_chunk(self : QueryStream) -> Chunk? raise EngineError {
     if self.finished {
       return None
     }
-    with_cancel_tokens(self.cancel_token, Some(self.stream_token), () => {
-      check_active_cancel()
-      self.pull_next_chunk()
-    })
+    with_exec_context(
+      ExecContext::from_database(
+        self.db,
+        cancel_token=self.cancel_token,
+        stream_token=Some(self.stream_token),
+      ),
+      () => {
+        check_active_cancel()
+        self.pull_next_chunk()
+      },
+    )
   })
 }
 

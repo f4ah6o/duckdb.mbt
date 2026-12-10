@@ -9,22 +9,22 @@
 /// Scope is deliberately narrow: `SELECT ... FROM t [WHERE ...] [LIMIT n]` with no ORDER BY,
 /// GROUP BY or DISTINCT. Those operators are blocking and cannot be streamed honestly; asking
 /// for one here is refused rather than silently falling back to materialisation.
-pub(all) struct ChunkStream {
-  db : Database
-  table : String
-  items : Array[SelectItem]
-  predicate : Expr?
-  limit : Int32
+pub struct ChunkStream {
+  priv db : Database
+  priv table : String
+  priv items : Array[SelectItem]
+  priv predicate : Expr?
+  priv limit : Int32
   /// Non-empty when the query aggregates. A blocking operator cannot stream its input, so the
   /// result is computed once on the first pull and then emitted in chunks; the fields below hold
   /// that result. This removes the refusal without pretending aggregation became lazy.
-  aggregate : Bool
-  group_by : Array[Expr]
-  mut peak_cells : Int64
-  mut result : Relation?
-  mut cursor : Int32
-  mut emitted : Int32
-  mut finished : Bool
+  priv aggregate : Bool
+  priv group_by : Array[Expr]
+  priv mut peak_cells : Int64
+  priv mut result : Relation?
+  priv mut cursor : Int32
+  priv mut emitted : Int32
+  priv mut finished : Bool
 }
 
 ///|
@@ -33,6 +33,15 @@ pub(all) struct ChunkStream {
 /// Each call reads at most one vector of source rows, so a limit smaller than a batch touches a
 /// single batch. That is the property the benchmark measures.
 pub fn ChunkStream::next_chunk(self : ChunkStream) -> Chunk? raise EngineError {
+  with_exec_context(ExecContext::from_default_connection(self.db), () => {
+    self.next_chunk_scoped()
+  })
+}
+
+///|
+fn ChunkStream::next_chunk_scoped(
+  self : ChunkStream,
+) -> Chunk? raise EngineError {
   if self.finished || self.emitted >= self.limit {
     self.finished = true
     return None

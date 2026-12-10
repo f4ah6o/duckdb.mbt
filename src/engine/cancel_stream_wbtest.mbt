@@ -131,8 +131,8 @@ test "pre-cancelled token immediately aborts execute_cancellable and open_query"
   assert_true(db.find_table("also_not_created") is None)
 
   // Database remains clean and usable after pre-cancelled errors.
-  assert_true(cancel_context.val.token is None)
-  assert_true(cancel_context.val.stream_token is None)
+  assert_true(active_exec_context.val.cancel_token is None)
+  assert_true(active_exec_context.val.stream_token is None)
   let ok_out = match db.execute("SELECT 43 AS v") {
     Ok(out) => out
     Err(e) => fail("unexpected error: " + e.message())
@@ -183,8 +183,8 @@ test "open_query over range(50000) is lazy and cancel aborts remaining 47952 row
   assert_true(second_res is Err(EngineError::Interrupted(_)))
 
   // Database state is clean after cancellation.
-  assert_true(cancel_context.val.token is None)
-  assert_true(cancel_context.val.stream_token is None)
+  assert_true(active_exec_context.val.cancel_token is None)
+  assert_true(active_exec_context.val.stream_token is None)
   let follow = match db.execute("SELECT 43") {
     Ok(out) => out
     Err(e) => fail("follow-up execute failed: " + e.message())
@@ -366,8 +366,8 @@ test "mid-query cooperative cancellation inside execute_cancellable across opera
   assert_true(stream.cursor < 100000)
 
   // 5. Database remains completely clean after all mid-query cancellations.
-  assert_true(cancel_context.val.token is None)
-  assert_true(cancel_context.val.stream_token is None)
+  assert_true(active_exec_context.val.cancel_token is None)
+  assert_true(active_exec_context.val.stream_token is None)
   assert_true(cancel_test_hook.val is None)
   assert_open_query_matches_execute(db, db, "SELECT 43 AS answer")
 }

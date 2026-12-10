@@ -338,3 +338,30 @@ test "max_expression_depth bounds the expression tree the parser accepts" {
     content="ERR[invalid_input]",
   )
 }
+
+///|
+test "exec_context: interleaved ChunkStreams keep per-database session settings isolated" {
+  let db_int = Database::with_vector_size(1)
+  inspect(settings_show(db_int, "SET integer_division=true"), content="")
+  ignore(db_int.execute("CREATE TABLE t(a INTEGER)"))
+  ignore(db_int.execute("INSERT INTO t VALUES (7), (9)"))
+
+  let db_flt = Database::with_vector_size(1)
+  inspect(settings_show(db_flt, "SET integer_division=false"), content="")
+  ignore(db_flt.execute("CREATE TABLE t(a INTEGER)"))
+  ignore(db_flt.execute("INSERT INTO t VALUES (7), (9)"))
+
+  let s_int = db_int.stream("SELECT a / 2 FROM t").unwrap()
+  let s_flt = db_flt.stream("SELECT a / 2 FROM t").unwrap()
+
+  // Interleave pulls across the two databases: each pull must observe its own DB's setting.
+  let c1 = s_int.next_chunk().unwrap()
+  let c2 = s_flt.next_chunk().unwrap()
+  let c3 = s_int.next_chunk().unwrap()
+  let c4 = s_flt.next_chunk().unwrap()
+
+  inspect(c1.columns[0].value_at(0).to_duckdb_string(), content="3")
+  inspect(c2.columns[0].value_at(0).to_duckdb_string(), content="3.5")
+  inspect(c3.columns[0].value_at(0).to_duckdb_string(), content="4")
+  inspect(c4.columns[0].value_at(0).to_duckdb_string(), content="4.5")
+}

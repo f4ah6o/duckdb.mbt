@@ -6,7 +6,7 @@
 /// implementation, and the names say which one -- `HashAggregate`, `MergeSort` -- so a later
 /// optimizer has something concrete to replace and so an EXPLAIN can tell the truth about what
 /// ran rather than restating the query.
-pub(all) enum PhysicalPlan {
+priv enum PhysicalPlan {
   /// Read a materialised source.
   PhysicalScan(PlanSource)
   /// Evaluate a predicate and gather the surviving rows.
@@ -34,6 +34,9 @@ pub(all) enum PhysicalPlan {
   PhysicalWindow(PhysicalPlan, Array[WindowSpec])
   /// Sort with a stable merge sort.
   PhysicalMergeSort(PhysicalPlan, Array[PlanSortKey])
+  /// Bounded top-N sort (`ORDER BY ... LIMIT n [OFFSET m]`): keeps at most `limit + offset`
+  /// row indices in a max-heap and gathers only the surviving `limit` rows.
+  PhysicalTopN(PhysicalPlan, Array[PlanSortKey], Int32, Int32)
   /// OFFSET then LIMIT over sliced columns.
   PhysicalLimit(PhysicalPlan, Int32, Int32)
   /// OFFSET then a PERCENTAGE limit over sliced columns. See `PLimitPercent`.
@@ -50,6 +53,10 @@ pub(all) enum PhysicalPlan {
   /// UNION, because a later duplicate can invalidate an earlier one. UNION ALL could stream,
   /// but there is no streaming consumer here yet, so the two share one honest implementation.
   PhysicalSetOp(PhysicalPlan, PhysicalPlan, SetOpKind)
+  /// Equi-join executed with right-build / left-probe hash table.
+  PhysicalHashJoin(PhysicalPlan, PhysicalPlan, PlanJoinSpec)
+  /// Non-equi, cross, or positional join executed via nested-loop / positional pairing.
+  PhysicalNestedLoopJoin(PhysicalPlan, PhysicalPlan, PlanJoinSpec)
 }
 
 ///|
@@ -133,7 +140,7 @@ fn eval_filter_short_circuit(
 /// The mapping is one-to-one today and that is deliberate: introducing a split purely so it can
 /// be filled in later is honest, whereas inventing alternative implementations before there is an
 /// optimizer to choose between them would be decoration.
-pub fn compile_physical(plan : LogicalPlan) -> PhysicalPlan raise EngineError {
+fn compile_physical(plan : LogicalPlan) -> PhysicalPlan raise EngineError {
   match plan {
     PScan(source) => PhysicalScan(source)
     PFilter(input, predicate) =>
@@ -151,6 +158,16 @@ pub fn compile_physical(plan : LogicalPlan) -> PhysicalPlan raise EngineError {
       PhysicalLimitPercent(compile_physical(input), percent, offset)
     PSetOp(left, right, kind) =>
       PhysicalSetOp(compile_physical(left), compile_physical(right), kind)
+    PJoin(left, right, spec) =>
+      if spec.is_hash_join {
+        PhysicalHashJoin(compile_physical(left), compile_physical(right), spec)
+      } else {
+        PhysicalNestedLoopJoin(
+          compile_physical(left),
+          compile_physical(right),
+          spec,
+        )
+      }
   }
 }
 
@@ -231,6 +248,32 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
         row_count: rel.row_count,
       }
     }
+    PhysicalTopN(input, keys, limit, offset) => {
+      let rel = execute_physical_full(input)
+      let key_columns : Array[Column] = []
+      let descending : Array[Bool] = []
+      let nulls_first : Array[Bool] = []
+      for key in keys {
+        check_active_cancel()
+        key_columns.push(eval_bound(rel, key.bound))
+        descending.push(key.descending)
+        nulls_first.push(key.nulls_first)
+      }
+      let order = top_n_row_indices(
+        rel.row_count,
+        key_columns,
+        descending,
+        nulls_first,
+        limit,
+        offset,
+      )
+      {
+        names: rel.names,
+        types: rel.types,
+        columns: rel.columns.map(fn(column) { column.gather(order) }),
+        row_count: order.length(),
+      }
+    }
     PhysicalLimit(input, limit, offset) => {
       let rel = execute_physical_full(input)
       let start = if offset > rel.row_count { rel.row_count } else { offset }
@@ -251,6 +294,23 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
         execute_physical_full(left),
         execute_physical_full(right),
       )
+    PhysicalHashJoin(left, right, spec)
+    | PhysicalNestedLoopJoin(left, right, spec) => {
+      let left_rel = execute_physical_full(left)
+      let right_rel = execute_physical_full(right)
+      let (joined, _) = join_relations(
+        spec.kind,
+        spec.natural,
+        spec.using_columns,
+        spec.condition,
+        left_rel,
+        spec.left_origins,
+        right_rel,
+        spec.right_origins,
+        prebound_cond=spec.bound_condition,
+      )
+      joined
+    }
   }
 }
 
@@ -538,75 +598,13 @@ fn split_bound_unnests(
 }
 
 ///|
-/// Render a physical plan, naming the algorithm each node chose.
-pub fn PhysicalPlan::describe(self : PhysicalPlan) -> String {
-  match self {
-    PhysicalScan(SourceExternal(ext, pushdown)) =>
-      describe_external_scan(ext, pushdown)
-    PhysicalScan(source) =>
-      "Scan(" +
-      source.row_count().to_string() +
-      " rows, " +
-      source.display_width().to_string() +
-      " cols)"
-    PhysicalFilter(input, _) => "Filter(" + input.describe() + ")"
-    PhysicalProject(input, items) =>
-      "Project(" + items.length().to_string() + ", " + input.describe() + ")"
-    PhysicalUnnest(input, items) =>
-      "Unnest(" + items.length().to_string() + ", " + input.describe() + ")"
-    PhysicalDistinct(input) => "Distinct(" + input.describe() + ")"
-    PhysicalHashAggregate(input, items, groups) =>
-      "HashAggregate(" +
-      items.length().to_string() +
-      " items, " +
-      groups.length().to_string() +
-      " groups, " +
-      input.describe() +
-      ")"
-    PhysicalWindow(input, specs) =>
-      "Window(" + specs.length().to_string() + ", " + input.describe() + ")"
-    PhysicalMergeSort(input, keys) =>
-      "MergeSort(" + keys.length().to_string() + ", " + input.describe() + ")"
-    PhysicalLimit(input, limit, offset) =>
-      "Limit(" +
-      limit.to_string() +
-      ", " +
-      offset.to_string() +
-      ", " +
-      input.describe() +
-      ")"
-    PhysicalLimitPercent(input, percent, offset) =>
-      "LimitPercent(" +
-      percent.to_string() +
-      ", " +
-      offset.to_string() +
-      ", " +
-      input.describe() +
-      ")"
-    PhysicalSetOp(left, right, kind) =>
-      (match kind {
-        Union => "SetOpUnion("
-        UnionAll => "SetOpUnionAll("
-        Intersect => "SetOpIntersect("
-        Except => "SetOpExcept("
-        IntersectAll => "SetOpIntersectAll("
-        ExceptAll => "SetOpExceptAll("
-      }) +
-      left.describe() +
-      ", " +
-      right.describe() +
-      ")"
-  }
-}
-
-///|
 /// Execute a physical plan knowing that at most `budget` rows will be used.
 ///
 /// Without this the scan materialises the whole table and a LIMIT above it saves nothing --
 /// which is what three earlier attempts measured. The bound is threaded through the operators
 /// that can honour it; a filter or a blocking operator needs its whole input and runs
 /// unrestricted, which is a decision rather than an oversight.
-pub fn execute_physical_bounded(
+fn execute_physical_bounded(
   plan : PhysicalPlan,
   budget : Int32,
 ) -> Relation raise EngineError {
@@ -722,13 +720,20 @@ fn execute_physical_empty(plan : PhysicalPlan) -> Relation raise EngineError {
       }
     }
     PhysicalScan(source) => materialise_source(source, 0)
+    PhysicalHashJoin(_, _, spec) | PhysicalNestedLoopJoin(_, _, spec) =>
+      {
+        names: spec.output_names,
+        types: spec.output_types,
+        columns: spec.output_types.map(fn(t) { Column::nulls(t, 0) }),
+        row_count: 0,
+      }
     _ => execute_physical_full(plan)
   }
 }
 
 ///|
 /// Execute a plan with no restriction on how much input it needs.
-pub fn execute_physical(plan : PhysicalPlan) -> Relation raise EngineError {
+fn execute_physical(plan : PhysicalPlan) -> Relation raise EngineError {
   execute_physical_bounded(plan, 2147483647)
 }
 
@@ -781,9 +786,12 @@ fn plan_has_external_scan(plan : PhysicalPlan) -> Bool {
     | PhysicalHashAggregate(input, _, _)
     | PhysicalWindow(input, _)
     | PhysicalMergeSort(input, _)
+    | PhysicalTopN(input, _, _, _)
     | PhysicalLimit(input, _, _)
     | PhysicalLimitPercent(input, _, _) => plan_has_external_scan(input)
-    PhysicalSetOp(left, right, _) =>
+    PhysicalSetOp(left, right, _)
+    | PhysicalHashJoin(left, right, _)
+    | PhysicalNestedLoopJoin(left, right, _) =>
       plan_has_external_scan(left) || plan_has_external_scan(right)
   }
 }
@@ -1553,7 +1561,56 @@ fn push_projection_to_external_child(
         (child, false)
       }
     }
+    PhysicalTopN(inner, sort_keys, limit, offset) => {
+      let mut new_sort_keys = sort_keys
+      let (new_inner, changed) = push_projection_to_external_child(
+        inner,
+        fn(used) {
+          extra_used(used)
+          for k in sort_keys {
+            collect_bound_columns(k.bound, used)
+          }
+        },
+        fn(remap) {
+          remap_items(remap)
+          new_sort_keys = sort_keys.map(fn(k) {
+            {
+              bound: remap_bound_columns(k.bound, remap),
+              descending: k.descending,
+              nulls_first: k.nulls_first,
+            }
+          })
+        },
+      )
+      if changed {
+        (PhysicalTopN(new_inner, new_sort_keys, limit, offset), true)
+      } else {
+        (child, false)
+      }
+    }
     _ => (child, false)
+  }
+}
+
+///|
+/// Fuse `PhysicalLimit(PhysicalMergeSort(...))` into `PhysicalTopN` for bounded positive limits,
+/// or push a `PhysicalLimit` down into `SourceExternal`.
+fn fuse_limit(
+  input : PhysicalPlan,
+  limit : Int32,
+  offset : Int32,
+) -> PhysicalPlan {
+  match input {
+    PhysicalMergeSort(sort_input, keys) =>
+      if limit > 0 &&
+        offset >= 0 &&
+        limit < 2147483647 &&
+        limit <= 2147483647 - offset {
+        PhysicalTopN(sort_input, keys, limit, offset)
+      } else {
+        PhysicalLimit(input, limit, offset)
+      }
+    _ => push_limit_into_external(input, limit, offset)
   }
 }
 
@@ -1587,6 +1644,153 @@ fn push_limit_into_external(
 }
 
 ///|
+/// Whether casting `from` to `to` is guaranteed to succeed for every non-null value of `from`
+/// (exact widening casts inserted by the binder for mixed-width comparisons like BIGINT < INTEGER).
+fn cast_is_infallible(from : LogicalType, to : LogicalType) -> Bool {
+  if type_cast_is_exact(from, to) {
+    return true
+  }
+  match (from, to) {
+    (TinyInt, SmallInt | Integer | BigInt | HugeInt | Float | Double) => true
+    (SmallInt, Integer | BigInt | HugeInt | Float | Double) => true
+    (Integer, BigInt | HugeInt | Float | Double) => true
+    (BigInt, HugeInt | Float | Double) => true
+    (HugeInt, Double) => true
+    (
+      UTinyInt,
+      USmallInt
+      | UInteger
+      | UBigInt
+      | UHugeInt
+      | SmallInt
+      | Integer
+      | BigInt
+      | HugeInt
+      | Float
+      | Double,
+    ) => true
+    (
+      USmallInt,
+      UInteger
+      | UBigInt
+      | UHugeInt
+      | Integer
+      | BigInt
+      | HugeInt
+      | Float
+      | Double,
+    ) => true
+    (UInteger, UBigInt | UHugeInt | BigInt | HugeInt | Float | Double) => true
+    (UBigInt, UHugeInt | HugeInt | Float | Double) => true
+    (Float, Double) => true
+    (Date, Timestamp) => true
+    _ => false
+  }
+}
+
+///|
+/// Whether a bound conjunct is guaranteed not to raise a runtime error when pushed below a join
+/// (so short-circuiting or unmatched rows cannot turn a non-erroring query into an error).
+fn bound_expr_is_pushdown_safe(expr : BoundExpr) -> Bool {
+  match expr {
+    BColumn(_, _) | BLiteral(_, _) => true
+    BIsNull(inner, _) => bound_expr_is_pushdown_safe(inner)
+    BIsDistinct(l, r, _) =>
+      bound_expr_is_pushdown_safe(l) && bound_expr_is_pushdown_safe(r)
+    BTry(inner, _) | BTryCast(inner, _) => !bound_expr_has_sequence(inner)
+    BCast(inner, target) =>
+      bound_expr_is_pushdown_safe(inner) &&
+      cast_is_infallible(inner.bound_type(), target)
+    BUnary(Not, inner, _) => bound_expr_is_pushdown_safe(inner)
+    BBinary(Eq | NotEq | Lt | LtEq | Gt | GtEq | And | Or, l, r, _) =>
+      bound_expr_is_pushdown_safe(l) && bound_expr_is_pushdown_safe(r)
+    _ => false
+  }
+}
+
+///|
+/// Recombine a non-empty list of boolean conjuncts into a left-deep `AND` tree.
+fn combine_and_bound(preds : Array[BoundExpr]) -> BoundExpr {
+  let mut acc = preds[0]
+  for i = 1; i < preds.length(); i = i + 1 {
+    acc = BBinary(And, acc, preds[i], Boolean)
+  }
+  acc
+}
+
+///|
+/// Push side-local, error-safe `WHERE` conjuncts below a join operator when relational semantics
+/// preserve the exact result (`INNER`/`CROSS`: both sides; `LEFT`: left only; `RIGHT`: right only).
+fn push_filter_below_join(
+  left : PhysicalPlan,
+  right : PhysicalPlan,
+  spec : PlanJoinSpec,
+  is_hash : Bool,
+  predicate : BoundExpr,
+) -> PhysicalPlan {
+  let rebuild = fn(l : PhysicalPlan, r : PhysicalPlan) -> PhysicalPlan {
+    if is_hash {
+      PhysicalHashJoin(l, r, spec)
+    } else {
+      PhysicalNestedLoopJoin(l, r, spec)
+    }
+  }
+  if spec.natural || spec.using_columns.length() > 0 {
+    return PhysicalFilter(rebuild(left, right), predicate)
+  }
+  let (can_push_left, can_push_right) = match spec.kind {
+    JoinInner | JoinCross => (true, true)
+    JoinLeft => (true, false)
+    JoinRight => (false, true)
+    JoinFull | JoinPositional => (false, false)
+  }
+  if !can_push_left && !can_push_right {
+    return PhysicalFilter(rebuild(left, right), predicate)
+  }
+  let conjuncts : Array[BoundExpr] = []
+  flatten_and_conjuncts(predicate, conjuncts)
+  let total_width = spec.left_width + spec.right_width
+  let left_preds : Array[BoundExpr] = []
+  let right_preds : Array[BoundExpr] = []
+  let kept_preds : Array[BoundExpr] = []
+  for c in conjuncts {
+    if bound_expr_is_pushdown_safe(c) {
+      let (uses_l, uses_r) = join_expr_sides(c, spec.left_width, total_width)
+      if uses_l && !uses_r && can_push_left {
+        left_preds.push(c)
+      } else if !uses_l && uses_r && can_push_right {
+        right_preds.push(
+          remap_right_join_expr(c, spec.left_width, spec.right_width),
+        )
+      } else {
+        kept_preds.push(c)
+      }
+    } else {
+      kept_preds.push(c)
+    }
+  }
+  if left_preds.length() == 0 && right_preds.length() == 0 {
+    return PhysicalFilter(rebuild(left, right), predicate)
+  }
+  let new_left = if left_preds.length() > 0 {
+    optimize_physical(PhysicalFilter(left, combine_and_bound(left_preds)))
+  } else {
+    left
+  }
+  let new_right = if right_preds.length() > 0 {
+    optimize_physical(PhysicalFilter(right, combine_and_bound(right_preds)))
+  } else {
+    right
+  }
+  let new_join = rebuild(new_left, new_right)
+  if kept_preds.length() > 0 {
+    PhysicalFilter(new_join, combine_and_bound(kept_preds))
+  } else {
+    new_join
+  }
+}
+
+///|
 /// Rewrite a physical plan into a cheaper equivalent one.
 ///
 /// Why this exists separately from `compile_physical`: lowering decides *how* each node runs and
@@ -1596,7 +1800,7 @@ fn push_limit_into_external(
 /// performed at all.
 ///
 /// The rules are deliberately few and each is guarded by a shape that cannot change the result.
-pub fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
+fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
   match plan {
     PhysicalScan(source) => PhysicalScan(source)
     PhysicalFilter(input, predicate) => {
@@ -1625,6 +1829,10 @@ pub fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
           } else {
             PhysicalFilter(opt_input, predicate)
           }
+        PhysicalHashJoin(left, right, spec) =>
+          push_filter_below_join(left, right, spec, true, predicate)
+        PhysicalNestedLoopJoin(left, right, spec) =>
+          push_filter_below_join(left, right, spec, false, predicate)
         _ => PhysicalFilter(opt_input, predicate)
       }
     }
@@ -1732,6 +1940,8 @@ pub fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
       PhysicalWindow(optimize_physical(input), specs)
     PhysicalMergeSort(input, keys) =>
       PhysicalMergeSort(optimize_physical(input), keys)
+    PhysicalTopN(input, keys, limit, offset) =>
+      PhysicalTopN(optimize_physical(input), keys, limit, offset)
     PhysicalLimit(input, limit, offset) => {
       let opt_input = optimize_physical(input)
       match opt_input {
@@ -1744,18 +1954,23 @@ pub fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
           if items_contain_sequence(items) {
             PhysicalLimit(PhysicalProject(inner, items), limit, offset)
           } else {
-            PhysicalProject(
-              push_limit_into_external(inner, limit, offset),
-              items,
-            )
+            PhysicalProject(fuse_limit(inner, limit, offset), items)
           }
-        other => push_limit_into_external(other, limit, offset)
+        other => fuse_limit(other, limit, offset)
       }
     }
     PhysicalLimitPercent(input, percent, offset) =>
       PhysicalLimitPercent(optimize_physical(input), percent, offset)
     PhysicalSetOp(left, right, kind) =>
       PhysicalSetOp(optimize_physical(left), optimize_physical(right), kind)
+    PhysicalHashJoin(left, right, spec) =>
+      PhysicalHashJoin(optimize_physical(left), optimize_physical(right), spec)
+    PhysicalNestedLoopJoin(left, right, spec) =>
+      PhysicalNestedLoopJoin(
+        optimize_physical(left),
+        optimize_physical(right),
+        spec,
+      )
   }
 }
 

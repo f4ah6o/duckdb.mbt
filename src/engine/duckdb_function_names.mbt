@@ -258,7 +258,7 @@ let duckdb_binder_only_function_names : Array[String] = [
 /// Used only to choose between DuckDB's Catalog error for an unknown name and this engine's
 /// named refusal for a function it has not implemented. Binary search over the generated,
 /// strictly sorted table; the binder-only names are checked first because they are outside it.
-pub fn is_known_duckdb_function_name(name : String) -> Bool {
+fn is_known_duckdb_function_name(name : String) -> Bool {
   let lower = name.to_lower()
   for candidate in duckdb_binder_only_function_names {
     if candidate == lower {

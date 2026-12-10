@@ -716,7 +716,17 @@ test "is distinct from is a total comparison" {
   // A pair with NO common comparison type stays a NAMED refusal: DuckDB coerces it (and a
   // non-numeric text is a Conversion error there) and this engine has no such rule, so
   // answering with a rejection would be a hidden pass.
-  setop_expect_refused(db, "select 1 is distinct from 'a'")
+  inspect(
+    setop_text(
+      setop_run(db, "select 1 is distinct from '1', 1 is distinct from '2'"),
+    ),
+    content="false|true",
+  )
+  match db.execute("select 1 is distinct from 'a'") {
+    Ok(_) =>
+      fail("non-numeric text compared with integer must raise Conversion error")
+    Err(error) => inspect(error.category() is Conversion, content="true")
+  }
 }
 
 ///|

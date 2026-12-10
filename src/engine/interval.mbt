@@ -226,7 +226,7 @@ fn interval_fraction_text(fraction : Int64) -> String {
 /// The SQL-standard `1-2` form and units this engine does not know are refused rather than
 /// approximated. DuckDB 2.0.1 itself rejects `1-2` when cast from a string, so accepting it
 /// here would be a deviation, not compatibility.
-pub fn parse_interval_literal(text : String) -> Interval? {
+fn parse_interval_literal(text : String) -> Interval? {
   let n = text.length()
   let mut i = 0
   while i < n && is_interval_space(text[i]) {
@@ -410,9 +410,21 @@ pub fn parse_interval_literal(text : String) -> Interval? {
       i = i + 1
     }
     if i == word_start {
-      // A bare number has no unambiguous unit here; DuckDB reads it as seconds, which this
-      // parser does not, so it is refused instead of guessed.
-      return None
+      // A bare number in DuckDB INTERVAL text (e.g. '47.210') is interpreted as seconds.
+      if i != n {
+        return None
+      }
+      match interval_scaled_rounded(quantity, 1000000L, scale) {
+        Some(delta) => {
+          micros = match interval_checked_add(micros, delta) {
+            Some(total) => total
+            None => return None
+          }
+          components = components + 1
+          continue
+        }
+        None => return None
+      }
     }
     let unit = match
       interval_unit_of(text[word_start:i].to_lower().to_owned()) {
@@ -692,7 +704,7 @@ fn interval_signed_field(
 /// Fieldwise interval addition. DuckDB adds months, days and microseconds INDEPENDENTLY and does
 /// not renormalise them: `INTERVAL '1 month' + INTERVAL '2 days'` is `1 month 2 days`, and
 /// subtraction can leave a negative field (`1 month - 4 days` is `1 month -4 days`).
-pub fn interval_add(
+fn interval_add(
   left : Interval,
   right : Interval,
 ) -> Interval raise EngineError {
@@ -705,7 +717,7 @@ pub fn interval_add(
 
 ///|
 /// Fieldwise interval subtraction; see `interval_add` for the no-renormalisation rule.
-pub fn interval_subtract(
+fn interval_subtract(
   left : Interval,
   right : Interval,
 ) -> Interval raise EngineError {
@@ -714,7 +726,7 @@ pub fn interval_subtract(
 
 ///|
 /// Negate every interval field, refusing when a field cannot be negated (INT64_MIN micros).
-pub fn interval_negate(value : Interval) -> Interval raise EngineError {
+fn interval_negate(value : Interval) -> Interval raise EngineError {
   {
     months: interval_negate_field(value.months.to_int64()),
     days: interval_negate_field(value.days.to_int64()),
@@ -800,7 +812,7 @@ fn interval_int64_field_sum(
 /// `INTERVAL '1 month' < INTERVAL '31 days'` is true, and
 /// `INTERVAL '1 day' - INTERVAL '1 hour' = INTERVAL '23 hours'` is true (the fields are
 /// normalised for COMPARISON but not for storage).
-pub fn compare_intervals(left : Interval, right : Interval) -> Int32 {
+fn compare_intervals(left : Interval, right : Interval) -> Int32 {
   let micros_per_day = 86400000000L
   let left_days = left.months.to_int64() * 30L + left.days.to_int64()
   let right_days = right.months.to_int64() * 30L + right.days.to_int64()
@@ -826,7 +838,7 @@ pub fn compare_intervals(left : Interval, right : Interval) -> Int32 {
 /// Add (or subtract) an interval to a TIMESTAMP, in DuckDB's field order: months step the
 /// calendar with the day CLAMPED to the target month's length (`2024-01-31 + 1 month` is
 /// `2024-02-29`, measured on 2.0.1), then days, then microseconds.
-pub fn interval_add_to_timestamp(
+fn interval_add_to_timestamp(
   timestamp : Int64,
   value : Interval,
   sign : Int64,
@@ -885,7 +897,7 @@ pub fn interval_add_to_timestamp(
 /// DuckDB uses the interval's TIME part only, ignoring its months and days (measured:
 /// `TIME '12:00:00' - INTERVAL '1 day'` is `12:00:00`), and wraps modulo one day
 /// (`TIME '00:30:00' - INTERVAL '1 hour'` is `23:30:00`).
-pub fn interval_add_to_time(
+fn interval_add_to_time(
   time_micros : Int64,
   value : Interval,
   sign : Int64,
@@ -908,7 +920,7 @@ pub fn interval_add_to_time(
 /// three fields at the sign's storage limit instead of wrapping -- the corpus pins both extremes:
 /// `-2147483648 months -2147483648 days -9223372036854775807 microseconds` becomes
 /// `-178956970 years -8 months -2147483648 days -2562047788:00:54.775808`.
-pub fn interval_normalized(value : Interval) -> Interval {
+fn interval_normalized(value : Interval) -> Interval {
   let micros_per_day = 86400000000L
   let carry_days = floor_div_int64(value.micros, micros_per_day)
   let micros = value.micros - carry_days * micros_per_day
@@ -1252,7 +1264,7 @@ fn interval_multiplier(value : Scalar) -> Int64 raise EngineError {
 /// INTERVAL 1 DAY * 2147483647 is the largest day field. A product that does not fit its
 /// field is DuckDB's "Interval value ... out of range" rejection, so a wrap can never be
 /// answered.
-pub fn interval_multiply(
+fn interval_multiply(
   value : Interval,
   multiplier : Int64,
 ) -> Interval raise EngineError {

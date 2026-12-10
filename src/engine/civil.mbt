@@ -8,7 +8,7 @@
 
 ///|
 /// Days since 1970-01-01 for a proleptic Gregorian date.
-pub fn days_from_civil(year : Int32, month : Int32, day : Int32) -> Int64 {
+fn days_from_civil(year : Int32, month : Int32, day : Int32) -> Int64 {
   let y = if month <= 2 { year - 1 } else { year }
   let shifted = if y >= 0 { y } else { y - 399 }
   let era = shifted / 400
@@ -21,7 +21,7 @@ pub fn days_from_civil(year : Int32, month : Int32, day : Int32) -> Int64 {
 
 ///|
 /// The proleptic Gregorian (year, month, day) for a day count since 1970-01-01.
-pub fn civil_from_days(days : Int64) -> (Int32, Int32, Int32) {
+fn civil_from_days(days : Int64) -> (Int32, Int32, Int32) {
   // The intermediate values are 64-bit on purpose. A DATE is an int32 day count, so the extreme
   // dates are plus or minus about 5.8 million years: `z` itself (days + 719468) exceeds INT32_MAX
   // for the largest ones, and `era * 146097` exceeds it for everything past year ~2.4M. Computed
@@ -62,7 +62,7 @@ fn pad(value : Int32, width : Int32) -> String {
 /// astronomical year zero) prints `0001-01-01 (BC)`, and the astronomical year -1 prints
 /// `0002-01-01 (BC)`, so the BC year is `1 - astronomical_year`. The BC year is zero-padded to
 /// four digits like an AD year and is never given a sign.
-pub fn date_string(days : Int64) -> String {
+fn date_string(days : Int64) -> String {
   // DuckDB's date_t sentinels are the INT32 extremes and render as the words, not as dates.
   if days == date_infinity_days.to_int64() {
     return "infinity"
@@ -84,7 +84,7 @@ pub fn date_string(days : Int64) -> String {
 /// The fractional part is printed only when it is non-zero, with trailing zeros trimmed, which
 /// is exactly how DuckDB renders a TIMESTAMP: `...:37.999`, `...:37.3`, `...:37.000001`, and
 /// plain `...:37` when there is no fraction.
-pub fn timestamp_string(micros : Int64) -> String {
+fn timestamp_string(micros : Int64) -> String {
   if micros == temporal_infinity {
     return "infinity"
   }
@@ -139,7 +139,7 @@ fn fraction_digits(fraction : Int32) -> String {
 /// the same parser the CAST path uses, so a DATE literal and `'...'::DATE` can never disagree;
 /// it also rejects a day the month does not have (`2021-02-30`), which the previous
 /// four-digit-only parser accepted as March 2nd.
-pub fn parse_date_literal(text : String) -> Int32? {
+fn parse_date_literal(text : String) -> Int32? {
   let trimmed = text.trim()
   let lower = trimmed.to_lower().to_owned()
   if lower == "infinity" || lower == "inf" {
@@ -163,7 +163,7 @@ pub fn parse_date_literal(text : String) -> Int32? {
 /// the CAST path uses, so a TIMESTAMP literal and `'...'::TIMESTAMP` cannot disagree; that
 /// parser also truncates digits finer than a microsecond, which is what the oracle does
 /// (`'...12345678'` is `...123456`).
-pub fn parse_timestamp_literal(text : String) -> Int64? {
+fn parse_timestamp_literal(text : String) -> Int64? {
   match parse_timestamp_parts(text, 1000000L, 6) {
     Some(parts) => Some(parts.0)
     None => None
