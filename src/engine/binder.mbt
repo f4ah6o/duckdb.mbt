@@ -3429,6 +3429,8 @@ fn coerce_pair(
       // The same rule for BIT: DuckDB casts the VARCHAR side (validating its digits).
       (Bit, Varchar) => return (l, BCast(r, Bit))
       (Varchar, Bit) => return (BCast(l, Bit), r)
+      (Boolean, Varchar) => return (l, BCast(r, Boolean))
+      (Varchar, Boolean) => return (BCast(l, Boolean), r)
       (Date, Varchar) => return (l, BCast(r, Date))
       (Varchar, Date) => return (BCast(l, Date), r)
       (Timestamp, Varchar) => return (l, BCast(r, Timestamp))

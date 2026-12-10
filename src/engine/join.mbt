@@ -227,6 +227,47 @@ fn remap_right_join_expr(
 }
 
 ///|
+/// Split a bound join condition into hashable equi-join key pairs and residual predicates.
+/// Only conjuncts whose both sides are sequence-free, side-local, and hashable by
+/// `can_hash_join_pair` become hash keys; everything else stays in `residuals`.
+fn split_hash_join_condition(
+  cond : BoundExpr,
+  left_width : Int32,
+  right_width : Int32,
+) -> (Array[BoundExpr], Array[BoundExpr], Array[BoundExpr]) {
+  let conjuncts : Array[BoundExpr] = []
+  flatten_and_conjuncts(cond, conjuncts)
+  let left_keys : Array[BoundExpr] = []
+  let right_keys : Array[BoundExpr] = []
+  let residuals : Array[BoundExpr] = []
+  let total_width = left_width + right_width
+  for c in conjuncts {
+    match c {
+      BBinary(Eq, lhs, rhs, _) =>
+        if !bound_expr_has_sequence(lhs) &&
+          !bound_expr_has_sequence(rhs) &&
+          can_hash_join_pair(lhs.bound_type(), rhs.bound_type()) {
+          let (ll, lr) = join_expr_sides(lhs, left_width, total_width)
+          let (rl, rr) = join_expr_sides(rhs, left_width, total_width)
+          if ll && !lr && !rl && rr {
+            left_keys.push(lhs)
+            right_keys.push(remap_right_join_expr(rhs, left_width, right_width))
+          } else if !ll && lr && rl && !rr {
+            left_keys.push(rhs)
+            right_keys.push(remap_right_join_expr(lhs, left_width, right_width))
+          } else {
+            residuals.push(c)
+          }
+        } else {
+          residuals.push(c)
+        }
+      _ => residuals.push(c)
+    }
+  }
+  (left_keys, right_keys, residuals)
+}
+
+///|
 /// Whether a logical type belongs to the exact integer family whose values share one canonical
 /// decimal representation for hash bucketing.
 fn is_hash_integer_type(ty : LogicalType) -> Bool {
@@ -463,6 +504,7 @@ fn join_relations(
   left_origins : Array[String],
   right : Relation,
   right_origins : Array[String],
+  prebound_cond~ : BoundExpr? = None,
 ) -> (Relation, Array[String]) raise EngineError {
   check_active_cancel()
   let combined_names = left.names + right.names
@@ -535,48 +577,23 @@ fn join_relations(
     let right_rows = right.row_count
     let matched_left : Array[Bool] = Array::make(left_rows, false)
     let matched_right : Array[Bool] = Array::make(right_rows, false)
-    let bound_cond : BoundExpr? = match condition {
-      Some(expr) => Some(bind_expr(combined, expr))
-      None => None
+    let bound_cond : BoundExpr? = match prebound_cond {
+      Some(bound) => Some(bound)
+      None =>
+        match condition {
+          Some(expr) => Some(bind_expr(combined, expr))
+          None => None
+        }
     }
     if left_rows > 0 && right_rows > 0 {
       let mut handled_by_hash = false
       match bound_cond {
         Some(cond) => {
-          let conjuncts : Array[BoundExpr] = []
-          flatten_and_conjuncts(cond, conjuncts)
-          let left_keys : Array[BoundExpr] = []
-          let right_keys : Array[BoundExpr] = []
-          let residuals : Array[BoundExpr] = []
-          let left_width = left.names.length()
-          let right_width = right.names.length()
-          let total_width = left_width + right_width
-          for c in conjuncts {
-            match c {
-              BBinary(Eq, lhs, rhs, _) =>
-                if !bound_expr_has_sequence(lhs) &&
-                  !bound_expr_has_sequence(rhs) {
-                  let (ll, lr) = join_expr_sides(lhs, left_width, total_width)
-                  let (rl, rr) = join_expr_sides(rhs, left_width, total_width)
-                  if ll && !lr && !rl && rr {
-                    left_keys.push(lhs)
-                    right_keys.push(
-                      remap_right_join_expr(rhs, left_width, right_width),
-                    )
-                  } else if !ll && lr && rl && !rr {
-                    left_keys.push(rhs)
-                    right_keys.push(
-                      remap_right_join_expr(lhs, left_width, right_width),
-                    )
-                  } else {
-                    residuals.push(c)
-                  }
-                } else {
-                  residuals.push(c)
-                }
-              _ => residuals.push(c)
-            }
-          }
+          let (left_keys, right_keys, residuals) = split_hash_join_condition(
+            cond,
+            left.names.length(),
+            right.names.length(),
+          )
           if left_keys.length() > 0 {
             handled_by_hash = execute_hash_join(
               left, right, combined_names, combined_types, left_keys, right_keys,
@@ -591,8 +608,18 @@ fn join_relations(
             for u = 0; u < key_left.length(); u = u + 1 {
               let li = key_left[u].to_int()
               let ri = key_right[u].to_int()
-              left_keys.push(BColumn(key_left[u], left.types[li]))
-              right_keys.push(BColumn(key_right[u], right.types[ri]))
+              left_keys.push(
+                default_collation_bound(
+                  None,
+                  BColumn(key_left[u], left.types[li]),
+                ),
+              )
+              right_keys.push(
+                default_collation_bound(
+                  None,
+                  BColumn(key_right[u], right.types[ri]),
+                ),
+              )
             }
             handled_by_hash = execute_hash_join(
               left,
@@ -637,8 +664,14 @@ fn join_relations(
                 let ri = key_right[u].to_int()
                 let predicate : BoundExpr = BBinary(
                   BinaryOp::Eq,
-                  BColumn(key_left[u], left.types[li]),
-                  BColumn(left.names.length() + key_right[u], right.types[ri]),
+                  default_collation_bound(
+                    None,
+                    BColumn(key_left[u], left.types[li]),
+                  ),
+                  default_collation_bound(
+                    None,
+                    BColumn(left.names.length() + key_right[u], right.types[ri]),
+                  ),
                   Boolean,
                 )
                 let column = eval_bound(cross, predicate)
@@ -862,6 +895,7 @@ priv struct PlanJoinSpec {
   natural : Bool
   using_columns : Array[String]
   condition : Expr?
+  bound_condition : BoundExpr?
   left_width : Int32
   right_width : Int32
   left_origins : Array[String]
@@ -938,34 +972,40 @@ fn plan_join_step(
     }
   }
   let keyed = keys.length() > 0
+  let bound_condition : BoundExpr? = match condition {
+    Some(expr) => Some(bind_expr(combined, expr))
+    None => None
+  }
   let is_hash_join = if kind == JoinPositional {
     false
   } else {
-    match condition {
-      Some(expr) => {
-        let bound_cond = bind_expr(combined, expr)
-        let conjuncts : Array[BoundExpr] = []
-        flatten_and_conjuncts(bound_cond, conjuncts)
-        let left_width = left_schema.names.length()
-        let total_width = left_width + right_schema.names.length()
-        let mut has_equi_key = false
-        for c in conjuncts {
-          match c {
-            BBinary(Eq, lhs, rhs, _) =>
-              if !bound_expr_has_sequence(lhs) && !bound_expr_has_sequence(rhs) {
-                let (ll, lr) = join_expr_sides(lhs, left_width, total_width)
-                let (rl, rr) = join_expr_sides(rhs, left_width, total_width)
-                if (ll && !lr && !rl && rr) || (!ll && lr && rl && !rr) {
-                  has_equi_key = true
-                  break
-                }
-              }
-            _ => ()
-          }
-        }
-        has_equi_key
+    match bound_condition {
+      Some(bound_cond) => {
+        let (left_keys, _, _) = split_hash_join_condition(
+          bound_cond,
+          left_schema.names.length(),
+          right_schema.names.length(),
+        )
+        left_keys.length() > 0
       }
-      None => keyed
+      None =>
+        if keyed {
+          let mut all_hashable = true
+          for u = 0; u < key_left.length(); u = u + 1 {
+            let li = key_left[u].to_int()
+            let ri = key_right[u].to_int()
+            if !can_hash_join_pair(
+                left_schema.types[li],
+                right_schema.types[ri],
+              ) {
+              all_hashable = false
+              break
+            }
+          }
+          all_hashable
+        } else {
+          false
+        }
     }
   }
   let output_names : Array[String] = []
@@ -1017,6 +1057,7 @@ fn plan_join_step(
     natural,
     using_columns: using_names,
     condition,
+    bound_condition,
     left_width: left_schema.names.length(),
     right_width: right_schema.names.length(),
     left_origins,

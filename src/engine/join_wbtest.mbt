@@ -487,3 +487,82 @@ test "join: optimize_physical pushes side-local filters below joins safely" {
     content="1",
   )
 }
+
+///|
+test "join: filter pushdown does not push throwing VARCHAR=BOOLEAN comparisons below joins" {
+  let db = Database::new()
+  ignore(db.execute("CREATE TABLE a(id INTEGER, x INTEGER)"))
+  ignore(db.execute("CREATE TABLE b(id INTEGER, s VARCHAR)"))
+  ignore(db.execute("INSERT INTO a VALUES (1, 10), (2, 20)"))
+  ignore(db.execute("INSERT INTO b VALUES (1, 'true'), (2, 'not_a_bool')"))
+
+  let sql = "SELECT a.id FROM a JOIN b ON a.id = b.id WHERE a.x = 10 AND b.s = true"
+  match parse_sql(sql) {
+    Ok(Select(stmt)) => {
+      let opt = optimize_physical(compile_physical(plan_select(db, stmt))).describe()
+      assert_true(opt.contains("Filter(HashJoin(INNER, Filter(Scan("))
+    }
+    _ => fail("expected SELECT")
+  }
+  inspect(join_agrees(db, sql), content="1")
+}
+
+///|
+test "join: USING and NATURAL JOIN honor SET default_collation = 'nocase'" {
+  let db = Database::new()
+  ignore(db.execute("SET default_collation = 'nocase'"))
+  ignore(db.execute("CREATE TABLE a(k VARCHAR, v INTEGER)"))
+  ignore(db.execute("CREATE TABLE b(k VARCHAR, w INTEGER)"))
+  ignore(db.execute("INSERT INTO a VALUES ('abc', 1), ('DEF', 2)"))
+  ignore(db.execute("INSERT INTO b VALUES ('ABC', 10), ('xyz', 20)"))
+
+  inspect(
+    join_agrees(db, "SELECT k, v, w FROM a JOIN b USING (k) ORDER BY v"),
+    content="abc|1|10",
+  )
+  inspect(
+    join_agrees(db, "SELECT k, v, w FROM a NATURAL JOIN b ORDER BY v"),
+    content="abc|1|10",
+  )
+}
+
+///|
+test "join: planner chooses HashJoin only when a hashable equi-key exists" {
+  let db = Database::new()
+  ignore(db.execute("CREATE TABLE a(id INTEGER, p DECIMAL(10, 2))"))
+  ignore(db.execute("CREATE TABLE b(id INTEGER, p DECIMAL(10, 2))"))
+  ignore(db.execute("INSERT INTO a VALUES (1, 1.50), (2, 2.50)"))
+  ignore(db.execute("INSERT INTO b VALUES (1, 1.50), (2, 9.99)"))
+
+  let phys_desc = fn(sql : String) -> String raise EngineError {
+    match parse_sql(sql) {
+      Ok(Select(stmt)) => compile_physical(plan_select(db, stmt)).describe()
+      _ => raise EngineError::Internal(message="expected SELECT")
+    }
+  }
+
+  // DECIMAL-only equi-join cannot use hash bucketing -> NestedLoopJoin.
+  let d_dec = phys_desc("SELECT a.id FROM a JOIN b ON a.p = b.p")
+  assert_true(d_dec.contains("NestedLoopJoin(INNER, "))
+  assert_false(d_dec.contains("HashJoin("))
+  inspect(
+    join_agrees(db, "SELECT a.id FROM a JOIN b ON a.p = b.p"),
+    content="1",
+  )
+
+  // DECIMAL-only USING -> NestedLoopJoin.
+  let d_dec_using = phys_desc("SELECT a.id FROM a JOIN b USING (p)")
+  assert_true(d_dec_using.contains("NestedLoopJoin(INNER, "))
+  assert_false(d_dec_using.contains("HashJoin("))
+  inspect(join_agrees(db, "SELECT a.id FROM a JOIN b USING (p)"), content="1")
+
+  // Mixed INTEGER + DECIMAL equi-join -> HashJoin on INTEGER with DECIMAL as residual.
+  let d_mix = phys_desc(
+    "SELECT a.id FROM a JOIN b ON a.id = b.id AND a.p = b.p",
+  )
+  assert_true(d_mix.contains("HashJoin(INNER, "))
+  inspect(
+    join_agrees(db, "SELECT a.id FROM a JOIN b ON a.id = b.id AND a.p = b.p"),
+    content="1",
+  )
+}

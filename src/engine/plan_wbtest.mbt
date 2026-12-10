@@ -486,3 +486,22 @@ test "optimizer: PhysicalTopN plan shape and equivalence" {
     assert_eq(a, b)
   }
 }
+
+///|
+test "plan: WHERE alias resolution does not inline volatile sequence calls" {
+  let db = Database::new()
+  ignore(db.execute("CREATE SEQUENCE seq_where START 1"))
+  match
+    db.execute("SELECT nextval('seq_where') AS k FROM range(2) WHERE k > 0") {
+    Err(Binder(_)) => ()
+    _ =>
+      fail(
+        "expected Binder error instead of double-evaluating nextval in WHERE",
+      )
+  }
+  // Sequence must not have been advanced by the rejected statement.
+  inspect(
+    text_of(db.execute("SELECT nextval('seq_where')").unwrap()),
+    content="1",
+  )
+}

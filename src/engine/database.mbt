@@ -579,34 +579,36 @@ pub fn Database::execute_reference(
   self
   .default_connection()
   .run_reference(fn() {
-    install_session_arithmetic(self)
-    install_session_collation(self)
-    let sql = expand_macro_calls(self, sql) catch { error => return Err(error) }
-    match
-      parse_sql_with(
-        sql,
-        self.regex_match_operator_full,
-        default_order_descending=self.default_order_descending,
-        max_expression_depth=self.max_expression_depth,
-        enum_types=self.enums,
-        alias_types=self.alias_types,
-      ) {
-      Err(error) => Err(error)
-      Ok(statement) =>
-        match statement {
-          Select(stmt) =>
-            Ok(execute_select_reference(self, stmt)) catch {
-              error => Err(error)
-            }
-          _ =>
-            Err(
-              EngineError::NotSupported(
-                feature="reference path for non-SELECT statement",
-                detail="the reference path executes SELECT only",
-              ),
-            )
-        }
-    }
+    with_exec_context_result(ExecContext::from_database(self), fn() {
+      let sql = expand_macro_calls(self, sql) catch {
+        error => return Err(error)
+      }
+      match
+        parse_sql_with(
+          sql,
+          self.regex_match_operator_full,
+          default_order_descending=self.default_order_descending,
+          max_expression_depth=self.max_expression_depth,
+          enum_types=self.enums,
+          alias_types=self.alias_types,
+        ) {
+        Err(error) => Err(error)
+        Ok(statement) =>
+          match statement {
+            Select(stmt) =>
+              Ok(execute_select_reference(self, stmt)) catch {
+                error => Err(error)
+              }
+            _ =>
+              Err(
+                EngineError::NotSupported(
+                  feature="reference path for non-SELECT statement",
+                  detail="the reference path executes SELECT only",
+                ),
+              )
+          }
+      }
+    })
   })
 }
 

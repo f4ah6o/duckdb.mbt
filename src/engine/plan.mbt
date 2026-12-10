@@ -2823,6 +2823,45 @@ fn resolve_select_aliases(
 }
 
 ///|
+/// Whether an AST expression contains a volatile sequence call (`nextval` / `currval`).
+fn expr_has_sequence(expr : Expr) -> Bool {
+  match expr {
+    SequenceCall(..) => true
+    Call(name~, args~, named~) => {
+      let lower = name.to_lower()
+      if lower == "nextval" || lower == "currval" {
+        return true
+      }
+      args.iter().any(expr_has_sequence) ||
+      named.iter().any(fn(entry) { expr_has_sequence(entry.1) })
+    }
+    Unary(operand~, ..) => expr_has_sequence(operand)
+    Binary(left~, right~, ..) =>
+      expr_has_sequence(left) || expr_has_sequence(right)
+    Cast(expr~, ..)
+    | TryCast(expr~, ..)
+    | IsNull(expr~, ..)
+    | FieldAccess(expr~, ..)
+    | ExportState(expr~) => expr_has_sequence(expr)
+    IsDistinct(expr~, other~, ..) =>
+      expr_has_sequence(expr) || expr_has_sequence(other)
+    Case(conditions~, results~, else_~) =>
+      conditions.iter().any(expr_has_sequence) ||
+      results.iter().any(expr_has_sequence) ||
+      (match else_ {
+        Some(e) => expr_has_sequence(e)
+        None => false
+      })
+    ListLiteral(elements~) => elements.iter().any(expr_has_sequence)
+    StructLiteral(fields~) =>
+      fields.iter().any(fn(field) { expr_has_sequence(field.1) })
+    Lambda(body~, ..) => expr_has_sequence(body)
+    Unnest(operand~, ..) => expr_has_sequence(operand)
+    _ => false
+  }
+}
+
+///|
 /// Resolve select-list aliases referenced in WHERE when no FROM column has the same name.
 fn resolve_where_aliases(
   predicate : Expr,
@@ -2836,7 +2875,8 @@ fn resolve_where_aliases(
         if !has_visible_source_name(source_names, name) &&
           !contains_aggregate(expr) &&
           !contains_window(expr) &&
-          !contains_unnest(expr) {
+          !contains_unnest(expr) &&
+          !expr_has_sequence(expr) {
           aliases.push((name, expr))
         }
       _ => ()

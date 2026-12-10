@@ -307,6 +307,7 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
         spec.left_origins,
         right_rel,
         spec.right_origins,
+        prebound_cond=spec.bound_condition,
       )
       joined
     }
