@@ -672,3 +672,44 @@ test "percentile fractions: measured rejections" {
     content="true",
   )
 }
+
+///|
+/// `approx_quantile` builds its sketch from the FINITE values only, which is why a group of
+/// infinities answers NULL and a group of (inf),(2.0) answers 2 at every percentile -- while
+/// `min`/`max`/`avg` keep them. A temporal interpolation runs in DOUBLE, so a TIMESTAMP pair of
+/// infinities lands on the epoch.
+test "approx_quantile skips non-finite values and interpolates temporal values in double" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "SELECT approx_quantile(x,0.25), approx_quantile(x,0.5), approx_quantile(x,0.75) FROM (VALUES (1.0/0.0),(2.0)) t(x)",
+      ),
+    ),
+    content="2|2|2",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT approx_quantile(x,0.5), approx_quantile(x,0.25) FROM (VALUES ('nan'::DOUBLE),(2.0),(3.0)) t(x)",
+      ),
+    ),
+    content="2.5|2",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT approx_quantile(x,0.5) FROM (VALUES ('-infinity'::DOUBLE),(1.0/0.0)) t(x)",
+      ),
+    ),
+    content="NULL",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "SELECT approx_quantile(ts, 0.5) FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP)) t(ts)",
+      ),
+    ),
+    content="1970-01-01 00:00:00",
+  )
+}

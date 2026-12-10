@@ -1397,6 +1397,14 @@ test "sqllogictest: ingested files are classified" {
   // VARCHAR). approx_unique is the exact distinct count, the same rule approx_count_distinct
   // follows. pass 9467 -> 9469, unsupported 39 -> 37, judged 9506, skip 2085, mismatch 0.
 
+  // APPROX_QUANTILE ignores non-finite values, which is what DuckDB's sketch does: measured on
+  // 2.0.1, (inf),(2.0) answers 2 at every percentile, (-inf),(inf) answers NULL, and
+  // (nan),(2.0),(3.0) answers 2.5 at the median, while quantile_cont keeps them. A temporal
+  // interpolation runs in DOUBLE: a TIMESTAMP pair of infinities lands on the epoch. That removed
+  // SUMMARIZE's last divergence (a DOUBLE column holding inf now reads 2.0/2.0/2.0 for q25/q50/q75
+  // and the TIMESTAMP pair's q50 is the epoch), so summarize.mbt's KNOWN DIVERGENCE note is now a
+  // statement of the rule. pass 9469, unsupported 37, judged 9506, skip 2085, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {

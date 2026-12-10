@@ -463,7 +463,11 @@ fn eval_aggregate(
           for row in rows {
             if column.validity.is_valid(row) {
               let value = column.value_at(row)
-              if !value.is_null() {
+              // DuckDB's `approx_quantile` builds its sketch from the FINITE values only. Measured
+              // on 2.0.1: over (inf),(2.0) every percentile answers 2, over (-inf),(inf) it
+              // answers NULL, and over (nan),(2.0),(3.0) the median is 2.5 -- the non-finite
+              // values are excluded, while `quantile_cont` keeps them. See `scalar_is_finite`.
+              if !value.is_null() && scalar_is_finite(value) {
                 collected.push(value)
               }
             }
@@ -493,7 +497,11 @@ fn eval_aggregate(
           for row in rows {
             if column.validity.is_valid(row) {
               let value = column.value_at(row)
-              if !value.is_null() {
+              // DuckDB's `approx_quantile` builds its sketch from the FINITE values only. Measured
+              // on 2.0.1: over (inf),(2.0) every percentile answers 2, over (-inf),(inf) it
+              // answers NULL, and over (nan),(2.0),(3.0) the median is 2.5 -- the non-finite
+              // values are excluded, while `quantile_cont` keeps them. See `scalar_is_finite`.
+              if !value.is_null() && scalar_is_finite(value) {
                 collected.push(value)
               }
             }
@@ -1915,6 +1923,19 @@ fn arg_extreme_n_values(
     Scalar::Null
   } else {
     Scalar::List(out)
+  }
+}
+
+///|
+/// Whether the value is a FINITE FLOAT/DOUBLE (every other type has no infinity to exclude).
+fn scalar_is_finite(value : Scalar) -> Bool {
+  match value {
+    Float(x) => {
+      let d = Float::to_double(x)
+      !(d != d) && !d.is_inf()
+    }
+    Double(d) => !(d != d) && !d.is_inf()
+    _ => true
   }
 }
 
@@ -4037,9 +4058,20 @@ fn approx_quantile_rounded(
   let a = approx_quantile_domain_value(left)
   let b = approx_quantile_domain_value(right)
   match (a, b) {
-    (Some(a), Some(b)) =>
-      // Beyond 2^53 a Double cannot carry the integer exactly, so the rounding would be a guess.
-      if a.abs() > 9007199254740992.0 || b.abs() > 9007199254740992.0 {
+    (Some(a), Some(b)) => {
+      // A temporal interpolation runs in DOUBLE, which is what DuckDB does: measured on 2.0.1,
+      // `approx_quantile` at 0.5 over ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP) answers
+      // the epoch, i.e. the overflow-free midpoint of the two Int64 payloads. An EXACT integer or
+      // DECIMAL interpolation past 2^53 has no measured rule (a Double cannot carry the
+      // neighbours), so that one is refused rather than rounded from an inexact neighbour.
+      let temporal = match left {
+        Date(_) => true
+        Timestamp(_) => true
+        Temporal(..) => true
+        _ => false
+      }
+      if !temporal &&
+        (a.abs() > 9007199254740992.0 || b.abs() > 9007199254740992.0) {
         None
       } else {
         let rounded = round_half_to_even(a + fraction * (b - a))
@@ -4063,6 +4095,7 @@ fn approx_quantile_rounded(
           _ => None
         }
       }
+    }
     _ => None
   }
 }

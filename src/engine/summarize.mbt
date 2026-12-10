@@ -169,11 +169,10 @@ fn summarize_column(
 /// statistics are computed from its values; `SUMMARIZE <table>` parses as
 /// `SUMMARIZE (SELECT * FROM <table>)`, so there is one implementation for both spellings.
 ///
-/// KNOWN DIVERGENCE, measured: over a DOUBLE column holding `inf` and `2.0`, DuckDB's q25/q50/q75
-/// are 2.0/2.0/2.0 while this engine's `approx_quantile` interpolates the infinity and answers
-/// 2.0/inf/inf. The corpus's step that covers that table is `statement ok` (the values are
-/// unobserved), and the finite-data rule is the measured `approx_quantile` one; the infinity
-/// case would need DuckDB's sketch to be reproduced, which this engine refuses to guess at.
+/// A column holding infinities keeps them out of the quantiles, because `approx_quantile` builds
+/// its sketch from the FINITE values only (measured: over `inf` and `2.0` DuckDB's q25/q50/q75 are
+/// 2.0/2.0/2.0, and a TIMESTAMP pair of infinities gives the epoch at 0.5); `min`/`max`/`avg` do
+/// keep them, which is why that row reads `max = inf` beside `q50 = 2.0`.
 fn summarize_relation(input : Relation) -> Relation raise EngineError {
   let names = summarize_names()
   let types = summarize_types()
