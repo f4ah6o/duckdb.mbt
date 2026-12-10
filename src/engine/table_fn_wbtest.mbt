@@ -607,6 +607,20 @@ test "table functions with no exact row set are refused by name" {
     table_fn_case(db, "SELECT * FROM test_vector_types(NULL::INT)"),
     content="NOT SUPPORTED table function in FROM: test_vector_types()",
   )
+  // The rows of test_vector_types are DuckDB's internal vector-layout data, not a defined
+  // table: measured on 2.0.1, two BIGNUM arguments produce ELEVEN fixed rows (the type's
+  // minimum, its maximum, NULL, and the constant/dictionary/sequence encodings), which is an
+  // artifact of its execution engine. pragma_storage_info() and read_json() are likewise
+  // refused: the first reports storage segments this engine has no layout for, the second
+  // needs a JSON reader. Both stay refused BY NAME rather than answered with a plausible row.
+  inspect(
+    table_fn_case(db, "SELECT * FROM pragma_storage_info('t')"),
+    content="NOT SUPPORTED table function in FROM: pragma_storage_info()",
+  )
+  inspect(
+    table_fn_case(db, "SELECT * FROM read_json('x.json')"),
+    content="NOT SUPPORTED table function in FROM: read_json()",
+  )
   // duckdb_sequences() and duckdb_columns() are implemented (the measured shapes are in their
   // code comments); these rows pin the parts the corpus reads.
   ignore(run(db, "create sequence seq start 5"))

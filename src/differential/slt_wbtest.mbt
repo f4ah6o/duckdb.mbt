@@ -1405,6 +1405,17 @@ test "sqllogictest: ingested files are classified" {
   // and the TIMESTAMP pair's q50 is the epoch), so summarize.mbt's KNOWN DIVERGENCE note is now a
   // statement of the rule. pass 9469, unsupported 37, judged 9506, skip 2085, mismatch 0.
 
+  // BACKLOG RE-VERIFICATION (no count change). Every remaining root cause was re-checked against
+  // the oracle this round: test_vector_types(CAST(NULL AS BIGNUM), ...) returns ELEVEN fixed rows
+  // (the type's min, its max, NULL and the constant/dictionary/sequence vector encodings) -- an
+  // artifact of DuckDB's execution engine, now stated in the refusal's test; the json_extract step
+  // needs a JSON value type (its expected output has '{'f': []}' inside a STRUCT); arg_max_n's tie
+  // order is not derivable (its 'ORDER BY arg' does not appear in the result, which is input order
+  // for one step and a top-N of DISTINCT values for another); EXPLAIN compares plan text (verified
+  // in an earlier round); COPY/ATTACH/read_json are file I/O; uuid/random/USING SAMPLE/sampled
+  // histograms are pinned PRNG output; pragma_storage_info reports storage segments this engine has
+  // no layout for. pass 9469, unsupported 37, judged 9506, skip 2085, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {
