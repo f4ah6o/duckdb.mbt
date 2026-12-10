@@ -5,7 +5,7 @@
 /// "not a type" from "a type this engine does not implement yet". DATE and TIMESTAMP
 /// are recognised so the parser can report them as explicitly unsupported instead of
 /// emitting a confusing syntax error.
-pub fn logical_type_from_keyword(word : String) -> LogicalType? {
+fn logical_type_from_keyword(word : String) -> LogicalType? {
   match word.to_lower() {
     "boolean" | "bool" => Some(Boolean)
     "tinyint" | "int1" => Some(TinyInt)
@@ -64,7 +64,7 @@ pub fn logical_type_from_keyword(word : String) -> LogicalType? {
 ///
 /// Kept as a separate predicate so the parser can emit `NotSupported` with a precise
 /// feature name, and so the support manifest has a single place to consult.
-pub fn logical_type_is_supported(t : LogicalType) -> Bool {
+fn logical_type_is_supported(t : LogicalType) -> Bool {
   // Every recognised logical type is now executable: the temporal family's casts landed with
   // this increment, so there is no parsed-but-unimplemented type left. The predicate is kept as
   // the single gate the parser and CREATE TABLE consult, and it stays separate from
@@ -178,7 +178,7 @@ fn decimal_magnitude_at_most(digits : String, limit : String) -> Bool {
 /// Returns `None` when the value is outside HUGEINT's range. That is a refusal, not a wrap:
 /// DuckDB 2.0.1 would type a wider literal as UHUGEINT or BIGNUM, which this engine does not
 /// implement, and silently wrapping it would turn a missing feature into a wrong answer.
-pub fn parse_hugeint_literal(text : String, negative : Bool) -> Scalar? {
+fn parse_hugeint_literal(text : String, negative : Bool) -> Scalar? {
   let limit = if negative {
     hugeint_min_magnitude
   } else {
@@ -201,7 +201,7 @@ pub fn parse_hugeint_literal(text : String, negative : Bool) -> Scalar? {
 /// BIGINT. A literal with a decimal point or an exponent is typed DOUBLE here; DuckDB
 /// would use DECIMAL for a plain decimal literal, so this is a documented P1 deviation
 /// that the differential corpus records rather than hides.
-pub fn parse_numeric_literal(
+fn parse_numeric_literal(
   text : String,
 ) -> Result[(Scalar, LogicalType), EngineError] {
   if text.contains("e") || text.contains("E") {

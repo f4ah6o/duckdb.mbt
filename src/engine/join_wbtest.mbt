@@ -253,3 +253,237 @@ test "join: USING over two named tables" {
   inspect(join_agrees(db, "SELECT h FROM a JOIN b USING (h)"), content="1")
   inspect(join_agrees(db, "SELECT a.h FROM a JOIN b USING (h)"), content="1")
 }
+
+///|
+test "join: hash join handles large equi-joins without materialising the Cartesian product" {
+  let db = Database::new()
+  // 5000 x 5000 = 25,000,000 pairs, well above cross_join_row_count's bound.
+  inspect(
+    join_agrees(
+      db, "SELECT count(*) FROM range(5000) a(i) JOIN range(5000) b(i) ON a.i = b.i",
+    ),
+    content="5000",
+  )
+  inspect(
+    join_agrees(
+      db, "SELECT count(*) FROM range(5000) a(i) JOIN range(5000) b(i) USING (i)",
+    ),
+    content="5000",
+  )
+  inspect(
+    join_agrees(
+      db, "SELECT count(*) FROM range(5000) a(i) LEFT JOIN range(3000) b(i) ON a.i = b.i",
+    ),
+    content="5000",
+  )
+  inspect(
+    join_agrees(
+      db, "SELECT count(*) FROM range(3000) a(i) RIGHT JOIN range(5000) b(i) ON a.i = b.i",
+    ),
+    content="5000",
+  )
+  inspect(
+    join_agrees(
+      db, "SELECT count(*) FROM range(4000) a(i) FULL OUTER JOIN range(2000, 6000) b(i) ON a.i = b.i",
+    ),
+    content="6000",
+  )
+}
+
+///|
+test "join: hash join handles reversed keys, multi-column keys, and residual predicates" {
+  let db = Database::new()
+  ignore(db.execute("CREATE TABLE a(k1 INTEGER, k2 VARCHAR, v INTEGER)"))
+  ignore(db.execute("CREATE TABLE b(k1 BIGINT, k2 VARCHAR, w INTEGER)"))
+  ignore(
+    db.execute(
+      "INSERT INTO a VALUES (1,'x',10),(1,'x',20),(2,'y',30),(NULL,'x',40)",
+    ),
+  )
+  ignore(
+    db.execute(
+      "INSERT INTO b VALUES (1,'x',15),(1,'z',5),(2,'y',25),(NULL,'x',1)",
+    ),
+  )
+  // Reversed operand order, cross-width INTEGER=BIGINT, multi-column key, and residual `a.v < b.w`.
+  inspect(
+    join_agrees(
+      db, "SELECT a.k1, a.k2, a.v, b.w FROM a JOIN b ON b.k1 = a.k1 AND a.k2 = b.k2 AND a.v < b.w ORDER BY ALL",
+    ),
+    content="1|x|10|15",
+  )
+  // LEFT JOIN with residual predicate keeps unmatched left rows (including where equi-key matched
+  // but the residual predicate rejected the pair).
+  inspect(
+    join_agrees(
+      db, "SELECT a.k1, a.v, b.w FROM a LEFT JOIN b ON b.k1 = a.k1 AND a.k2 = b.k2 AND a.v < b.w ORDER BY a.v",
+    ),
+    content="1|10|15 ; 1|20|NULL ; 2|30|NULL ; NULL|40|NULL",
+  )
+}
+
+///|
+test "join: hash join canonicalises -0.0 and validates empty-table binder errors" {
+  let db = Database::new()
+  ignore(db.execute("CREATE TABLE fl(x DOUBLE)"))
+  ignore(db.execute("CREATE TABLE fr(x DOUBLE)"))
+  ignore(db.execute("INSERT INTO fl VALUES (-0.0), (1.5)"))
+  ignore(db.execute("INSERT INTO fr VALUES (0.0), (2.5)"))
+  inspect(
+    join_agrees(db, "SELECT count(*) FROM fl JOIN fr ON fl.x = fr.x"),
+    content="1",
+  )
+  ignore(db.execute("CREATE TABLE empty_l(id INTEGER)"))
+  ignore(db.execute("CREATE TABLE empty_r(id INTEGER)"))
+  match
+    db.execute(
+      "SELECT * FROM empty_l JOIN empty_r ON empty_l.nope = empty_r.id",
+    ) {
+    Err(Binder(_)) => ()
+    _ => fail("expected Binder error on empty join")
+  }
+}
+
+///|
+test "join: planner emits PJoin lowered to PhysicalHashJoin vs PhysicalNestedLoopJoin" {
+  let db = Database::new()
+  let _ = db.execute("CREATE TABLE a(id INTEGER, v VARCHAR)")
+  let _ = db.execute("CREATE TABLE b(id INTEGER, w VARCHAR)")
+  let _ = db.execute("CREATE TABLE c(id INTEGER, z INTEGER)")
+  let _ = db.execute("INSERT INTO a VALUES (1, 'x'), (2, 'y')")
+  let _ = db.execute("INSERT INTO b VALUES (1, 'p'), (3, 'q')")
+  let _ = db.execute("INSERT INTO c VALUES (1, 10)")
+
+  let plan_of = fn(sql : String) -> (String, String) raise EngineError {
+    match parse_sql(sql) {
+      Ok(Select(stmt)) => {
+        let logical = plan_select(db, stmt)
+        let physical = compile_physical(logical)
+        (logical.describe(), physical.describe())
+      }
+      _ => raise EngineError::Internal(message="expected SELECT")
+    }
+  }
+
+  // Equi-join ON -> PJoin -> PhysicalHashJoin
+  let (l_eq, p_eq) = plan_of("SELECT a.id, b.w FROM a JOIN b ON a.id = b.id")
+  assert_true(l_eq.contains("Join(INNER, "))
+  assert_true(p_eq.contains("HashJoin(INNER, "))
+
+  // LEFT JOIN USING -> PhysicalHashJoin(LEFT)
+  let (_, p_using) = plan_of("SELECT id, v, w FROM a LEFT JOIN b USING (id)")
+  assert_true(p_using.contains("HashJoin(LEFT, "))
+
+  // NATURAL JOIN -> PhysicalHashJoin(INNER)
+  let (_, p_nat) = plan_of("SELECT * FROM a NATURAL JOIN b")
+  assert_true(p_nat.contains("HashJoin(INNER, "))
+
+  // CROSS JOIN -> PhysicalNestedLoopJoin(CROSS)
+  let (_, p_cross) = plan_of("SELECT a.id, b.id FROM a CROSS JOIN b")
+  assert_true(p_cross.contains("NestedLoopJoin(CROSS, "))
+
+  // Non-equi theta join -> PhysicalNestedLoopJoin(INNER)
+  let (_, p_theta) = plan_of("SELECT a.id, b.id FROM a JOIN b ON a.id < b.id")
+  assert_true(p_theta.contains("NestedLoopJoin(INNER, "))
+
+  // Chained 3-way join -> nested HashJoin(LEFT, HashJoin(INNER, ...), ...)
+  let (_, p_chain) = plan_of(
+    "SELECT a.id, b.w, c.z FROM a JOIN b ON a.id = b.id LEFT JOIN c ON a.id = c.id",
+  )
+  assert_true(p_chain.contains("HashJoin(LEFT, HashJoin(INNER, "))
+
+  // LIMIT 0 over join returns 0 rows with the exact joined schema via execute_physical_empty.
+  let lim0 = run(db, "SELECT a.id, b.w FROM a JOIN b ON a.id = b.id LIMIT 0")
+  inspect(lim0.names.join(","), content="id,w")
+  inspect(text_of(lim0), content="")
+}
+
+///|
+test "join: optimize_physical pushes side-local filters below joins safely" {
+  let db = Database::new()
+  let _ = db.execute("CREATE TABLE a(id INTEGER, x INTEGER, s VARCHAR)")
+  let _ = db.execute("CREATE TABLE b(id INTEGER, y INTEGER, s VARCHAR)")
+  let _ = db.execute("CREATE TABLE c(id INTEGER, z INTEGER)")
+  let _ = db.execute(
+    "INSERT INTO a VALUES (1, 10, '1'), (2, 20, '2'), (3, 30, 'bad')",
+  )
+  let _ = db.execute(
+    "INSERT INTO b VALUES (1, 100, '10'), (2, 200, 'bad'), (4, 400, '40')",
+  )
+  let _ = db.execute("INSERT INTO c VALUES (1, 7), (2, 8)")
+
+  let opt_desc = fn(sql : String) -> String raise EngineError {
+    match parse_sql(sql) {
+      Ok(Select(stmt)) => {
+        let phys = compile_physical(plan_select(db, stmt))
+        optimize_physical(phys).describe()
+      }
+      _ => raise EngineError::Internal(message="expected SELECT")
+    }
+  }
+
+  // INNER JOIN: both left and right predicates push below HashJoin; outer Filter vanishes.
+  let d_inner = opt_desc(
+    "SELECT a.id, b.y FROM a JOIN b ON a.id = b.id WHERE a.x >= 10 AND b.y = 100",
+  )
+  assert_true(d_inner.contains("HashJoin(INNER, Filter(Scan("))
+  assert_true(d_inner.contains("), Filter(Scan("))
+  assert_false(d_inner.contains("Filter(HashJoin("))
+
+  // LEFT JOIN: left predicate pushes below HashJoin; right predicate stays above.
+  let d_left = opt_desc(
+    "SELECT a.id, b.y FROM a LEFT JOIN b ON a.id = b.id WHERE a.x >= 10 AND b.y IS NULL",
+  )
+  assert_true(d_left.contains("Filter(HashJoin(LEFT, Filter(Scan("))
+  inspect(
+    join_agrees(
+      db, "SELECT a.id, b.y FROM a LEFT JOIN b ON a.id = b.id WHERE a.x >= 10 AND b.y IS NULL",
+    ),
+    content="3|NULL",
+  )
+
+  // RIGHT JOIN: right predicate pushes below HashJoin; left predicate stays above.
+  let d_right = opt_desc(
+    "SELECT a.id, b.id FROM a RIGHT JOIN b ON a.id = b.id WHERE b.y >= 100 AND a.id IS NULL",
+  )
+  assert_true(d_right.contains("Filter(HashJoin(RIGHT, Scan("))
+  assert_true(d_right.contains(", Filter(Scan("))
+  inspect(
+    join_agrees(
+      db, "SELECT a.id, b.id FROM a RIGHT JOIN b ON a.id = b.id WHERE b.y >= 100 AND a.id IS NULL",
+    ),
+    content="NULL|4",
+  )
+
+  // FULL JOIN: neither side is pushed.
+  let d_full = opt_desc(
+    "SELECT a.id, b.id FROM a FULL JOIN b ON a.id = b.id WHERE a.id = 1 OR b.id = 4",
+  )
+  assert_true(d_full.contains("Filter(HashJoin(FULL, Scan("))
+
+  // Chained 3-way INNER JOIN: predicates cascade down to all 3 scans.
+  let d_chain = opt_desc(
+    "SELECT a.id, b.y, c.z FROM a JOIN b ON a.id = b.id JOIN c ON b.id = c.id WHERE a.x = 10 AND b.y = 100 AND c.z = 7",
+  )
+  assert_true(d_chain.contains("HashJoin(INNER, HashJoin(INNER, Filter(Scan("))
+  assert_false(d_chain.contains("Filter(HashJoin("))
+  inspect(
+    join_agrees(
+      db, "SELECT a.id, b.y, c.z FROM a JOIN b ON a.id = b.id JOIN c ON b.id = c.id WHERE a.x = 10 AND b.y = 100 AND c.z = 7",
+    ),
+    content="1|100|7",
+  )
+
+  // Error-safety: a potentially throwing CAST(b.s AS INTEGER) is NOT pushed below the join
+  // (b has row id=2 with s='bad', which is eliminated by a.x = 10 before the cast runs).
+  let d_cast = opt_desc(
+    "SELECT a.id FROM a JOIN b ON a.id = b.id WHERE a.x = 10 AND CAST(b.s AS INTEGER) = 10",
+  )
+  assert_true(d_cast.contains("Filter(HashJoin(INNER, Filter(Scan("))
+  inspect(
+    join_agrees(
+      db, "SELECT a.id FROM a JOIN b ON a.id = b.id WHERE a.x = 10 AND CAST(b.s AS INTEGER) = 10",
+    ),
+    content="1",
+  )
+}

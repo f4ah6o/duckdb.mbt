@@ -1,6 +1,6 @@
 ///|
 /// What a binder resolves names against: the input schema.
-pub(all) struct Schema {
+priv struct Schema {
   names : Array[String]
   types : Array[LogicalType]
   /// Per-column FROM-item qualifier: the alias a source was given, or its table name when it was
@@ -15,7 +15,7 @@ pub(all) struct Schema {
 ///|
 /// Which higher-order list function a `BHigherOrderList` node executes.
 #derive(Eq)
-pub(all) enum HigherOrderKind {
+priv enum HigherOrderKind {
   /// `list_transform(list, lambda)`: one output value per input element.
   Transform
   /// `list_filter(list, lambda)`: the elements whose predicate result is TRUE. A NULL or FALSE
@@ -35,7 +35,7 @@ pub(all) enum HigherOrderKind {
 /// so an unknown column surfaced only once rows were already being read, and the same name was
 /// looked up again for every batch. Binding once turns both into a single pass that happens
 /// before execution and can fail before any row is touched.
-pub(all) enum BoundExpr {
+priv enum BoundExpr {
   /// A resolved column reference: index into the input relation, and its type.
   BColumn(Int32, LogicalType)
   /// A literal with its type already decided.
@@ -140,7 +140,7 @@ pub(all) enum BoundExpr {
 
 ///|
 /// The type a bound expression produces.
-pub fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
+fn BoundExpr::bound_type(self : BoundExpr) -> LogicalType {
   match self {
     BColumn(_, type_) => type_
     BLiteral(_, type_) => type_
@@ -507,7 +507,7 @@ fn bind_higher_order_list(
 }
 
 ///|
-pub fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
+fn bind_expr(schema : Schema, expr : Expr) -> BoundExpr raise EngineError {
   bind_expr_rewritable(schema, expr, true)
 }
 
@@ -628,6 +628,19 @@ fn bind_expr_rewritable(
         // integer rule applies -- including its conversion errors, which -(('a')::VARIANT)
         // raises exactly like DuckDB.
         BigInt
+      } else if op == Plus {
+        if inner_type.is_numeric() ||
+          inner_type == Bignum ||
+          inner_type == Interval ||
+          inner_type == Null {
+          inner_type
+        } else {
+          raise EngineError::Binder(
+            message="No function matches the given name and argument types '+(" +
+              inner_type.sql_name() +
+              ")'",
+          )
+        }
       } else {
         inner_type
       }
@@ -721,7 +734,19 @@ fn bind_expr_rewritable(
       BIsDistinct(l, r, negated)
     }
     Case(conditions~, results~, else_~) => {
-      let bound_conditions = conditions.map(c => bind_expr(schema, c))
+      let bound_conditions = conditions.map(fn(c) raise EngineError {
+        let bound_cond = bind_expr(schema, c)
+        let cond_ty = bound_cond.bound_type()
+        if cond_ty == Boolean || cond_ty == Null {
+          bound_cond
+        } else if can_coerce_to_boolean(cond_ty) {
+          BCast(bound_cond, Boolean)
+        } else {
+          raise EngineError::Binder(
+            message="CASE condition must be BOOLEAN, got " + cond_ty.sql_name(),
+          )
+        }
+      })
       let bound_results = results.map(r => bind_expr(schema, r))
       let bound_else = match else_ {
         Some(value) => Some(bind_expr(schema, value))
@@ -2752,7 +2777,57 @@ fn bind_aggregate_order_by(
 /// No name resolution and no type inference happens here: both already ran, once. The remaining
 /// per-row cost is the conversion this engine still pays for unary, cast and IS NULL, which are
 /// not on the typed fast path.
-pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError {
+
+///|
+/// Evaluate `COALESCE(a, b, ...)` with per-row short-circuiting so trailing arguments are
+/// evaluated only for rows where every earlier argument produced SQL NULL.
+fn eval_coalesce_short_circuit(
+  rel : Relation,
+  args : Array[BoundExpr],
+  result_type : LogicalType,
+) -> Column raise EngineError {
+  let rows = rel.row_count
+  let out : Array[Scalar] = Array::make(rows, Scalar::Null)
+  if rows == 0 || args.length() == 0 {
+    return column_from_scalars(result_type, out)
+  }
+  let mut pending : Array[Int32] = Array::makei(rows, fn(i) { i })
+  for arg in args {
+    if pending.length() == 0 {
+      break
+    }
+    let sub : Relation = if pending.length() == rows {
+      rel
+    } else {
+      let cols : Array[Column] = rel.columns.map(fn(col) { col.gather(pending) })
+      {
+        names: rel.names,
+        types: rel.types,
+        columns: cols,
+        row_count: pending.length(),
+      }
+    }
+    let col = eval_bound(sub, arg)
+    let next_pending : Array[Int32] = []
+    for idx = 0; idx < pending.length(); idx = idx + 1 {
+      if (idx & 2047) == 0 {
+        check_active_cancel()
+      }
+      let orig_row = pending[idx]
+      let value = col.value_at(idx)
+      if value.is_null() {
+        next_pending.push(orig_row)
+      } else {
+        out[orig_row.to_int()] = value
+      }
+    }
+    pending = next_pending
+  }
+  column_from_scalars(result_type, out)
+}
+
+///|
+fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError {
   if rel.row_count >= cancel_check_interval {
     check_active_cancel()
   }
@@ -2949,6 +3024,9 @@ pub fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError 
       column_from_scalars(type_, out)
     }
     BCall(name, args, type_) => {
+      if name.to_lower() == "coalesce" {
+        return eval_coalesce_short_circuit(rel, args, type_)
+      }
       let columns = args.map(a => eval_bound(rel, a))
       // The argument types travel with the values because a few functions need the SOURCE type:
       // bit_count counts ones at the source width, and a boxed Int64 does not carry its width.
@@ -3307,6 +3385,11 @@ fn coerce_pair(
 ) -> (BoundExpr, BoundExpr) {
   let lt = l.bound_type()
   let rt = r.bound_type()
+  if op == And || op == Or {
+    let cl = if lt == Boolean || lt == Null { l } else { BCast(l, Boolean) }
+    let cr = if rt == Boolean || rt == Null { r } else { BCast(r, Boolean) }
+    return (cl, cr)
+  }
   if lt == rt || lt == Null || rt == Null {
     return (l, r)
   }
@@ -3346,11 +3429,17 @@ fn coerce_pair(
       // The same rule for BIT: DuckDB casts the VARCHAR side (validating its digits).
       (Bit, Varchar) => return (l, BCast(r, Bit))
       (Varchar, Bit) => return (BCast(l, Bit), r)
+      (Date, Varchar) => return (l, BCast(r, Date))
+      (Varchar, Date) => return (BCast(l, Date), r)
+      (Timestamp, Varchar) => return (l, BCast(r, Timestamp))
+      (Varchar, Timestamp) => return (BCast(l, Timestamp), r)
       // An ENUM compared with a VARCHAR is compared as TEXT: DuckDB casts the ENUM to VARCHAR
       // (measured on 2.0.1: 'ok'::ENUM('sad','ok') < 'sad' is true, which the label-index order
       // would answer false). The cast renders the label.
       (Enum(_), Varchar) => return (BCast(l, Varchar), r)
       (Varchar, Enum(_)) => return (l, BCast(r, Varchar))
+      (other, Varchar) if other.is_numeric() => return (l, BCast(r, other))
+      (Varchar, other) if other.is_numeric() => return (BCast(l, other), r)
       // BIGNUM's floating partners, and the direction is MEASURED: a FLOAT is cast UP to BIGNUM
       // (2::BIGNUM = 1.5::FLOAT is true, which the DOUBLE direction would answer false, and a
       // BIGNUM beyond DOUBLE's range compares against a FLOAT with no error), while a DOUBLE
@@ -3420,7 +3509,14 @@ fn coerce_pair(
     return (l, r)
   }
   let common = match op {
-    Divide => (Double : LogicalType)
+    Divide =>
+      if integer_division_enabled() && lt.is_integer() && rt.is_integer() {
+        promote_numeric(lt, rt)
+      } else if lt == Float && rt == Float {
+        Float
+      } else {
+        (Double : LogicalType)
+      }
     _ => promote_numeric(lt, rt)
   }
   let left = if lt == common { l } else { BCast(l, common) }

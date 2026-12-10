@@ -686,7 +686,7 @@ pub fn Scalar::decimal_of_text(unscaled : String, scale : Int32) -> Scalar {
 /// trims an unquoted element, and a bare NULL element is SQL NULL, so without them a list could
 /// not be written back as text and read again. Measured: [' a', 'a ', a, ' ', ''] and
 /// [' null', 'null ', 'NULL', 'Null', 'null'].
-pub fn nested_string_text(value : String) -> String {
+fn nested_string_text(value : String) -> String {
   let mut quote = value.length() == 0
   if !quote {
     let chars : Array[Char] = []
@@ -742,10 +742,7 @@ pub fn nested_string_text(value : String) -> String {
 /// value that silently renames itself to agree. A row shorter than the type answers NULL for
 /// the missing field: the constructors prevent that, and answering NULL keeps the renderer total
 /// without inventing a value.
-pub fn struct_row(
-  fields : Array[StructField],
-  values : Array[Scalar],
-) -> Scalar {
+fn struct_row(fields : Array[StructField], values : Array[Scalar]) -> Scalar {
   Scalar::Struct(
     Array::makei(fields.length(), fn(i) {
       (

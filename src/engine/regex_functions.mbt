@@ -1191,7 +1191,7 @@ fn re_star_match(
 /// 2.0.1, `* SIMILAR TO 'col\d' AS 'c\1'` names the column `c` (no group 1 in the
 /// pattern, so the substitution is empty). A name that does not match at all answers None; the
 /// caller only asks for columns the same filter already selected.
-pub fn re_star_alias_captures(
+fn re_star_alias_captures(
   name : String,
   pattern : String,
 ) -> Array[String]? raise EngineError {

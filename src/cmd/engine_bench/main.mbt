@@ -10,9 +10,8 @@
 /// -- no JSON, no file writing -- is deliberate: it must run identically on js, wasm-gc, wasm,
 /// and native, none of which share a filesystem.
 ///
-/// The sort series is intentionally small. ORDER BY is currently an insertion sort, so it is
-/// O(n^2); the point of the 500/1000/2000/4000 ladder is to show that curve, not to survive a
-/// large n.
+/// The sort ladder measures ORDER BY (stable merge sort) across both sorted and reversed inputs,
+/// and the join ladder measures Hash Join scaling across INNER, LEFT, and USING equi-joins.
 
 ///|
 /// Build a table of `rows` rows with two integer columns.
@@ -117,9 +116,56 @@ fn main {
   for rows in sort_scales {
     let db = @engine.Database::new()
     load_rows(db, rows)
-    // Ascending input is insertion sort's *best* case (already ordered), so it would hide the
-    // very curve this ladder exists to show. The descending variant is its worst case.
+    // Measure both already-ordered and reversed inputs to verify O(n log n) merge-sort scaling.
     measure(db, "order_by_sorted_input", rows, "select a from t order by a")
     measure(db, "order_by_reversed", rows, "select a from t order by a desc")
   }
+  let join_scales : Array[Int32] = [1000, 5000, 20000]
+  for rows in join_scales {
+    let db = @engine.Database::new()
+    let n = rows.to_string()
+    let half = (rows / 2).to_string()
+    measure(
+      db,
+      "hash_join_inner",
+      rows,
+      "select count(*) from range(" +
+      n +
+      ") a(i) join range(" +
+      n +
+      ") b(i) on a.i = b.i",
+    )
+    measure(
+      db,
+      "hash_join_left",
+      rows,
+      "select count(*) from range(" +
+      n +
+      ") a(i) left join range(" +
+      half +
+      ") b(i) on a.i = b.i",
+    )
+    measure(
+      db,
+      "hash_join_using",
+      rows,
+      "select count(*) from range(" +
+      n +
+      ") a(i) join range(" +
+      n +
+      ") b(i) using (i)",
+    )
+  }
+  let pushdown_sql = "select count(*) from range(20000) a(i) join range(20000) b(i) on a.i = b.i where a.i < 200 and b.i < 200"
+  let db_opt = @engine.Database::new()
+  let db_noopt = @engine.Database::new().with_optimizer(false)
+  measure(db_opt, "hash_join_filter_pushdown", 20000, pushdown_sql)
+  measure(db_noopt, "hash_join_no_pushdown", 20000, pushdown_sql)
+  let topn_db_opt = @engine.Database::new()
+  let topn_db_noopt = @engine.Database::new().with_optimizer(false)
+  load_rows(topn_db_opt, 100000)
+  load_rows(topn_db_noopt, 100000)
+  let topn_sql = "select a, b from t order by b desc, a desc limit 10"
+  measure(topn_db_opt, "topn_limit_10", 100000, topn_sql)
+  measure(topn_db_noopt, "topn_no_opt_limit_10", 100000, topn_sql)
 }

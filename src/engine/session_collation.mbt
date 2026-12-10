@@ -17,27 +17,18 @@
 ///   cell never holds two sessions' values at once;
 /// * `Database::new` and `RESET` restore the binary default, so a session that never sets a
 ///   value compares exactly as it did before this setting existed.
-priv struct SessionCollation {
-  /// The normalised collation name, or "" for DuckDB's binary default.
-  mut default_collation : String
-}
 
 ///|
-/// The defaults are DuckDB 2.0.1's: a session that never sets the value compares binary.
-let session_collation : Ref[SessionCollation] = {
-  val: { default_collation: "", },
-}
-
-///|
-/// Install the owning database's default collation for the statement that is about to run.
+/// Install the owning database's default collation into the active execution context.
 fn install_session_collation(db : Database) -> Unit {
-  session_collation.val.default_collation = db.default_collation
+  let cur = active_exec_context.val
+  active_exec_context.val = { ..cur, default_collation: db.default_collation, }
 }
 
 ///|
 /// The session's default collation name, or `None` when it compares binary.
 fn session_default_collation() -> String? {
-  let name = session_collation.val.default_collation
+  let name = active_exec_context.val.default_collation
   if name == "" {
     None
   } else {

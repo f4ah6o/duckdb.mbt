@@ -1,7 +1,7 @@
 ///|
 /// Unary operators.
-#derive(Eq, Debug)
-pub(all) enum UnaryOp {
+#derive(Eq)
+priv enum UnaryOp {
   /// Numeric negation.
   Negate
   /// Unary plus: a no-op that keeps the operand's type.
@@ -15,8 +15,8 @@ pub(all) enum UnaryOp {
 
 ///|
 /// Binary operators.
-#derive(Eq, Debug)
-pub(all) enum BinaryOp {
+#derive(Eq)
+priv enum BinaryOp {
   /// `+`
   Add
   /// `-`
@@ -67,8 +67,8 @@ pub(all) enum BinaryOp {
 
 ///|
 /// Aggregate functions implemented so far.
-#derive(Eq, Debug)
-pub(all) enum AggFunc {
+#derive(Eq)
+priv enum AggFunc {
   /// `COUNT(*)` or `COUNT(expr)`.
   Count
   /// `SUM(expr)`.
@@ -314,8 +314,8 @@ pub(all) enum AggFunc {
 /// over an arbitrary frame (`count`, `sum`, `min`, `max`, `avg`). Every other function
 /// DuckDB accepts after `OVER` is refused by name at parse time, because a window function that
 /// silently computes over the wrong frame is worse than one that says no.
-#derive(Eq, Debug)
-pub(all) enum WindowFunc {
+#derive(Eq)
+priv enum WindowFunc {
   /// `row_number()`: the 1-based position of the row within its PARTITION, in the window's
   /// ordering. DuckDB returns BIGINT, and the frame clause is ignored by definition: a rank
   /// cannot depend on which neighbours a frame would have included.
@@ -368,8 +368,8 @@ pub(all) enum WindowFunc {
 ///
 /// The mode is DATA rather than a parse-time decision so a refusal can name exactly what is
 /// missing, and so implementing RANGE later cannot accidentally change what ROWS means.
-#derive(Eq, Debug)
-pub(all) enum WindowFrameMode {
+#derive(Eq)
+priv enum WindowFrameMode {
   /// `ROWS`: the bounds count ROWS before and after the current row. Implemented.
   Rows
   /// `RANGE`: the bounds are VALUES of the window's ORDER BY expression, so rows that tie with
@@ -385,8 +385,8 @@ pub(all) enum WindowFrameMode {
 
 ///|
 /// One bound of a window frame.
-#derive(Eq, Debug)
-pub(all) enum FrameBound {
+#derive(Eq)
+priv enum FrameBound {
   /// `UNBOUNDED PRECEDING`.
   UnboundedPreceding
   /// `<n> PRECEDING`.
@@ -401,8 +401,7 @@ pub(all) enum FrameBound {
 
 ///|
 /// Which rows a frame leaves out of the bounds it computed.
-#derive(Eq, Debug)
-pub(all) enum WindowExclusion {
+priv enum WindowExclusion {
   /// `EXCLUDE NO OTHERS`, and the default when no EXCLUDE clause is written: nothing is
   /// removed.
   NoOthers
@@ -424,8 +423,7 @@ pub(all) enum WindowExclusion {
 /// (mode, start, end) into a position range and then applies the exclusion. A frame mode this
 /// engine does not implement is refused by name before execution rather than approximated
 /// with another mode's arithmetic.
-#derive(Eq, Debug)
-pub(all) struct WindowFrame {
+priv struct WindowFrame {
   mode : WindowFrameMode
   start : FrameBound
   end : FrameBound
@@ -441,8 +439,7 @@ pub(all) struct WindowFrame {
 /// then is what lets one pass over the select list fill every call in, and the name is kept
 /// verbatim (with the offset it was written at) so an unknown name is the parser error DuckDB
 /// reports at the place the writer wrote it.
-#derive(Eq, Debug)
-pub(all) struct WindowRef {
+priv struct WindowRef {
   /// The name as written. Lookup folds case: `OVER W` may name `w`, as in DuckDB.
   name : String
   /// Byte offset of the name's token in the submitted SQL, for the error position.
@@ -461,7 +458,7 @@ pub(all) struct WindowRef {
 
 ///|
 /// A parsed expression, before types are known.
-pub(all) enum Expr {
+priv enum Expr {
   /// A literal. `Null` carries `LogicalType::Null`.
   Literal(value~ : Scalar, logical_type~ : LogicalType)
   /// A column reference with an optional table qualifier.
@@ -710,7 +707,7 @@ pub(all) enum Expr {
 
 ///|
 /// One entry in a SELECT list.
-pub(all) enum SelectItem {
+priv enum SelectItem {
   /// `*`: every column of the source.
   Star
   /// `*` with modifiers: a column filter (`LIKE`/`ILIKE`/`SIMILAR TO`/`COLUMNS(lambda ...)`),
@@ -727,7 +724,7 @@ pub(all) enum SelectItem {
 
 ///|
 /// How a star expression chooses the source columns it expands to.
-pub(all) enum StarFilter {
+priv enum StarFilter {
   /// `* LIKE pattern [ESCAPE escape]`, plus its ILIKE and NOT variants.
   StarLike(
     pattern~ : String,
@@ -756,7 +753,7 @@ pub(all) enum StarFilter {
 
 ///|
 /// The modifiers written on a star expression, in one value.
-pub(all) struct StarSpec {
+priv struct StarSpec {
   /// The qualifier written before the star (`t.*`), or None for a bare star. Expansion keeps
   /// only the columns whose FROM item carries this name, and the expanded references keep it, so
   /// `t.col` names one column even when another FROM item has a column with the same name.
@@ -779,7 +776,7 @@ pub(all) struct StarSpec {
 
 ///|
 /// A FROM source.
-pub(all) enum FromSource {
+priv enum FromSource {
   /// A named table with an optional qualifier path (`[catalog, schema, table]` / `[catalog, table]`
   /// / `[table]`) and optional alias. Empty `path` defaults to `[name]`.
   TableRef(name~ : String, path~ : Array[String], as_name~ : String?)
@@ -926,7 +923,7 @@ pub(all) enum FromSource {
 /// nearest-match semantics), and the parser refuses them by name rather than mapping them onto
 /// one of these.
 #derive(Eq)
-pub(all) enum JoinType {
+priv enum JoinType {
   /// `[INNER] JOIN`: matching pairs only.
   JoinInner
   /// `LEFT [OUTER] JOIN`: every left row, with NULLs where the right side has no match.
@@ -947,7 +944,7 @@ pub(all) enum JoinType {
 /// `condition` (the `ON` expression) and `using` (the `USING` column names) are mutually
 /// exclusive and both empty for `NATURAL`, `CROSS` and `POSITIONAL` joins; the parser
 /// enforces that, so the planner never has to choose between two written conditions.
-pub(all) struct JoinClause {
+priv struct JoinClause {
   kind : JoinType
   /// `NATURAL JOIN`: use the column names both sides share, in the left side's order.
   natural : Bool
@@ -961,7 +958,7 @@ pub(all) struct JoinClause {
 
 ///|
 /// One ORDER BY key.
-pub(all) struct OrderKey {
+priv struct OrderKey {
   /// The sort expression, evaluated in the projected scope.
   expr : Expr
   /// Descending when true.
@@ -973,7 +970,7 @@ pub(all) struct OrderKey {
 
 ///|
 /// Which set operation joins two SELECT bodies.
-pub(all) enum SetOpKind {
+priv enum SetOpKind {
   /// `UNION`: concatenate and remove duplicate rows.
   Union
   /// `UNION ALL`: concatenate and keep every row.
@@ -1003,7 +1000,7 @@ pub(all) enum SetOpKind {
 /// associate to the left (oracle-checked against DuckDB 2.0.1). The parser represents that by
 /// letting this term's `query` carry its own INTERSECT chain: the flat list here is the
 /// UNION/EXCEPT level, and a right operand that itself intersects arrives with `set_ops` set.
-pub(all) struct SetOp {
+priv struct SetOp {
   kind : SetOpKind
   /// The right-hand SELECT body. It carries no ORDER BY or LIMIT of its own: those belong to
   /// the combined result, which is how the grammar reads them.
@@ -1018,7 +1015,7 @@ pub(all) struct SetOp {
 /// mixed with other keys. Kept as data rather than expanded in the parser because the output
 /// width is only known after binding (`SELECT *`), so the expansion belongs where the output
 /// schema exists.
-pub(all) struct OrderAll {
+priv struct OrderAll {
   /// Descending applies to every output column.
   descending : Bool
   /// Explicit NULL placement for every key; `None` is DuckDB's default, NULLS LAST.
@@ -1027,7 +1024,7 @@ pub(all) struct OrderAll {
 
 ///|
 /// A SELECT statement.
-pub(all) struct SelectStmt {
+priv struct SelectStmt {
   /// `DISTINCT` requested. The planner turns it into a deduplication operator over the
   /// projected rows, so the rows a query returns are the distinct ones, not one per input row.
   distinct : Bool
@@ -1099,7 +1096,7 @@ pub(all) struct SelectStmt {
 /// dropped: the executor enforces every one on INSERT and on UPDATE, so a table created with
 /// them cannot later hold a row DuckDB would reject.
 #derive(Eq)
-pub(all) enum ColumnConstraintKind {
+priv enum ColumnConstraintKind {
   /// `NOT NULL`: a NULL in this column is a constraint violation.
   NotNull
   /// `UNIQUE`: no two non-NULL values in this column may be equal.
@@ -1119,15 +1116,14 @@ pub(all) enum ColumnConstraintKind {
 
 ///|
 /// One constraint attached to one column of a created table.
-#derive(Eq)
-pub(all) struct ColumnConstraint {
+priv struct ColumnConstraint {
   column : String
   kind : ColumnConstraintKind
 }
 
 ///|
 /// A parsed statement.
-pub(all) enum Statement {
+priv enum Statement {
   /// SELECT.
   Select(SelectStmt)
   /// `CREATE [OR REPLACE] [TEMP] TABLE`.

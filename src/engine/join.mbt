@@ -105,13 +105,356 @@ fn join_column_index(names : Array[String], name : String) -> Int32? {
 }
 
 ///|
+/// Split top-level `AND` conjuncts so equi-join keys can be separated from residual predicates.
+fn flatten_and_conjuncts(expr : BoundExpr, out : Array[BoundExpr]) -> Unit {
+  match expr {
+    BBinary(And, left, right, _) => {
+      flatten_and_conjuncts(left, out)
+      flatten_and_conjuncts(right, out)
+    }
+    _ => out.push(expr)
+  }
+}
+
+///|
+/// Whether a bound expression contains a volatile sequence call (`nextval` / `currval`).
+fn bound_expr_has_sequence(expr : BoundExpr) -> Bool {
+  match expr {
+    BSequenceNext(_, _) | BSequenceCurrent(_, _) => true
+    BColumn(_, _) | BLiteral(_, _) => false
+    BUnary(_, inner, _)
+    | BCast(inner, _)
+    | BTryCast(inner, _)
+    | BTry(inner, _)
+    | BIsNull(inner, _)
+    | BStructField(inner, _, _)
+    | BVariantField(inner, _, _)
+    | BUnnest(inner, _, _)
+    | BExportedAggregate(inner, _)
+    | BFinalize(inner, _)
+    | BToAggregateState(inner, _) => bound_expr_has_sequence(inner)
+    BBinary(_, l, r, _)
+    | BIsDistinct(l, r, _)
+    | BNullIf(l, r, _)
+    | BCombine(l, r, _) =>
+      bound_expr_has_sequence(l) || bound_expr_has_sequence(r)
+    BCase(conds, results, else_, _) => {
+      for c in conds {
+        if bound_expr_has_sequence(c) {
+          return true
+        }
+      }
+      for r in results {
+        if bound_expr_has_sequence(r) {
+          return true
+        }
+      }
+      match else_ {
+        Some(e) => bound_expr_has_sequence(e)
+        None => false
+      }
+    }
+    BList(items, _) | BCall(_, items, _) => {
+      for item in items {
+        if bound_expr_has_sequence(item) {
+          return true
+        }
+      }
+      false
+    }
+    BStruct(fields, _) => {
+      for pair in fields {
+        if bound_expr_has_sequence(pair.1) {
+          return true
+        }
+      }
+      false
+    }
+    BStructInsert(base, fields, _) => {
+      if bound_expr_has_sequence(base) {
+        return true
+      }
+      for pair in fields {
+        if bound_expr_has_sequence(pair.1) {
+          return true
+        }
+      }
+      false
+    }
+    _ => true
+  }
+}
+
+///|
+/// Report whether a bound expression references columns from the left side and/or right side.
+fn join_expr_sides(
+  expr : BoundExpr,
+  left_width : Int32,
+  total_width : Int32,
+) -> (Bool, Bool) {
+  let used : Array[Bool] = Array::make(total_width.to_int(), false)
+  collect_bound_columns(expr, used)
+  let mut uses_left = false
+  let mut uses_right = false
+  for i = 0; i < total_width; i = i + 1 {
+    if used[i.to_int()] {
+      if i < left_width {
+        uses_left = true
+      } else {
+        uses_right = true
+      }
+    }
+  }
+  (uses_left, uses_right)
+}
+
+///|
+/// Shift column indices in a right-only bound expression from `[left_width .. total_width)`
+/// down to `[0 .. right_width)`.
+fn remap_right_join_expr(
+  expr : BoundExpr,
+  left_width : Int32,
+  right_width : Int32,
+) -> BoundExpr {
+  let remap : Array[Int32] = Array::make(
+    (left_width + right_width).to_int(),
+    -1,
+  )
+  for i = 0; i < right_width; i = i + 1 {
+    remap[(left_width + i).to_int()] = i
+  }
+  remap_bound_columns(expr, remap)
+}
+
+///|
+/// Whether a logical type belongs to the exact integer family whose values share one canonical
+/// decimal representation for hash bucketing.
+fn is_hash_integer_type(ty : LogicalType) -> Bool {
+  match ty {
+    TinyInt
+    | UTinyInt
+    | SmallInt
+    | USmallInt
+    | Integer
+    | UInteger
+    | BigInt
+    | UBigInt
+    | HugeInt
+    | UHugeInt
+    | Bignum => true
+    _ => false
+  }
+}
+
+///|
+/// Whether two key column types can be bucketed soundly by `join_scalar_bucket_key` without
+/// risking false negatives against `compare_scalars`.
+fn can_hash_join_pair(left_ty : LogicalType, right_ty : LogicalType) -> Bool {
+  if is_hash_integer_type(left_ty) && is_hash_integer_type(right_ty) {
+    return true
+  }
+  if left_ty != right_ty {
+    return false
+  }
+  match left_ty {
+    Boolean | Varchar | Date | Timestamp | Float | Double | Uuid | Blob => true
+    _ => false
+  }
+}
+
+///|
+/// Canonical bucket key for one non-NULL join key cell, or `None` for SQL NULL (which never
+/// matches under `=`). Equal values under `compare_scalars` always produce the same key.
+fn join_scalar_bucket_key(value : Scalar) -> String? raise EngineError {
+  match value {
+    Null => None
+    Bool(b) => Some(if b { "T" } else { "F" })
+    Int(v) => Some(v.to_string())
+    HugeInt(v) | UHugeInt(v) | Bignum(v) => Some(v.to_string())
+    Float(f) =>
+      if f.is_nan() {
+        Some("NaN")
+      } else if f == 0.0 {
+        Some("0")
+      } else {
+        Some(f.to_string())
+      }
+    Double(d) =>
+      if d.is_nan() {
+        Some("NaN")
+      } else if d == 0.0 {
+        Some("0")
+      } else {
+        Some(d.to_string())
+      }
+    String(s) => Some(session_fold_text(s))
+    Date(d) => Some(d.to_string())
+    Timestamp(t) => Some(t.to_string())
+    Uuid(u) => Some(u.to_string())
+    Blob(b) => Some(b.to_string())
+    _ => None
+  }
+}
+
+///|
+/// Encode one row's multi-column join key, returning `None` if any key column is SQL NULL.
+fn join_row_bucket_key(
+  cols : Array[Column],
+  row : Int32,
+) -> String? raise EngineError {
+  if cols.length() == 1 {
+    return join_scalar_bucket_key(cols[0].value_at(row))
+  }
+  let sb = StringBuilder()
+  for i = 0; i < cols.length(); i = i + 1 {
+    match join_scalar_bucket_key(cols[i].value_at(row)) {
+      None => return None
+      Some(part) => {
+        if i > 0 {
+          sb.write_char('\u{0}')
+        }
+        sb.write_string(part.length().to_string())
+        sb.write_char(':')
+        sb.write_string(part)
+      }
+    }
+  }
+  Some(sb.to_string())
+}
+
+///|
+/// Execute an equi-join with a hash table built on the right side and probed by the left side,
+/// preserving nested-loop `(left_row, right_row)` order. Any residual predicates are evaluated
+/// only on hash-matched candidate pairs via `Column::gather`.
+fn execute_hash_join(
+  left : Relation,
+  right : Relation,
+  combined_names : Array[String],
+  combined_types : Array[LogicalType],
+  left_key_exprs : Array[BoundExpr],
+  right_key_exprs : Array[BoundExpr],
+  residuals : Array[BoundExpr],
+  pair_left : Array[Int32],
+  pair_right : Array[Int32],
+  matched_left : Array[Bool],
+  matched_right : Array[Bool],
+) -> Bool raise EngineError {
+  let left_key_cols : Array[Column] = []
+  let right_key_cols : Array[Column] = []
+  for i = 0; i < left_key_exprs.length(); i = i + 1 {
+    let lc = eval_bound(left, left_key_exprs[i])
+    let rc = eval_bound(right, right_key_exprs[i])
+    if !can_hash_join_pair(lc.logical_type, rc.logical_type) {
+      return false
+    }
+    left_key_cols.push(lc)
+    right_key_cols.push(rc)
+  }
+  let buckets : Map[String, Array[Int32]] = Map([], capacity=64)
+  for rj = 0; rj < right.row_count; rj = rj + 1 {
+    if (rj & 2047) == 0 {
+      check_active_cancel()
+    }
+    match join_row_bucket_key(right_key_cols, rj) {
+      None => ()
+      Some(key) =>
+        match buckets.get(key) {
+          Some(rows) => rows.push(rj)
+          None => buckets.set(key, [rj])
+        }
+    }
+  }
+  let cand_left : Array[Int32] = []
+  let cand_right : Array[Int32] = []
+  for li = 0; li < left.row_count; li = li + 1 {
+    if (li & 2047) == 0 {
+      check_active_cancel()
+    }
+    match join_row_bucket_key(left_key_cols, li) {
+      None => ()
+      Some(key) =>
+        match buckets.get(key) {
+          None => ()
+          Some(right_matches) =>
+            for rj in right_matches {
+              let mut all_eq = true
+              for u = 0; u < left_key_cols.length(); u = u + 1 {
+                let lv = left_key_cols[u].value_at(li)
+                let rv = right_key_cols[u].value_at(rj)
+                if lv.is_null() || rv.is_null() || compare_scalars(lv, rv) != 0 {
+                  all_eq = false
+                  break
+                }
+              }
+              if all_eq {
+                cand_left.push(li)
+                cand_right.push(rj)
+              }
+            }
+        }
+    }
+  }
+  if residuals.length() == 0 {
+    for idx = 0; idx < cand_left.length(); idx = idx + 1 {
+      let li = cand_left[idx]
+      let rj = cand_right[idx]
+      pair_left.push(li)
+      pair_right.push(rj)
+      matched_left[li.to_int()] = true
+      matched_right[rj.to_int()] = true
+    }
+  } else if cand_left.length() > 0 {
+    let gathered_cols : Array[Column] = []
+    for col in left.columns {
+      gathered_cols.push(col.gather(cand_left))
+    }
+    for col in right.columns {
+      gathered_cols.push(col.gather(cand_right))
+    }
+    let cand_rel : Relation = {
+      names: combined_names,
+      types: combined_types,
+      columns: gathered_cols,
+      row_count: cand_left.length(),
+    }
+    let mut residual_expr = residuals[0]
+    for i = 1; i < residuals.length(); i = i + 1 {
+      residual_expr = BBinary(
+        BinaryOp::And,
+        residual_expr,
+        residuals[i],
+        Boolean,
+      )
+    }
+    let mask = eval_filter_predicate(cand_rel, residual_expr)
+    for idx = 0; idx < cand_left.length(); idx = idx + 1 {
+      if (idx & 2047) == 0 {
+        check_active_cancel()
+      }
+      match mask.value_at(idx) {
+        Bool(true) => {
+          let li = cand_left[idx]
+          let rj = cand_right[idx]
+          pair_left.push(li)
+          pair_right.push(rj)
+          matched_left[li.to_int()] = true
+          matched_right[rj.to_int()] = true
+        }
+        _ => ()
+      }
+    }
+  }
+  true
+}
+
+///|
 /// Join two materialised relations, returning the joined relation and the per-column qualifiers
 /// its schema needs.
 ///
 /// The output column order follows DuckDB: a plain (ON / CROSS / POSITIONAL) join concatenates
 /// left then right; a USING or NATURAL join puts the merged key columns FIRST, in USING order,
 /// then the left columns that were not keys, then the right ones.
-pub fn join_relations(
+fn join_relations(
   kind : JoinType,
   natural : Bool,
   using_names : Array[String],
@@ -190,78 +533,153 @@ pub fn join_relations(
   } else {
     let left_rows = left.row_count
     let right_rows = right.row_count
-    let total = cross_join_row_count([left_rows, right_rows])
     let matched_left : Array[Bool] = Array::make(left_rows, false)
     let matched_right : Array[Bool] = Array::make(right_rows, false)
-    let flags : Array[Bool] = Array::make(total, false)
-    if total > 0 {
-      match condition {
-        Some(expr) => {
-          let cross = cross_relations([left, right])
-          let column = eval_bound(cross, bind_expr(combined, expr))
-          for k = 0; k < total; k = k + 1 {
-            if (k & 2047) == 0 {
-              check_active_cancel()
+    let bound_cond : BoundExpr? = match condition {
+      Some(expr) => Some(bind_expr(combined, expr))
+      None => None
+    }
+    if left_rows > 0 && right_rows > 0 {
+      let mut handled_by_hash = false
+      match bound_cond {
+        Some(cond) => {
+          let conjuncts : Array[BoundExpr] = []
+          flatten_and_conjuncts(cond, conjuncts)
+          let left_keys : Array[BoundExpr] = []
+          let right_keys : Array[BoundExpr] = []
+          let residuals : Array[BoundExpr] = []
+          let left_width = left.names.length()
+          let right_width = right.names.length()
+          let total_width = left_width + right_width
+          for c in conjuncts {
+            match c {
+              BBinary(Eq, lhs, rhs, _) =>
+                if !bound_expr_has_sequence(lhs) &&
+                  !bound_expr_has_sequence(rhs) {
+                  let (ll, lr) = join_expr_sides(lhs, left_width, total_width)
+                  let (rl, rr) = join_expr_sides(rhs, left_width, total_width)
+                  if ll && !lr && !rl && rr {
+                    left_keys.push(lhs)
+                    right_keys.push(
+                      remap_right_join_expr(rhs, left_width, right_width),
+                    )
+                  } else if !ll && lr && rl && !rr {
+                    left_keys.push(rhs)
+                    right_keys.push(
+                      remap_right_join_expr(lhs, left_width, right_width),
+                    )
+                  } else {
+                    residuals.push(c)
+                  }
+                } else {
+                  residuals.push(c)
+                }
+              _ => residuals.push(c)
             }
-            match column.value_at(k) {
-              Bool(true) => flags[k] = true
-              _ => ()
-            }
+          }
+          if left_keys.length() > 0 {
+            handled_by_hash = execute_hash_join(
+              left, right, combined_names, combined_types, left_keys, right_keys,
+              residuals, pair_left, pair_right, matched_left, matched_right,
+            )
           }
         }
         None =>
           if keyed {
-            // A USING key comparison goes through the same BBinary\Eq\ node a written `a = b`
-            // binds to, so the coercion and the NULL rule are the evaluator's, not a second
-            // implementation's.
-            let cross = cross_relations([left, right])
+            let left_keys : Array[BoundExpr] = []
+            let right_keys : Array[BoundExpr] = []
             for u = 0; u < key_left.length(); u = u + 1 {
               let li = key_left[u].to_int()
               let ri = key_right[u].to_int()
-              let predicate : BoundExpr = BBinary(
-                BinaryOp::Eq,
-                BColumn(key_left[u], left.types[li]),
-                BColumn(left.names.length() + key_right[u], right.types[ri]),
-                Boolean,
-              )
-              let column = eval_bound(cross, predicate)
-              for k = 0; k < total; k = k + 1 {
-                if (k & 2047) == 0 {
-                  check_active_cancel()
-                }
-                let equal = match column.value_at(k) {
-                  Bool(true) => true
-                  _ => false
-                }
-                if u == 0 {
-                  flags[k] = equal
-                } else if !equal {
-                  flags[k] = false
-                }
-              }
+              left_keys.push(BColumn(key_left[u], left.types[li]))
+              right_keys.push(BColumn(key_right[u], right.types[ri]))
             }
-          } else {
-            // CROSS JOIN, and a join written with no condition at all: every pair matches.
+            handled_by_hash = execute_hash_join(
+              left,
+              right,
+              combined_names,
+              combined_types,
+              left_keys,
+              right_keys,
+              [],
+              pair_left,
+              pair_right,
+              matched_left,
+              matched_right,
+            )
+          }
+      }
+      if !handled_by_hash {
+        let total = cross_join_row_count([left_rows, right_rows])
+        let flags : Array[Bool] = Array::make(total, false)
+        match bound_cond {
+          Some(cond) => {
+            let cross = cross_relations([left, right])
+            let column = eval_filter_predicate(cross, cond)
             for k = 0; k < total; k = k + 1 {
               if (k & 2047) == 0 {
                 check_active_cancel()
               }
-              flags[k] = true
+              match column.value_at(k) {
+                Bool(true) => flags[k] = true
+                _ => ()
+              }
             }
           }
-      }
-    }
-    for k = 0; k < total; k = k + 1 {
-      if (k & 2047) == 0 {
-        check_active_cancel()
-      }
-      if flags[k] {
-        let li = k / right_rows
-        let rj = k % right_rows
-        pair_left.push(li)
-        pair_right.push(rj)
-        matched_left[li.to_int()] = true
-        matched_right[rj.to_int()] = true
+          None =>
+            if keyed {
+              // A USING key comparison goes through the same BBinary\Eq\ node a written `a = b`
+              // binds to, so the coercion and the NULL rule are the evaluator's, not a second
+              // implementation's.
+              let cross = cross_relations([left, right])
+              for u = 0; u < key_left.length(); u = u + 1 {
+                let li = key_left[u].to_int()
+                let ri = key_right[u].to_int()
+                let predicate : BoundExpr = BBinary(
+                  BinaryOp::Eq,
+                  BColumn(key_left[u], left.types[li]),
+                  BColumn(left.names.length() + key_right[u], right.types[ri]),
+                  Boolean,
+                )
+                let column = eval_bound(cross, predicate)
+                for k = 0; k < total; k = k + 1 {
+                  if (k & 2047) == 0 {
+                    check_active_cancel()
+                  }
+                  let equal = match column.value_at(k) {
+                    Bool(true) => true
+                    _ => false
+                  }
+                  if u == 0 {
+                    flags[k] = equal
+                  } else if !equal {
+                    flags[k] = false
+                  }
+                }
+              }
+            } else {
+              // CROSS JOIN, and a join written with no condition at all: every pair matches.
+              for k = 0; k < total; k = k + 1 {
+                if (k & 2047) == 0 {
+                  check_active_cancel()
+                }
+                flags[k] = true
+              }
+            }
+        }
+        for k = 0; k < total; k = k + 1 {
+          if (k & 2047) == 0 {
+            check_active_cancel()
+          }
+          if flags[k] {
+            let li = k / right_rows
+            let rj = k % right_rows
+            pair_left.push(li)
+            pair_right.push(rj)
+            matched_left[li.to_int()] = true
+            matched_right[rj.to_int()] = true
+          }
+        }
       }
     }
     // The unmatched side is NULL-padded. LEFT and FULL keep every left row, RIGHT and FULL every
@@ -432,4 +850,183 @@ fn pad_origins(origins : Array[String], width : Int32) -> Array[String] {
     padded.push(left_origins_raw(origins, i))
   }
   padded
+}
+
+///|
+/// Plan-time specification for a join node (`PJoin`, `PhysicalHashJoin`, `PhysicalNestedLoopJoin`).
+///
+/// Captures the validated join clause, per-side origins, precomputed output schema, and whether
+/// `compile_physical` lowers this join to `PhysicalHashJoin` or `PhysicalNestedLoopJoin`.
+priv struct PlanJoinSpec {
+  kind : JoinType
+  natural : Bool
+  using_columns : Array[String]
+  condition : Expr?
+  left_width : Int32
+  right_width : Int32
+  left_origins : Array[String]
+  right_origins : Array[String]
+  output_names : Array[String]
+  output_types : Array[LogicalType]
+  is_hash_join : Bool
+}
+
+///|
+/// Resolve a join step's output schema, binder errors, and physical strategy (hash vs nested loop)
+/// at plan time without materialising either input relation.
+fn plan_join_step(
+  kind : JoinType,
+  natural : Bool,
+  using_names : Array[String],
+  condition : Expr?,
+  left_schema : Schema,
+  right_schema : Schema,
+) -> (PlanJoinSpec, Schema) raise EngineError {
+  let left_origins = match left_schema.origins {
+    Some(o) => o
+    None => []
+  }
+  let right_origins = match right_schema.origins {
+    Some(o) => o
+    None => []
+  }
+  let combined_names = left_schema.names + right_schema.names
+  let combined_types = left_schema.types + right_schema.types
+  let combined_origins = pad_origins(left_origins, left_schema.names.length()) +
+    pad_origins(right_origins, right_schema.names.length())
+  let combined : Schema = {
+    names: combined_names,
+    types: combined_types,
+    origins: Some(combined_origins),
+  }
+  let keys : Array[String] = if natural {
+    let common : Array[String] = []
+    for name in left_schema.names {
+      if is_hidden_column(name) {
+        continue
+      }
+      if join_column_index(right_schema.names, name) is Some(_) {
+        if !common
+          .iter()
+          .any(fn(existing) { existing.to_lower() == name.to_lower() }) {
+          common.push(name)
+        }
+      }
+    }
+    common
+  } else {
+    using_names
+  }
+  let key_left : Array[Int32] = []
+  let key_right : Array[Int32] = []
+  for name in keys {
+    match join_column_index(left_schema.names, name) {
+      Some(index) => key_left.push(index)
+      None =>
+        raise EngineError::Binder(
+          message="Column \"" + name + "\" does not exist on left side of join!",
+        )
+    }
+    match join_column_index(right_schema.names, name) {
+      Some(index) => key_right.push(index)
+      None =>
+        raise EngineError::Binder(
+          message="Column \"" +
+            name +
+            "\" does not exist on right side of join!",
+        )
+    }
+  }
+  let keyed = keys.length() > 0
+  let is_hash_join = if kind == JoinPositional {
+    false
+  } else {
+    match condition {
+      Some(expr) => {
+        let bound_cond = bind_expr(combined, expr)
+        let conjuncts : Array[BoundExpr] = []
+        flatten_and_conjuncts(bound_cond, conjuncts)
+        let left_width = left_schema.names.length()
+        let total_width = left_width + right_schema.names.length()
+        let mut has_equi_key = false
+        for c in conjuncts {
+          match c {
+            BBinary(Eq, lhs, rhs, _) =>
+              if !bound_expr_has_sequence(lhs) && !bound_expr_has_sequence(rhs) {
+                let (ll, lr) = join_expr_sides(lhs, left_width, total_width)
+                let (rl, rr) = join_expr_sides(rhs, left_width, total_width)
+                if (ll && !lr && !rl && rr) || (!ll && lr && rl && !rr) {
+                  has_equi_key = true
+                  break
+                }
+              }
+            _ => ()
+          }
+        }
+        has_equi_key
+      }
+      None => keyed
+    }
+  }
+  let output_names : Array[String] = []
+  let output_types : Array[LogicalType] = []
+  let output_origins : Array[String] = []
+  if keyed {
+    for u = 0; u < key_left.length(); u = u + 1 {
+      let li = key_left[u].to_int()
+      let ri = key_right[u].to_int()
+      output_names.push(left_schema.names[li])
+      output_types.push(left_schema.types[li])
+      output_origins.push(
+        merge_origins(
+          left_origins_raw(left_origins, li),
+          left_origins_raw(right_origins, ri),
+        ),
+      )
+    }
+    for c = 0; c < left_schema.names.length(); c = c + 1 {
+      if key_left.iter().any(fn(k) { k.to_int() == c }) {
+        continue
+      }
+      output_names.push(left_schema.names[c])
+      output_types.push(left_schema.types[c])
+      output_origins.push(left_origins_raw(left_origins, c))
+    }
+    for c = 0; c < right_schema.names.length(); c = c + 1 {
+      if key_right.iter().any(fn(k) { k.to_int() == c }) {
+        continue
+      }
+      output_names.push(right_schema.names[c])
+      output_types.push(right_schema.types[c])
+      output_origins.push(left_origins_raw(right_origins, c))
+    }
+  } else {
+    for c = 0; c < left_schema.names.length(); c = c + 1 {
+      output_names.push(left_schema.names[c])
+      output_types.push(left_schema.types[c])
+      output_origins.push(left_origins_raw(left_origins, c))
+    }
+    for c = 0; c < right_schema.names.length(); c = c + 1 {
+      output_names.push(right_schema.names[c])
+      output_types.push(right_schema.types[c])
+      output_origins.push(left_origins_raw(right_origins, c))
+    }
+  }
+  let spec : PlanJoinSpec = {
+    kind,
+    natural,
+    using_columns: using_names,
+    condition,
+    left_width: left_schema.names.length(),
+    right_width: right_schema.names.length(),
+    left_origins,
+    right_origins,
+    output_names,
+    output_types,
+    is_hash_join,
+  }
+  let out_schema = schema_with_origins(
+    output_names, output_types, output_origins,
+  )
+  (spec, out_schema)
 }
