@@ -1416,6 +1416,13 @@ test "sqllogictest: ingested files are classified" {
   // histograms are pinned PRNG output; pragma_storage_info reports storage segments this engine has
   // no layout for. pass 9469, unsupported 37, judged 9506, skip 2085, mismatch 0.
 
+  // DOCS: the 'why these remain' table is now DERIVED from the run's cases instead of hand-written,
+  // so it cannot go stale: each refused case is classified (engine artifacts 16, randomness 11,
+  // JSON value type 1, file I/O 9 -- 37 in total) and a class whose cases get implemented
+  // disappears. The previous hand-written table still claimed SUMMARIZE was 'not measurable' and
+  // that the range bound was 400 000, both of which this session implemented. No count change:
+  // pass 9469, unsupported 37, judged 9506, skip 2085, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {
