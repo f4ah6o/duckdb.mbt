@@ -16,10 +16,10 @@ cp _build/js/release/build/bindings/bindings.js "$OUT/core.mjs"
 cp _build/wasm-gc/release/build/bindings/bindings.wasm "$OUT/core.wasm"
 cp packages/duckdb/bindings/*.{mjs,mts} "$OUT/"
 
-# Minify core.mjs when esbuild or terser is available (skip with MINIFY=0 for debugging).
-# Packaging (--package / prepack) requires a minifier so an unminified 6.5 MB bundle is
-# never published to npm by mistake.
-if [ "${MINIFY:-1}" != "0" ]; then
+# Minify core.mjs when esbuild or terser is available. MINIFY=0 skips it for ordinary
+# builds; --package always minifies and fails when neither tool is installed, so an
+# unminified 6.5 MB bundle is never published to npm by mistake.
+if [ "$PACKAGE_MODE" = "1" ] || [ "${MINIFY:-1}" != "0" ]; then
   ESBUILD=""
   TERSER=""
   if [ -x "./node_modules/.bin/esbuild" ]; then
