@@ -133,17 +133,18 @@ fn vbool_batch(
 let filter_route_hook : Ref[((Bool) -> Unit)?] = { val: None, }
 
 ///|
-priv struct PreparedFilter {
-  predicate : BoundExpr
-  slots : Array[Int32]
-  lowered : VBoolExpr?
+priv enum PreparedFilter {
+  Verified(VBoolExpr, Array[Int32])
+  Fallback(BoundExpr)
 }
 
 ///|
 fn prepare_filter(predicate : BoundExpr) -> PreparedFilter raise EngineError {
   let slots = []
-  let lowered = vbool_lower(predicate, slots)
-  { predicate, slots, lowered, }
+  match vbool_lower(predicate, slots) {
+    Some(expr) => Verified(expr, slots)
+    None => Fallback(predicate)
+  }
 }
 
 ///|
@@ -163,11 +164,9 @@ fn PreparedFilter::select(
   eager_fallback~ : Bool = false,
 ) -> Array[Int32] raise EngineError {
   check_active_cancel()
-  // Even an unsupported sibling cannot make an out-of-range boolean reference
-  // safe for the fallback evaluator. Validate discovered slots on both routes.
-  let batch = vbool_batch(rel, self.slots)
-  match self.lowered {
-    Some(expr) => {
+  match self {
+    Verified(expr, slots) => {
+      let batch = vbool_batch(rel, slots)
       if filter_route_hook.val is Some(record) {
         record(true)
       }
@@ -187,14 +186,14 @@ fn PreparedFilter::select(
       }
       out
     }
-    None => {
+    Fallback(predicate) => {
       if filter_route_hook.val is Some(record) {
         record(false)
       }
       let mask = if eager_fallback {
-        eval_bound(rel, self.predicate)
+        eval_bound(rel, predicate)
       } else {
-        eval_filter_predicate(rel, self.predicate)
+        eval_filter_predicate(rel, predicate)
       }
       check_active_cancel()
       keep_true_rows(mask)

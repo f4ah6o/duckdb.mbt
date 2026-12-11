@@ -42,7 +42,7 @@
     },
     "docs/BOOLEAN-WHERE-GUARANTEE.md": {
       "kind": "user-facing",
-      "budgetBytes": 5376,
+      "budgetBytes": 5952,
       "note": "Boolean WHERE assurance ledger: proof scope, trusted runtime boundary, measured corpus and reproduction commands."
     },
     "src/cmd/vbool_bench/README.md": {

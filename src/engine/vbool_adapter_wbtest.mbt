@@ -196,6 +196,39 @@ test "vbool streaming and count-only plans take the verified route" {
 }
 
 ///|
+test "vbool bounded LIMIT retries until a later prefix contains a match" {
+  let db = Database::new()
+  ignore(run(db, "CREATE TABLE sparse(id INTEGER, keep BOOLEAN)"))
+  ignore(
+    run(
+      db, "INSERT INTO sparse VALUES (1,FALSE),(2,NULL),(3,FALSE),(4,TRUE),(5,FALSE)",
+    ),
+  )
+  let sql = "SELECT id FROM sparse WHERE keep LIMIT 1"
+  let routes = []
+  let saved = filter_route_hook.val
+  defer {
+    filter_route_hook.val = saved
+  }
+  filter_route_hook.val = Some(fn(route) { routes.push(route) })
+  assert_eq(text_of(run(db, sql)), "4")
+  assert_true(routes.length() > 1)
+  for route in routes {
+    assert_true(route)
+  }
+  vbool_assert_sql(db, sql, "4", verified=true)
+}
+
+///|
+test "vbool fallback retains no slots from supported siblings" {
+  let col = BoundExpr::BColumn(0, Boolean)
+  guard prepare_filter(BBinary(Or, col, BIsNull(col, false), Boolean))
+    is Fallback(_) else {
+    fail("partially lowered predicate")
+  }
+}
+
+///|
 test "vbool corruption raises internal even for zero rows" {
   let col = Column::from_data(Boolean, Bool([]))
   let rel : Relation = {
@@ -220,7 +253,16 @@ test "vbool corruption raises internal even for zero rows" {
         a,
       ),
       ({ ..rel, row_count: 1, }, a),
+      // Impossible binder output, unlike a well-typed but unsupported node.
+      (rel, BUnary(Not, BColumn(0, Integer), Boolean)),
       (rel, BUnary(Not, BLiteral(Bool(true), Boolean), Integer)),
+      (
+        {
+          ..rel,
+          columns: [{ ..col, validity: { length: 0, words: [0UL], }, }],
+        },
+        a,
+      ),
     ] {
     let internal = try {
       ignore(filter_rows(input, predicate))

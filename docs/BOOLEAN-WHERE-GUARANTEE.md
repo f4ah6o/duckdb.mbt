@@ -14,7 +14,9 @@ SELECT id FROM t WHERE a OR (b AND a) ORDER BY id;
 
 | 項目 | 範囲・証拠 |
 |---|---|
-| 受理する式 | 同一の入力スキーマで束縛済みの Boolean 列、Boolean 定数・型付き NULL、`NOT/AND/OR`。部分降格なし。 |
+| 受理する式 | 同一の入力スキーマで束縛済みの Boolean 列、Boolean 定数、NULL（`Boolean` / `Null` 型）、`NOT/AND/OR`。部分降格なし。 |
+| 境界の判定 | 正しく束縛された対象外の式は、スロットを保持せず従来経路へ渡す。降格時に調べる論理演算の引数型・結果型や Boolean リテラルの値と型が束縛規約に反する場合は、未対応ではなく内部破損として `Internal` を返す。 |
+| ビットマップ | 現行の `ValidityBitmap::new` は物理長 n に対しちょうど ceil(n/64) ワードを確保する。生成経路では不足・余剰とも拒否する。余剰容量を導入する場合はこの境界も更新する。 |
 | 入力・観測 | 有効なスロット、整合した可視長と validity、有効な半開範囲。観測は「行単位の三値仕様で TRUE になる元の行番号列」。NULL と FALSE はどちらも不採用だが、式の途中で同一視しない。 |
 | 仕様と定理 | `BoolWhere.eval_correct`：1行の評価。`BoolWhere.select_range_correct`：既存出力を保存して範囲の採用行を追記。`BoolWhere.select_partition_correct`：隣接区間に分割しても同じ出力。Lean で検査する対象は生成元であり、コンパイル済みバイナリではない。 |
 | 公理 | 実際の推移的依存は各リビジョンの CI 成果物 `bool-where-axioms` を参照する。許可集合は `propext`、`Quot.sound`、`Classical.choice`。許可集合がそのまま使用集合という意味ではない。 |
