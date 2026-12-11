@@ -186,19 +186,11 @@ fn[T] with_connection_runtime(
     Some(c) => {
       let saved_settings = SessionSettings::from_database(c.db)
       c.settings.apply_to_db(c.db)
-      install_session_arithmetic(c.db)
-      install_session_collation(c.db)
-      errdefer {
-        saved_settings.apply_to_db(c.db)
-        install_session_arithmetic(c.db)
-        install_session_collation(c.db)
-        c.mark_tx_aborted()
-      }
-      let res = with_active_connection(conn, work)
-      saved_settings.apply_to_db(c.db)
-      install_session_arithmetic(c.db)
-      install_session_collation(c.db)
-      res
+      defer saved_settings.apply_to_db(c.db)
+      errdefer c.mark_tx_aborted()
+      with_exec_context(ExecContext::from_settings(c.settings), () => {
+        with_active_connection(conn, work)
+      })
     }
   }
 }
@@ -557,8 +549,6 @@ fn[T] Connection::run_in_context(
 
   self.settings.apply_to_db(db)
   db.prepared = self.prepared
-  install_session_arithmetic(db)
-  install_session_collation(db)
 
   match self.tx {
     Some(tx) => {
@@ -611,10 +601,12 @@ fn[T] Connection::run_in_context(
     }
   }
 
-  let outcome = with_active_connection(Some(self), fn() {
-    Ok(work()) catch {
-      err => Err(err)
-    }
+  let outcome = with_exec_context(ExecContext::from_settings(self.settings), () => {
+    with_active_connection(Some(self), fn() {
+      Ok(work()) catch {
+        err => Err(err)
+      }
+    })
   })
 
   match outcome {

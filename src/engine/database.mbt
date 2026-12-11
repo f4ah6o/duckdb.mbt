@@ -1397,14 +1397,17 @@ fn execute_statement(
       // ones the settings above accept.
       if name.to_lower() == "integer_division" {
         db.integer_division = session_bool_value(name, value)
+        install_session_arithmetic(db)
         return QueryOutput::empty()
       }
       if name.to_lower() == "ieee_floating_point_ops" {
         db.ieee_floating_point_ops = session_bool_value(name, value)
+        install_session_arithmetic(db)
         return QueryOutput::empty()
       }
       if name.to_lower() == "error_on_division_by_zero" {
         db.error_on_division_by_zero = session_bool_value(name, value)
+        install_session_arithmetic(db)
         return QueryOutput::empty()
       }
       if name.to_lower() == "max_expression_depth" {
@@ -1539,8 +1542,9 @@ fn execute_statement(
           detail="only RESET of a setting this engine carries or accepts as a documented no-op is implemented; resetting a setting it refuses would be a no-op whose value nobody checked",
         )
       }
-      // The same immediate install the SET arm does, for `RESET default_collation` inside a
-      // batch: the statement entry point already installed the value this reset is replacing.
+      // The same immediate install the SET arm does, for `RESET ...` inside a batch:
+      // the statement entry point already installed the values this reset is replacing.
+      install_session_arithmetic(db)
       install_session_collation(db)
       QueryOutput::empty()
     }
