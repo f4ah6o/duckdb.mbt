@@ -1,0 +1,512 @@
+{
+  "version": "v2.0.1",
+  "seed": 123973633,
+  "fixtures": [
+    {
+      "sql": "SELECT TRUE AND TRUE",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "sql": "SELECT TRUE AND FALSE",
+      "rows": [
+        "false"
+      ]
+    },
+    {
+      "sql": "SELECT TRUE AND NULL",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "sql": "SELECT FALSE AND TRUE",
+      "rows": [
+        "false"
+      ]
+    },
+    {
+      "sql": "SELECT FALSE AND FALSE",
+      "rows": [
+        "false"
+      ]
+    },
+    {
+      "sql": "SELECT FALSE AND NULL",
+      "rows": [
+        "false"
+      ]
+    },
+    {
+      "sql": "SELECT NULL AND TRUE",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "sql": "SELECT NULL AND FALSE",
+      "rows": [
+        "false"
+      ]
+    },
+    {
+      "sql": "SELECT NULL AND NULL",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "sql": "SELECT TRUE OR TRUE",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "sql": "SELECT TRUE OR FALSE",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "sql": "SELECT TRUE OR NULL",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "sql": "SELECT FALSE OR TRUE",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "sql": "SELECT FALSE OR FALSE",
+      "rows": [
+        "false"
+      ]
+    },
+    {
+      "sql": "SELECT FALSE OR NULL",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "sql": "SELECT NULL OR TRUE",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "sql": "SELECT NULL OR FALSE",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "sql": "SELECT NULL OR NULL",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "sql": "SELECT NOT TRUE",
+      "rows": [
+        "false"
+      ]
+    },
+    {
+      "sql": "SELECT NOT FALSE",
+      "rows": [
+        "true"
+      ]
+    },
+    {
+      "sql": "SELECT NOT NULL",
+      "rows": [
+        "NULL"
+      ]
+    },
+    {
+      "sql": "SELECT 1 WHERE TRUE",
+      "rows": [
+        "1"
+      ]
+    },
+    {
+      "sql": "SELECT 1 WHERE FALSE",
+      "rows": []
+    },
+    {
+      "sql": "SELECT 1 WHERE NULL",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((a AND b) OR (NULL AND TRUE)) ORDER BY id",
+      "rows": [
+        "0"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((NOT b) AND (TRUE OR NULL)) ORDER BY id",
+      "rows": [
+        "1",
+        "4",
+        "7"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((NOT b) OR (NULL AND TRUE)) ORDER BY id",
+      "rows": [
+        "1",
+        "4",
+        "7"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((b OR a) AND (NOT NULL)) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((NOT TRUE) OR (NULL OR a)) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((b OR FALSE) OR (NOT a)) ORDER BY id",
+      "rows": [
+        "0",
+        "3",
+        "4",
+        "5",
+        "6"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((NOT a) OR (a OR NULL)) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT (NOT FALSE)) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((b AND a) AND (TRUE AND FALSE)) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((a OR a) OR (TRUE AND TRUE)) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT (FALSE OR FALSE)) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((b OR FALSE) AND (b AND a)) ORDER BY id",
+      "rows": [
+        "0"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((a OR b) OR (NULL OR a)) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "6"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT (FALSE AND TRUE)) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT (b AND TRUE)) ORDER BY id",
+      "rows": [
+        "1",
+        "4",
+        "7"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((NOT b) OR (FALSE OR FALSE)) ORDER BY id",
+      "rows": [
+        "1",
+        "4",
+        "7"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((b OR b) AND (NULL AND NULL)) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((FALSE OR FALSE) AND (FALSE OR FALSE)) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((TRUE OR FALSE) AND (FALSE AND NULL)) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT (NULL AND a)) ORDER BY id",
+      "rows": [
+        "3",
+        "4",
+        "5"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((a OR NULL) OR (NULL AND FALSE)) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT (a OR FALSE)) ORDER BY id",
+      "rows": [
+        "3",
+        "4",
+        "5"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT (NULL OR b)) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((NULL AND FALSE) OR (TRUE OR TRUE)) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT ((a AND TRUE) AND (NOT NULL))) ORDER BY id",
+      "rows": [
+        "3",
+        "4",
+        "5"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((NOT (NOT FALSE)) AND (NOT (TRUE OR NULL))) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((NOT (NULL OR NULL)) OR ((TRUE OR TRUE) AND (NOT TRUE))) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((NOT (TRUE OR a)) AND ((FALSE OR NULL) OR (b AND b))) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (((TRUE OR b) OR (NULL OR NULL)) OR ((NULL AND TRUE) OR (FALSE AND a))) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT ((b AND a) AND (NOT b))) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT ((TRUE AND b) OR (a AND TRUE))) ORDER BY id",
+      "rows": [
+        "4"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (((NOT NULL) AND (NULL AND TRUE)) OR (NOT (FALSE OR b))) ORDER BY id",
+      "rows": [
+        "1",
+        "4",
+        "7"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT ((NOT b) AND (a AND NULL))) ORDER BY id",
+      "rows": [
+        "0",
+        "3",
+        "4",
+        "5",
+        "6"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((NOT (NOT b)) AND ((NOT FALSE) AND (NOT NULL))) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (((FALSE AND FALSE) OR (NOT b)) AND ((a AND b) OR (TRUE OR b))) ORDER BY id",
+      "rows": [
+        "1",
+        "4",
+        "7"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT ((TRUE AND b) AND (NULL OR b))) ORDER BY id",
+      "rows": [
+        "1",
+        "4",
+        "7"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (((NOT b) AND (NULL AND FALSE)) AND (NOT (TRUE OR a))) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT ((NULL AND FALSE) OR (NULL OR NULL))) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((NOT (NULL OR b)) OR ((NOT TRUE) AND (TRUE OR FALSE))) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT (NOT (b AND TRUE))) ORDER BY id",
+      "rows": [
+        "0",
+        "3",
+        "6"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((NOT (a OR TRUE)) OR ((NULL OR NULL) OR (NOT FALSE))) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT (NOT (NOT NULL))) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (((TRUE AND TRUE) OR (b OR b)) AND ((b OR TRUE) AND (FALSE OR FALSE))) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE ((NOT (NOT b)) AND ((TRUE OR NULL) AND (FALSE AND NULL))) ORDER BY id",
+      "rows": []
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT ((b OR FALSE) AND (TRUE AND NULL))) ORDER BY id",
+      "rows": [
+        "1",
+        "4",
+        "7"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (((a AND TRUE) AND (b OR FALSE)) OR ((NOT FALSE) AND (NOT a))) ORDER BY id",
+      "rows": [
+        "0",
+        "3",
+        "4",
+        "5"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (((FALSE OR a) AND (NULL OR a)) OR ((FALSE OR TRUE) OR (TRUE AND b))) ORDER BY id",
+      "rows": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8"
+      ]
+    },
+    {
+      "sql": "SELECT id FROM (VALUES (0,TRUE,'noise',TRUE),(1,TRUE,'noise',FALSE),(2,TRUE,'noise',NULL),(3,FALSE,'noise',TRUE),(4,FALSE,'noise',FALSE),(5,FALSE,'noise',NULL),(6,NULL,'noise',TRUE),(7,NULL,'noise',FALSE),(8,NULL,'noise',NULL)) t(id,a,pad,b) WHERE (NOT ((NULL AND TRUE) AND (a AND NULL))) ORDER BY id",
+      "rows": [
+        "3",
+        "4",
+        "5"
+      ]
+    }
+  ]
+}

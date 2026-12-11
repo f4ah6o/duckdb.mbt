@@ -180,9 +180,7 @@ fn execute_physical_full(plan : PhysicalPlan) -> Relation raise EngineError {
     PhysicalFilter(input, predicate) => {
       let rel = execute_physical_full(input)
       check_active_cancel()
-      let mask = eval_filter_predicate(rel, predicate)
-      check_active_cancel()
-      let keep = keep_true_rows(mask)
+      let keep = filter_rows(rel, predicate)
       {
         names: rel.names,
         types: rel.types,
@@ -663,12 +661,11 @@ fn execute_physical_bounded(
       // alternative is a resumable scan, which is the next step, not this one.
       let mut read : Int32 = if budget < 1024 { budget } else { 1024 }
       let mut result : Relation? = None
+      let filter = prepare_filter(predicate)
       while result is None {
         check_active_cancel()
         let scanned = execute_physical_bounded(input, read)
-        let mask = eval_filter_predicate(scanned, predicate)
-        check_active_cancel()
-        let keep = rows_where_true(mask)
+        let keep = filter.select(scanned)
         let exhausted = scanned.row_count < read
         if keep.length() >= budget || exhausted {
           result = Some({
@@ -735,31 +732,6 @@ fn execute_physical_empty(plan : PhysicalPlan) -> Relation raise EngineError {
 /// Execute a plan with no restriction on how much input it needs.
 fn execute_physical(plan : PhysicalPlan) -> Relation raise EngineError {
   execute_physical_bounded(plan, 2147483647)
-}
-
-///|
-/// Row indices whose predicate is exactly TRUE.
-///
-/// Reads the boolean column directly: going back through `value_at` would build a `Scalar` per
-/// row for a value that is already a bit.
-fn rows_where_true(mask : Column) -> Array[Int32] {
-  let keep : Array[Int32] = []
-  match mask.kind {
-    Flat(ColumnData::Bool(values)) =>
-      for i = 0; i < mask.row_count(); i = i + 1 {
-        if mask.validity.is_valid(mask.offset + i) && values[mask.offset + i] {
-          keep.push(i)
-        }
-      }
-    _ =>
-      for i = 0; i < mask.row_count(); i = i + 1 {
-        match mask.value_at(i) {
-          Bool(true) => keep.push(i)
-          _ => ()
-        }
-      }
-  }
-  keep
 }
 
 ///|
@@ -2067,8 +2039,12 @@ fn counts_only_table(
           match scanned {
             PhysicalScan(SourceTable(table)) => {
               let rel = materialise_source(SourceTable(table), 2147483647)
-              let mask = eval_bound(rel, predicate)
-              Some(rows_where_true(mask).length())
+              // The original counts-only shortcut evaluates unsupported predicates eagerly.
+              Some(
+                prepare_filter(predicate)
+                .select(rel, eager_fallback=true)
+                .length(),
+              )
             }
             _ => None
           }

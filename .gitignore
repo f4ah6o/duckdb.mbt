@@ -13,3 +13,6 @@ node_modules/
 
 # Local audit/ablation scratch (not part of the deliverable)
 .audit/
+
+# Transient test program rendered from a pinned live DuckDB measurement.
+/src/engine/vbool_oracle_generated_wbtest.mbt

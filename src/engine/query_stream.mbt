@@ -29,9 +29,9 @@ priv struct LazyScanPlan {
 ///|
 /// Execution backing for a `QueryStream`.
 priv enum QueryStreamState {
-  LazyTable(Table, BoundExpr?, Array[PlanItem], Int32, Int32)
-  LazyRange(RangeSource, BoundExpr?, Array[PlanItem], Int32)
-  LazyExternal(ExternalStreamCursor, BoundExpr?, Array[PlanItem], Int32)
+  LazyTable(Table, PreparedFilter?, Array[PlanItem], Int32, Int32)
+  LazyRange(RangeSource, PreparedFilter?, Array[PlanItem], Int32)
+  LazyExternal(ExternalStreamCursor, PreparedFilter?, Array[PlanItem], Int32)
   BufferedRelation(Relation)
   BufferedOutput(QueryOutput)
   EmptyStream
@@ -248,22 +248,21 @@ pub fn Connection::open_query(
             }
             match extract_lazy_scan(plan) {
               Some(lazy_plan) => {
+                let filter = match lazy_plan.predicate {
+                  Some(pred) => Some(prepare_filter(pred))
+                  None => None
+                }
                 let state = match lazy_plan.source {
                   TableSource(table) =>
                     LazyTable(
                       table,
-                      lazy_plan.predicate,
+                      filter,
                       lazy_plan.items,
                       lazy_plan.limit,
                       table.row_count(),
                     )
                   RangeSource(source) =>
-                    LazyRange(
-                      source,
-                      lazy_plan.predicate,
-                      lazy_plan.items,
-                      lazy_plan.limit,
-                    )
+                    LazyRange(source, filter, lazy_plan.items, lazy_plan.limit)
                   ExternalSource(ext, pushdown) =>
                     LazyExternal(
                       {
@@ -274,7 +273,7 @@ pub fn Connection::open_query(
                         chunk_idx: 0,
                         row_offset: 0,
                       },
-                      lazy_plan.predicate,
+                      filter,
                       lazy_plan.items,
                       lazy_plan.limit,
                     )
@@ -485,7 +484,7 @@ fn QueryStream::next_batch_size(
 fn QueryStream::pull_lazy_table_chunk(
   self : QueryStream,
   table : Table,
-  predicate : BoundExpr?,
+  predicate : PreparedFilter?,
   items : Array[PlanItem],
   limit : Int32,
   snapshot_total : Int32,
@@ -527,7 +526,7 @@ fn QueryStream::pull_lazy_table_chunk(
 fn QueryStream::pull_lazy_range_chunk(
   self : QueryStream,
   source : RangeSource,
-  predicate : BoundExpr?,
+  predicate : PreparedFilter?,
   items : Array[PlanItem],
   limit : Int32,
 ) -> Chunk? raise EngineError {
@@ -563,7 +562,7 @@ fn QueryStream::pull_lazy_range_chunk(
 fn QueryStream::pull_lazy_external_chunk(
   self : QueryStream,
   cursor : ExternalStreamCursor,
-  predicate : BoundExpr?,
+  predicate : PreparedFilter?,
   items : Array[PlanItem],
   limit : Int32,
 ) -> Chunk? raise EngineError {
@@ -632,15 +631,13 @@ fn QueryStream::pull_lazy_external_chunk(
 fn QueryStream::filter_and_project_batch(
   self : QueryStream,
   scanned : Relation,
-  predicate : BoundExpr?,
+  predicate : PreparedFilter?,
   items : Array[PlanItem],
   limit : Int32,
 ) -> Chunk? raise EngineError {
   let filtered = match predicate {
     Some(pred) => {
-      let mask = eval_filter_predicate(scanned, pred)
-      check_active_cancel()
-      let keep = keep_true_rows(mask)
+      let keep = pred.select(scanned)
       if keep.length() == 0 {
         return None
       }

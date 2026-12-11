@@ -1830,18 +1830,24 @@ fn bind_sort_keys(
 /// `value_at` builds a `Scalar` per row for a boolean that is already a bit in a
 /// `FixedArray[Bool]`. That is the same boxing this work removed from the evaluator, one step
 /// later, and it was most of what remained of the filter's cost.
-fn keep_true_rows(mask : Column) -> Array[Int32] {
+fn keep_true_rows(mask : Column) -> Array[Int32] raise EngineError {
   let keep : Array[Int32] = []
   match mask.kind {
     Flat(ColumnData::Bool(values)) =>
       for i = 0; i < mask.row_count(); i = i + 1 {
         // NULL is not TRUE: only an exactly-true row survives WHERE.
+        if i % cancel_check_interval == 0 {
+          check_active_cancel()
+        }
         if mask.validity.is_valid(mask.offset + i) && values[mask.offset + i] {
           keep.push(i)
         }
       }
     _ =>
       for i = 0; i < mask.row_count(); i = i + 1 {
+        if i % cancel_check_interval == 0 {
+          check_active_cancel()
+        }
         match mask.value_at(i) {
           Bool(true) => keep.push(i)
           _ => ()

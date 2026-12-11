@@ -6,6 +6,10 @@
 
 DuckDB for MoonBit — native (`libduckdb`), Node.js (`@duckdb/node-api`), and browser WASM (`@duckdb/duckdb-wasm`) bindings, plus a zero-FFI pure MoonBit SQL engine (`f4ah6o/duckdb/engine`) and Quack remote protocol helpers (`f4ah6o/duckdb/quack`).
 
+The separate Pure MoonBit SQL engine uses a Lean-checked kernel for a bounded
+fragment of Boolean `WHERE`. Its [guarantee ledger](docs/BOOLEAN-WHERE-GUARANTEE.md)
+distinguishes the IR theorems from DuckDB 2.0.1 measurements and runtime tests.
+
 ## Packages
 
 | Package | Purpose | Supported Targets |

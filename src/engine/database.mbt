@@ -3194,21 +3194,7 @@ fn apply_filter(
     bind_expr({ names: rel.names, types: rel.types, origins, }, predicate),
     "WHERE condition",
   )
-  // A top-level AND/OR is evaluated with DuckDB's per-row short-circuit (see
-  // eval_filter_predicate): the right side is never evaluated for a row the left side already
-  // decides, which is what keeps a guard such as `g LIKE 'ke%' OR CAST(s AS ...)` from raising
-  // the cast error on a row the guard already accepted.
-  let mask = eval_filter_predicate(rel, bound)
-  let keep : Array[Int32] = []
-  for i = 0; i < rel.row_count; i = i + 1 {
-    if (i & 2047) == 0 {
-      check_active_cancel()
-    }
-    match mask.value_at(i) {
-      Bool(true) => keep.push(i)
-      _ => ()
-    }
-  }
+  let keep = filter_rows(rel, bound)
   // Choosing rows is a typed gather: values stay in their own representation and the
   // validity bitmap comes along, so filtering never constructs a Scalar per cell.
   let gathered = rel.columns.map(fn(column) { column.gather(keep) })
