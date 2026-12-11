@@ -11,9 +11,7 @@ pkgtype(kind: "foreign_library")
 
 options(
   link: {
-    "js": {
-      "format": "esm",
-    },
+    "js": { "format": "esm" },
     "wasm-gc": {
       "use-js-builtin-string": true,
       "imported-string-constants": "_",

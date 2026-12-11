@@ -21,6 +21,7 @@
 ///   cell never holds two sessions' values at once;
 /// * `Database::new` and `RESET` restore the defaults, so a session that never sets a value
 ///   evaluates exactly as it did before these settings existed.
+
 ///|
 /// Install the owning database's arithmetic settings into the active execution context.
 fn install_session_arithmetic(db : Database) -> Unit {

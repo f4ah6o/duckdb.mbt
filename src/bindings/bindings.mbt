@@ -6,7 +6,7 @@ let handles : Array[@engine.Database?] = []
 
 ///|
 #export_name("open_db")
-pub fn open_db() -> Int {
+pub fn open_db() -> Int32 {
   let db = @engine.Database::new()
   for i = 0; i < handles.length(); i = i + 1 {
     if handles[i] is None {
@@ -21,7 +21,7 @@ pub fn open_db() -> Int {
 
 ///|
 #export_name("close_db")
-pub fn close_db(id : Int) -> Unit {
+pub fn close_db(id : Int32) -> Unit {
   if id >= 0 && id < handles.length() {
     handles[id] = None
   }
@@ -96,7 +96,7 @@ fn exact_decimal_json(unscaled : @big.BigInt, scale : Int32) -> Json {
 ///|
 /// Count digits after the leading zeros, so `0.0001` (one significant digit) is a number
 /// and a 38-digit DECIMAL is text. The decimal renderer never writes an exponent.
-fn significant_digits(text : String) -> Int {
+fn significant_digits(text : String) -> Int32 {
   let mut count = 0
   let mut seen_nonzero = false
   for ch in text.to_array() {
@@ -123,9 +123,11 @@ fn error_envelope(code : String, message : String) -> String {
 
 ///|
 #export_name("exec_sql")
-pub fn exec_sql(id : Int, sql : String) -> String {
+pub fn exec_sql(id : Int32, sql : String) -> String {
   if id < 0 || id >= handles.length() {
-    return error_envelope("invalid_handle", "Database handle is closed or invalid")
+    return error_envelope(
+      "invalid_handle", "Database handle is closed or invalid",
+    )
   }
   guard handles[id] is Some(db) else {
     return error_envelope("invalid_handle", "Database handle is closed")

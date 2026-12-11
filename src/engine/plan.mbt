@@ -1049,7 +1049,7 @@ fn build_from_plan(
           source.names(),
           source.types(),
           origins,
-          collations=collations,
+          collations~,
         ),
       )
     }
