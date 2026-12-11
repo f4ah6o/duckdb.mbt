@@ -166,7 +166,7 @@ jobs:
       - name: Check js
         run: moon check --target js
 
-      - name: Record nullable Boolean SQL on the pinned live oracle
+      - name: Record Boolean logic and signed INTEGER comparisons on DuckDB 2.0.1
         if: matrix.duckdb_node_api == '2.0.1-r.1'
         run: |
           node scripts/record_vbool_oracle.mjs
