@@ -667,12 +667,12 @@ test "range() streams a prefix and refuses a large materialisation by name" {
   )
   // A blocking consumer still materialises, and the bound is the executor's measured budget,
   // stated with the exact number so the refusal names what it would take to read the query.
-  let refusal = refusal_of(db, "select * from range(1600000)")
+  let refusal = refusal_of(db, "select * from range(2000000)")
   inspect(refusal.contains("range() materialisation"), content="true")
-  inspect(refusal.contains("400000"), content="true")
-  let just_past = refusal_of(db, "select * from range(400001)")
-  inspect(just_past.contains("400001"), content="true")
-  inspect(just_past.contains("400000"), content="true")
+  inspect(refusal.contains("1600000"), content="true")
+  let just_past = refusal_of(db, "select * from range(1600001)")
+  inspect(just_past.contains("1600001"), content="true")
+  inspect(just_past.contains("1600000"), content="true")
   // A range wider than the 32-bit row counter is refused instead of being truncated to it.
   let too_wide = refusal_of(
     db, "select * from range(-9223372036854775808, 9223372036854775807)",
@@ -1671,7 +1671,8 @@ test "SET accepts the inert settings as a no-op and refuses the rest by name" {
     sql in [
       "SET debug_force_external = true", "SET debug_disable_optimizer = true", "SET disabled_optimizers = 'statistics_propagation'",
       "SET memory_limit = '500MB'", "SET profiling_renderer_settings = MAP {'operator_casing': 'upper'}",
-      "RESET memory_limit",
+      "SET debug_verify_serializer = true", "SET debug_verify_aggregate_state_export = true",
+      "SET variant_minimum_shredding_size = 0", "RESET memory_limit",
     ] {
     inspect(rows_of(run(db, sql)).length(), content="0")
     inspect(text_of(run(db, "select 1 + 1 as a")), content="2")
@@ -1804,11 +1805,20 @@ test "integer division is //, not a comment" {
     Err(error) => inspect(error.category() is InvalidInput, content="true")
     Ok(_) => fail("expected an overflow error")
   }
-  // A non-integer operand is refused by name: DuckDB applies ordinary division there, and
-  // this engine does not implement that as a verified rule.
-  match db.execute("select 7.5 // 2 as a") {
-    Ok(_) => fail("// on a decimal must be refused")
-    Err(error) => inspect(error.category() is NotSupported, content="true")
+  // A non-integer operand is ordinary division with `/`'s measured result type, and a zero
+  // divisor still raises (unlike `/`, which answers infinity). The full rule is pinned in
+  // divide_mod_wbtest.mbt; this keeps the operator-level check next to the integer cases.
+  inspect(
+    text_of(
+      run(
+        db, "select 7.5 // 2 as a, 7.5::FLOAT // 2 as b, 7::DECIMAL(4,1) // 2 as c",
+      ),
+    ),
+    content="3.75|3.75|3.5",
+  )
+  match db.execute("select 7.5 // 0 as a") {
+    Ok(_) => fail("// by zero must be an invalid-input error")
+    Err(error) => inspect(error.category() is InvalidInput, content="true")
   }
 }
 
@@ -2331,9 +2341,12 @@ test "VARCHAR tuple text casts to a STRUCT positionally" {
 }
 
 ///|
-/// The refused-by-name aggregate families carry their measurement: a correct value would be
-/// scored as a MISMATCH because the corpus expectations are rounded text, so no value ships.
-test "rounded-expectation aggregates are refused by name" {
+/// The statistics family used to be refused by name because the SQLLogicTest harness compared
+/// a rounded expectation as exact text. The harness now applies DuckDB's own `ApproxEqual`
+/// rule, so the family is implemented and its values are pinned in
+/// aggregate_statistics_wbtest.mbt; this test keeps the historical reason from being
+/// reintroduced as a refusal.
+test "statistics aggregates answer instead of refusing" {
   let db = Database::new()
   for
     sql in [
@@ -2341,12 +2354,8 @@ test "rounded-expectation aggregates are refused by name" {
       "select sem(1)",
     ] {
     match db.execute(sql) {
-      Ok(_) => fail(sql + " must be refused rather than answered")
-      Err(error) =>
-        inspect(
-          error.message().contains("aggregate statistics:"),
-          content="true",
-        )
+      Ok(_) => ()
+      Err(error) => fail(sql + " must be answered: " + error.message())
     }
   }
 }

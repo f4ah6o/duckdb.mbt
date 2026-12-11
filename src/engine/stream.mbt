@@ -220,6 +220,7 @@ fn Database::stream_scoped(
         // A DESCRIBE source is a schema-derived relation, not a stored table; it is built by the
         // planner, so the pull-based path computes the result there and emits it in chunks.
         stmt.from is Some(DescribeRef(..)) ||
+        stmt.from is Some(SummarizeRef(..)) ||
         stmt.from is Some(CrossRef(..)) ||
         // A join is a blocking operator for the same reason a comma list is: it pairs rows of
         // two sources, which the pull-based path cannot interleave. Computing it once through
@@ -269,6 +270,7 @@ fn Database::stream_scoped(
         Some(SubqueryRef(..)) => ""
         // Never read for the same reason: a DESCRIBE source forces `blocking` above.
         Some(DescribeRef(..)) => ""
+        Some(SummarizeRef(..)) => ""
         // Never read for the same reason: both force `blocking` above.
         Some(TableFnRef(..)) => ""
         Some(GenerateSeriesRef(..)) => ""

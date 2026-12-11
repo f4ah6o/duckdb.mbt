@@ -161,9 +161,10 @@ test "nextafter: floating and integer pairs" {
     divide_mod_run(db, "select typeof(nextafter(1::FLOAT, 2::FLOAT))"),
     content="FLOAT",
   )
+  // A two-integer pair converts to DOUBLE; the corpus's 99 is accepted through ApproxEqual.
   inspect(
-    divide_mod_run(db, "select nextafter(99, 1)"),
-    content="ERROR[not_supported]",
+    divide_mod_run(db, "select nextafter(99, 1), typeof(nextafter(99, 1))"),
+    content="98.99999999999999 | DOUBLE",
   )
 }
 
@@ -263,5 +264,54 @@ test "divide and mod over a DECIMAL follow the measured rules" {
       db, "select mod(2.1::DECIMAL(2,1), NULL), mod(NULL, 2.1::DECIMAL(2,1))",
     ),
     content="NULL | NULL",
+  )
+}
+
+///|
+/// `//` over non-integer operands: DuckDB defines it for every numeric pair, with ordinary
+/// division as the VALUE and `/`'s measured result type, while a zero divisor still raises
+/// "Division by zero" for every type (unlike `/`, which answers infinity). Measured on 2.0.1.
+test "integer division accepts floating and DECIMAL operands" {
+  let db = Database::new()
+  inspect(
+    divide_mod_run(db, "select 7.5::DOUBLE//2, typeof(7.5::DOUBLE//2)"),
+    content="3.75 | DOUBLE",
+  )
+  inspect(
+    divide_mod_run(db, "select 7.5::FLOAT//2, typeof(7.5::FLOAT//2)"),
+    content="3.75 | FLOAT",
+  )
+  inspect(
+    divide_mod_run(db, "select 7::DECIMAL(4,1)//2, typeof(7::DECIMAL(4,1)//2)"),
+    content="3.5 | DOUBLE",
+  )
+  // A FLOAT beats a DECIMAL for the result type; a DOUBLE beats a FLOAT.
+  inspect(
+    divide_mod_run(
+      db, "select typeof(7.5::DECIMAL(4,1)//2.5::FLOAT), typeof(7.5::FLOAT//2.0::DOUBLE)",
+    ),
+    content="FLOAT | DOUBLE",
+  )
+  // The value is true division, so 2 // 7.5 is not 0.
+  inspect(
+    divide_mod_run(
+      db, "select abs((2//7.5::FLOAT)::DOUBLE - 0.2666666805744171) < 1e-9",
+    ),
+    content="true",
+  )
+  // A zero divisor is an error for every type, and TRY turns it into NULL. `/` by zero is
+  // still infinity, so the two operators stay distinct.
+  for
+    sql in [
+      "select 7::DECIMAL(4,1)//0::DECIMAL(4,1)", "select 7.5::DOUBLE//0.0", "select 7.5::FLOAT//0",
+    ] {
+    inspect(divide_mod_run(db, sql), content="ERROR[invalid_input]")
+  }
+  inspect(divide_mod_run(db, "select try(7.5::DOUBLE//0.0)"), content="NULL")
+  inspect(divide_mod_run(db, "select 7.5::DOUBLE/0.0 > 1e307"), content="true")
+  // Integer operands are unchanged: truncated toward zero and the promoted integer type.
+  inspect(
+    divide_mod_run(db, "select 7//2, -7//2, typeof(7::TINYINT//2::TINYINT)"),
+    content="3 | -3 | TINYINT",
   )
 }

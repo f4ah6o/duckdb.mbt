@@ -515,6 +515,7 @@ fn join_relations(
     names: combined_names,
     types: combined_types,
     origins: Some(combined_origins),
+    collations: None,
   }
   // NATURAL JOIN is USING over the names both sides share, in the LEFT side's order.
   let keys : Array[String] = if natural {
@@ -932,6 +933,7 @@ fn plan_join_step(
     names: combined_names,
     types: combined_types,
     origins: Some(combined_origins),
+    collations: None,
   }
   let keys : Array[String] = if natural {
     let common : Array[String] = []

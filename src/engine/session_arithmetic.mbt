@@ -31,7 +31,15 @@ fn install_session_arithmetic(db : Database) -> Unit {
     integer_division: db.integer_division,
     ieee_floating_point_ops: db.ieee_floating_point_ops,
     error_on_division_by_zero: db.error_on_division_by_zero,
+    optimizer_enabled: db.optimize,
   }
+}
+
+///|
+/// Whether the planner's statistics propagation runs. `STATS(expr)` reports its result, so a
+/// disabled optimizer answers NULL (measured on 2.0.1).
+fn optimizer_enabled() -> Bool {
+  active_exec_context.val.optimizer_enabled
 }
 
 ///|

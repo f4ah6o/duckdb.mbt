@@ -120,18 +120,19 @@ priv enum AggFunc {
   QuantileDiscList(Array[Double])
   /// `approx_quantile(expr, p)`.
   ///
-  /// DuckDB's `approx_quantile` is a t-digest sketch and returns an APPROXIMATE quantile. This
-  /// engine returns the EXACT quantile instead -- the same definition `quantile_cont` uses -- and
-  /// keeps the argument's type rather than forcing DOUBLE, so `approx_quantile(decimal_col, 0.5)`
-  /// is exact rather than a sketch estimate. That is a deliberate semantic deviation, recorded in
-  /// the name promises an approximation while this returns the precise answer.
+  /// DuckDB's `approx_quantile` is a t-digest sketch. This engine has no sketch and does not
+  /// invent one: it computes the quantile from the sorted group with the position rule measured
+  /// from DuckDB's answers (`p * n - 0.5`, clamped, interpolating between the neighbours and
+  /// rounding an exact type's result with ties to even; see `approx_quantile_sorted`), keeping
+  /// the argument's type rather than forcing DOUBLE. Above the sketch's threshold the two
+  /// diverge, so a caller depending on DuckDB's sketch output must not assume a match.
   ApproxQuantile(Double)
   /// `approx_quantile(expr, [p1, p2, ...])`: one exact quantile per percentile, as a LIST.
   ///
   /// DuckDB returns a LIST from the list form, with the argument's type as the element type. The
-  /// same semantic deviation as the scalar form applies and is stated again on purpose: this is
-  /// the EXACT quantile for every percentile, not a t-digest sketch. The returned list has one
-  /// element per percentile in the order the percentiles were written.
+  /// same rule as the scalar form applies (see `ApproxQuantile`): the measured position rule per
+  /// percentile, not a t-digest sketch. The returned list has one element per percentile in the
+  /// order the percentiles were written.
   ApproxQuantileList(Array[Double])
   /// `arg_max(value, key)`: the `value` from the row whose `key` is greatest.
   ArgMax
@@ -303,6 +304,63 @@ priv enum AggFunc {
   /// negative one is "combine_aggr multiplicity must be non-negative", and the result type is
   /// AGGREGATE_STATE of the same kind as the argument.
   CombineAggr
+  /// `var_pop(expr)`: the population variance, DOUBLE, over the non-NULL values. Welford's
+  /// online recurrence is the same one `stddev_pop` uses, divided by n instead of square-rooted;
+  /// a one-row group answers 0 and an empty or all-NULL group answers NULL.
+  VarPop
+  /// `var_samp(expr)` (alias `variance`): the sample variance, DOUBLE, divided by n-1. Fewer
+  /// than two non-NULL rows is undefined and answers NULL (measured on 2.0.1: `var_samp(1)`
+  /// is NULL while `var_pop(1)` is 0).
+  VarSamp
+  /// `sem(expr)`: the standard error of the mean, `stddev_pop(expr) / sqrt(n)`. DOUBLE; an empty
+  /// or all-NULL group is NULL and a one-row group is 0 (measured: `sem(1)` is 0.0).
+  Sem
+  /// `regr_avgx(y, x)`: the mean of x over the rows where BOTH arguments are non-NULL. DOUBLE.
+  ///
+  /// The FIRST argument is the dependent variable y and the second is x, as in the SQL standard
+  /// and in DuckDB's own signature (`regr_avgx(y, x)`). The corpus's extreme-value steps depend
+  /// on that order: `regr_sxx(0, 2e230*i)` is inf (x is huge) while `regr_sxx(2e230*i, 0)` is 0.
+  RegrAvgX
+  /// `regr_avgy(y, x)`: the mean of y over the rows where both arguments are non-NULL. DOUBLE.
+  RegrAvgY
+  /// `regr_sxx(y, x)`: `regr_count(y, x) * var_pop(x)`. DOUBLE. A one-pair group is 0 and no
+  /// pair is NULL.
+  RegrSxx
+  /// `regr_syy(y, x)`: `regr_count(y, x) * var_pop(y)`. DOUBLE. Same empty/one-pair rules as
+  /// `RegrSxx`.
+  RegrSyy
+  /// `regr_sxy(y, x)`: `regr_count(y, x) * covar_pop(y, x)`. DOUBLE. No pair is NULL; one pair is
+  /// 0 (measured: `regr_sxy(1,1)` is 0).
+  RegrSxy
+  /// `regr_slope(y, x)`: `covar_pop(y, x) / var_pop(x)`. DOUBLE. No pair is NULL; a group whose x
+  /// is constant has var_pop(x) == 0 and answers NaN, which is a VALUE in the corpus (measured:
+  /// `regr_slope(1,1)` is NaN, not NULL).
+  RegrSlope
+  /// `regr_intercept(y, x)`: `avg(y) - regr_slope(y, x) * avg(x)`. DOUBLE. No pair is NULL, and
+  /// a NaN slope (constant x) makes the intercept NULL (measured: `regr_intercept(1,1)` is NULL).
+  RegrIntercept
+  /// `regr_r2(y, x)`: the coefficient of determination. DOUBLE. NULL when var_pop(x) == 0, 1 when
+  /// var_pop(x) != 0 and var_pop(y) == 0, and `corr(y, x)^2` otherwise (measured:
+  /// `regr_r2(1,1)` is NULL, `regr_r2(0, 1e230*i)` is 1.0).
+  RegrR2
+  /// `corr(y, x)`: the Pearson correlation coefficient, `covar_pop(y,x) / (stddev_pop(x) *
+  /// stddev_pop(y))`. DOUBLE. No pair is NULL; a constant side has a zero deviation and answers
+  /// NaN, which the corpus writes as an expected value (measured: `corr(1,1)` is NaN).
+  Corr
+  /// `kurtosis(expr)`: the bias-corrected sample excess kurtosis, DOUBLE, computed with the
+  /// online central moments of Terriberry/Pebay (the same accumulator DuckDB 2.0.1 uses, so a
+  /// constant input has M2 EXACTLY 0 and answers NULL instead of rounding noise). Fewer than four
+  /// non-NULL rows, or M2 == 0, answer NULL; a non-finite result is the oracle's Out of Range
+  /// error (measured: kurtosis of (2e304..2e307) errors, and `kurtosis(10)` over five identical
+  /// rows is NULL).
+  Kurtosis
+  /// `kurtosis_pop(expr)`: the population excess kurtosis (`m4/m2^2 - 3`). DOUBLE. Fewer than two
+  /// non-NULL rows, or M2 == 0, answer NULL; a non-finite result is the same Out of Range error.
+  KurtosisPop
+  /// `skewness(expr)`: the bias-corrected sample skewness. DOUBLE; the same central-moment
+  /// accumulator as `kurtosis`. Fewer than three non-NULL rows, or M2 == 0, answer NULL; a
+  /// non-finite result is the oracle's Out of Range error.
+  Skewness
 }
 
 ///|
@@ -866,6 +924,17 @@ priv enum FromSource {
     as_name~ : String?,
     column_names~ : Array[String],
   )
+  /// `FROM (SUMMARIZE <query>)`: DuckDB's per-column statistics relation as a FROM source.
+  ///
+  /// The relation is NOT the query's rows: it has one row per column of the query's result, with
+  /// the twelve statistics columns of `summarize_relation`. The inner query is MATERIALISED,
+  /// because the statistics are computed from its values rather than its schema. `SUMMARIZE
+  /// <table>` parses as `SUMMARIZE (SELECT * FROM <table>)`, so both spellings reach this node.
+  SummarizeRef(
+    query~ : SelectStmt,
+    as_name~ : String?,
+    column_names~ : Array[String],
+  )
   /// `FROM a, b, ...`: SQL's comma-separated FROM, which is the CROSS JOIN of its items.
   ///
   /// It is a node of its own rather than a `JoinRef` because nothing about it is conditional:
@@ -1132,6 +1201,9 @@ priv enum Statement {
     /// The declared columns. A GENERATED column also appears here, with the type its
     /// expression binds to; `generated` carries the expression for it.
     columns~ : Array[(String, LogicalType)],
+    /// Per-column COLLATE name, or `None`. DuckDB stores it in the column's type; this catalog
+    /// records it beside the column and keeps the LogicalType VARCHAR.
+    collations~ : Array[String?],
     /// The generated columns: (column index, expression), in written order.
     ///
     /// DuckDB computes a generated column's value from the row on every read and refuses to
@@ -1139,6 +1211,12 @@ priv enum Statement {
     /// than materialised at CREATE. An expression that reads another generated column is
     /// refused by name (see `execute_statement`), which is the measured subset.
     generated~ : Array[(Int32, Expr)],
+    /// Column DEFAULT expressions: (column index, expression), in written order.
+    ///
+    /// DuckDB binds the expression against the table's schema and requires it to be a constant;
+    /// the cast to the column type happens at bind time, so a default of the wrong type is a
+    /// Conversion error at CREATE rather than at the INSERT that would use it.
+    defaults~ : Array[(Int32, Expr)],
     /// Column constraints written in the definition, in written order.
     constraints~ : Array[ColumnConstraint],
     if_not_exists~ : Bool,
@@ -1154,6 +1232,12 @@ priv enum Statement {
     query~ : SelectStmt,
     or_replace~ : Bool,
     temp~ : Bool,
+    /// Per-output-column COLLATE name, or `None` for a plain column.
+    ///
+    /// DuckDB stores the collation in the column's TYPE, so later comparisons, DISTINCT and HASH
+    /// use it while a plain projection still answers the original text. This catalog records the
+    /// name beside the column instead; the column's LogicalType stays VARCHAR.
+    collations~ : Array[String?],
   )
   /// `CREATE [OR REPLACE] [TEMP] VIEW <name>[(<columns>)] AS <query>`.
   ///
@@ -1185,6 +1269,9 @@ priv enum Statement {
     columns~ : Array[String],
     by_name~ : Bool,
     query~ : SelectStmt,
+    /// `OR REPLACE`: a row whose UNIQUE/PRIMARY KEY collides with an inserted row is deleted
+    /// before the insert, which is DuckDB's rule for this statement.
+    or_replace~ : Bool,
   )
   /// DROP TABLE.
   DropTable(name~ : String, path~ : Array[String], if_exists~ : Bool)
@@ -1196,6 +1283,7 @@ priv enum Statement {
     path~ : Array[String],
     columns~ : Array[String],
     rows~ : Array[Array[Expr]],
+    or_replace~ : Bool,
   )
   /// `UPDATE <table> [AS <alias>] SET <column> = <expr> [, ...] [FROM <source>] [WHERE <expr>]`.
   ///
@@ -1273,6 +1361,26 @@ priv enum Statement {
   Pragma(name~ : String, value~ : Expr?)
   /// `RESET <name>`: restore a session setting's default.
   Reset(name~ : String)
+  /// `CHECKPOINT`: flush the database's write-ahead log to durable storage.
+  ///
+  /// This engine keeps a session's data in memory and has no WAL or database file to flush, so
+  /// the statement is a documented no-op: DuckDB prints nothing and its only observable effect
+  /// is durable storage, which does not exist here.
+  Checkpoint
+  /// `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <name> ON <table> (<expr>, ...)`.
+  ///
+  /// An index is a physical access path: it changes no query's rows, only how they are found.
+  /// This engine has no access paths to build, so the statement is validated (the table must
+  /// exist, the expressions must bind) and otherwise records nothing -- the same rule the
+  /// in-memory CHECKPOINT follows. A UNIQUE index WOULD change which rows are accepted, so that
+  /// form is refused by name rather than accepted as a no-op.
+  CreateIndex(
+    name~ : String,
+    table~ : String,
+    path~ : Array[String],
+    columns~ : Array[Expr],
+    if_not_exists~ : Bool,
+  )
   /// `CREATE [OR REPLACE] [TEMP] MACRO <name>(<params>) AS [TABLE] <body>`.
   ///
   /// The body is the source TEXT written after `AS`, not a parsed expression. A macro is

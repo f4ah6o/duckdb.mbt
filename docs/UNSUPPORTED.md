@@ -11,68 +11,36 @@ not implement its directive, so it is excluded from the ratio rather than hidden
 case carries the *first* feature the engine refused, so each count is a lower bound.
 
 ```
-SQLLOGICTEST judged=8677 pass=8322 mismatch=0 unsupported=355 skip=2185
+SQLLOGICTEST judged=9506 pass=9469 mismatch=0 unsupported=37 skip=2085
 SLTCORPUS files=366
 ```
 
 | Root cause | Cases unlocked | Files affected | Representative statement |
 |---|---|---|---|
-| `aggregate statistics: regr family` | 46 | 1 | `select regr_avgx(NULL,NULL)` |
-| `table function in FROM: test_all_types()` | 42 | 5 | `SELECT to_hex(min(bignum)), to_hex(max(bignum)) FROM test_all_types()` |
-| `scalar function: jaro similarity` | 41 | 1 | `select jaro_winkler_similarity('CRATE', 'TRACE')` |
-| `scalar function: list distance/cosine` | 26 | 2 | `SELECT list_cosine_similarity([1, 2, 3]::FLOAT[], [1, 2, 3]::FLOAT[]);` |
-| `aggregate statistics: kurtosis/skewness` | 25 | 2 | `select kurtosis()` |
-| `scalar function: STATS over a non-constant expression` | 23 | 3 | `SELECT s.child_stats.min, s.child_stats.max, s.child_stats.has_null, s.has_null FROM (SELECT STATS([i]) s FROM integers LIMIT 1)` |
-| `scalar function` | 18 | 11 | `select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)` |
-| `aggregate statistics: var_pop/var_samp` | 13 | 1 | `SELECT var_samp(1)` |
-| `table function in FROM: test_vector_types()` | 13 | 2 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
 | `statement: EXPLAIN` | 11 | 8 | `EXPLAIN SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(a` |
-| `mode with tied counts` | 8 | 2 | `SELECT g, mode(v ORDER BY ord), mode(v ORDER BY ord DESC) FROM mode_rewrite GROUP BY g ORDER BY g;` |
-| `scalar function: trunc over a floating value` | 8 | 2 | `select trunc('NAN'::DOUBLE), trunc('infinity'::DOUBLE), trunc('-infinity'::DOUBLE);` |
-| `aggregate statistics: corr` | 7 | 1 | `select corr()` |
-| `operator: list distance (<-> and <=>)` | 6 | 1 | `SELECT [1.0, 2.0] <-> [2.0, 4.0];` |
-| `parse: unknown type name 'UNION'` | 6 | 3 | `SELECT typeof(union_extract(NULL::UNION(a DATE, b INT), 'a'))` |
-| `aggregate statistics: sem` | 5 | 1 | `select sem()` |
-| `statement: COPY` | 5 | 5 | `COPY (SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs` |
-| `range() materialisation` | 4 | 4 | `SELECT count(*) FROM (  SELECT g, approx_top_k(v, 1) a  FROM (SELECT i % 100000 g, CASE WHEN (i // 100000) < 5 THEN 0 ELSE i // 100000 END v FROM range(1600000)` |
-| `table function in FROM: duckdb_sequences()` | 4 | 1 | `SELECT last_value BETWEEN 4 AND 5 FROM duckdb_sequences() WHERE sequence_name='transitive_calls';` |
-| `date and timestamp literals` | 3 | 2 | `select date::bignum FROM test_all_types() limit 1;` |
-| `CAST to DATE from this value` | 2 | 2 | `insert into dates select date '2020-01-01' + interval (r*7) day from range(20) t(r)` |
-| `scalar function: ceil/floor over a 128-bit integer` | 2 | 1 | `select floor(1::HUGEINT), floor('-1329227995784915872903807060280344576'::HUGEINT), floor(0::HUGEINT)` |
+| `scalar function` | 9 | 3 | `SELECT array_distance(TRY_CAST(a AS FLOAT[3]), [1, 2, 3]::FLOAT[3]) FROM (SELECT [uuid(), uuid(), uuid()]::UUID[3] a)` |
+| `statement: COPY` | 6 | 6 | `COPY (SELECT abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs(abs` |
+| `table function in FROM: pragma_storage_info()` | 3 | 2 | `SELECT DISTINCT segment_type FROM pragma_storage_info('stored') WHERE segment_type IN ('TINYINT', 'DECIMAL(10,1)') ORDER BY segment_type` |
 | `statement: ATTACH/DETACH` | 2 | 2 | `ATTACH '{TEST_DIR}/array_fold_validity.duckdb' AS array_fold_db (ROW_GROUP_SIZE 2048)` |
-| `statement: CHECKPOINT` | 2 | 2 | `CHECKPOINT` |
 | `USING SAMPLE` | 2 | 1 | `SELECT list(i ORDER BY i) FROM (SELECT * FROM range(100) t(i) USING SAMPLE 5 ROWS)` |
 | `arg_max/arg_min with a count over tied keys` | 1 | 1 | `SELECT arg_max(arg, val, 2 ORDER BY arg) FROM t1 GROUP BY val;` |
-| `cross join row count` | 1 | 1 | `SELECT n, skewness(x) FROM (SELECT 69.6::DECIMAL(7,2) AS x, n FROM range(1, 1001) r(n), range(0, 1001) k(k) WHERE k < n) GROUP BY n HAVING n IN (3, 18, 19, 20, ` |
-| `DECIMAL modulo whose exact result needs more than 38 digits` | 1 | 1 | `SELECT 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004` |
-| `DISTINCT with an aggregate ORDER BY` | 1 | 1 | `SELECT mode(DISTINCT v ORDER BY v), mode(DISTINCT v ORDER BY v DESC) FROM mode_rewrite WHERE g = 1;` |
-| `EXPORT_STATE over avg(TIMESTAMP)` | 1 | 1 | `SELECT  FINALIZE(AVG(NULL::SMALLINT) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::DOUBLE) EXPORT_STATE) IS NULL,  FINALIZE(AVG(NULL::TIMESTAMP) EXPORT_STATE) IS N` |
-| `INSERT OR REPLACE` | 1 | 1 | `INSERT OR REPLACE INTO tbl2 BY NAME (SELECT 22 AS b);` |
-| `list literal with a decimal cast that drops digits` | 1 | 1 | `SELECT [99999999999999999999999999999999999.9, 9.99999999999999999999999999999999999]` |
-| `scalar function: nextafter over two integers` | 1 | 1 | `select nextafter(99, 1)` |
-| `SET debug_verify_aggregate_state_export` | 1 | 1 | `SET debug_verify_aggregate_state_export=true` |
-| `SET debug_verify_serializer` | 1 | 1 | `SET debug_verify_serializer=true;` |
-| `SET variant_minimum_shredding_size` | 1 | 1 | `SET variant_minimum_shredding_size = 0;` |
-| `statement: DESCRIBE` | 1 | 1 | `SUMMARIZE inf_test;` |
-| `SUMMARIZE` | 1 | 1 | `SELECT column_name, avg FROM (SUMMARIZE (SELECT * FROM (VALUES ('infinity'::TIMESTAMP), ('-infinity'::TIMESTAMP)) t(ts)));` |
-| `table function in FROM: duckdb_columns()` | 1 | 1 | `SELECT data_type FROM duckdb_columns() WHERE table_name = 'v'` |
-| `table function in FROM: histogram_values() default technique over VARCHAR` | 1 | 1 | `SELECT * FROM histogram_values(integers, (i%2)::VARCHAR)` |
-| `table function in FROM: histogram_values() over BOOLEAN` | 1 | 1 | `SELECT * FROM histogram_values(booleans, b) ORDER BY bin` |
-| `table function in FROM: histogram_values() over INTEGER[]` | 1 | 1 | `SELECT * FROM histogram_values(integers, [i%2]) ORDER BY bin` |
 | `table function in FROM: histogram_values() with technique 'sample'` | 1 | 1 | `SELECT * FROM histogram_values(integers, i%2, technique := 'sample')` |
 | `table function in FROM: read_json()` | 1 | 1 | `CREATE OR REPLACE TABLE sleep_nested_profiling AS SELECT * FROM read_json('{TEST_DIR}/sleep_nested_profiling.json')` |
-| `window function corr` | 1 | 1 | `select  corr(v, v2) over (partition by k)     from aggr;` |
-| `window function kurtosis` | 1 | 1 | `select kurtosis(v2) over (partition by v)     from aggr;` |
-| `window function regr_avgx` | 1 | 1 | `select  regr_avgx(v, v2) over (partition by k)     from aggr;` |
-| `window function regr_avgy` | 1 | 1 | `select  regr_avgy(v, v2) over (partition by k)     from aggr;` |
-| `window function regr_intercept` | 1 | 1 | `select  regr_intercept(v, v2) over (partition by k)     from aggr;` |
-| `window function regr_r2` | 1 | 1 | `select  regr_r2(v, v2) over (partition by k)     from aggr;` |
-| `window function regr_slope` | 1 | 1 | `select  regr_slope(v, v2) over (partition by k)     from aggr;` |
-| `window function regr_sxx` | 1 | 1 | `select  regr_sxx(v, v2) over (partition by k)     from aggr;` |
-| `window function regr_sxy` | 1 | 1 | `select  regr_sxy(v, v2) over (partition by k)     from aggr;` |
-| `window function regr_syy` | 1 | 1 | `select  regr_syy(v, v2) over (partition by k)     from aggr;` |
-| `window function sem` | 1 | 1 | `select k, sem(v) over (partition by k) from aggr order by all` |
-| `window function skewness` | 1 | 1 | `select skewness(v2) over (partition by v)     from aggr order by v;` |
+| `table function in FROM: test_vector_types()` | 1 | 1 | `SELECT "-"(c1, c2) FROM test_vector_types(CAST(NULL AS BIGNUM), CAST(NULL AS BIGNUM)) AS test_vector_types(c1, c2)` |
+
+
+## Why these remain
+
+Every row above is a construct the engine REFUSES BY NAME rather than answering a plausible
+wrong value. Each case is classified from this run, so a class whose cases get implemented
+disappears from the table instead of leaving a stale claim behind:
+
+| Class | Cases | Root causes | Why it is not implemented |
+|---|---|---|---|
+| Engine artifacts | 16 | `statement: EXPLAIN` (11 cases), `table function in FROM: pragma_storage_info()` (3 cases), `arg_max/arg_min with a count over tied keys`, `table function in FROM: test_vector_types()` | the values describe DuckDB's own execution internals -- its plan text, its storage segments, its vector layouts, its heap tie order -- so reproducing them would copy an implementation this engine does not share |
+| Randomness | 11 | `scalar function` (8 cases), `USING SAMPLE` (2 cases), `table function in FROM: histogram_values() with technique 'sample'` | the corpus pins DuckDB's PRNG output by seed, so answering would mean reproducing its generator stream |
+| JSON value type | 1 | `scalar function` | the step's expected row holds a JSON array inside a STRUCT, so a JSON value type is a feature of its own |
+| File I/O | 9 | `statement: COPY` (6 cases), `statement: ATTACH/DETACH` (2 cases), `table function in FROM: read_json()` | the engine is a pure in-memory SQL engine; storage, file formats and CSV/JSON readers belong to the bindings |
 
 The upstream corpus is additive and version-pinned (`tests/sqllogictest/provenance.json`,
 `tests/sqllogictest/cumulative.json`); it is measured separately from the fixed 71-case

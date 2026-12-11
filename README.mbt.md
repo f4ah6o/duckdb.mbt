@@ -4,7 +4,7 @@
 [mooncakes.io](https://mooncakes.io/docs/f4ah6o/duckdb)
 [License](LICENSE)
 
-DuckDB for MoonBit — native (`libduckdb`), Node.js (`@duckdb/node-api`), and browser WASM (`@duckdb/duckdb-wasm`) bindings, plus a zero-FFI pure MoonBit SQL engine (`f4ah6o/duckdb/engine`) and Quack remote protocol helpers (`f4ah6o/duckdb/quack`).
+Zero-FFI, ultra-lightweight, instant-start DuckDB-compatible SQL engine in Pure MoonBit (`@f12o/duckdb` for JS ESM / Wasm-GC, `f4ah6o/duckdb/engine` for MoonBit), alongside native (`libduckdb`), Node.js (`@duckdb/node-api`), and browser WASM (`@duckdb/duckdb-wasm`) bindings plus Quack remote protocol helpers (`f4ah6o/duckdb/quack`).
 
 The pure engine uses a Lean-checked kernel for `WHERE` predicates built from Boolean
 logic and comparisons between an `INTEGER` column and an integer literal. Its [guarantee ledger](docs/BOOLEAN-WHERE-GUARANTEE.md)
@@ -12,6 +12,53 @@ distinguishes the IR theorems from DuckDB 2.0.1 measurements and runtime tests.
 For direct `INTEGER` arithmetic, the [arithmetic ledger](docs/INTEGER-ARITH-GUARANTEE.md)
 explains when an evaluated row returns a value, NULL, or an overflow error, and why this
 does not determine whether an optimizer evaluates a guarded expression.
+
+## Quick Start (`@f12o/duckdb` — Browser / Edge / Node)
+
+```bash
+pnpm add @f12o/duckdb
+```
+
+```ts
+import { Database } from "@f12o/duckdb";
+
+const db = new Database();
+db.register("sales", [
+  { region: "Aichi", amount: 1200 },
+  { region: "Tokyo", amount: 1800 },
+  { region: "Aichi", amount: 900 },
+]);
+const rows = db.query("SELECT region, SUM(amount) AS total FROM sales GROUP BY region");
+db.close();
+```
+
+- **Default entry (`@f12o/duckdb`)**: zero-dependency Pure ESM (`target=js`). Synchronous `query()` with no Web Worker, no `.wasm` loader, and no Node built-ins — works in browsers, Node, Bun, Deno, and Cloudflare Workers.
+- **Wasm-GC entry (`@f12o/duckdb/wasm`)**: optional `loadDuckDB(bytes)` entry paired with `@f12o/duckdb/core.wasm` for Wasm-GC environments.
+
+## `@f12o/duckdb` vs `@duckdb/duckdb-wasm`
+
+Refresh this table with `pnpm run build:bindings && pnpm run bench:vs-wasm -- --update-readme`, and
+verify the committed table with `pnpm run check:bench-readme`.
+
+<!-- bench:vs-duckdb-wasm:start -->
+| Metric | `@f12o/duckdb` (Pure JS) | `@duckdb/duckdb-wasm` (base) |
+|---|---|---|
+| Bundle (Raw / gzip / brotli) | 6.51 MB / 751.1 KB / 466.3 KB | 32.96 MB / 8.39 MB / 5.67 MB |
+| TTFQ (cold start, median) | 40.64 ms | 295.69 ms |
+| 10k rows GROUP BY | 2.87 ms | 0.55 ms |
+| 10k rows ORDER BY LIMIT 10 | 4.50 ms | 1.10 ms |
+| 100k rows GROUP BY | 12.13 ms | 1.19 ms |
+| 100k rows ORDER BY LIMIT 10 | 41.40 ms | 3.37 ms |
+| Edge / Sync API | Yes (no Worker, no Wasm loader) | Async Worker / Wasm init |
+<!-- bench:vs-duckdb-wasm:end -->
+
+The table is one recorded run (`benchmarks/vs_duckdb_wasm.json` names the machine and versions);
+timings are machine-specific. SQL coverage is tracked separately in [CONFORMANCE.md](CONFORMANCE.md).
+
+### When to use / When NOT to use
+
+- **Use `@f12o/duckdb`** for Edge Workers (Cloudflare Workers / Deno Deploy), lightweight browser UI filtering, Vitest/unit tests, and in-memory SQL over arrays or CSV up to ~10k–100k rows where bundle size, cold-start latency, and synchronous ergonomics matter.
+- **Use `@duckdb/duckdb-wasm`** (or native DuckDB) for multi-hundred-MB to multi-GB Parquet/Arrow files, SIMD-accelerated OLAP scans, HTTP range-request queries, or full DuckDB extension/SQL coverage.
 
 ## Packages
 
@@ -86,7 +133,7 @@ match conn.execute("SELECT 1 AS a, 'duck' AS b") {
 conn.close()
 ```
 
-- **Conformance (DuckDB v2.0.1 target)**: 71/71 PASS on the differential regression corpus across `js`, `wasm-gc`, `wasm`, and `native`; 8,322 PASS / 0 MISMATCH / 355 UNSUPPORTED on the pinned DuckDB v2.0.1 SQLLogicTest corpus (366 files).
+- **Conformance (DuckDB v2.0.1 target)**: 71/71 PASS on the differential regression corpus across `js`, `wasm-gc`, `wasm`, and `native`; 9,469 PASS / 0 MISMATCH / 37 UNSUPPORTED of 9,506 judged on the pinned DuckDB v2.0.1 SQLLogicTest corpus (366 files).
 - **Streaming & cancellation**: supports `Database::open_query` / `Connection::open_query` (`QueryStream`), `Database::stream` (`ChunkStream`), `CancelToken`, and `ExternalCatalog` attachment.
 - See [CONFORMANCE.md](CONFORMANCE.md) for live generated numbers and [docs/UNSUPPORTED.md](docs/UNSUPPORTED.md) for the ranked unsupported feature backlog.
 

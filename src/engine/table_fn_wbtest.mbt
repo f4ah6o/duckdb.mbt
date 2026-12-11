@@ -123,7 +123,7 @@ test "generate_series: count(*) and a LIMIT stream any representable size" {
   // A blocking operator still materialises, and the shared bound names the function that made
   // the rows rather than `range()`.
   let refusal = table_fn_case(
-    db, "SELECT sum(i) FROM generate_series(0, 1000000) t(i)",
+    db, "SELECT sum(i) FROM generate_series(0, 1700000) t(i)",
   )
   inspect(refusal, content="NOT SUPPORTED generate_series() materialisation")
 }
@@ -590,17 +590,76 @@ test "histogram_values: a missing column is a Binder rejection, other techniques
 ///|
 test "table functions with no exact row set are refused by name" {
   let db = Database::new()
+  // test_all_types() and its use_large_bignum form are both implemented (the fixture's own 59
+  // columns and three rows). The widened form's BIGNUM cells are 8 388 607-byte magnitudes, so
+  // the assertion counts rows rather than rendering one.
   inspect(
-    table_fn_case(db, "SELECT * FROM test_all_types()"),
-    content="NOT SUPPORTED table function in FROM: test_all_types()",
+    table_fn_case(db, "SELECT count(*) FROM test_all_types()"),
+    content="3",
+  )
+  inspect(
+    table_fn_case(
+      db, "SELECT count(*) FROM test_all_types(use_large_bignum := true)",
+    ),
+    content="3",
   )
   inspect(
     table_fn_case(db, "SELECT * FROM test_vector_types(NULL::INT)"),
     content="NOT SUPPORTED table function in FROM: test_vector_types()",
   )
+  // The rows of test_vector_types are DuckDB's internal vector-layout data, not a defined
+  // table: measured on 2.0.1, two BIGNUM arguments produce ELEVEN fixed rows (the type's
+  // minimum, its maximum, NULL, and the constant/dictionary/sequence encodings), which is an
+  // artifact of its execution engine. pragma_storage_info() and read_json() are likewise
+  // refused: the first reports storage segments this engine has no layout for, the second
+  // needs a JSON reader. Both stay refused BY NAME rather than answered with a plausible row.
   inspect(
-    table_fn_case(db, "SELECT * FROM duckdb_sequences()"),
-    content="NOT SUPPORTED table function in FROM: duckdb_sequences()",
+    table_fn_case(db, "SELECT * FROM pragma_storage_info('t')"),
+    content="NOT SUPPORTED table function in FROM: pragma_storage_info()",
+  )
+  inspect(
+    table_fn_case(db, "SELECT * FROM read_json('x.json')"),
+    content="NOT SUPPORTED table function in FROM: read_json()",
+  )
+  // duckdb_sequences() and duckdb_columns() are implemented (the measured shapes are in their
+  // code comments); these rows pin the parts the corpus reads.
+  ignore(run(db, "create sequence seq start 5"))
+  inspect(
+    table_fn_case(
+      db, "select sequence_name, start_value, min_value, max_value, increment_by, cycle, last_value from duckdb_sequences() where sequence_name = 'seq'",
+    ),
+    content="seq|5|1|9223372036854775807|1|false|NULL",
+  )
+  inspect(
+    table_fn_case(
+      db, "select sql from duckdb_sequences() where sequence_name = 'seq'",
+    ),
+    content="CREATE SEQUENCE seq INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START 5 NO CYCLE;",
+  )
+  // `sql` shows the NEXT value after the sequence has been used; `start_value` keeps the
+  // declared one (measured on 2.0.1).
+  ignore(run(db, "select nextval('seq')"))
+  inspect(
+    table_fn_case(
+      db, "select start_value, last_value, sql from duckdb_sequences() where sequence_name = 'seq'",
+    ),
+    content="5|5|CREATE SEQUENCE seq INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START 6 NO CYCLE;",
+  )
+  // duckdb_columns(): a column's declared type and the numeric metadata the oracle reports.
+  ignore(run(db, "create table coltt(i integer not null, s varchar)"))
+  inspect(
+    table_fn_case(
+      db, "select column_name, data_type, data_type_id, numeric_precision, numeric_precision_radix, numeric_scale, is_nullable from duckdb_columns() where table_name = 'coltt' order by column_index",
+    ),
+    content="i|INTEGER|13|32|2|0|false ; s|VARCHAR|25|NULL|NULL|NULL|true",
+  )
+  // A view's columns are described too, with the view's alias applied.
+  ignore(run(db, "create view colv as select repeat('x', 2) as s"))
+  inspect(
+    table_fn_case(
+      db, "select column_name, data_type from duckdb_columns() where table_name = 'colv'",
+    ),
+    content="s|VARCHAR",
   )
 }
 
@@ -1073,11 +1132,11 @@ test "histogram(): unimplemented techniques are refused by name" {
     ),
     content="NOT SUPPORTED table function in FROM: histogram() with technique 'sample'",
   )
-  // No technique named: the implicit one resolves per type, which this engine lacks for
-  // VARCHAR, so it refuses by name instead of answering the explicit-technique Binder error.
+  // No technique named: the implicit one resolves per type. For VARCHAR DuckDB keeps the values
+  // as bins and labels each with the VALUE itself (measured on 2.0.1: '0' and '1' labels here).
   inspect(
     table_fn_case(db, "SELECT * FROM histogram(integers, (i%2)::VARCHAR)"),
-    content="NOT SUPPORTED table function in FROM: histogram() default technique over VARCHAR",
+    content="0|1|████████████████████████████████████████████████████████████████████████████████ ; 1|1|████████████████████████████████████████████████████████████████████████████████",
   )
   // Explicit equi-width over VARCHAR IS DuckDB's Binder rejection.
   inspect(

@@ -1,6 +1,11 @@
 ///|
 test "varith binder and pre-adapter SQL contract" {
-  let schema : Schema = { names: ["i"], types: [Integer], origins: None, }
+  let schema : Schema = {
+    names: ["i"],
+    types: [Integer],
+    origins: None,
+    collations: None,
+  }
   for rhs in ["1", "-1", "2147483648", "i"] {
     guard parse_sql("select i + " + rhs) is Ok(Select(s)) else { fail("parse") }
     guard s.items[0] is Item(expr~, ..) else { fail("item") }

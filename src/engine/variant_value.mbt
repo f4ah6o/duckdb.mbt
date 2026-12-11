@@ -35,6 +35,8 @@ fn variant_unwrap(value : Scalar) -> Scalar {
 /// '2020-01-01 00:00:00+00' = TIMESTAMP '2020-01-01' is false).
 fn variant_rank(value : Scalar) -> Int32 {
   match value {
+    // A union takes its active member's rank, exactly as the variant encoding does.
+    UnionValue(value~, ..) => variant_rank(value)
     Null => 17
     Bool(_) => 1
     // Every integer width, DECIMAL and BIGNUM fold into one NUMBER rank: measured, 1::TINYINT,
@@ -393,6 +395,7 @@ fn cast_to_variant(value : Scalar) -> Scalar {
 /// DECIMAL's own scale is preserved because it IS observable in the value and its display.
 fn variant_inner_type(value : Scalar) -> LogicalType {
   match value {
+    UnionValue(value~, ..) => variant_inner_type(value)
     Null => Null
     Bool(_) => Boolean
     Int(_) => BigInt

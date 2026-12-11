@@ -290,7 +290,12 @@ test "vbool corruption raises internal even for zero rows" {
 
 ///|
 test "vbool binder shapes for negative SQL constants" {
-  let schema : Schema = { names: ["score"], types: [Integer], origins: None, }
+  let schema : Schema = {
+    names: ["score"],
+    types: [Integer],
+    origins: None,
+    collations: None,
+  }
   for rhs in ["-1", "-2147483648"] {
     guard parse_sql("SELECT score = " + rhs) is Ok(Select(stmt)) else {
       fail("parse")

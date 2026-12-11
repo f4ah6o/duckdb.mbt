@@ -714,29 +714,37 @@ test "the == operator is equality" {
 }
 
 ///|
-/// `<->` and `<=>` are `list_distance` and `list_cosine_distance`, neither of which this engine
-/// implements, so they are refused BY NAME instead of surfacing as "expected an expression" at
-/// the token after the operator.
-///
-/// The distance functions are NOT implemented on purpose, and this is the measurement behind
-/// that decision: the corpus's DOUBLE expectations in list_distance.test are the upstream file's
-/// float-rounded text ("10.392304" where DuckDB itself renders 10.392304845413264), because
-/// DuckDB's own runner compares doubles numerically while this harness compares an `I` column as
-/// exact text. A correct DOUBLE overload would therefore be scored as a mismatch. A refusal is
-/// the only honest answer until the corpus can express that step.
-test "list distance operators are refused by name" {
+/// `<->` and `<=>` are `list_distance` and `list_cosine_distance`. They desugar to those
+/// scalar functions and bind tighter than a comparison but looser than `+`: measured on 2.0.1,
+/// `[0.0, 0.0] <-> [3.0, 4.0] = 5.0` is true, while `[1.0, 2.0] <-> [2.0, 4.0] + 1` groups as
+/// `[1.0, 2.0] <-> ([2.0, 4.0] + 1)` and is a Binder error over a list and an integer.
+test "list distance operators desugar to the distance functions" {
   let db = Database::new()
-  for
-    sql in [
-      "SELECT [1.0, 2.0] <-> [2.0, 4.0]", "SELECT [1.0, 2.0]<->[2.0, 4.0]", "SELECT [1.0, 2.0] <=> [2.0, 4.0]",
-    ] {
-    inspect(
-      grammar_refusal(db, sql).contains("operator: list distance"),
-      content="true",
-    )
+  inspect(
+    text_of(run(db, "SELECT [1.0, 2.0] <-> [2.0, 4.0]")),
+    content="2.23606797749979",
+  )
+  // No whitespace around the operator is the same token.
+  inspect(
+    text_of(run(db, "SELECT [1.0, 2.0]<->[2.0, 4.0]")),
+    content="2.23606797749979",
+  )
+  inspect(text_of(run(db, "SELECT [1.0, 2.0] <=> [2.0, 4.0]")), content="0")
+  // Precedence: comparison is looser, `+` is tighter.
+  inspect(
+    text_of(run(db, "SELECT [0.0, 0.0] <-> [3.0, 4.0] = 5.0")),
+    content="true",
+  )
+  match db.execute("SELECT [1.0, 2.0] <-> [2.0, 4.0] + 1") {
+    Ok(_) => fail("`+` must bind tighter than the distance operator")
+    Err(error) =>
+      inspect(
+        error.message().contains("+(DECIMAL(2,1)[], INTEGER)"),
+        content="true",
+      )
   }
   // `<-` without the closing `>` is still less-than applied to a negation, and `<=` without it
-  // is still less-than-or-equal: the new tokens must swallow neither.
+  // is still less-than-or-equal: the tokens must swallow neither.
   inspect(
     text_of(run(db, "SELECT 1 < -1, 1<-1, 1 <= -1, 1<=-1")),
     content="false|false|false|false",

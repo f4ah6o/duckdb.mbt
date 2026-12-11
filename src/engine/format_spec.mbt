@@ -1211,6 +1211,8 @@ fn fmt_render_string(
 /// same renderers the rest of the engine uses for display.
 fn fmt_coerce(value : Scalar) -> FmtArg raise EngineError {
   match value {
+    // A UNION formats as its active member (DuckDB renders and formats the member value).
+    UnionValue(value~, ..) => fmt_coerce(value)
     Bool(b) => FmtArgBool(b)
     Int(v) => FmtArgInt(v)
     HugeInt(v) => FmtArgHuge(v)

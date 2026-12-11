@@ -23,7 +23,12 @@ fn list_has_element_types_ok(left : LogicalType, right : LogicalType) -> Bool {
   // Numeric element types are promoted, which is what makes INT[] against DECIMAL[] bind.
   // A nested list is left to the exact-type rule above: promoting inside a list would need a
   // structural comparison the engine does not have, so it is refused instead of guessed.
-  left.is_numeric() && right.is_numeric()
+  // Numeric element types are promoted, which is what makes INT[] against DECIMAL[] bind.
+  // A BOOLEAN pairs with a numeric element type through DuckDB's own implicit cast (measured:
+  // list_intersect([true, false], [1, 0]) is [0, 1]), taking the numeric side's type.
+  (left.is_numeric() && right.is_numeric()) ||
+  (left == LogicalType::Boolean && right.is_numeric()) ||
+  (right == LogicalType::Boolean && left.is_numeric())
 }
 
 ///|
@@ -99,18 +104,55 @@ fn list_has_apply(
 ///     ([NULL,1] against [1,NULL] is [1]);
 ///   * a NULL FIRST list makes the answer NULL, while a NULL SECOND list is the empty list
 ///     (list_intersect([1,2], NULL) is [] and list_intersect(NULL, [1,2]) is NULL).
-fn list_intersect_apply(args : Array[Scalar]) -> Scalar raise EngineError {
+///
+/// The two lists are cast to the BOUND element type first, which is DuckDB's rule: a BOOLEAN
+/// list against an INTEGER list intersects at INTEGER (measured: list_intersect([1, 0],
+/// [true, false]) is [1, 0] once sorted), so the output carries the common type rather than the
+/// right list's raw values.
+fn list_intersect_apply(
+  args : Array[Scalar],
+  arg_types : Array[LogicalType],
+  result_type : LogicalType,
+) -> Scalar raise EngineError {
+  let element_type = match result_type {
+    List(inner) => inner
+    _ => Varchar
+  }
+  let left_element_type = if arg_types.length() >= 1 {
+    match arg_types[0] {
+      List(inner) => inner
+      _ => element_type
+    }
+  } else {
+    element_type
+  }
+  let right_element_type = if arg_types.length() >= 2 {
+    match arg_types[1] {
+      List(inner) => inner
+      _ => element_type
+    }
+  } else {
+    element_type
+  }
   match args[0] {
     Null => Scalar::Null
-    List(left) =>
+    List(left_raw) =>
       match args[1] {
         Null => Scalar::List([])
-        List(right) => {
-          let out : Array[Scalar] = []
-          for wanted in right {
+        List(right_raw) => {
+          let left : Array[Scalar] = []
+          for value in left_raw {
+            left.push(cast_scalar(value, left_element_type, element_type))
+          }
+          let right : Array[Scalar] = []
+          for wanted in right_raw {
             if wanted.is_null() {
               continue
             }
+            right.push(cast_scalar(wanted, right_element_type, element_type))
+          }
+          let out : Array[Scalar] = []
+          for wanted in right {
             let mut present = false
             for candidate in left {
               if list_has_element_equal(candidate, wanted) {

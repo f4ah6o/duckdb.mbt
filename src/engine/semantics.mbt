@@ -643,6 +643,29 @@ fn cast_scalar(
   // "Could not convert string 'ok' to INT32".
   match target {
     Enum(labels~) => return cast_to_enum(value, from, labels)
+    // A cast INTO a UNION picks a member: an existing union keeps its active tag when the
+    // target has that member, and any other value takes the first member its type implicitly
+    // casts to (rules and messages measured on 2.0.1 in cast_to_union).
+    UnionType(tags) => return cast_to_union(value, from, tags)
+    _ => ()
+  }
+  // A union value cast to any other target is its ACTIVE MEMBER's cast: the union carries the
+  // member type with its tag, so the member's own rules apply unchanged.
+  match from {
+    UnionType(tags) =>
+      match value {
+        UnionValue(tag~, value~) => {
+          let mut member_type = from
+          for entry in tags {
+            let (candidate, type_) = entry
+            if candidate == tag {
+              member_type = type_
+            }
+          }
+          return cast_scalar(value, member_type, target)
+        }
+        _ => ()
+      }
     _ => ()
   }
   match from {
@@ -1420,6 +1443,13 @@ fn cast_scalar(
       TinyInt | SmallInt | Integer | BigInt => cast_to_int(value, target)
       Float => cast_to_float(value)
       Double => cast_to_double(value)
+      // GEOMETRY and UNION are modelled for the columns `test_all_types()` produces; casting
+      // INTO them (WKB parsing, member selection) is not implemented, so it is refused by name.
+      Geometry | UnionType(_) =>
+        raise EngineError::NotSupported(
+          feature="CAST to " + target.sql_name(),
+          detail="the GEOMETRY and UNION types are modelled so test_all_types()'s columns exist; the cast rules into them are not implemented",
+        )
       HugeInt => cast_to_hugeint(value)
       UHugeInt => cast_to_uhugeint(value)
       // Unreachable: every `target == Uuid` case is decided by the UUID rule above, before this
@@ -2152,6 +2182,26 @@ fn cast_unit_temporal(
 }
 
 ///|
+/// The calendar date of a microsecond instant (UTC): a FLOOR division by one day, not a
+/// truncation, so a pre-epoch evening belongs to the previous date (measured on 2.0.1:
+/// `'1969-12-31 23:00:00'::TIMESTAMP::DATE` is 1969-12-31). The infinite TIMESTAMP sentinels
+/// clamp to DATE's own bounds, which is the oracle's answer too: `'infinity'::TIMESTAMP::DATE`
+/// is 5881580-07-11 and `'-infinity'::TIMESTAMP::DATE` is 5877642-06-24 (BC).
+fn timestamp_micros_to_date(micros : Int64) -> Int32 {
+  if micros == temporal_infinity {
+    return 2147483647
+  }
+  if micros == temporal_neg_infinity {
+    return -2147483647 - 1
+  }
+  let micros_per_day = 86400000000L
+  let quotient = micros / micros_per_day
+  let remainder = micros % micros_per_day
+  let days = if remainder < 0L { quotient - 1L } else { quotient }
+  days.to_int()
+}
+
+///|
 /// CAST to any temporal type this engine implements.
 ///
 /// A VARCHAR source is parsed by the type's own text rule; a temporal source is converted within
@@ -2174,7 +2224,18 @@ fn cast_to_temporal(
                 message="could not cast '" + text + "' to DATE",
               )
           }
-        _ => temporal_cast_refused(value, "DATE")
+        // TIMESTAMP and the unit-specific/TZ kinds convert through their instant: the date is
+        // the floor day of the UTC instant, which is the session zone this engine fixes.
+        _ =>
+          match temporal_cast_storage(value) {
+            Some((raw, from_per_second, true)) =>
+              Date(
+                timestamp_micros_to_date(
+                  temporal_scale(raw, from_per_second, 1000000L),
+                ),
+              )
+            _ => temporal_cast_refused(value, "DATE")
+          }
       }
     Timestamp =>
       match value {
@@ -2971,6 +3032,83 @@ fn cast_to_bignum(value : Scalar) -> Scalar raise EngineError {
 }
 
 ///|
+/// Cast a value INTO `UNION(tag TYPE, ...)`. The measured rules on 2.0.1:
+///   * NULL stays NULL (of the union type);
+///   * an existing UNION keeps its ACTIVE tag when the target has that member
+///     (`CAST(union_value(a := 1) AS UNION(a INT, b VARCHAR))` is 1); a tag the target does not
+///     have is the Conversion error naming the missing member;
+///   * any other value takes the FIRST member its type implicitly casts to
+///     (`CAST(1 AS UNION(b INT))` is 1, and with two members the INTEGER member wins); when no
+///     member accepts it, the Conversion error lists the member types, which is DuckDB's own
+///     "INTEGER can't be implicitly cast to any of the union member types: VARCHAR".
+fn cast_to_union(
+  value : Scalar,
+  from : LogicalType,
+  tags : Array[(String, LogicalType)],
+) -> Scalar raise EngineError {
+  let target_type = LogicalType::UnionType(tags)
+  match value {
+    Null => return Null
+    UnionValue(tag~, value~) =>
+      match from {
+        UnionType(source_tags) => {
+          let mut target_member : LogicalType? = None
+          for entry in tags {
+            let (candidate, type_) = entry
+            if candidate == tag {
+              target_member = Some(type_)
+            }
+          }
+          match target_member {
+            Some(member_type) => {
+              let mut source_member = member_type
+              for entry in source_tags {
+                let (candidate, type_) = entry
+                if candidate == tag {
+                  source_member = type_
+                }
+              }
+              return UnionValue(
+                tag~,
+                value=cast_scalar(value, source_member, member_type),
+              )
+            }
+            None =>
+              raise EngineError::Conversion(
+                message="Type " +
+                  from.sql_name() +
+                  " can't be cast as " +
+                  target_type.sql_name() +
+                  ". The member \"" +
+                  tag +
+                  "\" is not present in target union",
+              )
+          }
+        }
+        _ => ()
+      }
+    _ => ()
+  }
+  // A plain value: the first member its type implicitly casts to.
+  for entry in tags {
+    let (tag, member_type) = entry
+    if implicit_cast_allowed(from, member_type) {
+      return UnionValue(tag~, value=cast_scalar(value, from, member_type))
+    }
+  }
+  raise EngineError::Conversion(
+    message="Type " +
+      from.sql_name() +
+      " can't be cast as " +
+      target_type.sql_name() +
+      ". " +
+      from.sql_name() +
+      " can't be implicitly cast to any of the union member types: " +
+      tags.map(fn(entry) { entry.1.sql_name() }).join(", "),
+  )
+}
+
+///|
 /// Cast a value to ENUM(labels): the label is the value.
 ///
 /// The three accepted sources are the null, the same label list (identity) and a VARCHAR whose
@@ -3499,6 +3637,11 @@ fn cast_from_unsigned(
   }
   match target {
     Boolean => cast_to_bool(value)
+    Geometry | UnionType(_) =>
+      raise EngineError::NotSupported(
+        feature="CAST to " + target.sql_name(),
+        detail="the GEOMETRY and UNION types are modelled so test_all_types()'s columns exist; the cast rules into them are not implemented",
+      )
     TinyInt | SmallInt | Integer | BigInt =>
       Int(checked_int_of_bigint(exact, target))
     HugeInt => HugeInt(checked_hugeint_size(exact))

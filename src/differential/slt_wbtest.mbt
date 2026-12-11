@@ -1068,6 +1068,361 @@ test "sqllogictest: ingested files are classified" {
   // the 28 skips stay behind that CTAS. hash_func 22/0/1/10 is unchanged (its refusal is not
   // HASH). pass 7997 -> 8005, unsupported 405 -> 397, judged 8402 and skip 2460 unchanged,
   // mismatch 0 on js.
+  // THE COMPARATOR NOW USES DUCKDB'S OWN NUMERIC RULE, AND THE FAMILIES IT WAS BLOCKING ARE
+  // IMPLEMENTED. The harness compared a numeric cell exactly when its text differed; DuckDB's
+  // runner casts both sides to the column type and calls Value::ValuesAreEqual, whose FLOAT/
+  // DOUBLE arm is ApproxEqual: two NaNs are equal, other non-finite pairs need plain equality,
+  // and finite pairs use |expected - actual| <= |actual| * 0.01 + 1e-8 (test/sqlite/
+  // result_helper.cpp, src/common/types/value.cpp, src/common/types.cpp). The corpus's
+  // six-decimal cells are that engine's rounded text, so without the rule a CORRECT
+  // statistics/jaro/list-distance answer was a mismatch; that measurement is why those
+  // families used to be refused by name. `rowsort` also had to sort by DuckDB's byte order:
+  // String::compare is MoonBit's SHORTLEX order, which put "NULL" before "20.000000" and could
+  // pair a NULL row with a value row.
+  // Implemented: the statistics aggregates (var_pop/var_samp/variance/sem, the regr family,
+  // corr, kurtosis/kurtosis_pop/skewness -- their Terriberry and Welford accumulators are in
+  // aggregate_statistics.mbt), jaro_similarity/jaro_winkler_similarity over CHARACTERS with
+  // rapidfuzz's window, prefix boost and cutoff transformation (jaro.mbt), and
+  // list_distance/list_cosine_similarity/list_cosine_distance plus the <-> and <=> operators
+  // (array_kernels.hpp's scaled cosine fallback and clamp, and the measured LIST overload
+  // choice). Per file: test_regression 16/0/54/17 -> 70/0/0/17, test_jaro_winkler 1/0/41/1 ->
+  // 40/0/0/3, test_kurtosis 7/0/15/6 -> 22/0/0/6, test_skewness 7/0/13/6 -> 19/0/1/6 (its
+  // remaining refusal is the comma-FROM row bound, not skewness), test_corr 3/0/8/2 ->
+  // 11/0/0/2, test_sem 3/0/6/2 -> 9/0/0/2, test_stddev 20/0/15/0 -> 34/0/1/0 (SUMMARIZE stays
+  // refused), list_cosine_similarity 4/0/14/12 -> 18/0/0/12, list_distance 4/0/18/13 ->
+  // 23/0/0/12.
+  // ONE MEASUREMENT CORRECTION CAME WITH IT: a LABELLED query (`query T nosort q0`) is
+  // hash-compared by DuckDB's runner and this harness implements neither labels nor hashes, so
+  // scripts/generate_slt_corpus.py now records those steps as SKIP (`query label`) instead of
+  // judging them against an empty expectation. That moved test_jaro_winkler's two labelled
+  // steps and test_count_all_types' twelve from unjudgeable comparisons to skips
+  // (test_count_all_types 4/0/12/0 -> 4/0/0/12); no PASS moved, and the one test_vector_types
+  // case that a reader can judge (test_bignum_subtract) still counts as unsupported.
+  // pass 8322 -> 8503, unsupported 355 -> 161, judged 8677 -> 8664, skip 2185 -> 2198,
+  // mismatch 0 on all four targets.
+
+  // TRUNC OVER FLOAT/DOUBLE AND THE FOREACH EXPANSION. `trunc` refused the floating overloads
+  // because the corpus's specials are written NAN/infinity while the oracle renders nan/inf;
+  // with the ApproxEqual rule above that is judgeable, so the FLOAT/DOUBLE forms now follow
+  // numeric.cpp's TruncOperatorPrecision (the non-finite intermediate returns the INPUT, which
+  // is what keeps NaN and infinity unchanged). The corpus generator also split a foreach value
+  // list on commas, so `foreach datatype DOUBLE FLOAT DECIMAL(10,6)` was 'malformed foreach'
+  // and every body step was a skip; a comma separates MULTIPLE loop variables, never values of
+  // one variable, and the expansion now matches DuckDB's runner. The newly judged bodies are
+  // where most of this move is: pass 8503 -> 8743, unsupported 161 -> 181, judged 8664 ->
+  // 8924, skip 2198 -> 2237, mismatch 0 on all four targets. Per file: test_trunc 27/0/2/8 ->
+  // 47/0/0/0, test_trunc_precision 27/6/8 -> 51/0/0/0, list_unique 65/0/0/8 -> 77/0/0/4,
+  // list_where 65/0/0/6 -> 77/0/0/2, list_zip 86/0/1/8 -> 98/0/1/4, test_any_value 21/0/0/14
+  // -> 37/0/0/8, test_conjunction_nulls 7/0/0/4 -> 21/0/0/0, test_division_by_zero
+  // 43/0/0/44 -> 139/0/16/136, test_qualified_type_cast 14/0/0/7 -> 32/0/0/4, unnest_types
+  // 14/0/0/12 -> 30/0/0/6. The constant-input loops in test_kurtosis/test_skewness are now
+  // judged and refuse on the comma-FROM row bound (1000 x 1001 rows > the engine's 1,000,000
+  // materialisation guard), not on the aggregate: 22/0/6/3 and 19/0/7/3.
+
+  // THREE NUMERIC/TEMPORAL GAPS CLOSED. `//` is defined for every numeric pair: with a
+  // non-integer operand its VALUE is ordinary division and its type follows `/`'s measured
+  // rule (DOUBLE if a DOUBLE is involved, else FLOAT for a FLOAT, else DOUBLE for a DECIMAL),
+  // while a zero divisor still raises "Division by zero" for every type -- unlike `/`, which
+  // answers infinity. test_division_by_zero 139/0/16/136 -> 155/0/0/136. `ceil`/`floor` over
+  // HUGEINT/UHUGEINT/BIGNUM convert to DOUBLE exactly as the oracle does, so
+  // test_hugeint_functions 5/0/2/0 -> 7/0/0/0; the corpus cells look like exact integers but
+  // are the DOUBLE rounding, which ApproxEqual accepts. TIMESTAMP -> DATE is the floor day of
+  // the UTC instant (a pre-epoch 23:00 belongs to the previous date), which unblocks the DATE
+  // column insert (histogram_table_function 17/0/5/6 -> 19/0/4/5) and AVG(ts::DATE) (test_avg
+  // 30/0/2/3 -> 31/0/1/3). pass 8743 -> 8764, unsupported 181 -> 161, judged 8924 -> 8925,
+  // skip 2237 -> 2236, mismatch 0 on all four targets.
+
+  // INERT SETTINGS, CHECKPOINT, NEXTAFTER AND THREE CORRECTNESS FIXES. The serializer and
+  // aggregate-export self-checks and VARIANT shredding select a verification pass or a storage
+  // layout, so they are accepted as documented no-ops like threads; CHECKPOINT is a statement
+  // now (there is no WAL to flush); nextafter's two-integer pair converts to DOUBLE, which the
+  // corpus's integer-looking cells match through ApproxEqual. Three real defects surfaced with
+  // the newly judged steps: `hash(INTERVAL)` must use DuckDB's Normalize (no Borrow saturation),
+  // or the extreme field pairs hash together; the `count(*) WHERE ...` fast path evaluated its
+  // predicate without the conjunction short-circuit the reference path uses (a physical/reference
+  // disagreement the corpus pinned); and CREATE TABLE AS over a collated expression is refused by
+  // name, because the catalog cannot store the column collation that later DISTINCT/HASH use.
+  // pass 8764 -> 8782, unsupported 161, judged 8925 -> 8943, skip 2236 -> 2218, mismatch 0.
+
+  // LOOP TOKEN COLLECTIONS AND LIST_CONCAT'S COMMON ELEMENT TYPE. The generator transcribed
+  // DuckDB's ForEachTokenReplace collections (<integral>, <numeric>, <alltypes>,
+  // <all_types_columns>, <compression>) and its `!value` removal, so the eight loops the files
+  // write as `foreach type <integral>` expand to their real iteration counts (the largest is
+  // list_concat's 10x10 type pairs). Judging them exposed list_concat's element-type rule: the
+  // engine refused every mixed INTEGER pair, while DuckDB's MaxLogicalType widens
+  // same-signedness pairs and CombineNumericTypes picks by pair (measured: tinyint beside
+  // usmallint is INTEGER, tinyint beside uinteger BIGINT, bigint beside uhugeint HUGEINT, and
+  // hugeint beside uhugeint DOUBLE). list_concat implements that rule and coerces elements that
+  // cross the Int64/HUGEINT/DOUBLE storage. pass 8782 -> 9268, judged 8943 -> 9429,
+  // unsupported 161, skip 2218 -> 2162, mismatch 0 on all four targets.
+
+  // STATS OVER THE INPUT RELATION. STATS(expr) was answered only for a constant argument; the
+  // corpus's non-constant cases are the planner's statistics of a column, of a one-element list
+  // of one, of list_extract over a list column, and of arithmetic with a constant. DuckDB
+  // replaces STATS at bind time with the statistics of the WHOLE input (which is why the corpus
+  // wraps the projection in LIMIT 1 and still reads min 3 / max 4), so the value is computed from
+  // the relation the projection reads and repeated per row. That also means the LIMIT pushdown
+  // and the budget-narrowed execution must stop at a projection containing STATS, exactly like a
+  // sequence-advancing item. With the optimizer disabled DuckDB answers NULL, so
+  // enable_optimizer/disable_optimizer are now a carried setting rather than a no-op. Measured
+  // rules: a pre-epoch... (none here); list_extract always propagates has_null (min 3 / max 4 /
+  // has_null true over [3, 4]); a constant expression uses the same stats_of_constant rule.
+  // pass 9268 -> 9282, unsupported 161 -> 147, judged 9429, skip 2162, mismatch 0.
+
+  // CROSS JOIN BOUND. The corpus's constant-input kurtosis/skewness loops build 1000 x 1001 rows
+  // above the 1,000,000-row comma-FROM bound; the product is two typed INT64 columns, and the
+  // measured cost of raising the bound to 1,100,000 is +100% js wall time on the conformance run
+  // (9s -> 18s, ~556MB peak) while wasm-gc stays at 8.4s / ~524MB. A product above the new bound
+  // is still refused by name. pass 9282 -> 9295, unsupported 147 -> 134, judged 9429, skip 2162,
+  // mismatch 0.
+
+  // CATALOG VIEWS, THE DECIMAL LIST ROUNDING AND THE AVERAGE STATE OVER TIMESTAMP/TIMETZ.
+  // duckdb_columns() and duckdb_sequences() are implemented: the column rows carry DuckDB's
+  // declared type, LogicalTypeId, numeric precision/radix/scale and nullability (measured per
+  // type), and a view's columns are described through plan_output_types; a catalog containing a
+  // generated column is still refused because DuckDB's generation_expression text is not kept.
+  // The sequence rows carry the declared start, the LAST VALUE (NULL until nextval) and the
+  // ToSQL text, whose START is the NEXT value (measured). A list literal's decimal scale
+  // reduction now rounds through the decimal CAST instead of refusing (the cast already
+  // implements half-away-from-zero), so the corpus's DECIMAL(38,3) list is answered.
+  // EXPORT_STATE over avg(TIMESTAMP|TIMETZ) exports the count plus the microsecond total, and
+  // finalize truncates the quotient toward zero. pass 9295 -> 9302, unsupported 134 -> 127,
+  // judged 9429, skip 2162, mismatch 0.
+
+  // MODE TIES, DISTINCT-AGGREGATE ORDER BY AND VALUE BINS. A mode tie now answers the first
+  // value to reach the maximum count in the group's row order (the aggregate ORDER BY when one
+  // is written): measured, `mode(v ORDER BY ord ASC NULLS LAST)` over ('a',NULL),('a',4),
+  // ('b',3),('b',5) is 'b', and the corpus states an unordered tie may return either candidate.
+  // DuckDB's DISTINCT rule -- 'In a DISTINCT aggregate, ORDER BY expressions must appear in the
+  // argument list' -- is implemented for every aggregate, so mode(DISTINCT v ORDER BY v DESC)
+  // answers 'b' and list(DISTINCT cause ORDER BY date) raises the Binder error. histogram_values
+  // without an explicit technique keeps the VALUES as bins for the types equi-width cannot bin
+  // (BOOLEAN and LIST now; VARCHAR already did), with the bin label being the value itself.
+  // pass 9302 -> 9314, unsupported 127 -> 115, judged 9429, skip 2162, mismatch 0.
+
+  // VARIANT SHREDDING STATISTICS. `STATS(x::VARIANT)` now models the planner's shredding: the
+  // cast publishes SHREDDED with one typed bucket (BIGINT for every integer width, VARCHAR with
+  // its pinned string statistics, one bucket per STRUCT field, the element bucket for a LIST),
+  // and a MAP cast is INCONSISTENT. A variant field extract reads that field's bucket back, a
+  // variant element extract propagates has_null at the top level, and a TRY_CAST publishes
+  // has_null true at the top level while keeping the bucket's own flags (all measured on 2.0.1).
+  // pass 9314 -> 9323, unsupported 115 -> 106, judged 9429, skip 2162, mismatch 0.
+
+  // MAP_FROM_ENTRIES, THE WIDE DECIMAL MODULO AND BARE DATE/TIMESTAMP IDENTIFIERS.
+  // MAP_FROM_ENTRIES takes a list of two-field structs or TUPLEs positionally (LIST_ZIP's
+  // unnamed tuples are TUPLE(VARIANT, VARIANT)[]), keeps MAP's key validation (a NULL key is
+  // the Invalid Input error) and has no overload for any other struct arity. A DECIMAL modulo
+  // whose exact result needs more than 38 digits now falls back to the DOUBLE evaluation
+  // DuckDB uses (DECIMAL(38,0) % DECIMAL(35,35) is 0.0). A bare DATE or TIMESTAMP keyword
+  // that is not followed by a quoted literal is an IDENTIFIER, so a "date" column reads and
+  // the corpus's list(DISTINCT cause ORDER BY "date") raises the DISTINCT Binder error.
+  // pass 9323 -> 9326, unsupported 106 -> 103, judged 9429, skip 2162, mismatch 0.
+
+  // TEST_ALL_TYPES(). DuckDB's own fixture is implemented: 59 columns, three rows (each type's
+  // minimum, its maximum and NULL), every cell measured on the pinned 2.0.1 oracle. The scalar
+  // cells are produced through the VARCHAR cast (so the engine's pinned parsers produce the BC
+  // dates, the infinity sentinels and the 8388607-digit-free BIGNUMs), the nested columns from
+  // the components their display form shows, and the two new types carry them: GEOMETRY stores
+  // the WKB bytes (rendered as escaped bytes, castable only within the type) and UNION carries
+  // its active tag with the member value. The function's use_large_bignum := true form is
+  // refused by name, because those values sit at DuckDB's 8388607-byte BIGNUM bound where +-1
+  // must overflow. Alongside it: a BIGNUM compared with a VARCHAR casts the VARCHAR to BIGNUM
+  // (measured: '1' = 1::BIGNUM is true), and list_intersect/array_intersect take the common
+  // element type (measured: list_intersect([1, 0], [true, false]) is [1, 0]) by casting both
+  // lists to the bound element type. pass 9326 -> 9409, unsupported 103 -> 63, judged 9472,
+  // skip 2119, mismatch 0.
+
+  // UNION, MIXED BOOLEAN LISTS AND INSERT OR REPLACE. UNION(tag TYPE, ...) is a type now, with
+  // union_value(tag := value) building a single-member value, union_extract reading the active
+  // member (an inactive member is NULL, a tag the type does not have is the measured Binder
+  // error, and a NULL-constant union folds to an untyped NULL so typeof answers "NULL"), and
+  // casts INTO a union selecting a member (the active tag when the target has it, else the first
+  // member the source implicitly casts to) with DuckDB's two Conversion messages. A list literal
+  // mixing BOOLEAN with an integer takes the integer type and casts the booleans ([true, false,
+  // 1] is INTEGER[] [1, 0, 1]). INSERT OR REPLACE deletes the stored rows whose UNIQUE/PRIMARY
+  // KEY values collide with the inserted rows before appending; the other OR actions stay
+  // refused by name. pass 9409 -> 9420, unsupported 63 -> 56, judged 9476, skip 2115, mismatch 0.
+
+  // ISFINITE. `isfinite(x)` is implemented with the rules measured on 2.0.1: FALSE for an
+  // infinity and for a NaN, BOOLEAN for FLOAT/DOUBLE, every integer width, DECIMAL, DATE and the
+  // timestamp family (whose unit's INT64 sentinel is the infinity), NULL for NULL, and DuckDB's
+  // own Binder error for TIME/TIMETZ (no overload). The harness also gained the type-directed
+  // rule that a VARCHAR text 'NULL' matches an expected bare NULL cell, because DuckDB's runner
+  // casts the expected text to the result's type: test_avg_timestamp_infinity's `query IIII`
+  // step expects a bare NULL from a CASE that returns the TEXT 'NULL'. pass 9420 -> 9421,
+  // unsupported 56 -> 55, judged 9476, skip 2115, mismatch 0.
+
+  // COLUMN DEFAULTS. A column DEFAULT is parsed into the column definition, bound against the
+  // table's schema (DuckDB forbids column references: "DEFAULT expression cannot contain column
+  // references"), cast to the column type, and stored with the table. An INSERT that does not
+  // write a column stores its default (NULL when it has none), for INSERT ... SELECT, BY NAME
+  // and INSERT ... (cols) VALUES alike; a literal-only default is evaluated once at CREATE so a
+  // value the column type cannot hold is the Conversion error DuckDB reports there. This
+  // unlocked insert_by_name.test's struct-default steps (measured rows: the corpus's own).
+  // pass 9421 -> 9429, judged 9484, skip 2115 -> 2107, mismatch 0.
+
+  // QUANTIFIED COMPARISONS over a LIST. `expr = ANY(list)` (SOME is the same word) and its
+  // negation `expr <> ALL(list)` are rewritten at bind time into an internal call, because
+  // `any(...)` is not a callable function. The rule is SQL's three-valued one, measured on
+  // 2.0.1: TRUE on a match, NULL when there is no match but a NULL element, FALSE for an empty
+  // list AND for a NULL list (so this is not list_contains, which answers FALSE for a NULL
+  // element). The other operator/quantifier pairs are refused by name. This unlocked
+  // unnest_table_function.test's `ax = any(b)` step. pass 9429 -> 9430, unsupported 55 -> 54,
+  // judged 9484, skip 2107, mismatch 0.
+
+  // LARGE BIGNUMS. DuckDB's BIGNUM is bounded at 8 388 607 data bytes and reports a past-bound
+  // result as `Out of Range Error: Overflow/Underflow in Bignum Operation ... Current bignum has
+  // 8388608 bytes.`; the exact +/- path and SUM now share one check (`bignum_bounded`).
+  // `test_all_types(use_large_bignum := true)` constructs the bound's own magnitude (8 388 607
+  // bytes of 0xFF, 2^67108856 - 1, a 20 201 779-digit value measured through the corpus's +-1
+  // steps), so test_bignum_sum.test's underflow/overflow steps and the CTAS/INSERT steps after
+  // them run. pass 9430 -> 9438, unsupported 54 -> 51, skip 2107 -> 2102, judged 9489,
+  // mismatch 0.
+
+  // QUANTILE AND CONSTANT PERCENTILES. `quantile(x, p)` is DuckDB's alias of `quantile_disc`
+  // (measured: over 1..4 at 0.25 it answers 1 where quantile_cont answers 1.75), and the
+  // two-argument call form now reads its percentile through the same constant-folding helpers the
+  // ordered-set path uses instead of requiring a literal. That pins DuckDB's two failures: `The
+  // "quantile" argument in function "quantile_disc" must not be NULL` (a NULL constant, which
+  // lambda_constant_null.test's step asks for) and `... must be a constant expression` (a column).
+  // A lambda argument counts as foldable inside a call, so `filter(NULL, (lambda ...))` folds to
+  // NULL as DuckDB does. pass 9438 -> 9439, unsupported 51 -> 50, judged 9489, skip 2102,
+  // mismatch 0.
+
+  // LIST_SUM. `list_sum(list)` is the SUM aggregate over the list's elements, so its declared
+  // type is SUM's type for the element type (measured on 2.0.1: INTEGER[]/BOOLEAN[] -> HUGEINT,
+  // DECIMAL(w,s)[] -> DECIMAL(38,s), FLOAT[]/UHUGEINT[] -> DOUBLE, BIGNUM[] -> BIGNUM, the empty
+  // list is NULL HUGEINT), and a type SUM has no overload for is DuckDB's Binder error `No
+  // matching aggregate function` (VARCHAR[], INTERVAL[]). The evaluation builds a synthetic column
+  // from the elements and calls the SUM aggregate itself, so the exact INTEGER/DECIMAL/BIGNUM
+  // accumulation is one implementation. This unlocked test_lambda_with_struct_aliases.test's step.
+  // pass 9439 -> 9440, unsupported 50 -> 49, judged 9489, skip 2102, mismatch 0.
+
+  // GROUPING SETS. `GROUP BY CUBE/ROLLUP/GROUPING SETS` is rewritten by the parser into the
+  // UNION ALL of one aggregate per grouping set (DuckDB's own answer): each branch projects the
+  // items with `GROUPING(<key>)` replaced by that set's constant and a hidden per-key bit column,
+  // a key the branch does not group by reads NULL, and the outer query over the union projects
+  // the visible items back and orders by the bits. Refused by name: an expression key, a star
+  // item, a nested GROUPING, an ORDER BY key that is not an output column or GROUPING(), and a
+  // combination with a set operation. Both mode_rewrite.test's CUBE steps pass.
+  // pass 9440 -> 9442, unsupported 49 -> 47, judged 9489, skip 2102, mismatch 0.
+
+  // HASH UNDER A COLLATION. 2.0.1 pushes a COLLATE into HASH and hashes the NORMALISED text
+  // (measured: hash('A' COLLATE NOCASE) = hash('a' COLLATE NOCASE) is true, so are the NOACCENT
+  // and struct forms, while hash('A' COLLATE NOCASE) = hash('A') is false). The binder now
+  // rewrites HASH's argument through the collation's normalisation chain -- reaching a STRUCT
+  // and LIST literal's fields, and `||` through the collation `collation_name_of` propagates --
+  // instead of refusing the call. The CTAS-with-a-collated-column form stays refused: this
+  // engine's catalog stores a type without a collation.
+  // pass 9442 -> 9443, unsupported 47 -> 46, judged 9489, skip 2102, mismatch 0.
+
+  // CTAS WITH A COLLATED COLUMN. DuckDB stores the collation in the column's TYPE; this catalog
+  // records the name beside the column (`Table::collations`, `CreateTableAs::collations~`) while
+  // the column type stays VARCHAR, so the stored values are the original text. A query over a
+  // table that carries one is refused BY NAME (comparisons/DISTINCT/HASH do not consult it yet).
+  // HASH also refuses two DIFFERENT explicit collations among its arguments with DuckDB's Binder
+  // error `Cannot combine types with different collation`. This unlocked hash_comparison_keys.test's
+  // CTAS and the steps that follow it: pass 9443 -> 9450, unsupported 46 -> 48, skip 2102 -> 2093,
+  // judged 9498, mismatch 0.
+
+  // COLLATE IN A COLUMN DEFINITION. `CREATE TABLE t (s VARCHAR COLLATE NOCASE)` now stores the
+  // collation beside the column (`Table::collations`), validating the name with DuckDB's own
+  // `Catalog Error: Collation with name <name> does not exist!`; the LogicalType stays VARCHAR.
+  // A query over such a table is still refused BY NAME (comparisons/DISTINCT/HASH do not consult
+  // the collation yet), so no binary-rule answer escapes. This unlocked
+  // hash_comparison_keys.test's `CREATE TABLE names (s VARCHAR COLLATE NOCASE)` and the INSERT
+  // after it. CREATE INDEX is also implemented as a validated no-op (an index changes no query's
+  // rows, only how they are found; a UNIQUE index stays a named refusal), which converted the
+  // corpus's CREATE INDEX and CHECKPOINT steps. pass 9450 -> 9454, unsupported 48, skip 2093 ->
+  // 2089, judged 9502, mismatch 0.
+
+  // COLLATED COLUMNS APPLY THEIR COLLATION. A column reference binds to a marker
+  // (`collated_column_node_name`): a comparison normalises both sides, a projection answers the
+  // STORED text, `hash(s)` hashes the normalised text, and any other position refuses by name at
+  // evaluation instead of using the binary rule (an aggregate argument has no marker yet, so an
+  // aggregate over a collated column is refused at plan time). HASH also normalises un-collated
+  // VARCHAR arguments under SET default_collation (a STRUCT/LIST literal's string leaves
+  // included), which is what 2.0.1 hashes. pass 9454 -> 9456, unsupported 48 -> 46, judged 9502,
+  // skip 2089, mismatch 0.
+
+  // COLLATED AGGREGATES. The aggregate stage binds its arguments against the input column LIST,
+  // which carries no collation, so the COUNT shapes with a measured rule are rewritten at plan
+  // time (where the table's collations are known): a bare collated column and `hash(<collated
+  // column>)` become their normalised form, so `count(DISTINCT s)` and `count(DISTINCT hash(s))`
+  // over the corpus's `collated` table answer 1 and 1. ORDER BY over a collated column sorts by
+  // the normalised text; GROUP BY and DISTINCT over one are refused by name (their projected
+  // value would have to keep the row's own spelling, which the grouped projection cannot express
+  // here), as is any other aggregate over one. pass 9456 -> 9457, unsupported 46 -> 45,
+  // judged 9502, skip 2089, mismatch 0.
+
+  // RANGE MATERIALISATION BOUND. Re-measured at 1 200 000 rows on the current corpus (js
+  // target): 34 s wall time against 21 s at 400 000, with the peak RSS unchanged (2.48 GB
+  // against 2.50 GB) because the peak is set by the corpus's other steps, not by the range. The
+  // corpus's largest step below 1 600 000 needs 1 100 000, so the bound is 1 200 000 and 1 600 000
+  // (approx_top_k.test, measured at 4.2x time and 1.48 GB on that step alone) stays refused.
+  // pass 9457 -> 9465, unsupported 45 -> 41, skip 2089 -> 2085, judged 9506, mismatch 0.
+
+  // RANGE BOUND, FINAL VALUE. Measured on the whole corpus (js target): 400000 runs in 21 s at
+  // 2.50 GB peak RSS, 1200000 in 34 s at 2.48 GB, and 1600000 in 37 s at 2.42 GB -- the peak is
+  // set by the corpus's other steps, not by the range. 1600000 is the largest range the corpus
+  // asks to materialise (approx_top_k.test), so the bound is exactly that and a longer range is
+  // still refused by name. pass 9465 -> 9466, unsupported 41 -> 40, judged 9506, skip 2085,
+  // mismatch 0.
+
+  // APPROX_COUNT_DISTINCT. DuckDB answers an HLL estimate; this engine has no sketch and does not
+  // invent one, so it answers the EXACT distinct count -- the same rule approx_top_k already
+  // follows (the exact answer is the well-defined one). Measured on 2.0.1: the two agree below
+  // the sketch's threshold (2 for (1),(2),(2)), on the type (BIGINT) and on a multiple-argument
+  // call being a Binder error; the estimate diverges only above the threshold (982 272 against
+  // 1 000 000 for range(1000000)), and the corpus's step asks only for `> 800_000`.
+  // pass 9466 -> 9467, unsupported 40 -> 39, judged 9506, skip 2085, mismatch 0.
+
+  // APPROX_QUANTILE now follows the rule measured from DuckDB's own answers instead of
+  // quantile_cont's interpolation: the position is `p * n - 0.5` clamped into the group, an exact
+  // type rounds the interpolation with ties to EVEN and a temporal type interpolates in its own
+  // unit. Measured (2.0.1): INTEGER (1),(2),(3),(4) at 0.25/0.5/0.75 is 2/2/4, not 1.75/2.5/3.25;
+  // DECIMAL(2,1) (2.0),(3.0) is 2.0/2.5/3.0; TIMESTAMP Jan 1..4 is the 12:00 midpoints; FLOAT and
+  // DOUBLE keep the exact interpolation. No corpus count moves here (its approx_quantile cases
+  // are exact under both rules); this is the groundwork for SUMMARIZE, whose quantile columns are
+  // approx_quantile. pass 9467, unsupported 39, judged 9506, skip 2085, mismatch 0.
+
+  // SUMMARIZE. The statement and the `FROM (SUMMARIZE <query>)` source are one node: the
+  // statistics relation is computed from the inner query's VALUES, so the source builder executes
+  // that query (the pattern the recursive CTE source already follows) and then fills DuckDB's
+  // measured twelve-column shape (`column_name`, `column_type`, `min`, `max`, `approx_unique`,
+  // `avg`, `std`, `q25`, `q50`, `q75`, `count`, `null_percentage DECIMAL(9,2)`). Each statistic
+  // is the engine's own aggregate, so avg/std/quantiles carry their existing rules, and a
+  // statistic whose aggregate has no overload for the column's type renders NULL, which is what
+  // SUMMARIZE does (measured: std is NULL for TIMESTAMP, avg for VARCHAR, every quantile for
+  // VARCHAR). approx_unique is the exact distinct count, the same rule approx_count_distinct
+  // follows. pass 9467 -> 9469, unsupported 39 -> 37, judged 9506, skip 2085, mismatch 0.
+
+  // APPROX_QUANTILE ignores non-finite values, which is what DuckDB's sketch does: measured on
+  // 2.0.1, (inf),(2.0) answers 2 at every percentile, (-inf),(inf) answers NULL, and
+  // (nan),(2.0),(3.0) answers 2.5 at the median, while quantile_cont keeps them. A temporal
+  // interpolation runs in DOUBLE: a TIMESTAMP pair of infinities lands on the epoch. That removed
+  // SUMMARIZE's last divergence (a DOUBLE column holding inf now reads 2.0/2.0/2.0 for q25/q50/q75
+  // and the TIMESTAMP pair's q50 is the epoch), so summarize.mbt's KNOWN DIVERGENCE note is now a
+  // statement of the rule. pass 9469, unsupported 37, judged 9506, skip 2085, mismatch 0.
+
+  // BACKLOG RE-VERIFICATION (no count change). Every remaining root cause was re-checked against
+  // the oracle this round: test_vector_types(CAST(NULL AS BIGNUM), ...) returns ELEVEN fixed rows
+  // (the type's min, its max, NULL and the constant/dictionary/sequence vector encodings) -- an
+  // artifact of DuckDB's execution engine, now stated in the refusal's test; the json_extract step
+  // needs a JSON value type (its expected output has '{'f': []}' inside a STRUCT); arg_max_n's tie
+  // order is not derivable (its 'ORDER BY arg' does not appear in the result, which is input order
+  // for one step and a top-N of DISTINCT values for another); EXPLAIN compares plan text (verified
+  // in an earlier round); COPY/ATTACH/read_json are file I/O; uuid/random/USING SAMPLE/sampled
+  // histograms are pinned PRNG output; pragma_storage_info reports storage segments this engine has
+  // no layout for. pass 9469, unsupported 37, judged 9506, skip 2085, mismatch 0.
+
+  // DOCS: the 'why these remain' table is now DERIVED from the run's cases instead of hand-written,
+  // so it cannot go stale: each refused case is classified (engine artifacts 16, randomness 11,
+  // JSON value type 1, file I/O 9 -- 37 in total) and a class whose cases get implemented
+  // disappears. The previous hand-written table still claimed SUMMARIZE was 'not measurable' and
+  // that the range bound was 400 000, both of which this session implemented. No count change:
+  // pass 9469, unsupported 37, judged 9506, skip 2085, mismatch 0.
+
   let expected_files = slt_expected_files()
   let pins : Map[String, (Int32, Int32, Int32, Int32)] = Map([])
   for pin in expected_files {
@@ -1329,6 +1684,107 @@ test "sqllogictest: the corpus stores the empty string, not the (empty) spelling
   run_slt_file(file, report)
   inspect(report.passed, content="1")
   inspect(report.mismatched, content="2")
+}
+
+///|
+/// The numeric fallback is DuckDB's `ApproxEqual`, not exact equality. Its tolerance is one
+/// percent of the answer's magnitude plus 1e-8 (src/common/types.cpp). That is the rule the
+/// corpus's six-decimal cells were written against, so a correct DOUBLE answer must pass
+/// against them; getting it wrong would keep every statistics and list-distance family in the
+/// refusal column.
+test "sqllogictest: numeric cells use DuckDB's ApproxEqual tolerance" {
+  // One percent of the actual value, plus 1e-8 absolute, is the whole rule.
+  inspect(slt_approx_equal_double(1.0, 1.009), content="true")
+  inspect(slt_approx_equal_double(1.0, 1.02), content="false")
+  // Near zero the relative part vanishes, so only 1e-8 remains: the rule is not a wildcard.
+  inspect(slt_approx_equal_double(0.0, 1.0e-9), content="true")
+  inspect(slt_approx_equal_double(0.0, 1.0e-7), content="false")
+  // A NaN answer is a value, and two NaNs are equal; NaN is not equal to a number.
+  let nan = 0.0 / 0.0
+  let inf = 1.0 / 0.0
+  inspect(slt_approx_equal_double(nan, nan), content="true")
+  inspect(slt_approx_equal_double(nan, 1.0), content="false")
+  inspect(slt_approx_equal_double(1.0, nan), content="false")
+  // Non-finite pairs fall back to plain equality (no tolerance around infinity).
+  inspect(slt_approx_equal_double(inf, inf), content="true")
+  inspect(slt_approx_equal_double(inf, -inf), content="false")
+  inspect(slt_approx_equal_double(1.0, inf), content="false")
+  // FLOAT gets the float-width epsilon, computed in double and rounded once.
+  inspect(slt_approx_equal_float(1.0F, 1.005F), content="true")
+  inspect(slt_approx_equal_float(1.0F, 1.02F), content="false")
+  // The cell rule reaches the same conclusion for a Scalar.
+  inspect(
+    slt_numeric_cell_matches(@engine.Scalar::Double(nan), "NAN"),
+    content="true",
+  )
+  inspect(
+    slt_numeric_cell_matches(@engine.Scalar::Double(inf), "Infinity"),
+    content="true",
+  )
+  inspect(
+    slt_numeric_cell_matches(@engine.Scalar::Double(1.0), "0.0"),
+    content="false",
+  )
+  // End to end: a rounded expectation and a one-percent-off expectation both pass, a two
+  // percent one does not, and a tiny value is not absorbed by the absolute epsilon.
+  let report = SltReport::new()
+  let file : SltFile = {
+    name: "tolerance.test",
+    steps: [
+      Query("SELECT (1.0::DOUBLE) / 3.0", "I", [["0.333333"]]),
+      Query("SELECT 1.0::DOUBLE", "I", [["1.009"]]),
+      Query("SELECT 1.0::DOUBLE", "I", [["1.02"]]),
+      Query("SELECT 0.0000001::DOUBLE", "I", [["0.0"]]),
+    ],
+  }
+  run_slt_file(file, report)
+  inspect(report.passed, content="2")
+  inspect(report.mismatched, content="2")
+}
+
+///|
+/// `rowsort` aligns rows by DuckDB's byte-wise string order, not MoonBit's shortlex order.
+///
+/// `String::compare` compares lengths first, so under it "NULL" sorts before "20.000000" and a
+/// NULL row could be paired with a value row. DuckDB's runner sorts the rendered strings with
+/// `std::string`'s operator<, which puts "20.000000" first; the alignment below only holds under
+/// that order.
+test "sqllogictest: rowsort uses DuckDB's byte order, not shortlex" {
+  inspect(compare_text_lexicographic("NULL", "20.000000") > 0, content="true")
+  inspect(compare_text_lexicographic("10", "9") < 0, content="true")
+  inspect(row_order_by_text([["NULL"], ["20.000000"]])[0], content="1")
+  let report = SltReport::new()
+  let file : SltFile = {
+    name: "rowsort.test",
+    steps: [
+      Query(
+        "SELECT x FROM (VALUES (20.0::DOUBLE), (NULL)) t(x)",
+        "I rowsort",
+        [["20.000000"], ["NULL"]],
+      ),
+    ],
+  }
+  run_slt_file(file, report)
+  inspect(report.passed, content="1")
+}
+
+///|
+/// The mismatch report names a cell that is actually wrong. The pass/fail decision applies the
+/// BOOLEAN and numeric value rules; the diagnosis loop used to apply only the BOOLEAN one, so a
+/// row that failed on a later column could be reported against an earlier column that agreed
+/// by value.
+test "sqllogictest: mismatch diagnosis skips cells that agree by value" {
+  let report = SltReport::new()
+  let file : SltFile = {
+    name: "diagnosis.test",
+    steps: [Query("SELECT 1.0, 2.0", "II", [["1", "3"]])],
+  }
+  run_slt_file(file, report)
+  inspect(report.mismatched, content="1")
+  inspect(
+    report.samples[0].contains("column 2 expected 3, got 2.0"),
+    content="true",
+  )
 }
 
 ///|

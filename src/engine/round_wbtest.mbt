@@ -36,6 +36,40 @@ fn round_two(
 }
 
 ///|
+/// `ceil`/`floor` over 128-bit integers and BIGNUM convert to DOUBLE, exactly as DuckDB 2.0.1
+/// does (`typeof(floor(1::HUGEINT))` is DOUBLE and the 128-bit value is the DOUBLE rounding).
+/// The corpus's test_hugeint_functions cells look like exact integers; the SQLLogicTest
+/// comparator's ApproxEqual rule is what makes the DOUBLE answer judgeable there.
+test "ceil and floor over 128-bit integers convert to DOUBLE" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select floor(1::HUGEINT), typeof(floor(1::HUGEINT)), ceil(1::HUGEINT), typeof(ceil(1::HUGEINT))",
+      ),
+    ),
+    content="1|DOUBLE|1|DOUBLE",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select floor(1::UHUGEINT), typeof(floor(1::UHUGEINT)), floor(1::BIGNUM), typeof(floor(1::BIGNUM))",
+      ),
+    ),
+    content="1|DOUBLE|1|DOUBLE",
+  )
+  // The 128-bit minimum is rounded to DOUBLE, not answered exactly.
+  inspect(
+    text_of(
+      run(
+        db, "select floor('-1329227995784915872903807060280344576'::HUGEINT) < -1.3e36, ceil(0::HUGEINT)",
+      ),
+    ),
+    content="true|0",
+  )
+}
+
+///|
 /// The double rules: half away from zero, the exact binary value deciding the tie, the
 /// product correction, and NULL for a non-finite input.
 test "round: doubles" {

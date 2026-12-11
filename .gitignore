@@ -14,6 +14,12 @@ node_modules/
 # Local audit/ablation scratch (not part of the deliverable)
 .audit/
 
+# Built npm distribution artifacts
+dist/
+packages/duckdb/dist/
+packages/duckdb/README.md
+packages/duckdb/LICENSE
+
 # Transient test program rendered from a pinned live DuckDB measurement.
 /src/engine/vbool_oracle_generated_wbtest.mbt
 /src/engine/arith_oracle_generated_wbtest.mbt

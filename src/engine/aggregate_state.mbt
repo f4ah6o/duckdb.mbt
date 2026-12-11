@@ -362,6 +362,49 @@ fn aggregate_state_of_group(
             ("value", value),
           ])
         }
+        // avg(TIMETZ): the state's value is the UTC microsecond total (measured: the state of
+        // TIMETZ '12:34:56+02' is {'count': 1, 'value': 38096000000}, i.e. 10:34:56 in UTC),
+        // and finalize renders it at the engine's fixed +00 offset.
+        TimeTz => {
+          let count = aggregate_non_null_count(column, ordered)
+          let mut total = @big.BigInt::from_int64(0L)
+          for row in ordered {
+            match column.value_at(row) {
+              Temporal(kind=TimeTzMicros, value~, ..) =>
+                total = total.add(@big.BigInt::from_int64(value))
+              Null => ()
+              _ =>
+                raise EngineError::Internal(
+                  message="an average state read a value that is not a time with time zone",
+                )
+            }
+          }
+          aggregate_state_value(Avg, [
+            ("count", Scalar::Int(count)),
+            ("value", Scalar::HugeInt(total)),
+          ])
+        }
+        // avg(TIMESTAMP): the accumulator is the microsecond total, as SUM would hold it (DuckDB
+        // renders the state as {'count': n, 'value': <micros>}).
+        Timestamp => {
+          let count = aggregate_non_null_count(column, ordered)
+          let mut total = @big.BigInt::from_int64(0L)
+          for row in ordered {
+            match column.value_at(row) {
+              Timestamp(micros) =>
+                total = total.add(@big.BigInt::from_int64(micros))
+              Null => ()
+              _ =>
+                raise EngineError::Internal(
+                  message="an average state read a value that is not a timestamp",
+                )
+            }
+          }
+          aggregate_state_value(Avg, [
+            ("count", Scalar::Int(count)),
+            ("value", Scalar::HugeInt(total)),
+          ])
+        }
         _ => {
           let count = aggregate_non_null_count(column, ordered)
           let (integral, int_total, float_total) = accumulate_sum(
@@ -608,6 +651,18 @@ fn finalize_aggregate_state(
         ) => Scalar::Double(unscaled.to_double() / count.to_double())
         (Float | Double | UHugeInt | Decimal(_, _), Double(total)) =>
           Scalar::Double(total / count.to_double())
+        // avg(TIMESTAMP): the microsecond total over the count, truncated toward zero (measured
+        // on 2.0.1: a sum of -1 micro over 2 rows is 0, i.e. 1970-01-01 00:00:00, not the floor).
+        (Timestamp, HugeInt(total)) =>
+          Scalar::Timestamp(
+            total.div(@big.BigInt::from_int64(count)).to_int64(),
+          )
+        (TimeTz, HugeInt(total)) =>
+          Scalar::Temporal(
+            kind=TimeTzMicros,
+            value=total.div(@big.BigInt::from_int64(count)).to_int64(),
+            offset=0,
+          )
         _ =>
           raise EngineError::NotSupported(
             feature="finalize of an average state over " + arg.sql_name(),
@@ -1291,10 +1346,14 @@ fn check_state_argument(
         | Float
         | Double
         | Decimal(_, _) => ()
+        // avg(TIMESTAMP) is DuckDB's numeric average over the microsecond instants, and its state
+        // is the same {count, value} struct with the microsecond total (measured: the state of
+        // one TIMESTAMP '2000-01-01' is {'count': 1, 'value': 946684800000000}).
+        Timestamp | TimeTz => ()
         other =>
           raise EngineError::NotSupported(
             feature="EXPORT_STATE over avg(" + other.sql_name() + ")",
-            detail="this engine models an average state over the numeric and INTERVAL argument types only",
+            detail="this engine models an average state over the numeric, INTERVAL and TIMESTAMP argument types only",
           )
       }
     Fsum | Favg =>

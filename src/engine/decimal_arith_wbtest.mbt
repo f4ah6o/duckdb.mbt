@@ -258,9 +258,10 @@ test "decimal: a floating operand keeps the floating modulo" {
 }
 
 ///|
-/// Decimal division stays a DOUBLE (DuckDB's own rule), and the refused DECIMAL modulo fallback
-/// is refused BY NAME rather than approximated.
-test "decimal: division is DOUBLE and the wide modulo fallback is refused" {
+/// Decimal division stays a DOUBLE (DuckDB's own rule), and a DECIMAL modulo whose exact result
+/// needs more than 38 digits falls back to a DOUBLE computation, as DuckDB does (oracle: that
+/// query is 0.0).
+test "decimal: division is DOUBLE and the wide modulo falls back to DOUBLE" {
   let db = Database::new()
   inspect(
     decimal_arith_run(db, "select typeof(1.0 / 2.0), 1.0 / 2.0"),
@@ -270,7 +271,7 @@ test "decimal: division is DOUBLE and the wide modulo fallback is refused" {
     decimal_arith_run(
       db, "select 10000000000000000000000000000000000001::DECIMAL(38,0) % 0.00000000000000000000000000000000004",
     ),
-    content="ERROR[not_supported]",
+    content="0",
   )
 }
 

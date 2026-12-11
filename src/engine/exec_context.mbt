@@ -9,6 +9,10 @@ priv struct ExecContext {
   integer_division : Bool
   ieee_floating_point_ops : Bool
   error_on_division_by_zero : Bool
+  /// Whether the planner's statistics propagation runs. `STATS(expr)` reports its result, so
+  /// a disabled optimizer answers NULL (measured on 2.0.1). It is carried here because the
+  /// binder reads it below the statement entry point, where only the context is in scope.
+  optimizer_enabled : Bool
   default_collation : String
   cancel_token : CancelToken?
   stream_token : CancelToken?
@@ -20,6 +24,7 @@ fn ExecContext::default() -> ExecContext {
     integer_division: false,
     ieee_floating_point_ops: true,
     error_on_division_by_zero: true,
+    optimizer_enabled: true,
     default_collation: "",
     cancel_token: None,
     stream_token: None,
@@ -36,6 +41,7 @@ fn ExecContext::from_database(
     integer_division: db.integer_division,
     ieee_floating_point_ops: db.ieee_floating_point_ops,
     error_on_division_by_zero: db.error_on_division_by_zero,
+    optimizer_enabled: db.optimize,
     default_collation: db.default_collation,
     cancel_token,
     stream_token,
@@ -52,6 +58,7 @@ fn ExecContext::from_settings(
     integer_division: settings.integer_division,
     ieee_floating_point_ops: settings.ieee_floating_point_ops,
     error_on_division_by_zero: settings.error_on_division_by_zero,
+    optimizer_enabled: settings.optimize,
     default_collation: settings.default_collation,
     cancel_token,
     stream_token,

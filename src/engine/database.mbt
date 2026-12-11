@@ -20,6 +20,17 @@ priv struct Table {
   /// expression this engine cannot evaluate at all, where the scan fails instead of the read of
   /// that one column; the values of the columns a query does read are the same.
   generated : Array[(Int32, BoundExpr)]
+  /// Per-column COLLATE name, or `None` for a plain column.
+  ///
+  /// DuckDB stores the collation in the column's type; this catalog records the name beside the
+  /// column, so the values stay the original text while a query that depends on the collation can
+  /// either apply it or refuse by name. A query over a table that HAS one is refused by name today
+  /// (see the source builders), because comparisons, DISTINCT and HASH do not consult it yet.
+  collations : Array[String?]
+  /// Column DEFAULT expressions: (column index, bound expression), in written order. The
+  /// expression is bound against the table's own schema and must be a constant; an INSERT that
+  /// does not write a column uses the default (NULL when there is none).
+  defaults : Array[(Int32, BoundExpr)]
   /// Column constraints written in `CREATE TABLE`, enforced on every row this table stores.
   constraints : Array[ColumnConstraint]
   /// Identity of each stored row, in the same order as `typed`: the value `rowid` reports.
@@ -58,6 +69,8 @@ fn Table::clone_snapshot(self : Table) -> Table {
     columns: self.columns.copy(),
     types: self.types.copy(),
     generated: self.generated.copy(),
+    collations: self.collations.copy(),
+    defaults: self.defaults.copy(),
     constraints: self.constraints.copy(),
     rowids: self.rowids.copy(),
     pending: self.pending.map(fn(row) { row.copy() }),
@@ -141,9 +154,10 @@ pub struct Database {
   /// Whether plan rewrites are applied before execution.
   ///
   /// Turned off by `Database::with_optimizer(false)` so the same query can be run with and
-  /// without the rewrites. Optimized-vs-unoptimized verification needs both paths to exist and
-  /// to be executable on demand, not one of them to be a comment.
-  priv optimize : Bool
+  /// without the rewrites, and by `SET disable_optimizer` / `PRAGMA disable_optimizer`. The
+  /// SET form is observable: `STATS(expr)` reports the statistics propagation the optimizer
+  /// performs, so with it disabled the function answers NULL (measured on 2.0.1).
+  priv mut optimize : Bool
   /// `regex_match_operator_semantics = 'full'`. A session setting that changes what `~` means,
   /// so it is carried and read by the parser rather than ignored.
   priv mut regex_match_operator_full : Bool
@@ -568,6 +582,15 @@ pub fn Database::execute_cancellable(
 }
 
 ///|
+/// Whether the database's default connection has an open transaction.
+///
+/// A session can hold a transaction open across calls; this is how a caller avoids issuing a
+/// second BEGIN, which this engine treats as an error that aborts the open transaction.
+pub fn Database::in_transaction(self : Database) -> Bool {
+  self.default_connection().in_transaction()
+}
+
+///|
 /// Execute a statement through the reference path: the AST walked directly, no plan.
 ///
 /// Kept deliberately. A plan is only trustworthy if there is something to compare it against,
@@ -728,7 +751,9 @@ fn execute_statement(
     CreateTable(
       name~,
       columns~,
+      collations~,
       generated~,
+      defaults~,
       constraints~,
       if_not_exists~,
       or_replace~,
@@ -779,7 +804,7 @@ fn execute_statement(
           names.push(column_name)
           types.push(column_type)
         }
-        let schema : Schema = { names, types, origins: None, }
+        let schema : Schema = { names, types, origins: None, collations: None, }
         let bound_generated : Array[(Int32, BoundExpr)] = []
         for entry in generated {
           let (index, expression) = entry
@@ -796,6 +821,31 @@ fn execute_statement(
           let bound = bind_expr(schema, expression)
           types[index] = bound.bound_type()
           bound_generated.push((index, bound))
+        }
+        // A DEFAULT is bound against the table's schema and must be a constant (DuckDB's own
+        // Binder error is "DEFAULT expression cannot contain column references"). A default built
+        // only from literals is evaluated once here, so a value the column type cannot hold is the
+        // Conversion error DuckDB reports at CREATE; a default with a function call is NOT
+        // evaluated here (that would run it once at CREATE, which DuckDB does not do), so such a
+        // default's conversion error surfaces at the INSERT that uses it.
+        let bound_defaults : Array[(Int32, BoundExpr)] = []
+        for entry in defaults {
+          let (index, expression) = entry
+          let bound = bind_expr(schema, expression)
+          if !bound_expression_is_constant(bound, names.length()) {
+            raise EngineError::Binder(
+              message="DEFAULT expression cannot contain column references",
+            )
+          }
+          let casted = if bound.bound_type() == types[index] {
+            bound
+          } else {
+            BCast(bound, types[index])
+          }
+          if expr_is_literal_only(expression) {
+            ignore(eval_bound(Relation::unit(1), casted))
+          }
+          bound_defaults.push((index, casted))
         }
         // Validate the replacement schema BEFORE the old table is dropped. `CREATE OR REPLACE`
         // used to forget the table first, so an unsupported column type destroyed the table it
@@ -818,6 +868,8 @@ fn execute_statement(
           columns: names,
           types,
           generated: bound_generated,
+          collations: column_collations_checked(collations),
+          defaults: bound_defaults,
           constraints,
           rowids: [],
           pending: [],
@@ -831,7 +883,7 @@ fn execute_statement(
       }
       QueryOutput::empty()
     }
-    CreateTableAs(name~, query~, or_replace~, temp~) => {
+    CreateTableAs(name~, query~, or_replace~, temp~, collations~) => {
       let existing_table = find_table_layer(db, name, temp)
       let existing_view = find_view_layer(db, name, temp)
       if existing_view is Some(_) && or_replace {
@@ -877,6 +929,8 @@ fn execute_statement(
         columns: result.names,
         types: result.types,
         generated: [],
+        collations: collations_for_result(collations, result.names.length()),
+        defaults: [],
         constraints: [],
         rowids: if stored {
           rowids
@@ -961,7 +1015,7 @@ fn execute_statement(
       }
       QueryOutput::empty()
     }
-    InsertSelect(table~, path~, columns~, by_name~, query~) => {
+    InsertSelect(table~, path~, columns~, by_name~, query~, or_replace~) => {
       let target = match resolve_table_target_parts(db, path, table) {
         External(ext) => {
           let output = execute_select(db, query)
@@ -1068,6 +1122,25 @@ fn execute_statement(
       //
       // The rows are staged and appended only after every cast has succeeded, so a failure
       // leaves the table exactly as it was, which is what DuckDB does.
+      // A column the statement does not write takes its DEFAULT (NULL when it has none), which
+      // is DuckDB's rule for both INSERT ... SELECT and INSERT ... BY NAME. The mask is computed
+      // once: which target columns the source writes is a property of the statement.
+      let written : Array[Bool] = Array::make(target.columns.length(), false)
+      for index in indices {
+        if index >= 0 && index < written.length() {
+          written[index.to_int()] = true
+        }
+      }
+      let defaulted : Array[Scalar] = []
+      for index = 0; index < target.columns.length(); index = index + 1 {
+        defaulted.push(
+          if written[index] {
+            Scalar::Null
+          } else {
+            target.default_value(index)
+          },
+        )
+      }
       let staged : Array[Array[Scalar]] = []
       for chunk in output.chunks {
         check_active_cancel()
@@ -1075,10 +1148,12 @@ fn execute_statement(
           if (r & 2047) == 0 {
             check_active_cancel()
           }
-          let stored : Array[Scalar] = Array::make(
-            target.columns.length(),
-            Scalar::Null,
-          )
+          let stored : Array[Scalar] = defaulted.copy()
+          for c = 0; c < target.columns.length(); c = c + 1 {
+            if written[c] {
+              stored[c] = Scalar::Null
+            }
+          }
           for c = 0; c < output.names.length(); c = c + 1 {
             let target_index = indices[c]
             let from = output.types[c]
@@ -1095,6 +1170,9 @@ fn execute_statement(
           staged.push(stored)
         }
       }
+      if or_replace {
+        target.delete_conflicting_rows(staged)
+      }
       target.append_rows(staged)
       target.typed_dirty = true
       QueryOutput::empty()
@@ -1103,7 +1181,7 @@ fn execute_statement(
       execute_drop_object(db, false, name, path, if_exists)
     DropView(name~, path~, if_exists~) =>
       execute_drop_object(db, true, name, path, if_exists)
-    Insert(table~, path~, columns~, rows~) => {
+    Insert(table~, path~, columns~, rows~, or_replace~) => {
       let target = match resolve_table_target_parts(db, path, table) {
         External(ext) =>
           return execute_insert_values_external(db, ext, table, columns, rows)
@@ -1141,6 +1219,23 @@ fn execute_statement(
       // staged in a local buffer and appended only after every row has passed its cast. The
       // earlier code pushed each row as it went, which kept the rows before a failing one -- a
       // wrong state that outlives the statement.
+      // A column the VALUES row does not write takes its DEFAULT (NULL when it has none).
+      let written : Array[Bool] = Array::make(target.columns.length(), false)
+      for index in target_indices {
+        if index >= 0 && index < written.length() {
+          written[index.to_int()] = true
+        }
+      }
+      let defaulted : Array[Scalar] = []
+      for index = 0; index < target.columns.length(); index = index + 1 {
+        defaulted.push(
+          if written[index] {
+            Scalar::Null
+          } else {
+            target.default_value(index)
+          },
+        )
+      }
       let staged : Array[Array[Scalar]] = []
       let unit = Relation::unit(1)
       for row_idx = 0; row_idx < rows.length(); row_idx = row_idx + 1 {
@@ -1156,10 +1251,7 @@ fn execute_statement(
               width.to_string(),
           )
         }
-        let stored : Array[Scalar] = Array::make(
-          target.columns.length(),
-          Scalar::Null,
-        )
+        let stored : Array[Scalar] = defaulted.copy()
         for i = 0; i < row.length(); i = i + 1 {
           let target_index = target_indices[i]
           // A literal needs no relation and no column: building one per cell made a
@@ -1183,6 +1275,9 @@ fn execute_statement(
           )
         }
         staged.push(stored)
+      }
+      if or_replace {
+        target.delete_conflicting_rows(staged)
       }
       target.append_rows(staged)
       // Rebuilding here made every INSERT statement O(table), so a batched load was
@@ -1456,6 +1551,19 @@ fn execute_statement(
         install_session_collation(db)
         return QueryOutput::empty()
       }
+      // `enable_optimizer` / `disable_optimizer` are DuckDB's linked pair: `SET
+      // disable_optimizer=true` and `PRAGMA disable_optimizer` turn the planner's statistics
+      // propagation off, which is OBSERVABLE through `STATS(expr)` (measured on 2.0.1: with the
+      // optimizer disabled `SELECT STATS(i+1) FROM integers` answers NULL). The flag is carried
+      // (it also selects the physical optimizer), so this is a real setting rather than a no-op.
+      if name.to_lower() == "enable_optimizer" {
+        db.optimize = session_bool_value(name, value)
+        return QueryOutput::empty()
+      }
+      if name.to_lower() == "disable_optimizer" {
+        db.optimize = !session_bool_value(name, value)
+        return QueryOutput::empty()
+      }
       // Every setting left is judged by ONE criterion: can it change a single value this engine
       // computes? A setting that only selects an execution strategy, a verification pass, a
       // resource limit or a diagnostic output channel cannot, and is accepted as an explicit,
@@ -1474,6 +1582,24 @@ fn execute_statement(
           feature="SET " + name,
           detail="this setting could change a value or an error this engine returns, so it is refused rather than ignored; the accepted no-ops are the execution-strategy, resource-limit, verification and profiling-output settings (see session_noop_setting), and the carried settings are regex_match_operator_semantics, order_by_non_integer_literal, scalar_subquery_error_on_multiple_rows, integer_division, ieee_floating_point_ops, error_on_division_by_zero, default_order, default_collation and max_expression_depth",
         )
+      }
+      QueryOutput::empty()
+    }
+    // There is no WAL or persistent file to flush, so the statement is a documented no-op.
+    Checkpoint => QueryOutput::empty()
+    // An index changes no query's rows, only how they are found, and this engine has no access
+    // paths to build. The statement is validated -- the table must exist, as DuckDB requires --
+    // and records nothing; the same rule the in-memory CHECKPOINT follows.
+    CreateIndex(name~, table~, path~, columns~, if_not_exists~) => {
+      ignore(name)
+      ignore(columns)
+      ignore(if_not_exists)
+      match resolve_table_target_parts(db, path, table) {
+        LocalTable(_) => ()
+        _ =>
+          raise EngineError::Catalog(
+            message="Table with name " + table + " does not exist!",
+          )
       }
       QueryOutput::empty()
     }
@@ -1506,6 +1632,21 @@ fn execute_statement(
         install_session_collation(db)
         return QueryOutput::empty()
       }
+      // The optimizer pair is a real setting here too: a bare PRAGMA means TRUE (disable turns
+      // propagation off), and the value forms are the same ones SET accepts.
+      if name.to_lower() == "enable_optimizer" ||
+        name.to_lower() == "disable_optimizer" {
+        let enabled = match value {
+          Some(inner) => session_bool_value(name, inner)
+          None => true
+        }
+        db.optimize = if name.to_lower() == "disable_optimizer" {
+          !enabled
+        } else {
+          enabled
+        }
+        return QueryOutput::empty()
+      }
       // A bare PRAGMA means TRUE in DuckDB, so no value is required. The value is not evaluated:
       // it is a no-op either way, and evaluating an expression for a setting this engine does
       // not carry would invent a rule the oracle has not been checked against here.
@@ -1536,6 +1677,9 @@ fn execute_statement(
         db.default_order_descending = false
       } else if name.to_lower() == "default_collation" {
         db.default_collation = ""
+      } else if name.to_lower() == "enable_optimizer" ||
+        name.to_lower() == "disable_optimizer" {
+        db.optimize = true
       } else if session_noop_setting(name) {
         // A setting accepted as a documented no-op is reset to the same nothing. DuckDB accepts
         // RESET threads (measured on 2.0.1); refusing the reset of a setting this engine already
@@ -1704,24 +1848,29 @@ fn default_collation_identifier_text(value : Expr) -> String? {
 /// * `threads` -- every plan runs on one thread; there is no parallel operator to configure.
 /// * `debug_force_external` -- selects a spilling execution strategy; the rows are identical by
 ///   definition, and this engine has no spilling operator to switch.
-/// * `enable_optimizer` / `disable_optimizer` / `debug_disable_optimizer` /
-///   `disabled_optimizers` -- select which semantics-preserving rewrites run. This engine's
-///   rewrites are verified to give the same rows with and without them (the optimized-vs-
-///   unoptimized path exists for exactly that check), so the selection cannot change a value.
+/// * `debug_disable_optimizer` / `disabled_optimizers` -- select which semantics-preserving
+///   rewrites run. This engine's rewrites are verified to give the same rows with and without
+///   them (the optimized-vs-unoptimized path exists for exactly that check), so the selection
+///   cannot change a value. `enable_optimizer`/`disable_optimizer` are NOT here: `STATS(expr)`
+///   observes whether propagation ran, so those two are carried by `Database` instead.
 /// * `enable_profiling` / `disable_profiling` / `profiling_output` /
 ///   `profiling_renderer_settings` / `explain_output` -- write diagnostic output that no query
 ///   result depends on; this engine implements no profiler and no EXPLAIN, so the channel is
 ///   empty either way.
 /// * `disable_verification` / `verify_parallelism` / `disable_verify_parallelism` /
 ///   `debug_verification_mode` -- switch DuckDB's internal self-checks, which never alter a row.
+/// * `debug_verify_serializer` / `debug_verify_aggregate_state_export` -- switch the serializer
+///   and aggregate-state export self-checks. A passing check leaves every row and every error
+///   unchanged, and this engine has neither a serializer nor an exportable state to verify.
+/// * `variant_minimum_shredding_size` -- selects the VARIANT storage layout (shredding). The
+///   logical value, its comparisons and its rendering are identical either way, and this engine
+///   stores variants unshredded, so there is no layout to tune.
 /// * `memory_limit` -- a resource limit; it can only make a query fail earlier, and this engine
 ///   does no memory accounting, so no value depends on it.
 fn session_noop_setting(name : String) -> Bool {
   match name.to_lower() {
     "threads"
     | "debug_force_external"
-    | "enable_optimizer"
-    | "disable_optimizer"
     | "debug_disable_optimizer"
     | "disabled_optimizers"
     | "enable_profiling"
@@ -1733,6 +1882,9 @@ fn session_noop_setting(name : String) -> Bool {
     | "verify_parallelism"
     | "disable_verify_parallelism"
     | "debug_verification_mode"
+    | "debug_verify_serializer"
+    | "debug_verify_aggregate_state_export"
+    | "variant_minimum_shredding_size"
     | "memory_limit" => true
     _ => false
   }
@@ -1825,6 +1977,91 @@ fn Table::replace_rows(
   self.pending_rowids = []
   self.typed_dirty = false
   notify_local_table_write(self.name, self.temp)
+}
+
+///|
+/// Remove the stored rows an `INSERT OR REPLACE` conflicts with: for every UNIQUE or PRIMARY
+/// KEY constraint, a stored row whose key equals an incoming row's key is dropped before the
+/// insert (NULL keys never collide, as in the constraint check). DuckDB replaces exactly those
+/// rows; a row that conflicts on no constrained column stays.
+fn Table::delete_conflicting_rows(
+  self : Table,
+  rows : Array[Array[Scalar]],
+) -> Unit raise EngineError {
+  let wanted : Array[(Int32, Map[String, Bool])] = []
+  for constraint in self.constraints {
+    let index = self.constraint_column_index(constraint.column)
+    match constraint.kind {
+      Unique | PrimaryKey => {
+        let keys : Map[String, Bool] = Map([])
+        for row in rows {
+          let value = constraint_cell(row, index)
+          if !value.is_null() {
+            keys[value.to_canonical_string()] = true
+          }
+        }
+        wanted.push((index, keys))
+      }
+      NotNull => ()
+    }
+  }
+  if wanted.length() == 0 {
+    return
+  }
+  // The pending rows are merged first, so the stored rows and their identities are one list.
+  self.flush()
+  let stored = self.row_count()
+  let kept : Array[Array[Scalar]] = []
+  let kept_rowids : Array[Int64] = []
+  for r = 0; r < stored; r = r + 1 {
+    let row = self.row_at(r)
+    let mut conflicts = false
+    for entry in wanted {
+      let (index, keys) = entry
+      let value = constraint_cell(row, index)
+      if !value.is_null() && keys.contains(value.to_canonical_string()) {
+        conflicts = true
+      }
+    }
+    if !conflicts {
+      kept.push(row)
+      kept_rowids.push(self.rowids[r])
+    }
+  }
+  self.replace_rows(kept, kept_rowids)
+}
+
+///|
+/// The value an INSERT stores for a column it does not write: the bound DEFAULT expression, or
+/// NULL when the column has none. The expression is a constant over the unit relation.
+fn Table::default_value(
+  self : Table,
+  index : Int32,
+) -> Scalar raise EngineError {
+  for entry in self.defaults {
+    let (at, expression) = entry
+    if at.to_int() == index {
+      return eval_bound(Relation::unit(1), expression).value_at(0)
+    }
+  }
+  Scalar::Null
+}
+
+///|
+/// Whether an expression is built only from literals (no function call, no column reference).
+///
+/// A DEFAULT is evaluated once at CREATE only when it is literal-only, so a value the column type
+/// cannot hold is the Conversion error DuckDB reports at CREATE while a volatile default is never
+/// run at CREATE (which would consume a sequence value DuckDB does not consume there).
+fn expr_is_literal_only(expr : Expr) -> Bool {
+  match expr {
+    Literal(..) => true
+    ListLiteral(elements~) => elements.all(fn(e) { expr_is_literal_only(e) })
+    StructLiteral(fields~) => fields.all(fn(f) { expr_is_literal_only(f.1) })
+    Unary(operand~, ..) => expr_is_literal_only(operand)
+    Cast(expr~, ..) => expr_is_literal_only(expr)
+    _ => false
+  }
 }
 
 ///|
@@ -2655,7 +2892,12 @@ fn execute_reference_relation(
   } else {
     if window_calls.length() > 0 {
       let specs = bind_windows(
-        { names: filtered.names, types: filtered.types, origins: None, },
+        {
+          names: filtered.names,
+          types: filtered.types,
+          origins: None,
+          collations: None,
+        },
         window_calls,
       )
       windowed = with_window_columns(filtered, specs)
@@ -2691,7 +2933,12 @@ fn execute_reference_relation(
   if stmt.distinct {
     check_distinct_order_by(
       projected,
-      { names: windowed.names, types: windowed.types, origins: None, },
+      {
+        names: windowed.names,
+        types: windowed.types,
+        origins: None,
+        collations: None,
+      },
       order_by,
     )
   }
@@ -2724,6 +2971,7 @@ fn check_distinct_order_by(
     names: projected.names,
     types: projected.types,
     origins: None,
+    collations: None,
   }
   for key in order_by {
     match key.expr {
@@ -2812,6 +3060,73 @@ fn describe_relation(
 }
 
 ///|
+/// The collation names a `CREATE TABLE ... AS` result stores, one per output column.
+///
+/// The query's items carry the names; a query that produces more or fewer columns than items
+/// (a star, a set operation) has no collation to record, and every column stays plain.
+fn collations_for_result(
+  collations : Array[String?],
+  width : Int32,
+) -> Array[String?] {
+  let result : Array[String?] = []
+  for index = 0; index < width; index = index + 1 {
+    if index < collations.length() {
+      result.push(collations[index])
+    } else {
+      result.push((None : String?))
+    }
+  }
+  result
+}
+
+///|
+/// The collations a declared table stores, with each name validated.
+///
+/// DuckDB raises `Catalog Error: Collation with name <name> does not exist!` at CREATE, which is
+/// what `collation_steps` raises for a name the pinned oracle does not have.
+fn column_collations_checked(
+  collations : Array[String?],
+) -> Array[String?] raise EngineError {
+  let checked : Array[String?] = []
+  for entry in collations {
+    match entry {
+      Some(name) => {
+        ignore(collation_steps(name))
+        checked.push(Some(name))
+      }
+      None => checked.push((None : String?))
+    }
+  }
+  checked
+}
+
+///|
+/// Refuse a query over a table that carries a column collation, by name.
+///
+/// The catalog records the collation (a CTAS stores it), but comparisons, DISTINCT, ORDER BY and
+/// HASH do not consult it yet: answering would use the binary rule, which is a different value
+/// (measured: `count(DISTINCT s)` over the corpus's `collated` table would be 2 where DuckDB
+/// answers 1). A named refusal keeps the gap a task instead of a wrong answer.
+fn refuse_collated_columns(table : Table) -> Unit raise EngineError {
+  for index = 0; index < table.collations.length(); index = index + 1 {
+    match table.collations[index] {
+      Some(collation) =>
+        raise EngineError::NotSupported(
+          feature="query over a table with a collated column",
+          detail="column " +
+            table.columns[index] +
+            " of table " +
+            table.name +
+            " carries COLLATE " +
+            collation +
+            "; this engine stores the collation but does not apply it to comparisons, DISTINCT or HASH yet, so answering would use the binary rule",
+        )
+      None => ()
+    }
+  }
+}
+
+///|
 /// Materialize the FROM clause, with the per-column source qualifier the star expansion needs.
 ///
 /// The qualifier list is returned beside the relation because only the FROM clause knows it, and
@@ -2829,6 +3144,7 @@ fn build_source(
         // constructor takes; passing it to the row-major one silently produced empty
         // tables, which the corpus caught immediately.
         LocalTable(table) => {
+          refuse_collated_columns(table)
           table.flush()
           let stored = match table.typed {
             Some(built) => built
@@ -2977,6 +3293,14 @@ fn build_source(
         as_name,
         column_names,
       )
+      (relation, star_origins_for_width(relation.names.length(), as_name))
+    }
+    // `FROM (SUMMARIZE <query>)`: the statistics relation over the inner query's rows.
+    Some(SummarizeRef(query~, as_name~, column_names~)) => {
+      let relation = summarize_relation(
+        execute_reference_relation(db, resolve_sequences_in_select(db, query)),
+      )
+      let relation = derived_relation(relation, as_name, column_names)
       (relation, star_origins_for_width(relation.names.length(), as_name))
     }
     // `FROM a, b` is a CROSS JOIN: each item is materialised through this same route, then every
@@ -3191,7 +3515,10 @@ fn apply_filter(
   // Bind before reading: an unknown column or a non-boolean predicate must fail before a single
   // row is touched, not halfway through a scan.
   let bound = coerce_to_boolean(
-    bind_expr({ names: rel.names, types: rel.types, origins, }, predicate),
+    bind_expr(
+      { names: rel.names, types: rel.types, origins, collations: None, },
+      predicate,
+    ),
     "WHERE condition",
   )
   let keep = filter_rows(rel, bound)
@@ -3325,7 +3652,12 @@ fn project(
   // clause's per-column qualifier, which is what a qualified star expands through; without it the
   // expansion cannot tell which source a column belongs to.
   let items = expand_star_items(rel.names, rel.types, origins, items)
-  let schema : Schema = { names: rel.names, types: rel.types, origins, }
+  let schema : Schema = {
+    names: rel.names,
+    types: rel.types,
+    origins,
+    collations: None,
+  }
   let names : Array[String] = []
   let types : Array[LogicalType] = []
   // Projection keeps typed columns end to end. A star column is shared, not copied; an
@@ -3382,7 +3714,12 @@ fn project_expanding(
 ) -> Relation raise EngineError {
   check_active_cancel()
   let items = expand_star_items(rel.names, rel.types, origins, items)
-  let schema : Schema = { names: rel.names, types: rel.types, origins, }
+  let schema : Schema = {
+    names: rel.names,
+    types: rel.types,
+    origins,
+    collations: None,
+  }
   // Every row-producing call in the select list, in first-appearance order and deduplicated.
   // The deduplication is what makes `SELECT unnest(l), unnest(l)` expand ONCE: two columns for
   // the same call would zip against each other, which is a different (and wrong) row count.
@@ -3688,6 +4025,7 @@ fn apply_order_by(
     names: rel.names,
     types: rel.types,
     origins: None,
+    collations: None,
   }
   // The keys are BOUND before the row-count shortcut decides there is nothing to sort. A one-row
   // (or empty) relation still has to reject an ORDER BY DuckDB rejects: an unknown column, a

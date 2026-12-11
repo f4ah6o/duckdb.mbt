@@ -263,8 +263,8 @@
     },
     {
       "name": "hash_func.test",
-      "steps": 33,
-      "queries": 10
+      "steps": 54,
+      "queries": 34
     },
     {
       "name": "hex_bignum.test",
@@ -368,8 +368,8 @@
     },
     {
       "name": "list_concat.test",
-      "steps": 58,
-      "queries": 44
+      "steps": 153,
+      "queries": 144
     },
     {
       "name": "list_constant_reference.test",
@@ -378,8 +378,8 @@
     },
     {
       "name": "list_contains.test",
-      "steps": 135,
-      "queries": 69
+      "steps": 221,
+      "queries": 89
     },
     {
       "name": "list_contains_variant.test",
@@ -428,8 +428,8 @@
     },
     {
       "name": "list_position.test",
-      "steps": 142,
-      "queries": 63
+      "steps": 238,
+      "queries": 85
     },
     {
       "name": "list_position_null_needle.test",
@@ -468,8 +468,8 @@
     },
     {
       "name": "list_unique.test",
-      "steps": 73,
-      "queries": 55
+      "steps": 81,
+      "queries": 61
     },
     {
       "name": "list_update_with_many_matches.test",
@@ -493,13 +493,13 @@
     },
     {
       "name": "list_where.test",
-      "steps": 71,
-      "queries": 54
+      "steps": 79,
+      "queries": 60
     },
     {
       "name": "list_zip.test",
-      "steps": 95,
-      "queries": 71
+      "steps": 103,
+      "queries": 77
     },
     {
       "name": "lttb.test",
@@ -728,8 +728,8 @@
     },
     {
       "name": "test_any_value.test",
-      "steps": 35,
-      "queries": 14
+      "steps": 109,
+      "queries": 70
     },
     {
       "name": "test_any_value_noninlined.test",
@@ -923,8 +923,8 @@
     },
     {
       "name": "test_conjunction_nulls.test",
-      "steps": 11,
-      "queries": 4
+      "steps": 21,
+      "queries": 18
     },
     {
       "name": "test_contains.test",
@@ -954,7 +954,7 @@
     {
       "name": "test_count_all_types.test",
       "steps": 16,
-      "queries": 14
+      "queries": 2
     },
     {
       "name": "test_count_star.test",
@@ -1003,8 +1003,8 @@
     },
     {
       "name": "test_division_by_zero.test",
-      "steps": 87,
-      "queries": 22
+      "steps": 291,
+      "queries": 78
     },
     {
       "name": "test_division_overflow.test",
@@ -1224,7 +1224,7 @@
     {
       "name": "test_jaro_winkler.test",
       "steps": 43,
-      "queries": 41
+      "queries": 39
     },
     {
       "name": "test_kahan_avg.test",
@@ -1248,8 +1248,8 @@
     },
     {
       "name": "test_kurtosis.test",
-      "steps": 28,
-      "queries": 13
+      "steps": 31,
+      "queries": 19
     },
     {
       "name": "test_lambda_with_struct_aliases.test",
@@ -1358,8 +1358,8 @@
     },
     {
       "name": "test_order_range_mapping.test",
-      "steps": 82,
-      "queries": 19
+      "steps": 116,
+      "queries": 29
     },
     {
       "name": "test_order_unnest.test",
@@ -1403,7 +1403,7 @@
     },
     {
       "name": "test_qualified_type_cast.test",
-      "steps": 21,
+      "steps": 36,
       "queries": 0
     },
     {
@@ -1483,8 +1483,8 @@
     },
     {
       "name": "test_skewness.test",
-      "steps": 26,
-      "queries": 11
+      "steps": 29,
+      "queries": 17
     },
     {
       "name": "test_sleep.test",
@@ -1623,13 +1623,13 @@
     },
     {
       "name": "test_trunc.test",
-      "steps": 37,
-      "queries": 27
+      "steps": 47,
+      "queries": 45
     },
     {
       "name": "test_trunc_precision.test",
-      "steps": 41,
-      "queries": 31
+      "steps": 51,
+      "queries": 49
     },
     {
       "name": "test_try_cast.test",
@@ -1823,8 +1823,8 @@
     },
     {
       "name": "unnest_types.test",
-      "steps": 26,
-      "queries": 6
+      "steps": 70,
+      "queries": 34
     },
     {
       "name": "variant_cast_stats.test",

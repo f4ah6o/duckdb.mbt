@@ -617,7 +617,13 @@ fn execute_physical_bounded(
       } else {
         limit + offset
       }
-      let rel = execute_physical_bounded(input, wanted)
+      // STATS reports the statistics of its WHOLE input, so a budget-reduced input would answer
+      // different numbers; the limit is still applied below, only the read is full.
+      let rel = if plan_contains_statistics(input) {
+        execute_physical_full(input)
+      } else {
+        execute_physical_bounded(input, wanted)
+      }
       let start = if offset > rel.row_count { rel.row_count } else { offset }
       let available = rel.row_count - start
       let count = if limit > available { available } else { limit }
@@ -634,7 +640,11 @@ fn execute_physical_bounded(
     PhysicalLimitPercent(input, percent, offset) =>
       percent_limit_slice(execute_physical_full(input), percent, offset)
     PhysicalProject(input, items) => {
-      let rel = execute_physical_bounded(input, budget)
+      let rel = if items_contain_statistics(items) {
+        execute_physical_full(input)
+      } else {
+        execute_physical_bounded(input, budget)
+      }
       let columns : Array[Column] = []
       let names : Array[String] = []
       let types : Array[LogicalType] = []
@@ -652,7 +662,9 @@ fn execute_physical_bounded(
       { names, types, columns, row_count: rel.row_count, }
     }
     PhysicalFilter(input, predicate) => {
-      if predicate.contains_sequence() || plan_has_external_scan(input) {
+      if predicate.contains_sequence() ||
+        predicate.contains_statistics() ||
+        plan_has_external_scan(input) {
         // The loop below re-reads overlapping prefixes as it grows the row budget. That is free
         // for a pure local predicate and wrong for a volatile one or an external scan callback:
         // `nextval` would advance more than once per row and `ExternalTable.scan` would be
@@ -747,6 +759,32 @@ fn items_contain_sequence(items : Array[PlanItem]) -> Bool {
     }
   }
   false
+}
+
+///|
+/// Whether any plan item's bound expression contains STATS (see `contains_statistics`).
+fn items_contain_statistics(items : Array[PlanItem]) -> Bool {
+  for item in items {
+    if item.bound.contains_statistics() {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Whether narrowing this plan would change a STATS value. Only row-wise operators pass a row
+/// budget down, so the walk stops at a blocking node: it reads its whole input anyway.
+fn plan_contains_statistics(plan : PhysicalPlan) -> Bool {
+  match plan {
+    PhysicalFilter(input, predicate) =>
+      predicate.contains_statistics() || plan_contains_statistics(input)
+    PhysicalProject(input, items) =>
+      items_contain_statistics(items) || plan_contains_statistics(input)
+    PhysicalLimit(input, _, _) => plan_contains_statistics(input)
+    PhysicalLimitPercent(input, _, _) => plan_contains_statistics(input)
+    _ => false
+  }
 }
 
 ///|
@@ -1927,7 +1965,7 @@ fn optimize_physical(plan : PhysicalPlan) -> PhysicalPlan {
           // ...except when an item advances a sequence: evaluating fewer rows would advance it
           // fewer times, and the unrewritten plan must produce the same sequence state because the
           // optimizer off-switch is a verification tool, not a second semantics.
-          if items_contain_sequence(items) {
+          if items_contain_sequence(items) || items_contain_statistics(items) {
             PhysicalLimit(PhysicalProject(inner, items), limit, offset)
           } else {
             PhysicalProject(fuse_limit(inner, limit, offset), items)
@@ -2043,12 +2081,11 @@ fn counts_only_table(
           match scanned {
             PhysicalScan(SourceTable(table)) => {
               let rel = materialise_source(SourceTable(table), 2147483647)
-              // The original counts-only shortcut evaluates unsupported predicates eagerly.
-              Some(
-                prepare_filter(predicate)
-                .select(rel, eager_fallback=true)
-                .length(),
-              )
+              // The verified kernel when the predicate lowers, and the conjunction rule (not
+              // `eval_bound`) when it does not: this fast path must short-circuit like every
+              // other filter, or a `count(*) WHERE guard AND throwing` step fails here while
+              // the reference path answers it (the corpus's throwing_filter_pushdown steps).
+              Some(prepare_filter(predicate).select(rel).length())
             }
             _ => None
           }

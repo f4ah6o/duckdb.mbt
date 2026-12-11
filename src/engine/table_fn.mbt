@@ -51,7 +51,89 @@ fn table_fn_relation(
     "duckdb_schemas" => duckdb_schemas_relation(db, args, named, column_names)
     "duckdb_tables" => duckdb_tables_relation(db, args, named, column_names)
     "duckdb_views" => duckdb_views_relation(db, args, named, column_names)
+    "duckdb_columns" => duckdb_columns_relation(db, args, named, column_names)
+    "duckdb_sequences" =>
+      duckdb_sequences_relation(db, args, named, column_names)
+    "test_all_types" => test_all_types_table_relation(args, named, column_names)
     _ => raise refuse_table_fn(name)
+  }
+}
+
+///|
+/// `FROM test_all_types([use_large_bignum := bool])`: DuckDB's own fixture, three rows of every
+/// type. The named argument is `use_large_bignum`; any other named argument is DuckDB's Binder
+/// error for an unknown parameter, and a column alias list renames the columns positionally.
+fn test_all_types_table_relation(
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  // DuckDB accepts the parameter with `=` as well as `:=` (`test_all_types(use_large_bignum =
+  // true)`): the parser reads `name = value` as a comparison, and the name matches this
+  // function's only parameter, so the pair is the named-argument spelling rather than a value.
+  let mut use_large_bignum = false
+  let mut positional = args
+  if args.length() == 1 {
+    match args[0] {
+      Binary(
+        op=Eq,
+        left=Column(name="use_large_bignum", qualifier=None),
+        right~,
+      ) => {
+        use_large_bignum = match right {
+          Literal(value=Bool(flag), ..) => flag
+          _ =>
+            raise EngineError::Binder(
+              message="test_all_types() use_large_bignum must be a boolean constant",
+            )
+        }
+        positional = []
+      }
+      _ => ()
+    }
+  }
+  if positional.length() > 0 {
+    raise EngineError::Binder(
+      message="No function matches the given name and argument types 'test_all_types(...)'.",
+    )
+  }
+  for pair in named {
+    let (key, value) = pair
+    match key {
+      "use_large_bignum" =>
+        use_large_bignum = match value {
+          Literal(value=Bool(flag), ..) => flag
+          _ =>
+            raise EngineError::Binder(
+              message="test_all_types() use_large_bignum must be a boolean constant",
+            )
+        }
+      other =>
+        raise EngineError::Binder(
+          message="test_all_types() does not support the named argument '" +
+            other +
+            "'",
+        )
+    }
+  }
+  let relation = test_all_types_relation(use_large_bignum)
+  if column_names.length() == 0 {
+    relation
+  } else if column_names.length() != relation.names.length() {
+    raise EngineError::Binder(
+      message="table has " +
+        relation.names.length().to_string() +
+        " columns available but " +
+        column_names.length().to_string() +
+        " columns specified",
+    )
+  } else {
+    {
+      names: column_names,
+      types: relation.types,
+      columns: relation.columns,
+      row_count: relation.row_count,
+    }
   }
 }
 
@@ -59,25 +141,10 @@ fn table_fn_relation(
 /// A structured refusal for a table function this engine does not implement exactly.
 fn refuse_table_fn(name : String) -> EngineError {
   match name {
-    "test_all_types" =>
-      EngineError::NotSupported(
-        feature="table function in FROM: test_all_types()",
-        detail="the fixture has 59 columns including ENUM, UNION, GEOMETRY and TUPLE, and this engine has no types for them; a table without those columns would not be DuckDB's test_all_types and would answer a different question",
-      )
     "test_vector_types" =>
       EngineError::NotSupported(
         feature="table function in FROM: test_vector_types()",
         detail="its rows are DuckDB's internal vector-layout test data -- constant, dictionary and sequence vector payloads over the requested type -- so the row values are an artifact of DuckDB's execution engine rather than a defined table this engine can reproduce",
-      )
-    "duckdb_sequences" =>
-      EngineError::NotSupported(
-        feature="table function in FROM: duckdb_sequences()",
-        detail="the view exposes catalog allocations this engine cannot reproduce (database_oid, schema_oid, sequence_oid) beside the canonical CREATE SEQUENCE text; answering those ids with this engine's own numbers would be a plausible wrong row set",
-      )
-    "duckdb_columns" =>
-      EngineError::NotSupported(
-        feature="table function in FROM: duckdb_columns()",
-        detail="the view exposes DuckDB catalog allocations (database_oid, schema_oid, table_oid) and per-type storage metadata (data_type_id, character_maximum_length, numeric_precision) beside the declared type; this engine's catalog has no such ids, so answering them would be a plausible wrong row set",
       )
     _ =>
       EngineError::NotSupported(
@@ -953,6 +1020,379 @@ fn duckdb_views_relation(
 }
 
 ///|
+let duckdb_columns_column_names : Array[String] = [
+  "database_name", "database_oid", "schema_name", "schema_oid", "table_name", "table_oid",
+  "column_name", "column_index", "comment", "internal", "column_default", "is_nullable",
+  "data_type", "data_type_id", "character_maximum_length", "numeric_precision", "numeric_precision_radix",
+  "numeric_scale", "tags", "is_generated", "generation_expression",
+]
+
+///|
+let duckdb_columns_column_types : Array[LogicalType] = [
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::Integer,
+  LogicalType::Varchar,
+  LogicalType::Boolean,
+  LogicalType::Varchar,
+  LogicalType::Boolean,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Integer,
+  LogicalType::Integer,
+  LogicalType::Integer,
+  LogicalType::Integer,
+  LogicalType::Map(LogicalType::Varchar, LogicalType::Varchar),
+  LogicalType::Boolean,
+  LogicalType::Varchar,
+]
+
+///|
+/// DuckDB's LogicalTypeId number, which `duckdb_columns().data_type_id` reports. The values are
+/// the pinned 2.0.1 enum (`src/include/duckdb/common/types.hpp`), read back through the oracle.
+fn duckdb_column_type_id(type_ : LogicalType) -> Int64 {
+  match type_ {
+    Boolean => 10L
+    TinyInt => 11L
+    SmallInt => 12L
+    Integer => 13L
+    BigInt => 14L
+    Date => 15L
+    Time => 16L
+    TimestampS => 17L
+    TimestampMs => 18L
+    Timestamp => 19L
+    TimestampNs => 20L
+    Decimal(_, _) => 21L
+    Float => 22L
+    Double => 23L
+    Varchar => 25L
+    Blob => 26L
+    Interval => 27L
+    UTinyInt => 28L
+    USmallInt => 29L
+    UInteger => 30L
+    UBigInt => 31L
+    TimestampTz => 32L
+    TimestampTzNs => 33L
+    TimeTz => 34L
+    TimeNs => 35L
+    Bit => 36L
+    Bignum => 39L
+    UHugeInt => 49L
+    HugeInt => 50L
+    Uuid => 54L
+    Struct(_) => 100L
+    List(_) => 101L
+    Map(_, _) => 102L
+    Enum(_) => 104L
+    Array(_, _) => 108L
+    Variant => 109L
+    Tuple(_) => 110L
+    _ => 0L
+  }
+}
+
+///|
+/// `(numeric_precision, numeric_precision_radix, numeric_scale)`, as the oracle reports them for
+/// a column's type: the integer and floating families have a bit precision and radix 2, a DECIMAL
+/// has its declared width/scale and radix 10, and every other type answers NULL in all three.
+fn duckdb_column_precision(type_ : LogicalType) -> (Scalar, Scalar, Scalar) {
+  let bits = match type_ {
+    TinyInt | UTinyInt => Some(8L)
+    SmallInt | USmallInt => Some(16L)
+    Integer | UInteger => Some(32L)
+    BigInt | UBigInt => Some(64L)
+    HugeInt | UHugeInt => Some(128L)
+    Float => Some(24L)
+    Double => Some(53L)
+    _ => None
+  }
+  match (bits, type_) {
+    (Some(precision), _) =>
+      (Scalar::Int(precision), Scalar::Int(2L), Scalar::Int(0L))
+    (None, Decimal(width, scale)) =>
+      (
+        Scalar::Int(width.to_int64()),
+        Scalar::Int(10L),
+        Scalar::Int(scale.to_int64()),
+      )
+    _ => (Scalar::Null, Scalar::Null, Scalar::Null)
+  }
+}
+
+///|
+/// Whether a column accepts NULL: every column does unless a NOT NULL (or PRIMARY KEY) constraint
+/// names it.
+fn duckdb_column_is_nullable(table : Table, column : String) -> Bool {
+  for constraint in table.constraints {
+    if constraint.column == column {
+      match constraint.kind {
+        NotNull | PrimaryKey => return false
+        Unique => ()
+      }
+    }
+  }
+  true
+}
+
+///|
+/// `duckdb_columns()`: DuckDB v2.0.1 column introspection over the catalog's tables and views.
+///
+/// A generated column's `generation_expression` is its SQL text in DuckDB, and this catalog keeps
+/// only the bound expression, so a catalog that contains one is refused rather than described
+/// with a missing (and therefore wrong) expression.
+fn duckdb_columns_relation(
+  db : Database,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  validate_zero_arg_introspection_fn("duckdb_columns", args, named)
+  let names = apply_introspection_column_names(
+    duckdb_columns_column_names, column_names,
+  )
+  for table in db.tables {
+    if table.generated.length() > 0 {
+      raise EngineError::NotSupported(
+        feature="table function in FROM: duckdb_columns()",
+        detail="DuckDB's generation_expression is the generated column's SQL text, and this catalog keeps only the bound expression; a catalog with a generated column is refused rather than described without it",
+      )
+    }
+  }
+  let empty_tags : Array[(Scalar, Scalar)] = []
+  let database_names : Array[Scalar] = []
+  let database_oids : Array[Scalar] = []
+  let schema_names : Array[Scalar] = []
+  let schema_oids : Array[Scalar] = []
+  let table_names : Array[Scalar] = []
+  let table_oids : Array[Scalar] = []
+  let column_names_out : Array[Scalar] = []
+  let column_indexes : Array[Scalar] = []
+  let comments : Array[Scalar] = []
+  let internals : Array[Scalar] = []
+  let column_defaults : Array[Scalar] = []
+  let nullables : Array[Scalar] = []
+  let data_types : Array[Scalar] = []
+  let data_type_ids : Array[Scalar] = []
+  let character_lengths : Array[Scalar] = []
+  let precisions : Array[Scalar] = []
+  let radixes : Array[Scalar] = []
+  let scales : Array[Scalar] = []
+  let tags : Array[Scalar] = []
+  let generated_flags : Array[Scalar] = []
+  let generation_expressions : Array[Scalar] = []
+  let mut next_oid = 1000L
+  for table in db.tables {
+    let table_oid = next_oid
+    next_oid = next_oid + 1L
+    let db_name = if table.temp { "temp" } else { "memory" }
+    let db_oid = if table.temp { 2L } else { 1L }
+    for index = 0; index < table.columns.length(); index = index + 1 {
+      let column = table.columns[index]
+      let type_ = table.types[index]
+      let (precision, radix, scale) = duckdb_column_precision(type_)
+      database_names.push(Scalar::String(db_name))
+      database_oids.push(Scalar::Int(db_oid))
+      schema_names.push(Scalar::String("main"))
+      schema_oids.push(Scalar::Int(db_oid))
+      table_names.push(Scalar::String(table.name))
+      table_oids.push(Scalar::Int(table_oid))
+      column_names_out.push(Scalar::String(column))
+      column_indexes.push(Scalar::Int(index.to_int64()))
+      comments.push(Scalar::Null)
+      internals.push(Scalar::Bool(false))
+      column_defaults.push(Scalar::Null)
+      nullables.push(Scalar::Bool(duckdb_column_is_nullable(table, column)))
+      data_types.push(Scalar::String(type_.sql_name()))
+      data_type_ids.push(Scalar::Int(duckdb_column_type_id(type_)))
+      character_lengths.push(Scalar::Null)
+      precisions.push(precision)
+      radixes.push(radix)
+      scales.push(scale)
+      tags.push(Scalar::Map(empty_tags))
+      generated_flags.push(Scalar::Bool(false))
+      generation_expressions.push(Scalar::Null)
+    }
+  }
+  for view in db.views {
+    let view_oid = next_oid
+    next_oid = next_oid + 1L
+    let db_name = if view.temp { "temp" } else { "memory" }
+    let db_oid = if view.temp { 2L } else { 1L }
+    let plan = plan_select(db, view.query)
+    let view_names = plan_output_names(plan)
+    let view_types = plan_output_types(plan)
+    for index = 0; index < view_names.length(); index = index + 1 {
+      let column = if index < view.columns.length() {
+        view.columns[index]
+      } else {
+        view_names[index]
+      }
+      let type_ = if index < view_types.length() {
+        view_types[index]
+      } else {
+        LogicalType::Null
+      }
+      let (precision, radix, scale) = duckdb_column_precision(type_)
+      database_names.push(Scalar::String(db_name))
+      database_oids.push(Scalar::Int(db_oid))
+      schema_names.push(Scalar::String("main"))
+      schema_oids.push(Scalar::Int(db_oid))
+      table_names.push(Scalar::String(view.name))
+      table_oids.push(Scalar::Int(view_oid))
+      column_names_out.push(Scalar::String(column))
+      column_indexes.push(Scalar::Int(index.to_int64()))
+      comments.push(Scalar::Null)
+      internals.push(Scalar::Bool(false))
+      column_defaults.push(Scalar::Null)
+      nullables.push(Scalar::Bool(true))
+      data_types.push(Scalar::String(type_.sql_name()))
+      data_type_ids.push(Scalar::Int(duckdb_column_type_id(type_)))
+      character_lengths.push(Scalar::Null)
+      precisions.push(precision)
+      radixes.push(radix)
+      scales.push(scale)
+      tags.push(Scalar::Map(empty_tags))
+      generated_flags.push(Scalar::Bool(false))
+      generation_expressions.push(Scalar::Null)
+    }
+  }
+  Relation::from_columns(names, duckdb_columns_column_types, [
+    database_names, database_oids, schema_names, schema_oids, table_names, table_oids,
+    column_names_out, column_indexes, comments, internals, column_defaults, nullables,
+    data_types, data_type_ids, character_lengths, precisions, radixes, scales, tags,
+    generated_flags, generation_expressions,
+  ])
+}
+
+///|
+let duckdb_sequences_column_names : Array[String] = [
+  "database_name", "database_oid", "schema_name", "schema_oid", "sequence_name",
+  "sequence_oid", "comment", "tags", "temporary", "start_value", "min_value", "max_value",
+  "increment_by", "cycle", "last_value", "sql",
+]
+
+///|
+let duckdb_sequences_column_types : Array[LogicalType] = [
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+  LogicalType::Map(LogicalType::Varchar, LogicalType::Varchar),
+  LogicalType::Boolean,
+  LogicalType::BigInt,
+  LogicalType::BigInt,
+  LogicalType::BigInt,
+  LogicalType::BigInt,
+  LogicalType::Boolean,
+  LogicalType::BigInt,
+  LogicalType::Varchar,
+]
+
+///|
+/// The `sql` text DuckDB's `SequenceCatalogEntry::ToSQL` reports: the sequence's declared options,
+/// with START being the value the NEXT `nextval` will produce (measured on 2.0.1: after two
+/// `nextval` calls on a sequence started at 5, START is 7 and the start_value column is still 5).
+fn duckdb_sequence_sql(sequence : Sequence) -> String {
+  let name = if is_simple_sql_ident(sequence.name) {
+    sequence.name
+  } else {
+    "\"" + sequence.name + "\""
+  }
+  let next_start = if sequence.started {
+    sequence.last_value + 1L
+  } else {
+    sequence.start
+  }
+  "CREATE SEQUENCE " +
+  name +
+  " INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START " +
+  next_start.to_string() +
+  " NO CYCLE;"
+}
+
+///|
+/// `duckdb_sequences()`: DuckDB v2.0.1 sequence introspection.
+///
+/// The catalog ids are this engine's own allocation numbers (the same convention `duckdb_tables`
+/// and `duckdb_views` already use); the corpus reads the name and last_value, and last_value is
+/// NULL until the sequence has produced a value, which is the oracle's rule (`usage_count == 0`
+/// in `duckdb_sequences.cpp`).
+fn duckdb_sequences_relation(
+  db : Database,
+  args : Array[Expr],
+  named : Array[(String, Expr)],
+  column_names : Array[String],
+) -> Relation raise EngineError {
+  validate_zero_arg_introspection_fn("duckdb_sequences", args, named)
+  let names = apply_introspection_column_names(
+    duckdb_sequences_column_names, column_names,
+  )
+  let empty_tags : Array[(Scalar, Scalar)] = []
+  let database_names : Array[Scalar] = []
+  let database_oids : Array[Scalar] = []
+  let schema_names : Array[Scalar] = []
+  let schema_oids : Array[Scalar] = []
+  let sequence_names : Array[Scalar] = []
+  let sequence_oids : Array[Scalar] = []
+  let comments : Array[Scalar] = []
+  let tags : Array[Scalar] = []
+  let temporaries : Array[Scalar] = []
+  let start_values : Array[Scalar] = []
+  let min_values : Array[Scalar] = []
+  let max_values : Array[Scalar] = []
+  let increments : Array[Scalar] = []
+  let cycles : Array[Scalar] = []
+  let last_values : Array[Scalar] = []
+  let sqls : Array[Scalar] = []
+  let mut next_oid = 1000L +
+    db.tables.length().to_int64() +
+    db.views.length().to_int64()
+  for sequence in db.sequences {
+    let sequence_oid = next_oid
+    next_oid = next_oid + 1L
+    let db_name = if sequence.temp { "temp" } else { "memory" }
+    let db_oid = if sequence.temp { 2L } else { 1L }
+    database_names.push(Scalar::String(db_name))
+    database_oids.push(Scalar::Int(db_oid))
+    schema_names.push(Scalar::String("main"))
+    schema_oids.push(Scalar::Int(db_oid))
+    sequence_names.push(Scalar::String(sequence.name))
+    sequence_oids.push(Scalar::Int(sequence_oid))
+    comments.push(Scalar::Null)
+    tags.push(Scalar::Map(empty_tags))
+    temporaries.push(Scalar::Bool(sequence.temp))
+    start_values.push(Scalar::Int(sequence.start))
+    min_values.push(Scalar::Int(1L))
+    max_values.push(Scalar::Int(9223372036854775807L))
+    increments.push(Scalar::Int(1L))
+    cycles.push(Scalar::Bool(false))
+    last_values.push(
+      if sequence.started {
+        Scalar::Int(sequence.last_value)
+      } else {
+        Scalar::Null
+      },
+    )
+    sqls.push(Scalar::String(duckdb_sequence_sql(sequence)))
+  }
+  Relation::from_columns(names, duckdb_sequences_column_types, [
+    database_names, database_oids, schema_names, schema_oids, sequence_names, sequence_oids,
+    comments, tags, temporaries, start_values, min_values, max_values, increments,
+    cycles, last_values, sqls,
+  ])
+}
+
+///|
 /// `FROM UNNEST(expr)`: one row per element of the LIST or fixed-size ARRAY, in element order.
 ///
 /// Measured on 2.0.1: a NULL list and an empty list both produce zero rows but keep the element
@@ -1207,7 +1647,7 @@ fn histogram_bins(
   args : Array[Expr],
   named : Array[(String, Expr)],
   function_name : String,
-) -> (LogicalType, Array[Scalar], Array[Int64]) raise EngineError {
+) -> (LogicalType, Array[Scalar], Array[Int64], Bool) raise EngineError {
   if args.length() != 2 {
     raise EngineError::Binder(
       message=function_name +
@@ -1288,6 +1728,12 @@ fn histogram_bins(
   let relation = materialise_source(SourceTable(table), 2147483647)
   let column = eval_expr(relation, args[1])
   let column_type = column.logical_type
+  // Whether the IMPLICIT technique keeps the values themselves as bins. DuckDB resolves its
+  // default technique per type; a type equi_width_bins cannot bin keeps the value (measured: a
+  // BOOLEAN column answers false/true bins, a LIST expression [i%2] answers [0]/[1] bins and a
+  // VARCHAR expression keeps its strings). The explicit `equi-width` over such a type stays the
+  // Binder rejection DuckDB reports.
+  let mut value_bins = false
   let element = if technique == "equi-height" {
     // Equi-height works from the column's ORDER, not its width, so the bin type is the column's
     // own type: measured on 2.0.1, an INTEGER column answers INTEGER bins, a VARCHAR column
@@ -1308,22 +1754,20 @@ fn histogram_bins(
             if technique_named {
               raise error
             } else {
-              raise EngineError::NotSupported(
-                feature="table function in FROM: " +
-                  function_name +
-                  "() default technique over " +
-                  column_type.sql_name(),
-                detail="DuckDB resolves the implicit histogram technique per type (a VARCHAR column keeps its values, for example); this engine implements only the equi-width numeric, DATE and TIMESTAMP bins",
-              )
+              value_bins = true
+              column_type
             }
+          // The equi-width rule answers a NOT-SUPPORTED rather than a Binder error for some
+          // types (BOOLEAN and LIST among them); the IMPLICIT technique still keeps the values
+          // for those, which is the rule the oracle uses (measured: boolean bins are
+          // false/true, list bins are the lists themselves).
           _ =>
-            raise EngineError::NotSupported(
-              feature="table function in FROM: " +
-                function_name +
-                "() over " +
-                column_type.sql_name(),
-              detail="DuckDB's histogram has a per-type bin rule for this type (booleans keep the value, lists keep the list, ...) that this engine does not implement; only the equi-width numeric, DATE and TIMESTAMP bins are ported",
-            )
+            if technique_named {
+              raise error
+            } else {
+              value_bins = true
+              column_type
+            }
         }
     }
   }
@@ -1335,11 +1779,42 @@ fn histogram_bins(
     }
   }
   if values.length() == 0 {
-    return (element, [], [])
+    return (element, [], [], value_bins)
+  }
+  if value_bins {
+    // One bin per distinct value, ascending. The values are the keys, so a LIST or VARCHAR key
+    // keeps its own type instead of being cast to a binnable number.
+    let ordered = values.copy()
+    // Ascending by the engine's own comparison (the sort_by callback cannot raise, and the
+    // comparison can). Insertion sort keeps the order exact for every type instead of falling
+    // back to a display-text order; the bin sets are small (one per distinct value).
+    for i = 1; i < ordered.length(); i = i + 1 {
+      let current = ordered[i]
+      let mut j = i - 1
+      while j >= 0 && compare_scalars(ordered[j], current) > 0 {
+        ordered[j + 1] = ordered[j]
+        j = j - 1
+      }
+      ordered[j + 1] = current
+    }
+    let boundaries : Array[Scalar] = []
+    let counts : Array[Int64] = []
+    let mut i = 0
+    while i < ordered.length() {
+      let value = ordered[i]
+      let mut count = 0L
+      while i < ordered.length() && compare_scalars(ordered[i], value) == 0 {
+        count = count + 1L
+        i = i + 1
+      }
+      boundaries.push(value)
+      counts.push(count)
+    }
+    return (element, boundaries, counts, true)
   }
   if technique == "equi-height" {
     let (boundaries, counts) = histogram_equi_height_bins(values, bin_count)
-    return (element, boundaries, counts)
+    return (element, boundaries, counts, false)
   }
   let mut minimum = values[0]
   let mut maximum = values[0]
@@ -1385,7 +1860,7 @@ fn histogram_bins(
     counts.push(count)
     previous = Some(boundary)
   }
-  (element, boundaries, counts)
+  (element, boundaries, counts, false)
 }
 
 ///|
@@ -1469,7 +1944,7 @@ fn histogram_values_relation(
   named : Array[(String, Expr)],
   column_names : Array[String],
 ) -> Relation raise EngineError {
-  let (element, boundaries, counts) = histogram_bins(
+  let (element, boundaries, counts, _) = histogram_bins(
     db, args, named, "histogram_values",
   )
   let names : Array[String] = [
@@ -1528,7 +2003,9 @@ fn histogram_table_relation(
   named : Array[(String, Expr)],
   column_names : Array[String],
 ) -> Relation raise EngineError {
-  let (_, boundaries, counts) = histogram_bins(db, args, named, "histogram")
+  let (_, boundaries, counts, value_bins) = histogram_bins(
+    db, args, named, "histogram",
+  )
   let names : Array[String] = [
     if column_names.length() >= 1 {
       column_names[0]
@@ -1552,14 +2029,17 @@ fn histogram_table_relation(
   let mut previous : String? = None
   for boundary in boundaries {
     let text = boundary.to_duckdb_string()
-    bins.push(
-      Scalar::String(
-        match previous {
-          Some(lower) => lower + " < x <= " + text
-          None => "x <= " + text
-        },
-      ),
-    )
+    // An implicit VALUE-bin technique labels the bin with the value itself (measured: a VARCHAR
+    // column over '0'/'1' shows '0' and '1'; a boolean column shows 'false'/'true').
+    let label = if value_bins {
+      text
+    } else {
+      match previous {
+        Some(lower) => lower + " < x <= " + text
+        None => "x <= " + text
+      }
+    }
+    bins.push(Scalar::String(label))
     previous = Some(text)
   }
   let mut maximum = 0L

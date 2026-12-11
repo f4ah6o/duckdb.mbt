@@ -17,7 +17,11 @@
     "test:checks": "node --test scripts/lib/moon_pkg.test.mjs",
     "test:wasm-browser:install": "playwright install chromium",
     "build:engine-demo": "moon build --target js --release src/cmd/engine_demo",
-    "test:engine-isolation": "moon build --target js --release src/cmd/engine_demo && node scripts/check_engine_isolation.mjs"
+    "test:engine-isolation": "moon build --target js --release src/cmd/engine_demo && node scripts/check_engine_isolation.mjs",
+    "build:bindings": "bash scripts/build-bindings.sh",
+    "test:bindings": "bash scripts/build-bindings.sh && node --test tests/bindings.test.mjs",
+    "bench:vs-wasm": "node scripts/bench_vs_duckdb_wasm.mjs",
+    "check:bench-readme": "node scripts/bench_vs_duckdb_wasm.mjs --check-readme"
   },
   "repository": {
     "type": "git",

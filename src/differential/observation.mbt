@@ -205,6 +205,10 @@ fn scalar_key(value : @engine.Scalar) -> String {
     // plain value it carries, because the two are different types with different typeof, and the
     // wrapped value's tagged key keeps two variants distinguishable.
     @engine.Scalar::Variant(inner) => "W{" + scalar_key(inner) + "}"
+    // A UNION keys by its ACTIVE TAG and member value: two unions with equal member values but
+    // different active members are different values.
+    @engine.Scalar::UnionValue(tag~, value~) =>
+      "N{" + tag.length().to_string() + ":" + tag + scalar_key(value) + "}"
     // An ENUM keys by its LABEL LIST and its INDEX: the same label text in two differently
     // ordered enum types is a different value, and the index is the comparison order. Each label
     // is length-prefixed, so a label containing the separator cannot collide with two labels.

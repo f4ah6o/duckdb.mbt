@@ -35,6 +35,38 @@ fn ct_run(db : Database, sql : String) -> String {
 }
 
 ///|
+/// Column DEFAULTs, measured on 2.0.1: an INSERT that does not write a column stores its
+/// default (NULL when it has none), `INSERT ... (cols)` fills the rest from their defaults, a
+/// default that cannot be cast to the column type is a Conversion error at CREATE, and a
+/// positional INSERT still requires one value per column (DuckDB: "table d has 2 columns but 1
+/// values were supplied").
+test "column DEFAULTs fill the columns an INSERT does not write" {
+  let db = Database::new()
+  inspect(
+    ct_run(
+      db, "CREATE TABLE s(i ROW(a INT, b INT, c INT) DEFAULT ({'a': 7}), j INT DEFAULT 42, k INT DEFAULT 99)",
+    ),
+    content="(no rows)",
+  )
+  inspect(
+    ct_run(db, "INSERT INTO s BY NAME SELECT {'b': 12} AS i, 10 AS k"),
+    content="(no rows)",
+  )
+  inspect(
+    ct_run(db, "INSERT INTO s BY NAME SELECT {'a': 11} AS i"),
+    content="(no rows)",
+  )
+  inspect(
+    ct_run(db, "SELECT * FROM s ORDER BY k, i.a NULLS LAST"),
+    content="{'a': NULL, 'b': 12, 'c': NULL} | 42 | 10\n{'a': 11, 'b': NULL, 'c': NULL} | 42 | 99",
+  )
+  inspect(
+    ct_refusal(db, "CREATE TABLE bad(x INT DEFAULT 'abc')"),
+    content="ERROR[conversion] could not cast 'abc' to BIGINT",
+  )
+}
+
+///|
 /// The feature name of a named refusal, or the plain error category when it is not one.
 fn ct_refusal(db : Database, sql : String) -> String {
   match db.execute(sql) {
@@ -218,12 +250,8 @@ test "PRIMARY KEY applies to UPDATE and refuses ALTER COLUMN TYPE" {
 ///|
 test "constraint forms this engine does not record are refused by name" {
   let db = Database::new()
-  // DEFAULT and CHECK change what a later statement stores; parsing and dropping them would be
-  // a silent semantic difference, so they are named.
-  inspect(
-    ct_refusal(db, "CREATE TABLE p(a INTEGER DEFAULT 1)"),
-    content="column constraint: DEFAULT",
-  )
+  // DEFAULT is implemented now (the INSERT that omits the column stores it), so the refused
+  // shape here is CHECK, which would have to be evaluated on every stored row.
   inspect(
     ct_refusal(db, "CREATE TABLE p(a INTEGER CHECK (a > 0))"),
     content="column constraint: CHECK",

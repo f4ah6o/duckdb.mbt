@@ -123,6 +123,11 @@ pub(all) enum Scalar {
   /// VARCHAR payload would sort them lexically instead, which is a different answer for
   /// `ORDER BY` and for `MIN`/`MAX`.
   Enum(labels~ : Array[String], index~ : Int32)
+  /// SQL UNION: the active member's tag and its value.
+  ///
+  /// A union value is exactly one member, so the tag travels with the value (rendering and
+  /// equality need no logical type at hand); the member VALUES are ordinary scalars.
+  UnionValue(tag~ : String, value~ : Scalar)
   /// SQL VARIANT: a dynamically typed value.
   ///
   /// The engine produces one from `STATS(expr)` (wrapping the statistics it computed for a
@@ -151,6 +156,10 @@ pub fn Scalar::is_null(self : Scalar) -> Bool {
 pub fn Scalar::to_canonical_string(self : Scalar) -> String {
   match self {
     Null => "NULL"
+    // A union's canonical form names the active tag, so a union can never collide with its own
+    // member value; the display form renders the member alone (DuckDB's rule).
+    UnionValue(tag~, value~) =>
+      "union(" + tag + ": " + value.to_canonical_string() + ")"
     Bool(b) => if b { "true" } else { "false" }
     Int(i) => i.to_string()
     Float(f) => f.to_string()
@@ -216,6 +225,8 @@ pub fn Scalar::to_canonical_string(self : Scalar) -> String {
 fn list_element_string(value : Scalar) -> String {
   match value {
     Null => "NULL"
+    // A union element renders as its active member, like the top-level display form.
+    UnionValue(value~, ..) => list_element_string(value)
     Bool(b) => if b { "true" } else { "false" }
     Int(i) => i.to_string()
     Float(f) => duckdb_float_string(f)
@@ -463,6 +474,9 @@ fn variant_nested_string(value : Scalar) -> String {
 pub fn Scalar::to_duckdb_string(self : Scalar) -> String {
   match self {
     Double(d) => duckdb_double_string(d)
+    // A UNION displays its ACTIVE MEMBER (measured: union_value(name := 'Frank') renders Frank),
+    // never the tag and never the canonical form's `union(tag: value)`.
+    UnionValue(value~, ..) => value.to_duckdb_string()
     other => other.to_canonical_string()
   }
 }

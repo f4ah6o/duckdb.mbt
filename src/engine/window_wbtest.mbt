@@ -1004,10 +1004,13 @@ test "window: the newly windowed aggregates keep the same frame rules" {
     // A RANGE bound that offsets by a VALUE is not implemented; EXCLUDE GROUP needs peer groups.
      "select i, stddev_pop(x) over (order by i range between 1 preceding and current row) from (values (0, 1.0)) t(i, x)",
     "select i, any_value(x) over (order by i rows between 1 preceding and current row exclude group) from (values (0, 1.0)) t(i, x)",
-    // `mode` over a frame with a tie at the top is still refused by the GROUPED rule: the
-    // answer would be whatever the hash-table order produces, so the value is not guessed.
-     "select mode(x) over () from (values (1), (2)) t(x)",
+    // `mode` over a frame with a tie is ANSWERED now: the first value to reach the maximum in
+    // the frame's row order wins, which is the rule the grouped aggregate uses.
   ]
+  inspect(
+    window_run(db, "select mode(x) over () from (values (1), (2)) t(x)"),
+    content="1\n1",
+  )
   for sql in refused {
     inspect(window_run(db, sql), content="ERROR[not_supported]")
   }

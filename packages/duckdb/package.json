@@ -1,0 +1,54 @@
+{
+  "name": "@f12o/duckdb",
+  "version": "0.9.1",
+  "description": "Zero-FFI, ultra-lightweight, instant-start DuckDB-compatible SQL engine compiled from Pure MoonBit to JS ESM and Wasm-GC.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "author": "f4ah6o",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/f4ah6o/duckdb.mbt.git",
+    "directory": "packages/duckdb"
+  },
+  "homepage": "https://github.com/f4ah6o/duckdb.mbt#readme",
+  "bugs": {
+    "url": "https://github.com/f4ah6o/duckdb.mbt/issues"
+  },
+  "keywords": [
+    "duckdb",
+    "sql",
+    "edge",
+    "browser",
+    "cloudflare-workers",
+    "wasm-gc",
+    "moonbit",
+    "zero-dependency"
+  ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/bindings/js.d.mts",
+      "import": "./dist/bindings/js.mjs"
+    },
+    "./wasm": {
+      "types": "./dist/bindings/wasm.d.mts",
+      "import": "./dist/bindings/wasm.mjs"
+    },
+    "./core.wasm": "./dist/bindings/core.wasm"
+  },
+  "files": [
+    "dist/bindings",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "prepack": "bash ../../scripts/build-bindings.sh --package",
+    "postpack": "rm -f README.md LICENSE"
+  }
+}

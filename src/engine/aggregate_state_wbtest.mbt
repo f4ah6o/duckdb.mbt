@@ -169,6 +169,38 @@ test "an integer average is exact, and its exported state finalizes to the same 
 }
 
 ///|
+
+///|
+/// `avg(TIMESTAMP)`: the state is the same {count, value} struct with the microsecond total, and
+/// finalize truncates the quotient toward zero. Measured on 2.0.1.
+test "an average over TIMESTAMP exports its microsecond total" {
+  let db = Database::new()
+  inspect(
+    state_run(
+      db, "SELECT (avg(ts) EXPORT_STATE)::VARCHAR FROM (VALUES (TIMESTAMP '2000-01-01'), (TIMESTAMP '2000-01-01 00:00:00.000001')) t(ts)",
+    ),
+    content="{'count': 2, 'value': 1893369600000001}",
+  )
+  inspect(
+    state_run(
+      db, "SELECT finalize(avg(TIMESTAMP '2000-01-01') EXPORT_STATE)::VARCHAR",
+    ),
+    content="2000-01-01 00:00:00",
+  )
+  inspect(
+    state_run(db, "SELECT finalize(avg(NULL::TIMESTAMP) EXPORT_STATE) IS NULL"),
+    content="true",
+  )
+  // A sum of -1 micro over two rows truncates toward zero, which is the oracle's answer.
+  inspect(
+    state_run(
+      db, "SELECT finalize(avg(ts) EXPORT_STATE)::VARCHAR FROM (VALUES (TIMESTAMP '1969-12-31 23:59:59.999999'), (TIMESTAMP '1970-01-01 00:00:00')) t(ts)",
+    ),
+    content="1970-01-01 00:00:00",
+  )
+}
+
+///|
 test "combining fsum states merges the compensation exactly" {
   let db = Database::new()
   // Measured on 2.0.1: the state of (9007199254740992, 1) is {value: 9007199254740992.0,

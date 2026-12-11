@@ -207,13 +207,23 @@ test "stats: interval bounds use DuckDB's 30-day month" {
 ///|
 test "stats: unsupported shapes are refused by name" {
   let db = Database::new()
+  // A column now answers the input's statistics (stats_propagation.mbt); the two shapes below are
+  // the old refusal rows, kept here so a later regression is visible where it used to be pinned.
   inspect(
-    stats_refusal(db, "SELECT STATS(n) FROM (SELECT 1 n)"),
-    content="scalar function: STATS over a non-constant expression",
+    text_of(
+      run(
+        db, "SELECT STATS(n).min, STATS(n).max, STATS(n).has_null FROM (SELECT 1 n)",
+      ),
+    ),
+    content="1|1|false",
   )
   inspect(
-    stats_refusal(db, "SELECT STATS([n]) FROM (SELECT 1 n)"),
-    content="scalar function: STATS over a non-constant expression",
+    text_of(
+      run(
+        db, "SELECT STATS([n]).child_stats.min, STATS([n]).child_stats.max FROM (SELECT 1 n)",
+      ),
+    ),
+    content="1|1",
   )
   // The VARIANT surface is a real value now (variant_value.mbt), so the two constructs that
   // used to be refused here answer the oracle's value instead: a cast to VARCHAR is the

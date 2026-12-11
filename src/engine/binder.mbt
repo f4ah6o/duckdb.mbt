@@ -10,6 +10,10 @@ priv struct Schema {
   /// has no qualifier information at all, in which case a qualified reference falls back to the
   /// plain name rule below.
   origins : Array[String]?
+  /// Per-column COLLATE name, or `None`. `None` (the whole field) means the scope carries no
+  /// collation information; a table source passes its columns' names so a reference to a collated
+  /// column binds to a marker the consumers below can apply or refuse.
+  collations : Array[String?]?
 }
 
 ///|
@@ -466,7 +470,12 @@ fn bind_higher_order_list(
     ext_types.push(schema.types[j])
   }
   let body = bind_expr(
-    { names: ext_names, types: ext_types, origins: ext_origins, },
+    {
+      names: ext_names,
+      types: ext_types,
+      origins: ext_origins,
+      collations: None,
+    },
     body_expr,
   )
   let body_type = body.bound_type()
@@ -574,7 +583,29 @@ fn bind_expr_rewritable(
         )
       }
       match find_in_schema(schema, name, qualifier~) {
-        Some(index) => BColumn(index, schema.types[index])
+        Some(index) => {
+          let column = BColumn(index, schema.types[index])
+          // A column whose type carries a collation binds to the marker its consumers apply
+          // (comparisons, COUNT(DISTINCT), HASH) or refuse by name. The stored value is
+          // unchanged; see `collated_column_node_name`.
+          match schema.collations {
+            Some(collations) =>
+              if index < collations.length() {
+                match collations[index] {
+                  Some(collation) =>
+                    BCall(
+                      collated_column_node_name,
+                      [column, BLiteral(Scalar::String(collation), Varchar)],
+                      schema.types[index],
+                    )
+                  None => column
+                }
+              } else {
+                column
+              }
+            None => column
+          }
+        }
         None =>
           // `s.child_stats`: when the name after the dot is not a column, DuckDB reads the name
           // BEFORE the dot as a value and the one after it as a STRUCT field. Trying the plain
@@ -646,28 +677,46 @@ fn bind_expr_rewritable(
       }
       BUnary(op, inner, result_type)
     }
-    Binary(op~, left~, right~) => {
-      let l = bind_expr(schema, left)
-      let r = bind_expr(schema, right)
-      // The result type is read from the ORIGINAL operand types plus one fact the types cannot
-      // carry: whether an operand is an untyped integer literal. An untyped integer literal
-      // beside an UHUGEINT keeps the UHUGEINT type (`'340...'::UHUGEINT + 1` is exact) while a
-      // typed INTEGER operand widens the pair to DOUBLE. DECIMAL operands are likewise NOT
-      // coerced to each other before the result type is decided: DuckDB's width/scale rule
-      // combines the two original widths, so coercing 0.1::DECIMAL(2,1) and 10.0::DECIMAL(3,1)
-      // to one of them first would report DECIMAL(4,2) instead of DECIMAL(5,2).
-      let result_type = binary_result_type_with_literals(
-        op,
-        l.bound_type(),
-        unsigned_integer_literal(l),
-        integer_literal_bound(l),
-        r.bound_type(),
-        unsigned_integer_literal(r),
-        integer_literal_bound(r),
-      )
-      let (left, right) = coerce_pair(op, l, r)
-      BBinary(op, left, right, result_type)
-    }
+    Binary(op~, left~, right~) =>
+      // `expr = ANY(list)` and `expr <> ALL(list)` are DuckDB's quantified comparisons over a
+      // LIST. Rewriting them BEFORE binding the operands matters: `any(...)` is not a callable
+      // function, so binding it first would report a missing function instead of answering the
+      // comparison.
+      match quantified_list_comparison(op, left, right) {
+        Some(rewritten) => bind_expr(schema, rewritten)
+        None => {
+          let l = bind_expr(schema, left)
+          let r = bind_expr(schema, right)
+          // A collated COLUMN compares through its normalised text; the AST-level rewrite above
+          // cannot see a column's collation because it lives in the catalog.
+          let (l, r) = match collation_comparison_op(op) {
+            true =>
+              match collated_comparison_operands(l, r) {
+                Some((left, right)) => (left, right)
+                None => (l, r)
+              }
+            false => (l, r)
+          }
+          // The result type is read from the ORIGINAL operand types plus one fact the types cannot
+          // carry: whether an operand is an untyped integer literal. An untyped integer literal
+          // beside an UHUGEINT keeps the UHUGEINT type (`'340...'::UHUGEINT + 1` is exact) while a
+          // typed INTEGER operand widens the pair to DOUBLE. DECIMAL operands are likewise NOT
+          // coerced to each other before the result type is decided: DuckDB's width/scale rule
+          // combines the two original widths, so coercing 0.1::DECIMAL(2,1) and 10.0::DECIMAL(3,1)
+          // to one of them first would report DECIMAL(4,2) instead of DECIMAL(5,2).
+          let result_type = binary_result_type_with_literals(
+            op,
+            l.bound_type(),
+            unsigned_integer_literal(l),
+            integer_literal_bound(l),
+            r.bound_type(),
+            unsigned_integer_literal(r),
+            integer_literal_bound(r),
+          )
+          let (left, right) = coerce_pair(op, l, r)
+          BBinary(op, left, right, result_type)
+        }
+      }
     Cast(expr~, target~) => BCast(bind_expr(schema, expr), target)
     TryCast(expr~, target~) => BTryCast(bind_expr(schema, expr), target)
     IsNull(expr~, negated~) => BIsNull(bind_expr(schema, expr), negated)
@@ -826,19 +875,15 @@ fn bind_expr_rewritable(
           // The untyped string is cast to the adopted element type here; a value that cannot be
           // converted ('a' in an INTEGER list) raises the cast's own Conversion error.
           casted.push(BCast(value, inner))
+        } else if value_type == LogicalType::Boolean && inner.is_numeric() {
+          // A BOOLEAN element beside a numeric common type carries the cast, so the values and
+          // the declared element type agree ([true, false, 1] holds INTEGER 1 and 0).
+          casted.push(BCast(value, inner))
         } else if value_type.is_numeric() && inner.is_numeric() {
-          match (value_type, inner) {
-            (Decimal(_, source_scale), Decimal(_, target_scale)) =>
-              if target_scale < source_scale {
-                raise EngineError::NotSupported(
-                  feature="list literal with a decimal cast that drops digits",
-                  detail="DuckDB rounds a decimal to the list's common scale; this engine refuses the dropped digits (the named 43-decimal-cast-rounding handoff) rather than answer a rounded value",
-                )
-              } else {
-                casted.push(BCast(value, inner))
-              }
-            _ => casted.push(BCast(value, inner))
-          }
+          // A DECIMAL element is rounded to the list's common scale by the CAST itself, which
+          // implements DuckDB's half-away-from-zero rule (`cast_to_decimal`): the corpus's
+          // decimal_automatic_cast list rounds 9.999... at scale 35 to 10.000 at scale 3.
+          casted.push(BCast(value, inner))
         } else {
           casted.push(value)
         }
@@ -1026,6 +1071,75 @@ fn bind_expr_rewritable(
         }
         return BStructInsert(base, additions, LogicalType::Struct(fields))
       }
+      // `union_value(tag := value)`: DuckDB's UNION constructor. The tag names the member and
+      // the result type is UNION(tag <value's type>) -- measured: typeof(union_value(a := 1))
+      // is UNION(a INTEGER).
+      if name.to_lower() == "union_value" {
+        if named.length() != 1 || args.length() != 0 {
+          raise EngineError::Binder(
+            message="union_value requires exactly one named argument",
+          )
+        }
+        let (tag, value_expr) = named[0]
+        let member_value = bind_expr(schema, value_expr)
+        return BCall(
+          "union_value",
+          [BLiteral(Scalar::String(tag), Varchar), member_value],
+          UnionType([(tag, member_value.bound_type())]),
+        )
+      }
+      // `union_extract(u, 'tag')`: the active member's value. The tag must be a member of the
+      // UNION type (measured Binder error otherwise: 'Could not find key "b" in union'), and a
+      // NULL-constant union folds to an UNTYPED NULL -- which is what makes
+      // typeof(union_extract(NULL::UNION(a DATE, b INT), 'a')) answer "NULL" on 2.0.1.
+      if name.to_lower() == "union_extract" {
+        if args.length() != 2 {
+          raise EngineError::Binder(
+            message="union_extract takes exactly two arguments",
+          )
+        }
+        let base = bind_expr(schema, args[0])
+        let tag = match args[1] {
+          Literal(value=Scalar::String(text), ..) => text
+          _ =>
+            raise EngineError::Binder(
+              message="union_extract requires a string literal tag",
+            )
+        }
+        let member_type = match base.bound_type() {
+          UnionType(tags) => {
+            let mut found : LogicalType? = None
+            for entry in tags {
+              let (candidate, type_) = entry
+              if candidate == tag {
+                found = Some(type_)
+              }
+            }
+            match found {
+              Some(type_) => type_
+              None =>
+                raise EngineError::Binder(
+                  message="Could not find key \"" + tag + "\" in union",
+                )
+            }
+          }
+          _ =>
+            raise EngineError::Binder(
+              message="union_extract requires a UNION-typed first argument",
+            )
+        }
+        match bound_constant_value(base) {
+          Some((Scalar::Null, _)) => return BLiteral(Scalar::Null, Null)
+          _ =>
+            return BCall(
+              "union_extract",
+              [base, BLiteral(Scalar::String(tag), Varchar)],
+              member_type,
+            )
+        }
+      } else {
+        ()
+      }
       if named.length() > 0 {
         // A named argument on any other function: this engine's function registry has no
         // parameter names to bind it to, and guessing a position would answer a different
@@ -1120,16 +1234,21 @@ fn bind_expr_rewritable(
           raise EngineError::Binder(message="stats takes exactly one argument")
         }
         let inner = bind_expr(schema, args[0])
-        let constant = match bound_constant_value(inner) {
-          Some(pair) => pair
+        let constant = bound_constant_value(inner)
+        return match constant {
+          Some((value, type_)) =>
+            BLiteral(stats_of_constant(value, type_), LogicalType::Variant)
           None =>
-            raise EngineError::NotSupported(
-              feature="scalar function: STATS over a non-constant expression",
-              detail="DuckDB computes stats(expr) from the scan's zonemaps after filter propagation; this engine has no statistics propagator, so only a constant argument (a literal, a cast of one, or a list of them) has statistics it can answer exactly",
-            )
+            // A non-constant argument is evaluated by `stats_of_bound_expression` against the
+            // relation the projection reads (binder.mbt's BCall arm routes the name there). With
+            // the optimizer disabled DuckDB's propagation does not run and STATS answers NULL,
+            // measured on 2.0.1; the flag is part of the session channel.
+            if optimizer_enabled() {
+              BCall("stats", [inner], LogicalType::Variant)
+            } else {
+              BLiteral(Scalar::Null, LogicalType::Variant)
+            }
         }
-        let (value, type_) = constant
-        return BLiteral(stats_of_constant(value, type_), LogicalType::Variant)
       }
       // `is_histogram_other_bin(x)`: whether x is the sentinel value histogram() uses for its
       // "other" bucket. Oracle-checked against DuckDB 2.0.1, the sentinel is the type's MAXIMUM
@@ -1246,36 +1365,134 @@ fn bind_expr_rewritable(
             )
         }
       }
-      // HASH's value changes under a collation (2.0.1 hashes the normalised text), and this
-      // engine does not push a collation into it; refuse the call by name instead of hashing
-      // the raw text. A collated COLUMN loses its collation in this engine's type model, a
-      // limitation stated where collations are implemented.
-      if name.to_lower() == "hash" {
-        for arg in args {
-          if expr_contains_collation(arg) {
-            raise EngineError::NotSupported(
-              feature="scalar function: hash over a collated VARCHAR",
-              detail="2.0.1 pushes a COLLATE into HASH and hashes the normalised text; this engine does not push it, so hashing the raw text would be a different value",
+      // HASH under an explicit COLLATE: 2.0.1 pushes the collation into HASH and hashes the
+      // NORMALISED text (measured: `hash('A' COLLATE NOCASE) = hash('a' COLLATE NOCASE)` is true,
+      // and so is the struct form with a collated field). The argument is therefore rewritten to
+      // its normalised form, which is the same value DuckDB hashes, instead of being refused.
+      let args = match name.to_lower() {
+        "hash" => {
+          // All arguments of one HASH call must share ONE string collation: DuckDB's Binder
+          // error for two different ones is `Cannot combine types with different collation`
+          // (measured via the corpus step `hash('a' COLLATE NOCASE, 'b' COLLATE NOACCENT)`).
+          let mut shared : String? = None
+          let mut conflicting = false
+          for arg in args {
+            match collation_name_of(arg) {
+              Some(one) =>
+                match shared {
+                  None => shared = Some(one)
+                  Some(previous) =>
+                    if previous.to_lower() != one.to_lower() {
+                      conflicting = true
+                    }
+                }
+              None => ()
+            }
+          }
+          if conflicting {
+            raise EngineError::Binder(
+              message="Cannot combine types with different collation",
             )
           }
+          let mut collated = false
+          for arg in args {
+            if expr_contains_collation(arg) {
+              collated = true
+            }
+          }
+          let args = if collated {
+            let rewritten : Array[Expr] = []
+            for arg in args {
+              rewritten.push(collation_normalised_for_hash(arg))
+            }
+            rewritten
+          } else {
+            args
+          }
+          // A session DEFAULT collation normalises the string leaves that carry no explicit
+          // collation (measured: with `default_collation='nocase'`, `hash('A') = hash('a')` and
+          // the struct form are both true).
+          match session_default_collation() {
+            Some(collation) => {
+              let rewritten : Array[Expr] = []
+              for arg in args {
+                rewritten.push(normalise_hash_argument_default(arg, collation))
+              }
+              rewritten
+            }
+            None => args
+          }
         }
+        _ => args
       }
       let bound = args.map(a => bind_expr(schema, a))
-      // HASH under a session default collation has the same problem the explicit-COLLATE
-      // refusal above has: 2.0.1 hashes the NORMALISED text when the session default is set
-      // (measured: with `default_collation='nocase'`, `hash('A') = hash('a')` is true and so
-      // is `hash({'s':'A'}) = hash({'s':'a'})`), and this engine does not push the session
-      // collation into HASH. Hashing the raw text would be a different value under the same
-      // name, so a VARCHAR-bearing argument is refused by name instead.
-      if name.to_lower() == "hash" && session_default_collation() is Some(_) {
-        for argument in bound {
-          if type_contains_varchar(argument.bound_type()) {
-            raise EngineError::NotSupported(
-              feature="scalar function: hash under SET default_collation",
-              detail="2.0.1 pushes the session default collation into HASH and hashes the normalised text; this engine does not, so hashing the raw text would be a different value",
-            )
+      // A collated COLUMN argument hashes its normalised text, exactly like an explicit COLLATE
+      // (which the AST-level rewrite above cannot see, because a column's collation lives in the
+      // catalog). Two DIFFERENT collations are DuckDB's Binder error.
+      let bound = match name.to_lower() {
+        "hash" => {
+          let mut shared : String? = None
+          let mut collated = false
+          for argument in bound {
+            match collated_column_top(argument) {
+              Some((_, collation)) => {
+                collated = true
+                match shared {
+                  None => shared = Some(collation)
+                  Some(previous) =>
+                    if previous.to_lower() != collation.to_lower() {
+                      raise EngineError::Binder(
+                        message="Cannot combine types with different collation",
+                      )
+                    }
+                }
+              }
+              None => ()
+            }
+          }
+          if collated {
+            let rewritten : Array[BoundExpr] = []
+            for argument in bound {
+              match collated_column_top(argument) {
+                Some((inner, collation)) =>
+                  rewritten.push(
+                    normalise_bound_with_collation(inner, collation),
+                  )
+                None => rewritten.push(argument)
+              }
+            }
+            rewritten
+          } else {
+            bound
           }
         }
+        _ => bound
+      }
+      // HASH under a session default collation hashes the NORMALISED text too (measured: with
+      // `default_collation='nocase'`, `hash('A') = hash('a')` is true, and so is
+      // `hash({'s':'A'}) = hash({'s':'a'})`). A VARCHAR argument therefore hashes the default's
+      // normalisation; a STRUCT or LIST whose leaves are literals is rewritten by the same walk
+      // the explicit-COLLATE case uses. A shape the walk cannot see (a column inside a struct,
+      // say) stays refused by name rather than hashed raw.
+      let bound = match session_default_collation() {
+        Some(collation) =>
+          if name.to_lower() == "hash" {
+            let rewritten : Array[BoundExpr] = []
+            for index = 0; index < bound.length(); index = index + 1 {
+              let argument = bound[index]
+              if argument.bound_type() == Varchar {
+                rewritten.push(
+                  normalise_bound_with_collation(argument, collation),
+                )
+              } else {
+                rewritten.push(argument)
+              }
+            }
+            rewritten
+          } else {
+            bound
+          }
+        None => bound
       }
       // The list-membership functions decide a VARCHAR equality INSIDE the function
       // (`list_contains(['a'],'A')` is true on 2.0.1), which a rewrite of the operands cannot
@@ -1375,13 +1592,17 @@ fn bind_expr_rewritable(
       // `[Social, Health, Environmental]`, so the distinct values are kept and then sorted by
       // the very expression they are values of. That case is implemented; an ORDER BY over
       // anything else keeps DuckDB's binder error rather than a guessed order.
-      if distinct && func == AggFunc::List {
-        if order_by.length() == 0 {
-          raise EngineError::NotSupported(
-            feature="list(DISTINCT x)",
-            detail="DuckDB returns the distinct values in its hash table's order, which is an artifact of that table rather than a defined ordering; with an aggregate ORDER BY the order is defined and that form is implemented",
-          )
-        }
+      if distinct && func == AggFunc::List && order_by.length() == 0 {
+        raise EngineError::NotSupported(
+          feature="list(DISTINCT x)",
+          detail="DuckDB returns the distinct values in its hash table's order, which is an artifact of that table rather than a defined ordering; with an aggregate ORDER BY the order is defined and that form is implemented",
+        )
+      }
+      // DuckDB's rule for EVERY DISTINCT aggregate with an ORDER BY (measured message): the
+      // ORDER BY expressions must appear in the argument list. That makes the two orders agree --
+      // the values are deduplicated, then sorted by the value itself -- so the form is implemented
+      // for any aggregate, MODE included; an ORDER BY over anything else keeps the Binder error.
+      if distinct && order_by.length() > 0 {
         if !aggregate_order_by_is_argument(arg, order_by) {
           raise EngineError::Binder(
             message="In a DISTINCT aggregate, ORDER BY expressions must appear in the argument list",
@@ -1392,23 +1613,6 @@ fn bind_expr_rewritable(
       if distinct && arg is None {
         raise EngineError::Binder(
           message="DISTINCT is not supported with *, supply a column",
-        )
-      }
-      // The DISTINCT path keeps a row per distinct value and then aggregates the kept rows in
-      // scan order; combining that with an input ORDER BY would need the two orders to be the
-      // same, so the combination is refused rather than silently ignoring one of them.
-      // FIRST/LAST are the exception: DISTINCT provably does not move their boundary (see
-      // `aggregate_values_over_groups`), so the two orders cannot disagree and both are kept.
-      // LIST joins FIRST/LAST here because its ORDER BY was just checked to be the argument
-      // itself: deduplicating by value and then sorting by that same value is well defined.
-      if distinct &&
-        order_by.length() > 0 &&
-        func != AggFunc::First &&
-        func != AggFunc::Last &&
-        func != AggFunc::List {
-        raise EngineError::NotSupported(
-          feature="DISTINCT with an aggregate ORDER BY",
-          detail="DISTINCT keeps rows by value in scan order; an aggregate ORDER BY would need a second order, and this engine will not silently drop one",
         )
       }
       // `count(a.*)` is the ONE expression position where DuckDB accepts a qualified star, and it
@@ -1460,6 +1664,23 @@ fn bind_expr_rewritable(
             Some(inner) => Some(bind_expr(schema, inner))
             None => None
           }
+      }
+      // `count(DISTINCT collated_col)` counts the collation-equal values once, so the argument is
+      // deduplicated through the normalised text. Any OTHER aggregate over a collated column keeps
+      // the marker, which refuses by name at evaluation: its value would be the normalised text
+      // rather than the row's own.
+      let bound_arg = match bound_arg {
+        Some(argument) =>
+          match collated_column_top(argument) {
+            Some((inner, collation)) =>
+              if distinct && func == AggFunc::Count {
+                Some(normalise_bound_with_collation(inner, collation))
+              } else {
+                Some(argument)
+              }
+            None => Some(argument)
+          }
+        None => None
       }
       let bound_extra = match extra {
         Some(inner) => Some(bind_expr(schema, inner))
@@ -1608,6 +1829,18 @@ fn bind_expr_rewritable(
       match bound_arg {
         Some(inner) => check_aggregate_argument_type(func, inner.bound_type())
         None => ()
+      }
+      // A two-argument statistics aggregate has TWO overloaded slots: `regr_slope(v, name)` is
+      // the same Binder error as `regr_slope(name, v)` on 2.0.1. COVAR_POP/COVAR_SAMP take the
+      // same numeric pair, so the rule covers them too. Without this the executor's
+      // `numeric_to_double` would silently SKIP the row and answer a different value.
+      if is_statistics_aggregate(func) ||
+        func == AggFunc::CovarPop ||
+        func == AggFunc::CovarSamp {
+        match bound_extra {
+          Some(inner) => check_aggregate_argument_type(func, inner.bound_type())
+          None => ()
+        }
       }
       let result_type = aggregate_result_type(func, bound_arg, bound_extra)
       BAggregate(
@@ -1920,6 +2153,22 @@ fn list_element_type(
                   " to a common type and this engine refuses rather than coerce",
               )
           }
+        // A BOOLEAN element beside an INTEGER one takes the integer type: DuckDB casts a
+        // boolean to the numeric common type, which is what makes [true, false, 1] INTEGER[]
+        // (measured: the corpus's list_intersect step over that literal answers [0, 1]).
+        (Boolean, other) | (other, Boolean) =>
+          if other.is_integer() {
+            found = other
+          } else {
+            raise EngineError::NotSupported(
+              feature="list literal with mixed element types",
+              detail="every element must have the same type; DuckDB coerces " +
+                found.sql_name() +
+                " and " +
+                type_.sql_name() +
+                " to a common type and this engine refuses rather than coerce",
+            )
+          }
         // Two integer types widen to the wider one (INTEGER beside BIGINT is BIGINT), which is
         // what `[1] || NULL::BIGINT[]` needs on the pinned lane.
         _ =>
@@ -2182,11 +2431,12 @@ fn schema_with_origins(
   names : Array[String],
   types : Array[LogicalType],
   origins : Array[String],
+  collations~ : Array[String?]? = None,
 ) -> Schema {
   if origins.length() == names.length() {
-    { names, types, origins: Some(origins), }
+    { names, types, origins: Some(origins), collations, }
   } else {
-    { names, types, origins: None, }
+    { names, types, origins: None, collations, }
   }
 }
 
@@ -2383,6 +2633,24 @@ fn aggregate_result_type_from(
     // DuckDB's sample standard deviation is declared DOUBLE, whatever the argument was:
     // `typeof(stddev_samp(INTEGER))` is DOUBLE, checked against 2.0.1.
     AggFunc::StddevSamp => Double
+    // Every statistics aggregate is DOUBLE whatever its argument was (measured on 2.0.1:
+    // typeof of var_pop/var_samp/sem/corr/regr_*/kurtosis/kurtosis_pop/skewness is DOUBLE).
+    // `regr_count` is the one member of the family that is not: it stays UINTEGER above.
+    AggFunc::VarPop
+    | AggFunc::VarSamp
+    | AggFunc::Sem
+    | AggFunc::RegrAvgX
+    | AggFunc::RegrAvgY
+    | AggFunc::RegrSxx
+    | AggFunc::RegrSyy
+    | AggFunc::RegrSxy
+    | AggFunc::RegrSlope
+    | AggFunc::RegrIntercept
+    | AggFunc::RegrR2
+    | AggFunc::Corr
+    | AggFunc::Kurtosis
+    | AggFunc::KurtosisPop
+    | AggFunc::Skewness => Double
     // The population deviation and both covariances are DOUBLE; regr_count is UINTEGER
     // (measured on 2.0.1, and deliberately not count's BIGINT).
     AggFunc::StddevPop | AggFunc::CovarPop | AggFunc::CovarSamp => Double
@@ -2481,6 +2749,27 @@ fn aggregate_argument_type_valid(
     // COVAR_POP/COVAR_SAMP are declared DOUBLE and take the numeric types DuckDB casts to
     // DOUBLE; a VARCHAR pair is a binder error, as it is for AVG.
     AggFunc::CovarPop | AggFunc::CovarSamp =>
+      match arg_type {
+        Null | Unknown => true
+        _ => arg_type.is_numeric()
+      }
+    // The statistics family binds the numeric types DuckDB casts to DOUBLE. A VARCHAR or a
+    // temporal argument has no overload there, so it is a binder error rather than a NULL.
+    AggFunc::VarPop
+    | AggFunc::VarSamp
+    | AggFunc::Sem
+    | AggFunc::RegrAvgX
+    | AggFunc::RegrAvgY
+    | AggFunc::RegrSxx
+    | AggFunc::RegrSyy
+    | AggFunc::RegrSxy
+    | AggFunc::RegrSlope
+    | AggFunc::RegrIntercept
+    | AggFunc::RegrR2
+    | AggFunc::Corr
+    | AggFunc::Kurtosis
+    | AggFunc::KurtosisPop
+    | AggFunc::Skewness =>
       match arg_type {
         Null | Unknown => true
         _ => arg_type.is_numeric()
@@ -2714,6 +3003,25 @@ fn bind_aggregate_order_by(
     | AggFunc::CovarSamp
     | AggFunc::AnyValue
     | AggFunc::Mode => ()
+    // The statistics family is a floating-point recurrence too: `var_pop(x ORDER BY x)` must
+    // accumulate in the clause's order, exactly like STDDEV_SAMP. `corr`, `regr_*`, `kurtosis`
+    // and `skewness` share that rule, and the binder accepts the clause as honoured rather than
+    // as a no-op.
+    AggFunc::VarPop
+    | AggFunc::VarSamp
+    | AggFunc::Sem
+    | AggFunc::Kurtosis
+    | AggFunc::KurtosisPop
+    | AggFunc::Skewness
+    | AggFunc::RegrAvgX
+    | AggFunc::RegrAvgY
+    | AggFunc::RegrSxx
+    | AggFunc::RegrSyy
+    | AggFunc::RegrSxy
+    | AggFunc::RegrSlope
+    | AggFunc::RegrIntercept
+    | AggFunc::RegrR2
+    | AggFunc::Corr => ()
     // ENTROPY is decided by the multiset of values (the bucket counts), so an input ORDER BY
     // cannot change its answer. Measured on 2.0.0: `entropy(v ORDER BY v DESC)` answers the
     // same as `entropy(v)`.
@@ -3022,6 +3330,21 @@ fn eval_bound(rel : Relation, expr : BoundExpr) -> Column raise EngineError {
         )
       }
       column_from_scalars(type_, out)
+    }
+    // `STATS(expr)` is DuckDB's planner statistics as a VARIANT: the binder leaves it as a call
+    // and this arm computes the value from the relation the projection reads, one value for every
+    // row (measured: the same struct is repeated per input row).
+    BCall(name, args, _) if name == "stats" => {
+      if args.length() != 1 {
+        raise EngineError::Internal(
+          message="stats reached evaluation without exactly one argument",
+        )
+      }
+      let statistics = stats_of_bound_expression(rel, args[0])
+      column_from_scalars(
+        LogicalType::Variant,
+        Array::make(rel.row_count, statistics),
+      )
     }
     BCall(name, args, type_) => {
       if name.to_lower() == "coalesce" {
@@ -3449,6 +3772,10 @@ fn coerce_pair(
       // 9007199254740992.0::DOUBLE is true, and an out-of-range BIGNUM raises the conversion
       // error the CAST itself raises). DECIMAL is not in this list: the oracle rejects it with
       // "Cannot compare values of type DECIMAL(2,1) and type BIGNUM".
+      // A BIGNUM compared with a VARCHAR casts the VARCHAR side to BIGNUM: measured, '1' =
+      // 1::BIGNUM is true and 'abc' = 1::BIGNUM is the conversion error the cast itself raises.
+      (Bignum, Varchar) => return (l, BCast(r, Bignum))
+      (Varchar, Bignum) => return (BCast(l, Bignum), r)
       (Bignum, Float) => return (l, BCast(r, Bignum))
       (Float, Bignum) => return (BCast(l, Bignum), r)
       (Bignum, Double) => return (BCast(l, Double), r)
@@ -3787,6 +4114,84 @@ fn BoundExpr::contains_sequence(self : BoundExpr) -> Bool {
 }
 
 ///|
+/// Whether this expression contains a `STATS` call. A row-wise projection is safe to narrow under
+/// a LIMIT, but STATS reports the statistics of its WHOLE input, so evaluating fewer rows would
+/// answer different numbers: the limit pushdown and the budget-narrowed execution must not cross
+/// it (the same reason `contains_sequence` stops the rewrite).
+fn BoundExpr::contains_statistics(self : BoundExpr) -> Bool {
+  match self {
+    BCall(name, args, _) =>
+      name == "stats" || args.iter().any(fn(a) { a.contains_statistics() })
+    BHigherOrderList(_, list, _, body, _, initial, _) => {
+      let init_contains = match initial {
+        Some(inner) => inner.contains_statistics()
+        None => false
+      }
+      list.contains_statistics() || body.contains_statistics() || init_contains
+    }
+    BColumn(_, _)
+    | BLiteral(_, _)
+    | BSequenceNext(_, _)
+    | BSequenceCurrent(_, _) => false
+    BUnary(_, inner, _)
+    | BCast(inner, _)
+    | BTryCast(inner, _)
+    | BTry(inner, _)
+    | BIsNull(inner, _)
+    | BStructField(inner, _, _)
+    | BVariantField(inner, _, _)
+    | BUnnest(inner, _, _)
+    | BExportedAggregate(inner, _)
+    | BFinalize(inner, _)
+    | BToAggregateState(inner, _) => inner.contains_statistics()
+    BBinary(_, left, right, _)
+    | BIsDistinct(left, right, _)
+    | BNullIf(left, right, _)
+    | BCombine(left, right, _) =>
+      left.contains_statistics() || right.contains_statistics()
+    BCase(conditions, results, else_, _) => {
+      let in_else = match else_ {
+        Some(value) => value.contains_statistics()
+        None => false
+      }
+      conditions.iter().any(fn(c) { c.contains_statistics() }) ||
+      results.iter().any(fn(r) { r.contains_statistics() }) ||
+      in_else
+    }
+    BList(elements, _) => elements.iter().any(fn(e) { e.contains_statistics() })
+    BStruct(fields, _) =>
+      fields
+      .iter()
+      .any(fn(field) {
+        let (_, value) = field
+        value.contains_statistics()
+      })
+    BStructInsert(base, additions, _) =>
+      base.contains_statistics() ||
+      additions
+      .iter()
+      .any(fn(entry) {
+        let (_, value) = entry
+        value.contains_statistics()
+      })
+    BAggregate(_, arg, extra, _, order_by, _) => {
+      let in_arg = match arg {
+        Some(value) => value.contains_statistics()
+        None => false
+      }
+      let in_extra = match extra {
+        Some(value) => value.contains_statistics()
+        None => false
+      }
+      let in_order = order_by
+        .iter()
+        .any(fn(key) { key.bound.contains_statistics() })
+      in_arg || in_extra || in_order
+    }
+  }
+}
+
+///|
 /// The index of `name` among a struct type's fields, matched case-insensitively.
 ///
 /// DuckDB matches identifiers case-insensitively, and a field name is an identifier for this
@@ -3929,4 +4334,71 @@ fn higher_order_fold_relation(
     )
   }
   { names, types, columns, row_count: 1, }
+}
+
+///|
+/// Rewrite a quantified comparison over a LIST into the call the evaluator answers, or `None`
+/// when the expression is not one.
+///
+/// Measured on 2.0.1: `2 = ANY([1,2,3])` is TRUE, `4 = ANY([1,2,NULL])` is NULL (a NULL element
+/// with no match), `4 = ANY([])` is FALSE, and `4 = ANY(NULL::INT[])` is FALSE as well -- a NULL
+/// LIST is not a NULL answer here, so this is not `list_contains`, which answers FALSE for a NULL
+/// element. `<> ALL` is that rule negated, which keeps the same three-valued result. Every other
+/// operator/quantifier pair is refused by name instead of being answered with one of these.
+fn quantified_list_comparison(
+  op : BinaryOp,
+  left : Expr,
+  right : Expr,
+) -> Expr? raise EngineError {
+  let (word, list) = match right {
+    Call(name~, args~, named~) =>
+      if named.length() == 0 && args.length() == 1 {
+        match name.to_lower() {
+          "any" | "some" | "all" => (name.to_lower(), Some(args[0]))
+          _ => ("", None)
+        }
+      } else {
+        ("", None)
+      }
+    _ => ("", None)
+  }
+  match list {
+    Some(list_expr) =>
+      match (word, op) {
+        ("any", Eq) | ("some", Eq) =>
+          Some(quantified_any_eq_call(list_expr, left))
+        ("all", NotEq) =>
+          Some(Unary(op=Not, operand=quantified_any_eq_call(list_expr, left)))
+        (_, _) =>
+          raise EngineError::NotSupported(
+            feature="quantified comparison " +
+              comparison_operator_symbol(op) +
+              " " +
+              word.to_upper() +
+              "(<list>)",
+            detail="this engine implements the equality quantifiers (= ANY, = SOME and <> ALL) over a LIST; the other operator/quantifier pairs need a three-valued rule that was not measured",
+          )
+      }
+    None => None
+  }
+}
+
+///|
+/// The internal call `expr = ANY(list)` is answered with.
+fn quantified_any_eq_call(list : Expr, probe : Expr) -> Expr {
+  Call(name="quantified_any_eq", args=[list, probe], named=[])
+}
+
+///|
+/// The symbol of a comparison operator, used only in the quantified-comparison refusal below.
+fn comparison_operator_symbol(op : BinaryOp) -> String {
+  match op {
+    Eq => "="
+    NotEq => "<>"
+    Lt => "<"
+    LtEq => "<="
+    Gt => ">"
+    GtEq => ">="
+    _ => "?"
+  }
 }

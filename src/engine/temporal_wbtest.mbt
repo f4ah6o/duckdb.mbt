@@ -243,12 +243,14 @@ test "temporal: TRY_CAST nulls, out-of-range refusals and multi-word types" {
     list_run(db, "select '2021-02-30'::DATE"),
     content="ERROR[conversion]",
   )
+  // TIMESTAMP -> DATE is implemented now (the floor day of the instant); the remaining
+  // cross-type refusals are the temporal-to-NUMERIC projections.
   inspect(
     list_run(db, "select '2021-08-20 00:00:00'::TIMESTAMP::DATE"),
-    content="ERROR[not_supported]",
+    content="2021-08-20",
   )
   // S -> MS is a unit conversion inside the instant family, so it answers the instant rather
-  // than refusing; only a cross-FAMILY cast (an instant to a time of day, or to DATE) refuses.
+  // than refusing; only a cross-FAMILY cast or a temporal-to-numeric projection refuses.
   inspect(
     list_run(db, "select '2021-08-20'::TIMESTAMP_S::TIMESTAMP_MS"),
     content="2021-08-20 00:00:00",
@@ -697,5 +699,44 @@ test "temporal: make_timestamp_ns and epoch_ns" {
   inspect(
     list_run(db, "select epoch_ns('2020-01-01')"),
     content="ERROR[binder]",
+  )
+}
+
+///|
+/// TIMESTAMP -> DATE is the FLOOR day of the UTC instant (the engine's fixed session zone), so
+/// a pre-epoch evening belongs to the previous date; TIMESTAMPTZ and the unit-specific kinds
+/// convert through the same instant. Measured on 2.0.1.
+test "temporal: TIMESTAMP to DATE is the floor day of the instant" {
+  let db = Database::new()
+  inspect(
+    list_run(
+      db, "select '1969-12-31 23:00:00'::TIMESTAMP::DATE, '1970-01-01 00:00:00'::TIMESTAMP::DATE, '2020-01-01 12:00:00'::TIMESTAMP::DATE",
+    ),
+    content="1969-12-31 | 1970-01-01 | 2020-01-01",
+  )
+  inspect(
+    list_run(
+      db, "select '1969-12-31 23:00:00'::TIMESTAMPTZ::DATE, '2020-01-01 23:59:59'::TIMESTAMP::TIMESTAMP_NS::DATE, '2020-01-01 00:00:01'::TIMESTAMP::TIMESTAMP_S::DATE",
+    ),
+    content="1969-12-31 | 2020-01-01 | 2020-01-01",
+  )
+  // The corpus's two shapes: a DATE column inserted from DATE + INTERVAL (a TIMESTAMP), and
+  // AVG over a TIMESTAMP cast to DATE (DuckDB averages dates as timestamps at midnight).
+  inspect(list_run(db, "create table date_ins (d date)"), content="(no rows)")
+  inspect(
+    list_run(
+      db, "insert into date_ins select date '2020-01-01' + interval (r*7) day from range(3) t(r)",
+    ),
+    content="(no rows)",
+  )
+  inspect(
+    list_run(db, "select d from date_ins order by d"),
+    content="2020-01-01\n2020-01-08\n2020-01-15",
+  )
+  inspect(
+    list_run(
+      db, "select avg(d::DATE) from (values ('2020-01-01'::timestamp), ('2020-01-03'::timestamp)) t(d)",
+    ),
+    content="2020-01-02 00:00:00",
   )
 }

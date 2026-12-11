@@ -89,6 +89,13 @@ priv struct Parser {
   /// same way and at the same time as `enum_types`: a cast to an alias is its base type's cast,
   /// so the parser substitutes the base type and no alias type reaches the binder or executor.
   alias_types : Array[AliasType]
+  /// The grouping sets the GROUP BY clause just parsed, for `parse_select` to expand.
+  ///
+  /// `GROUP BY CUBE/ROLLUP/GROUPING SETS` is not a new query shape: DuckDB answers it as the
+  /// UNION ALL of one aggregate per grouping set, and so does this engine, so the parser rewrites
+  /// it into that union before the statement leaves. The clause is parsed by a nested call for a
+  /// subquery, so `parse_select` saves and restores this slot.
+  mut grouping_sets : Array[Array[Int32]]?
 }
 
 ///|
@@ -118,6 +125,7 @@ fn Parser::new(
     window_refs: 0,
     enum_types,
     alias_types,
+    grouping_sets: None,
   }
 }
 
@@ -577,12 +585,78 @@ fn unimplemented_statement_form(word : String) -> String? {
     "copy" => Some("statement: COPY")
     "attach" | "detach" => Some("statement: ATTACH/DETACH")
     "explain" => Some("statement: EXPLAIN")
-    "checkpoint" => Some("statement: CHECKPOINT")
-    "describe" | "summarize" => Some("statement: DESCRIBE")
+    "describe" => Some("statement: DESCRIBE")
     "show" => Some("statement: SHOW")
     "vacuum" => Some("statement: VACUUM")
     "use" => Some("statement: USE")
     _ => None
+  }
+}
+
+///|
+/// `SUMMARIZE <table>` / `SUMMARIZE (<query>)` as a SELECT over the statistics relation.
+fn summarize_as_select(p : Parser) -> SelectStmt {
+  let query = parse_summarize_query(p)
+  {
+    distinct: false,
+    items: [Star],
+    from: Some(SummarizeRef(query~, as_name=None, column_names=[])),
+    where_: None,
+    having: None,
+    qualify: None,
+    order_by: [],
+    order_by_all: None,
+    group_by: [],
+    group_by_all: false,
+    limit: None,
+    limit_percent: false,
+    offset: None,
+    set_ops: [],
+  }
+}
+
+///|
+/// The body of a SUMMARIZE: a parenthesised query, or a table name, which is `SELECT * FROM
+/// <table>` (measured on 2.0.1: `SUMMARIZE t` and `SUMMARIZE (SELECT * FROM t)` answer the same
+/// rows).
+fn parse_summarize_query(p : Parser) -> SelectStmt {
+  ignore(p.bump())
+  if p.at_kind(LParen) {
+    ignore(p.bump())
+    let query = parse_select(p)
+    p.expect_kind(RParen, ")")
+    return query
+  }
+  let name = match p.peek().kind {
+    Ident(word) => {
+      ignore(p.bump())
+      word
+    }
+    _ => {
+      p.fail(
+        EngineError::parse_at(
+          "expected a table name or a parenthesised query after SUMMARIZE",
+          p.peek().offset,
+        ),
+      )
+      ""
+    }
+  }
+  {
+    distinct: false,
+    items: [Star],
+    from: Some(TableRef(name~, path=[], as_name=None)),
+    where_: None,
+    having: None,
+    qualify: None,
+    order_by: [],
+    order_by_all: None,
+    group_by: [],
+    group_by_all: false,
+    limit: None,
+    limit_percent: false,
+    offset: None,
+    set_ops: [],
   }
 }
 
@@ -848,6 +922,11 @@ fn parse_statement(p : Parser) -> Statement {
   } else if p.at_keyword("values") {
     // `VALUES (...), (...)` is a SELECT over an inline relation.
     Select(values_as_select(p))
+  } else if p.at_keyword("summarize") {
+    // `SUMMARIZE <table>` and `SUMMARIZE (<query>)` are both the statistics relation as a query:
+    // the statement form has no rows of its own beyond that relation, so it parses as a SELECT
+    // over it rather than as a separate statement kind.
+    Select(summarize_as_select(p))
   } else if p.at_keyword("with") {
     // A CTE list parsed here substitutes each named CTE into the FROM clauses that name it, so the
     // statement that reaches the executor is an ordinary SELECT.
@@ -867,7 +946,9 @@ fn parse_statement(p : Parser) -> Statement {
     let is_macro = kind_word == "macro"
     let is_view = kind_word == "view"
     let is_user_type = kind_word == "type" || kind_word == "domain"
-    if is_user_type {
+    if kind_word == "index" || kind_word == "unique" {
+      parse_create_index(p)
+    } else if is_user_type {
       parse_create_type(p, kind_word == "domain")
     } else if is_sequence {
       parse_create_sequence(p)
@@ -898,6 +979,10 @@ fn parse_statement(p : Parser) -> Statement {
     parse_pragma(p)
   } else if p.at_keyword("reset") {
     parse_reset(p)
+  } else if p.at_keyword("checkpoint") {
+    // Flushing is a no-op in an in-memory engine; see `Statement::Checkpoint`.
+    ignore(p.bump())
+    Checkpoint
   } else if p.at_keyword("begin") || p.at_keyword("start") {
     parse_begin_transaction(p)
   } else if p.at_keyword("commit") || p.at_keyword("end") {
@@ -1067,7 +1152,14 @@ fn parse_from_first_select(p : Parser) -> SelectStmt {
 
 ///|
 fn parse_select(p : Parser) -> SelectStmt {
+  // A GROUP BY grouping-set spelling is expanded once the whole statement is parsed, because the
+  // expansion needs the select list and the ORDER BY. A subquery parses through this same
+  // function, so the slot is saved and restored around the body.
+  let saved_grouping_sets = p.grouping_sets
+  p.grouping_sets = None
   let body = parse_select_term(p)
+  let body_grouping_sets = p.grouping_sets
+  p.grouping_sets = None
   // Set operations bind left to right and the combined result takes the ORDER BY and LIMIT that
   // follow the last term, so the body parsed above carries neither.
   //
@@ -1086,6 +1178,15 @@ fn parse_select(p : Parser) -> SelectStmt {
   while !p.failed() && p.at_keyword("intersect") {
     let kind = parse_intersect_kind(p)
     let right = parse_select_term(p)
+    if p.grouping_sets is Some(_) {
+      p.fail(
+        EngineError::NotSupported(
+          feature="GROUP BY CUBE/ROLLUP/GROUPING SETS inside a set operation",
+          detail="the grouping sets are expanded into a union of their own, which cannot nest inside another set operation here",
+        ),
+      )
+      p.grouping_sets = None
+    }
     set_ops.push({ kind, query: right, })
   }
   // The UNION / EXCEPT level. Each right operand is an INTERSECT chain of its own, which is how
@@ -1111,8 +1212,18 @@ fn parse_select(p : Parser) -> SelectStmt {
       break
     }
     let right = parse_intersect_chain(p)
+    if p.grouping_sets is Some(_) {
+      p.fail(
+        EngineError::NotSupported(
+          feature="GROUP BY CUBE/ROLLUP/GROUPING SETS inside a set operation",
+          detail="the grouping sets are expanded into a union of their own, which cannot nest inside another set operation here",
+        ),
+      )
+      p.grouping_sets = None
+    }
     set_ops.push({ kind, query: right, })
   }
+  p.grouping_sets = None
   let (order_by, order_by_all) = if p.eat_keyword("order") {
     p.expect_keyword("by")
     parse_select_order_by(p)
@@ -1140,7 +1251,7 @@ fn parse_select(p : Parser) -> SelectStmt {
     None
   }
   let offset = if p.eat_keyword("offset") { Some(parse_expr(p)) } else { None }
-  {
+  let stmt : SelectStmt = {
     distinct: body.distinct,
     items: body.items,
     from: body.from,
@@ -1155,6 +1266,22 @@ fn parse_select(p : Parser) -> SelectStmt {
     limit_percent,
     offset,
     set_ops,
+  }
+  p.grouping_sets = saved_grouping_sets
+  match body_grouping_sets {
+    None => stmt
+    Some(sets) =>
+      if stmt.set_ops.length() > 0 {
+        p.fail(
+          EngineError::NotSupported(
+            feature="GROUP BY CUBE/ROLLUP/GROUPING SETS combined with a set operation",
+            detail="the grouping sets are expanded into a union of their own, which cannot be the operand of another set operation here",
+          ),
+        )
+        stmt
+      } else {
+        expand_grouping_sets(p, stmt, sets)
+      }
   }
 }
 
@@ -1338,7 +1465,514 @@ fn parse_group_by(p : Parser) -> (Array[Expr], Bool) {
     ignore(p.bump())
     return ([], true)
   }
+  // DuckDB's grouping-set spellings. `parse_select` rewrites each into the UNION ALL of one
+  // aggregate per grouping set -- which is how DuckDB answers them -- so this records the sets
+  // as indices into the key list and leaves the normal GROUP BY path to carry the union.
+  if p.at_keyword("cube") || p.at_keyword("rollup") {
+    let cube = p.at_keyword("cube")
+    ignore(p.bump())
+    p.expect_kind(LParen, "(")
+    let keys = parse_expr_list(p)
+    p.expect_kind(RParen, ")")
+    p.grouping_sets = Some(grouping_sets_of_cube(keys.length(), cube))
+    return (keys, false)
+  }
+  if p.at_keyword("grouping") &&
+    (match p.peek_at(1).kind {
+      Ident(word) => word.to_lower() == "sets"
+      _ => false
+    }) {
+    ignore(p.bump())
+    ignore(p.bump())
+    let (keys, sets) = parse_grouping_sets_list(p)
+    p.grouping_sets = Some(sets)
+    return (keys, false)
+  }
   (parse_expr_list(p), false)
+}
+
+///|
+/// The grouping sets of `CUBE`/`ROLLUP` over `count` keys, as index lists.
+///
+/// `CUBE(a, b)` is every subset of the keys and `ROLLUP(a, b)` the prefixes `(a, b), (a), ()`,
+/// measured on 2.0.1. The subsets are emitted from the full key list downwards; no row order is
+/// promised, so a query that needs one still writes ORDER BY.
+fn grouping_sets_of_cube(count : Int32, cube : Bool) -> Array[Array[Int32]] {
+  let sets : Array[Array[Int32]] = []
+  if cube {
+    let total = 1 << count
+    for mask = total - 1; mask >= 0; mask = mask - 1 {
+      let set : Array[Int32] = []
+      for index = 0; index < count; index = index + 1 {
+        if (mask & (1 << index)) != 0 {
+          set.push(index)
+        }
+      }
+      sets.push(set)
+    }
+  } else {
+    for size = count; size >= 0; size = size - 1 {
+      let set : Array[Int32] = []
+      for index = 0; index < size; index = index + 1 {
+        set.push(index)
+      }
+      sets.push(set)
+    }
+  }
+  sets
+}
+
+///|
+/// `GROUPING SETS ((<expr>, ...), ...)`: the deduplicated key list and each set as indices.
+///
+/// A set may be written as `(a, b)` or as a bare expression (DuckDB accepts both), and `()` is
+/// the empty set. The keys are deduplicated by expression identity, so a query that names `a` in
+/// two sets groups by it once.
+fn parse_grouping_sets_list(p : Parser) -> (Array[Expr], Array[Array[Int32]]) {
+  let keys : Array[Expr] = []
+  let sets : Array[Array[Int32]] = []
+  p.expect_kind(LParen, "(")
+  while !p.failed() && !p.at_kind(RParen) {
+    let elements : Array[Expr] = []
+    if p.at_kind(LParen) {
+      ignore(p.bump())
+      if !p.at_kind(RParen) {
+        elements.push(grouping_set_element(p))
+        while p.eat_kind(Comma) {
+          elements.push(grouping_set_element(p))
+        }
+      }
+      p.expect_kind(RParen, ")")
+    } else {
+      elements.push(grouping_set_element(p))
+    }
+    let indices : Array[Int32] = []
+    for element in elements {
+      let element_name = match element {
+        Column(name~, qualifier=None) => name
+        _ => ""
+      }
+      match grouping_key_index(keys, element_name) {
+        Some(index) => indices.push(index)
+        None => {
+          keys.push(element)
+          indices.push(keys.length() - 1)
+        }
+      }
+    }
+    sets.push(indices)
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  (keys, sets)
+}
+
+///|
+/// One element of a `GROUPING SETS` list: a plain column.
+///
+/// The keys of this spelling are deduplicated by column NAME, which is what makes `(a)` and
+/// `(a, b)` one key. An expression key cannot be deduplicated that way without an expression
+/// compare this engine does not have, so it is refused by name instead of being grouped under a
+/// guess.
+fn grouping_set_element(p : Parser) -> Expr {
+  let expr = parse_expr(p)
+  match expr {
+    Column(qualifier=None, ..) => ()
+    _ =>
+      p.fail(
+        EngineError::NotSupported(
+          feature="GROUPING SETS over an expression",
+          detail="the keys of GROUPING SETS are matched by column name so a column written in two sets is grouped once; an expression key has no such identity here",
+        ),
+      )
+  }
+  expr
+}
+
+///|
+/// The index of `expr` in `keys`, by expression identity.
+fn grouping_key_index(keys : Array[Expr], name : String) -> Int32? {
+  let target = name.to_lower()
+  for index = 0; index < keys.length(); index = index + 1 {
+    match keys[index] {
+      Column(name=key_name, qualifier=None) =>
+        if key_name.to_lower() == target {
+          return Some(index)
+        }
+      _ => ()
+    }
+  }
+  None
+}
+
+///|
+/// Expand `GROUP BY CUBE/ROLLUP/GROUPING SETS` into the UNION ALL of one aggregate per grouping
+/// set, which is how DuckDB answers the spelling (measured on 2.0.1: `GROUP BY CUBE(g)` over
+/// `g IN (1, 3)` answers the per-group rows and then the grand total, with `GROUPING(g)` 0 and 1).
+///
+/// The expansion is narrow on purpose and refuses what it cannot answer:
+/// - every select item must be an expression (`*` is expanded after parsing, so it cannot be
+///   rewritten per set);
+/// - `GROUPING(<key>)` is replaced only where it is the WHOLE item, HAVING or ORDER BY key -- a
+///   nested one reaches the binder as the unimplemented `grouping` call, which is a named
+///   refusal rather than a guessed value;
+/// - an ORDER BY key must be `GROUPING(<key>)` or an output column name.
+///
+/// Each branch projects the visible items plus one hidden `__grouping_<i>` bit per key, and the
+/// outer query projects the visible items back, so the union's extra columns never reach the
+/// caller while the ORDER BY can still sort by them.
+fn expand_grouping_sets(
+  p : Parser,
+  stmt : SelectStmt,
+  sets : Array[Array[Int32]],
+) -> SelectStmt {
+  let key_names : Array[String] = []
+  for key in stmt.group_by {
+    match key {
+      Column(name~, qualifier=None) => key_names.push(name)
+      _ =>
+        p.fail(
+          EngineError::NotSupported(
+            feature="GROUP BY CUBE/ROLLUP/GROUPING SETS over an expression",
+            detail="the grouping keys are matched to GROUPING() by column name, so an expression key is refused rather than matched under a guess",
+          ),
+        )
+    }
+  }
+  // `p.fail` records the error without raising, so the expansion stops here rather than
+  // indexing a key list the refusal just left short.
+  if p.failed() {
+    return stmt
+  }
+  // The visible output names the outer projection must reproduce.
+  let item_exprs : Array[Expr] = []
+  let item_names : Array[String] = []
+  for index = 0; index < stmt.items.length(); index = index + 1 {
+    match stmt.items[index] {
+      Item(expr~, as_name~) => {
+        item_exprs.push(expr)
+        item_names.push(
+          match as_name {
+            Some(written_alias) => written_alias
+            None =>
+              match expr {
+                Column(name~, qualifier=None) => name
+                // The engine names an unnamed expression by its position, and the outer
+                // projection has to keep that name.
+                _ => "column" + (index + 1).to_string()
+              }
+          },
+        )
+      }
+      _ =>
+        p.fail(
+          EngineError::NotSupported(
+            feature="GROUP BY CUBE/ROLLUP/GROUPING SETS with a star item",
+            detail="a star item is expanded after parsing, so it cannot be rewritten per grouping set here",
+          ),
+        )
+    }
+  }
+  if p.failed() {
+    return stmt
+  }
+  let branches : Array[SelectStmt] = []
+  for set in sets {
+    let present : Array[Bool] = Array::make(key_names.length(), false)
+    for index in set {
+      if index.to_int() < present.length() {
+        present[index.to_int()] = true
+      }
+    }
+    let items : Array[SelectItem] = []
+    for item in stmt.items {
+      match item {
+        Item(expr~, as_name~) =>
+          items.push(
+            Item(
+              expr=grouping_branch_item_expr(p, expr, key_names, present),
+              as_name~,
+            ),
+          )
+        _ => ()
+      }
+    }
+    for index = 0; index < key_names.length(); index = index + 1 {
+      items.push(
+        Item(
+          expr=Literal(
+            value=Scalar::Int(if present[index] { 0L } else { 1L }),
+            logical_type=Integer,
+          ),
+          as_name=Some("__grouping_" + index.to_string()),
+        ),
+      )
+    }
+    let group_by : Array[Expr] = []
+    for index in set {
+      group_by.push(stmt.group_by[index.to_int()])
+    }
+    branches.push({
+      distinct: stmt.distinct,
+      items,
+      from: stmt.from,
+      where_: stmt.where_,
+      having: match stmt.having {
+        Some(predicate) =>
+          Some(grouping_replaced_expr(p, predicate, key_names, present))
+        None => None
+      },
+      qualify: stmt.qualify,
+      order_by: [],
+      order_by_all: None,
+      group_by,
+      group_by_all: false,
+      limit: None,
+      limit_percent: false,
+      offset: None,
+      set_ops: [],
+    })
+  }
+  let first = branches[0]
+  let inner_set_ops : Array[SetOp] = []
+  for index = 1; index < branches.length(); index = index + 1 {
+    inner_set_ops.push({ kind: SetOpKind::UnionAll, query: branches[index], })
+  }
+  let inner : SelectStmt = {
+    distinct: first.distinct,
+    items: first.items,
+    from: first.from,
+    where_: first.where_,
+    having: first.having,
+    qualify: first.qualify,
+    order_by: [],
+    order_by_all: None,
+    group_by: first.group_by,
+    group_by_all: false,
+    limit: None,
+    limit_percent: false,
+    offset: None,
+    set_ops: inner_set_ops,
+  }
+  let derived_columns : Array[String] = []
+  for index = 0; index < item_names.length(); index = index + 1 {
+    derived_columns.push("__c" + index.to_string())
+  }
+  for index = 0; index < key_names.length(); index = index + 1 {
+    derived_columns.push("__grouping_" + index.to_string())
+  }
+  let outer_items : Array[SelectItem] = []
+  for index = 0; index < item_names.length(); index = index + 1 {
+    outer_items.push(
+      Item(
+        expr=Column(name="__c" + index.to_string(), qualifier=None),
+        as_name=Some(item_names[index]),
+      ),
+    )
+  }
+  if stmt.order_by_all is Some(_) {
+    p.fail(
+      EngineError::NotSupported(
+        feature="GROUP BY CUBE/ROLLUP/GROUPING SETS with ORDER BY ALL",
+        detail="ORDER BY ALL is expanded after parsing, so it cannot be rewritten per grouping set here",
+      ),
+    )
+  }
+  let order_by : Array[OrderKey] = []
+  for key in stmt.order_by {
+    order_by.push({
+      expr: grouping_order_key(p, key.expr, item_names, key_names),
+      descending: key.descending,
+      nulls_first: key.nulls_first,
+    })
+  }
+  let result : SelectStmt = {
+    distinct: false,
+    items: outer_items,
+    from: Some(
+      SubqueryRef(query=inner, as_name=None, column_names=derived_columns),
+    ),
+    where_: None,
+    having: None,
+    qualify: None,
+    order_by,
+    order_by_all: None,
+    group_by: [],
+    group_by_all: false,
+    limit: stmt.limit,
+    limit_percent: stmt.limit_percent,
+    offset: stmt.offset,
+    set_ops: [],
+  }
+  result
+}
+
+///|
+/// One branch's version of a select item: a key column the branch does not group by reads NULL,
+/// which is what DuckDB answers for `GROUP BY CUBE(g)`'s grand-total row, and `GROUPING(<key>)`
+/// becomes that branch's constant.
+fn grouping_branch_item_expr(
+  p : Parser,
+  expr : Expr,
+  key_names : Array[String],
+  present : Array[Bool],
+) -> Expr {
+  match expr {
+    Column(name~, qualifier=None) =>
+      match grouping_key_name_index(key_names, name) {
+        Some(index) =>
+          if present[index] {
+            expr
+          } else {
+            Literal(value=Scalar::Null, logical_type=Null)
+          }
+        None => expr
+      }
+    _ => grouping_replaced_expr(p, expr, key_names, present)
+  }
+}
+
+///|
+/// Replace a top-level `GROUPING(<key>)` with the constant that grouping set answers.
+fn grouping_replaced_expr(
+  p : Parser,
+  expr : Expr,
+  key_names : Array[String],
+  present : Array[Bool],
+) -> Expr {
+  match expr {
+    Call(name~, args~, named~) =>
+      if named.length() == 0 &&
+        args.length() == 1 &&
+        name.to_lower() == "grouping" {
+        match args[0] {
+          Column(name=key_name, qualifier=None) =>
+            match grouping_key_name_index(key_names, key_name) {
+              Some(index) =>
+                Literal(
+                  value=Scalar::Int(if present[index] { 0L } else { 1L }),
+                  logical_type=Integer,
+                )
+              None => {
+                p.fail(
+                  EngineError::Binder(
+                    message="GROUPING argument must be a column of the GROUP BY clause",
+                  ),
+                )
+                expr
+              }
+            }
+          _ => {
+            p.fail(
+              EngineError::NotSupported(
+                feature="GROUPING over an expression",
+                detail="GROUPING is matched to a grouping key by column name",
+              ),
+            )
+            expr
+          }
+        }
+      } else {
+        expr
+      }
+    _ => expr
+  }
+}
+
+///|
+/// An ORDER BY key of a grouping-set query: `GROUPING(<key>)` becomes the hidden bit column, and
+/// a column name stays a reference to that output column.
+fn grouping_order_key(
+  p : Parser,
+  expr : Expr,
+  item_names : Array[String],
+  key_names : Array[String],
+) -> Expr {
+  match expr {
+    Call(name~, args~, named~) =>
+      if named.length() == 0 &&
+        args.length() == 1 &&
+        name.to_lower() == "grouping" {
+        match args[0] {
+          Column(name=key_name, qualifier=None) =>
+            match grouping_key_name_index(key_names, key_name) {
+              Some(index) =>
+                Column(name="__grouping_" + index.to_string(), qualifier=None)
+              None => {
+                p.fail(
+                  EngineError::Binder(
+                    message="GROUPING argument must be a column of the GROUP BY clause",
+                  ),
+                )
+                expr
+              }
+            }
+          _ => {
+            p.fail(
+              EngineError::NotSupported(
+                feature="GROUPING over an expression",
+                detail="GROUPING is matched to a grouping key by column name",
+              ),
+            )
+            expr
+          }
+        }
+      } else {
+        grouping_output_key(p, expr, item_names)
+      }
+    _ => grouping_output_key(p, expr, item_names)
+  }
+}
+
+///|
+/// An ORDER BY key that must name an output column of the grouping-set query.
+fn grouping_output_key(
+  p : Parser,
+  expr : Expr,
+  item_names : Array[String],
+) -> Expr {
+  match expr {
+    Column(name~, qualifier=None) => {
+      for index = 0; index < item_names.length(); index = index + 1 {
+        if item_names[index] == name {
+          // The sort runs BELOW the outer projection when a key needs a column the query does
+          // not project (the hidden bit), and below the projection the scope is the derived
+          // table's own column names.
+          return Column(name="__c" + index.to_string(), qualifier=None)
+        }
+      }
+      p.fail(
+        EngineError::NotSupported(
+          feature="GROUP BY CUBE/ROLLUP/GROUPING SETS with an ORDER BY key that is not an output column",
+          detail="the grouping sets are answered as a union of per-set aggregates, whose ORDER BY runs over the union's output, so a key the query does not project cannot be ordered by here",
+        ),
+      )
+      expr
+    }
+    _ => {
+      p.fail(
+        EngineError::NotSupported(
+          feature="GROUP BY CUBE/ROLLUP/GROUPING SETS with an ORDER BY expression",
+          detail="the grouping sets are answered as a union of per-set aggregates, whose ORDER BY runs over the union's output, so only a column name or GROUPING() can order it here",
+        ),
+      )
+      expr
+    }
+  }
+}
+
+///|
+/// The index of a grouping key column in `key_names`, matched case-insensitively.
+fn grouping_key_name_index(key_names : Array[String], name : String) -> Int32? {
+  let target = name.to_lower()
+  for index = 0; index < key_names.length(); index = index + 1 {
+    if key_names[index].to_lower() == target {
+      return Some(index)
+    }
+  }
+  None
 }
 
 ///|
@@ -2470,17 +3104,14 @@ fn parse_from_item(p : Parser) -> FromSource {
       let column_names = parse_optional_column_list(p)
       DescribeRef(query~, as_name~, column_names~)
     } else if p.at_keyword("summarize") {
-      // SUMMARIZE is its own statement with its own statistics columns (min, max,
-      // approx_unique, avg, std, q25, q50, q75, count, null_percentage), not a query over the
-      // input's schema. Accepting it as a derived table would answer a different question, so
-      // it is refused by name rather than left as the generic parenthesised-source refusal.
-      p.fail(
-        EngineError::NotSupported(
-          feature="SUMMARIZE",
-          detail="SUMMARIZE computes per-column statistics; its result columns and their exact rules are not implemented, so it cannot be a FROM source",
-        ),
-      )
-      ValuesRef(rows=[], as_name=None, column_names=[])
+      // `FROM (SUMMARIZE ...)`: DuckDB's per-column statistics relation as a source. The body is
+      // parsed where the keyword is still current, exactly like DESCRIBE above, and the branch
+      // consumes the closing parenthesis the same way.
+      let query = parse_summarize_query(p)
+      p.expect_kind(RParen, ")")
+      let as_name = parse_from_alias(p)
+      let column_names = parse_optional_column_list(p)
+      SummarizeRef(query~, as_name~, column_names~)
     } else if p.at_kind(LParen) && parenthesised_query_ahead(p) {
       // A parenthesised QUERY EXPRESSION: `((SELECT ...) INTERSECT ALL SELECT ...)`. The body
       // starts with another parenthesis, so the first non-parenthesis token decides whether it
@@ -2669,6 +3300,59 @@ fn at_table_level_constraint_start(p : Parser) -> Bool {
 }
 
 ///|
+/// `CREATE [UNIQUE] INDEX [IF NOT EXISTS] <name> ON <table> [(<expr>, ...)]`.
+///
+/// An index is a physical access path: it changes no query's rows, only how they are found, and
+/// this engine has no access paths to build. The statement is therefore parsed and validated
+/// (`hash(s)` and other expressions are parsed, the table is resolved by the executor) and
+/// records nothing, the same rule the in-memory CHECKPOINT follows. A UNIQUE index WOULD change
+/// which rows are accepted, so that form is refused by name instead of being accepted as a no-op.
+fn parse_create_index(p : Parser) -> Statement {
+  p.expect_keyword("create")
+  let is_unique = p.eat_keyword("unique")
+  p.expect_keyword("index")
+  let if_not_exists = if p.eat_keyword("if") {
+    p.expect_keyword("not")
+    p.expect_keyword("exists")
+    true
+  } else {
+    false
+  }
+  let name = match p.peek().kind {
+    Ident(word) => {
+      ignore(p.bump())
+      word
+    }
+    _ => {
+      p.fail(EngineError::parse_at("expected an index name", p.peek().offset))
+      ""
+    }
+  }
+  if is_unique {
+    p.fail(
+      EngineError::NotSupported(
+        feature="CREATE UNIQUE INDEX",
+        detail="a unique index changes which rows are accepted, so it cannot be a no-op here; only a plain index is implemented",
+      ),
+    )
+    return CreateIndex(name~, table="", path=[], columns=[], if_not_exists~)
+  }
+  p.expect_keyword("on")
+  let (table, path) = parse_statement_table_parts(p)
+  let columns : Array[Expr] = []
+  if p.eat_kind(LParen) {
+    if !p.at_kind(RParen) {
+      columns.push(parse_expr(p))
+      while p.eat_kind(Comma) {
+        columns.push(parse_expr(p))
+      }
+    }
+    p.expect_kind(RParen, ")")
+  }
+  CreateIndex(name~, table~, path~, columns~, if_not_exists~)
+}
+
+///|
 fn parse_create_table(p : Parser) -> Statement {
   p.expect_keyword("create")
   // CREATE OR REPLACE TABLE replaces an existing table. The flag is carried to execution
@@ -2719,10 +3403,31 @@ fn parse_create_table(p : Parser) -> Statement {
   if is_as {
     ignore(p.bump())
     let query = parse_select(p)
-    return CreateTableAs(name~, query~, or_replace~, temp~)
+    // A collation belongs to the VALUE's type in DuckDB, so `CREATE TABLE ... AS SELECT s
+    // COLLATE NOCASE ...` stores a VARCHAR column whose comparisons, DISTINCT and HASH all use
+    // that collation while a plain projection still answers the original text. This catalog
+    // records the name beside the column (see `Table::collations`); the column's LogicalType
+    // stays VARCHAR. A query over such a table refuses BY NAME until the collation is applied to
+    // every operator that depends on it, rather than answering with the binary rule.
+    let collations : Array[String?] = []
+    for item in query.items {
+      match item {
+        Item(expr~, ..) =>
+          collations.push(
+            match collation_top(expr) {
+              Some((_, collation)) => Some(collation)
+              None => (None : String?)
+            },
+          )
+        _ => collations.push((None : String?))
+      }
+    }
+    return CreateTableAs(name~, query~, or_replace~, temp~, collations~)
   }
   let columns : Array[(String, LogicalType)] = []
+  let column_collations : Array[String?] = []
   let generated : Array[(Int32, Expr)] = []
+  let defaults : Array[(Int32, Expr)] = []
   let constraints : Array[ColumnConstraint] = []
   p.expect_kind(LParen, "(")
   while !p.failed() && !p.at_kind(RParen) {
@@ -2753,6 +3458,7 @@ fn parse_create_table(p : Parser) -> Statement {
     // and DuckDB binds it against the table's own schema), so the column's type is UNKNOWN here
     // and is replaced with the bound expression's type when the statement executes.
     let mut generated_type_unknown = false
+    let mut column_collation : String? = None
     let t = if p.at_keyword("as") {
       ignore(p.bump())
       p.expect_kind(LParen, "(")
@@ -2765,17 +3471,22 @@ fn parse_create_table(p : Parser) -> Statement {
       parse_type(p)
     }
     // `VARCHAR COLLATE NOCASE` in a column definition makes the collation a property of the
-    // stored type: it changes every later comparison, grouping and ordering of that column.
-    // This engine's catalog stores a type, not a collation, so the clause is refused BY NAME
-    // rather than dropped; dropping it would silently answer the binary-collation query.
+    // stored type: it changes every later comparison, grouping, ordering and hash of that
+    // column. The name is recorded beside the column (`Table::collations`); the type stays
+    // VARCHAR, and a query that does not consult the collation refuses by name instead of
+    // answering with the binary rule.
     if !generated_type_unknown && p.at_keyword("collate") {
-      p.fail(
-        EngineError::NotSupported(
-          feature="COLLATE in a column definition",
-          detail="a column collation is part of the stored type and changes which values compare equal; this engine's catalog stores a type, not a collation",
-        ),
-      )
-      break
+      ignore(p.bump())
+      match p.peek().kind {
+        Ident(collation) => {
+          ignore(p.bump())
+          column_collation = Some(collation)
+        }
+        _ =>
+          p.fail(
+            EngineError::parse_at("expected a collation name", p.peek().offset),
+          )
+      }
     }
     // Column constraints. NOT NULL and UNIQUE are recorded on the column and enforced by the
     // executor; `NULL` is DuckDB's explicit spelling of the default (nullable), so it is eaten
@@ -2807,19 +3518,28 @@ fn parse_create_table(p : Parser) -> Statement {
         p.at_keyword("check") ||
         p.at_keyword("references") ||
         p.at_keyword("constraint") {
-        let word = p.upper_keyword().unwrap_or("")
-        p.fail(
-          EngineError::NotSupported(
-            feature="column constraint: " + word.to_upper(),
-            detail="only the column-level NOT NULL and UNIQUE constraints are implemented; this constraint is not recorded, and accepting it without honouring it would answer a different question",
-          ),
-        )
-        break
+        if p.at_keyword("default") {
+          // A column DEFAULT: kept as PARSED here (like a generated column) because the catalog has
+          // no rows yet; the executor binds it against the table's schema and requires a constant.
+          ignore(p.bump())
+          let expression = parse_expr(p)
+          defaults.push((columns.length(), expression))
+        } else {
+          let word = p.upper_keyword().unwrap_or("")
+          p.fail(
+            EngineError::NotSupported(
+              feature="column constraint: " + word.to_upper(),
+              detail="only the column-level NOT NULL and UNIQUE constraints are implemented; this constraint is not recorded, and accepting it without honouring it would answer a different question",
+            ),
+          )
+          break
+        }
       } else {
         break
       }
     }
     columns.push((column_name, t))
+    column_collations.push(column_collation)
     if !p.eat_kind(Comma) {
       break
     }
@@ -2839,7 +3559,9 @@ fn parse_create_table(p : Parser) -> Statement {
   CreateTable(
     name~,
     columns~,
+    collations=column_collations,
     generated~,
+    defaults~,
     constraints~,
     if_not_exists~,
     or_replace~,
@@ -3181,19 +3903,24 @@ fn refused_alter_placeholder() -> Statement {
 ///   for every table it can create the clause is a no-op -- which is DuckDB's own rule for a
 ///   non-identity column. Combining it with `DEFAULT VALUES` is the error DuckDB reports, and
 ///   `DEFAULT VALUES` alone is refused by name.
-/// * `INSERT OR REPLACE` is refused by name: replacing the row a PRIMARY KEY collides with
-///   needs a primary-key rule this engine does not implement, and inserting a duplicate row
-///   instead would be a different statement.
+/// * `INSERT OR REPLACE` replaces the stored rows whose UNIQUE/PRIMARY KEY values collide with
+///   an inserted row, which is DuckDB's conflict action for this statement. Any other OR form
+///   (`OR IGNORE`, `OR ABORT`, ...) is refused by name, because each is a different rule.
 fn parse_insert(p : Parser) -> Statement {
   p.expect_keyword("insert")
+  let mut or_replace = false
   if p.eat_keyword("or") {
-    p.fail(
-      EngineError::NotSupported(
-        feature="INSERT OR REPLACE",
-        detail="replacing the row a PRIMARY KEY conflicts with needs a primary-key rule this engine does not implement; a plain INSERT would add a duplicate row instead",
-      ),
-    )
-    return Insert(table="", path=[], columns=[], rows=[])
+    if p.eat_keyword("replace") {
+      or_replace = true
+    } else {
+      p.fail(
+        EngineError::NotSupported(
+          feature="INSERT OR <conflict action>",
+          detail="only OR REPLACE is implemented; OR IGNORE, OR ABORT and OR FAIL are different conflict actions with their own rules",
+        ),
+      )
+      return Insert(table="", path=[], columns=[], rows=[], or_replace=false)
+    }
   }
   p.expect_keyword("into")
   let (table, path) = parse_statement_table_parts(p)
@@ -3210,7 +3937,7 @@ fn parse_insert(p : Parser) -> Statement {
           p.peek().offset,
         ),
       )
-      return Insert(table~, path~, columns=[], rows=[])
+      return Insert(table~, path~, columns=[], rows=[], or_replace~)
     }
   }
   // `(i, j)` is a column list; `(SELECT ...)`/`(VALUES ...)` is the body. Both start with a
@@ -3227,7 +3954,7 @@ fn parse_insert(p : Parser) -> Statement {
         message="INSERT BY NAME cannot be combined with an explicit column list",
       ),
     )
-    return Insert(table~, path~, columns=[], rows=[])
+    return Insert(table~, path~, columns=[], rows=[], or_replace~)
   }
   // The clause only picks whether an identity column's value is used. This engine has no
   // identity columns, so both spellings are the same no-op here; what is NOT a no-op is the
@@ -3244,7 +3971,7 @@ fn parse_insert(p : Parser) -> Statement {
           p.peek().offset,
         ),
       )
-      return Insert(table~, path~, columns=[], rows=[])
+      return Insert(table~, path~, columns=[], rows=[], or_replace~)
     }
   }
   if p.at_keyword("default") {
@@ -3262,7 +3989,7 @@ fn parse_insert(p : Parser) -> Statement {
         ),
       )
     }
-    return Insert(table~, path~, columns=[], rows=[])
+    return Insert(table~, path~, columns=[], rows=[], or_replace~)
   }
   if p.at_keyword("values") {
     if by_name {
@@ -3271,11 +3998,11 @@ fn parse_insert(p : Parser) -> Statement {
           message="INSERT BY NAME can only be used when inserting from a SELECT statement",
         ),
       )
-      return Insert(table~, path~, columns=[], rows=[])
+      return Insert(table~, path~, columns=[], rows=[], or_replace~)
     }
     p.expect_keyword("values")
     let rows = parse_values_body(p)
-    return Insert(table~, path~, columns~, rows~)
+    return Insert(table~, path~, columns~, rows~, or_replace~)
   }
   let query = if p.at_keyword("from") {
     // `INSERT INTO t FROM <source>` is `INSERT INTO t SELECT * FROM <source>`. The projection
@@ -3310,14 +4037,14 @@ fn parse_insert(p : Parser) -> Statement {
           message="INSERT BY NAME can only be used when inserting from a SELECT statement",
         ),
       )
-      return Insert(table~, path~, columns=[], rows=[])
+      return Insert(table~, path~, columns=[], rows=[], or_replace~)
     }
     parse_parenthesised_query(p)
   } else {
     p.fail(EngineError::parse_at("expected VALUES", p.peek().offset))
-    return Insert(table~, path~, columns=[], rows=[])
+    return Insert(table~, path~, columns=[], rows=[], or_replace~)
   }
-  InsertSelect(table~, path~, columns~, by_name~, query~)
+  InsertSelect(table~, path~, columns~, by_name~, query~, or_replace~)
 }
 
 ///|
@@ -3767,6 +4494,12 @@ fn parse_unqualified_base_type(p : Parser, word : String) -> LogicalType {
   if lower == "enum" {
     return parse_inline_enum(p)
   }
+  // UNION(tag TYPE, ...): the tagged member list. The tag is an identifier and each member has
+  // its own type; typeof spells the tags in declaration order (measured on 2.0.1:
+  // typeof(NULL::UNION(u INT)) is UNION(u INTEGER)).
+  if lower == "union" {
+    return parse_union_type(p)
+  }
   match logical_type_from_keyword(word) {
     Some(t) => parse_time_zone_modifier(p, t)
     None =>
@@ -3823,6 +4556,37 @@ fn parse_unqualified_base_type(p : Parser, word : String) -> LogicalType {
           }
       }
   }
+}
+
+///|
+/// `UNION(tag TYPE, ...)`: the member tags and their types, with the parentheses consumed.
+///
+/// The tag is read as an identifier (a quoted keyword tag is one, as the oracle's own
+/// `test_all_types` union shows) and the member types go through the ordinary type parser.
+fn parse_union_type(p : Parser) -> LogicalType {
+  p.expect_kind(LParen, "(")
+  let tags : Array[(String, LogicalType)] = []
+  while !p.failed() && !p.at_kind(RParen) {
+    let tag = match p.peek().kind {
+      Ident(name) => {
+        ignore(p.bump())
+        name
+      }
+      _ => {
+        p.fail(
+          EngineError::parse_at("expected a UNION member tag", p.peek().offset),
+        )
+        ""
+      }
+    }
+    let member_type = parse_type(p)
+    tags.push((tag, member_type))
+    if !p.eat_kind(Comma) {
+      break
+    }
+  }
+  p.expect_kind(RParen, ")")
+  UnionType(tags)
 }
 
 ///|
@@ -4198,7 +4962,7 @@ fn parse_comparison(p : Parser) -> Expr {
   // The right operand of every comparison binds at the starts-with level, which DuckDB places
   // above `||` and below every comparison: `'a' || 'b' ^@ 'ab'` is `('a' || 'b') ^@ 'ab'` and
   // `'ab' ^@ 'a' = true` is `('ab' ^@ 'a') = true` (both measured on 2.0.1).
-  let left = parse_starts_with(p)
+  let left = parse_list_distance(p)
   let op = match p.peek().kind {
     Eq => Some(BinaryOp::Eq)
     NotEq => Some(BinaryOp::NotEq)
@@ -4216,7 +4980,7 @@ fn parse_comparison(p : Parser) -> Expr {
   match op {
     Some(op) => {
       ignore(p.bump())
-      let right = parse_starts_with(p)
+      let right = parse_list_distance(p)
       Binary(op~, left~, right~)
     }
     None =>
@@ -4248,20 +5012,6 @@ fn parse_comparison(p : Parser) -> Expr {
         // 2.0.1); the NEGATED ones have no three-argument overload there, so an ESCAPE after
         // one must stay DuckDB's binder error instead of becoming a different call.
         parse_like_operator(p, left, keyword, negated, !negated)
-      } else if p.at_kind(LtMinusGt) || p.at_kind(LtEqGt) {
-        // `<->` is list_distance and `<=>` is list_cosine_distance, over two lists. Both are
-        // DuckDB features this engine does not implement, so they are refused by NAME rather
-        // than surfacing as "expected an expression" at the token after the operator.
-        // Measured on 2.0.1: `[1.0, 2.0] <-> [2.0, 4.0]` is 2.23606797749979 and
-        // `[1.0, 2.0] <=> [2.0, 4.0]` is 0.0, and the operator binds tighter than `=`
-        // (`[0.0, 0.0] <-> [3.0, 4.0] = 5.0` is true).
-        p.fail(
-          EngineError::NotSupported(
-            feature="operator: list distance (<-> and <=>)",
-            detail="<-> is list_distance and <=> is list_cosine_distance; neither function is implemented",
-          ),
-        )
-        left
       } else if p.at_kind(Arrow) || p.at_kind(ArrowText) {
         // `->` and `->>` extract from a JSON value. The engine has no JSON type, so the
         // operator is refused by name rather than as an unexpected character.
@@ -4535,6 +5285,36 @@ fn is_boolean_test(expr : Expr, negated : Bool, truth : Bool) -> Expr {
   } else {
     total
   }
+}
+
+///|
+/// DuckDB's LIST distance operators: `<->` is `list_distance` and `<=>` is
+/// `list_cosine_distance`.
+///
+/// Precedence was measured on 2.0.1: the operator binds TIGHTER than a comparison
+/// (`[0.0, 0.0] <-> [3.0, 4.0] = 5.0` is true, so the distance is computed first) and LOOSER
+/// than `+` (`[1.0, 2.0] <-> [2.0, 4.0] + 1` groups as `[1.0, 2.0] <-> ([2.0, 4.0] + 1)`, whose
+/// Binder error names `+` over a list and an integer). This level sits between the comparison
+/// level and the starts-with level, which is exactly that pair of facts.
+///
+/// The operators DESUGAR to the scalar functions, so the function registry owns the list type
+/// rules, the NULL-element errors and the dimension check; the parser only decides grouping.
+fn parse_list_distance(p : Parser) -> Expr {
+  let mut left = parse_starts_with(p)
+  while !p.failed() {
+    if p.at_kind(LtMinusGt) {
+      ignore(p.bump())
+      let right = parse_starts_with(p)
+      left = Call(name="list_distance", args=[left, right], named=[])
+    } else if p.at_kind(LtEqGt) {
+      ignore(p.bump())
+      let right = parse_starts_with(p)
+      left = Call(name="list_cosine_distance", args=[left, right], named=[])
+    } else {
+      break
+    }
+  }
+  left
 }
 
 ///|
@@ -5653,15 +6433,32 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
         Cast(expr~, target~)
       }
     }
+    // A bare DATE or TIMESTAMP keyword that is not followed by a quoted literal is an
+    // IDENTIFIER, not a literal: measured on 2.0.1, a table with a "date" column answers both
+    // `SELECT "date" FROM t` and `SELECT date FROM t`. The typed-literal spelling above
+    // already took `DATE '...'`, and a type position is parsed by parse_type, so this arm is
+    // the column reference -- including the `t.date` qualifier form.
     "date" | "timestamp" => {
       ignore(p.bump())
-      p.fail(
-        EngineError::NotSupported(
-          feature="date and timestamp literals",
-          detail="a DATE or TIMESTAMP keyword must be followed by a quoted literal, or used as a type in CAST and DDL",
-        ),
-      )
-      Literal(value=Scalar::Null, logical_type=LogicalType::Null)
+      if p.eat_kind(Dot) {
+        match p.peek().kind {
+          Ident(column) => {
+            ignore(p.bump())
+            Column(name=column, qualifier=Some(word))
+          }
+          _ => {
+            p.fail(
+              EngineError::parse_at(
+                "expected a column name after '.'",
+                p.peek().offset,
+              ),
+            )
+            Column(name="", qualifier=None)
+          }
+        }
+      } else {
+        Column(name=word, qualifier=None)
+      }
     }
     _ => {
       // `current_setting('regex_match_operator_semantics')` is a session setting that is known
@@ -5727,7 +6524,12 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       // `quantile_cont(expr, p)` and `approx_quantile(expr, p)` take a second argument, so they
       // parse on their own path: the percentile is carried in the aggregate itself, which keeps
       // one argument slot.
-      if (lower == "quantile_cont" || lower == "approx_quantile") &&
+      if (
+          lower == "quantile_cont" ||
+          lower == "quantile_disc" ||
+          lower == "quantile" ||
+          lower == "approx_quantile"
+        ) &&
         p.peek_at(1).kind == LParen {
         ignore(p.bump())
         return parse_window_tail(p, parse_quantile_fn(p, lower))
@@ -5743,6 +6545,30 @@ fn parse_ident_or_keyword_primary(p : Parser) -> Expr {
       // `select sum from t(sum)` and `select first from t(first)`, and a bare `sum` is a column
       // reference, so the name is left to the column path when no parenthesis follows.
       if p.peek_at(1).kind == LParen {
+        // `approx_count_distinct(x)` is DuckDB's HLL estimate of the number of distinct values.
+        // This engine has no sketch and does not invent one: it answers the EXACT distinct count,
+        // the quantity being estimated. Measured on 2.0.1, the estimate is 982 272 where the
+        // exact count is 1 000 000 for `range(1000000)`, and the two AGREE below the sketch's
+        // threshold (2 for (1),(2),(2)) and on the declared type (BIGINT). The corpus's own step
+        // asks only for `> 800_000`, i.e. it tolerates the approximation. This is the same rule
+        // `approx_top_k` follows: the exact answer is the well-defined one, the sketch's internal
+        // table is not. DuckDB rejects a multiple-argument call, and so does the count below.
+        if lower == "approx_count_distinct" {
+          ignore(p.bump())
+          let aggregate = parse_aggregate(p, AggFunc::Count, lower)
+          return match aggregate {
+            Aggregate(arg~, extra~, order_by~, filter~, ..) =>
+              Aggregate(
+                func=AggFunc::Count,
+                arg~,
+                extra~,
+                distinct=true,
+                order_by~,
+                filter~,
+              )
+            other => other
+          }
+        }
         match aggregate_from_keyword(lower) {
           Some(func) => {
             ignore(p.bump())
@@ -6349,6 +7175,19 @@ fn aggregate_from_keyword(word : String) -> AggFunc? {
     // `bitstring_agg(arg [, min, max])`: a BIT built from a group of integers.
     "bitstring_agg" => Some(AggFunc::BitstringAgg)
     "stddev_pop" => Some(AggFunc::StddevPop)
+    // The variance family is the same Welford recurrence as stddev, divided by n (or n-1)
+    // instead of square-rooted; `variance` is DuckDB's alias of VAR_SAMP (measured:
+    // `variance(x)` and `var_samp(x)` agree, including inf/nan). `sem` is the standard error of
+    // the mean, `sqrt(dsquared/n)/sqrt(n)`.
+    "var_pop" => Some(AggFunc::VarPop)
+    "var_samp" | "variance" => Some(AggFunc::VarSamp)
+    "sem" => Some(AggFunc::Sem)
+    // The sample/population central-moment aggregates. Their Terriberry accumulator is in
+    // aggregate_statistics.mbt and keeps a constant input's M2 exactly 0, which is what the
+    // corpus's constant-input steps measure as NULL.
+    "kurtosis" => Some(AggFunc::Kurtosis)
+    "kurtosis_pop" => Some(AggFunc::KurtosisPop)
+    "skewness" => Some(AggFunc::Skewness)
     "decimal_average" => Some(AggFunc::DecimalAverage)
     "any_value" => Some(AggFunc::AnyValue)
     "mode" => Some(AggFunc::Mode)
@@ -6400,6 +7239,18 @@ fn two_argument_aggregate_from_keyword(word : String) -> AggFunc? {
     "covar_pop" => Some(AggFunc::CovarPop)
     "covar_samp" => Some(AggFunc::CovarSamp)
     "regr_count" => Some(AggFunc::RegrCount)
+    // The regression aggregates take `(y, x)`: the FIRST argument is the dependent variable and
+    // the second the independent one, which is DuckDB's own signature and the SQL standard. The
+    // corpus's extreme-value steps are written in that order (`regr_sxx(0, 2e230*i)` is inf).
+    "regr_avgx" => Some(AggFunc::RegrAvgX)
+    "regr_avgy" => Some(AggFunc::RegrAvgY)
+    "regr_sxx" => Some(AggFunc::RegrSxx)
+    "regr_syy" => Some(AggFunc::RegrSyy)
+    "regr_sxy" => Some(AggFunc::RegrSxy)
+    "regr_slope" => Some(AggFunc::RegrSlope)
+    "regr_intercept" => Some(AggFunc::RegrIntercept)
+    "regr_r2" => Some(AggFunc::RegrR2)
+    "corr" => Some(AggFunc::Corr)
     _ => None
   }
 }
@@ -6867,6 +7718,12 @@ fn window_node_from_base(
         // whole-partition frame for it and refuses an ordered or explicitly framed form by
         // name.
         (AggFunc::RegrCount, Some(_)) => ()
+        // The statistics pair aggregates have the same shape: the second value is the pair's x,
+        // carried on the Window node and evaluated per row. The binder accepts only the
+        // whole-partition default frame for them (the corpus's window steps), and refuses an
+        // ordered or explicitly framed form by name.
+        (_, Some(_)) if is_statistics_aggregate(func) &&
+          statistics_two_argument(func) => ()
         // DuckDB validates `approx_top_k`'s `k` while it binds the aggregate's arguments,
         // which happens before the window is planned. A non-constant k is therefore the
         // Binder error it reports for the plain aggregate form, not a window-shape
@@ -6919,7 +7776,24 @@ fn window_node_from_base(
         // refuses a frame whose top count is tied (its grouped rule), never guessing a value.
         | AggFunc::Mode
         | AggFunc::Entropy
-        | AggFunc::RegrCount => WindowFunc::FrameAggregate(func)
+        | AggFunc::RegrCount
+        // The statistics family: one- and two-argument forms are both recomputed over the
+        // frame with the same per-frame evaluator the grouped path uses.
+        | AggFunc::VarPop
+        | AggFunc::VarSamp
+        | AggFunc::Sem
+        | AggFunc::Kurtosis
+        | AggFunc::KurtosisPop
+        | AggFunc::Skewness
+        | AggFunc::RegrAvgX
+        | AggFunc::RegrAvgY
+        | AggFunc::RegrSxx
+        | AggFunc::RegrSyy
+        | AggFunc::RegrSxy
+        | AggFunc::RegrSlope
+        | AggFunc::RegrIntercept
+        | AggFunc::RegrR2
+        | AggFunc::Corr => WindowFunc::FrameAggregate(func)
         other => {
           p.fail(
             EngineError::NotSupported(
@@ -8522,42 +9396,19 @@ fn parse_quantile_fn(p : Parser, name : String) -> Expr {
   let percentile_expr = parse_expr(p)
   let order_by = parse_aggregate_order_by(p)
   p.expect_kind(RParen, ")")
-  // `0.5` is a DECIMAL literal here, deliberately matching DuckDB's typing, so the percentile is
-  // converted from whatever scalar the literal produced rather than matched on one variant.
-  let percentile = match percentile_expr {
-    Literal(value~, ..) =>
-      match literal_as_double(value) {
-        Some(v) => v
-        None => {
-          p.fail(
-            EngineError::parse_at(
-              name + " requires a numeric literal percentile",
-              p.peek().offset,
-            ),
-          )
-          0.0
-        }
-      }
-    _ => {
-      p.fail(
-        EngineError::parse_at(
-          name + " requires a literal percentile, not an expression",
-          p.peek().offset,
-        ),
-      )
-      0.0
-    }
-  }
-  if percentile < 0.0 || percentile > 1.0 {
-    p.fail(
-      EngineError::parse_at(
-        name + " percentile must be between 0 and 1",
-        p.peek().offset,
-      ),
-    )
+  // The percentile is a CONSTANT expression, not necessarily a literal: DuckDB folds it at bind
+  // time and reports a NULL one as the Binder error `The "quantile" argument in function
+  // "quantile_cont" must not be NULL` (measured; lambda_constant_null.test is the corpus step).
+  // The ordered-set path already folds fractions and pins those messages, so its helpers answer
+  // this form too rather than a second, weaker literal-only rule.
+  let percentile = match ordered_set_fraction_scalar(p, name, percentile_expr) {
+    Some(value) => ordered_set_fraction_value(p, name, value, in_list=false)
+    None => 0.0
   }
   let func = if name == "approx_quantile" {
     AggFunc::ApproxQuantile(percentile)
+  } else if name == "quantile_disc" || name == "quantile" {
+    AggFunc::QuantileDisc(percentile)
   } else {
     AggFunc::QuantileCont(percentile)
   }
@@ -8674,7 +9525,7 @@ fn fraction_fold_kind(expr : Expr) -> FractionFold {
     Call(args~, named~, ..) => {
       let mut kind = Foldable
       for arg in args {
-        kind = fraction_fold_stronger(kind, fraction_fold_kind(arg))
+        kind = fraction_fold_stronger(kind, fraction_argument_fold_kind(arg))
       }
       for entry in named {
         let (_, value) = entry
@@ -8725,13 +9576,26 @@ fn fraction_fold_kind(expr : Expr) -> FractionFold {
 }
 
 ///|
+/// The classification of one ARGUMENT of a call in a percentile position.
+///
+/// A lambda is not a value, but a call whose arguments are all constants -- a lambda among them --
+/// is still a constant expression: DuckDB folds 'filter(NULL, (lambda x: x))' to NULL and then
+/// reports the NULL percentile (measured on 2.0.1; lambda_constant_null.test is the corpus step).
+/// Everywhere else a lambda stays NotConstant, so a bare lambda is never evaluated here.
+fn fraction_argument_fold_kind(expr : Expr) -> FractionFold {
+  match expr {
+    Lambda(..) => Foldable
+    _ => fraction_fold_kind(expr)
+  }
+}
+
+///|
 /// DuckDB's INTERNAL name for an ordered-set aggregate, which its errors spell out: percentile_cont
 /// is "quantile_cont" and percentile_disc is "quantile_disc" (measured on 2.0.1).
 fn ordered_set_internal_name(name : String) -> String {
-  if name.to_lower() == "percentile_disc" {
-    "quantile_disc"
-  } else {
-    "quantile_cont"
+  match name.to_lower() {
+    "percentile_disc" | "quantile_disc" | "quantile" => "quantile_disc"
+    _ => "quantile_cont"
   }
 }
 

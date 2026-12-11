@@ -12,6 +12,44 @@ fn list_has_text(value : Scalar) -> String {
 }
 
 ///|
+/// Run a statement and render its first cell, or the error category.
+fn any_exec(db : Database, sql : String) -> String {
+  match db.execute(sql) {
+    Ok(output) => {
+      let cell = output.chunks[0].value_at(0, 0)
+      match cell {
+        Bool(b) => if b { "true" } else { "false" }
+        Null => "NULL"
+        other => other.to_duckdb_string()
+      }
+    }
+    Err(error) => "ERROR[" + error.category().name() + "]"
+  }
+}
+
+///|
+/// `expr = ANY(list)` (and its negation `<> ALL`) is DuckDB's quantified comparison with SQL's
+/// three-valued rule, measured on 2.0.1: a match is TRUE, no match beside a NULL element is NULL,
+/// and an empty OR NULL list is FALSE (not NULL, which is why this is not list_contains).
+test "= ANY(list) answers the three-valued quantified comparison" {
+  let db = Database::new()
+  inspect(any_exec(db, "select 2 = any([1,2,3])"), content="true")
+  inspect(any_exec(db, "select 4 = any([1,2,NULL])"), content="NULL")
+  inspect(any_exec(db, "select 4 = any([])"), content="false")
+  inspect(any_exec(db, "select 4 = any(NULL::INT[])"), content="false")
+  inspect(any_exec(db, "select NULL = any([1,2])"), content="NULL")
+  inspect(any_exec(db, "select NULL = any([])"), content="false")
+  inspect(any_exec(db, "select 'a' = any(['a','b'])"), content="true")
+  inspect(any_exec(db, "select 1 = any([1.0::DECIMAL(3,1)])"), content="true")
+  inspect(any_exec(db, "select 2 = some([1,2])"), content="true")
+  inspect(any_exec(db, "select 3 <> all([1,2])"), content="true")
+  inspect(any_exec(db, "select 2 <> all([1,2])"), content="false")
+  inspect(any_exec(db, "select 2 <> all([1,NULL])"), content="NULL")
+  // The other operator/quantifier pairs are refused by name, not answered.
+  inspect(any_exec(db, "select 1 > any([1,2])"), content="ERROR[not_supported]")
+}
+
+///|
 /// Apply one of the two functions to two list literals.
 fn list_has_call(
   name : String,
@@ -125,12 +163,44 @@ test "list_has: element semantics" {
 
 ///|
 /// Render a `list_intersect` result as canonical text, or `ERR` when the call refuses.
+
+///|
+/// The list type an argument's shape declares, so a nested-list case binds at its own element
+/// type instead of the helper's fixed INTEGER.
+fn list_intersect_arg_type(value : Scalar) -> LogicalType {
+  match value {
+    List(items) =>
+      match items {
+        [] => LogicalType::List(LogicalType::Integer)
+        [first, ..] => LogicalType::List(list_intersect_arg_type(first))
+      }
+    Int(_) => LogicalType::Integer
+    _ => LogicalType::Integer
+  }
+}
+
+///|
 fn list_intersect_text(args : Array[Scalar]) -> String {
   try {
+    let first = if args.length() >= 1 {
+      list_intersect_arg_type(args[0])
+    } else {
+      LogicalType::List(LogicalType::Integer)
+    }
+    let second = if args.length() >= 2 {
+      list_intersect_arg_type(args[1])
+    } else {
+      first
+    }
+    let element = match (first, second) {
+      (List(inner), _) => inner
+      _ => LogicalType::Integer
+    }
     let value = scalar_apply_typed(
       "list_intersect",
       args,
-      LogicalType::List(LogicalType::Integer),
+      LogicalType::List(element),
+      arg_types=[first, second],
     )
     value.to_canonical_string()
   } catch {
@@ -291,5 +361,65 @@ test "list_has: promoted numeric elements" {
   inspect(
     list_has_call("list_has_any", [Scalar::Int(1L)], [Scalar::Double(1.0)]),
     content="true",
+  )
+}
+
+///|
+/// `list_sum(list)` is the SUM aggregate over the list's elements, so its declared type is SUM's
+/// declared type for the element type. Measured on 2.0.1: INTEGER[]/BOOLEAN[] answer HUGEINT,
+/// DECIMAL(w,s)[] answers DECIMAL(38,s), FLOAT[] and UHUGEINT[] answer DOUBLE, BIGNUM[] stays
+/// BIGNUM, the empty list is NULL HUGEINT, and a type SUM has no overload for is the Binder error
+/// `No matching aggregate function` (VARCHAR[] and INTERVAL[] both).
+test "list_sum answers SUM's declared type over the list element type" {
+  let db = Database::new()
+  let read = fn(sql) {
+    match db.execute(sql) {
+      Ok(output) => text_of(output)
+      Err(error) => "ERROR[" + error.category().name() + "] " + error.message()
+    }
+  }
+  inspect(
+    read("select list_sum([1,2,3]), typeof(list_sum([1,2,3]))"),
+    content="6|HUGEINT",
+  )
+  inspect(
+    read("select list_sum([1.5, 2.5]), typeof(list_sum([1.5, 2.5]))"),
+    content="4.0|DECIMAL(38,1)",
+  )
+  inspect(
+    read("select list_sum([]), typeof(list_sum([]))"),
+    content="NULL|HUGEINT",
+  )
+  inspect(
+    read("select list_sum([NULL, 1]), list_sum([NULL]), list_sum(NULL::INT[])"),
+    content="1|NULL|NULL",
+  )
+  inspect(
+    read("select list_sum([1.5::FLOAT]), typeof(list_sum([1.5::FLOAT]))"),
+    content="1.5|DOUBLE",
+  )
+  inspect(
+    read("select list_sum([1::UHUGEINT]), typeof(list_sum([1::UHUGEINT]))"),
+    content="1|DOUBLE",
+  )
+  inspect(
+    read("select list_sum([1::BIGNUM]), typeof(list_sum([1::BIGNUM]))"),
+    content="1|BIGNUM",
+  )
+  inspect(read("select list_sum([true])"), content="1")
+  inspect(
+    read("select list_sum(['a'])"),
+    content="ERROR[binder] No matching aggregate function",
+  )
+  inspect(
+    read("select list_sum([INTERVAL 1 DAY])"),
+    content="ERROR[binder] No matching aggregate function",
+  )
+  // The corpus's shape: a lambda over a struct literal, whose field is summed.
+  inspect(
+    read(
+      "select list_sum(list_transform([20], lambda x: {'title': x}.title + 30))",
+    ),
+    content="50",
   )
 }

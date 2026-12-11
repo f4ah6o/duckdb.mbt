@@ -7,6 +7,7 @@ priv struct SessionSettings {
   mut integer_division : Bool
   mut ieee_floating_point_ops : Bool
   mut error_on_division_by_zero : Bool
+  mut optimize : Bool
   mut default_order_descending : Bool
   mut default_collation : String
   mut max_expression_depth : Int32
@@ -21,6 +22,7 @@ fn SessionSettings::from_database(db : Database) -> SessionSettings {
     integer_division: db.integer_division,
     ieee_floating_point_ops: db.ieee_floating_point_ops,
     error_on_division_by_zero: db.error_on_division_by_zero,
+    optimize: db.optimize,
     default_order_descending: db.default_order_descending,
     default_collation: db.default_collation,
     max_expression_depth: db.max_expression_depth,
@@ -36,6 +38,7 @@ fn SessionSettings::copy(self : SessionSettings) -> SessionSettings {
     integer_division: self.integer_division,
     ieee_floating_point_ops: self.ieee_floating_point_ops,
     error_on_division_by_zero: self.error_on_division_by_zero,
+    optimize: self.optimize,
     default_order_descending: self.default_order_descending,
     default_collation: self.default_collation,
     max_expression_depth: self.max_expression_depth,
@@ -50,6 +53,7 @@ fn SessionSettings::apply_to_db(self : SessionSettings, db : Database) -> Unit {
   db.integer_division = self.integer_division
   db.ieee_floating_point_ops = self.ieee_floating_point_ops
   db.error_on_division_by_zero = self.error_on_division_by_zero
+  db.optimize = self.optimize
   db.default_order_descending = self.default_order_descending
   db.default_collation = self.default_collation
   db.max_expression_depth = self.max_expression_depth
@@ -66,6 +70,7 @@ fn SessionSettings::capture_from_db(
   self.integer_division = db.integer_division
   self.ieee_floating_point_ops = db.ieee_floating_point_ops
   self.error_on_division_by_zero = db.error_on_division_by_zero
+  self.optimize = db.optimize
   self.default_order_descending = db.default_order_descending
   self.default_collation = db.default_collation
   self.max_expression_depth = db.max_expression_depth

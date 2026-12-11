@@ -22,6 +22,41 @@ fn map_test_render(output : QueryOutput) -> String {
 }
 
 ///|
+/// `MAP_FROM_ENTRIES(list)`: positional pairs from two-field structs or tuples, with MAP's own
+/// key validation. Measured on 2.0.1: LIST_ZIP's unnamed tuples work, a one-field struct has no
+/// overload, and a NULL key is the Invalid Input error MAP literals raise.
+test "map_from_entries builds a MAP from list pairs" {
+  let db = Database::new()
+  let read = fn(sql) {
+    match db.execute(sql) {
+      Ok(output) => text_of(output)
+      Err(error) => "ERROR[" + error.category().name() + "] " + error.message()
+    }
+  }
+  inspect(
+    read(
+      "select MAP_FROM_ENTRIES(LIST_ZIP(CAST(['123'] AS VARIANT[]), CAST([] AS VARIANT[])))",
+    ),
+    content="{123=NULL}",
+  )
+  inspect(
+    read(
+      "select MAP_FROM_ENTRIES([{'a':1,'b':2}]), typeof(MAP_FROM_ENTRIES([{'a':1,'b':2}]))",
+    ),
+    content="{1=2}|MAP(INTEGER, INTEGER)",
+  )
+  inspect(read("select MAP_FROM_ENTRIES(NULL)"), content="NULL")
+  inspect(
+    read("select MAP_FROM_ENTRIES([{'a':NULL,'b':2}])"),
+    content="ERROR[invalid_input] Map keys can not be NULL.",
+  )
+  inspect(
+    read("select MAP_FROM_ENTRIES([{'a':1}])"),
+    content="ERROR[binder] No function matches the given name and argument types 'map_from_entries(STRUCT(a INTEGER)[])'. You might need to add explicit type casts.",
+  )
+}
+
+///|
 fn map_test_run(db : Database, sql : String) -> String {
   match db.execute(sql) {
     Ok(output) => map_test_render(output)

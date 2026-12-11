@@ -75,10 +75,16 @@ fn Relation::empty() -> Relation {
 ///
 /// `FROM a, b` is a CROSS JOIN, so its row count is the PRODUCT of its items'. This engine has no
 /// streaming nested loop: both routes materialise the product. The bound is therefore a named
-/// refusal rather than an allocation, exactly like `max_materialised_range_rows`. The corpus's
-/// comma-FROM steps produce tens of rows; the bound exists so a mistake in the FROM list cannot
-/// exhaust the machine.
-let max_cross_join_rows : Int64 = 1000000L
+/// refusal rather than an allocation, exactly like `max_materialised_range_rows`.
+///
+/// The value is measured. The corpus's largest comma-FROM is
+/// `range(1, 1001) r(n), range(0, 1001) k(k)` -- 1,001,000 rows, the constant-input
+/// kurtosis/skewness loops -- so 1,100,000 is the smallest bound that decides those steps. On the
+/// conformance run the raise from 1,000,000 costs +100% js wall time (about 9s to 18s) and a peak
+/// RSS of about 556MB, while wasm-gc stays at 8.4s / about 524MB; the product itself is two typed
+/// INT64 columns (16MB), so most of the peak is the aggregate state above it. A query beyond this
+/// bound is still refused by name, and this is not a streaming nested loop.
+let max_cross_join_rows : Int64 = 1100000L
 
 ///|
 /// The row count a CROSS JOIN of sources with these row counts produces, or a refusal by name.
@@ -386,6 +392,16 @@ fn column_from_scalars(
       )
     // A VARIANT keeps each row's boxed value: its run-time type is part of the value, so there
     // is no per-column storage class to normalise it into.
+    Geometry =>
+      ColumnData::Blob(
+        Array::makei(n, fn(i) {
+          match values[i] {
+            Blob(b) => b
+            _ => Bytes::make(0, b'\x00')
+          }
+        }),
+      )
+    UnionType(_) => ColumnData::Variant(values)
     Variant => ColumnData::Variant(values)
     // A state is boxed per row like a VARIANT: its kind and fields are part of the value.
     AggregateState(..) =>

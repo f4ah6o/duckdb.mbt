@@ -31,7 +31,6 @@ test "statement forms this engine does not implement are refused by name" {
       ("COPY (SELECT 1) TO 'x.csv'", "statement: COPY"),
       ("ATTACH 'x.duckdb' AS other", "statement: ATTACH/DETACH"),
       ("EXPLAIN SELECT 1", "statement: EXPLAIN"),
-      ("CHECKPOINT", "statement: CHECKPOINT"),
       ("ALTER TABLE t ADD COLUMN c INTEGER", "statement: ALTER TABLE ADD"),
       ("DESCRIBE SELECT 1", "statement: DESCRIBE"),
       ("USE other", "statement: USE"),
@@ -305,7 +304,7 @@ test "FROM-clause shapes this engine does not implement are refused by name" {
   for
     pair in [
       (
-        "SELECT * FROM test_all_types()", "table function in FROM: test_all_types()",
+        "SELECT * FROM test_vector_types(NULL::INT)", "table function in FROM: test_vector_types()",
       ),
       (
         "SELECT * FROM read_json('x.json')", "table function in FROM: read_json()",
@@ -325,16 +324,17 @@ test "FROM-clause shapes this engine does not implement are refused by name" {
 
 ///|
 /// The COLLATE and HAVING rows here moved from "not implemented" to implemented (the
-/// expression forms run; see the collation and HAVING whitebox tests). What stays refused is
-/// the shape the catalog cannot store -- a column collation -- and the two stage combinations
-/// HAVING does not implement. A method call and a non-integer interval multiplier are still
-/// trailing input refused by name.
+/// expression forms and the column-definition form run; see the collation and HAVING whitebox
+/// tests). The two stage combinations HAVING does not implement stay refused. A method call and
+/// a non-integer interval multiplier are still trailing input refused by name.
 test "expression and clause shapes are refused by name" {
   let db = Database::new()
   ignore(run(db, "CREATE TABLE collated AS SELECT 'a' AS s"))
+  // A column collation is STORED now (the catalog records the name), and an unknown collation is
+  // DuckDB's own Catalog error rather than a by-name refusal, so it is not asserted here.
   inspect(
-    statement_refusal_feature(db, "CREATE TABLE c2 (s VARCHAR COLLATE NOCASE)"),
-    content="COLLATE in a column definition",
+    text_of(run(db, "CREATE TABLE c2 (s VARCHAR COLLATE NOCASE)")),
+    content="",
   )
   inspect(
     statement_refusal_feature(
@@ -363,16 +363,30 @@ test "expression and clause shapes are refused by name" {
 /// A refusal must be a `NotSupported`, never a parse error: the harness counts a parser failure as
 /// the rejection a `statement error` step asks for, so a parse error on a statement DuckDB accepts
 /// is a pass for the wrong reason. This is the property the whole change exists to preserve.
+
+///|
+/// CHECKPOINT flushes the write-ahead log. This engine keeps data in memory and has no WAL or
+/// database file, so the statement is a documented no-op: DuckDB prints nothing, and a later query
+/// must see exactly the data written before it.
+test "CHECKPOINT is a documented no-op" {
+  let db = Database::new()
+  ignore(run(db, "create table chk (i integer)"))
+  ignore(run(db, "insert into chk values (1), (2)"))
+  inspect(rows_of(run(db, "CHECKPOINT")).length(), content="0")
+  inspect(rows_of(run(db, "checkpoint;")).length(), content="0")
+  inspect(text_of(run(db, "select sum(i) from chk")), content="3")
+}
+
+///|
 test "every new refusal is NotSupported rather than a parse error" {
   let db = Database::new()
   for
     sql in [
-      "PRAGMA timezone='Europe/Paris'", "SHOW TABLES", "VACUUM", "CHECKPOINT",
+      "PRAGMA timezone='Europe/Paris'", "SHOW TABLES", "VACUUM",
       // The recursion itself is implemented now; a recursive body with no UNION shape is the
       // same position with a fixpoint rule this executor still does not have, so the property
       // this test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
-       "WITH RECURSIVE t(i) AS (SELECT i FROM t) SELECT * FROM t", "CREATE TABLE c2 (s VARCHAR COLLATE NOCASE)",
-      "SELECT unnest([1, 2]) AS u GROUP BY u HAVING true", "SELECT * FROM test_all_types()",
+       "WITH RECURSIVE t(i) AS (SELECT i FROM t) SELECT * FROM t", "SELECT unnest([1, 2]) AS u GROUP BY u HAVING true",
       // The JOIN refusal this used to pin is retired: INNER joins are implemented. SEMI is the
       // same position with a row rule this engine still does not produce, so the property this
       // test protects -- a refusal is NOT_SUPPORTED, never a parse error -- stays covered.
@@ -455,9 +469,10 @@ test "insert from and by name parse into the insert-select statement" {
 /// statement is valid DuckDB.
 test "unsupported INSERT shapes are refused by name" {
   let db = Database::new()
+  // OR REPLACE is implemented now; the OTHER conflict actions are the refused shapes.
   inspect(
-    statement_refusal_feature(db, "INSERT OR REPLACE INTO t VALUES (1)"),
-    content="INSERT OR REPLACE",
+    statement_refusal_feature(db, "INSERT OR IGNORE INTO t VALUES (1)"),
+    content="INSERT OR <conflict action>",
   )
   inspect(
     statement_refusal_feature(db, "INSERT INTO t DEFAULT VALUES"),
@@ -554,4 +569,25 @@ test "generated columns: created, computed on read, refused on insert" {
     ),
     content="not a by-name refusal: Cannot insert into a generated column",
   )
+}
+
+///|
+/// `CREATE INDEX` is a physical access path: it changes no query's ROWS, only how they are
+/// found, and this engine has no access paths to build. The statement is therefore validated
+/// (the table must exist) and records nothing, the same rule the in-memory CHECKPOINT follows.
+/// A UNIQUE index WOULD change which rows are accepted, so it stays a named refusal.
+test "CREATE INDEX is a validated no-op" {
+  let db = Database::new()
+  inspect(text_of(run(db, "CREATE TABLE indexed (s VARCHAR)")), content="")
+  inspect(text_of(run(db, "CREATE INDEX idx ON indexed (s)")), content="")
+  inspect(
+    text_of(run(db, "CREATE INDEX IF NOT EXISTS idx ON indexed (lower(s))")),
+    content="",
+  )
+  inspect(
+    text_of(run(db, "INSERT INTO indexed VALUES ('A'), ('b')")),
+    content="",
+  )
+  // An index does not change the rows a query answers.
+  inspect(text_of(run(db, "SELECT s FROM indexed ORDER BY s")), content="A ; b")
 }

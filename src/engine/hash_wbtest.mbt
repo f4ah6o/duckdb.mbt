@@ -418,13 +418,49 @@ test "hash: refusals are by name, and zero arguments is a binder error" {
     feature_of("SELECT hash({'a': NULL::BIGNUM})"),
     "scalar function: hash over BIGNUM",
   )
-  assert_eq(
-    feature_of("SELECT hash('A' COLLATE NOCASE)"),
-    "scalar function: hash over a collated VARCHAR",
-  )
-  assert_eq(
-    feature_of("SELECT hash({'s': 'A' COLLATE NOCASE})"),
-    "scalar function: hash over a collated VARCHAR",
-  )
+  // A collated argument is no longer refused: 2.0.1 pushes the collation into HASH and hashes
+  // the NORMALISED text, which is what the binder rewrites the argument to (see
+  // collation_normalised_for_hash); the measured equalities are asserted in
+  // collation_wbtest.mbt.
   assert_eq(named_arg_category(db, "SELECT hash()"), "binder")
+}
+
+///|
+/// A `COLLATE` inside HASH's argument is pushed into the hash: 2.0.1 hashes the NORMALISED
+/// text, which is why `hash('A' COLLATE NOCASE) = hash('a' COLLATE NOCASE)` and the struct form
+/// are true while `hash('A' COLLATE NOCASE) = hash('A')` is false. The binder rewrites the
+/// argument to its normalised form, and the rewrite reaches a STRUCT/LIST literal's fields since
+/// the collation travels with the field value.
+test "hash pushes a COLLATE into its argument" {
+  let db = Database::new()
+  assert_eq(
+    text_of(
+      run(
+        db, "SELECT hash('A' COLLATE NOCASE) = hash('a' COLLATE NOCASE), hash('é' COLLATE NOACCENT) = hash('e' COLLATE NOACCENT), hash({'s': 'A' COLLATE NOCASE}) = hash({'s': 'a' COLLATE NOCASE}), hash('A' COLLATE NOCASE) = hash('b' COLLATE NOCASE)",
+      ),
+    ),
+    "true|true|true|false",
+  )
+  assert_eq(
+    text_of(run(db, "SELECT hash('A' COLLATE NOCASE) = hash('A')")),
+    "false",
+  )
+  assert_eq(
+    text_of(run(db, "SELECT hash('A' COLLATE NOCASE) = hash(lower('A'))")),
+    "true",
+  )
+  assert_eq(
+    text_of(
+      run(db, "SELECT hash(['A' COLLATE NOCASE]) = hash(['a' COLLATE NOCASE])"),
+    ),
+    "true",
+  )
+  assert_eq(
+    text_of(
+      run(
+        db, "SELECT hash('A' || 'b' COLLATE NOCASE) = hash('a' || 'b' COLLATE NOCASE)",
+      ),
+    ),
+    "true",
+  )
 }

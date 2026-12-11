@@ -224,6 +224,10 @@ fn binary_result_type(
                 " with " +
                 right.sql_name(),
             )
+          // A BIGNUM beside a VARCHAR compares after coerce_pair casts the VARCHAR to BIGNUM
+          // (measured: '1' = 1::BIGNUM is true, 'abc' = 1::BIGNUM is the cast's conversion
+          // error).
+          (Bignum, Varchar) | (Varchar, Bignum) => Boolean
           _ =>
             if comparable(left, right) {
               Boolean
@@ -355,18 +359,21 @@ fn binary_result_type(
             Double
           }
         } else if op == IntDivide {
-          // `//` is DuckDB's integer division. It is defined only where both operands are
-          // integer types: the result is the promoted integer type, truncated toward zero.
-          // DuckDB applies ordinary division when an operand is floating or decimal, but this
-          // engine's `/` has its own result-type rule, so guessing that equivalence is a
-          // plausible wrong type rather than a verified one. Refuse by name.
+          // `//` is DuckDB's integer division, and it is DEFINED for every numeric pair: with a
+          // non-integer operand its VALUE is ordinary division, but a zero divisor still raises
+          // "Division by zero" for every type. The result type follows `/`'s measured rule:
+          // DOUBLE if a DOUBLE is involved, else FLOAT if a FLOAT is involved, else DOUBLE for a
+          // DECIMAL pair (measured on 2.0.1: 7.5//2 is 3.75 DOUBLE, 7.5::FLOAT//2 is FLOAT,
+          // 7::DECIMAL(4,1)//2 is 3.5 DOUBLE, and DECIMAL//FLOAT is FLOAT). The evaluator then
+          // takes the floating path, where `IntDivide` divides and checks the divisor.
           if left.is_integer() && right.is_integer() {
             promote_numeric(left, right)
+          } else if left == Double || right == Double {
+            Double
+          } else if left == Float || right == Float {
+            Float
           } else {
-            raise EngineError::NotSupported(
-              feature="`//` with a non-integer operand",
-              detail="integer division is implemented for integer operands only; DuckDB falls back to ordinary division for floating and decimal operands, which this engine does not implement as an exact rule",
-            )
+            Double
           }
         } else {
           promote_numeric(left, right)
@@ -1300,18 +1307,9 @@ fn eval_arith_scalar(
   }
   if result_type == Double || result_type == Float {
     // DECIMAL `%` falls back to DOUBLE when the exact result type would need more than 38
-    // digits (oracle-checked: DECIMAL(38,0) % DECIMAL(35,35) is DOUBLE in 2.0.1). DuckDB then
-    // evaluates in floating point, so the answer is a rounding of an exact quotient rather than
-    // an exact value; this engine refuses it by name instead of approximating it.
-    if op == Modulo &&
-      (is_decimal_value(left) || is_decimal_value(right)) &&
-      !is_floating_value(left) &&
-      !is_floating_value(right) {
-      raise EngineError::NotSupported(
-        feature="DECIMAL modulo whose exact result needs more than 38 digits",
-        detail="DuckDB falls back to DOUBLE for this modulo; the value would be a floating-point rounding of an exact quotient",
-      )
-    }
+    // digits (oracle-checked: DECIMAL(38,0) % DECIMAL(35,35) is DOUBLE in 2.0.1, and
+    // 10000000000000000000000000000000000001::DECIMAL(38,0) % 4e-35::DECIMAL(35,35) is 0.0).
+    // The fallback evaluates in floating point, which is exactly what DuckDB does.
     let a = match numeric_value(left) {
       Some(v) => v
       None =>
@@ -1369,8 +1367,8 @@ fn eval_arith_scalar(
         )
     }
     match op {
-      Add => Scalar::Bignum(a.add(b))
-      Subtract => Scalar::Bignum(a.sub(b))
+      Add => bignum_bounded(a.add(b))
+      Subtract => bignum_bounded(a.sub(b))
       _ =>
         raise EngineError::Internal(
           message="a non-additive operator reached exact BIGNUM arithmetic",
@@ -1626,7 +1624,10 @@ fn infer_expr_type(
       // The binder owns name resolution: a qualified name can be a STRUCT field read
       // (`r.x`), which a plain column lookup cannot see. Reusing it keeps ONE resolution
       // rule -- and `sum(r.x)` used to be a Binder error here while `SELECT r.x` worked.
-      bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr).bound_type()
+      bind_expr(
+        { names: rel.names, types: rel.types, origins: None, collations: None, },
+        expr,
+      ).bound_type()
     IsNull(..) => Boolean
     IsDistinct(..) => Boolean
     Cast(target~, ..) | TryCast(target~, ..) => target
@@ -1712,32 +1713,80 @@ fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
     Call(..) =>
       eval_bound(
         rel,
-        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+        bind_expr(
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
+          expr,
+        ),
       )
     SequenceCall(..) =>
       eval_bound(
         rel,
-        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+        bind_expr(
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
+          expr,
+        ),
       )
     Case(..) =>
       eval_bound(
         rel,
-        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+        bind_expr(
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
+          expr,
+        ),
       )
     ListLiteral(..) | StructLiteral(..) | FieldAccess(..) =>
       eval_bound(
         rel,
-        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+        bind_expr(
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
+          expr,
+        ),
       )
     IsDistinct(..) =>
       eval_bound(
         rel,
-        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+        bind_expr(
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
+          expr,
+        ),
       )
     TryCast(..) =>
       eval_bound(
         rel,
-        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+        bind_expr(
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
+          expr,
+        ),
       )
     Literal(value~, logical_type~) => {
       let type_ = if logical_type == Null {
@@ -1753,7 +1802,15 @@ fn eval_expr(rel : Relation, expr : Expr) -> Column raise EngineError {
     Column(..) =>
       eval_bound(
         rel,
-        bind_expr({ names: rel.names, types: rel.types, origins: None, }, expr),
+        bind_expr(
+          {
+            names: rel.names,
+            types: rel.types,
+            origins: None,
+            collations: None,
+          },
+          expr,
+        ),
       )
     IsNull(expr~, negated~) => {
       let inner = eval_expr(rel, expr)
@@ -2107,28 +2164,6 @@ fn uhugeint_arithmetic_checked(
 }
 
 ///|
-/// Whether a scalar carries a DECIMAL value, i.e. an exact unscaled integer plus a scale.
-fn is_decimal_value(value : Scalar) -> Bool {
-  match value {
-    Decimal(_, _) => true
-    _ => false
-  }
-}
-
-///|
-/// Whether a scalar is a floating-point value.
-///
-/// It distinguishes a DECIMAL modulo that DuckDB evaluates in floating point because its exact
-/// result type would need more than 38 digits from an ordinary floating modulo, which this
-/// engine already computes exactly as IEEE-754 requires.
-fn is_floating_value(value : Scalar) -> Bool {
-  match value {
-    Float(_) | Double(_) => true
-    _ => false
-  }
-}
-
-///|
 /// The exact unscaled value and scale an operand contributes to DECIMAL arithmetic.
 ///
 /// An integer operand is exact at scale 0. Anything else is a type error: the result type is
@@ -2392,4 +2427,32 @@ fn double_modulo(a : Double, b : Double) -> Double {
   } else {
     remainder
   }
+}
+
+///|
+/// A BIGNUM result, refused when it no longer fits the type's 8 388 607 data bytes.
+///
+/// DuckDB's BIGNUM is bounded at 8388607 data bytes and reports a past-bound result as `Out of
+/// Range Error: Overflow/Underflow in Bignum Operation. A Bignum can hold max 8388607 data
+/// bytes. Current bignum has 8388608 bytes.` (measured on 2.0.1 with
+/// `test_all_types(use_large_bignum := true).bignum`). Both the exact `+`/`-` path and SUM go
+/// through this check, so a result DuckDB rejects can never come back as a plausible longer
+/// integer.
+fn bignum_bounded(value : @big.BigInt) -> Scalar raise EngineError {
+  let bits = value.abs().bit_length()
+  let bytes = (bits + 7) / 8
+  if bytes > 8388607 {
+    let direction = if value.compare_int(0) < 0 {
+      "Underflow"
+    } else {
+      "Overflow"
+    }
+    raise EngineError::InvalidInput(
+      message=direction +
+        " in Bignum Operation. A Bignum can hold max 8388607 data bytes. Current bignum has " +
+        bytes.to_string() +
+        " bytes.",
+    )
+  }
+  Scalar::Bignum(value)
 }

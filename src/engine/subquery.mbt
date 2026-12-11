@@ -152,6 +152,9 @@ fn resolve_subqueries_in_source(
     // A DESCRIBE source's body is a SELECT that its schema computation plans itself, so nothing
     // here needs folding; the plan path resolves the body's own subqueries when it plans it.
     DescribeRef(..) => source
+    // A SUMMARIZE source's body is a SELECT that the source builder executes itself, so its own
+    // subqueries are resolved when that body is planned.
+    SummarizeRef(..) => source
     // The two recursive terms are separate SELECT bodies, and whoever executes them re-enters
     // that route's SELECT entry point -- which is where their own subqueries are resolved.
     RecursiveCteRef(..) => source

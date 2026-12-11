@@ -146,6 +146,43 @@ def starts_directive(stripped):
     """Whether a non-empty line opens a new directive rather than continuing a statement."""
     return stripped.split(maxsplit=1)[0] in DIRECTIVE_WORDS
 
+
+#
+# The loop tokens DuckDB 2.0.1 expands in `foreach`/`loop` values, transcribed from
+# `ForEachTokenReplace` (test/sqlite/sqllogic_command.cpp): a `<name>` token is part of the
+# RUNNER, not the file, so a skip reason like "foreach token <integral>" means the values were
+# never written down. Only the collections the pinned corpus uses are listed; an unknown `<...>`
+# token stays unexpanded rather than guessed, and `<variable:...>` needs the runner's variables.
+LOOP_TOKEN_COLLECTIONS = {
+    "<signed>": ["tinyint", "smallint", "integer", "bigint", "hugeint"],
+    "<unsigned>": ["utinyint", "usmallint", "uinteger", "ubigint", "uhugeint"],
+    "<compression>": [
+        "none", "uncompressed", "rle", "bitpacking", "dictionary", "fsst",
+        "dict_fsst", "alp", "alprd",
+    ],
+}
+LOOP_TOKEN_COLLECTIONS["<integral>"] = (
+    LOOP_TOKEN_COLLECTIONS["<signed>"] + LOOP_TOKEN_COLLECTIONS["<unsigned>"]
+)
+LOOP_TOKEN_COLLECTIONS["<numeric>"] = (
+    LOOP_TOKEN_COLLECTIONS["<integral>"] + ["float", "double"]
+)
+LOOP_TOKEN_COLLECTIONS["<alltypes>"] = (
+    LOOP_TOKEN_COLLECTIONS["<numeric>"] + ["bool", "interval", "varchar"]
+)
+LOOP_TOKEN_COLLECTIONS["<all_types_columns>"] = [
+    "bool", "tinyint", "smallint", "int", "bigint", "hugeint", "uhugeint",
+    "utinyint", "usmallint", "uint", "ubigint", "date", "time", "timestamp",
+    "timestamp_s", "timestamp_ms", "timestamp_ns", "time_tz", "timestamp_tz",
+    "float", "double", "dec_4_1", "dec_9_4", "dec_18_6", "dec38_10", "uuid",
+    "interval", "varchar", "blob", "bit", "small_enum", "medium_enum",
+    "large_enum", "int_array", "double_array", "date_array", "timestamp_array",
+    "timestamptz_array", "varchar_array", "nested_int_array", "struct",
+    "struct_of_arrays", "array_of_structs", "map", "union", "fixed_int_array",
+    "fixed_varchar_array", "fixed_nested_int_array", "fixed_nested_varchar_array",
+    "fixed_struct_array", "struct_of_fixed_array", "fixed_array_of_int_list",
+    "list_of_fixed_int_array",
+]
 def parse_loop_directive(stripped):
     """Parse a `loop`/`foreach` line into iterations, or explain why it cannot be expanded.
 
@@ -167,14 +204,44 @@ def parse_loop_directive(stripped):
         tokens = params[1:]
         if not tokens:
             return {"why": "malformed " + kind}
-        for token in tokens:
-            if token[0] in "<!${":
-                return {"why": kind + " token " + token}
-        value_parts = [token.split(",") for token in tokens]
-        for split in value_parts:
-            if len(split) != len(names):
-                return {"why": "malformed " + kind}
-        iterations = [dict(zip(names, split)) for split in value_parts]
+        if len(names) == 1:
+            # A comma is a separator between MULTIPLE loop variables, never between values.
+            # `foreach datatype DOUBLE FLOAT DECIMAL(10,6)` therefore has three values, the last
+            # one containing a comma; splitting it turned the loop into "malformed foreach" and
+            # hid every body step. `foreach pair a,b a,c` is the same shape: one variable named
+            # `pair` whose value is substituted as the text `a,b`.
+            #
+            # A `<name>` token is a RUNNER collection (LOOP_TOKEN_COLLECTIONS, transcribed from
+            # ForEachTokenReplace), and `!value` removes an earlier value from the list; both are
+            # part of DuckDB's runner rather than the file, which is why the files read
+            # `foreach type <integral>`. A token the runner cannot expand is left literal there;
+            # here an unknown `<...>`/`<variable:...>` stays unexpanded rather than guessed.
+            values = []
+            for token in tokens:
+                if token.startswith("!"):
+                    target = token[1:]
+                    if target in values:
+                        values.remove(target)
+                    else:
+                        return {"why": kind + " token " + token}
+                elif token.lower() in LOOP_TOKEN_COLLECTIONS:
+                    values.extend(LOOP_TOKEN_COLLECTIONS[token.lower()])
+                elif token[0] in "<$" or token.startswith("{"):
+                    return {"why": kind + " token " + token}
+                else:
+                    values.append(token)
+            if not values:
+                return {"why": kind + " with no values"}
+            iterations = [{names[0]: value} for value in values]
+        else:
+            for token in tokens:
+                if token[0] in "<!${":
+                    return {"why": kind + " token " + token}
+            value_parts = [token.split(",") for token in tokens]
+            for split in value_parts:
+                if len(split) != len(names):
+                    return {"why": "malformed " + kind}
+            iterations = [dict(zip(names, split)) for split in value_parts]
         return {"names": names, "iterations": iterations, "why": None}
     if kind in ("loop", "concurrentloop"):
         if len(params) != 3:
@@ -361,6 +428,19 @@ def parse_file(path):
                         break
                     expected.append(row)
                     i += 1
+            # A LABELLED query (`query T nosort q0`) is not compared against the lines below:
+            # DuckDB's runner caches the first result under the label and requires later runs of
+            # the same label to hash to the same value. This harness implements neither labels
+            # nor hashes, so the step is recorded as a skip. Without this, the upstream file's
+            # labelled queries (which write no rows at all) were judged against an EMPTY
+            # expectation: a correct answer with rows was then a mismatch.
+            tokens = types.split()
+            has_label = len(tokens) > 1 and any(
+                token not in ("nosort", "rowsort", "valuesort") for token in tokens[1:]
+            )
+            if has_label:
+                add({"kind": "skip", "reason": "query label"})
+                continue
             if not has_expectation or not sql_lines:
                 add({"kind": "skip", "reason": "query without expected result"})
                 continue

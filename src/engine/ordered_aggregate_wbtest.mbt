@@ -216,12 +216,20 @@ test "order by inside an aggregate it would change is refused" {
         content="true",
       )
   }
-  // DISTINCT deduplicates in scan order; combining it with an input order needs two orders.
-  match db.execute("select count(distinct k order by k) from refused") {
-    Ok(_) => fail("DISTINCT with an ORDER BY must not be answered")
+  // A DISTINCT aggregate's ORDER BY is accepted when the key IS the argument (the two orders
+  // then agree) and stays DuckDB's Binder error otherwise.
+  inspect(
+    text_of(run(db, "select count(distinct k order by k) from refused")),
+    content="2",
+  )
+  match db.execute("select count(distinct k order by v) from refused") {
+    Ok(_) =>
+      fail("an ORDER BY outside the DISTINCT argument list must be rejected")
     Err(error) =>
       inspect(
-        error.message().contains("DISTINCT with an aggregate ORDER BY"),
+        error
+        .message()
+        .contains("ORDER BY expressions must appear in the argument list"),
         content="true",
       )
   }
@@ -470,5 +478,166 @@ test "avg honours its own ORDER BY over a floating type" {
       run(db, "select avg(v) from (values (1e16), (1), (1), (-1e16)) t(v)"),
     ),
     content="0",
+  )
+}
+
+///|
+/// `quantile(x, p)` is DuckDB's alias of `quantile_disc` (measured: `quantile(x, 0.25)` over
+/// 1..4 is 1 where `quantile_cont` is 1.75), and its percentile is a CONSTANT expression, not
+/// necessarily a literal. DuckDB folds it at bind time and spells its two failures `The
+/// "quantile" argument in function "quantile_disc" must not be NULL` and `... must be a
+/// constant expression`; the ordered-set path already pinned both, so the two-argument call form
+/// answers them the same way.
+test "quantile is quantile_disc over a folded constant percentile" {
+  let db = Database::new()
+  // The two failures are errors, so their category and message are read directly rather than
+  // through `run`, which asserts success.
+  let error_of = fn(sql) {
+    match db.execute(sql) {
+      Ok(_) => "OK"
+      Err(error) => "ERROR[" + error.category().name() + "] " + error.message()
+    }
+  }
+  inspect(
+    text_of(
+      run(db, "select quantile(x, 0.25) from (values (1),(2),(3),(4)) t(x)"),
+    ),
+    content="1",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select quantile_cont(x, 0.25) from (values (1),(2),(3),(4)) t(x)",
+      ),
+    ),
+    content="1.75",
+  )
+  // A computed percentile is folded, not refused: `1 - 0.5` is the constant 0.5.
+  inspect(
+    text_of(
+      run(db, "select quantile(x, 1 - 0.5) from (values (1),(2),(3)) t(x)"),
+    ),
+    content="2",
+  )
+  inspect(
+    error_of("select quantile(x, NULL) from (values (1),(2)) t(x)"),
+    content="ERROR[binder] The \"quantile\" argument in function \"quantile_disc\" must not be NULL",
+  )
+  // A NULL percentile reached through a constant call is the same Binder error, which is what
+  // lambda_constant_null.test's step pins.
+  inspect(
+    error_of("select quantile(NULL, filter(NULL, (lambda c: 'x')))"),
+    content="ERROR[binder] The \"quantile\" argument in function \"quantile_disc\" must not be NULL",
+  )
+  inspect(
+    error_of("select quantile(x, y) from (values (1, 0.5)) t(x, y)"),
+    content="ERROR[binder] The \"quantile\" argument in function \"quantile_disc\" must be a constant expression",
+  )
+}
+
+///|
+/// `GROUP BY CUBE/ROLLUP/GROUPING SETS` is answered as the UNION ALL of one aggregate per
+/// grouping set, which is how DuckDB answers it (measured on 2.0.1: `GROUP BY CUBE(g)` over
+/// `g IN (1, 3)` answers the two group rows and then the grand total, with `GROUPING(g)` 0 and 1).
+/// A key a branch does not group by reads NULL, and the hidden per-key bit columns are projected
+/// away by the outer query.
+test "GROUP BY CUBE, ROLLUP and GROUPING SETS answer per-set aggregates" {
+  let db = Database::new()
+  inspect(
+    text_of(
+      run(
+        db, "select g, count(*), grouping(g) from (values (1),(2),(2)) t(g) group by cube(g) order by grouping(g), g",
+      ),
+    ),
+    content="1|1|0 ; 2|2|0 ; NULL|3|1",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select g, count(*), grouping(g) from (values (1),(2)) t(g) group by rollup(g) order by grouping(g), g",
+      ),
+    ),
+    content="1|1|0 ; 2|1|0 ; NULL|2|1",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select g, count(*), grouping(g) from (values (1),(2)) t(g) group by grouping sets ((g), ()) order by grouping(g), g",
+      ),
+    ),
+    content="1|1|0 ; 2|1|0 ; NULL|2|1",
+  )
+  // A two-key CUBE: four grouping sets, and one bit column per key.
+  inspect(
+    text_of(
+      run(
+        db, "select g, h, count(*), grouping(g), grouping(h) from (values (1,1),(2,2)) t(g,h) group by cube(g, h) order by grouping(g), grouping(h), g, h",
+      ),
+    ),
+    content="1|1|1|0|0 ; 2|2|1|0|0 ; 1|NULL|1|0|1 ; 2|NULL|1|0|1 ; NULL|1|1|1|0 ; NULL|2|1|1|0 ; NULL|NULL|2|1|1",
+  )
+  // The corpus's own step: mode over CUBE(g) with an ORDER BY on GROUPING(g).
+  inspect(
+    text_of(
+      run(
+        db, "create table mode_rewrite as select * from (values (1, 'a'), (1, 'a'), (3, 'q'), (3, 'q'), (5, 'z')) t(g, v)",
+      ),
+    ),
+    content="",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select g, mode(v), grouping(g) from mode_rewrite where g in (1, 3) group by cube(g) order by grouping(g), g",
+      ),
+    ),
+    content="1|a|0 ; 3|q|0 ; NULL|a|1",
+  )
+}
+
+///|
+/// `approx_count_distinct(x)` is DuckDB's HLL estimate of the distinct count. This engine has no
+/// sketch and does not invent one: it answers the EXACT count, the quantity being estimated.
+/// Measured on 2.0.1, the two agree below the sketch's threshold (2 for (1),(2),(2)), on the
+/// declared type (BIGINT) and on a multiple-argument call being a Binder error; the estimate only
+/// diverges above the threshold (982 272 against 1 000 000 for `range(1000000)`), and the corpus's
+/// own step asks only for `> 800_000`. Same rule as `approx_top_k`: the exact answer is the
+/// well-defined one.
+test "approx_count_distinct answers the exact distinct count" {
+  let db = Database::new()
+  let error_of = fn(sql) {
+    match db.execute(sql) {
+      Ok(_) => "OK"
+      Err(error) => "ERROR[" + error.category().name() + "] " + error.message()
+    }
+  }
+  inspect(
+    text_of(
+      run(
+        db, "select approx_count_distinct(x), typeof(approx_count_distinct(x)) from (values (1),(2),(2)) t(x)",
+      ),
+    ),
+    content="2|BIGINT",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select approx_count_distinct((range, range)) > 800_000 from range(1_000_000)",
+      ),
+    ),
+    content="true",
+  )
+  inspect(
+    text_of(
+      run(
+        db, "select approx_count_distinct(x) from (values (1),(2),(3)) t(x) where x > 1",
+      ),
+    ),
+    content="2",
+  )
+  // A multiple-argument call is DuckDB's Binder error (measured), and this engine's too.
+  inspect(
+    error_of("select approx_count_distinct(1, 2)"),
+    content="ERROR[binder] No function matches the given name and argument types 'approx_count_distinct(...)': this aggregate takes exactly one argument",
   )
 }

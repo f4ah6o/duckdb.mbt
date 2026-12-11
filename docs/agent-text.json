@@ -37,8 +37,8 @@
     },
     "README.mbt.md": {
       "kind": "user-facing",
-      "budgetBytes": 25152,
-      "note": "Package README; the support matrix is generated and drift-checked by support-matrix-drift."
+      "budgetBytes": 19072,
+      "note": "Package README; the support matrix is generated and drift-checked by support-matrix-drift, and the npm comparison table by check:bench-readme. The budget keeps room for the table's measured digits changing on regeneration."
     },
     "docs/BOOLEAN-WHERE-GUARANTEE.md": {
       "kind": "user-facing",
