@@ -195,6 +195,13 @@ jobs:
       - name: JS compatibility regressions
         run: node scripts/node_compatibility_test.mjs
 
+      - name: Test minified npm bindings and dry-run pack
+        if: matrix.duckdb_node_api == '2.0.1-r.1'
+        run: |
+          pnpm run test:bindings
+          (cd packages/duckdb && npm pack --dry-run)
+          test ! -e packages/duckdb/README.md && test ! -e packages/duckdb/LICENSE
+
   wasm-browser:
     name: browser-wasm/chromium/duckdb-wasm-${{ matrix.duckdb_wasm }}
     strategy:
