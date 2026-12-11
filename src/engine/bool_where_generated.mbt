@@ -8,12 +8,63 @@ priv enum VTri {
 }
 
 ///|
+priv enum VIntAtom {
+  VICol(Int32)
+  VILit(Int32)
+}
+
+///|
+priv enum VCmpOp {
+  VEq
+  VNe
+  VLt
+  VLe
+  VGt
+  VGe
+}
+
+///|
 priv enum VBoolExpr {
   VCol(Int32)
   VLit(VTri)
+  VCmp(VCmpOp, VIntAtom, VIntAtom)
   VNot(VBoolExpr)
   VAnd(VBoolExpr, VBoolExpr)
   VOr(VBoolExpr, VBoolExpr)
+}
+
+///|
+fn vbool_int_atom(
+  atom : VIntAtom,
+  batch : VBoolBatchView,
+  row : Int32,
+) -> Int32? {
+  match atom {
+    VICol(slot) => vbool_read_int(batch, slot, row)
+    VILit(v) => Some(v)
+  }
+}
+
+///|
+fn vbool_cmp(op : VCmpOp, lhs : Int32?, rhs : Int32?) -> VTri {
+  match (lhs, rhs) {
+    (Some(x), Some(y)) => {
+      let yes = match op {
+        VEq => x == y
+        VNe => x != y
+        VLt => x < y
+        VLe => x <= y
+        VGt => x > y
+        VGe => x >= y
+      }
+      if yes {
+        VT
+      } else {
+        VF
+      }
+    }
+    _ => VU
+  }
 }
 
 ///|
@@ -21,6 +72,12 @@ fn vbool_eval(expr : VBoolExpr, batch : VBoolBatchView, row : Int32) -> VTri {
   match expr {
     VCol(slot) => vbool_read(batch, slot, row)
     VLit(v) => v
+    VCmp(op, lhs, rhs) =>
+      vbool_cmp(
+        op,
+        vbool_int_atom(lhs, batch, row),
+        vbool_int_atom(rhs, batch, row),
+      )
     VNot(x) =>
       match vbool_eval(x, batch, row) {
         VT => VF

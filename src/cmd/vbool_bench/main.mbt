@@ -5,21 +5,39 @@
 fn main {
   let db = @engine.Database::new()
   let rows = 65536
-  db.execute("create table t (a boolean, b boolean)").unwrap() |> ignore
-  let tuples = Array::make(
-    128, "(true,false),(false,true),(null,true),(true,null)",
-  )
+  let stage2 = @env.args().contains("--stage2")
+  let (columns, values, projection, cases, modes) = if stage2 {
+    (
+      "score integer, enabled boolean",
+      "(1,true),(0,false),(null,true),(2,null)",
+      "score",
+      [
+        ("single", "score >= 1"),
+        ("mixed", "(enabled and score = 1) or 1 < score"),
+      ],
+      ["execute", "stream"],
+    )
+  } else {
+    (
+      "a boolean, b boolean",
+      "(true,false),(false,true),(null,true),(true,null)",
+      "a",
+      [
+        ("column", "a"),
+        ("deep", "(not (not a or (b and not b))) or (a and (b or not b)) or a"),
+      ],
+      ["execute", "stream", "reference"],
+    )
+  }
+  db.execute("create table t (" + columns + ")").unwrap() |> ignore
+  let tuples = Array::make(128, values)
   let insert = "insert into t values " + tuples.join(",")
   for _ in 0..<(rows / 512) {
     db.execute(insert).unwrap() |> ignore
   }
-  for
-    (name, predicate) in [
-      ("column", "a"),
-      ("deep", "(not (not a or (b and not b))) or (a and (b or not b)) or a"),
-    ] {
-    let sql = "select a from t where " + predicate
-    for mode in ["execute", "stream", "reference"] {
+  for (name, predicate) in cases {
+    let sql = "select " + projection + " from t where " + predicate
+    for mode in modes {
       for rep in 0..<10 {
         let start = @bench.monotonic_clock_start()
         let mut count = 0

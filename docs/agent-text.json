@@ -42,12 +42,12 @@
     },
     "docs/BOOLEAN-WHERE-GUARANTEE.md": {
       "kind": "user-facing",
-      "budgetBytes": 5952,
+      "budgetBytes": 7744,
       "note": "Boolean WHERE assurance ledger: proof scope, trusted runtime boundary, measured corpus and reproduction commands."
     },
     "src/cmd/vbool_bench/README.md": {
       "kind": "user-facing",
-      "budgetBytes": 1856,
+      "budgetBytes": 3552,
       "note": "Reproducible before/after release measurements of the verified filtering path."
     },
     "MIGRATION.md": {

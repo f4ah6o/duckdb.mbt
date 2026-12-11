@@ -39,10 +39,12 @@ test "vbool SQL observes verified and whole-expression fallback routes" {
   for
     (predicate, expected, verified) in [
       ("a OR (b AND NOT a)", "0 ; 1", true),
-      ("a OR id = 1", "0 ; 1", false),
+      ("a OR id = 1", "0 ; 1", true),
       ("id + 1 = 2", "1", false),
       ("a IS NULL", "2", false),
-      ("id IN (SELECT 1)", "1", false),
+      // Singleton IN can become equality upstream; keep the resulting
+      // comparison outside the INTEGER-only subset for this fallback case.
+      ("pad IN (SELECT 'y')", "1", false),
       ("CAST(id AS BOOLEAN)", "1 ; 2", false),
       ("length(pad) > 0", "0 ; 1 ; 2", false),
       ("TRUE OR CAST(pad AS INTEGER) = 0", "0 ; 1 ; 2", false),
@@ -87,7 +89,7 @@ test "vbool sliced validity and chunk boundaries keep absolute order" {
     let a = BoundExpr::BColumn(1, Boolean)
     let predicate = BoundExpr::BBinary(Or, a, a, Boolean)
     let slots = []
-    guard vbool_lower(predicate, slots) is Some(_) else {
+    guard vbool_lower(predicate, slots, []) is Some(_) else {
       fail("did not lower duplicate reference")
     }
     assert_eq(slots, [1])
@@ -131,7 +133,7 @@ test "vbool dense slots follow first reference, not physical column order" {
     Boolean,
   )
   let slots = []
-  guard vbool_lower(p, slots) is Some(_) else {
+  guard vbool_lower(p, slots, []) is Some(_) else {
     fail("predicate did not lower")
   }
   assert_eq(slots, [2, 0])
@@ -185,7 +187,8 @@ test "vbool streaming and count-only plans take the verified route" {
     filter_route_hook.val = previous
   }
   filter_route_hook.val = Some(fn(v) { routes.push(v) })
-  let stream = match db.open_query("SELECT id FROM flags WHERE keep") {
+  let stream = match
+    db.open_query("SELECT id FROM flags WHERE keep AND id >= 41") {
     Ok(stream) => stream
     Err(e) => fail(e.message())
   }
@@ -193,7 +196,10 @@ test "vbool streaming and count-only plans take the verified route" {
   assert_eq(canonical_rows_from_chunks(chunks), ["41"])
   assert_true(routes.length() > 0)
   let before = routes.length()
-  assert_eq(text_of(run(db, "SELECT count(*) FROM flags WHERE NOT keep")), "1")
+  assert_eq(
+    text_of(run(db, "SELECT count(*) FROM flags WHERE NOT keep AND 42 < id")),
+    "1",
+  )
   assert_true(routes.length() > before)
   for route in routes {
     assert_true(route)
@@ -209,7 +215,7 @@ test "vbool bounded LIMIT retries until a later prefix contains a match" {
       db, "INSERT INTO sparse VALUES (1,FALSE),(2,NULL),(3,FALSE),(4,TRUE),(5,FALSE)",
     ),
   )
-  let sql = "SELECT id FROM sparse WHERE keep LIMIT 1"
+  let sql = "SELECT id FROM sparse WHERE keep AND id = 4 LIMIT 1"
   let routes = []
   let saved = filter_route_hook.val
   defer {
@@ -277,5 +283,168 @@ test "vbool corruption raises internal even for zero rows" {
       _ => false
     }
     assert_true(internal)
+  }
+}
+
+///|
+test "vbool binder shapes for negative SQL constants" {
+  let schema : Schema = { names: ["score"], types: [Integer], origins: None, }
+  for rhs in ["-1", "-2147483648"] {
+    guard parse_sql("SELECT score = " + rhs) is Ok(Select(stmt)) else {
+      fail("parse")
+    }
+    guard stmt.items[0] is Item(expr~, ..) else { fail("item") }
+    guard bind_expr(schema, expr) is BBinary(Eq, l, r, Boolean) else {
+      fail("comparison")
+    }
+    if rhs == "-1" {
+      assert_true(l is BColumn(0, Integer))
+      assert_true(r is BUnary(Negate, BLiteral(Int(1L), Integer), Integer))
+    } else {
+      assert_true(l is BCast(BColumn(0, Integer), BigInt))
+      assert_true(
+        r is BUnary(Negate, BLiteral(Int(2147483648L), BigInt), BigInt),
+      )
+    }
+    guard prepare_filter(BBinary(Eq, l, r, Boolean)) is Fallback(_) else {
+      fail("negative SQL must not be folded")
+    }
+  }
+}
+
+///|
+test "vbool INTEGER slices, NULLs and int32 endpoints across selection blocks" {
+  for n in [0, 64, 2047, 2048, 2049] {
+    let values = FixedArray::make(n + 5, 0)
+    let validity = ValidityBitmap::all_valid(n + 5)
+    let expected = []
+    for pos = 0; pos < n + 5; pos = pos + 1 {
+      let valid = pos % 17 != 0 && pos != 63 && pos != 64
+      validity.set(pos, valid)
+      values[pos] = if pos % 3 == 0 {
+        -2147483648
+      } else if pos % 3 == 1 {
+        2147483647
+      } else {
+        0
+      }
+      if pos >= 5 && valid && values[pos] != 0 {
+        expected.push(pos - 5)
+      }
+    }
+    let rel : Relation = {
+      names: ["score", "keep"],
+      types: [Integer, Boolean],
+      row_count: n,
+      columns: [
+        Column::from_data_with_validity(Integer, Int32(values), validity).slice(
+          5, n,
+        ),
+        Column::from_data(Boolean, Bool(FixedArray::make(n, true))),
+      ],
+    }
+    let score = BoundExpr::BColumn(0, Integer)
+    let lo = BoundExpr::BBinary(
+      LtEq,
+      score,
+      BLiteral(Int(-2147483648L), Integer),
+      Boolean,
+    )
+    let hi = BoundExpr::BBinary(
+      LtEq,
+      BLiteral(Int(2147483647L), Integer),
+      score,
+      Boolean,
+    )
+    let p = BoundExpr::BBinary(
+      And,
+      BColumn(1, Boolean),
+      BBinary(Or, lo, hi, Boolean),
+      Boolean,
+    )
+    let bools = []
+    let ints = []
+    guard vbool_lower(p, bools, ints) is Some(_) else {
+      fail("expected complete lowering")
+    }
+    assert_eq(bools, [1])
+    assert_eq(ints, [0])
+    assert_eq(filter_rows(rel, p), expected)
+  }
+}
+
+///|
+test "vbool INTEGER dense slots preserve independent physical columns" {
+  let rel : Relation = {
+    names: ["x", "pad", "y"],
+    types: [Integer, Boolean, Integer],
+    row_count: 4,
+    columns: [
+      Column::from_data(Integer, Int32([9, 0, 0, 9])),
+      Column::from_data(Boolean, Bool([true, false, true, false])),
+      Column::from_data(Integer, Int32([0, 1, 0, 1])),
+    ],
+  }
+  let y = BoundExpr::BBinary(
+    Gt,
+    BColumn(2, Integer),
+    BLiteral(Int(0L), Integer),
+    Boolean,
+  )
+  let x = BoundExpr::BBinary(
+    Lt,
+    BLiteral(Int(1L), Integer),
+    BColumn(0, Integer),
+    Boolean,
+  )
+  let p = BoundExpr::BBinary(And, y, x, Boolean)
+  let ints = []
+  guard vbool_lower(p, [], ints) is Some(_) else {
+    fail("expected INTEGER comparisons")
+  }
+  assert_eq(ints, [2, 0])
+  assert_eq(filter_rows(rel, p), [3])
+}
+
+///|
+test "vbool INTEGER comparisons reject corrupt payloads and leave unsupported shapes untouched" {
+  let score = BoundExpr::BColumn(0, Integer)
+  let p = BoundExpr::BBinary(Eq, score, BLiteral(Int(1L), Integer), Boolean)
+  let col = Column::from_data(Integer, Int32([]))
+  for
+    c in [
+      Column::from_data(Integer, Bool([])),
+      { ..col, offset: 1, },
+      { ..col, validity: ValidityBitmap::all_valid(1), },
+    ] {
+    let rel : Relation = {
+      names: ["i"],
+      types: [Integer],
+      columns: [c],
+      row_count: 0,
+    }
+    let internal = try {
+      ignore(filter_rows(rel, p))
+      false
+    } catch {
+      EngineError::Internal(_) => true
+      _ => false
+    }
+    assert_true(internal)
+  }
+  for
+    rhs in [
+      score,
+      BLiteral(Null, Integer),
+      BLiteral(Int(2147483648L), Integer),
+      BLiteral(Int(-2147483649L), Integer),
+      BLiteral(Int(1L), BigInt),
+    ] {
+    guard prepare_filter(
+        BBinary(And, p, BBinary(Eq, score, rhs, Boolean), Boolean),
+      )
+      is Fallback(_) else {
+      fail("partial lowering")
+    }
   }
 }

@@ -19,3 +19,23 @@ taskset -c 2 node _build/js/release/build/cmd/vbool_bench/vbool_bench.js
 | 複合 | reference | 70.215 | 12.626 | −82.0% |
 
 目安は単一列の中央値の悪化を 10% 以内に抑え、複合述語の stream を 10% 以上短縮すること。この測定では両方を満たした。1 台・1 分布・JS release の結果であり、他ターゲットへの速度保証や CI の絶対時間閾値ではない。
+
+## Stage 2: nullable INTEGER と BOOLEAN の混合 WHERE
+
+比較元は Stage 1 統合済みの `4f95a28`。`git archive 4f95a28` で別ディレクトリに展開し、このベンチの `main.mbt` と `moon.pkg` をコピーした。両版で次のようにビルドし、実行は旧→新→新→旧の順に別の Node プロセスで行った（上記と同じ環境、CPU 2 固定）。
+
+```sh
+moon build src/cmd/vbool_bench --target js --release
+taskset -c 2 node _build/js/release/build/cmd/vbool_bench/vbool_bench.js --stage2
+```
+
+`(score INTEGER, enabled BOOLEAN)` に `(1,TRUE),(0,FALSE),(NULL,TRUE),(2,NULL)` を繰り返して 65,536 行を投入した。両述語とも `SELECT score FROM t WHERE …` で同じ行を選び、毎回 32,768 行の返却を確認する。入力準備を除き、物理実行 (`execute`) またはストリームの末尾までの消費 (`stream`) を計測した。各ケース・プロセスで最初の 3 回を除外し、版ごとに 2 × 7 回をまとめた中央値を示す。負の変化率は時間の短縮を表す。
+
+| 述語 | モード | 旧 (ms) | Stage 2 (ms) | 時間の変化 |
+|---|---|---:|---:|---:|
+| `score >= 1` | execute | 20.458 | 12.452 | −39.1% |
+| `score >= 1` | stream | 19.094 | 18.461 | −3.3% |
+| `(enabled AND score = 1) OR 1 < score` | execute | 67.868 | 20.291 | −70.1% |
+| `(enabled AND score = 1) OR 1 < score` | stream | 33.439 | 19.658 | −41.2% |
+
+この条件では単一比較の中央値は悪化せず、混合述語の短縮は物理実行とストリームの両方で観測された。分布やターゲットを変えた場合の性能を示すものではない。

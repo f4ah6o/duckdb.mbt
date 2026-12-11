@@ -6,6 +6,7 @@ import sys
 
 
 THEOREMS = {
+    'BoolWhere.signedCmp_correct',
     'BoolWhere.eval_correct',
     'BoolWhere.select_range_correct',
     'BoolWhere.select_partition_correct',
